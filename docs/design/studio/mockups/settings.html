@@ -1,0 +1,1400 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chorus Studio: Settings</title>
+    <script src="mock.js"></script>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="../screens.css" />
+  </head>
+  <body>
+    <header class="mockbar">
+      <a href="../index.html"
+        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-arrow-left" /></svg>Gallery</a
+      >
+      <span class="mockbar__sep"></span>
+      <span class="mockbar__title">Settings</span>
+      <span>Providers, routing table, preferences, remote access</span>
+      <span class="spacer"></span>
+      <button class="theme-toggle" type="button" data-theme-toggle>
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-moon" /></svg
+        ><span data-theme-label>Dark</span>
+      </button>
+    </header>
+
+    <div class="app app--no-panel">
+      <aside class="sidebar" aria-label="Projects and runs">
+        <div class="sidebar__head">
+          <div class="brand">
+            <span class="brand__mark" aria-hidden="true"><i></i><i></i><i></i></span>Chorus
+          </div>
+          <span class="spacer"></span>
+          <button class="icon-btn" type="button" aria-label="Collapse sidebar (Ctrl+B)">
+            <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
+          </button>
+        </div>
+        <div class="sidebar__actions">
+          <button class="btn" type="button" style="justify-content: flex-start; width: 100%">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New thread<span
+              class="spacer"
+            ></span
+            ><span class="keys"><kbd>Ctrl</kbd><kbd>N</kbd></span>
+          </button>
+          <button class="jump" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+            ><span>Search or jump to</span><span class="keys"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+          </button>
+        </div>
+
+        <nav class="sidebar__scroll" aria-label="Threads">
+          <div class="side-label">
+            <span>Projects</span
+            ><button class="icon-btn" type="button" aria-label="Add project">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
+          </div>
+
+          <button class="nav-item" type="button" aria-expanded="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">chorus</span><span class="nav-item__meta">6</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+          </button>
+          <div class="nav-children">
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                ><span class="prov__mark">Cl</span></span
+              >
+              <span class="nav-item__main">Backpressure on the thread event stream</span>
+              <span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="codex"
+                ><span class="prov__mark">Cx</span></span
+              >
+              <span class="nav-item__main">Replay harness for Codex fixtures</span>
+              <svg
+                class="icon"
+                style="color: var(--warning)"
+                role="img"
+                aria-label="Waiting for approval"
+              >
+                <use href="#i-alert-circle" />
+              </svg>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="agy"
+                ><span class="prov__mark">Ag</span></span
+              >
+              <span class="nav-item__main">Device tokens for the pairing flow</span>
+              <span class="nav-item__meta">2h</span>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                ><span class="prov__mark">Cl</span></span
+              >
+              <span class="nav-item__main">Flaky checkpoint ref test</span>
+              <span class="nav-item__meta">1d</span>
+            </a>
+          </div>
+
+          <button class="nav-item" type="button" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">ledgerline</span><span class="nav-item__meta">4</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+          <button class="nav-item" type="button" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">harbor-site</span><span class="nav-item__meta">2</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+
+          <div class="side-label">
+            <span>Team runs</span
+            ><button class="icon-btn" type="button" aria-label="New team run (Ctrl+Shift+N)">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
+          </div>
+          <a class="run-item" href="team.html">
+            <span class="run-item__title">Resume and backpressure for the event stream</span>
+            <span class="run-item__sub"
+              ><span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span
+              ><span>2 of 7 merged</span
+              ><span class="markstack" aria-label="Claude, Codex, Antigravity"
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-claude);
+                    background: var(--prov-claude-subtle);
+                    border: 1px solid var(--prov-claude-line);
+                  "
+                  >Cl</span
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-codex);
+                    background: var(--prov-codex-subtle);
+                    border: 1px solid var(--prov-codex-line);
+                  "
+                  >Cx</span
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-agy);
+                    background: var(--prov-agy-subtle);
+                    border: 1px solid var(--prov-agy-line);
+                  "
+                  >Ag</span
+                ></span
+              ><span style="margin-left: auto">24:18</span></span
+            >
+          </a>
+          <a class="run-item" href="team.html#plan">
+            <span class="run-item__title">Usage cutoffs in the routing table</span>
+            <span class="run-item__sub"
+              ><svg class="icon icon--sm" style="color: var(--warning)" aria-hidden="true">
+                <use href="#i-alert-circle" /></svg
+              ><span>Plan needs approval</span><span style="margin-left: auto">6 tasks</span></span
+            >
+          </a>
+          <a class="run-item" href="team.html#final">
+            <span class="run-item__title">Port vitest config to workspace mode</span>
+            <span class="run-item__sub"
+              ><svg class="icon icon--sm" style="color: var(--success)" aria-hidden="true">
+                <use href="#i-circle-check" /></svg
+              ><span>Ready to merge</span><span style="margin-left: auto">2h</span></span
+            >
+          </a>
+        </nav>
+
+        <section class="usage" aria-label="Provider usage">
+          <div class="usage__head">
+            <span>Usage</span><span class="faint" style="font-weight: 400">updated 14s ago</span>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="claude"
+                ><span class="prov__mark">Cl</span>Claude</span
+              ><span class="meter__value num">62%</span>
+            </div>
+            <div class="meter" style="--v: 62">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Claude 5 hour window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="62"
+              ></div>
+              <div class="meter__foot"><span>5h window</span><span>resets in 1h 48m</span></div>
+            </div>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="codex"
+                ><span class="prov__mark">Cx</span>Codex</span
+              ><span class="meter__value num">31%</span>
+            </div>
+            <div class="meter" style="--v: 31">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Codex weekly window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="31"
+              ></div>
+              <div class="meter__foot"><span>Weekly</span><span>resets Thu 09:00</span></div>
+            </div>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="agy"
+                ><span class="prov__mark">Ag</span>Antigravity</span
+              ><span class="meter__value num" style="color: var(--warning)">84%</span>
+            </div>
+            <div class="meter" data-level="warn" style="--v: 84">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Antigravity Gemini pool"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="84"
+              ></div>
+              <div class="meter__foot"><span>Gemini pool</span><span>resets in 3h 12m</span></div>
+            </div>
+          </div>
+        </section>
+        <div class="sidebar__foot">
+          <a class="nav-item" href="settings.html" aria-current="page"
+            ><svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
+            ><span class="nav-item__main">Settings</span
+            ><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></a
+          >
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="settings">
+          <nav class="settings__nav" aria-label="Settings sections" data-spy>
+            <h1>Settings</h1>
+            <a class="nav-item" href="#providers" aria-current="true"
+              ><svg class="icon" aria-hidden="true"><use href="#i-bolt" /></svg
+              ><span class="nav-item__main">Providers</span></a
+            >
+            <a class="nav-item" href="#routing"
+              ><svg class="icon" aria-hidden="true"><use href="#i-layers" /></svg
+              ><span class="nav-item__main">Routing</span></a
+            >
+            <a class="nav-item" href="#team"
+              ><svg class="icon" aria-hidden="true"><use href="#i-team" /></svg
+              ><span class="nav-item__main">Team defaults</span></a
+            >
+            <a class="nav-item" href="#preferences"
+              ><svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
+              ><span class="nav-item__main">Preferences</span></a
+            >
+            <a class="nav-item" href="#remote"
+              ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
+              ><span class="nav-item__main">Remote access</span></a
+            >
+          </nav>
+
+          <div class="settings__scroll" data-spy-root>
+            <div class="settings__col">
+              <!-- Providers -->
+              <section class="set-section" id="providers" aria-labelledby="providers-h">
+                <header>
+                  <h2 id="providers-h">Providers</h2>
+                  <p>
+                    Chorus drives the command line tools you already pay for. It starts the official
+                    CLIs and never stores or reads their credentials.
+                  </p>
+                </header>
+                <div class="set-stack">
+                  <article class="pcard" aria-label="Claude">
+                    <div class="pcard__head">
+                      <span class="prov prov--lg" data-p="claude"
+                        ><span class="prov__mark">Cl</span></span
+                      >
+                      <div class="pcard__title">
+                        <strong>Claude</strong><span class="pcard__ver">claude 2.1.337</span>
+                      </div>
+                      <span class="badge badge--success"
+                        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg
+                        >Signed in</span
+                      >
+                      <span class="badge">Max plan</span>
+                      <span class="spacer"></span>
+                      <button class="btn btn--ghost" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>Re-check
+                      </button>
+                      <button
+                        class="switch"
+                        type="button"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Enable Claude"
+                      ></button>
+                    </div>
+                    <div class="pcard__body">
+                      <div class="pcard__col">
+                        <div>
+                          <div class="pcard__label">Models</div>
+                          <div class="models">
+                            <span class="mchip">opus-5.5<small>low to max</small></span>
+                            <span class="mchip">sonnet-5.5<small>low to max</small></span>
+                            <span class="mchip">haiku-5.5<small>low to high</small></span>
+                          </div>
+                        </div>
+                        <div class="field">
+                          <label class="field__label" for="bin-claude">Executable</label
+                          ><input
+                            class="input input--mono"
+                            id="bin-claude"
+                            value="C:\Users\dev\.local\bin\claude.exe"
+                          /><span class="field__help"
+                            >Detected on PATH. Clear the field to detect again.</span
+                          >
+                        </div>
+                      </div>
+                      <div class="pcard__col">
+                        <div>
+                          <div class="pcard__label">Quota windows</div>
+                          <div class="windows">
+                            <div class="meter" style="--v: 62">
+                              <div class="meter__head">
+                                <span>5 hour window</span><span class="meter__value num">62%</span>
+                              </div>
+                              <div
+                                class="meter__track"
+                                role="meter"
+                                aria-label="Claude 5 hour window"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="62"
+                              ></div>
+                              <div class="meter__foot">
+                                <span>Used</span><span>Resets in 1h 48m, at 13:02</span>
+                              </div>
+                            </div>
+                            <div class="meter" style="--v: 28">
+                              <div class="meter__head">
+                                <span>Weekly</span><span class="meter__value num">28%</span>
+                              </div>
+                              <div
+                                class="meter__track"
+                                role="meter"
+                                aria-label="Claude weekly window"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="28"
+                              ></div>
+                              <div class="meter__foot">
+                                <span>Used</span><span>Resets Thu 09:00</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="setting">
+                          <div class="setting__text">
+                            <div class="setting__label" id="lean-claude">Lean profile</div>
+                            <div class="setting__help">
+                              Run with a Chorus-managed config: no user hooks, plugins or skills.
+                            </div>
+                          </div>
+                          <button
+                            class="switch"
+                            type="button"
+                            role="switch"
+                            aria-checked="false"
+                            aria-labelledby="lean-claude"
+                          ></button>
+                        </div>
+                        <div class="setting" style="align-items: center">
+                          <div class="setting__text">
+                            <div class="setting__label" id="max-claude">Max sessions</div>
+                            <div class="setting__help">Open at the same time on this account.</div>
+                          </div>
+                          <div class="stepper-input" role="group" aria-labelledby="max-claude">
+                            <button type="button" aria-label="Fewer">
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-minus" />
+                              </svg></button
+                            ><output>3</output
+                            ><button type="button" aria-label="More">
+                              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+
+                  <article class="pcard" aria-label="Codex">
+                    <div class="pcard__head">
+                      <span class="prov prov--lg" data-p="codex"
+                        ><span class="prov__mark">Cx</span></span
+                      >
+                      <div class="pcard__title">
+                        <strong>Codex</strong><span class="pcard__ver">codex-cli 0.173.0</span>
+                      </div>
+                      <span class="badge badge--success"
+                        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg
+                        >Signed in</span
+                      >
+                      <span class="badge">Pro plan</span>
+                      <span class="spacer"></span>
+                      <button class="btn btn--ghost" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>Re-check
+                      </button>
+                      <button
+                        class="switch"
+                        type="button"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Enable Codex"
+                      ></button>
+                    </div>
+                    <div class="pcard__body">
+                      <div class="pcard__col">
+                        <div>
+                          <div class="pcard__label">Models</div>
+                          <div class="models">
+                            <span class="mchip">gpt-6.2-sol<small>low to max</small></span>
+                            <span class="mchip">gpt-6.2-mini<small>low to high</small></span>
+                          </div>
+                        </div>
+                        <div class="field">
+                          <label class="field__label" for="bin-codex">Executable</label
+                          ><input
+                            class="input input--mono"
+                            id="bin-codex"
+                            value="C:\Users\dev\AppData\Roaming\npm\codex.cmd"
+                          /><span class="field__help"
+                            >Detected on PATH. Clear the field to detect again.</span
+                          >
+                        </div>
+                      </div>
+                      <div class="pcard__col">
+                        <div>
+                          <div class="pcard__label">Quota windows</div>
+                          <div class="windows">
+                            <div class="meter" style="--v: 12">
+                              <div class="meter__head">
+                                <span>5 hour window</span><span class="meter__value num">12%</span>
+                              </div>
+                              <div
+                                class="meter__track"
+                                role="meter"
+                                aria-label="Codex 5 hour window"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="12"
+                              ></div>
+                              <div class="meter__foot">
+                                <span>Used</span><span>Resets in 2h 05m, at 13:19</span>
+                              </div>
+                            </div>
+                            <div class="meter" style="--v: 31">
+                              <div class="meter__head">
+                                <span>Weekly</span><span class="meter__value num">31%</span>
+                              </div>
+                              <div
+                                class="meter__track"
+                                role="meter"
+                                aria-label="Codex weekly window"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="31"
+                              ></div>
+                              <div class="meter__foot">
+                                <span>Used</span><span>Resets Thu 09:00</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="setting">
+                          <div class="setting__text">
+                            <div class="setting__label" id="lean-codex">Lean profile</div>
+                            <div class="setting__help">
+                              Run with a Chorus-managed config: no user hooks, plugins or skills.
+                            </div>
+                          </div>
+                          <button
+                            class="switch"
+                            type="button"
+                            role="switch"
+                            aria-checked="true"
+                            aria-labelledby="lean-codex"
+                          ></button>
+                        </div>
+                        <div class="setting" style="align-items: center">
+                          <div class="setting__text">
+                            <div class="setting__label" id="max-codex">Max sessions</div>
+                            <div class="setting__help">Open at the same time on this account.</div>
+                          </div>
+                          <div class="stepper-input" role="group" aria-labelledby="max-codex">
+                            <button type="button" aria-label="Fewer">
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-minus" />
+                              </svg></button
+                            ><output>3</output
+                            ><button type="button" aria-label="More">
+                              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+
+                  <article class="pcard" aria-label="Antigravity">
+                    <div class="pcard__head">
+                      <span class="prov prov--lg" data-p="agy"
+                        ><span class="prov__mark">Ag</span></span
+                      >
+                      <div class="pcard__title">
+                        <strong>Antigravity</strong><span class="pcard__ver">agy 1.5.24</span>
+                      </div>
+                      <span class="badge badge--success"
+                        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg
+                        >Signed in</span
+                      >
+                      <span class="badge">Google AI Ultra</span>
+                      <span class="spacer"></span>
+                      <button class="btn btn--ghost" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>Re-check
+                      </button>
+                      <button
+                        class="switch"
+                        type="button"
+                        role="switch"
+                        aria-checked="true"
+                        aria-label="Enable Antigravity"
+                      ></button>
+                    </div>
+                    <div class="pcard__body">
+                      <div class="pcard__col">
+                        <div>
+                          <div class="pcard__label">Models</div>
+                          <div class="models">
+                            <span class="mchip">gemini-4-neon-high<small>Gemini pool</small></span>
+                            <span class="mchip">gemini-4-neon-low<small>Gemini pool</small></span>
+                            <span class="mchip"
+                              >claude-sonnet-5.5<small>Third-party pool</small></span
+                            >
+                          </div>
+                        </div>
+                        <div class="field">
+                          <label class="field__label" for="bin-agy">Executable</label
+                          ><input
+                            class="input input--mono"
+                            id="bin-agy"
+                            value="C:\Users\dev\AppData\Local\agy\agy.exe"
+                          /><span class="field__help"
+                            >Detected on PATH. Clear the field to detect again.</span
+                          >
+                        </div>
+                      </div>
+                      <div class="pcard__col">
+                        <div>
+                          <div class="pcard__label">Quota windows</div>
+                          <div class="windows">
+                            <div class="meter" data-level="warn" style="--v: 84">
+                              <div class="meter__head">
+                                <span>Gemini pool</span
+                                ><span class="meter__value num" style="color: var(--warning)"
+                                  >84%</span
+                                >
+                              </div>
+                              <div
+                                class="meter__track"
+                                role="meter"
+                                aria-label="Antigravity Gemini pool"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="84"
+                              ></div>
+                              <div class="meter__foot">
+                                <span>Used. Routing skips this pool at 85%.</span
+                                ><span>Resets in 3h 12m</span>
+                              </div>
+                            </div>
+                            <div class="meter" style="--v: 22">
+                              <div class="meter__head">
+                                <span>Third-party pool</span
+                                ><span class="meter__value num">22%</span>
+                              </div>
+                              <div
+                                class="meter__track"
+                                role="meter"
+                                aria-label="Antigravity third-party pool"
+                                aria-valuemin="0"
+                                aria-valuemax="100"
+                                aria-valuenow="22"
+                              ></div>
+                              <div class="meter__foot">
+                                <span>Used</span><span>Resets Mon 00:00</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="setting">
+                          <div class="setting__text">
+                            <div class="setting__label" id="lean-agy">Lean profile</div>
+                            <div class="setting__help">
+                              Run with a Chorus-managed config: no user hooks, plugins or skills.
+                            </div>
+                          </div>
+                          <button
+                            class="switch"
+                            type="button"
+                            role="switch"
+                            aria-checked="false"
+                            aria-labelledby="lean-agy"
+                          ></button>
+                        </div>
+                        <div class="setting" style="align-items: center">
+                          <div class="setting__text">
+                            <div class="setting__label" id="max-agy">Max sessions</div>
+                            <div class="setting__help">Open at the same time on this account.</div>
+                          </div>
+                          <div class="stepper-input" role="group" aria-labelledby="max-agy">
+                            <button type="button" aria-label="Fewer">
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-minus" />
+                              </svg></button
+                            ><output>2</output
+                            ><button type="button" aria-label="More">
+                              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+
+                  <div
+                    class="card card--dashed"
+                    style="
+                      display: flex;
+                      align-items: center;
+                      gap: var(--sp-6);
+                      padding: var(--sp-6) var(--sp-7);
+                    "
+                  >
+                    <svg class="icon icon--lg" style="color: var(--text-3)" aria-hidden="true">
+                      <use href="#i-plus" />
+                    </svg>
+                    <div style="flex: 1">
+                      <div style="font-weight: 600">Add another agent</div>
+                      <div class="muted" style="font-size: var(--fs-2)">
+                        Any agent that speaks the Agent Client Protocol, for example OpenCode, or a
+                        second account of a provider above.
+                      </div>
+                    </div>
+                    <button class="btn" type="button">Add agent</button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Routing -->
+              <section class="set-section" id="routing" aria-labelledby="routing-h">
+                <header>
+                  <h2 id="routing-h">Routing table</h2>
+                  <p>
+                    For each difficulty, the first model that has quota and a free session slot gets
+                    the task. Drag to reorder. Reviewers always read only, and never run on the
+                    worker's provider.
+                  </p>
+                </header>
+                <div class="routes" role="table" aria-label="Routing table">
+                  <div class="route" role="row">
+                    <div class="route__name" role="rowheader">
+                      <span class="level" data-level="1"
+                        ><span class="level__bars" aria-hidden="true"
+                          ><i></i><i></i><i></i><i></i></span
+                        >Easy</span
+                      >
+                    </div>
+                    <div class="route__chips" role="cell">
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">1</span
+                        ><span class="prov prov--mark-only" data-p="agy"
+                          ><span class="prov__mark">Ag</span></span
+                        ><span class="rchip__name">gemini-4-neon-high</span
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gemini-4-neon-high from Easy"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">2</span
+                        ><span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="rchip__name">gpt-6.2-sol</span><small>low</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gpt-6.2-sol from Easy"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">3</span
+                        ><span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="rchip__name">sonnet-5.5</span><small>low</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove sonnet-5.5 from Easy"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <button class="btn btn--ghost route__add" type="button">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg
+                        >Add
+                      </button>
+                    </div>
+                  </div>
+                  <div class="route" role="row">
+                    <div class="route__name" role="rowheader">
+                      <span class="level" data-level="2"
+                        ><span class="level__bars" aria-hidden="true"
+                          ><i></i><i></i><i></i><i></i></span
+                        >Medium</span
+                      >
+                    </div>
+                    <div class="route__chips" role="cell">
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">1</span
+                        ><span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="rchip__name">opus-5.5</span><small>high</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove opus-5.5 from Medium"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">2</span
+                        ><span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="rchip__name">gpt-6.2-sol</span><small>medium</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gpt-6.2-sol from Medium"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">3</span
+                        ><span class="prov prov--mark-only" data-p="agy"
+                          ><span class="prov__mark">Ag</span></span
+                        ><span class="rchip__name">gemini-4-neon-high</span
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gemini-4-neon-high from Medium"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <button class="btn btn--ghost route__add" type="button">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg
+                        >Add
+                      </button>
+                    </div>
+                  </div>
+                  <div class="route" role="row">
+                    <div class="route__name" role="rowheader">
+                      <span class="level" data-level="3"
+                        ><span class="level__bars" aria-hidden="true"
+                          ><i></i><i></i><i></i><i></i></span
+                        >Hard</span
+                      >
+                    </div>
+                    <div class="route__chips" role="cell">
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">1</span
+                        ><span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="rchip__name">gpt-6.2-sol</span><small>xhigh</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gpt-6.2-sol from Hard"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">2</span
+                        ><span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="rchip__name">opus-5.5</span><small>xhigh</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove opus-5.5 from Hard"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">3</span
+                        ><span class="prov prov--mark-only" data-p="agy"
+                          ><span class="prov__mark">Ag</span></span
+                        ><span class="rchip__name">gemini-4-neon-high</span
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gemini-4-neon-high from Hard"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <button class="btn btn--ghost route__add" type="button">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg
+                        >Add
+                      </button>
+                    </div>
+                  </div>
+                  <div class="route" role="row">
+                    <div class="route__name" role="rowheader">
+                      <span class="level" data-level="4"
+                        ><span class="level__bars" aria-hidden="true"
+                          ><i></i><i></i><i></i><i></i></span
+                        >Hardest</span
+                      >
+                    </div>
+                    <div class="route__chips" role="cell">
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">1</span
+                        ><span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="rchip__name">opus-5.5</span><small>max</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove opus-5.5 from Hardest"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">2</span
+                        ><span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="rchip__name">gpt-6.2-sol</span><small>max</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gpt-6.2-sol from Hardest"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <button class="btn btn--ghost route__add" type="button">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg
+                        >Add
+                      </button>
+                    </div>
+                  </div>
+                  <div class="route" role="row">
+                    <div class="route__name" role="rowheader">
+                      <svg
+                        class="icon"
+                        style="margin-right: 8px; color: var(--text-2)"
+                        aria-hidden="true"
+                      >
+                        <use href="#i-eye" /></svg
+                      >Reviewers
+                    </div>
+                    <div class="route__chips" role="cell">
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">1</span
+                        ><span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="rchip__name">gpt-6.2-sol</span><small>high</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gpt-6.2-sol from Reviewers"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">2</span
+                        ><span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="rchip__name">opus-5.5</span><small>high</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove opus-5.5 from Reviewers"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">3</span
+                        ><span class="prov prov--mark-only" data-p="agy"
+                          ><span class="prov__mark">Ag</span></span
+                        ><span class="rchip__name">gemini-4-neon-high</span
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gemini-4-neon-high from Reviewers"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <button class="btn btn--ghost route__add" type="button">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg
+                        >Add
+                      </button>
+                    </div>
+                  </div>
+                  <div class="route" role="row">
+                    <div class="route__name" role="rowheader">
+                      <svg
+                        class="icon"
+                        style="margin-right: 8px; color: var(--text-2)"
+                        aria-hidden="true"
+                      >
+                        <use href="#i-flag" /></svg
+                      >Judges
+                    </div>
+                    <div class="route__chips" role="cell">
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">1</span
+                        ><span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="rchip__name">opus-5.5</span><small>xhigh</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove opus-5.5 from Judges"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <span class="rchip"
+                        ><span class="rchip__grip"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-grip" /></svg></span
+                        ><span class="rchip__n">2</span
+                        ><span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="rchip__name">gpt-6.2-sol</span><small>xhigh</small
+                        ><button
+                          class="icon-btn"
+                          type="button"
+                          aria-label="Remove gpt-6.2-sol from Judges"
+                        >
+                          <svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-x" />
+                          </svg></button
+                      ></span>
+                      <button class="btn btn--ghost route__add" type="button">
+                        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg
+                        >Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="notice" data-kind="info" style="margin-top: var(--sp-5)">
+                  <svg class="icon" aria-hidden="true"><use href="#i-info" /></svg
+                  ><span
+                    >Antigravity is at 84% of its Gemini pool. With a cutoff of 85%, the router will
+                    skip it for the rest of this window.</span
+                  >
+                </div>
+              </section>
+
+              <!-- Team defaults -->
+              <section class="set-section" id="team" aria-labelledby="team-h">
+                <header>
+                  <h2 id="team-h">Team defaults</h2>
+                  <p>
+                    Applied to every new team run. You can change them for a single run on the plan
+                    screen.
+                  </p>
+                </header>
+                <div class="card">
+                  <div class="form-grid">
+                    <div class="field">
+                      <span class="field__label" id="cond-l">Conductor</span
+                      ><button
+                        class="assignee"
+                        type="button"
+                        aria-labelledby="cond-l"
+                        style="height: var(--h-control-lg)"
+                      >
+                        <span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        >opus-5.5<small>xhigh</small><span class="spacer"></span
+                        ><svg class="icon icon--sm" aria-hidden="true">
+                          <use href="#i-chevron-down" />
+                        </svg></button
+                      ><span class="field__help">Plans the run and writes the final summary.</span>
+                    </div>
+                    <div class="field">
+                      <label class="field__label" for="cutoff">Usage cutoff</label>
+                      <div class="input-wrap">
+                        <input
+                          class="input num"
+                          id="cutoff"
+                          value="85"
+                          inputmode="numeric"
+                          style="padding-right: 36px"
+                        /><span class="faint" style="position: absolute; right: 12px">%</span>
+                      </div>
+                      <span class="field__help"
+                        >Skip an account when its busiest window reaches this.</span
+                      >
+                    </div>
+                    <div class="setting" style="align-items: center">
+                      <div class="setting__text">
+                        <div class="setting__label" id="par-l">Parallel tasks</div>
+                        <div class="setting__help">Workers running at once.</div>
+                      </div>
+                      <div class="stepper-input" role="group" aria-labelledby="par-l">
+                        <button type="button" aria-label="Fewer">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>3</output
+                        ><button type="button" aria-label="More">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting" style="align-items: center">
+                      <div class="setting__text">
+                        <div class="setting__label" id="rev-l">Reviewers per task</div>
+                        <div class="setting__help">Each on a different provider.</div>
+                      </div>
+                      <div class="stepper-input" role="group" aria-labelledby="rev-l">
+                        <button type="button" aria-label="Fewer">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>2</output
+                        ><button type="button" aria-label="More">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting" style="align-items: center">
+                      <div class="setting__text">
+                        <div class="setting__label" id="rounds-l">Review rounds</div>
+                        <div class="setting__help">Then the task goes to you.</div>
+                      </div>
+                      <div class="stepper-input" role="group" aria-labelledby="rounds-l">
+                        <button type="button" aria-label="Fewer">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>3</output
+                        ><button type="button" aria-label="More">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting" style="align-items: center">
+                      <div class="setting__text">
+                        <div class="setting__label" id="pass-l">Pass score</div>
+                        <div class="setting__help">Every reviewer must reach it.</div>
+                      </div>
+                      <div class="stepper-input" role="group" aria-labelledby="pass-l">
+                        <button type="button" aria-label="Lower">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>80</output
+                        ><button type="button" aria-label="Higher">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting" style="align-items: center">
+                      <div class="setting__text">
+                        <div class="setting__label" id="pa-l">Approve the plan first</div>
+                        <div class="setting__help">Pause after planning.</div>
+                      </div>
+                      <button
+                        class="switch"
+                        type="button"
+                        role="switch"
+                        aria-checked="true"
+                        aria-labelledby="pa-l"
+                      ></button>
+                    </div>
+                    <div class="setting" style="align-items: center">
+                      <div class="setting__text">
+                        <div class="setting__label" id="fa-l">Approve before merging</div>
+                        <div class="setting__help">Pause after the checks pass.</div>
+                      </div>
+                      <button
+                        class="switch"
+                        type="button"
+                        role="switch"
+                        aria-checked="true"
+                        aria-labelledby="fa-l"
+                      ></button>
+                    </div>
+                    <div class="field field--wide">
+                      <label class="field__label" for="check">Check command</label
+                      ><input
+                        class="input input--mono"
+                        id="check"
+                        value="pnpm run build && pnpm run lint && pnpm run test"
+                      /><span class="field__help"
+                        >Runs on the integration branch. A failure starts a fixer task.</span
+                      >
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Preferences -->
+              <section class="set-section" id="preferences" aria-labelledby="pref-h">
+                <header>
+                  <h2 id="pref-h">Preferences</h2>
+                </header>
+                <div class="prefs">
+                  <div class="pref">
+                    <div class="setting__text">
+                      <div class="setting__label" id="theme-l">Theme</div>
+                      <div class="setting__help">
+                        System follows Windows. The toggle in the title bar switches it for this
+                        session.
+                      </div>
+                    </div>
+                    <div class="seg" role="group" aria-labelledby="theme-l">
+                      <button type="button" aria-pressed="false">System</button
+                      ><button type="button" aria-pressed="false">Light</button
+                      ><button type="button" aria-pressed="true">Dark</button>
+                    </div>
+                  </div>
+                  <div class="pref">
+                    <div class="setting__text">
+                      <div class="setting__label" id="stream-l">Streaming</div>
+                      <div class="setting__help">
+                        Paragraph shows text as each markdown block completes, at most every 400 ms.
+                        Turn shows it when the turn ends.
+                      </div>
+                    </div>
+                    <div class="seg" role="group" aria-labelledby="stream-l">
+                      <button type="button" aria-pressed="true">Paragraph</button
+                      ><button type="button" aria-pressed="false">Turn</button>
+                    </div>
+                  </div>
+                  <div class="pref">
+                    <div class="setting__text">
+                      <div class="setting__label" id="send-l">Send key</div>
+                      <div class="setting__help">The other key inserts a new line.</div>
+                    </div>
+                    <div class="seg" role="group" aria-labelledby="send-l">
+                      <button type="button" aria-pressed="true">Enter</button
+                      ><button type="button" aria-pressed="false">Ctrl+Enter</button>
+                    </div>
+                  </div>
+                  <div class="pref">
+                    <div class="setting__text">
+                      <div class="setting__label" id="mode-l">Default permission mode</div>
+                      <div class="setting__help">
+                        What a new thread may do without asking. Shift+Tab cycles it in the
+                        composer.
+                      </div>
+                    </div>
+                    <div class="seg" role="group" aria-labelledby="mode-l">
+                      <button type="button" aria-pressed="false">Plan</button
+                      ><button type="button" aria-pressed="true">Ask</button
+                      ><button type="button" aria-pressed="false">Edits</button
+                      ><button type="button" aria-pressed="false">Auto</button
+                      ><button type="button" aria-pressed="false">Full</button>
+                    </div>
+                  </div>
+                  <div class="pref">
+                    <div class="setting__text">
+                      <div class="setting__label" id="notif-l">Notifications</div>
+                      <div class="setting__help">
+                        When a turn needs approval or a team run reaches a gate.
+                      </div>
+                    </div>
+                    <button
+                      class="switch"
+                      type="button"
+                      role="switch"
+                      aria-checked="true"
+                      aria-labelledby="notif-l"
+                    ></button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Remote -->
+              <section class="set-section" id="remote" aria-labelledby="remote-h">
+                <header>
+                  <h2 id="remote-h">Remote access</h2>
+                  <p>
+                    Use Chorus from your phone over your local network or Tailscale. Every device
+                    pairs once with a code and gets its own token.
+                  </p>
+                </header>
+                <div class="set-stack">
+                  <div class="prefs">
+                    <div class="pref">
+                      <div class="setting__text">
+                        <div class="setting__label" id="remote-l">Allow other devices</div>
+                        <div class="setting__help">
+                          Chorus also listens on the address below. It stays off until you turn it
+                          on.
+                        </div>
+                      </div>
+                      <button
+                        class="switch"
+                        type="button"
+                        role="switch"
+                        aria-checked="true"
+                        aria-labelledby="remote-l"
+                      ></button>
+                    </div>
+                    <div
+                      class="pref"
+                      style="grid-template-columns: minmax(0, 1fr) 120px; align-items: start"
+                    >
+                      <div class="field">
+                        <label class="field__label" for="host">Address</label
+                        ><input class="input input--mono" id="host" value="100.84.12.7" /><span
+                          class="field__help"
+                          >A Tailscale address, found on this machine.</span
+                        >
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="port">Port</label
+                        ><input
+                          class="input input--mono num"
+                          id="port"
+                          value="4317"
+                          inputmode="numeric"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="pair" role="group" aria-label="Pair a device">
+                    <div class="stack" style="gap: var(--sp-5)">
+                      <div>
+                        <div class="setting__label">Pairing code</div>
+                        <div class="setting__help">
+                          On your phone, open
+                          <span class="mono">http://100.84.12.7:4317/pair</span> and enter this
+                          code.
+                        </div>
+                      </div>
+                      <div class="row" style="gap: var(--sp-5)">
+                        <span class="pair__code" aria-label="K 7 Q, 4 X M">K7Q-4XM</span
+                        ><span class="state"
+                          ><svg class="icon icon--sm" aria-hidden="true">
+                            <use href="#i-clock" /></svg
+                          ><span class="num">Expires in 04:32</span></span
+                        >
+                      </div>
+                    </div>
+                    <div class="stack" style="align-items: stretch">
+                      <button class="btn" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>Copy link
+                      </button>
+                      <button class="btn btn--ghost" type="button">
+                        <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>New code
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="prefs">
+                    <div class="pref" style="padding-bottom: var(--sp-4)">
+                      <div class="setting__label">Paired devices</div>
+                      <span class="faint num">2</span>
+                    </div>
+                    <div class="device">
+                      <span class="device__icon"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
+                      ></span>
+                      <div style="min-width: 0">
+                        <div style="font-weight: 500">Pixel 9</div>
+                        <div class="faint" style="font-size: var(--fs-1)">
+                          Installed as an app &middot; paired Dec 2
+                        </div>
+                      </div>
+                      <span class="state state--ok"
+                        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-wifi" /></svg
+                        >Online</span
+                      ><button class="btn btn--ghost" type="button">Revoke</button>
+                    </div>
+                    <div class="device">
+                      <span class="device__icon"
+                        ><svg class="icon" aria-hidden="true"><use href="#i-phone" /></svg
+                      ></span>
+                      <div style="min-width: 0">
+                        <div style="font-weight: 500">Surface Laptop browser</div>
+                        <div class="faint" style="font-size: var(--fs-1)">
+                          Last seen yesterday &middot; paired Nov 28
+                        </div>
+                      </div>
+                      <span class="state">Offline</span
+                      ><button class="btn btn--ghost" type="button">Revoke</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="toast-dock">
+      <div class="toast" data-kind="success" role="status">
+        <svg class="icon toast__icon" aria-hidden="true"><use href="#i-circle-check" /></svg>
+        <div class="toast__body">
+          <div class="toast__title">Antigravity re-checked</div>
+          <div class="toast__text">agy 1.5.24, signed in. Gemini pool is at 84%.</div>
+        </div>
+        <button class="icon-btn" type="button" aria-label="Dismiss">
+          <svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>
+        </button>
+      </div>
+    </div>
+  </body>
+</html>

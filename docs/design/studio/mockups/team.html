@@ -1,0 +1,2047 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chorus Studio: Team run</title>
+    <script src="mock.js"></script>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="../screens.css" />
+  </head>
+  <body>
+    <header class="mockbar">
+      <a href="../index.html"
+        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-arrow-left" /></svg>Gallery</a
+      >
+      <span class="mockbar__sep"></span>
+      <span class="mockbar__title">Team run</span>
+      <div class="seg" role="tablist" aria-label="Run state shown in this mockup">
+        <button
+          type="button"
+          role="tab"
+          data-tab-group="state"
+          data-tab="plan"
+          data-tab-hash
+          aria-selected="false"
+        >
+          Plan gate
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-tab-group="state"
+          data-tab="running"
+          aria-selected="true"
+        >
+          Running
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-tab-group="state"
+          data-tab="final"
+          aria-selected="false"
+        >
+          Final gate
+        </button>
+      </div>
+      <span class="spacer"></span>
+      <button class="theme-toggle" type="button" data-theme-toggle>
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-moon" /></svg
+        ><span data-theme-label>Dark</span>
+      </button>
+    </header>
+
+    <div class="app app--no-panel">
+      <aside class="sidebar" aria-label="Projects and runs">
+        <div class="sidebar__head">
+          <div class="brand">
+            <span class="brand__mark" aria-hidden="true"><i></i><i></i><i></i></span>Chorus
+          </div>
+          <span class="spacer"></span>
+          <button class="icon-btn" type="button" aria-label="Collapse sidebar (Ctrl+B)">
+            <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
+          </button>
+        </div>
+        <div class="sidebar__actions">
+          <button class="btn" type="button" style="justify-content: flex-start; width: 100%">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New thread<span
+              class="spacer"
+            ></span
+            ><span class="keys"><kbd>Ctrl</kbd><kbd>N</kbd></span>
+          </button>
+          <button class="jump" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+            ><span>Search or jump to</span><span class="keys"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+          </button>
+        </div>
+
+        <nav class="sidebar__scroll" aria-label="Threads">
+          <div class="side-label">
+            <span>Projects</span
+            ><button class="icon-btn" type="button" aria-label="Add project">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
+          </div>
+
+          <button class="nav-item" type="button" aria-expanded="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">chorus</span><span class="nav-item__meta">6</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+          </button>
+          <div class="nav-children">
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                ><span class="prov__mark">Cl</span></span
+              >
+              <span class="nav-item__main">Backpressure on the thread event stream</span>
+              <span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="codex"
+                ><span class="prov__mark">Cx</span></span
+              >
+              <span class="nav-item__main">Replay harness for Codex fixtures</span>
+              <svg
+                class="icon"
+                style="color: var(--warning)"
+                role="img"
+                aria-label="Waiting for approval"
+              >
+                <use href="#i-alert-circle" />
+              </svg>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="agy"
+                ><span class="prov__mark">Ag</span></span
+              >
+              <span class="nav-item__main">Device tokens for the pairing flow</span>
+              <span class="nav-item__meta">2h</span>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                ><span class="prov__mark">Cl</span></span
+              >
+              <span class="nav-item__main">Flaky checkpoint ref test</span>
+              <span class="nav-item__meta">1d</span>
+            </a>
+          </div>
+
+          <button class="nav-item" type="button" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">ledgerline</span><span class="nav-item__meta">4</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+          <button class="nav-item" type="button" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">harbor-site</span><span class="nav-item__meta">2</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+
+          <div class="side-label">
+            <span>Team runs</span
+            ><button class="icon-btn" type="button" aria-label="New team run (Ctrl+Shift+N)">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
+          </div>
+          <a class="run-item" href="team.html" aria-current="true">
+            <span class="run-item__title">Resume and backpressure for the event stream</span>
+            <span class="run-item__sub" data-run-state="running"
+              ><span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span
+              ><span>2 of 7 merged</span
+              ><span class="markstack" aria-label="Claude, Codex, Antigravity"
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-claude);
+                    background: var(--prov-claude-subtle);
+                    border: 1px solid var(--prov-claude-line);
+                  "
+                  >Cl</span
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-codex);
+                    background: var(--prov-codex-subtle);
+                    border: 1px solid var(--prov-codex-line);
+                  "
+                  >Cx</span
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-agy);
+                    background: var(--prov-agy-subtle);
+                    border: 1px solid var(--prov-agy-line);
+                  "
+                  >Ag</span
+                ></span
+              ><span style="margin-left: auto">24:18</span></span
+            ><span class="run-item__sub" data-run-state="plan" hidden
+              ><svg class="icon icon--sm" style="color: var(--warning)" aria-hidden="true">
+                <use href="#i-alert-circle" /></svg
+              ><span>Plan needs approval</span><span style="margin-left: auto">7 tasks</span></span
+            ><span class="run-item__sub" data-run-state="final" hidden
+              ><svg class="icon icon--sm" style="color: var(--success)" aria-hidden="true">
+                <use href="#i-circle-check" /></svg
+              ><span>Ready to merge</span><span style="margin-left: auto">58:42</span></span
+            >
+          </a>
+          <a class="run-item" href="team.html#plan">
+            <span class="run-item__title">Usage cutoffs in the routing table</span>
+            <span class="run-item__sub"
+              ><svg class="icon icon--sm" style="color: var(--warning)" aria-hidden="true">
+                <use href="#i-alert-circle" /></svg
+              ><span>Plan needs approval</span><span style="margin-left: auto">6 tasks</span></span
+            >
+          </a>
+          <a class="run-item" href="team.html#final">
+            <span class="run-item__title">Port vitest config to workspace mode</span>
+            <span class="run-item__sub"
+              ><svg class="icon icon--sm" style="color: var(--success)" aria-hidden="true">
+                <use href="#i-circle-check" /></svg
+              ><span>Ready to merge</span><span style="margin-left: auto">2h</span></span
+            >
+          </a>
+        </nav>
+
+        <section class="usage" aria-label="Provider usage">
+          <div class="usage__head">
+            <span>Usage</span><span class="faint" style="font-weight: 400">updated 14s ago</span>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="claude"
+                ><span class="prov__mark">Cl</span>Claude</span
+              ><span class="meter__value num">62%</span>
+            </div>
+            <div class="meter" style="--v: 62">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Claude 5 hour window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="62"
+              ></div>
+              <div class="meter__foot"><span>5h window</span><span>resets in 1h 48m</span></div>
+            </div>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="codex"
+                ><span class="prov__mark">Cx</span>Codex</span
+              ><span class="meter__value num">31%</span>
+            </div>
+            <div class="meter" style="--v: 31">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Codex weekly window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="31"
+              ></div>
+              <div class="meter__foot"><span>Weekly</span><span>resets Thu 09:00</span></div>
+            </div>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="agy"
+                ><span class="prov__mark">Ag</span>Antigravity</span
+              ><span class="meter__value num" style="color: var(--warning)">84%</span>
+            </div>
+            <div class="meter" data-level="warn" style="--v: 84">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Antigravity Gemini pool"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="84"
+              ></div>
+              <div class="meter__foot"><span>Gemini pool</span><span>resets in 3h 12m</span></div>
+            </div>
+          </div>
+        </section>
+        <div class="sidebar__foot">
+          <a class="nav-item" href="settings.html"
+            ><svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
+            ><span class="nav-item__main">Settings</span
+            ><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></a
+          >
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- =========================== RUNNING =========================== -->
+        <section
+          class="team"
+          data-panel-group="state"
+          data-panel="running"
+          aria-label="Team run, running"
+        >
+          <header class="run-head">
+            <div class="run-head__top">
+              <span class="mono">run-0412</span><span>in</span
+              ><span class="row"
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-folder" /></svg
+                >chorus</span
+              >
+              <span class="badge badge--accent"
+                ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Running</span
+              >
+              <span class="spacer"></span>
+              <button class="btn btn--ghost" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg>Pause
+              </button>
+              <button class="btn btn--ghost" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>Cancel run
+              </button>
+            </div>
+            <div class="run-head__main">
+              <div>
+                <h1 class="run-title">Resume and backpressure for the event stream</h1>
+                <p class="run-goal">
+                  Make the event stream survive slow clients and reconnects: backpressure on the
+                  server, resume from the last seq in the web client, tests for both.
+                </p>
+              </div>
+              <div class="metrics">
+                <div>
+                  <div class="metric__label">Elapsed</div>
+                  <div class="metric__value">24:18</div>
+                </div>
+                <div>
+                  <div class="metric__label">Merged</div>
+                  <div class="metric__value">2 <small>of 7</small></div>
+                </div>
+                <div>
+                  <div class="metric__label">Agents working</div>
+                  <div class="metric__value">4 <small>of 7</small></div>
+                </div>
+                <div class="quota" role="group" aria-label="Quota used by this run">
+                  <div class="meter" style="--v: 11">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="claude"
+                        ><span class="prov__mark">Cl</span>5h window</span
+                      ><span class="meter__value num">+11%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Claude 5 hour window used by this run"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="11"
+                    ></div>
+                  </div>
+                  <div class="meter" style="--v: 6">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="codex"
+                        ><span class="prov__mark">Cx</span>Weekly</span
+                      ><span class="meter__value num">+6%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Codex weekly window used by this run"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="6"
+                    ></div>
+                  </div>
+                  <div class="meter" style="--v: 9">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="agy"
+                        ><span class="prov__mark">Ag</span>Gemini pool</span
+                      ><span class="meter__value num">+9%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Antigravity Gemini pool used by this run"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="9"
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <nav class="phases" aria-label="Run phases">
+              <span class="phase" data-state="done"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg>Plan<span
+                  class="phase__sub"
+                  >approved 10:50</span
+                ></span
+              >
+              <span class="phase" data-state="active"
+                ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Execute<span
+                  class="phase__sub"
+                  >2 of 7 merged</span
+                ></span
+              >
+              <span class="phase"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed" /></svg
+                >Integrate</span
+              >
+              <span class="phase"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed" /></svg>Final
+                approval</span
+              >
+            </nav>
+          </header>
+
+          <div class="team__body">
+            <div class="team__work">
+              <section aria-labelledby="board-h">
+                <div class="section-head">
+                  <h2 id="board-h">Tasks</h2>
+                  <span class="faint num">7 total</span><span class="spacer"></span>
+                  <div class="seg" role="group" aria-label="Group tasks">
+                    <button type="button" aria-pressed="true">By status</button
+                    ><button type="button" aria-pressed="false">By agent</button
+                    ><button type="button" aria-pressed="false">Graph</button>
+                  </div>
+                </div>
+                <div class="board">
+                  <div class="col" aria-label="Waiting">
+                    <div class="col__head">
+                      <svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-circle-dashed" /></svg
+                      >Waiting<span class="col__count">2</span>
+                    </div>
+                    <article class="task" data-status="pending">
+                      <div class="task__top">
+                        <span class="task__id">T6</span
+                        ><span class="level" data-level="1" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                          >Easy</span
+                        >
+                      </div>
+                      <div class="task__title">Tune the heartbeat around the new constants</div>
+                      <div class="task__foot">
+                        <span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><span class="truncate">After T3</span>
+                      </div>
+                    </article>
+                    <article class="task" data-status="pending">
+                      <div class="task__top">
+                        <span class="task__id">T7</span
+                        ><span class="level" data-level="1" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                          >Easy</span
+                        >
+                      </div>
+                      <div class="task__title">Document resume in the stream protocol</div>
+                      <div class="task__foot">
+                        <span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><span class="truncate">After T4</span>
+                      </div>
+                    </article>
+                  </div>
+
+                  <div class="col" aria-label="Working">
+                    <div class="col__head">
+                      <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Working<span
+                        class="col__count"
+                        >2</span
+                      >
+                    </div>
+                    <article class="task" data-status="running">
+                      <div class="task__top">
+                        <span class="task__id">T3</span
+                        ><span class="level" data-level="1" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                          >Easy</span
+                        >
+                      </div>
+                      <div class="task__title">Apply the same guard in replayTail</div>
+                      <div class="task__foot">
+                        <span class="prov prov--mark-only" data-p="agy"
+                          ><span class="prov__mark">Ag</span></span
+                        ><span class="truncate">Editing replayTail.ts</span>
+                      </div>
+                    </article>
+                    <article class="task" data-status="running">
+                      <div class="task__top">
+                        <span class="task__id">T4</span
+                        ><span class="badge badge--outline">best of 2</span
+                        ><span class="level" data-level="3" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                          >Hard</span
+                        >
+                      </div>
+                      <div class="task__title">Resume the web stream from the last seq</div>
+                      <div class="task__foot">
+                        <span class="markstack" style="gap: 3px"
+                          ><span
+                            class="prov__mark"
+                            style="
+                              color: var(--prov-claude);
+                              background: var(--prov-claude-subtle);
+                              border: 1px solid var(--prov-claude-line);
+                            "
+                            >Cl</span
+                          ><span
+                            class="prov__mark"
+                            style="
+                              color: var(--prov-codex);
+                              background: var(--prov-codex-subtle);
+                              border: 1px solid var(--prov-codex-line);
+                            "
+                            >Cx</span
+                          ></span
+                        ><span class="truncate">Judge picks next</span>
+                      </div>
+                    </article>
+                  </div>
+
+                  <div class="col" aria-label="In review">
+                    <div class="col__head">
+                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-eye" /></svg>In
+                      review<span class="col__count">1</span>
+                    </div>
+                    <article class="task" data-status="review">
+                      <div class="task__top">
+                        <span class="task__id">T5</span
+                        ><span class="badge badge--warning">Round 1 of 3</span
+                        ><span class="level" data-level="2" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                        ></span>
+                      </div>
+                      <div class="task__title">Integration test with a throttled client</div>
+                      <div class="task__foot">
+                        <span class="markstack" style="gap: 3px"
+                          ><span
+                            class="prov__mark"
+                            style="
+                              color: var(--prov-claude);
+                              background: var(--prov-claude-subtle);
+                              border: 1px solid var(--prov-claude-line);
+                            "
+                            >Cl</span
+                          ><span
+                            class="prov__mark"
+                            style="
+                              color: var(--prov-agy);
+                              background: var(--prov-agy-subtle);
+                              border: 1px solid var(--prov-agy-line);
+                            "
+                            >Ag</span
+                          ></span
+                        ><span class="truncate">1 of 2 verdicts</span>
+                      </div>
+                    </article>
+                  </div>
+
+                  <div class="col" aria-label="Merged">
+                    <div class="col__head">
+                      <svg class="icon icon--sm" style="color: var(--success)" aria-hidden="true">
+                        <use href="#i-merge" /></svg
+                      >Merged<span class="col__count">2</span>
+                    </div>
+                    <article class="task" data-status="merged">
+                      <div class="task__top">
+                        <span class="task__id">T1</span
+                        ><span class="level" data-level="2" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                        ></span>
+                      </div>
+                      <div class="task__title">Add a drain wait to the WebSocket pump</div>
+                      <div class="task__foot">
+                        <span class="prov prov--mark-only" data-p="claude"
+                          ><span class="prov__mark">Cl</span></span
+                        ><svg
+                          class="icon icon--sm"
+                          style="color: var(--success)"
+                          aria-hidden="true"
+                        >
+                          <use href="#i-check" /></svg
+                        ><span class="num">92 and 88</span>
+                      </div>
+                    </article>
+                    <article class="task" data-status="merged">
+                      <div class="task__top">
+                        <span class="task__id">T2</span
+                        ><span class="level" data-level="1" style="margin-left: auto"
+                          ><span class="level__bars" aria-hidden="true"
+                            ><i></i><i></i><i></i><i></i></span
+                        ></span>
+                      </div>
+                      <div class="task__title">
+                        Script to replay a session through a slow client
+                      </div>
+                      <div class="task__foot">
+                        <span class="prov prov--mark-only" data-p="codex"
+                          ><span class="prov__mark">Cx</span></span
+                        ><svg
+                          class="icon icon--sm"
+                          style="color: var(--success)"
+                          aria-hidden="true"
+                        >
+                          <use href="#i-check" /></svg
+                        ><span class="num">90 and 86</span>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </section>
+
+              <section aria-labelledby="rev-h">
+                <div class="section-head">
+                  <h2 id="rev-h">Reviews</h2>
+                  <span class="faint"
+                    >T5 integration test with a throttled client, round 1 of 3</span
+                  ><span class="spacer"></span
+                  ><span class="faint"
+                    >Pass needs <span class="num">80</span> from every reviewer</span
+                  >
+                </div>
+                <div class="verdicts">
+                  <article
+                    class="verdict"
+                    data-decision="fail"
+                    aria-label="Verdict from Claude: fail, 71"
+                  >
+                    <div class="verdict__head">
+                      <span class="prov prov--stacked" data-p="claude"
+                        ><span class="prov__mark">Cl</span
+                        ><span class="prov__who"
+                          ><span>Claude</span><span class="prov__model">opus-5.5</span></span
+                        ></span
+                      >
+                      <span class="spacer"></span>
+                      <span class="badge badge--danger"
+                        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-x" /></svg
+                        >Fail</span
+                      >
+                    </div>
+                    <div class="verdict__body">
+                      <div class="score">
+                        <span class="score__num">71</span><span class="score__of">/ 100</span>
+                        <div
+                          class="scorebar"
+                          data-pass="false"
+                          style="--v: 71; --pass: 80%"
+                          role="img"
+                          aria-label="Score 71, pass at 80"
+                        ></div>
+                      </div>
+                      <p style="font-size: var(--fs-2); line-height: 1.5">
+                        The test passes for the right reason but depends on real timers, so it will
+                        flake on a loaded CI machine.
+                      </p>
+                      <ul class="issues">
+                        <li class="issue">
+                          <span class="badge badge--danger">major</span
+                          ><span
+                            >Waits for the drain with <code class="code">setTimeout</code>. Use fake
+                            timers and advance the clock.</span
+                          ><span class="issue__loc">api/wsHandler.slow.test.ts:44</span>
+                        </li>
+                        <li class="issue">
+                          <span class="badge">minor</span
+                          ><span
+                            >Unused import <code class="code">once</code> from
+                            <code class="code">node:events</code>.</span
+                          ><span class="issue__loc">api/wsHandler.slow.test.ts:3</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </article>
+                  <article class="verdict" aria-label="Verdict from Antigravity, in progress">
+                    <div class="verdict__head">
+                      <span class="prov prov--stacked" data-p="agy"
+                        ><span class="prov__mark">Ag</span
+                        ><span class="prov__who"
+                          ><span>Antigravity</span
+                          ><span class="prov__model">gemini-4-neon-high</span></span
+                        ></span
+                      >
+                      <span class="spacer"></span>
+                      <span class="badge badge--accent"
+                        ><span
+                          class="spinner"
+                          style="width: 10px; height: 10px; border-width: 2px"
+                          aria-hidden="true"
+                        ></span
+                        >Reviewing</span
+                      >
+                    </div>
+                    <div class="verdict__body">
+                      <div class="score">
+                        <span class="score__num faint">--</span><span class="score__of">/ 100</span>
+                      </div>
+                      <p class="muted" style="font-size: var(--fs-2)">
+                        Reading the diff, read-only. 3 of 4 files so far.
+                      </p>
+                      <div class="stack" aria-hidden="true">
+                        <span class="skeleton" style="height: 12px; width: 92%"></span
+                        ><span class="skeleton" style="height: 12px; width: 78%"></span
+                        ><span class="skeleton" style="height: 12px; width: 64%"></span>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              </section>
+            </div>
+
+            <aside class="team__people" aria-label="Agents and team conversation">
+              <section class="roster" aria-labelledby="roster-h">
+                <div class="roster__head">
+                  <h2 id="roster-h">Agents</h2>
+                  <span class="faint num">4 of 7 working</span><span class="spacer"></span
+                  ><button
+                    class="btn btn--ghost roster__toggle"
+                    type="button"
+                    data-swap="roster"
+                    aria-expanded="false"
+                    aria-controls="roster-list"
+                  >
+                    Details<svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </button>
+                </div>
+                <div class="roster__strip" data-swap-group="roster" data-swap-view="strip">
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Conductor, Claude opus-5.5, idle"
+                    title="Conductor: idle, waiting on T3, T4 and the T5 review"
+                  >
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="agent-chip__state"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-clock" /></svg
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker on T3, Antigravity gemini-4-neon-high, working"
+                    title="Worker, T3: editing replayTail.ts"
+                  >
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker A on T4, Claude opus-5.5, working"
+                    title="Worker A, T4: reading useThreadStream.ts"
+                  >
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker B on T4, Codex gpt-6.2-sol, working"
+                    title="Worker B, T4: running the web tests"
+                  >
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker on T5, Codex gpt-6.2-sol, waiting"
+                    title="Worker, T5: waiting for the verdicts"
+                  >
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="agent-chip__state"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-clock" /></svg
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Reviewer on T5, Claude opus-5.5, done"
+                    title="Reviewer, T5: verdict sent, fail 71"
+                  >
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="agent-chip__state agent-chip__state--ok"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Reviewer on T5, Antigravity gemini-4-neon-high, reviewing"
+                    title="Reviewer, T5: reading the diff"
+                  >
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                </div>
+                <div
+                  class="roster__list"
+                  id="roster-list"
+                  role="list"
+                  data-swap-group="roster"
+                  data-swap-view="list"
+                  hidden
+                >
+                  <div class="agent" role="listitem" title="Waiting on T3, T4 and the T5 review">
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <div class="agent__name">
+                      Conductor<span class="agent__model">opus-5.5</span>
+                    </div>
+                    <span class="state"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg
+                      >Idle</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T3: editing replayTail.ts">
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    >
+                    <div class="agent__name">
+                      Worker<span class="agent__model">gemini-4-neon-high</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T3
+                      working</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T4: reading useThreadStream.ts">
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <div class="agent__name">
+                      Worker A<span class="agent__model">opus-5.5</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T4
+                      working</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T4: running the web tests">
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    >
+                    <div class="agent__name">
+                      Worker B<span class="agent__model">gpt-6.2-sol</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T4
+                      working</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T5: waiting for the verdicts">
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    >
+                    <div class="agent__name">
+                      Worker<span class="agent__model">gpt-6.2-sol</span>
+                    </div>
+                    <span class="state"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg>T5
+                      waiting</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T5: verdict sent, fail 71">
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <div class="agent__name">
+                      Reviewer<span class="agent__model">opus-5.5</span>
+                    </div>
+                    <span class="state state--ok"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg>T5
+                      done</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T5: reading the diff">
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    >
+                    <div class="agent__name">
+                      Reviewer<span class="agent__model">gemini-4-neon-high</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T5
+                      reviewing</span
+                    >
+                  </div>
+                </div>
+              </section>
+
+              <div class="feed-head">
+                <h2 id="feed-h">Conversation</h2>
+                <span class="faint num">7 messages</span>
+              </div>
+              <div class="feed" data-scroll-end role="log" aria-labelledby="feed-h" tabindex="0">
+                <div class="fm fm--system">
+                  <svg class="icon icon--sm" aria-hidden="true"><use href="#i-flag" /></svg
+                  ><span>10:52 Plan approved. T1 and T2 started in parallel.</span>
+                </div>
+                <div class="fm">
+                  <span class="prov prov--mark-only" data-p="codex"
+                    ><span class="prov__mark">Cx</span></span
+                  >
+                  <div>
+                    <div class="fm__head">
+                      <span class="fm__name">Worker</span><span>T2</span
+                      ><span class="fm__to">to everyone</span><span class="fm__time">11:03</span>
+                    </div>
+                    <p class="fm__text">
+                      The fixture replayer is in.
+                      <code class="code"
+                        >node scripts/replay-fixture.mjs &lt;file&gt; --client slow</code
+                      >
+                      reads at 8 KB/s. Use it for any slow-client repro.
+                    </p>
+                  </div>
+                </div>
+                <div class="fm">
+                  <span class="prov prov--mark-only" data-p="agy"
+                    ><span class="prov__mark">Ag</span></span
+                  >
+                  <div>
+                    <div class="fm__head">
+                      <span class="fm__name">Worker</span><span>T3</span
+                      ><span class="fm__to"
+                        ><svg class="icon icon--sm" aria-hidden="true">
+                          <use href="#i-arrow-up-right" /></svg
+                        >Conductor</span
+                      ><span class="fm__time">11:08</span>
+                    </div>
+                    <p class="fm__text">
+                      T1 exports <code class="code">DRAIN_TIMEOUT_MS</code> from wsHandler.ts.
+                      Should replayTail import it or define its own?
+                    </p>
+                  </div>
+                </div>
+                <div class="fm">
+                  <span class="prov prov--mark-only" data-p="claude"
+                    ><span class="prov__mark">Cl</span></span
+                  >
+                  <div>
+                    <div class="fm__head">
+                      <span class="fm__name">Conductor</span
+                      ><span class="fm__to"
+                        ><svg class="icon icon--sm" aria-hidden="true">
+                          <use href="#i-arrow-up-right" /></svg
+                        >Worker T3</span
+                      ><span class="fm__time">11:08</span>
+                    </div>
+                    <p class="fm__text">Import it. One constant for both loops.</p>
+                  </div>
+                </div>
+                <div class="fm">
+                  <span class="prov prov--mark-only" data-p="claude"
+                    ><span class="prov__mark">Cl</span></span
+                  >
+                  <div>
+                    <div class="fm__head">
+                      <span class="fm__name">Reviewer</span><span>T5</span
+                      ><span class="fm__to"
+                        ><svg class="icon icon--sm" aria-hidden="true">
+                          <use href="#i-arrow-up-right" /></svg
+                        >Worker T5</span
+                      ><span class="fm__time">11:13</span>
+                    </div>
+                    <p class="fm__text">
+                      Verdict sent. One major issue: the drain test uses real timers.
+                    </p>
+                    <div class="embed">
+                      <svg class="icon" style="color: var(--danger)" aria-hidden="true">
+                        <use href="#i-circle-x" /></svg
+                      ><span style="flex: 1">T5 slow-client-tests</span
+                      ><span class="badge badge--danger">Fail 71</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="fm fm--user">
+                  <span class="fm__avatar" aria-hidden="true"
+                    ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-user" /></svg
+                  ></span>
+                  <div>
+                    <div class="fm__head">
+                      <span class="fm__name">You</span
+                      ><span class="fm__to"
+                        ><svg class="icon icon--sm" aria-hidden="true">
+                          <use href="#i-arrow-up-right" /></svg
+                        >Conductor</span
+                      ><span class="fm__time">11:14</span>
+                    </div>
+                    <p class="fm__text">Keep T6 small. No new env vars or config.</p>
+                  </div>
+                </div>
+                <div class="fm">
+                  <span class="prov prov--mark-only" data-p="claude"
+                    ><span class="prov__mark">Cl</span></span
+                  >
+                  <div>
+                    <div class="fm__head">
+                      <span class="fm__name">Conductor</span
+                      ><span class="fm__to"
+                        ><svg class="icon icon--sm" aria-hidden="true">
+                          <use href="#i-arrow-up-right" /></svg
+                        >You</span
+                      ><span class="fm__time">11:14</span>
+                    </div>
+                    <p class="fm__text">Understood. T6 stays small, no config.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="post">
+                <div class="composer">
+                  <label class="sr-only" for="post-text">Message the team</label>
+                  <textarea
+                    class="composer__text"
+                    id="post-text"
+                    rows="1"
+                    placeholder="Message the team. Use @ to address one agent."
+                  ></textarea>
+                  <div class="composer__bar">
+                    <button class="pill" type="button" aria-haspopup="listbox">
+                      <svg class="icon" style="color: var(--text-2)" aria-hidden="true">
+                        <use href="#i-at" /></svg
+                      >To everyone<svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="spacer"></span>
+                    <button
+                      class="icon-btn icon-btn--send"
+                      type="button"
+                      aria-label="Send to the team (Enter)"
+                    >
+                      <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- =========================== PLAN GATE =========================== -->
+        <section
+          class="team"
+          data-panel-group="state"
+          data-panel="plan"
+          aria-label="Team run, plan approval"
+          hidden
+        >
+          <header class="run-head">
+            <div class="run-head__top">
+              <span class="mono">run-0412</span><span>in</span
+              ><span class="row"
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-folder" /></svg
+                >chorus</span
+              >
+              <span class="badge badge--warning"
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert-circle" /></svg
+                >Needs your approval</span
+              >
+              <span class="spacer"></span>
+              <button class="btn btn--ghost" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>Ask for a new
+                plan
+              </button>
+            </div>
+            <div class="run-head__main">
+              <div>
+                <h1 class="run-title">Resume and backpressure for the event stream</h1>
+                <p class="run-goal">
+                  Seven tasks in three waves. Server backpressure lands first. The web client resume
+                  is staffed twice because it is the hardest part, and a judge picks the better
+                  result.
+                </p>
+              </div>
+              <div class="metrics">
+                <div>
+                  <div class="metric__label">Planning took</div>
+                  <div class="metric__value">02:11</div>
+                </div>
+                <div>
+                  <div class="metric__label">Tasks</div>
+                  <div class="metric__value">7</div>
+                </div>
+                <div>
+                  <div class="metric__label">Peak parallel</div>
+                  <div class="metric__value">3 <small>of 3</small></div>
+                </div>
+                <div class="quota" role="group" aria-label="Estimated quota for this run">
+                  <div class="meter" style="--v: 14">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="claude"
+                        ><span class="prov__mark">Cl</span>5h window</span
+                      ><span class="meter__value num">~14%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Claude estimate"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="14"
+                    ></div>
+                  </div>
+                  <div class="meter" style="--v: 8">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="codex"
+                        ><span class="prov__mark">Cx</span>Weekly</span
+                      ><span class="meter__value num">~8%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Codex estimate"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="8"
+                    ></div>
+                  </div>
+                  <div class="meter" style="--v: 10">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="agy"
+                        ><span class="prov__mark">Ag</span>Gemini pool</span
+                      ><span class="meter__value num">~10%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Antigravity estimate"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="10"
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <nav class="phases" aria-label="Run phases">
+              <span class="phase" data-state="attention"
+                ><svg class="icon" aria-hidden="true"><use href="#i-alert-circle" /></svg>Plan<span
+                  class="phase__sub"
+                  >waiting for you</span
+                ></span
+              >
+              <span class="phase"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed" /></svg
+                >Execute</span
+              >
+              <span class="phase"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed" /></svg
+                >Integrate</span
+              >
+              <span class="phase"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-dashed" /></svg>Final
+                approval</span
+              >
+            </nav>
+          </header>
+
+          <div class="team__body">
+            <div class="team__work">
+              <section aria-labelledby="plan-h">
+                <div class="section-head">
+                  <h2 id="plan-h">Plan</h2>
+                  <span class="faint">Change any assignee before you approve</span
+                  ><span class="spacer"></span><span class="faint num">7 tasks</span>
+                </div>
+                <div class="plan" role="table" aria-label="Planned tasks">
+                  <div class="plan__row plan__row--head" role="row">
+                    <span></span><span role="columnheader">Task</span
+                    ><span role="columnheader">Assignee</span
+                    ><span role="columnheader">Difficulty</span>
+                  </div>
+
+                  <div class="plan__row" role="row">
+                    <span class="plan__n">T1</span>
+                    <div>
+                      <div class="plan__title">Add a drain wait to the WebSocket pump</div>
+                      <div class="plan__sub">
+                        <span class="mono">ws-backpressure</span
+                        ><span class="badge badge--outline">implement</span
+                        ><span class="badge">solo</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="prov prov--mark-only" data-p="claude"
+                        ><span class="prov__mark">Cl</span></span
+                      >opus-5.5<small>high</small
+                      ><svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="2"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Medium</span
+                    >
+                  </div>
+
+                  <div class="plan__row" role="row">
+                    <span class="plan__n">T2</span>
+                    <div>
+                      <div class="plan__title">
+                        Script to replay a session through a slow client
+                      </div>
+                      <div class="plan__sub">
+                        <span class="mono">replay-fixture-script</span
+                        ><span class="badge badge--outline">test</span
+                        ><span class="badge">solo</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="prov prov--mark-only" data-p="codex"
+                        ><span class="prov__mark">Cx</span></span
+                      >gpt-6.2-sol<small>low</small
+                      ><svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="1"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Easy</span
+                    >
+                  </div>
+
+                  <div class="plan__row" role="row">
+                    <span class="plan__n">T3</span>
+                    <div>
+                      <div class="plan__title">Apply the same guard in replayTail</div>
+                      <div class="plan__sub">
+                        <span class="mono">replay-tail-guard</span
+                        ><span class="badge badge--outline">implement</span
+                        ><span class="badge">solo</span><span>after T1</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="prov prov--mark-only" data-p="agy"
+                        ><span class="prov__mark">Ag</span></span
+                      >gemini-4-neon-high<svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="1"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Easy</span
+                    >
+                  </div>
+
+                  <div class="plan__row" role="row" aria-expanded="true">
+                    <span class="plan__n">T4</span>
+                    <div>
+                      <div class="plan__title">Resume the web stream from the last seq</div>
+                      <div class="plan__sub">
+                        <span class="mono">client-resume</span
+                        ><span class="badge badge--outline">implement</span
+                        ><span class="badge badge--accent">best of 2</span><span>after T1</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="markstack" style="gap: 3px"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-claude);
+                            background: var(--prov-claude-subtle);
+                            border: 1px solid var(--prov-claude-line);
+                          "
+                          >Cl</span
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-codex);
+                            background: var(--prov-codex-subtle);
+                            border: 1px solid var(--prov-codex-line);
+                          "
+                          >Cx</span
+                        ></span
+                      >2 workers<svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="3"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Hard</span
+                    >
+                    <div class="plan__detail">
+                      <div>
+                        <h3>Brief</h3>
+                        <p>
+                          Reconnect the thread stream with the last seq the client applied. Never
+                          replay an event twice and never skip one. Use the cursor shape from
+                          <span class="mono">packages/core/src/sync/streams.ts</span> and do not
+                          change it. Area: <span class="mono">apps/web/src/features/thread/</span>.
+                        </p>
+                      </div>
+                      <div>
+                        <h3>Acceptance</h3>
+                        <ul>
+                          <li>A dropped socket reconnects within 5 s with jittered backoff.</li>
+                          <li>The reducer receives each seq exactly once across a reconnect.</li>
+                          <li>A unit test covers a gap and a duplicate.</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="plan__row" role="row">
+                    <span class="plan__n">T5</span>
+                    <div>
+                      <div class="plan__title">Integration test with a throttled client</div>
+                      <div class="plan__sub">
+                        <span class="mono">slow-client-tests</span
+                        ><span class="badge badge--outline">test</span
+                        ><span class="badge">solo</span><span>after T1, T2</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="prov prov--mark-only" data-p="codex"
+                        ><span class="prov__mark">Cx</span></span
+                      >gpt-6.2-sol<small>medium</small
+                      ><svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="2"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Medium</span
+                    >
+                  </div>
+
+                  <div class="plan__row" role="row">
+                    <span class="plan__n">T6</span>
+                    <div>
+                      <div class="plan__title">Tune the heartbeat around the new constants</div>
+                      <div class="plan__sub">
+                        <span class="mono">heartbeat-tuning</span
+                        ><span class="badge badge--outline">implement</span
+                        ><span class="badge">solo</span><span>after T1, T3</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="prov prov--mark-only" data-p="codex"
+                        ><span class="prov__mark">Cx</span></span
+                      >gpt-6.2-sol<small>low</small
+                      ><svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="1"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Easy</span
+                    >
+                  </div>
+
+                  <div class="plan__row" role="row">
+                    <span class="plan__n">T7</span>
+                    <div>
+                      <div class="plan__title">Document resume in the stream protocol</div>
+                      <div class="plan__sub">
+                        <span class="mono">stream-docs</span
+                        ><span class="badge badge--outline">docs</span
+                        ><span class="badge">solo</span><span>after T4</span>
+                      </div>
+                    </div>
+                    <button class="assignee" type="button">
+                      <span class="prov prov--mark-only" data-p="claude"
+                        ><span class="prov__mark">Cl</span></span
+                      >sonnet-5.5<small>medium</small
+                      ><svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <span class="level" data-level="1"
+                      ><span class="level__bars" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      >Easy</span
+                    >
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <aside class="team__side" aria-label="Plan context">
+              <section class="side-card">
+                <h2>Dependencies</h2>
+                <svg
+                  class="dag"
+                  viewBox="0 0 304 176"
+                  role="img"
+                  aria-label="Dependency graph: T1 and T2 first; T3, T4, T5 depend on T1; T5 also on T2; T6 on T1 and T3; T7 on T4"
+                >
+                  <path d="M60 42 C94 42 94 28 128 28" />
+                  <path d="M60 42 C94 42 94 90 128 90" />
+                  <path d="M60 42 C94 42 94 152 128 152" />
+                  <path d="M60 150 C94 150 94 152 128 152" />
+                  <path d="M184 28 C216 28 216 60 248 60" />
+                  <path d="M184 90 C216 90 216 134 248 134" />
+                  <g>
+                    <rect x="0" y="22" width="60" height="40" rx="8" />
+                    <text x="30" y="40" text-anchor="middle">T1</text>
+                    <text
+                      class="sub"
+                      x="30"
+                      y="55"
+                      text-anchor="middle"
+                      style="fill: var(--prov-claude)"
+                    >
+                      Cl
+                    </text>
+                  </g>
+                  <g>
+                    <rect x="0" y="130" width="60" height="40" rx="8" />
+                    <text x="30" y="148" text-anchor="middle">T2</text>
+                    <text
+                      class="sub"
+                      x="30"
+                      y="163"
+                      text-anchor="middle"
+                      style="fill: var(--prov-codex)"
+                    >
+                      Cx
+                    </text>
+                  </g>
+                  <g>
+                    <rect x="128" y="8" width="56" height="40" rx="8" />
+                    <text x="156" y="26" text-anchor="middle">T3</text>
+                    <text
+                      class="sub"
+                      x="156"
+                      y="41"
+                      text-anchor="middle"
+                      style="fill: var(--prov-agy)"
+                    >
+                      Ag
+                    </text>
+                  </g>
+                  <g>
+                    <rect x="128" y="70" width="56" height="40" rx="8" />
+                    <text x="156" y="88" text-anchor="middle">T4</text>
+                    <text class="sub" x="156" y="103" text-anchor="middle">
+                      <tspan style="fill: var(--prov-claude)">Cl</tspan>
+                      <tspan style="fill: var(--prov-codex)">Cx</tspan>
+                    </text>
+                  </g>
+                  <g>
+                    <rect x="128" y="132" width="56" height="40" rx="8" />
+                    <text x="156" y="150" text-anchor="middle">T5</text>
+                    <text
+                      class="sub"
+                      x="156"
+                      y="165"
+                      text-anchor="middle"
+                      style="fill: var(--prov-codex)"
+                    >
+                      Cx
+                    </text>
+                  </g>
+                  <g>
+                    <rect x="248" y="40" width="56" height="40" rx="8" />
+                    <text x="276" y="58" text-anchor="middle">T6</text>
+                    <text
+                      class="sub"
+                      x="276"
+                      y="73"
+                      text-anchor="middle"
+                      style="fill: var(--prov-codex)"
+                    >
+                      Cx
+                    </text>
+                  </g>
+                  <g>
+                    <rect x="248" y="114" width="56" height="40" rx="8" />
+                    <text x="276" y="132" text-anchor="middle">T7</text>
+                    <text
+                      class="sub"
+                      x="276"
+                      y="147"
+                      text-anchor="middle"
+                      style="fill: var(--prov-claude)"
+                    >
+                      Cl
+                    </text>
+                  </g>
+                </svg>
+              </section>
+              <section class="side-card">
+                <h2>Routing</h2>
+                <p class="muted" style="font-size: var(--fs-2); line-height: 1.5">
+                  Assigned from your routing table. Antigravity is at
+                  <strong class="num" style="color: var(--warning)">84%</strong> of its Gemini pool
+                  and the cutoff is <span class="num">85%</span>, so only T3 goes there.
+                </p>
+              </section>
+              <section class="side-card">
+                <h2>Risks the conductor flagged</h2>
+                <ul
+                  style="
+                    margin: 0;
+                    padding-left: var(--sp-7);
+                    font-size: var(--fs-2);
+                    line-height: 1.5;
+                    color: var(--text-2);
+                  "
+                >
+                  <li>T3 and T6 both touch the heartbeat constants. T6 waits for T3.</li>
+                  <li>
+                    T4 changes reconnect timing, which T5 measures. Review T5 after T4 lands if
+                    numbers move.
+                  </li>
+                </ul>
+              </section>
+              <section class="side-card">
+                <h2>Run options</h2>
+                <dl class="opts">
+                  <dt>Conductor</dt>
+                  <dd>Claude opus-5.5</dd>
+                  <dt>Parallel tasks</dt>
+                  <dd>3</dd>
+                  <dt>Reviewers per task</dt>
+                  <dd>2, other providers</dd>
+                  <dt>Pass score</dt>
+                  <dd>80</dd>
+                  <dt>Review rounds</dt>
+                  <dd>3</dd>
+                  <dt>Final approval</dt>
+                  <dd>Required</dd>
+                </dl>
+              </section>
+            </aside>
+          </div>
+
+          <div class="gate" role="group" aria-label="Plan approval">
+            <div class="gate__feedback">
+              <label class="gate__label" for="plan-fb">Feedback for the conductor</label>
+              <textarea
+                class="textarea"
+                id="plan-fb"
+                placeholder="Required to reject. Optional when you edit."
+              ></textarea>
+            </div>
+            <div class="gate__actions">
+              <button class="btn btn--danger" type="button">Reject with feedback</button>
+              <button class="btn" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-edit" /></svg>Edit tasks
+              </button>
+              <button class="btn btn--primary btn--lg" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>Approve plan<span
+                  class="keys"
+                  ><kbd>Ctrl</kbd><kbd>Enter</kbd></span
+                >
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================== FINAL GATE =========================== -->
+        <section
+          class="team"
+          data-panel-group="state"
+          data-panel="final"
+          aria-label="Team run, final approval"
+          hidden
+        >
+          <header class="run-head">
+            <div class="run-head__top">
+              <span class="mono">run-0412</span><span>in</span
+              ><span class="row"
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-folder" /></svg
+                >chorus</span
+              >
+              <span class="badge badge--success"
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-circle-check" /></svg
+                >Ready to merge</span
+              >
+            </div>
+            <div class="run-head__main">
+              <div>
+                <h1 class="run-title">Resume and backpressure for the event stream</h1>
+                <p class="run-goal">
+                  All seven tasks passed review and merged into the integration branch. Build, lint
+                  and tests pass on the combined result.
+                </p>
+              </div>
+              <div class="metrics">
+                <div>
+                  <div class="metric__label">Elapsed</div>
+                  <div class="metric__value">58:42</div>
+                </div>
+                <div>
+                  <div class="metric__label">Merged</div>
+                  <div class="metric__value">7 <small>of 7</small></div>
+                </div>
+                <div>
+                  <div class="metric__label">Review rounds</div>
+                  <div class="metric__value">9 <small>total</small></div>
+                </div>
+                <div class="quota" role="group" aria-label="Quota used by this run">
+                  <div class="meter" style="--v: 19">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="claude"
+                        ><span class="prov__mark">Cl</span>5h window</span
+                      ><span class="meter__value num">+19%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Claude 5 hour window used by this run"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="19"
+                    ></div>
+                  </div>
+                  <div class="meter" style="--v: 12">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="codex"
+                        ><span class="prov__mark">Cx</span>Weekly</span
+                      ><span class="meter__value num">+12%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Codex weekly window used by this run"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="12"
+                    ></div>
+                  </div>
+                  <div class="meter" style="--v: 17">
+                    <div class="meter__head">
+                      <span class="prov prov--quiet" data-p="agy"
+                        ><span class="prov__mark">Ag</span>Gemini pool</span
+                      ><span class="meter__value num">+17%</span>
+                    </div>
+                    <div
+                      class="meter__track"
+                      role="meter"
+                      aria-label="Antigravity Gemini pool used by this run"
+                      aria-valuemin="0"
+                      aria-valuemax="100"
+                      aria-valuenow="17"
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <nav class="phases" aria-label="Run phases">
+              <span class="phase" data-state="done"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg>Plan<span
+                  class="phase__sub"
+                  >10:50</span
+                ></span
+              >
+              <span class="phase" data-state="done"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                >Execute<span class="phase__sub">7 of 7 merged</span></span
+              >
+              <span class="phase" data-state="done"
+                ><svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                >Integrate<span class="phase__sub">checks passed</span></span
+              >
+              <span class="phase" data-state="attention"
+                ><svg class="icon" aria-hidden="true"><use href="#i-alert-circle" /></svg>Final
+                approval<span class="phase__sub">waiting for you</span></span
+              >
+            </nav>
+          </header>
+
+          <div class="team__body">
+            <div class="team__work">
+              <section aria-labelledby="sum-h">
+                <div class="section-head"><h2 id="sum-h">Summary from the conductor</h2></div>
+                <div class="card card--pad prose" style="max-width: none">
+                  <p>
+                    The event stream now survives slow clients and reconnects. The server pauses its
+                    replay loop at 1 MiB buffered and resumes below 256 KiB. Both loops,
+                    <code>pump</code> and <code>replayTail</code>, share one drain timeout. The web
+                    client reconnects from the last seq it applied, with jittered backoff.
+                  </p>
+                  <ul>
+                    <li>
+                      No protocol schema changed. The cursor shape in <code>packages/core</code> is
+                      untouched.
+                    </li>
+                    <li>The slow-client test uses fake timers after the first review round.</li>
+                    <li>
+                      One thing to look at: T4 was staffed twice. The judge picked the Codex version
+                      because it applies each seq exactly once even when two sockets overlap.
+                    </li>
+                  </ul>
+                </div>
+              </section>
+
+              <section aria-labelledby="chk-h">
+                <div class="section-head">
+                  <h2 id="chk-h">Checks on the integration branch</h2>
+                  <span class="spacer"></span><span class="faint mono">pnpm</span>
+                </div>
+                <div class="checks">
+                  <div class="check-row">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                    ><span class="mono">pnpm run build</span><span class="spacer"></span
+                    ><span class="faint num">41 s</span>
+                  </div>
+                  <div class="check-row">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                    ><span class="mono">pnpm run lint</span><span class="spacer"></span
+                    ><span class="faint num">28 s</span>
+                  </div>
+                  <div class="check-row">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                    ><span class="mono">pnpm run test</span><span class="spacer"></span
+                    ><span class="faint num">312 tests, 1 min 12 s</span>
+                  </div>
+                </div>
+              </section>
+
+              <section aria-labelledby="tl-h">
+                <div class="section-head">
+                  <h2 id="tl-h">Tasks and verdicts</h2>
+                  <span class="faint">Scores from two reviewers on other providers</span>
+                </div>
+                <div class="tasklist">
+                  <div class="tasklist__row">
+                    <span class="plan__n">T1</span
+                    ><span class="truncate">Add a drain wait to the WebSocket pump</span
+                    ><span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-codex);
+                            background: var(--prov-codex-subtle);
+                            border: 1px solid var(--prov-codex-line);
+                          "
+                          >Cx</span
+                        >92</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-agy);
+                            background: var(--prov-agy-subtle);
+                            border: 1px solid var(--prov-agy-line);
+                          "
+                          >Ag</span
+                        >88</span
+                      ></span
+                    >
+                  </div>
+                  <div class="tasklist__row">
+                    <span class="plan__n">T2</span
+                    ><span class="truncate">Script to replay a session through a slow client</span
+                    ><span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-claude);
+                            background: var(--prov-claude-subtle);
+                            border: 1px solid var(--prov-claude-line);
+                          "
+                          >Cl</span
+                        >90</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-agy);
+                            background: var(--prov-agy-subtle);
+                            border: 1px solid var(--prov-agy-line);
+                          "
+                          >Ag</span
+                        >86</span
+                      ></span
+                    >
+                  </div>
+                  <div class="tasklist__row">
+                    <span class="plan__n">T3</span
+                    ><span class="truncate">Apply the same guard in replayTail</span
+                    ><span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-claude);
+                            background: var(--prov-claude-subtle);
+                            border: 1px solid var(--prov-claude-line);
+                          "
+                          >Cl</span
+                        >85</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-codex);
+                            background: var(--prov-codex-subtle);
+                            border: 1px solid var(--prov-codex-line);
+                          "
+                          >Cx</span
+                        >87</span
+                      ></span
+                    >
+                  </div>
+                  <div class="tasklist__row">
+                    <span class="plan__n">T4</span
+                    ><span class="truncate"
+                      >Resume the web stream from the last seq
+                      <span class="badge badge--outline" style="margin-left: 6px"
+                        >round 2</span
+                      ></span
+                    ><span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-claude);
+                            background: var(--prov-claude-subtle);
+                            border: 1px solid var(--prov-claude-line);
+                          "
+                          >Cl</span
+                        >84</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-agy);
+                            background: var(--prov-agy-subtle);
+                            border: 1px solid var(--prov-agy-line);
+                          "
+                          >Ag</span
+                        >81</span
+                      ></span
+                    >
+                  </div>
+                  <div class="tasklist__row">
+                    <span class="plan__n">T5</span
+                    ><span class="truncate"
+                      >Integration test with a throttled client
+                      <span class="badge badge--outline" style="margin-left: 6px"
+                        >round 2</span
+                      ></span
+                    ><span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-claude);
+                            background: var(--prov-claude-subtle);
+                            border: 1px solid var(--prov-claude-line);
+                          "
+                          >Cl</span
+                        >83</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-agy);
+                            background: var(--prov-agy-subtle);
+                            border: 1px solid var(--prov-agy-line);
+                          "
+                          >Ag</span
+                        >86</span
+                      ></span
+                    >
+                  </div>
+                  <div class="tasklist__row">
+                    <span class="plan__n">T6</span
+                    ><span class="truncate">Tune the heartbeat around the new constants</span
+                    ><span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-claude);
+                            background: var(--prov-claude-subtle);
+                            border: 1px solid var(--prov-claude-line);
+                          "
+                          >Cl</span
+                        >89</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-agy);
+                            background: var(--prov-agy-subtle);
+                            border: 1px solid var(--prov-agy-line);
+                          "
+                          >Ag</span
+                        >91</span
+                      ></span
+                    >
+                  </div>
+                  <div class="tasklist__row">
+                    <span class="plan__n">T7</span
+                    ><span class="truncate">Document resume in the stream protocol</span
+                    ><span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="scores"
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-codex);
+                            background: var(--prov-codex-subtle);
+                            border: 1px solid var(--prov-codex-line);
+                          "
+                          >Cx</span
+                        >94</span
+                      ><span class="scorechip"
+                        ><span
+                          class="prov__mark"
+                          style="
+                            color: var(--prov-agy);
+                            background: var(--prov-agy-subtle);
+                            border: 1px solid var(--prov-agy-line);
+                          "
+                          >Ag</span
+                        >90</span
+                      ></span
+                    >
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <aside class="team__side" aria-label="Merge context">
+              <section class="side-card">
+                <h2>Judge decision for T4</h2>
+                <p class="muted" style="font-size: var(--fs-2); line-height: 1.5">
+                  <span class="prov prov--quiet" data-p="codex" style="vertical-align: middle"
+                    ><span class="prov__mark">Cx</span></span
+                  >
+                  <strong style="color: var(--text)">Variant B wins.</strong> It applies each seq
+                  once even when the old and the new socket overlap during a reconnect. Variant A
+                  deduplicated by timestamp, which breaks when two events share one.
+                </p>
+              </section>
+              <section class="side-card">
+                <h2>Changed files</h2>
+                <div
+                  role="list"
+                  style="
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
+                    margin: 0 calc(var(--sp-3) * -1);
+                  "
+                >
+                  <div class="file" role="listitem" style="cursor: default">
+                    <span class="file__st" data-s="M">M</span
+                    ><span class="path"><span class="path__dir">api/</span>wsHandler.ts</span
+                    ><span class="diffstat"
+                      ><span class="add">+24</span><span class="del">-3</span></span
+                    >
+                  </div>
+                  <div class="file" role="listitem" style="cursor: default">
+                    <span class="file__st" data-s="M">M</span
+                    ><span class="path"><span class="path__dir">api/</span>replayTail.ts</span
+                    ><span class="diffstat"
+                      ><span class="add">+17</span><span class="del">-2</span></span
+                    >
+                  </div>
+                  <div class="file" role="listitem" style="cursor: default">
+                    <span class="file__st" data-s="A">A</span
+                    ><span class="path"
+                      ><span class="path__dir">api/</span>wsHandler.slow.test.ts</span
+                    ><span class="diffstat"><span class="add">+96</span></span>
+                  </div>
+                  <div class="file" role="listitem" style="cursor: default">
+                    <span class="file__st" data-s="M">M</span
+                    ><span class="path"
+                      ><span class="path__dir">thread/</span>useThreadStream.ts</span
+                    ><span class="diffstat"
+                      ><span class="add">+71</span><span class="del">-14</span></span
+                    >
+                  </div>
+                  <div class="file" role="listitem" style="cursor: default">
+                    <span class="file__st" data-s="A">A</span
+                    ><span class="path"
+                      ><span class="path__dir">scripts/</span>replay-fixture.mjs</span
+                    ><span class="diffstat"><span class="add">+88</span></span>
+                  </div>
+                </div>
+                <p class="faint" style="margin-top: var(--sp-4); font-size: var(--fs-1)">
+                  and 9 more
+                </p>
+              </section>
+            </aside>
+          </div>
+
+          <div class="gate" role="group" aria-label="Final approval" style="align-items: center">
+            <div class="stack" style="gap: 6px; min-width: 0; flex: 1">
+              <div class="branchflow">
+                <span class="badge badge--mono"
+                  ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-branch" /></svg
+                  >chorus/run-0412/integration</span
+                ><svg class="icon icon--sm faint" aria-hidden="true">
+                  <use href="#i-arrow-up-right" /></svg
+                ><span class="badge badge--mono">main</span>
+              </div>
+              <div class="faint num" style="font-size: var(--fs-2)">
+                14 files
+                <span class="diffstat" style="margin-left: 4px"
+                  ><span class="add">+468</span><span class="del">-41</span></span
+                >
+                &middot; checks passed &middot; no conflicts
+              </div>
+            </div>
+            <div class="gate__actions" style="padding-top: 0">
+              <button class="btn btn--ghost" type="button">Send feedback and re-plan</button>
+              <button class="btn" type="button">Keep branch</button>
+              <button class="btn" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-pr" /></svg>Open PR
+              </button>
+              <button class="btn btn--primary btn--lg" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-merge" /></svg>Merge into
+                main<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

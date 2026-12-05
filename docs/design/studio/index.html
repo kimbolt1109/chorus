@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chorus Studio: a precise instrument</title>
+    <script src="mockups/mock.js"></script>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="screens.css" />
+  </head>
+  <body>
+    <header class="mockbar">
+      <span class="mockbar__title">Chorus design direction</span>
+      <span class="mockbar__desc">Studio</span>
+      <span class="spacer"></span>
+      <a href="design-system.md">Design system notes</a>
+      <button class="theme-toggle" type="button" data-theme-toggle>
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-moon" /></svg
+        ><span data-theme-label>Dark</span>
+      </button>
+    </header>
+
+    <main class="gallery">
+      <div class="gallery__inner">
+        <section class="gallery__intro" aria-labelledby="intro-h">
+          <div>
+            <div class="brand" style="margin-bottom: var(--sp-6)">
+              <span class="brand__mark" aria-hidden="true"><i></i><i></i><i></i></span>Chorus
+            </div>
+            <h1 id="intro-h">Studio: a precise instrument</h1>
+            <p style="margin-top: var(--sp-5)">
+              A calm, dense workbench for long sessions. Dark first, graphite surfaces, one azure
+              accent, hairlines instead of boxes, and every action shows its key.
+            </p>
+          </div>
+          <dl class="opts" style="font-size: var(--fs-3); gap: var(--sp-4) var(--sp-7)">
+            <dt>Surfaces</dt>
+            <dd>Graphite neutrals, 1px hairlines, no heavy shadows</dd>
+            <dt>Accent</dt>
+            <dd>One azure, used for action, focus and live state</dd>
+            <dt>Type</dt>
+            <dd>System fonts, tabular numerals, monospace for code and ids</dd>
+            <dt>Keyboard</dt>
+            <dd>Shortcuts are drawn next to every primary action</dd>
+            <dt>Providers</dt>
+            <dd>Monogram chips: Cl, Cx, Ag, never logos</dd>
+          </dl>
+        </section>
+
+        <div class="tiles">
+          <a class="tile tile--wide" href="mockups/workspace.html">
+            <span class="tile__shot"
+              ><img
+                class="for-dark"
+                src="screens/workspace-dark.png"
+                alt="Workspace in the dark theme"
+                loading="lazy" /><img
+                class="for-light"
+                src="screens/workspace-light.png"
+                alt="Workspace in the light theme"
+                loading="lazy"
+            /></span>
+            <span class="tile__body">
+              <span class="tile__title"
+                >Workspace<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+              ></span>
+              <p>
+                The everyday screen. A calm transcript with collapsed tool calls, one loud thing at
+                a time (the approval), a composer that shows its shortcuts, and a diff panel that
+                stays out of the way. Usage meters sit in the sidebar so quota is never a surprise.
+              </p>
+            </span>
+          </a>
+
+          <a class="tile" href="mockups/team.html">
+            <span class="tile__shot"
+              ><img
+                class="for-dark"
+                src="screens/team-dark.png"
+                alt="Team run in the dark theme"
+                loading="lazy" /><img
+                class="for-light"
+                src="screens/team-light.png"
+                alt="Team run in the light theme"
+                loading="lazy"
+            /></span>
+            <span class="tile__body">
+              <span class="tile__title"
+                >Team run<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+              ></span>
+              <p>
+                Work on the left, people on the right. A status board, agents with live state, the
+                conversation between agents, and verdict cards with a score against the pass line.
+                Plan and final gates share one approval bar.
+              </p>
+              <span class="tile__states"
+                >Three states in the page: running, plan gate, final gate.</span
+              >
+            </span>
+          </a>
+
+          <a class="tile" href="mockups/settings.html">
+            <span class="tile__shot"
+              ><img
+                class="for-dark"
+                src="screens/settings-dark.png"
+                alt="Settings in the dark theme"
+                loading="lazy" /><img
+                class="for-light"
+                src="screens/settings-light.png"
+                alt="Settings in the light theme"
+                loading="lazy"
+            /></span>
+            <span class="tile__body">
+              <span class="tile__title"
+                >Settings<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+              ></span>
+              <p>
+                Provider cards that read like instrument panels, with quota windows as meters and
+                reset times. The routing table is an editable ordered list, because that is what it
+                is.
+              </p>
+            </span>
+          </a>
+
+          <a class="tile" href="mockups/palette.html">
+            <span class="tile__shot"
+              ><img
+                class="for-dark"
+                src="screens/palette-dark.png"
+                alt="Command palette in the dark theme"
+                loading="lazy" /><img
+                class="for-light"
+                src="screens/palette-light.png"
+                alt="Command palette in the light theme"
+                loading="lazy"
+            /></span>
+            <span class="tile__body">
+              <span class="tile__title"
+                >Command palette<svg class="icon" aria-hidden="true">
+                  <use href="#i-arrow-up-right" /></svg
+              ></span>
+              <p>
+                Ctrl+K reaches threads, actions and model switches from one box. Matches are marked,
+                scopes narrow the list, and every row that has a shortcut shows it.
+              </p>
+            </span>
+          </a>
+
+          <a class="tile" href="mockups/components.html">
+            <span class="tile__shot"
+              ><img
+                class="for-dark"
+                src="screens/components-dark.png"
+                alt="Component sheet in the dark theme"
+                loading="lazy" /><img
+                class="for-light"
+                src="screens/components-light.png"
+                alt="Component sheet in the light theme"
+                loading="lazy"
+            /></span>
+            <span class="tile__body">
+              <span class="tile__title"
+                >Component sheet<svg class="icon" aria-hidden="true">
+                  <use href="#i-arrow-up-right" /></svg
+              ></span>
+              <p>
+                Every component with its states: default, hover, pressed, focus, disabled, busy and
+                error. The checklist for building the real UI.
+              </p>
+            </span>
+          </a>
+          <a class="tile tile--phone tile--wide" href="mockups/mobile.html">
+            <span class="tile__shot">
+              <img
+                class="for-dark"
+                src="screens/mobile-dark.png"
+                alt="Phone thread with an approval card, dark theme"
+                loading="lazy"
+              /><img
+                class="for-light"
+                src="screens/mobile-light.png"
+                alt="Phone thread with an approval card, light theme"
+                loading="lazy"
+              />
+              <img
+                class="for-dark"
+                src="screens/mobile-gate-dark.png"
+                alt="Phone team final gate, dark theme"
+                loading="lazy"
+              /><img
+                class="for-light"
+                src="screens/mobile-gate-light.png"
+                alt="Phone team final gate, light theme"
+                loading="lazy"
+              />
+            </span>
+            <span class="tile__body">
+              <span class="tile__title"
+                >Mobile<svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg
+              ></span>
+              <p>
+                Approvals and gates are the reason to pick up the phone, so they get full-width 44px
+                buttons and a pinned action bar. Everything else stays one tap away.
+              </p>
+            </span>
+          </a>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
