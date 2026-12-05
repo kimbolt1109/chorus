@@ -38,4 +38,21 @@ describe("areasOverlap", () => {
   it("treats the repository root as overlapping everything", () => {
     expect(areasOverlap(["./"], ["src/a.ts"])).toBe(true);
   });
+
+  it("returns true for paths that differ only in letter case", () => {
+    expect(areasOverlap(["Src/Core"], ["src/core/index.ts"])).toBe(true);
+  });
+
+  it("returns true across repeated and mixed slashes", () => {
+    expect(areasOverlap(["src//core/"], ["src\\core\\index.ts"])).toBe(true);
+  });
+
+  it("treats a lone dot, with or without a slash, as the repository root", () => {
+    expect(areasOverlap(["."], ["src/a.ts"])).toBe(true);
+    expect(areasOverlap(["./."], ["docs"])).toBe(true);
+  });
+
+  it("returns false for siblings whose names only differ in case at a boundary", () => {
+    expect(areasOverlap(["Src/App"], ["src/application"])).toBe(false);
+  });
 });

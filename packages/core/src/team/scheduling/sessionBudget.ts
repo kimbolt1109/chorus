@@ -24,6 +24,8 @@ export interface SessionBudget {
   heldAreas: string[][];
   /** Sessions open at the start of the call plus those started since. */
   sessionsInFlight: number;
+  /** Set when a review round is waiting for slots; new work must not take them meanwhile. */
+  reviewWaitingForSlots: boolean;
 }
 
 function sumSessions(counts: Record<string, number>): number {
@@ -42,6 +44,7 @@ export function createSessionBudget(input: SchedulerInput, tasks: TeamTask[]): S
       .filter((task) => AREA_HOLDING_STATUSES.includes(task.status))
       .map((task) => task.planned.area),
     sessionsInFlight: open,
+    reviewWaitingForSlots: false,
   };
 }
 

@@ -1,17 +1,21 @@
-import type { ModelRef } from "../../provider/models.js";
-import {
-  allPrefsDepleted,
-  pickAssignee,
-  type RoutingContext,
-  withSessionReserved,
-} from "../routing.js";
+import { pickAssignee } from "../routing.js";
 import type { TeamRun, TeamTask } from "../teamModel.js";
-import type { PlannedTask } from "../teamPlan.js";
 import { areasOverlap } from "./areas.js";
+import { allPrefsDepleted } from "./depletion.js";
 import { reserveSessions, type SessionBudget } from "./sessionBudget.js";
+import {
+  minimumWorkers,
+  pickWorkers,
+  staffingCeiling,
+  variantFor,
+  workerCount,
+} from "./staffing.js";
 import type { TeamAction } from "./teamActions.js";
 
-/** Moves a pending task forward once its dependencies settle, or skips it when one broke. */
+/**
+ * Moves a pending task forward once its dependencies settle, skips it when one broke, and hands
+ * it to the user when the plan names a dependency that does not exist.
+ */
 export function resolvePendingTask(
   task: TeamTask,
   tasksByPlannedId: ReadonlyMap<string, TeamTask>,
@@ -29,6 +33,15 @@ export function resolvePendingTask(
       taskId: task.id,
       status: "skipped",
       reason: `dependency ${broken.id} ${broken.status}`,
+    };
+  }
+  const missing = dependencies.find((dependency) => dependency.status === undefined);
+  if (missing) {
+    return {
+      type: "mark_task",
+      taskId: task.id,
+      status: "escalated",
+      reason: `dependency ${missing.id} missing`,
     };
   }
   const settled = dependencies.every(
@@ -51,48 +64,26 @@ export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget):
   return { type: "start_judge", taskId: task.id, judge };
 }
 
-function workerCount(planned: PlannedTask): number {
-  switch (planned.topology) {
-    case "solo":
-      return 1;
-    case "best_of_n":
-      return planned.n ?? 2;
-    case "debate":
-      return 2;
+/** Why a ready task can never start as planned, or null when waiting may help. */
+function escalationReason(task: TeamTask, run: TeamRun, budget: SessionBudget): string | null {
+  const { planned } = task;
+  const prefs = run.options.routing[planned.difficulty];
+  if (allPrefsDepleted(prefs, budget.routing)) {
+    return `no provider with quota for ${planned.difficulty} tasks`;
   }
-}
-
-/** Picks up to `count` workers, putting each on a profile the earlier ones are not on when it can. */
-function pickWorkers(prefs: ModelRef[], count: number, ctx: RoutingContext): ModelRef[] {
-  const picked: ModelRef[] = [];
-  let current = ctx;
-  while (picked.length < count) {
-    const ref = pickAssignee(
-      prefs,
-      current,
-      picked.map((worker) => worker.profileId),
-    );
-    if (!ref) break;
-    picked.push(ref);
-    current = withSessionReserved(current, ref.profileId);
+  const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
+  const minimum = minimumWorkers(planned);
+  if (ceiling < minimum) {
+    return `${planned.topology} needs at least ${minimum} workers but at most ${ceiling} can run at once for ${planned.difficulty} tasks`;
   }
-  return picked;
-}
-
-function variantFor(planned: PlannedTask, index: number, of: number) {
-  switch (planned.topology) {
-    case "solo":
-      return null;
-    case "best_of_n":
-      return { index, of, mode: "attempt" as const };
-    case "debate":
-      return { index, of, mode: "proposal" as const };
-  }
+  return null;
 }
 
 /**
  * Starts ready tasks in plan order while slots remain. A task whose area overlaps work in flight
- * is skipped; a task that needs more slots than are free stops the pass so it is not starved.
+ * is skipped. A task that needs more slots than are free stops the pass so it is not starved, but
+ * later tasks are still checked for escalation, which needs no slot. A multi-worker task that the
+ * preferences can never fully staff starts with as many workers as they can field, at least two.
  */
 export function startReadyTasks(
   readyTasks: TeamTask[],
@@ -100,27 +91,27 @@ export function startReadyTasks(
   budget: SessionBudget,
 ): TeamAction[] {
   const actions: TeamAction[] = [];
+  let stopped = budget.reviewWaitingForSlots;
   for (const task of readyTasks) {
-    if (budget.freeSlots < 1) break;
     const { planned } = task;
     if (budget.heldAreas.some((held) => areasOverlap(planned.area, held))) continue;
 
-    const prefs = run.options.routing[planned.difficulty];
-    const wanted = workerCount(planned);
-    const assignees = pickWorkers(prefs, wanted, budget.routing);
-    if (assignees.length === 0) {
-      if (allPrefsDepleted(prefs, budget.routing)) {
-        actions.push({
-          type: "mark_task",
-          taskId: task.id,
-          status: "escalated",
-          reason: `no provider with quota for ${planned.difficulty} tasks`,
-        });
-      }
+    const reason = escalationReason(task, run, budget);
+    if (reason !== null) {
+      actions.push({ type: "mark_task", taskId: task.id, status: "escalated", reason });
       continue;
     }
-    if (wanted > budget.freeSlots) break;
-    if (assignees.length < wanted) continue;
+    if (stopped) continue;
+
+    const prefs = run.options.routing[planned.difficulty];
+    const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
+    const size = Math.min(workerCount(planned), ceiling);
+    if (size > budget.freeSlots) {
+      stopped = true;
+      continue;
+    }
+    const assignees = pickWorkers(prefs, size, budget.routing);
+    if (assignees.length < size) continue;
 
     reserveSessions(budget, assignees);
     budget.heldAreas.push(planned.area);
@@ -129,7 +120,7 @@ export function startReadyTasks(
         type: "start_worker",
         taskId: task.id,
         assignee,
-        variant: variantFor(planned, index, wanted),
+        variant: variantFor(planned, index, size),
       });
     });
   }

@@ -227,11 +227,57 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
     }
   });
 
+  for (const taskId of startedTaskIds) {
+    const starts = actions.flatMap((a) =>
+      a.type === "start_worker" && a.taskId === taskId ? [a] : [],
+    );
+    const planned = input.tasks.find((task) => task.id === taskId)?.planned;
+    if (planned?.topology === "solo") {
+      expect(starts.length, `${taskId} starts one worker`).toBe(1);
+      expect(starts[0]?.variant).toBeNull();
+    } else {
+      expect(starts.length, `${taskId} starts at least two workers`).toBeGreaterThanOrEqual(2);
+      expect(starts.length, `${taskId} starts no more than planned`).toBeLessThanOrEqual(
+        planned?.topology === "debate" ? 2 : (planned?.n ?? 2),
+      );
+      expect(
+        starts.map((start) => start.variant?.of),
+        `${taskId} reports the workers it started`,
+      ).toEqual(starts.map(() => starts.length));
+    }
+  }
+
   for (const task of input.tasks) {
     const own = actions.filter((action) => "taskId" in action && action.taskId === task.id);
     const allWorkerStarts = own.every((action) => action.type === "start_worker");
     expect(allWorkerStarts || own.length === 1, `${task.id} gets one decision`).toBe(true);
   }
+}
+
+const NON_HOLDING_STATUSES = TeamTaskStatusSchema.options.filter(
+  (status) => !HOLDING.includes(status) && status !== "merging",
+);
+
+/** A run with nothing open and nothing holding an area, so only the scheduler can move it on. */
+function idleInputWithReadyTask(seed: number): SchedulerInput {
+  const base = randomInput(seed);
+  const random = createRandom(seed + 10_000);
+  const tasks = base.tasks.map((task, index) => ({
+    ...task,
+    status:
+      index === 0
+        ? ("ready" as const)
+        : HOLDING.includes(task.status) || task.status === "merging"
+          ? random.pick(NON_HOLDING_STATUSES)
+          : task.status,
+    verdicts: [],
+  }));
+  return {
+    ...base,
+    tasks,
+    active: { workers: {}, reviewers: {}, judges: {}, merging: false },
+    routing: { ...base.routing, activeSessions: {} },
+  };
 }
 
 describe("nextTeamActions properties", () => {
@@ -258,6 +304,16 @@ describe("nextTeamActions properties", () => {
       "mark_task",
     ]) {
       expect(seen.has(type), `the generator produced a ${type} action`).toBe(true);
+    }
+  });
+
+  it("produces an action for every idle run that has a ready task", () => {
+    for (let seed = 1; seed <= 200; seed += 1) {
+      const input = idleInputWithReadyTask(seed);
+      const actions = nextTeamActions(input);
+      expect(actions.length, `seed ${seed} leaves the idle run without an action`).toBeGreaterThan(
+        0,
+      );
     }
   });
 });

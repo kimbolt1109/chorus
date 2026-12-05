@@ -33,6 +33,12 @@ describe("createSessionBudget", () => {
   });
 });
 
+describe("createSessionBudget review hold", () => {
+  it("starts without a review round holding slots", () => {
+    expect(createSessionBudget(schedulerInput([]), []).reviewWaitingForSlots).toBe(false);
+  });
+});
+
 describe("reserveSessions", () => {
   it("spends a slot and a unit of profile capacity per session", () => {
     const input = schedulerInput([], { options: { maxParallel: 4 } });

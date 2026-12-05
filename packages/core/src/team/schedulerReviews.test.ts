@@ -87,6 +87,39 @@ describe("nextTeamActions: reviews (rule e)", () => {
     expect(nextTeamActions(input)).toEqual([]);
   });
 
+  it("starts no new task while a review round waits for slots", () => {
+    const tasks = [awaiting("a"), teamTask("b", "ready", { planned: { area: ["src/b"] } })];
+    const input = schedulerInput(tasks, {
+      options: { maxParallel: 2 },
+      active: { workers: { [CLAUDE]: 1 } },
+    });
+    expect(nextTeamActions(input)).toEqual([]);
+  });
+
+  it("starts a new task with the slots a review round leaves over", () => {
+    const tasks = [awaiting("a"), teamTask("b", "ready", { planned: { area: ["src/b"] } })];
+    const input = schedulerInput(tasks, { options: { maxParallel: 3 } });
+    expect(nextTeamActions(input).map((action) => action.type)).toEqual([
+      "start_reviews",
+      "start_worker",
+    ]);
+  });
+
+  it("still escalates a depleted ready task while a review round waits for slots", () => {
+    const tasks = [
+      awaiting("a"),
+      teamTask("b", "ready", { planned: { difficulty: "hardest", area: ["src/b"] } }),
+    ];
+    const input = schedulerInput(tasks, {
+      options: { maxParallel: 2 },
+      active: { workers: { [AGY]: 1 } },
+      routing: { quota: { [CLAUDE]: usage(CLAUDE, 95) } },
+    });
+    expect(nextTeamActions(input)).toEqual([
+      expect.objectContaining({ type: "mark_task", taskId: "b", status: "escalated" }),
+    ]);
+  });
+
   it("starts with as many reviewers as slots when nothing else is active", () => {
     const input = schedulerInput([awaiting()], { options: { maxParallel: 1 } });
     expect(nextTeamActions(input)).toEqual([

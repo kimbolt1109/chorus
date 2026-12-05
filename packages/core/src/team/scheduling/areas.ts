@@ -1,5 +1,15 @@
+/**
+ * Paths compare by folder segments, case-insensitively because the target is Windows: slashes of
+ * either kind are equal, repeated and trailing ones vanish, and "." segments (so "./") are dropped.
+ * What remains is empty for the repository root.
+ */
 function normalizeArea(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/$/, "");
+  return path
+    .replaceAll("\\", "/")
+    .toLowerCase()
+    .split("/")
+    .filter((segment) => segment !== "" && segment !== ".")
+    .join("/");
 }
 
 /** True when `inner` is `outer` or sits below it; an empty `outer` is the repository root. */

@@ -10,6 +10,7 @@ export type TeamAction =
       type: "start_worker";
       taskId: string;
       assignee: ModelRef;
+      /** `of` counts the workers staffed now, which can be below the plan's n. */
       variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
     }
   | { type: "start_judge"; taskId: string; judge: ModelRef }

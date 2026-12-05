@@ -150,7 +150,7 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
       expect(starts.map((start) => start.assignee)).toEqual([OPUS, OPUS]);
     });
 
-    it("waits when best_of_n cannot get as many workers as it needs", () => {
+    it("escalates a best_of_n whose preferences can never field two workers", () => {
       const input = schedulerInput([ready("a", { topology: "best_of_n", difficulty: "hardest" })], {
         routing: {
           profiles: [
@@ -161,7 +161,62 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
           ],
         },
       });
-      expect(nextTeamActions(input)).toEqual([]);
+      expect(nextTeamActions(input)).toEqual([
+        {
+          type: "mark_task",
+          taskId: "a",
+          status: "escalated",
+          reason:
+            "best_of_n needs at least 2 workers but at most 1 can run at once for hardest tasks",
+        },
+      ]);
+    });
+
+    it("starts best_of_n with as many attempts as the preferences can field when that is below n", () => {
+      const input = schedulerInput(
+        [ready("a", { topology: "best_of_n", difficulty: "hardest", n: 3 })],
+        { options: { maxParallel: 4 } },
+      );
+      const starts = workerStarts(nextTeamActions(input));
+      expect(starts.map((start) => start.variant)).toEqual([
+        { index: 0, of: 2, mode: "attempt" },
+        { index: 1, of: 2, mode: "attempt" },
+      ]);
+    });
+
+    it("starts best_of_n with as many attempts as maxParallel allows when that is below n", () => {
+      const input = schedulerInput(
+        [ready("a", { topology: "best_of_n", difficulty: "hard", n: 3 })],
+        {
+          options: { maxParallel: 2 },
+        },
+      );
+      const starts = workerStarts(nextTeamActions(input));
+      expect(starts.map((start) => start.assignee)).toEqual([OPUS, SOL]);
+      expect(starts.map((start) => start.variant?.of)).toEqual([2, 2]);
+    });
+
+    it("escalates a debate that maxParallel keeps from ever running two workers", () => {
+      const input = schedulerInput([ready("a", { topology: "debate", difficulty: "hard" })], {
+        options: { maxParallel: 1 },
+      });
+      expect(nextTeamActions(input)).toEqual([
+        {
+          type: "mark_task",
+          taskId: "a",
+          status: "escalated",
+          reason: "debate needs at least 2 workers but at most 1 can run at once for hard tasks",
+        },
+      ]);
+    });
+
+    it("still starts the later tasks after escalating one that can never be staffed", () => {
+      const tasks = [
+        ready("a", { topology: "debate", difficulty: "hard", area: ["src/a"] }),
+        ready("b", { difficulty: "easy", area: ["src/b"] }),
+      ];
+      const input = schedulerInput(tasks, { options: { maxParallel: 1 } });
+      expect(types(nextTeamActions(input))).toEqual(["mark_task", "start_worker"]);
     });
 
     it("starts two proposal workers for a debate", () => {
@@ -207,6 +262,44 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
         active: { workers: { [AGY]: 2 } },
       });
       expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("does not let a later task take the last slot when a multi-worker task is waiting on busy profiles", () => {
+      const tasks = [
+        ready("big", { topology: "best_of_n", difficulty: "hardest", area: ["src/big"] }),
+        ready("small", { difficulty: "easy", area: ["src/small"] }),
+      ];
+      const input = schedulerInput(tasks, {
+        options: { maxParallel: 3 },
+        active: { workers: { [CLAUDE]: 2 } },
+      });
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("escalates a ready task whose preferences are all depleted even when no slot is free", () => {
+      const input = schedulerInput([ready("a", { difficulty: "hardest" })], {
+        options: { maxParallel: 1 },
+        active: { workers: { [AGY]: 1 } },
+        routing: { quota: { [CLAUDE]: usage(CLAUDE, 95) } },
+      });
+      expect(nextTeamActions(input)).toEqual([
+        expect.objectContaining({ type: "mark_task", taskId: "a", status: "escalated" }),
+      ]);
+    });
+
+    it("escalates a depleted ready task that sits behind one that does not fit", () => {
+      const tasks = [
+        ready("big", { topology: "best_of_n", difficulty: "medium", area: ["src/big"] }),
+        ready("dead", { difficulty: "hardest", area: ["src/dead"] }),
+      ];
+      const input = schedulerInput(tasks, {
+        options: { maxParallel: 2 },
+        active: { workers: { [AGY]: 1 } },
+        routing: { quota: { [CLAUDE]: usage(CLAUDE, 95) } },
+      });
+      expect(nextTeamActions(input)).toEqual([
+        expect.objectContaining({ type: "mark_task", taskId: "dead", status: "escalated" }),
+      ]);
     });
 
     it("takes every worker of a multi-worker task from the free slots", () => {

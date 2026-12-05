@@ -1,6 +1,7 @@
 import type { ProviderCapabilities } from "../provider/capabilities.js";
 import type { ModelRef } from "../provider/models.js";
 import type { ProviderProfile, UsageSnapshot } from "../provider/profiles.js";
+import { isSameModelRef } from "./scheduling/modelRefs.js";
 
 /** Everything the routing decisions read; the server builds it from live state before each call. */
 export interface RoutingContext {
@@ -15,7 +16,7 @@ export interface RoutingContext {
 
 export type Headroom = "available" | "busy" | "exhausted" | "disabled";
 
-export interface PickedReviewer {
+interface PickedReviewer {
   ref: ModelRef;
   /** False when the reviewer shares the worker's profile, so it is not a second opinion. */
   independent: boolean;
@@ -23,10 +24,6 @@ export interface PickedReviewer {
 
 function findProfile(profileId: string, ctx: RoutingContext): ProviderProfile | undefined {
   return ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile;
-}
-
-export function isSameModelRef(first: ModelRef, second: ModelRef): boolean {
-  return first.profileId === second.profileId && first.model === second.model;
 }
 
 export function profileHeadroom(profileId: string, ctx: RoutingContext): Headroom {
@@ -48,14 +45,6 @@ export function withSessionReserved(ctx: RoutingContext, profileId: string): Rou
       [profileId]: (ctx.activeSessions[profileId] ?? 0) + 1,
     },
   };
-}
-
-/** True when no pref can serve now or later without quota resetting or the user re-enabling it. */
-export function allPrefsDepleted(prefs: ModelRef[], ctx: RoutingContext): boolean {
-  return prefs.every((ref) => {
-    const headroom = profileHeadroom(ref.profileId, ctx);
-    return headroom === "exhausted" || headroom === "disabled";
-  });
 }
 
 /** First available pref; profiles in `avoidProfileIds` are used only when nothing else is available. */

@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   AGY,
   CLAUDE,
+  CODEX,
   GEMINI,
   OPUS,
   reviewVerdict,
+  routingTable,
   schedulerInput,
   SOL,
   teamOptions,
@@ -114,5 +116,29 @@ describe("startReviewRound", () => {
     });
     expect(startReviewRound(task, input.run, budget)).toBeNull();
     expect(budget.freeSlots).toBe(1);
+  });
+
+  it("marks the budget as holding slots when the round has to wait for them", () => {
+    const { input, task, budget } = budgetFor(undefined, {
+      options: { maxParallel: 2 },
+      active: { workers: { [CLAUDE]: 1 } },
+    });
+    startReviewRound(task, input.run, budget);
+    expect(budget.reviewWaitingForSlots).toBe(true);
+  });
+
+  it("leaves the budget free of a hold when the round starts", () => {
+    const { input, task, budget } = budgetFor();
+    startReviewRound(task, input.run, budget);
+    expect(budget.reviewWaitingForSlots).toBe(false);
+  });
+
+  it("leaves the budget free of a hold when reviewers are merely busy", () => {
+    const { input, task, budget } = budgetFor(undefined, {
+      options: { maxParallel: 8, routing: routingTable({ reviewers: [SOL] }) },
+      active: { reviewers: { [CODEX]: 2 } },
+    });
+    expect(startReviewRound(task, input.run, budget)).toBeNull();
+    expect(budget.reviewWaitingForSlots).toBe(false);
   });
 });

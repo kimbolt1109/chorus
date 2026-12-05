@@ -1,6 +1,8 @@
 import { decideReview } from "../review.js";
-import { allPrefsDepleted, isSameModelRef, pickReviewers } from "../routing.js";
+import { pickReviewers } from "../routing.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
+import { allPrefsDepleted } from "./depletion.js";
+import { isSameModelRef } from "./modelRefs.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { SchedulerInput, TeamAction } from "./teamActions.js";
 
@@ -35,6 +37,7 @@ export function pickMergeAction(
 /**
  * Starts the next review round of a task. A round begins with all of its reviewers together; it
  * waits for slots unless nothing else is running, in which case it starts with as many as fit.
+ * A round that waits for slots holds them: new tasks do not start in the same call.
  */
 export function startReviewRound(
   task: TeamTask,
@@ -73,7 +76,10 @@ export function startReviewRound(
       : isIdle(budget)
         ? reviewers.slice(0, budget.freeSlots)
         : [];
-  if (startable.length === 0) return null;
+  if (startable.length === 0) {
+    budget.reviewWaitingForSlots = true;
+    return null;
+  }
 
   reserveSessions(
     budget,

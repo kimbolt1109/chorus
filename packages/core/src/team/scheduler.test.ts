@@ -227,6 +227,17 @@ describe("nextTeamActions: pending tasks (rule g)", () => {
     ]);
   });
 
+  it("escalates a task whose dependency is not in the plan instead of waiting forever", () => {
+    expect(nextTeamActions(schedulerInput([dependent(["ghost"])]))).toEqual([
+      { type: "mark_task", taskId: "c", status: "escalated", reason: "dependency ghost missing" },
+    ]);
+  });
+
+  it("keeps the run waiting on a task escalated for a missing dependency", () => {
+    const tasks = [teamTask("a", "merged"), teamTask("c", "escalated")];
+    expect(nextTeamActions(schedulerInput(tasks))).toEqual([]);
+  });
+
   it("does not start a task in the same call that marks it ready", () => {
     expect(types(nextTeamActions(schedulerInput([dependent([])])))).toEqual(["mark_task"]);
   });

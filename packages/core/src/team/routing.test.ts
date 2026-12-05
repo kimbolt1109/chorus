@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  allPrefsDepleted,
-  isSameModelRef,
-  pickAssignee,
-  pickReviewers,
-  profileHeadroom,
-  withSessionReserved,
-} from "./routing.js";
+import { pickAssignee, pickReviewers, profileHeadroom, withSessionReserved } from "./routing.js";
 import {
   AGY,
   CAPABILITIES,
@@ -95,42 +88,6 @@ describe("withSessionReserved", () => {
     const ctx = routingContext({ activeSessions: { [CLAUDE]: 1 } });
     withSessionReserved(ctx, CLAUDE);
     expect(ctx.activeSessions[CLAUDE]).toBe(1);
-  });
-});
-
-describe("allPrefsDepleted", () => {
-  it("returns true when every pref is exhausted or disabled", () => {
-    const ctx = routingContext({
-      profiles: [
-        { profile: profile(CLAUDE, "claude", { enabled: false }), capabilities: CAPABILITIES },
-        { profile: profile(CODEX, "codex"), capabilities: CAPABILITIES },
-      ],
-      quota: { [CODEX]: usage(CODEX, 100) },
-    });
-    expect(allPrefsDepleted([OPUS, SOL], ctx)).toBe(true);
-  });
-
-  it("returns false when a pref is only busy", () => {
-    const ctx = routingContext({
-      quota: { [CLAUDE]: usage(CLAUDE, 100) },
-      activeSessions: { [CODEX]: 2 },
-    });
-    expect(allPrefsDepleted([OPUS, SOL], ctx)).toBe(false);
-  });
-
-  it("returns true for an empty list", () => {
-    expect(allPrefsDepleted([], routingContext())).toBe(true);
-  });
-});
-
-describe("isSameModelRef", () => {
-  it("matches on profile and model and ignores effort", () => {
-    expect(isSameModelRef({ ...OPUS, effort: "high" }, { ...OPUS, effort: "low" })).toBe(true);
-  });
-
-  it("differs when the model or the profile differs", () => {
-    expect(isSameModelRef(OPUS, modelRef(CLAUDE, "sonnet"))).toBe(false);
-    expect(isSameModelRef(OPUS, modelRef(CODEX, "opus"))).toBe(false);
   });
 });
 
