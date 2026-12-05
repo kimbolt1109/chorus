@@ -1,0 +1,378 @@
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
+
+import { ProviderError } from "@chorus/core";
+
+import { AsyncQueue } from "@/lib/asyncQueue.js";
+import { getLogger } from "@/lib/logger.js";
+
+export interface SpawnCliOptions {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+  /** Called for every variable in `env`; return true to keep it out of the child. */
+  removeEnv?: (key: string) => boolean;
+  stderrTailBytes?: number;
+}
+
+export interface CliExit {
+  code: number | null;
+  signal: string | null;
+}
+
+export interface CliProcess {
+  /** -1 when the process could not be started. */
+  readonly pid: number;
+  /** Stdout split on LF with a trailing CR removed; ends at EOF. Single consumer. */
+  readonly lines: AsyncIterable<string>;
+  write(line: string): void;
+  closeStdin(): void;
+  stderrTail(): string;
+  /** Rejects with a transport_error ProviderError when the process could not be started. */
+  readonly exited: Promise<CliExit>;
+  terminate(graceMs?: number): Promise<CliExit>;
+}
+
+type PipedChild = ChildProcessByStdio<Writable, Readable, Readable>;
+
+const DEFAULT_STDERR_TAIL_BYTES = 65536;
+const DEFAULT_TERMINATE_GRACE_MS = 4000;
+const PIPE_DRAIN_GRACE_MS = 1000;
+const KILL_WAIT_MS = 5000;
+const TASKKILL_NOT_FOUND = 128;
+
+const log = getLogger("cliProcess");
+
+export function spawnCli(options: SpawnCliOptions): CliProcess {
+  let child: PipedChild;
+  try {
+    child = spawn(options.command, options.args, {
+      cwd: options.cwd,
+      env: buildEnv(options.env, options.removeEnv),
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+      windowsHide: true,
+      detached: process.platform !== "win32",
+    });
+  } catch (error) {
+    return new UnstartedCliProcess(options.command, startFailure(options.command, error));
+  }
+  return new SpawnedCliProcess(child, options);
+}
+
+/** Kills `pid` and everything it started: taskkill /T /F on Windows, the process group elsewhere. */
+export async function killTree(pid: number): Promise<void> {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === "win32") {
+    await taskkill(pid);
+    return;
+  }
+  signalIgnoringMissing(-pid);
+  signalIgnoringMissing(pid);
+}
+
+function buildEnv(
+  env: Record<string, string | undefined>,
+  removeEnv: ((key: string) => boolean) | undefined,
+): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (removeEnv?.(key) === true) continue;
+    result[key] = value;
+  }
+  return result;
+}
+
+function startFailure(command: string, error: unknown): ProviderError {
+  let reason = String(error);
+  if (error instanceof Error) {
+    reason = "code" in error && typeof error.code === "string" ? error.code : error.message;
+  }
+  return new ProviderError(
+    {
+      class: "transport_error",
+      message: `could not start ${command}: ${reason}`,
+      retryable: false,
+    },
+    { cause: error },
+  );
+}
+
+function stdinClosedError(command: string): ProviderError {
+  return new ProviderError({
+    class: "transport_error",
+    message: `cannot write to ${command}: stdin is closed`,
+    retryable: false,
+  });
+}
+
+function isMissingProcess(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ESRCH";
+}
+
+function signalIgnoringMissing(target: number): void {
+  try {
+    process.kill(target, "SIGKILL");
+  } catch (error) {
+    if (!isMissingProcess(error)) throw error;
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !isMissingProcess(error);
+  }
+}
+
+function taskkill(pid: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      shell: false,
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => {
+      reject(
+        new ProviderError(
+          {
+            class: "transport_error",
+            message: `could not run taskkill for pid ${pid}: ${error.message}`,
+            retryable: false,
+          },
+          { cause: error },
+        ),
+      );
+    });
+    child.on("close", (code) => {
+      if (code === 0 || code === TASKKILL_NOT_FOUND || !isAlive(pid)) {
+        resolve();
+        return;
+      }
+      reject(
+        new ProviderError({
+          class: "transport_error",
+          message: `taskkill could not end pid ${pid} (exit ${code}): ${stderr.trim()}`,
+          retryable: false,
+        }),
+      );
+    });
+  });
+}
+
+/** Stand-in returned when the OS refused to create the process at all. */
+class UnstartedCliProcess implements CliProcess {
+  readonly pid = -1;
+  readonly lines: AsyncIterable<string>;
+  readonly exited: Promise<CliExit>;
+  private readonly command: string;
+
+  constructor(command: string, failure: ProviderError) {
+    const queue = new AsyncQueue<string>();
+    queue.end();
+    this.lines = queue;
+    this.command = command;
+    this.exited = Promise.reject(failure);
+    this.exited.catch(() => undefined);
+  }
+
+  write(): void {
+    throw stdinClosedError(this.command);
+  }
+
+  closeStdin(): void {}
+
+  stderrTail(): string {
+    return "";
+  }
+
+  terminate(): Promise<CliExit> {
+    return Promise.resolve({ code: null, signal: null });
+  }
+}
+
+class SpawnedCliProcess implements CliProcess {
+  readonly pid: number;
+  readonly lines: AsyncIterable<string>;
+  readonly exited: Promise<CliExit>;
+
+  private readonly queue = new AsyncQueue<string>();
+  private readonly command: string;
+  private readonly stderrLimit: number;
+  private stderr: Buffer = Buffer.alloc(0);
+  private pendingLine = "";
+  private stdinClosed = false;
+  private drainTimer: NodeJS.Timeout | null = null;
+  private resolveExit!: (exit: CliExit) => void;
+  private rejectExit!: (error: Error) => void;
+
+  constructor(
+    private readonly child: PipedChild,
+    options: SpawnCliOptions,
+  ) {
+    this.pid = child.pid ?? -1;
+    this.command = options.command;
+    this.stderrLimit = options.stderrTailBytes ?? DEFAULT_STDERR_TAIL_BYTES;
+    this.lines = this.queue;
+    this.exited = new Promise<CliExit>((resolve, reject) => {
+      this.resolveExit = resolve;
+      this.rejectExit = reject;
+    });
+    this.exited.catch(() => undefined);
+    this.attach();
+  }
+
+  write(line: string): void {
+    if (this.stdinClosed || !this.child.stdin.writable) throw stdinClosedError(this.command);
+    this.child.stdin.write(`${line}\n`);
+  }
+
+  closeStdin(): void {
+    if (this.stdinClosed) return;
+    this.stdinClosed = true;
+    this.child.stdin.end();
+  }
+
+  stderrTail(): string {
+    let start = 0;
+    while (start < this.stderr.length && ((this.stderr[start] ?? 0) & 0xc0) === 0x80) start += 1;
+    return this.stderr.subarray(start).toString("utf8");
+  }
+
+  async terminate(graceMs: number = DEFAULT_TERMINATE_GRACE_MS): Promise<CliExit> {
+    if (this.pid === -1) return { code: null, signal: null };
+    this.closeStdin();
+    const graceful = await this.waitForExit(graceMs);
+    if (graceful !== null) return graceful;
+    await killTree(this.pid);
+    const forced = await this.waitForExit(KILL_WAIT_MS);
+    if (forced === null) {
+      throw new ProviderError({
+        class: "transport_error",
+        message: `${this.command} (pid ${this.pid}) did not exit after it was killed`,
+        retryable: false,
+      });
+    }
+    return forced;
+  }
+
+  private attach(): void {
+    const { child } = this;
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.acceptStdout(chunk));
+    child.stdout.on("end", () => this.finishLines());
+    child.stdout.on("close", () => this.finishLines());
+    child.stdout.on("error", (error) => this.failLines(error));
+    child.stderr.on("data", (chunk: Buffer) => this.keepStderr(chunk));
+    child.stderr.on("error", (error) => log.debug("stderr error", { error }));
+    child.stdin.on("error", (error) => {
+      this.stdinClosed = true;
+      log.debug("stdin error", { error });
+    });
+    child.on("error", (error) => this.handleChildError(error));
+    child.on("exit", () => this.handleExit());
+    child.on("close", (code, signal) => this.handleClose(code, signal));
+  }
+
+  private acceptStdout(chunk: string): void {
+    const text = this.pendingLine + chunk;
+    let start = 0;
+    for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n", start)) {
+      this.queue.push(withoutCarriageReturn(text.slice(start, end)));
+      start = end + 1;
+    }
+    this.pendingLine = text.slice(start);
+  }
+
+  private finishLines(): void {
+    if (this.queue.ended) return;
+    if (this.pendingLine !== "") this.queue.push(withoutCarriageReturn(this.pendingLine));
+    this.pendingLine = "";
+    this.queue.end();
+  }
+
+  private failLines(error: Error): void {
+    if (this.queue.ended) return;
+    this.queue.end(
+      new ProviderError(
+        {
+          class: "transport_error",
+          message: `reading stdout of ${this.command} failed: ${error.message}`,
+          retryable: false,
+        },
+        { cause: error },
+      ),
+    );
+  }
+
+  private keepStderr(chunk: Buffer): void {
+    const combined = Buffer.concat([this.stderr, chunk]);
+    this.stderr =
+      combined.length > this.stderrLimit
+        ? combined.subarray(combined.length - this.stderrLimit)
+        : combined;
+  }
+
+  private handleChildError(error: Error): void {
+    if (this.pid !== -1) {
+      log.debug("child process error", { command: this.command, error });
+      return;
+    }
+    this.stdinClosed = true;
+    this.clearDrainTimer();
+    this.queue.end();
+    this.rejectExit(startFailure(this.command, error));
+  }
+
+  /** Grandchildren can keep the pipes open after the root exits; give EOF a moment, then cut. */
+  private handleExit(): void {
+    this.stdinClosed = true;
+    if (this.drainTimer !== null) return;
+    const { child } = this;
+    this.drainTimer = setTimeout(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.stdin.destroy();
+    }, PIPE_DRAIN_GRACE_MS);
+    this.drainTimer.unref();
+  }
+
+  private handleClose(code: number | null, signal: NodeJS.Signals | null): void {
+    this.clearDrainTimer();
+    this.stdinClosed = true;
+    this.finishLines();
+    if (this.pid === -1) return;
+    this.resolveExit({ code, signal });
+  }
+
+  private clearDrainTimer(): void {
+    if (this.drainTimer === null) return;
+    clearTimeout(this.drainTimer);
+    this.drainTimer = null;
+  }
+
+  private async waitForExit(ms: number): Promise<CliExit | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ms);
+    });
+    try {
+      return await Promise.race([this.exited, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function withoutCarriageReturn(line: string): string {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
