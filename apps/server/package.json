@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@chorus/core": "workspace:*"
+    "@chorus/core": "workspace:*",
+    "zod": "^4.6.7"
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",

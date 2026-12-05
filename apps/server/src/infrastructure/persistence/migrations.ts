@@ -1,0 +1,154 @@
+import type { DatabaseSync } from "node:sqlite";
+
+import { AppError } from "@chorus/core";
+
+/**
+ * Forward-only. Entry `i` upgrades a database from `user_version` i to i + 1. Never edit a
+ * shipped entry; append a new one. Plain CREATE TABLE (no IF NOT EXISTS) makes a rerun fail loudly.
+ */
+export const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+
+  CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    archived INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX threads_by_project ON threads (project_id, archived, updated_at);
+  CREATE INDEX threads_by_archived ON threads (archived, updated_at);
+
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    UNIQUE (thread_id, ordinal)
+  );
+
+  CREATE TABLE items (
+    run_id TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    pos INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, item_id)
+  );
+  CREATE INDEX items_by_run ON items (run_id, pos);
+  CREATE INDEX items_by_thread ON items (thread_id);
+
+  CREATE TABLE requests (
+    thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (thread_id, request_id)
+  );
+  CREATE INDEX requests_by_status ON requests (thread_id, status);
+  CREATE INDEX requests_by_run ON requests (thread_id, run_id);
+
+  CREATE TABLE team_runs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX team_runs_by_project ON team_runs (project_id, created_at);
+  CREATE INDEX team_runs_by_created ON team_runs (created_at);
+
+  CREATE TABLE team_tasks (
+    run_id TEXT NOT NULL REFERENCES team_runs (id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, task_id)
+  );
+
+  CREATE TABLE team_messages (
+    run_id TEXT NOT NULL REFERENCES team_runs (id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, message_id)
+  );
+  CREATE INDEX team_messages_by_time ON team_messages (run_id, at);
+
+  CREATE TABLE kv (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+  );
+
+  CREATE TABLE events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    stream TEXT NOT NULL,
+    at TEXT NOT NULL,
+    type TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX events_by_stream ON events (stream, seq);
+  CREATE INDEX events_by_time ON events (at);
+
+  CREATE TABLE stream_bounds (
+    stream TEXT PRIMARY KEY,
+    pruned_through INTEGER NOT NULL
+  );
+  `,
+];
+
+export function readSchemaVersion(db: DatabaseSync): number {
+  const row = db.prepare("PRAGMA user_version").get();
+  const version = row?.["user_version"];
+  if (typeof version !== "number") {
+    throw new AppError("internal", "Could not read the database schema version");
+  }
+  return version;
+}
+
+/** Applies the migrations the database has not seen; returns how many ran. */
+export function applyMigrations(
+  db: DatabaseSync,
+  migrations: readonly string[] = MIGRATIONS,
+): number {
+  const current = readSchemaVersion(db);
+  if (current > migrations.length) {
+    throw new AppError(
+      "internal",
+      `Database schema version ${current} is newer than this build supports (${migrations.length})`,
+    );
+  }
+  let applied = 0;
+  for (let version = current; version < migrations.length; version += 1) {
+    const sql = migrations[version];
+    if (sql === undefined) continue;
+    if (applyMigration(db, version, sql)) applied += 1;
+  }
+  return applied;
+}
+
+/**
+ * Takes the write lock before trusting the version: another connection may have applied this
+ * migration between the caller's read and the lock. Returns false when it had.
+ */
+function applyMigration(db: DatabaseSync, version: number, sql: string): boolean {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (readSchemaVersion(db) > version) {
+      db.exec("ROLLBACK");
+      return false;
+    }
+    db.exec(sql);
+    db.exec(`PRAGMA user_version = ${version + 1}`);
+    db.exec("COMMIT");
+    return true;
+  } catch (cause) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw cause;
+  }
+}
