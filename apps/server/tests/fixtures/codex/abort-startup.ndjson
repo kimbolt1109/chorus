@@ -1,0 +1,2 @@
+{"type":"transcript_start","provider":"codex","cliVersion":"0.173.0","scenario":"abort-startup","metadata":{"captures":[],"synthetic":true}}
+{"type":"expect_outbound","label":"aborted initialize","frame":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"chorus","title":"Chorus","version":"<string>"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["mcpServer/startupStatus/updated","hook/started","hook/completed"]}}}}
