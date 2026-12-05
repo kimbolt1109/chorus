@@ -1,0 +1,13 @@
+/*
+  Chorus "Paper" components: one manifest, small focused files.
+  Load tokens.css first, then this file. Order matters: later partials may build on earlier ones.
+*/
+@import url("components/base.css");
+@import url("components/controls.css");
+@import url("components/badges.css");
+@import url("components/surfaces.css");
+@import url("components/shell.css");
+@import url("components/thread.css");
+@import url("components/diff.css");
+@import url("components/team.css");
+@import url("components/settings.css");

@@ -1,0 +1,1031 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Component sheet - Chorus, Paper direction</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="screens.css" />
+    <script src="../paper.js"></script>
+  </head>
+  <body>
+    <!-- @sprite -->
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <!-- Stroke icons, 24px grid, 1.5 stroke, round caps. Each page inlines this block (see tools/sync.mjs). -->
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6" /></symbol>
+      <symbol id="i-chevrons-updown" viewBox="0 0 24 24">
+        <path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" />
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6" /></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-corner-down" viewBox="0 0 24 24">
+        <path d="M5 5v6a3 3 0 0 0 3 3h11M14 9l5 5-5 5" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path
+          d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M7 3.5h6.5L18 8v11.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" />
+        <path d="M13.5 3.5V8H18" />
+      </symbol>
+      <symbol id="i-file-edit" viewBox="0 0 24 24">
+        <path d="M12.5 3.5H7a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9" />
+        <path d="m12.5 3.5 5.5 5.5h-4.5a1 1 0 0 1-1-1zM9 15.5l5.5-5.5" />
+      </symbol>
+      <symbol id="i-git-branch" viewBox="0 0 24 24">
+        <circle cx="7" cy="5.5" r="2" />
+        <circle cx="7" cy="18.5" r="2" />
+        <circle cx="17" cy="8.5" r="2" />
+        <path d="M7 7.5v9M17 10.5c0 3.2-2.6 4.5-6 5.2-1.4.3-2.6.7-4 1.3" />
+      </symbol>
+      <symbol id="i-git-merge" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="13" r="2" />
+        <path d="M6.5 7.5v9M6.5 9c0 2.5 2 4 5 4h4" />
+      </symbol>
+      <symbol id="i-git-pr" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="18.5" r="2" />
+        <path d="M6.5 7.5v9M17.5 16.5V10a3 3 0 0 0-3-3H12M14.5 4.5 12 7l2.5 2.5" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+      </symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24">
+        <path
+          d="m19 11.5-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.3 4.3l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"
+        />
+      </symbol>
+      <symbol id="i-at" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.5" />
+        <path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" />
+      </symbol>
+      <symbol id="i-slash" viewBox="0 0 24 24"><path d="M16 4 8 20" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M14.5 4.5v15" />
+      </symbol>
+      <symbol id="i-panel-left" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M9.5 4.5v15" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.8" />
+        <path
+          d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"
+        />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4 3 19.5h18z" />
+        <path d="M12 10v4.5M12 17.2v.01" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.3 7 9 4.2-1.7 7-4.8 7-9V6z" />
+        <path d="m9 12 2.2 2.2L15 10.4" />
+      </symbol>
+      <symbol id="i-list-checks" viewBox="0 0 24 24">
+        <path d="m4 7 1.5 1.5L8 6M4 15l1.5 1.5L8 14M11 7h9M11 15h9" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 24 24">
+        <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+      </symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24">
+        <path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.8 2.8-2.7-.7-.7-2.7z" />
+      </symbol>
+      <symbol id="i-user-single" viewBox="0 0 24 24">
+        <circle cx="12" cy="8.5" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.8a3 3 0 0 1 0 5.4M17.5 14a5.5 5.5 0 0 1 3 5" />
+      </symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24">
+        <rect x="5" y="8" width="14" height="10" rx="3" />
+        <path d="M12 8V5M9.5 12.5v1M14.5 12.5v1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10.5" width="14" height="9" rx="2" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+      </symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24">
+        <rect x="7" y="3.5" width="10" height="17" rx="2" />
+        <path d="M11 17.5h2" />
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path
+          d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5C9.6 18.1 8.5 15.2 8.5 12S9.6 5.9 12 3.5z"
+        />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+        <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path
+          d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5v3.6H14M6.5 20.5v-3.6H10"
+        />
+      </symbol>
+      <symbol id="i-grip" viewBox="0 0 24 24">
+        <path
+          d="M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01"
+          stroke-width="2.6"
+        />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.5" />
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path d="m4.5 19.5.8-3.8L15.8 5.2a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.3 18.7z" />
+        <path d="m14 7 3 3" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 11v5M13.5 11v5" />
+      </symbol>
+      <symbol id="i-external" viewBox="0 0 24 24">
+        <path
+          d="M14 4.5h5.5V10M19.5 4.5 11 13M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4"
+        />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 3.5 6 13h5l-1 7.5L18 11h-5z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
+      </symbol>
+      <symbol id="i-board" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="5" height="15" rx="1.5" />
+        <rect x="10.5" y="4.5" width="5" height="9" rx="1.5" />
+        <rect x="17.5" y="4.5" width="3" height="12" rx="1.2" />
+      </symbol>
+      <symbol id="i-message" viewBox="0 0 24 24">
+        <path
+          d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"
+        />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" />
+      </symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24">
+        <path d="M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4" />
+      </symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24">
+        <path d="M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2" />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <circle cx="9" cy="10" r="1.5" />
+        <path d="m5 17 4.5-4.5L13 16l3-3 4 4" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></symbol>
+      <symbol id="i-hourglass" viewBox="0 0 24 24">
+        <path d="M7 4h10M7 20h10M8 4c0 4 4 5 4 8s-4 4-4 8M16 4c0 4-4 5-4 8s4 4 4 8" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path
+          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+        />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4.5 7h15M4.5 12h15M4.5 17h15" /></symbol>
+    </svg>
+    <!-- @end sprite -->
+
+    <button
+      class="icon-btn icon-btn-md theme-toggle theme-toggle-float"
+      type="button"
+      data-theme-toggle
+      aria-label="Switch to dark theme"
+    >
+      <svg class="icon icon-moon"><use href="#i-moon" /></svg>
+      <svg class="icon icon-sun"><use href="#i-sun" /></svg>
+    </button>
+
+    <div class="sheet">
+      <header>
+        <h1>Component sheet</h1>
+        <p>
+          Every component in the states it can be in. This page uses the same CSS as the mockups.
+          Hover and press are live on the specimens; focus is forced where shown.
+        </p>
+      </header>
+
+      <!-- Buttons -->
+      <section class="sheet-section" aria-labelledby="c-button">
+        <h2 id="c-button">Button<small>Primary is ink. One primary per view.</small></h2>
+        <div class="specimens">
+          <div class="matrix">
+            <span></span><span class="meta">Default</span><span class="meta">Hover</span
+            ><span class="meta">Focus</span><span class="meta">Disabled</span
+            ><span class="meta">Loading</span>
+            <span class="meta">Primary</span>
+            <button class="btn btn-primary" type="button">Approve plan</button>
+            <button class="btn btn-primary force-hover" type="button">Approve plan</button>
+            <button class="btn btn-primary force-focus" type="button">Approve plan</button>
+            <button class="btn btn-primary" type="button" disabled>Approve plan</button>
+            <button class="btn btn-primary is-loading" type="button">Merging</button>
+            <span class="meta">Secondary</span>
+            <button class="btn btn-secondary" type="button">Edit plan</button>
+            <button class="btn btn-secondary force-hover" type="button">Edit plan</button>
+            <button class="btn btn-secondary force-focus" type="button">Edit plan</button>
+            <button class="btn btn-secondary" type="button" disabled>Edit plan</button>
+            <button class="btn btn-secondary is-loading" type="button">Checking</button>
+            <span class="meta">Ghost</span>
+            <button class="btn btn-ghost" type="button">Keep branch</button>
+            <button class="btn btn-ghost force-hover" type="button">Keep branch</button>
+            <button class="btn btn-ghost force-focus" type="button">Keep branch</button>
+            <button class="btn btn-ghost" type="button" disabled>Keep branch</button>
+            <button class="btn btn-ghost is-loading" type="button">Loading</button>
+            <span class="meta">Danger</span>
+            <button class="btn btn-ghost btn-danger" type="button">Deny</button>
+            <button class="btn btn-ghost btn-danger force-hover" type="button">Deny</button>
+            <button class="btn btn-ghost btn-danger force-focus" type="button">Deny</button>
+            <button class="btn btn-ghost btn-danger" type="button" disabled>Deny</button>
+            <span></span>
+          </div>
+          <div class="specimen-row">
+            <button class="btn btn-secondary btn-sm" type="button">Small, 32px</button>
+            <button class="btn btn-secondary" type="button">Default, 36px</button>
+            <button class="btn btn-secondary btn-lg" type="button">Large, 44px</button>
+            <button class="btn btn-primary" type="button">
+              <svg class="icon"><use href="#i-git-merge" /></svg>With icon
+            </button>
+            <span class="btn-split"
+              ><button class="btn btn-secondary" type="button">Always allow</button
+              ><button class="btn btn-secondary" type="button" aria-label="More choices">
+                <svg class="icon icon-sm"><use href="#i-chevron-down" /></svg></button
+            ></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Icon button -->
+      <section class="sheet-section" aria-labelledby="c-iconbtn">
+        <h2 id="c-iconbtn">Icon button<small>32px on desktop, 44px on touch.</small></h2>
+        <div class="specimens">
+          <div class="specimen-row">
+            <div class="specimen">
+              <button class="icon-btn" type="button" aria-label="Attach">
+                <svg class="icon"><use href="#i-paperclip" /></svg></button
+              ><span class="meta">Default</span>
+            </div>
+            <div class="specimen">
+              <button class="icon-btn force-hover" type="button" aria-label="Attach">
+                <svg class="icon"><use href="#i-paperclip" /></svg></button
+              ><span class="meta">Hover</span>
+            </div>
+            <div class="specimen">
+              <button class="icon-btn force-focus" type="button" aria-label="Attach">
+                <svg class="icon"><use href="#i-paperclip" /></svg></button
+              ><span class="meta">Focus</span>
+            </div>
+            <div class="specimen">
+              <button class="icon-btn" type="button" aria-pressed="true" aria-label="Panel">
+                <svg class="icon"><use href="#i-panel-right" /></svg></button
+              ><span class="meta">Pressed</span>
+            </div>
+            <div class="specimen">
+              <button class="icon-btn" type="button" disabled aria-label="Attach">
+                <svg class="icon"><use href="#i-paperclip" /></svg></button
+              ><span class="meta">Disabled</span>
+            </div>
+            <div class="specimen">
+              <button class="icon-btn icon-btn-solid icon-btn-md" type="button" aria-label="Send">
+                <svg class="icon"><use href="#i-send" /></svg></button
+              ><span class="meta">Send</span>
+            </div>
+            <div class="specimen">
+              <button class="icon-btn icon-btn-solid icon-btn-md" type="button" aria-label="Stop">
+                <svg class="icon icon-fill"><use href="#i-stop" /></svg></button
+              ><span class="meta">Stop</span>
+            </div>
+            <div class="specimen">
+              <button
+                class="icon-btn icon-btn-solid icon-btn-md"
+                type="button"
+                disabled
+                aria-label="Send"
+              >
+                <svg class="icon"><use href="#i-send" /></svg></button
+              ><span class="meta">Send, empty</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pill, select, input -->
+      <section class="sheet-section" aria-labelledby="c-pill">
+        <h2 id="c-pill">Pill and select<small>Open a list. Fully round, like all chips.</small></h2>
+        <div class="specimens">
+          <div class="specimen-row">
+            <button class="pill" type="button" aria-expanded="false">
+              <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>Opus 5.5<span
+                class="pill-meta"
+                >high</span
+              ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+            </button>
+            <button class="pill" type="button" aria-expanded="true">
+              <span class="pglyph" data-provider="codex" aria-hidden="true">X</span>GPT-6.2 Sol<span
+                class="pill-meta"
+                >max</span
+              ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+            </button>
+            <button class="pill" type="button">
+              <svg class="icon icon-sm"><use href="#i-shield" /></svg>Ask<span class="kbd-group"
+                ><kbd class="kbd">Shift</kbd><kbd class="kbd">Tab</kbd></span
+              >
+            </button>
+            <button class="pill pill-warn" type="button">
+              <svg class="icon icon-sm"><use href="#i-alert" /></svg>Full access<svg
+                class="icon icon-sm"
+              >
+                <use href="#i-chevrons-updown" />
+              </svg>
+            </button>
+            <button class="pill pill-flat" type="button">
+              Flat<svg class="icon icon-sm"><use href="#i-chevron-down" /></svg>
+            </button>
+          </div>
+          <div class="stage">
+            <div class="menu" role="listbox" aria-label="Models" style="max-width: 320px">
+              <div class="menu-label">Claude</div>
+              <button class="menu-item" type="button" role="option" aria-selected="true">
+                <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>Opus 5.5<svg
+                  class="icon icon-sm"
+                  style="margin-left: auto"
+                >
+                  <use href="#i-check" />
+                </svg>
+              </button>
+              <button class="menu-item" type="button" role="option">
+                <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>Sonnet 5.5
+              </button>
+              <div class="menu-sep"></div>
+              <div class="menu-label">Codex</div>
+              <button class="menu-item" type="button" role="option">
+                <span class="pglyph" data-provider="codex" aria-hidden="true">X</span>GPT-6.2
+                Sol<span class="menu-hint">82% used</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sheet-section" aria-labelledby="c-input">
+        <h2 id="c-input">
+          Input<small>Label above, help or error below. Never a placeholder as label.</small>
+        </h2>
+        <div class="specimens">
+          <div class="stage-grid">
+            <div class="field">
+              <label class="field-label" for="i1">Default</label
+              ><input class="input" id="i1" placeholder="Placeholder text" /><span
+                class="field-help"
+                >Help text sits under the field.</span
+              >
+            </div>
+            <div class="field">
+              <label class="field-label" for="i2">Focused</label
+              ><input class="input force-focus" id="i2" value="fix/stream-resume" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="i3">With an error</label
+              ><input
+                class="input is-invalid"
+                id="i3"
+                value="95"
+                aria-invalid="true"
+                aria-describedby="i3e"
+              /><span class="field-error" id="i3e"
+                ><svg class="icon icon-sm"><use href="#i-alert" /></svg>Score must be between 0 and
+                100.</span
+              >
+            </div>
+            <div class="field">
+              <label class="field-label" for="i4">Disabled</label
+              ><input class="input" id="i4" value="Managed by the run" disabled />
+            </div>
+            <div class="field">
+              <label class="field-label" for="i5">Search</label>
+              <div class="input-wrap">
+                <svg class="icon"><use href="#i-search" /></svg
+                ><input class="input" id="i5" placeholder="Search threads" />
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="i6">Monospace</label
+              ><input class="input input-mono" id="i6" value="pnpm run build; pnpm run test" />
+            </div>
+          </div>
+          <div class="specimen-row">
+            <div class="specimen">
+              <button
+                class="switch"
+                type="button"
+                role="switch"
+                aria-checked="false"
+                aria-label="Off"
+              ></button
+              ><span class="meta">Switch off</span>
+            </div>
+            <div class="specimen">
+              <button
+                class="switch"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="On"
+              ></button
+              ><span class="meta">On</span>
+            </div>
+            <div class="specimen">
+              <button
+                class="switch"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Disabled"
+                disabled
+              ></button
+              ><span class="meta">Disabled</span>
+            </div>
+            <div class="specimen">
+              <span class="check" role="checkbox" aria-checked="false" aria-label="Unchecked"
+                ><svg class="icon"><use href="#i-check" /></svg></span
+              ><span class="meta">Check</span>
+            </div>
+            <div class="specimen">
+              <span class="check" role="checkbox" aria-checked="true" aria-label="Checked"
+                ><svg class="icon"><use href="#i-check" /></svg></span
+              ><span class="meta">Checked</span>
+            </div>
+            <div class="specimen">
+              <div class="segmented" role="radiogroup" aria-label="Theme">
+                <button type="button" role="radio" aria-checked="true">Light</button
+                ><button type="button" role="radio" aria-checked="false">Dark</button>
+              </div>
+              <span class="meta">Segmented</span>
+            </div>
+            <div class="specimen">
+              <div class="stepper" role="group" aria-label="Count">
+                <button class="icon-btn" type="button" data-step="-1" aria-label="Fewer">
+                  <svg class="icon icon-sm"><use href="#i-minus" /></svg></button
+                ><output>3</output
+                ><button class="icon-btn" type="button" data-step="1" aria-label="More">
+                  <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+                </button>
+              </div>
+              <span class="meta">Stepper</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Composer -->
+      <section class="sheet-section" aria-labelledby="c-composer">
+        <h2 id="c-composer">Composer<small>Idle, working and blocked.</small></h2>
+        <div class="specimens">
+          <div class="stage stack">
+            <div class="specimen">
+              <span class="meta">Idle: Enter sends, the button is ink</span>
+              <form class="composer" style="width: 100%" onsubmit="return false;">
+                <textarea
+                  class="composer-input"
+                  rows="1"
+                  aria-label="Message"
+                  placeholder="Ask Claude, or type @ for files and / for commands"
+                ></textarea>
+                <div class="composer-bar">
+                  <button class="icon-btn" type="button" aria-label="Attach">
+                    <svg class="icon"><use href="#i-paperclip" /></svg>
+                  </button>
+                  <span class="composer-sep"></span>
+                  <button class="pill" type="button">
+                    <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>Opus
+                    5.5<span class="pill-meta">high</span
+                    ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                  </button>
+                  <button class="pill" type="button">
+                    <svg class="icon icon-sm"><use href="#i-shield" /></svg>Edits<span
+                      class="kbd-group"
+                      ><kbd class="kbd">Shift</kbd><kbd class="kbd">Tab</kbd></span
+                    >
+                  </button>
+                  <span class="spacer"></span>
+                  <button
+                    class="icon-btn icon-btn-solid icon-btn-md"
+                    type="button"
+                    aria-label="Send"
+                  >
+                    <svg class="icon"><use href="#i-send" /></svg>
+                  </button>
+                </div>
+              </form>
+            </div>
+            <div class="specimen">
+              <span class="meta">Working: the send button becomes Stop, new text queues</span>
+              <form class="composer" style="width: 100%" onsubmit="return false;">
+                <div class="composer-attachments">
+                  <span class="chip"
+                    ><svg class="icon"><use href="#i-file" /></svg><span>streams.ts</span></span
+                  ><span class="chip"
+                    ><svg class="icon"><use href="#i-image" /></svg
+                    ><span>screenshot.png</span></span
+                  >
+                </div>
+                <textarea
+                  class="composer-input"
+                  rows="1"
+                  aria-label="Message"
+                  placeholder="Queue a message"
+                ></textarea>
+                <div class="composer-bar">
+                  <button class="icon-btn" type="button" aria-label="Attach">
+                    <svg class="icon"><use href="#i-paperclip" /></svg>
+                  </button>
+                  <span class="composer-sep"></span>
+                  <button class="pill" type="button">
+                    <span class="pglyph" data-provider="codex" aria-hidden="true">X</span>GPT-6.2
+                    Sol<span class="pill-meta">max</span
+                    ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                  </button>
+                  <button class="pill" type="button">
+                    <svg class="icon icon-sm"><use href="#i-shield" /></svg>Ask<svg
+                      class="icon icon-sm"
+                    >
+                      <use href="#i-chevrons-updown" />
+                    </svg>
+                  </button>
+                  <span class="spacer"></span>
+                  <span class="context-meter"
+                    ><span>71%</span
+                    ><span class="meter meter-thin" data-level="high" style="--value: 71"
+                      ><i></i></span
+                  ></span>
+                  <button
+                    class="icon-btn icon-btn-solid icon-btn-md"
+                    type="button"
+                    aria-label="Stop"
+                  >
+                    <svg class="icon icon-fill"><use href="#i-stop" /></svg>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Badges -->
+      <section class="sheet-section" aria-labelledby="c-badge">
+        <h2 id="c-badge">
+          Badge and provider badge<small>Colour is a label, never the only signal.</small>
+        </h2>
+        <div class="specimens">
+          <div class="specimen-row">
+            <span class="badge">Neutral</span>
+            <span class="badge badge-success"
+              ><svg class="icon"><use href="#i-check" /></svg>Passed</span
+            >
+            <span class="badge badge-warning"
+              ><svg class="icon"><use href="#i-hourglass" /></svg>Needs you</span
+            >
+            <span class="badge badge-danger"
+              ><svg class="icon"><use href="#i-x" /></svg>Failed</span
+            >
+            <span class="badge badge-info">Best of 2</span>
+            <span class="badge badge-ink">Running</span>
+            <span class="badge badge-outline">Outline</span>
+          </div>
+          <div class="specimen-row">
+            <span class="pbadge" data-provider="claude"
+              ><span class="pglyph" aria-hidden="true">C</span>Claude</span
+            >
+            <span class="pbadge" data-provider="codex"
+              ><span class="pglyph" aria-hidden="true">X</span>Codex</span
+            >
+            <span class="pbadge" data-provider="agy"
+              ><span class="pglyph" aria-hidden="true">A</span>Antigravity</span
+            >
+            <span class="pbadge" data-provider="claude"
+              ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+              <span class="pbadge-model">high</span></span
+            >
+            <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+            <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+            <span class="pglyph" data-provider="agy" aria-label="Antigravity">A</span>
+            <span class="pglyph pglyph-lg" data-provider="claude" aria-label="Claude">C</span>
+          </div>
+          <div class="specimen-row">
+            <span class="chip"
+              ><svg class="icon"><use href="#i-file" /></svg><span>useThreadStream.ts</span></span
+            >
+            <span class="chip"
+              ><svg class="icon"><use href="#i-git-branch" /></svg
+              ><span>chorus/run-7f3/integration</span></span
+            >
+            <span class="status"><span class="spinner"></span>Working</span>
+            <span class="status status-warning"
+              ><svg class="icon"><use href="#i-message" /></svg>Asked a question</span
+            >
+            <span class="status status-success"
+              ><svg class="icon"><use href="#i-check" /></svg>Done</span
+            >
+            <span class="status status-danger"
+              ><svg class="icon"><use href="#i-x" /></svg>Failed</span
+            >
+            <span class="difficulty" data-level="1"
+              ><span class="difficulty-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+              >easy</span
+            >
+            <span class="difficulty" data-level="2"
+              ><span class="difficulty-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+              >medium</span
+            >
+            <span class="difficulty" data-level="3"
+              ><span class="difficulty-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+              >hard</span
+            >
+            <span class="difficulty" data-level="4"
+              ><span class="difficulty-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+              >hardest</span
+            >
+          </div>
+        </div>
+      </section>
+
+      <!-- Meter -->
+      <section class="sheet-section" aria-labelledby="c-meter">
+        <h2 id="c-meter">Meter<small>Usage windows. The tick marks the cutoff.</small></h2>
+        <div class="specimens">
+          <div class="stage-grid">
+            <div class="meter-row">
+              <span class="meter-label">Calm, 38%</span><span class="meter-value">38%</span>
+              <div class="meter meter-lg meter-cutoff" data-provider="agy" style="--value: 38">
+                <i></i>
+              </div>
+              <span class="meter-sub">Resets in 4h 05m</span>
+            </div>
+            <div class="meter-row">
+              <span class="meter-label">Near the cutoff, 82%</span
+              ><span class="meter-value">82%</span>
+              <div
+                class="meter meter-lg meter-cutoff"
+                data-provider="codex"
+                data-level="high"
+                style="--value: 82"
+              >
+                <i></i>
+              </div>
+              <span class="meter-sub">Resets Monday 09:00</span>
+            </div>
+            <div class="meter-row">
+              <span class="meter-label">Above the cutoff, 91%</span
+              ><span class="meter-value">91%</span>
+              <div
+                class="meter meter-lg meter-cutoff"
+                data-provider="agy"
+                data-level="full"
+                style="--value: 91"
+              >
+                <i></i>
+              </div>
+              <span class="meter-sub">Skipped by routing</span>
+            </div>
+            <div class="meter-row">
+              <span class="meter-label">Neutral, thin</span><span class="meter-value">46%</span>
+              <div class="meter meter-thin" style="--value: 46"><i></i></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tabs, sidebar item -->
+      <section class="sheet-section" aria-labelledby="c-tabs">
+        <h2 id="c-tabs">Tabs and sidebar item<small>Selection is an ink bar.</small></h2>
+        <div class="specimens">
+          <div class="tabs" role="tablist" aria-label="Example tabs">
+            <button class="tab" role="tab" type="button" aria-selected="true">
+              Changes <span class="count">4</span>
+            </button>
+            <button class="tab" role="tab" type="button" aria-selected="false">Files</button>
+            <button class="tab" role="tab" type="button" aria-selected="false">Terminal</button>
+          </div>
+          <div class="stage" style="max-width: 340px; background: var(--surface-sidebar)">
+            <div class="stack stack-sm" style="gap: 1px">
+              <a class="nav-item" href="#c-tabs"
+                ><span class="pglyph" data-provider="agy" aria-hidden="true">A</span
+                ><span class="nav-label">Default</span><span class="nav-trail">2h</span></a
+              >
+              <a class="nav-item force-hover" href="#c-tabs"
+                ><span class="pglyph" data-provider="codex" aria-hidden="true">X</span
+                ><span class="nav-label">Hover</span><span class="nav-trail">Mon</span></a
+              >
+              <a class="nav-item" href="#c-tabs" aria-current="page"
+                ><span class="pglyph" data-provider="claude" aria-hidden="true">C</span
+                ><span class="nav-label">Current thread</span
+                ><span class="nav-trail"
+                  ><span class="badge badge-warning" role="img" aria-label="Needs approval"
+                    ><svg class="icon"><use href="#i-shield" /></svg></span></span
+              ></a>
+              <a class="nav-item" href="#c-tabs"
+                ><span class="pglyph" data-provider="codex" aria-hidden="true">X</span
+                ><span class="nav-label">Running</span
+                ><span class="nav-trail"
+                  ><span class="spinner" role="img" aria-label="Running"></span></span
+              ></a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tool rows -->
+      <section class="sheet-section" aria-labelledby="c-tool">
+        <h2 id="c-tool">Tool-call row<small>One line collapsed, output on demand.</small></h2>
+        <div class="specimens">
+          <div class="tools" style="max-width: 640px">
+            <details class="tool">
+              <summary>
+                <svg class="icon"><use href="#i-file" /></svg><span class="tool-verb">Read</span
+                ><span class="chip"><span>packages/core/src/sync/streams.ts</span></span
+                ><span class="tool-meta">118 lines</span
+                ><svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              </summary>
+              <div class="tool-body">Collapsed by default.</div>
+            </details>
+            <details class="tool" open>
+              <summary>
+                <svg class="icon"><use href="#i-search" /></svg><span class="tool-verb">Search</span
+                ><span class="chip"><span>lastSeq</span></span
+                ><span class="tool-meta">3 matches</span
+                ><svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              </summary>
+              <!-- prettier-ignore -->
+              <div class="tool-body">useThreadStream.ts:42  <span class="hit">const [lastSeq, setLastSeq] = useState(0);</span>
+useThreadStream.ts:53  ws.send(subscribe(streamId, <span class="hit">lastSeq</span>));
+streamUrl.ts:9         // resume from <span class="hit">lastSeq</span></div>
+            </details>
+            <details class="tool">
+              <summary>
+                <span class="spinner" aria-hidden="true"></span
+                ><span class="tool-verb">Running</span
+                ><span class="chip"><span>pnpm run lint</span></span
+                ><span class="tool-meta">00:04</span
+                ><svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              </summary>
+              <div class="tool-body">Streaming output.</div>
+            </details>
+            <details class="tool">
+              <summary>
+                <svg class="icon" style="color: var(--danger-solid)"><use href="#i-alert" /></svg
+                ><span class="tool-verb" style="color: var(--danger-text)">Failed</span
+                ><span class="chip"><span>pnpm run build</span></span
+                ><span class="tool-meta">exit 2</span
+                ><svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              </summary>
+              <div class="tool-body">src/index.ts(14,7): error TS2322</div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Approval -->
+      <section class="sheet-section" aria-labelledby="c-approval">
+        <h2 id="c-approval">
+          Approval card<small>Command, plan and merge decisions share it.</small>
+        </h2>
+        <div class="specimens">
+          <div class="stage-grid">
+            <section class="approval" role="group" aria-label="Pending approval">
+              <header class="approval-head">
+                <svg class="icon"><use href="#i-shield" /></svg>Approval needed<span class="meta"
+                  >Ask mode</span
+                >
+              </header>
+              <div class="approval-body">
+                <!-- prettier-ignore -->
+                <div class="approval-cmd">git push origin fix/stream-resume</div>
+              </div>
+              <div class="approval-actions">
+                <button class="btn btn-primary btn-sm" type="button">Allow once</button>
+                <button class="btn btn-secondary btn-sm" type="button">Always allow</button>
+                <button class="btn btn-ghost btn-danger btn-sm" type="button">Deny</button>
+              </div>
+            </section>
+            <section class="approval is-resolved" role="group" aria-label="Resolved approval">
+              <header class="approval-head">
+                <svg class="icon"><use href="#i-check" /></svg>Allowed once<span class="meta"
+                  >10:59</span
+                >
+              </header>
+              <div class="approval-body">
+                <!-- prettier-ignore -->
+                <div class="approval-cmd">pnpm --filter @chorus/web exec tsc --noEmit</div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Diff -->
+      <section class="sheet-section" aria-labelledby="c-diff">
+        <h2 id="c-diff">Diff<small>Unified, word-level marks, gutter numbers.</small></h2>
+        <div class="specimens">
+          <div class="diff-file" style="max-width: 640px">
+            <header class="diff-file-head">
+              <svg class="icon icon-sm"><use href="#i-chevron-down" /></svg
+              ><span class="path">streamUrl.ts</span
+              ><span class="stat"
+                ><span class="stat-add">+2</span><span class="stat-del">−1</span></span
+              >
+            </header>
+            <!-- prettier-ignore -->
+            <div class="diff">
+<div class="dl hunk"><span class="ln"></span><span class="ln"></span><span class="sg"></span><code>@@ -6,5 +6,6 @@ export function streamUrl</code></div>
+<div class="dl"><span class="ln">6</span><span class="ln">6</span><span class="sg"></span><code>export function streamUrl(id: string, fromSeq = 0) {</code></div>
+<div class="dl del"><span class="ln">7</span><span class="ln"></span><span class="sg">−</span><code>  return `/ws/threads/${id}<del>?from=0</del>`;</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">7</span><span class="sg">+</span><code>  return `/ws/threads/${id}<ins>?from=${fromSeq}</ins>`;</code></div>
+<div class="dl"><span class="ln">8</span><span class="ln">8</span><span class="sg"></span><code>}</code></div>
+</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Surfaces -->
+      <section class="sheet-section" aria-labelledby="c-card">
+        <h2 id="c-card">
+          Card and callout<small>Cards only when elevation means something.</small>
+        </h2>
+        <div class="specimens">
+          <div class="stage-grid">
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">Raised card</span
+                ><span class="badge badge-success" style="margin-left: auto">Merged</span>
+              </div>
+              <p class="muted" style="font-size: var(--fs-ui)">
+                One ring and a short shadow. Content sits 16px inside.
+              </p>
+              <div class="card-footer">
+                <button class="btn btn-secondary btn-sm" type="button">Open</button>
+              </div>
+            </div>
+            <div class="card card-flat">
+              <div class="card-header"><span class="card-title">Flat card</span></div>
+              <p class="muted" style="font-size: var(--fs-ui)">
+                A hairline ring for groups that need an edge but no lift.
+              </p>
+            </div>
+            <div class="callout">
+              <svg class="icon"><use href="#i-sparkle" /></svg
+              ><span>Info: plans can be edited before they start.</span>
+            </div>
+            <div class="callout callout-warning">
+              <svg class="icon"><use href="#i-alert" /></svg
+              ><span>Warning: Codex is close to its cutoff.</span>
+            </div>
+            <div class="callout callout-danger">
+              <svg class="icon"><use href="#i-x" /></svg
+              ><span>Error: the check command exited with code 2.</span>
+            </div>
+            <div class="callout callout-success">
+              <svg class="icon"><use href="#i-check" /></svg
+              ><span>Success: all 214 tests passed.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sheet-section" aria-labelledby="c-toast">
+        <h2 id="c-toast">
+          Toast and dialog<small
+            >Toasts for transient news. Dialogs for decisions that block.</small
+          >
+        </h2>
+        <div class="specimens">
+          <div class="stage stack">
+            <div class="toast toast-success" role="status">
+              <svg class="icon"><use href="#i-check" /></svg>
+              <div>
+                <div class="toast-title">Merged into main</div>
+                <div class="toast-body">11 commits from chorus/run-7f3/integration.</div>
+              </div>
+              <button class="icon-btn" type="button" aria-label="Dismiss">
+                <svg class="icon icon-sm"><use href="#i-x" /></svg>
+              </button>
+            </div>
+            <div class="toast toast-warning" role="status">
+              <svg class="icon"><use href="#i-alert" /></svg>
+              <div>
+                <div class="toast-title">Codex is at 85%</div>
+                <div class="toast-body">New tasks will use Claude until the window resets.</div>
+                <div class="toast-actions">
+                  <button class="btn btn-secondary btn-sm" type="button">Open settings</button>
+                </div>
+              </div>
+              <button class="icon-btn" type="button" aria-label="Dismiss">
+                <svg class="icon icon-sm"><use href="#i-x" /></svg>
+              </button>
+            </div>
+            <div class="toast toast-danger" role="alert">
+              <svg class="icon"><use href="#i-x" /></svg>
+              <div>
+                <div class="toast-title">Claude session ended</div>
+                <div class="toast-body">
+                  The process exited. Your thread is safe; start a new session to continue.
+                </div>
+                <div class="toast-actions">
+                  <button class="btn btn-primary btn-sm" type="button">Restart session</button>
+                </div>
+              </div>
+              <button class="icon-btn" type="button" aria-label="Dismiss">
+                <svg class="icon icon-sm"><use href="#i-x" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="stage" style="display: grid; place-items: center">
+            <div class="dialog" role="dialog" aria-label="Reject the plan" style="animation: none">
+              <div class="dialog-header"><h3 class="dialog-title">Reject this plan?</h3></div>
+              <div class="dialog-body">
+                The conductor will plan again using your notes. Nothing has started yet, so no work
+                is lost.
+              </div>
+              <div class="dialog-footer">
+                <button class="btn btn-ghost" type="button">Cancel</button
+                ><button class="btn btn-primary" type="button">Reject and re-plan</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sheet-section" aria-labelledby="c-misc">
+        <h2 id="c-misc">Tooltip, skeleton, empty<small>Quiet fallbacks.</small></h2>
+        <div class="specimens">
+          <div class="specimen-row">
+            <span class="tooltip">Change mode <span class="kbd">Shift+Tab</span></span>
+            <div class="stack stack-sm" style="width: 280px">
+              <span class="skeleton" style="width: 92%"></span
+              ><span class="skeleton" style="width: 76%"></span
+              ><span class="skeleton" style="width: 54%"></span>
+            </div>
+          </div>
+          <div class="empty">
+            <h3>No team runs yet</h3>
+            <p class="muted">
+              Give the conductor a goal and it will propose a plan for you to approve.
+            </p>
+            <button class="btn btn-primary" type="button">
+              <svg class="icon"><use href="#i-plus" /></svg>Start a team run
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>

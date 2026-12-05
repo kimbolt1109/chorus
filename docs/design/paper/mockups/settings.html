@@ -1,0 +1,1162 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings - Chorus, Paper direction</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="screens.css" />
+    <script src="../paper.js"></script>
+  </head>
+  <body>
+    <!-- @sprite -->
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <!-- Stroke icons, 24px grid, 1.5 stroke, round caps. Each page inlines this block (see tools/sync.mjs). -->
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6" /></symbol>
+      <symbol id="i-chevrons-updown" viewBox="0 0 24 24">
+        <path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" />
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6" /></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-corner-down" viewBox="0 0 24 24">
+        <path d="M5 5v6a3 3 0 0 0 3 3h11M14 9l5 5-5 5" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path
+          d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M7 3.5h6.5L18 8v11.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" />
+        <path d="M13.5 3.5V8H18" />
+      </symbol>
+      <symbol id="i-file-edit" viewBox="0 0 24 24">
+        <path d="M12.5 3.5H7a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9" />
+        <path d="m12.5 3.5 5.5 5.5h-4.5a1 1 0 0 1-1-1zM9 15.5l5.5-5.5" />
+      </symbol>
+      <symbol id="i-git-branch" viewBox="0 0 24 24">
+        <circle cx="7" cy="5.5" r="2" />
+        <circle cx="7" cy="18.5" r="2" />
+        <circle cx="17" cy="8.5" r="2" />
+        <path d="M7 7.5v9M17 10.5c0 3.2-2.6 4.5-6 5.2-1.4.3-2.6.7-4 1.3" />
+      </symbol>
+      <symbol id="i-git-merge" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="13" r="2" />
+        <path d="M6.5 7.5v9M6.5 9c0 2.5 2 4 5 4h4" />
+      </symbol>
+      <symbol id="i-git-pr" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="18.5" r="2" />
+        <path d="M6.5 7.5v9M17.5 16.5V10a3 3 0 0 0-3-3H12M14.5 4.5 12 7l2.5 2.5" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+      </symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24">
+        <path
+          d="m19 11.5-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.3 4.3l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"
+        />
+      </symbol>
+      <symbol id="i-at" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.5" />
+        <path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" />
+      </symbol>
+      <symbol id="i-slash" viewBox="0 0 24 24"><path d="M16 4 8 20" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M14.5 4.5v15" />
+      </symbol>
+      <symbol id="i-panel-left" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M9.5 4.5v15" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.8" />
+        <path
+          d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"
+        />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4 3 19.5h18z" />
+        <path d="M12 10v4.5M12 17.2v.01" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.3 7 9 4.2-1.7 7-4.8 7-9V6z" />
+        <path d="m9 12 2.2 2.2L15 10.4" />
+      </symbol>
+      <symbol id="i-list-checks" viewBox="0 0 24 24">
+        <path d="m4 7 1.5 1.5L8 6M4 15l1.5 1.5L8 14M11 7h9M11 15h9" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 24 24">
+        <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+      </symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24">
+        <path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.8 2.8-2.7-.7-.7-2.7z" />
+      </symbol>
+      <symbol id="i-user-single" viewBox="0 0 24 24">
+        <circle cx="12" cy="8.5" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.8a3 3 0 0 1 0 5.4M17.5 14a5.5 5.5 0 0 1 3 5" />
+      </symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24">
+        <rect x="5" y="8" width="14" height="10" rx="3" />
+        <path d="M12 8V5M9.5 12.5v1M14.5 12.5v1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10.5" width="14" height="9" rx="2" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+      </symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24">
+        <rect x="7" y="3.5" width="10" height="17" rx="2" />
+        <path d="M11 17.5h2" />
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path
+          d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5C9.6 18.1 8.5 15.2 8.5 12S9.6 5.9 12 3.5z"
+        />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+        <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path
+          d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5v3.6H14M6.5 20.5v-3.6H10"
+        />
+      </symbol>
+      <symbol id="i-grip" viewBox="0 0 24 24">
+        <path
+          d="M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01"
+          stroke-width="2.6"
+        />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.5" />
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path d="m4.5 19.5.8-3.8L15.8 5.2a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.3 18.7z" />
+        <path d="m14 7 3 3" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 11v5M13.5 11v5" />
+      </symbol>
+      <symbol id="i-external" viewBox="0 0 24 24">
+        <path
+          d="M14 4.5h5.5V10M19.5 4.5 11 13M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4"
+        />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 3.5 6 13h5l-1 7.5L18 11h-5z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
+      </symbol>
+      <symbol id="i-board" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="5" height="15" rx="1.5" />
+        <rect x="10.5" y="4.5" width="5" height="9" rx="1.5" />
+        <rect x="17.5" y="4.5" width="3" height="12" rx="1.2" />
+      </symbol>
+      <symbol id="i-message" viewBox="0 0 24 24">
+        <path
+          d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"
+        />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" />
+      </symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24">
+        <path d="M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4" />
+      </symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24">
+        <path d="M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2" />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <circle cx="9" cy="10" r="1.5" />
+        <path d="m5 17 4.5-4.5L13 16l3-3 4 4" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></symbol>
+      <symbol id="i-hourglass" viewBox="0 0 24 24">
+        <path d="M7 4h10M7 20h10M8 4c0 4 4 5 4 8s-4 4-4 8M16 4c0 4-4 5-4 8s4 4 4 8" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path
+          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+        />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4.5 7h15M4.5 12h15M4.5 17h15" /></symbol>
+    </svg>
+    <!-- @end sprite -->
+
+    <div class="app">
+      <!-- @include settings-nav active=general -->
+      <aside class="sidebar" aria-label="Settings navigation">
+        <div class="sidebar-head">
+          <a class="brand" href="../index.html" aria-label="Chorus, back to the gallery">
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 9.5v5M9.5 5.5v13M14.5 8v8M19 10.5v3" />
+            </svg>
+            Chorus
+          </a>
+          <button
+            class="icon-btn theme-toggle"
+            type="button"
+            data-theme-toggle
+            aria-label="Switch to dark theme"
+          >
+            <svg class="icon icon-moon"><use href="#i-moon" /></svg>
+            <svg class="icon icon-sun"><use href="#i-sun" /></svg>
+          </button>
+        </div>
+        <div style="padding: var(--space-2) var(--space-2) var(--space-3)">
+          <a class="nav-item" href="workspace.html">
+            <svg class="icon"><use href="#i-arrow-left" /></svg>
+            <span class="nav-label">Back to the workspace</span>
+          </a>
+        </div>
+        <nav class="sidebar-scroll scroll" aria-label="Settings sections">
+          <section class="nav-section">
+            <div class="nav-title"><span class="grow">Settings</span></div>
+            <a class="nav-item" href="#general" data-nav="general" aria-current="page">
+              <svg class="icon"><use href="#i-sliders" /></svg>
+              <span class="nav-label">General</span>
+            </a>
+            <a class="nav-item" href="#providers" data-nav="providers">
+              <svg class="icon"><use href="#i-agent" /></svg>
+              <span class="nav-label">Providers</span>
+            </a>
+            <a class="nav-item" href="#routing" data-nav="routing">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Routing and team</span>
+            </a>
+            <a class="nav-item" href="#remote" data-nav="remote">
+              <svg class="icon"><use href="#i-phone" /></svg>
+              <span class="nav-label">Remote access</span>
+            </a>
+          </section>
+        </nav>
+      </aside>
+      <!-- @end include -->
+
+      <main class="main" aria-label="Settings">
+        <div class="settings-scroll scroll">
+          <div class="settings-inner">
+            <header class="settings-intro">
+              <h1>Settings</h1>
+              <p>
+                Providers, how work is routed between them, and how Chorus behaves on this machine.
+              </p>
+            </header>
+
+            <!-- ============================================================ GENERAL -->
+            <section class="settings-section" id="general" aria-labelledby="h-general">
+              <header><h2 id="h-general">General</h2></header>
+              <div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label" id="l-theme">Theme</div>
+                    <p class="setting-help">
+                      System follows Windows. Light is the default and is tuned for long sessions.
+                    </p>
+                  </div>
+                  <div class="segmented" role="radiogroup" aria-labelledby="l-theme">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked="false"
+                      data-theme-choice="system"
+                    >
+                      <svg class="icon icon-sm"><use href="#i-gauge" /></svg>System
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked="true"
+                      data-theme-choice="light"
+                    >
+                      <svg class="icon icon-sm"><use href="#i-sun" /></svg>Light
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked="false"
+                      data-theme-choice="dark"
+                    >
+                      <svg class="icon icon-sm"><use href="#i-moon" /></svg>Dark
+                    </button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label" id="l-stream">Streaming</div>
+                    <p class="setting-help">
+                      By paragraph shows the reply at each markdown boundary, at most every 400 ms.
+                      At the end waits for the whole turn.
+                    </p>
+                  </div>
+                  <div class="segmented" role="radiogroup" aria-labelledby="l-stream">
+                    <button type="button" role="radio" aria-checked="true">By paragraph</button>
+                    <button type="button" role="radio" aria-checked="false">At the end</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label" id="l-send">Send key</div>
+                    <p class="setting-help">Shift+Enter always starts a new line.</p>
+                  </div>
+                  <div class="segmented" role="radiogroup" aria-labelledby="l-send">
+                    <button type="button" role="radio" aria-checked="true">
+                      <kbd class="kbd">Enter</kbd>
+                    </button>
+                    <button type="button" role="radio" aria-checked="false">
+                      <span class="kbd-group"
+                        ><kbd class="kbd">Ctrl</kbd><kbd class="kbd">Enter</kbd></span
+                      >
+                    </button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <label class="setting-label" for="s-mode">New threads start in</label>
+                    <p class="setting-help">
+                      Shift+Tab changes the mode for the current thread at any time.
+                    </p>
+                  </div>
+                  <select class="input select" id="s-mode" style="width: 220px">
+                    <option>Ask before every change</option>
+                    <option>Plan, read only</option>
+                    <option>Edit files freely</option>
+                    <option>Auto</option>
+                    <option>Full access</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label" id="l-notify">Notifications</div>
+                    <p class="setting-help">
+                      Tell me when a turn needs approval or a team run reaches a gate.
+                    </p>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-labelledby="l-notify"
+                  ></button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ========================================================== PROVIDERS -->
+            <section class="settings-section" id="providers" aria-labelledby="h-providers">
+              <header>
+                <h2 id="h-providers">Providers</h2>
+                <p>
+                  Chorus runs the official command line tools with your existing sign-ins. It never
+                  touches their credentials.
+                </p>
+              </header>
+
+              <article class="provider-card" data-provider="claude" aria-label="Claude Code">
+                <header class="provider-head">
+                  <span class="pglyph pglyph-lg" aria-hidden="true">C</span>
+                  <div class="stack stack-sm" style="gap: 2px">
+                    <h3>Claude Code</h3>
+                    <span class="meta"
+                      ><span class="chip"><span>claude 2.1.337</span></span
+                      ><span class="status status-success"
+                        ><svg class="icon"><use href="#i-check" /></svg>Signed in with claude.ai
+                        Max</span
+                      ></span
+                    >
+                  </div>
+                  <div class="actions">
+                    <button class="btn btn-secondary btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-refresh" /></svg>Check again
+                    </button>
+                  </div>
+                </header>
+                <div class="provider-section">
+                  <h4>Models</h4>
+                  <div class="model-chips">
+                    <span class="model-chip">Opus 5.5 <span class="meta">low to max</span></span>
+                    <span class="model-chip">Sonnet 5.5 <span class="meta">low to max</span></span>
+                    <span class="model-chip">Haiku 5.5 <span class="meta">fast</span></span>
+                  </div>
+                </div>
+                <div class="provider-section">
+                  <h4>Quota</h4>
+                  <div class="quota-grid">
+                    <div class="quota-window">
+                      <div class="meter-row">
+                        <span class="meter-label">5-hour window</span
+                        ><span class="meter-value">64%</span>
+                        <div
+                          class="meter meter-lg meter-cutoff"
+                          data-provider="claude"
+                          style="--value: 64"
+                          role="meter"
+                          aria-label="Claude 5-hour window"
+                          aria-valuenow="64"
+                          aria-valuemin="0"
+                          aria-valuemax="100"
+                        >
+                          <i></i>
+                        </div>
+                        <span class="meter-sub">Resets at 18:20, in 2h 41m</span>
+                      </div>
+                    </div>
+                    <div class="quota-window">
+                      <div class="meter-row">
+                        <span class="meter-label">Weekly</span><span class="meter-value">31%</span>
+                        <div
+                          class="meter meter-lg meter-cutoff"
+                          data-provider="claude"
+                          style="--value: 31"
+                          role="meter"
+                          aria-label="Claude weekly window"
+                          aria-valuenow="31"
+                          aria-valuemin="0"
+                          aria-valuemax="100"
+                        >
+                          <i></i>
+                        </div>
+                        <span class="meter-sub">Resets Monday 09:00, in 2d 14h</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="provider-settings">
+                  <div>
+                    <div class="setting-label" id="lean-claude">Lean profile</div>
+                    <p class="setting-help">
+                      Start workers without your hooks, MCP servers and plugins, so team sessions
+                      open fast.
+                    </p>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-labelledby="lean-claude"
+                  ></button>
+                  <div>
+                    <div class="setting-label" id="max-claude">Sessions at once</div>
+                    <p class="setting-help">Across threads and team workers.</p>
+                  </div>
+                  <div class="stepper" role="group" aria-labelledby="max-claude">
+                    <button class="icon-btn" type="button" data-step="-1" aria-label="Fewer">
+                      <svg class="icon icon-sm"><use href="#i-minus" /></svg></button
+                    ><output>4</output
+                    ><button class="icon-btn" type="button" data-step="1" aria-label="More">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="provider-card" data-provider="codex" aria-label="OpenAI Codex">
+                <header class="provider-head">
+                  <span class="pglyph pglyph-lg" aria-hidden="true">X</span>
+                  <div class="stack stack-sm" style="gap: 2px">
+                    <h3>OpenAI Codex</h3>
+                    <span class="meta"
+                      ><span class="chip"><span>codex-cli 0.173.0</span></span
+                      ><span class="status status-success"
+                        ><svg class="icon"><use href="#i-check" /></svg>Signed in with ChatGPT
+                        Pro</span
+                      ></span
+                    >
+                  </div>
+                  <div class="actions">
+                    <button class="btn btn-secondary btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-refresh" /></svg>Check again
+                    </button>
+                  </div>
+                </header>
+                <div class="callout callout-warning">
+                  <svg class="icon"><use href="#i-alert" /></svg
+                  ><span
+                    >Weekly usage is 82%. At 85% routing stops choosing Codex until the window
+                    resets on Monday.</span
+                  >
+                </div>
+                <div class="provider-section">
+                  <h4>Models</h4>
+                  <div class="model-chips">
+                    <span class="model-chip">GPT-6.2 Sol <span class="meta">low to max</span></span>
+                    <span class="model-chip"
+                      >GPT-6.2 Mini <span class="meta">low to high</span></span
+                    >
+                  </div>
+                </div>
+                <div class="provider-section">
+                  <h4>Quota</h4>
+                  <div class="quota-grid">
+                    <div class="quota-window">
+                      <div class="meter-row">
+                        <span class="meter-label">5-hour window</span
+                        ><span class="meter-value">47%</span>
+                        <div
+                          class="meter meter-lg meter-cutoff"
+                          data-provider="codex"
+                          style="--value: 47"
+                          role="meter"
+                          aria-label="Codex 5-hour window"
+                          aria-valuenow="47"
+                          aria-valuemin="0"
+                          aria-valuemax="100"
+                        >
+                          <i></i>
+                        </div>
+                        <span class="meter-sub">Resets at 19:05, in 3h 26m</span>
+                      </div>
+                    </div>
+                    <div class="quota-window">
+                      <div class="meter-row">
+                        <span class="meter-label">Weekly</span><span class="meter-value">82%</span>
+                        <div
+                          class="meter meter-lg meter-cutoff"
+                          data-provider="codex"
+                          data-level="high"
+                          style="--value: 82"
+                          role="meter"
+                          aria-label="Codex weekly window"
+                          aria-valuenow="82"
+                          aria-valuemin="0"
+                          aria-valuemax="100"
+                        >
+                          <i></i>
+                        </div>
+                        <span class="meter-sub">Resets Monday 09:00, in 2d 14h</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="provider-settings">
+                  <div>
+                    <div class="setting-label" id="lean-codex">Lean profile</div>
+                    <p class="setting-help">
+                      Start workers without your MCP servers and extra instructions.
+                    </p>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-labelledby="lean-codex"
+                  ></button>
+                  <div>
+                    <div class="setting-label" id="max-codex">Sessions at once</div>
+                    <p class="setting-help">Across threads and team workers.</p>
+                  </div>
+                  <div class="stepper" role="group" aria-labelledby="max-codex">
+                    <button class="icon-btn" type="button" data-step="-1" aria-label="Fewer">
+                      <svg class="icon icon-sm"><use href="#i-minus" /></svg></button
+                    ><output>3</output
+                    ><button class="icon-btn" type="button" data-step="1" aria-label="More">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="provider-card" data-provider="agy" aria-label="Google Antigravity">
+                <header class="provider-head">
+                  <span class="pglyph pglyph-lg" aria-hidden="true">A</span>
+                  <div class="stack stack-sm" style="gap: 2px">
+                    <h3>Google Antigravity</h3>
+                    <span class="meta"
+                      ><span class="chip"><span>agy 1.5.24</span></span
+                      ><span class="status status-success"
+                        ><svg class="icon"><use href="#i-check" /></svg>Signed in with Google AI
+                        Pro</span
+                      ></span
+                    >
+                  </div>
+                  <div class="actions">
+                    <button class="btn btn-secondary btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-refresh" /></svg>Check again
+                    </button>
+                  </div>
+                </header>
+                <div class="callout callout-warning">
+                  <svg class="icon"><use href="#i-alert" /></svg
+                  ><span
+                    >The third-party pool is at 91%, above your cutoff. Claude and GPT models
+                    through Antigravity are skipped until it resets.</span
+                  >
+                </div>
+                <div class="provider-section">
+                  <h4>Models</h4>
+                  <div class="model-chips">
+                    <span class="model-chip"
+                      >Gemini 4 Neon <span class="meta">low, high</span></span
+                    >
+                    <span class="model-chip"
+                      >Sonnet 5.5 <span class="meta">third-party pool</span></span
+                    >
+                    <span class="model-chip"
+                      >GPT-6.2 Sol <span class="meta">third-party pool</span></span
+                    >
+                  </div>
+                </div>
+                <div class="provider-section">
+                  <h4>Quota</h4>
+                  <div class="quota-grid">
+                    <div class="quota-window">
+                      <div class="meter-row">
+                        <span class="meter-label">Gemini pool</span
+                        ><span class="meter-value">38%</span>
+                        <div
+                          class="meter meter-lg meter-cutoff"
+                          data-provider="agy"
+                          style="--value: 38"
+                          role="meter"
+                          aria-label="Antigravity Gemini pool"
+                          aria-valuenow="38"
+                          aria-valuemin="0"
+                          aria-valuemax="100"
+                        >
+                          <i></i>
+                        </div>
+                        <span class="meter-sub">Resets in 4h 05m</span>
+                      </div>
+                    </div>
+                    <div class="quota-window">
+                      <div class="meter-row">
+                        <span class="meter-label">Third-party pool</span
+                        ><span class="meter-value">91%</span>
+                        <div
+                          class="meter meter-lg meter-cutoff"
+                          data-provider="agy"
+                          data-level="full"
+                          style="--value: 91"
+                          role="meter"
+                          aria-label="Antigravity third-party pool"
+                          aria-valuenow="91"
+                          aria-valuemin="0"
+                          aria-valuemax="100"
+                        >
+                          <i></i>
+                        </div>
+                        <span class="meter-sub">Resets Thursday 02:00, in 1d 7h</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="provider-settings">
+                  <div>
+                    <div class="setting-label" id="lean-agy" style="color: var(--text-secondary)">
+                      Lean profile
+                    </div>
+                    <p class="setting-help">Not available for this provider.</p>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="false"
+                    aria-labelledby="lean-agy"
+                    disabled
+                  ></button>
+                  <div>
+                    <div class="setting-label" id="max-agy">Sessions at once</div>
+                    <p class="setting-help">Across threads and team workers.</p>
+                  </div>
+                  <div class="stepper" role="group" aria-labelledby="max-agy">
+                    <button class="icon-btn" type="button" data-step="-1" aria-label="Fewer">
+                      <svg class="icon icon-sm"><use href="#i-minus" /></svg></button
+                    ><output>2</output
+                    ><button class="icon-btn" type="button" data-step="1" aria-label="More">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </article>
+            </section>
+
+            <!-- ============================================================ ROUTING -->
+            <section class="settings-section" id="routing" aria-labelledby="h-routing">
+              <header>
+                <h2 id="h-routing">Routing and team</h2>
+                <p>
+                  Each row is an ordered list. The first model whose provider has quota and a free
+                  session is used. Drag to reorder.
+                </p>
+              </header>
+
+              <div class="route-table" role="table" aria-label="Routing table">
+                <div class="route-row" role="row">
+                  <div class="route-label" role="rowheader">
+                    <strong>Easy</strong><span class="meta">Docs, small fixes</span>
+                  </div>
+                  <div class="route-list" role="cell">
+                    <span class="route-chip" data-provider="claude"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">1</span
+                      ><span class="pglyph" aria-hidden="true">C</span>Haiku 5.5
+                      <span class="effort">low</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Haiku 5.5">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="agy"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">2</span
+                      ><span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon
+                      <span class="effort">low</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Gemini 4 Neon">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>Add model
+                    </button>
+                  </div>
+                </div>
+                <div class="route-row" role="row">
+                  <div class="route-label" role="rowheader">
+                    <strong>Medium</strong><span class="meta">Most features</span>
+                  </div>
+                  <div class="route-list" role="cell">
+                    <span class="route-chip" data-provider="claude"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">1</span
+                      ><span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Sonnet 5.5">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="codex"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">2</span
+                      ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove GPT-6.2 Sol">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span
+                      class="route-chip is-over"
+                      data-provider="agy"
+                      title="Skipped now: third-party pool at 91%"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">3</span
+                      ><span class="pglyph" aria-hidden="true">A</span>Sonnet 5.5 via Antigravity
+                      <span class="effort">skipped now</span
+                      ><button
+                        class="icon-btn"
+                        type="button"
+                        aria-label="Remove Sonnet 5.5 via Antigravity"
+                      >
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>Add model
+                    </button>
+                  </div>
+                </div>
+                <div class="route-row" role="row">
+                  <div class="route-label" role="rowheader">
+                    <strong>Hard</strong><span class="meta">Cross-cutting work</span>
+                  </div>
+                  <div class="route-list" role="cell">
+                    <span class="route-chip" data-provider="codex"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">1</span
+                      ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol
+                      <span class="effort">xhigh</span
+                      ><button class="icon-btn" type="button" aria-label="Remove GPT-6.2 Sol">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="claude"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">2</span
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Opus 5.5">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>Add model
+                    </button>
+                  </div>
+                </div>
+                <div class="route-row" role="row">
+                  <div class="route-label" role="rowheader">
+                    <strong>Hardest</strong><span class="meta">Design-level work</span>
+                  </div>
+                  <div class="route-list" role="cell">
+                    <span class="route-chip" data-provider="codex"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">1</span
+                      ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol
+                      <span class="effort">max</span
+                      ><button class="icon-btn" type="button" aria-label="Remove GPT-6.2 Sol">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="claude"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">2</span
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="effort">max</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Opus 5.5">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>Add model
+                    </button>
+                  </div>
+                </div>
+                <div class="route-row" role="row">
+                  <div class="route-label" role="rowheader">
+                    <strong>Reviewers</strong><span class="meta">Never the worker's provider</span>
+                  </div>
+                  <div class="route-list" role="cell">
+                    <span class="route-chip" data-provider="claude"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">1</span
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Opus 5.5">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="codex"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">2</span
+                      ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove GPT-6.2 Sol">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="agy"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">3</span
+                      ><span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Gemini 4 Neon">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>Add model
+                    </button>
+                  </div>
+                </div>
+                <div class="route-row" role="row">
+                  <div class="route-label" role="rowheader">
+                    <strong>Judges</strong><span class="meta">Pick between attempts</span>
+                  </div>
+                  <div class="route-list" role="cell">
+                    <span class="route-chip" data-provider="claude"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">1</span
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove Opus 5.5">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <span class="route-chip" data-provider="codex"
+                      ><span class="grip"
+                        ><svg class="icon icon-sm"><use href="#i-grip" /></svg></span
+                      ><span class="rank">2</span
+                      ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol
+                      <span class="effort">high</span
+                      ><button class="icon-btn" type="button" aria-label="Remove GPT-6.2 Sol">
+                        <svg class="icon icon-sm"><use href="#i-x" /></svg></button
+                    ></span>
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>Add model
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="field-grid">
+                <div class="field">
+                  <label class="field-label" for="conductor">Conductor</label>
+                  <select class="input select" id="conductor">
+                    <option>Claude Opus 5.5, high</option>
+                    <option>GPT-6.2 Sol, max</option>
+                    <option>Gemini 4 Neon, high</option>
+                  </select>
+                  <span class="field-help">Plans the run and writes the final summary.</span>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="check">Check command</label>
+                  <input
+                    class="input input-mono"
+                    id="check"
+                    value="pnpm run build; pnpm run lint; pnpm run test"
+                  />
+                  <span class="field-help"
+                    >Runs on the integration branch before the final gate.</span
+                  >
+                </div>
+                <div class="range-field">
+                  <label class="field-label" for="cutoff">Usage cutoff</label>
+                  <output for="cutoff">85%</output>
+                  <input
+                    class="range"
+                    id="cutoff"
+                    type="range"
+                    min="50"
+                    max="100"
+                    value="85"
+                    style="--fill: 70%"
+                  />
+                  <span class="field-help" style="grid-column: 1 / -1"
+                    >A provider whose busiest window is at or above this is skipped.</span
+                  >
+                </div>
+                <div class="field">
+                  <span class="field-label" id="l-tasks">Tasks at once</span>
+                  <div
+                    class="stepper"
+                    role="group"
+                    aria-labelledby="l-tasks"
+                    style="align-self: flex-start"
+                  >
+                    <button class="icon-btn" type="button" data-step="-1" aria-label="Fewer">
+                      <svg class="icon icon-sm"><use href="#i-minus" /></svg></button
+                    ><output>3</output
+                    ><button class="icon-btn" type="button" data-step="1" aria-label="More">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+                    </button>
+                  </div>
+                  <span class="field-help"
+                    >Between 1 and 8. Each task works in its own worktree.</span
+                  >
+                </div>
+                <div class="field">
+                  <span class="field-label" id="l-rev">Reviewers per task</span>
+                  <div
+                    class="stepper"
+                    role="group"
+                    aria-labelledby="l-rev"
+                    style="align-self: flex-start"
+                  >
+                    <button class="icon-btn" type="button" data-step="-1" aria-label="Fewer">
+                      <svg class="icon icon-sm"><use href="#i-minus" /></svg></button
+                    ><output>2</output
+                    ><button class="icon-btn" type="button" data-step="1" aria-label="More">
+                      <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="score">Passing score</label>
+                  <input
+                    class="input"
+                    id="score"
+                    value="80"
+                    inputmode="numeric"
+                    style="width: 120px"
+                  />
+                  <span class="field-help"
+                    >Every verdict must pass and the lowest score must reach this.</span
+                  >
+                </div>
+                <div class="setting-row full" style="grid-column: 1 / -1">
+                  <div>
+                    <div class="setting-label" id="l-gates">Ask me at both gates</div>
+                    <p class="setting-help">
+                      Approve the plan before work starts, and approve the result before it merges.
+                    </p>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-labelledby="l-gates"
+                  ></button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ============================================================= REMOTE -->
+            <section class="settings-section" id="remote" aria-labelledby="h-remote">
+              <header>
+                <h2 id="h-remote">Remote access</h2>
+                <p>
+                  Use Chorus from your phone on your home network or over Tailscale. It is off until
+                  you turn it on, and every device must pair first.
+                </p>
+              </header>
+
+              <div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label" id="l-remote">Allow other devices</div>
+                    <p class="setting-help">
+                      <span class="status status-success"
+                        ><span class="dot dot-success"></span>Listening on 100.84.12.9:4317</span
+                      >
+                    </p>
+                  </div>
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-labelledby="l-remote"
+                  ></button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <label class="setting-label" for="r-host">Address</label>
+                    <p class="setting-help">
+                      Your Tailscale or LAN address. 0.0.0.0 listens on every interface.
+                    </p>
+                  </div>
+                  <div class="row">
+                    <input
+                      class="input input-mono"
+                      id="r-host"
+                      value="100.84.12.9"
+                      style="width: 176px"
+                      aria-label="Host"
+                    /><input
+                      class="input input-mono"
+                      value="4317"
+                      style="width: 88px"
+                      aria-label="Port"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="pair-card">
+                <div class="stack">
+                  <div class="stack stack-sm">
+                    <h3>Pair a new device</h3>
+                    <p class="muted" style="font-size: var(--fs-ui); max-width: 46ch">
+                      Open <span class="chip"><span>http://100.84.12.9:4317</span></span> on the
+                      phone and enter this code. It works once.
+                    </p>
+                  </div>
+                  <div class="row">
+                    <span class="status"
+                      ><svg class="icon"><use href="#i-clock" /></svg
+                      ><span class="tabular">Expires in 04:32</span></span
+                    >
+                    <button class="btn btn-ghost btn-sm" type="button">
+                      <svg class="icon icon-sm"><use href="#i-refresh" /></svg>New code
+                    </button>
+                  </div>
+                </div>
+                <div class="stack stack-sm" style="align-items: flex-end">
+                  <div class="pair-code" role="img" aria-label="Pairing code 4 F 7, K 2 M">
+                    <span>4F7</span><span class="sep">-</span><span>K2M</span>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" type="button">
+                    <svg class="icon icon-sm"><use href="#i-copy" /></svg>Copy code
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div class="section-title"><h3>Paired devices</h3></div>
+                <ul>
+                  <li class="device-row">
+                    <span class="device-icon"
+                      ><svg class="icon"><use href="#i-phone" /></svg
+                    ></span>
+                    <div>
+                      <div class="setting-label">Pixel 9, Chrome</div>
+                      <p class="setting-help" style="margin-top: 0">
+                        Paired Dec 3. Active 2 minutes ago.
+                      </p>
+                    </div>
+                    <button class="btn btn-ghost btn-danger btn-sm" type="button">Revoke</button>
+                  </li>
+                  <li class="device-row">
+                    <span class="device-icon"
+                      ><svg class="icon"><use href="#i-globe" /></svg
+                    ></span>
+                    <div>
+                      <div class="setting-label">ThinkPad, Edge</div>
+                      <p class="setting-help" style="margin-top: 0">
+                        Paired Nov 28. Last seen yesterday.
+                      </p>
+                    </div>
+                    <button class="btn btn-ghost btn-danger btn-sm" type="button">Revoke</button>
+                  </li>
+                </ul>
+              </div>
+              <div class="callout callout-warning">
+                <svg class="icon"><use href="#i-lock" /></svg
+                ><span
+                  >A paired device can approve commands on this computer. Revoke devices you no
+                  longer use.</span
+                >
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

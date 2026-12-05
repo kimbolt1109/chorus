@@ -1,0 +1,1086 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Workspace - Chorus, Paper direction</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="screens.css" />
+    <script src="../paper.js"></script>
+  </head>
+  <body>
+    <!-- @sprite -->
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <!-- Stroke icons, 24px grid, 1.5 stroke, round caps. Each page inlines this block (see tools/sync.mjs). -->
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6" /></symbol>
+      <symbol id="i-chevrons-updown" viewBox="0 0 24 24">
+        <path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" />
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6" /></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-corner-down" viewBox="0 0 24 24">
+        <path d="M5 5v6a3 3 0 0 0 3 3h11M14 9l5 5-5 5" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path
+          d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M7 3.5h6.5L18 8v11.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" />
+        <path d="M13.5 3.5V8H18" />
+      </symbol>
+      <symbol id="i-file-edit" viewBox="0 0 24 24">
+        <path d="M12.5 3.5H7a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9" />
+        <path d="m12.5 3.5 5.5 5.5h-4.5a1 1 0 0 1-1-1zM9 15.5l5.5-5.5" />
+      </symbol>
+      <symbol id="i-git-branch" viewBox="0 0 24 24">
+        <circle cx="7" cy="5.5" r="2" />
+        <circle cx="7" cy="18.5" r="2" />
+        <circle cx="17" cy="8.5" r="2" />
+        <path d="M7 7.5v9M17 10.5c0 3.2-2.6 4.5-6 5.2-1.4.3-2.6.7-4 1.3" />
+      </symbol>
+      <symbol id="i-git-merge" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="13" r="2" />
+        <path d="M6.5 7.5v9M6.5 9c0 2.5 2 4 5 4h4" />
+      </symbol>
+      <symbol id="i-git-pr" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="18.5" r="2" />
+        <path d="M6.5 7.5v9M17.5 16.5V10a3 3 0 0 0-3-3H12M14.5 4.5 12 7l2.5 2.5" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+      </symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24">
+        <path
+          d="m19 11.5-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.3 4.3l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"
+        />
+      </symbol>
+      <symbol id="i-at" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.5" />
+        <path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" />
+      </symbol>
+      <symbol id="i-slash" viewBox="0 0 24 24"><path d="M16 4 8 20" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M14.5 4.5v15" />
+      </symbol>
+      <symbol id="i-panel-left" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M9.5 4.5v15" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.8" />
+        <path
+          d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"
+        />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4 3 19.5h18z" />
+        <path d="M12 10v4.5M12 17.2v.01" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.3 7 9 4.2-1.7 7-4.8 7-9V6z" />
+        <path d="m9 12 2.2 2.2L15 10.4" />
+      </symbol>
+      <symbol id="i-list-checks" viewBox="0 0 24 24">
+        <path d="m4 7 1.5 1.5L8 6M4 15l1.5 1.5L8 14M11 7h9M11 15h9" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 24 24">
+        <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+      </symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24">
+        <path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.8 2.8-2.7-.7-.7-2.7z" />
+      </symbol>
+      <symbol id="i-user-single" viewBox="0 0 24 24">
+        <circle cx="12" cy="8.5" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.8a3 3 0 0 1 0 5.4M17.5 14a5.5 5.5 0 0 1 3 5" />
+      </symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24">
+        <rect x="5" y="8" width="14" height="10" rx="3" />
+        <path d="M12 8V5M9.5 12.5v1M14.5 12.5v1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10.5" width="14" height="9" rx="2" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+      </symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24">
+        <rect x="7" y="3.5" width="10" height="17" rx="2" />
+        <path d="M11 17.5h2" />
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path
+          d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5C9.6 18.1 8.5 15.2 8.5 12S9.6 5.9 12 3.5z"
+        />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+        <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path
+          d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5v3.6H14M6.5 20.5v-3.6H10"
+        />
+      </symbol>
+      <symbol id="i-grip" viewBox="0 0 24 24">
+        <path
+          d="M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01"
+          stroke-width="2.6"
+        />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.5" />
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path d="m4.5 19.5.8-3.8L15.8 5.2a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.3 18.7z" />
+        <path d="m14 7 3 3" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 11v5M13.5 11v5" />
+      </symbol>
+      <symbol id="i-external" viewBox="0 0 24 24">
+        <path
+          d="M14 4.5h5.5V10M19.5 4.5 11 13M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4"
+        />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 3.5 6 13h5l-1 7.5L18 11h-5z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
+      </symbol>
+      <symbol id="i-board" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="5" height="15" rx="1.5" />
+        <rect x="10.5" y="4.5" width="5" height="9" rx="1.5" />
+        <rect x="17.5" y="4.5" width="3" height="12" rx="1.2" />
+      </symbol>
+      <symbol id="i-message" viewBox="0 0 24 24">
+        <path
+          d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"
+        />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" />
+      </symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24">
+        <path d="M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4" />
+      </symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24">
+        <path d="M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2" />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <circle cx="9" cy="10" r="1.5" />
+        <path d="m5 17 4.5-4.5L13 16l3-3 4 4" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></symbol>
+      <symbol id="i-hourglass" viewBox="0 0 24 24">
+        <path d="M7 4h10M7 20h10M8 4c0 4 4 5 4 8s-4 4-4 8M16 4c0 4-4 5-4 8s4 4 4 8" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path
+          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+        />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4.5 7h15M4.5 12h15M4.5 17h15" /></symbol>
+    </svg>
+    <!-- @end sprite -->
+
+    <div class="app app-with-panel">
+      <!-- @include sidebar active=thread-reconnect -->
+      <aside class="sidebar" aria-label="Workspace">
+        <div class="sidebar-head">
+          <a class="brand" href="../index.html" aria-label="Chorus, back to the gallery">
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 9.5v5M9.5 5.5v13M14.5 8v8M19 10.5v3" />
+            </svg>
+            Chorus
+          </a>
+          <button class="icon-btn" type="button" aria-label="New thread">
+            <svg class="icon"><use href="#i-plus" /></svg>
+          </button>
+          <button class="icon-btn" type="button" aria-label="Hide sidebar">
+            <svg class="icon"><use href="#i-panel-left" /></svg>
+          </button>
+        </div>
+
+        <a class="sidebar-search" href="palette.html">
+          <svg class="icon"><use href="#i-search" /></svg>
+          <span class="grow">Search</span>
+          <span class="kbd-group"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">K</kbd></span>
+        </a>
+
+        <nav class="sidebar-scroll scroll" aria-label="Projects and team runs">
+          <section class="nav-section" aria-labelledby="nav-projects">
+            <div class="nav-title">
+              <span class="grow" id="nav-projects">Projects</span>
+              <button class="icon-btn" type="button" aria-label="Add project">
+                <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+              </button>
+            </div>
+
+            <button class="nav-item" type="button" aria-expanded="true">
+              <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="nav-label">chorus</span>
+              <span class="nav-trail">6</span>
+            </button>
+            <div class="nav-children">
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html"
+                data-nav="thread-reconnect"
+                aria-current="page"
+              >
+                <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+                <span class="nav-label">Reconnect replays events twice</span>
+                <span class="nav-trail"
+                  ><span class="badge badge-warning" role="img" aria-label="Needs approval"
+                    ><svg class="icon"><use href="#i-shield" /></svg></span
+                ></span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#approval-keys"
+                data-nav="thread-approval"
+              >
+                <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+                <span class="nav-label">Rework approval card keys</span>
+                <span class="nav-trail"
+                  ><span class="spinner" role="img" aria-label="Running"></span
+                ></span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#usage-meters"
+                data-nav="thread-usage"
+              >
+                <span class="pglyph" data-provider="agy" aria-label="Antigravity">A</span>
+                <span class="nav-label">Usage meters in the sidebar</span>
+                <span class="nav-trail">2h</span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#flaky-seq"
+                data-nav="thread-flaky"
+              >
+                <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+                <span class="nav-label">Fix flaky seq test on CI</span>
+                <span class="nav-trail">Mon</span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#retention-adr"
+                data-nav="thread-adr"
+              >
+                <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+                <span class="nav-label">Draft ADR for event retention</span>
+                <span class="nav-trail">Mon</span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#pty-windows"
+                data-nav="thread-pty"
+              >
+                <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+                <span class="nav-label">Explore pty on Windows</span>
+                <span class="nav-trail">Dec 2</span>
+              </a>
+            </div>
+
+            <button class="nav-item" type="button" aria-expanded="false">
+              <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="nav-label">paperline-api</span>
+              <span class="nav-trail">3</span>
+            </button>
+            <button class="nav-item" type="button" aria-expanded="false">
+              <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="nav-label">dotfiles</span>
+              <span class="nav-trail">1</span>
+            </button>
+          </section>
+
+          <section class="nav-section" aria-labelledby="nav-runs">
+            <div class="nav-title">
+              <span class="grow" id="nav-runs">Team runs</span>
+              <button class="icon-btn" type="button" aria-label="Start a team run">
+                <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+              </button>
+            </div>
+            <a class="nav-item" href="team.html" data-nav="run-usage">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Usage-aware routing</span>
+              <span class="nav-trail"
+                ><span class="spinner" role="img" aria-label="Running"></span>1 of 7</span
+              >
+            </a>
+            <a class="nav-item" href="team.html#plan" data-nav="run-pairing">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Remote pairing flow</span>
+              <span class="nav-trail"><span class="badge badge-warning">Plan</span></span>
+            </a>
+            <a class="nav-item" href="team.html#final" data-nav="run-compaction">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Event store compaction</span>
+              <span class="nav-trail"
+                ><svg class="icon icon-sm" style="color: var(--success-solid)">
+                  <use href="#i-check" /></svg
+                >Fri</span
+              >
+            </a>
+          </section>
+        </nav>
+
+        <div class="sidebar-foot">
+          <section class="usage" aria-labelledby="usage-title">
+            <div class="usage-title"><span id="usage-title">Subscription usage</span></div>
+            <div class="usage-row" data-provider="claude">
+              <span class="pglyph" aria-hidden="true">C</span>
+              <span class="usage-name">Claude</span>
+              <span class="usage-value">64%</span>
+              <div
+                class="meter"
+                data-provider="claude"
+                style="--value: 64"
+                role="meter"
+                aria-label="Claude 5-hour window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="64"
+              >
+                <i></i>
+              </div>
+              <span class="usage-sub">5-hour window, resets in 2h 41m</span>
+            </div>
+            <div class="usage-row" data-provider="codex">
+              <span class="pglyph" aria-hidden="true">X</span>
+              <span class="usage-name">Codex</span>
+              <span class="usage-value">82%</span>
+              <div
+                class="meter"
+                data-provider="codex"
+                data-level="high"
+                style="--value: 82"
+                role="meter"
+                aria-label="Codex weekly window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="82"
+              >
+                <i></i>
+              </div>
+              <span class="usage-sub">Weekly, resets Mon 09:00</span>
+            </div>
+            <div class="usage-row" data-provider="agy">
+              <span class="pglyph" aria-hidden="true">A</span>
+              <span class="usage-name">Antigravity</span>
+              <span class="usage-value">38%</span>
+              <div
+                class="meter"
+                data-provider="agy"
+                style="--value: 38"
+                role="meter"
+                aria-label="Antigravity Gemini pool"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="38"
+              >
+                <i></i>
+              </div>
+              <span class="usage-sub">Gemini pool, resets in 4h 05m</span>
+            </div>
+          </section>
+          <div class="foot-actions">
+            <a
+              class="btn btn-ghost btn-sm grow"
+              style="justify-content: flex-start"
+              href="settings.html"
+            >
+              <svg class="icon"><use href="#i-sliders" /></svg>
+              Settings
+            </a>
+            <button
+              class="icon-btn theme-toggle"
+              type="button"
+              data-theme-toggle
+              aria-label="Switch to dark theme"
+            >
+              <svg class="icon icon-moon"><use href="#i-moon" /></svg>
+              <svg class="icon icon-sun"><use href="#i-sun" /></svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+      <!-- @end include -->
+
+      <main class="main" aria-label="Thread">
+        <header class="topbar">
+          <h1 class="topbar-title">Reconnect replays events twice</h1>
+          <span class="chip" title="Worktree branch"
+            ><svg class="icon"><use href="#i-git-branch" /></svg
+            ><span>fix/stream-resume</span></span
+          >
+          <div class="topbar-actions">
+            <button class="icon-btn" type="button" aria-label="Checkpoints">
+              <svg class="icon"><use href="#i-history" /></svg>
+            </button>
+            <button class="icon-btn" type="button" aria-label="Terminal">
+              <svg class="icon"><use href="#i-terminal" /></svg>
+            </button>
+            <button
+              class="icon-btn"
+              type="button"
+              aria-label="Toggle changes panel"
+              aria-pressed="true"
+            >
+              <svg class="icon"><use href="#i-panel-right" /></svg>
+            </button>
+            <button class="icon-btn" type="button" aria-label="More thread actions">
+              <svg class="icon"><use href="#i-more" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <div
+          class="transcript scroll"
+          id="transcript"
+          role="log"
+          aria-live="polite"
+          aria-label="Conversation"
+        >
+          <div class="transcript-inner">
+            <div class="msg-user">
+              After my laptop wakes from sleep the thread view shows every message twice until I
+              reload. Find out why and fix it, and start with a failing test.
+              <div class="row row-wrap">
+                <span class="chip"
+                  ><svg class="icon"><use href="#i-file" /></svg
+                  ><span>useThreadStream.ts</span></span
+                >
+                <span class="chip"
+                  ><svg class="icon"><use href="#i-file" /></svg><span>streams.ts</span></span
+                >
+              </div>
+            </div>
+
+            <section class="turn" aria-label="Claude reply">
+              <div class="turn-head">
+                <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>
+                <strong>Claude</strong><span>Opus 5.5, high</span><span>10:42</span>
+              </div>
+
+              <button class="thinking" type="button" aria-expanded="false">
+                <svg class="icon icon-sm"><use href="#i-chevron-right" /></svg>
+                Thought for 14 seconds
+              </button>
+
+              <div class="prose">
+                <p>I'll read how the hook resumes a stream before touching anything.</p>
+              </div>
+
+              <div class="tools">
+                <details class="tool">
+                  <summary>
+                    <svg class="icon"><use href="#i-file" /></svg>
+                    <span class="tool-verb">Read</span>
+                    <span class="chip"
+                      ><span>apps/web/src/features/thread/useThreadStream.ts</span></span
+                    >
+                    <span class="tool-meta">212 lines</span>
+                    <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+                  </summary>
+                  <div class="tool-body">
+                    export function useThreadStream(streamId: string) { ...
+                  </div>
+                </details>
+                <details class="tool">
+                  <summary>
+                    <svg class="icon"><use href="#i-search" /></svg>
+                    <span class="tool-verb">Search</span>
+                    <span class="chip"><span>lastSeq</span></span>
+                    <span class="faint">in apps/web/src</span>
+                    <span class="tool-meta">9 matches</span>
+                    <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+                  </summary>
+                  <div class="tool-body">
+                    useThreadStream.ts:42 const [lastSeq, setLastSeq] = useState(0);
+                  </div>
+                </details>
+                <details class="tool">
+                  <summary>
+                    <svg class="icon"><use href="#i-file-edit" /></svg>
+                    <span class="tool-verb">Wrote</span>
+                    <span class="chip"
+                      ><span>apps/web/src/features/thread/useThreadStream.test.ts</span></span
+                    >
+                    <span class="tool-meta"><span class="stat stat-add">+38</span></span>
+                    <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+                  </summary>
+                  <div class="tool-body">38 lines written</div>
+                </details>
+              </div>
+
+              <div class="prose">
+                <p>
+                  Reproduced. After the socket drops and reopens, the client subscribes with
+                  <code>fromSeq: 0</code>, so the server replays the whole stream.
+                </p>
+                <p>
+                  The cause is in <code>useThreadStream</code>: <code>lastSeq</code> lives in React
+                  state, and the <code>onopen</code> handler closes over the value from the first
+                  render. Two changes fix it:
+                </p>
+                <ol>
+                  <li>
+                    Keep <code>lastSeq</code> in a ref so a reconnect always reads the latest value.
+                  </li>
+                  <li>
+                    Ignore any event whose <code>seq</code> is not greater than
+                    <code>lastSeq</code>, because the server may resend the boundary event.
+                  </li>
+                </ol>
+                <p>This is the test that fails on the current code:</p>
+              </div>
+
+              <figure class="codeblock" style="margin: 0">
+                <figcaption class="codeblock-head">
+                  <span class="chip"
+                    ><svg class="icon"><use href="#i-file" /></svg
+                    ><span>useThreadStream.test.ts</span></span
+                  >
+                  <span class="grow"></span>
+                  <span>TypeScript</span>
+                  <button class="icon-btn" type="button" aria-label="Copy code">
+                    <svg class="icon icon-sm"><use href="#i-copy" /></svg>
+                  </button>
+                </figcaption>
+                <pre><code><span class="tk-f">it</span>(<span class="tk-s">"resubscribes from the last seen seq"</span>, <span class="tk-k">async</span> () <span class="tk-k">=&gt;</span> {
+  <span class="tk-k">const</span> { result } = <span class="tk-f">renderHook</span>(() <span class="tk-k">=&gt;</span> <span class="tk-f">useThreadStream</span>(<span class="tk-s">"thr_8k2"</span>));
+  <span class="tk-k">await</span> <span class="tk-f">act</span>(() <span class="tk-k">=&gt;</span> server.<span class="tk-f">emit</span>(<span class="tk-f">event</span>(<span class="tk-n">1</span>), <span class="tk-f">event</span>(<span class="tk-n">2</span>), <span class="tk-f">event</span>(<span class="tk-n">3</span>)));
+  <span class="tk-k">await</span> <span class="tk-f">act</span>(() <span class="tk-k">=&gt;</span> server.<span class="tk-f">dropConnection</span>());
+  <span class="tk-k">await</span> <span class="tk-f">act</span>(() <span class="tk-k">=&gt;</span> server.<span class="tk-f">reconnect</span>());
+
+  <span class="tk-f">expect</span>(server.<span class="tk-f">lastSubscribe</span>()).<span class="tk-f">toEqual</span>({
+    <span class="tk-p">streamId</span>: <span class="tk-s">"thr_8k2"</span>,
+    <span class="tk-p">fromSeq</span>: <span class="tk-n">3</span>,
+  });
+  <span class="tk-f">expect</span>(result.current.events.<span class="tk-f">map</span>((e) <span class="tk-k">=&gt;</span> e.seq)).<span class="tk-f">toEqual</span>([<span class="tk-n">1</span>, <span class="tk-n">2</span>, <span class="tk-n">3</span>]);
+});</code></pre>
+              </figure>
+
+              <section class="todo" aria-label="Plan, 3 of 5 steps done">
+                <div class="todo-head">
+                  <svg class="icon"><use href="#i-list-checks" /></svg>
+                  Plan
+                  <span class="meta tabular">3 of 5</span>
+                </div>
+                <ul>
+                  <li class="todo-item is-done">
+                    <span class="mark"
+                      ><svg class="icon"><use href="#i-check" /></svg></span
+                    ><span class="label">Reproduce with a failing test</span>
+                  </li>
+                  <li class="todo-item is-done">
+                    <span class="mark"
+                      ><svg class="icon"><use href="#i-check" /></svg></span
+                    ><span class="label">Keep lastSeq in a ref</span>
+                  </li>
+                  <li class="todo-item is-done">
+                    <span class="mark"
+                      ><svg class="icon"><use href="#i-check" /></svg></span
+                    ><span class="label">Drop events at or below lastSeq</span>
+                  </li>
+                  <li class="todo-item is-active">
+                    <span class="mark"><span class="spinner spinner-lg"></span></span
+                    ><span class="label">Run the web tests</span>
+                  </li>
+                  <li class="todo-item is-pending">
+                    <span class="mark"></span><span class="label">Type-check apps/web</span>
+                  </li>
+                </ul>
+              </section>
+
+              <article class="edit" aria-label="File edit">
+                <header class="edit-head">
+                  <svg class="icon"><use href="#i-file-edit" /></svg>
+                  <span class="tool-verb" style="font-weight: 500">Edited</span>
+                  <span class="chip"
+                    ><span>apps/web/src/features/thread/useThreadStream.ts</span></span
+                  >
+                  <span class="stat"
+                    ><span class="stat-add">+5</span><span class="stat-del">−4</span></span
+                  >
+                  <button class="icon-btn" type="button" aria-label="Open in changes panel">
+                    <svg class="icon icon-sm"><use href="#i-external" /></svg>
+                  </button>
+                </header>
+                <!-- prettier-ignore -->
+                <div class="diff diff-compact" role="table" aria-label="Diff of useThreadStream.ts">
+<div class="dl hunk"><span class="ln"></span><span class="ln"></span><span class="sg"></span><code>@@ -41,13 +41,14 @@ export function useThreadStream(streamId)</code></div>
+<div class="dl"><span class="ln">41</span><span class="ln">41</span><span class="sg"></span><code>  const [events, setEvents] = useState&lt;ThreadEvent[]&gt;([]);</code></div>
+<div class="dl del"><span class="ln">42</span><span class="ln"></span><span class="sg">−</span><code>  const [lastSeq, setLastSeq] = useState(0);</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">42</span><span class="sg">+</span><code>  const lastSeq = useRef(0);</code></div>
+<div class="dl"><span class="ln">43</span><span class="ln">43</span><span class="sg"></span><code>  const socket = useRef&lt;WebSocket | null&gt;(null);</code></div>
+<div class="dl"><span class="ln">44</span><span class="ln">44</span><span class="sg"></span><code></code></div>
+<div class="dl"><span class="ln">45</span><span class="ln">45</span><span class="sg"></span><code>  const onEvent = useCallback((event: ThreadEvent) =&gt; {</code></div>
+<div class="dl del"><span class="ln">46</span><span class="ln"></span><span class="sg">−</span><code>    setEvents((prev) =&gt; [...prev, event]);</code></div>
+<div class="dl del"><span class="ln">47</span><span class="ln"></span><span class="sg">−</span><code>    setLastSeq(event.seq);</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">46</span><span class="sg">+</span><code>    if (event.seq &lt;= lastSeq.current) return;</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">47</span><span class="sg">+</span><code>    lastSeq.current = event.seq;</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">48</span><span class="sg">+</span><code>    setEvents((prev) =&gt; [...prev, event]);</code></div>
+<div class="dl"><span class="ln">48</span><span class="ln">49</span><span class="sg"></span><code>  }, []);</code></div>
+</div>
+              </article>
+
+              <article class="cmd" aria-label="Running command">
+                <header class="cmd-head">
+                  <svg class="icon"><use href="#i-terminal" /></svg>
+                  <!-- prettier-ignore -->
+                  <div class="cmd-line"><span class="prompt">PS&gt;</span> pnpm --filter @chorus/web test useThreadStream</div>
+                  <span class="status"
+                    ><span class="spinner" aria-hidden="true"></span
+                    ><span class="tabular">00:07</span></span
+                  >
+                  <button class="btn btn-ghost btn-sm" type="button">
+                    <svg class="icon icon-sm"><use href="#i-stop" /></svg>Stop
+                  </button>
+                </header>
+                <!-- prettier-ignore -->
+                <div class="cmd-out scroll" tabindex="0" aria-label="Command output"><span class="dim">&gt; @chorus/web@0.1.0 test C:\dev\chorus\apps\web</span>
+<span class="dim">&gt; vitest run useThreadStream</span>
+
+ <span class="dim">RUN</span>  v3.2.7 C:/dev/chorus/apps/web
+
+ <span class="ok">✓</span> src/features/thread/useThreadStream.test.ts <span class="dim">(2 tests, 1 running)</span>
+   <span class="ok">✓</span> resubscribes from the last seen seq <span class="dim">41ms</span>
+   <span class="ok">✓</span> ignores an event whose seq is not greater than lastSeq <span class="dim">12ms</span>
+   <span class="dim">…</span> keeps events in order when two frames arrive in one tick<span class="cursor"></span></div>
+              </article>
+
+              <article class="subagent" data-provider="claude" aria-label="Subagent">
+                <span class="pbar"></span>
+                <div class="subagent-main">
+                  <div class="subagent-head">
+                    <svg class="icon"><use href="#i-agent" /></svg>
+                    <strong>Subagent explore</strong>
+                    <span class="pbadge" data-provider="claude"
+                      ><span class="pglyph" aria-hidden="true">C</span>Haiku 5.5</span
+                    >
+                    <span class="status" style="margin-left: auto"
+                      ><span class="spinner" aria-hidden="true"></span
+                      ><span class="tabular">00:12</span></span
+                    >
+                  </div>
+                  <p class="subagent-task">
+                    Check the other stream hooks for the same stale closure over a sequence number.
+                  </p>
+                  <ul class="subagent-steps">
+                    <li>
+                      <svg class="icon"><use href="#i-check" /></svg>Searched
+                      <span class="chip"><span>subscribe(</span></span> in apps/web/src, 7 matches
+                    </li>
+                    <li>
+                      <svg class="icon"><use href="#i-check" /></svg>Read
+                      <span class="chip"><span>useTeamStream.ts</span></span>
+                    </li>
+                    <li>
+                      <span class="spinner" aria-hidden="true"></span>Reading
+                      <span class="chip"><span>useUsageStream.ts</span></span>
+                    </li>
+                  </ul>
+                </div>
+              </article>
+
+              <section class="approval" role="group" aria-label="Approval request" id="approval">
+                <header class="approval-head">
+                  <svg class="icon"><use href="#i-shield" /></svg>
+                  Approval needed to run a command
+                  <span class="meta">Ask mode</span>
+                </header>
+                <div class="approval-body">
+                  <p class="muted" style="font-size: var(--fs-ui)">
+                    Claude wants to type-check the web app after the edit.
+                  </p>
+                  <!-- prettier-ignore -->
+                  <div class="approval-cmd">pnpm --filter @chorus/web exec tsc --noEmit</div>
+                  <div class="row row-wrap">
+                    <span class="chip"
+                      ><svg class="icon"><use href="#i-folder" /></svg
+                      ><span>C:\dev\chorus</span></span
+                    >
+                    <span class="chip"
+                      ><svg class="icon"><use href="#i-git-branch" /></svg
+                      ><span>fix/stream-resume</span></span
+                    >
+                  </div>
+                </div>
+                <div class="approval-actions">
+                  <button class="btn btn-primary" type="button">
+                    Allow once <kbd class="kbd">Y</kbd>
+                  </button>
+                  <span class="btn-split">
+                    <button class="btn btn-secondary" type="button">
+                      Always allow <kbd class="kbd">A</kbd>
+                    </button>
+                    <button
+                      class="btn btn-secondary"
+                      type="button"
+                      aria-label="Choose what to always allow"
+                    >
+                      <svg class="icon icon-sm"><use href="#i-chevron-down" /></svg>
+                    </button>
+                  </span>
+                  <button class="btn btn-ghost btn-danger" type="button">
+                    Deny <kbd class="kbd">N</kbd>
+                  </button>
+                </div>
+              </section>
+            </section>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="composer-status">
+            <svg class="icon icon-sm" style="color: var(--warning-solid)">
+              <use href="#i-alert" />
+            </svg>
+            <span>Waiting for your approval</span>
+            <span class="faint">1 message queued</span>
+            <span class="spacer"></span>
+            <span class="context-meter" title="Context window used">
+              <span>46% of context</span>
+              <span class="meter meter-thin" style="--value: 46"><i></i></span>
+            </span>
+          </div>
+          <form class="composer" aria-label="Message composer" onsubmit="return false;">
+            <div class="composer-attachments">
+              <span class="chip"
+                ><svg class="icon"><use href="#i-file" /></svg><span>streams.ts</span>
+                <button
+                  class="icon-btn icon-btn-compact"
+                  type="button"
+                  aria-label="Remove streams.ts"
+                >
+                  <svg class="icon icon-sm"><use href="#i-x" /></svg>
+                </button>
+              </span>
+            </div>
+            <textarea
+              class="composer-input"
+              rows="2"
+              aria-label="Message"
+              placeholder="Reply, or queue a message while Claude works"
+            ></textarea>
+            <div class="composer-bar">
+              <button class="icon-btn" type="button" aria-label="Attach files or images">
+                <svg class="icon"><use href="#i-paperclip" /></svg>
+              </button>
+              <span class="composer-sep"></span>
+              <button
+                class="pill"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-label="Model: Claude Opus 5.5, effort high"
+              >
+                <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>
+                Opus 5.5
+                <span class="pill-meta">high</span>
+                <svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+              </button>
+              <button
+                class="pill"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-label="Permission mode: Ask. Shift+Tab to change"
+              >
+                <svg class="icon icon-sm" style="color: var(--text-secondary)">
+                  <use href="#i-shield" />
+                </svg>
+                Ask
+                <span class="kbd-group" aria-hidden="true"
+                  ><kbd class="kbd">Shift</kbd><kbd class="kbd">Tab</kbd></span
+                >
+              </button>
+              <span class="spacer"></span>
+              <button
+                class="icon-btn icon-btn-solid icon-btn-md"
+                type="button"
+                aria-label="Stop the turn"
+              >
+                <svg class="icon icon-fill"><use href="#i-stop" /></svg>
+              </button>
+            </div>
+          </form>
+          <div class="composer-hints">
+            <span><kbd class="kbd">@</kbd>files and models</span>
+            <span><kbd class="kbd">/</kbd>commands</span>
+            <span><kbd class="kbd">Enter</kbd>queue</span>
+            <span><kbd class="kbd">Esc</kbd>interrupt</span>
+          </div>
+        </div>
+      </main>
+
+      <aside class="panel" aria-label="Changes">
+        <div class="panel-head">
+          <div class="tabs" role="tablist" aria-label="Panel">
+            <button
+              class="tab"
+              role="tab"
+              type="button"
+              aria-selected="true"
+              aria-controls="p-changes"
+              data-key="changes"
+            >
+              Changes <span class="count">4</span>
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              type="button"
+              aria-selected="false"
+              aria-controls="p-files"
+              data-key="files"
+            >
+              Files
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              type="button"
+              aria-selected="false"
+              aria-controls="p-terminal"
+              data-key="terminal"
+            >
+              Terminal
+            </button>
+          </div>
+          <button class="icon-btn" type="button" aria-label="Expand panel">
+            <svg class="icon"><use href="#i-external" /></svg>
+          </button>
+        </div>
+
+        <div class="diffview" id="p-changes" role="tabpanel" aria-label="Changes">
+          <div class="diff-toolbar">
+            <button class="pill" type="button" aria-haspopup="listbox" aria-expanded="false">
+              All changes vs main <svg class="icon icon-sm"><use href="#i-chevron-down" /></svg>
+            </button>
+            <span class="diff-summary"
+              >4 files
+              <span class="stat"
+                ><span class="stat-add">+48</span><span class="stat-del">−8</span></span
+              ></span
+            >
+            <span class="spacer"></span>
+            <button class="icon-btn" type="button" aria-label="Wrap long lines" aria-pressed="true">
+              <svg class="icon"><use href="#i-menu" /></svg>
+            </button>
+            <button class="btn btn-primary btn-sm" type="button">
+              <svg class="icon icon-sm"><use href="#i-git-merge" /></svg>Commit
+            </button>
+          </div>
+
+          <div class="file-list scroll" role="listbox" aria-label="Changed files">
+            <button class="file-row" type="button" role="option" aria-current="true">
+              <span class="fstatus">M</span>
+              <span class="path"
+                ><bdi
+                  ><span class="dir">apps/web/src/features/thread/</span
+                  ><span class="name">useThreadStream.ts</span></bdi
+                ></span
+              >
+              <span class="stat"
+                ><span class="stat-add">+5</span><span class="stat-del">−4</span></span
+              >
+            </button>
+            <button class="file-row" type="button" role="option">
+              <span class="fstatus fstatus-add">A</span>
+              <span class="path"
+                ><bdi
+                  ><span class="dir">apps/web/src/features/thread/</span
+                  ><span class="name">useThreadStream.test.ts</span></bdi
+                ></span
+              >
+              <span class="stat"><span class="stat-add">+38</span></span>
+            </button>
+            <button class="file-row" type="button" role="option">
+              <span class="fstatus">M</span>
+              <span class="path"
+                ><bdi
+                  ><span class="dir">apps/web/src/features/thread/</span
+                  ><span class="name">streamUrl.ts</span></bdi
+                ></span
+              >
+              <span class="stat"
+                ><span class="stat-add">+2</span><span class="stat-del">−1</span></span
+              >
+            </button>
+            <button class="file-row" type="button" role="option">
+              <span class="fstatus">M</span>
+              <span class="path"
+                ><bdi
+                  ><span class="dir">apps/web/src/features/thread/</span
+                  ><span class="name">ThreadView.tsx</span></bdi
+                ></span
+              >
+              <span class="stat"
+                ><span class="stat-add">+3</span><span class="stat-del">−3</span></span
+              >
+            </button>
+          </div>
+
+          <div class="diff-scroll scroll">
+            <section class="diff-file" aria-label="useThreadStream.ts">
+              <header class="diff-file-head">
+                <button
+                  class="icon-btn"
+                  type="button"
+                  aria-label="Collapse file"
+                  aria-expanded="true"
+                >
+                  <svg class="icon icon-sm"><use href="#i-chevron-down" /></svg>
+                </button>
+                <span class="path">useThreadStream.ts</span>
+                <span class="stat"
+                  ><span class="stat-add">+5</span><span class="stat-del">−4</span></span
+                >
+                <button class="icon-btn" type="button" aria-label="Revert this file">
+                  <svg class="icon icon-sm"><use href="#i-history" /></svg>
+                </button>
+              </header>
+              <!-- prettier-ignore -->
+              <div class="diff diff-wrap" role="table" aria-label="Unified diff">
+<div class="dl hunk"><span class="ln"></span><span class="ln"></span><span class="sg"></span><code>@@ -40,15 +40,16 @@ export function useThreadStream</code></div>
+<div class="dl"><span class="ln">40</span><span class="ln">40</span><span class="sg"></span><code>export function useThreadStream(streamId: string) {</code></div>
+<div class="dl"><span class="ln">41</span><span class="ln">41</span><span class="sg"></span><code>  const [events, setEvents] = useState&lt;ThreadEvent[]&gt;([]);</code></div>
+<div class="dl del"><span class="ln">42</span><span class="ln"></span><span class="sg">−</span><code>  const [lastSeq, setLastSeq] = <del>useState(0)</del>;</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">42</span><span class="sg">+</span><code>  const lastSeq = <ins>useRef(0)</ins>;</code></div>
+<div class="dl"><span class="ln">43</span><span class="ln">43</span><span class="sg"></span><code>  const socket = useRef&lt;WebSocket | null&gt;(null);</code></div>
+<div class="dl"><span class="ln">44</span><span class="ln">44</span><span class="sg"></span><code></code></div>
+<div class="dl"><span class="ln">45</span><span class="ln">45</span><span class="sg"></span><code>  const onEvent = useCallback((event: ThreadEvent) =&gt; {</code></div>
+<div class="dl del"><span class="ln">46</span><span class="ln"></span><span class="sg">−</span><code>    setEvents((prev) =&gt; [...prev, event]);</code></div>
+<div class="dl del"><span class="ln">47</span><span class="ln"></span><span class="sg">−</span><code>    setLastSeq(event.seq);</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">46</span><span class="sg">+</span><code>    <ins>if (event.seq &lt;= lastSeq.current) return;</ins></code></div>
+<div class="diff-note">
+                  <span class="pglyph" data-provider="claude" aria-hidden="true">C</span>
+                  <div class="diff-note-body">
+                    <strong>Claude</strong>
+                    <span class="muted"
+                      >The server resends the boundary event on resubscribe, so
+                      <code>&lt;=</code> is intentional.</span
+                    >
+                  </div>
+                </div>
+<div class="dl add"><span class="ln"></span><span class="ln">47</span><span class="sg">+</span><code>    lastSeq.current = event.seq;</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">48</span><span class="sg">+</span><code>    setEvents((prev) =&gt; [...prev, event]);</code></div>
+<div class="dl"><span class="ln">48</span><span class="ln">49</span><span class="sg"></span><code>  }, []);</code></div>
+<div class="dl"><span class="ln">49</span><span class="ln">50</span><span class="sg"></span><code></code></div>
+<div class="dl"><span class="ln">50</span><span class="ln">51</span><span class="sg"></span><code>  const connect = useCallback(() =&gt; {</code></div>
+<div class="dl"><span class="ln">51</span><span class="ln">52</span><span class="sg"></span><code>    const ws = new WebSocket(streamUrl(streamId));</code></div>
+<div class="dl del"><span class="ln">52</span><span class="ln"></span><span class="sg">−</span><code>    ws.onopen = () =&gt; ws.send(subscribe(streamId, <del>lastSeq</del>));</code></div>
+<div class="dl add"><span class="ln"></span><span class="ln">53</span><span class="sg">+</span><code>    ws.onopen = () =&gt; ws.send(subscribe(streamId, <ins>lastSeq.current</ins>));</code></div>
+<div class="dl"><span class="ln">53</span><span class="ln">54</span><span class="sg"></span><code>    ws.onmessage = (message) =&gt; onEvent(parseEvent(message.data));</code></div>
+<div class="dl"><span class="ln">54</span><span class="ln">55</span><span class="sg"></span><code>    socket.current = ws;</code></div>
+</div>
+            </section>
+
+            <section class="diff-file" aria-label="useThreadStream.test.ts">
+              <header class="diff-file-head">
+                <button
+                  class="icon-btn"
+                  type="button"
+                  aria-label="Expand file"
+                  aria-expanded="false"
+                >
+                  <svg class="icon icon-sm"><use href="#i-chevron-right" /></svg>
+                </button>
+                <span class="path">useThreadStream.test.ts</span>
+                <span class="badge badge-success">New</span>
+                <span class="stat"><span class="stat-add">+38</span></span>
+              </header>
+            </section>
+            <section class="diff-file" aria-label="streamUrl.ts">
+              <header class="diff-file-head">
+                <button
+                  class="icon-btn"
+                  type="button"
+                  aria-label="Expand file"
+                  aria-expanded="false"
+                >
+                  <svg class="icon icon-sm"><use href="#i-chevron-right" /></svg>
+                </button>
+                <span class="path">streamUrl.ts</span>
+                <span class="stat"
+                  ><span class="stat-add">+2</span><span class="stat-del">−1</span></span
+                >
+              </header>
+            </section>
+          </div>
+        </div>
+        <div id="p-files" role="tabpanel" aria-label="Files" hidden></div>
+        <div id="p-terminal" role="tabpanel" aria-label="Terminal" hidden></div>
+      </aside>
+    </div>
+
+    <script>
+      (function () {
+        var transcript = document.getElementById("transcript");
+        if (new URLSearchParams(location.search).get("scroll") === "top") return;
+        transcript.scrollTop = transcript.scrollHeight;
+      })();
+    </script>
+  </body>
+</html>

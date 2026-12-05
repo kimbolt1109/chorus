@@ -1,0 +1,339 @@
+/* Badges, provider identity, status, meters, difficulty gauge. */
+
+/* ---------------------------------------------------------------- badge */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--fill-active);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+.badge .icon {
+  width: 14px;
+  height: 14px;
+}
+.badge-success {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+.badge-warning {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+.badge-danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.badge-info {
+  background: var(--info-soft);
+  color: var(--info-text);
+}
+.badge-ink {
+  background: var(--ink);
+  color: var(--text-inverse);
+}
+.badge-outline {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* Mono chip: file paths, branches, task ids */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--line-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+}
+.chip .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+.chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.chip {
+  border: 0;
+  cursor: pointer;
+}
+button.chip:hover {
+  background: var(--fill-active);
+}
+
+/* ---------------------------------------------------------- provider id */
+[data-provider="claude"] {
+  --p-text: var(--provider-claude-text);
+  --p-soft: var(--provider-claude-soft);
+  --p-solid: var(--provider-claude-solid);
+}
+[data-provider="codex"] {
+  --p-text: var(--provider-codex-text);
+  --p-soft: var(--provider-codex-soft);
+  --p-solid: var(--provider-codex-solid);
+}
+[data-provider="agy"] {
+  --p-text: var(--provider-agy-text);
+  --p-soft: var(--provider-agy-soft);
+  --p-solid: var(--provider-agy-solid);
+}
+
+.pglyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--p-solid) 45%, transparent);
+  color: var(--p-text);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+.pglyph-lg {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  font-size: 18px;
+}
+
+.pbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 var(--space-2) 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--p-soft);
+  color: var(--p-text);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+.pbadge .pglyph {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+}
+.pbadge-model {
+  font-weight: var(--fw-regular);
+  opacity: 1;
+}
+
+/* Provider-coloured thin bar, used on cards and roster rows */
+.pbar {
+  width: 3px;
+  align-self: stretch;
+  border-radius: 3px;
+  background: var(--p-solid);
+}
+
+/* --------------------------------------------------------------- status */
+.spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--text-primary);
+  animation: spin 900ms linear infinite;
+}
+.spinner-lg {
+  width: 18px;
+  height: 18px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.dot-success {
+  background: var(--success-solid);
+}
+.dot-warning {
+  background: var(--warning-solid);
+}
+.dot-danger {
+  background: var(--danger-solid);
+}
+.dot-live {
+  background: var(--text-primary);
+  animation: breathe 1.8s var(--ease-in-out) infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.status-warning {
+  color: var(--warning-text);
+}
+.status-success {
+  color: var(--success-text);
+}
+.status-danger {
+  color: var(--danger-text);
+}
+.status .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------------------------------------------------------------- meter */
+.meter {
+  --value: 0;
+  --cutoff: 85;
+  position: relative;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+.meter > i {
+  display: block;
+  width: calc(var(--value) * 1%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--meter-fill);
+  transition: width var(--dur-slow) var(--ease-soft);
+}
+.meter[data-provider] > i {
+  background: var(--p-solid);
+}
+.meter[data-level="high"] > i {
+  background: var(--warning-solid);
+}
+.meter[data-level="full"] > i {
+  background: var(--danger-solid);
+}
+.meter-thin {
+  height: 4px;
+}
+.meter-lg {
+  height: 8px;
+}
+.meter-cutoff::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--cutoff) * 1%);
+  width: 2px;
+  background: var(--text-secondary);
+  box-shadow: 0 0 0 1px var(--surface-canvas);
+}
+
+.meter-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--space-3);
+  align-items: baseline;
+}
+.meter-row .meter {
+  grid-column: 1 / -1;
+}
+.meter-label {
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+}
+.meter-value {
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+.meter-sub {
+  grid-column: 1 / -1;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------- difficulty gauge */
+.difficulty {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.difficulty-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.difficulty-bars i {
+  width: 4px;
+  border-radius: 1px;
+  background: var(--meter-track);
+}
+.difficulty-bars i:nth-child(1) {
+  height: 5px;
+}
+.difficulty-bars i:nth-child(2) {
+  height: 8px;
+}
+.difficulty-bars i:nth-child(3) {
+  height: 11px;
+}
+.difficulty-bars i:nth-child(4) {
+  height: 14px;
+}
+.difficulty[data-level="1"] i:nth-child(-n + 1),
+.difficulty[data-level="2"] i:nth-child(-n + 2),
+.difficulty[data-level="3"] i:nth-child(-n + 3),
+.difficulty[data-level="4"] i:nth-child(-n + 4) {
+  background: var(--text-secondary);
+}
+
+/* Score ring-less numeral, used on verdict cards */
+.score {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-family: var(--font-serif);
+  font-size: var(--fs-h2);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.score small {
+  font-family: var(--font-sans);
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}

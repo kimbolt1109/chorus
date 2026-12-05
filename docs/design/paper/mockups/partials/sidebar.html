@@ -1,0 +1,208 @@
+<aside class="sidebar" aria-label="Workspace">
+  <div class="sidebar-head">
+    <a class="brand" href="../index.html" aria-label="Chorus, back to the gallery">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 9.5v5M9.5 5.5v13M14.5 8v8M19 10.5v3" />
+      </svg>
+      Chorus
+    </a>
+    <button class="icon-btn" type="button" aria-label="New thread">
+      <svg class="icon"><use href="#i-plus" /></svg>
+    </button>
+    <button class="icon-btn" type="button" aria-label="Hide sidebar">
+      <svg class="icon"><use href="#i-panel-left" /></svg>
+    </button>
+  </div>
+
+  <a class="sidebar-search" href="palette.html">
+    <svg class="icon"><use href="#i-search" /></svg>
+    <span class="grow">Search</span>
+    <span class="kbd-group"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">K</kbd></span>
+  </a>
+
+  <nav class="sidebar-scroll scroll" aria-label="Projects and team runs">
+    <section class="nav-section" aria-labelledby="nav-projects">
+      <div class="nav-title">
+        <span class="grow" id="nav-projects">Projects</span>
+        <button class="icon-btn" type="button" aria-label="Add project">
+          <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+        </button>
+      </div>
+
+      <button class="nav-item" type="button" aria-expanded="true">
+        <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+        <svg class="icon"><use href="#i-folder" /></svg>
+        <span class="nav-label">chorus</span>
+        <span class="nav-trail">6</span>
+      </button>
+      <div class="nav-children">
+        <a class="nav-item nav-item-thread" href="workspace.html" data-nav="thread-reconnect">
+          <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+          <span class="nav-label">Reconnect replays events twice</span>
+          <span class="nav-trail"
+            ><span class="badge badge-warning" role="img" aria-label="Needs approval"
+              ><svg class="icon"><use href="#i-shield" /></svg></span
+          ></span>
+        </a>
+        <a
+          class="nav-item nav-item-thread"
+          href="workspace.html#approval-keys"
+          data-nav="thread-approval"
+        >
+          <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+          <span class="nav-label">Rework approval card keys</span>
+          <span class="nav-trail"
+            ><span class="spinner" role="img" aria-label="Running"></span
+          ></span>
+        </a>
+        <a
+          class="nav-item nav-item-thread"
+          href="workspace.html#usage-meters"
+          data-nav="thread-usage"
+        >
+          <span class="pglyph" data-provider="agy" aria-label="Antigravity">A</span>
+          <span class="nav-label">Usage meters in the sidebar</span>
+          <span class="nav-trail">2h</span>
+        </a>
+        <a class="nav-item nav-item-thread" href="workspace.html#flaky-seq" data-nav="thread-flaky">
+          <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+          <span class="nav-label">Fix flaky seq test on CI</span>
+          <span class="nav-trail">Mon</span>
+        </a>
+        <a
+          class="nav-item nav-item-thread"
+          href="workspace.html#retention-adr"
+          data-nav="thread-adr"
+        >
+          <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+          <span class="nav-label">Draft ADR for event retention</span>
+          <span class="nav-trail">Mon</span>
+        </a>
+        <a class="nav-item nav-item-thread" href="workspace.html#pty-windows" data-nav="thread-pty">
+          <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+          <span class="nav-label">Explore pty on Windows</span>
+          <span class="nav-trail">Dec 2</span>
+        </a>
+      </div>
+
+      <button class="nav-item" type="button" aria-expanded="false">
+        <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+        <svg class="icon"><use href="#i-folder" /></svg>
+        <span class="nav-label">paperline-api</span>
+        <span class="nav-trail">3</span>
+      </button>
+      <button class="nav-item" type="button" aria-expanded="false">
+        <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+        <svg class="icon"><use href="#i-folder" /></svg>
+        <span class="nav-label">dotfiles</span>
+        <span class="nav-trail">1</span>
+      </button>
+    </section>
+
+    <section class="nav-section" aria-labelledby="nav-runs">
+      <div class="nav-title">
+        <span class="grow" id="nav-runs">Team runs</span>
+        <button class="icon-btn" type="button" aria-label="Start a team run">
+          <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+        </button>
+      </div>
+      <a class="nav-item" href="team.html" data-nav="run-usage">
+        <svg class="icon"><use href="#i-users" /></svg>
+        <span class="nav-label">Usage-aware routing</span>
+        <span class="nav-trail"
+          ><span class="spinner" role="img" aria-label="Running"></span>1 of 7</span
+        >
+      </a>
+      <a class="nav-item" href="team.html#plan" data-nav="run-pairing">
+        <svg class="icon"><use href="#i-users" /></svg>
+        <span class="nav-label">Remote pairing flow</span>
+        <span class="nav-trail"><span class="badge badge-warning">Plan</span></span>
+      </a>
+      <a class="nav-item" href="team.html#final" data-nav="run-compaction">
+        <svg class="icon"><use href="#i-users" /></svg>
+        <span class="nav-label">Event store compaction</span>
+        <span class="nav-trail"
+          ><svg class="icon icon-sm" style="color: var(--success-solid)">
+            <use href="#i-check" /></svg
+          >Fri</span
+        >
+      </a>
+    </section>
+  </nav>
+
+  <div class="sidebar-foot">
+    <section class="usage" aria-labelledby="usage-title">
+      <div class="usage-title"><span id="usage-title">Subscription usage</span></div>
+      <div class="usage-row" data-provider="claude">
+        <span class="pglyph" aria-hidden="true">C</span>
+        <span class="usage-name">Claude</span>
+        <span class="usage-value">64%</span>
+        <div
+          class="meter"
+          data-provider="claude"
+          style="--value: 64"
+          role="meter"
+          aria-label="Claude 5-hour window"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="64"
+        >
+          <i></i>
+        </div>
+        <span class="usage-sub">5-hour window, resets in 2h 41m</span>
+      </div>
+      <div class="usage-row" data-provider="codex">
+        <span class="pglyph" aria-hidden="true">X</span>
+        <span class="usage-name">Codex</span>
+        <span class="usage-value">82%</span>
+        <div
+          class="meter"
+          data-provider="codex"
+          data-level="high"
+          style="--value: 82"
+          role="meter"
+          aria-label="Codex weekly window"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="82"
+        >
+          <i></i>
+        </div>
+        <span class="usage-sub">Weekly, resets Mon 09:00</span>
+      </div>
+      <div class="usage-row" data-provider="agy">
+        <span class="pglyph" aria-hidden="true">A</span>
+        <span class="usage-name">Antigravity</span>
+        <span class="usage-value">38%</span>
+        <div
+          class="meter"
+          data-provider="agy"
+          style="--value: 38"
+          role="meter"
+          aria-label="Antigravity Gemini pool"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="38"
+        >
+          <i></i>
+        </div>
+        <span class="usage-sub">Gemini pool, resets in 4h 05m</span>
+      </div>
+    </section>
+    <div class="foot-actions">
+      <a class="btn btn-ghost btn-sm grow" style="justify-content: flex-start" href="settings.html">
+        <svg class="icon"><use href="#i-sliders" /></svg>
+        Settings
+      </a>
+      <button
+        class="icon-btn theme-toggle"
+        type="button"
+        data-theme-toggle
+        aria-label="Switch to dark theme"
+      >
+        <svg class="icon icon-moon"><use href="#i-moon" /></svg>
+        <svg class="icon icon-sun"><use href="#i-sun" /></svg>
+      </button>
+    </div>
+  </div>
+</aside>

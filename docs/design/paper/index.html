@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chorus, Paper: a calm workbench</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="index.css" />
+    <script src="paper.js"></script>
+  </head>
+  <body>
+    <!-- @sprite -->
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <!-- Stroke icons, 24px grid, 1.5 stroke, round caps. Each page inlines this block (see tools/sync.mjs). -->
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6" /></symbol>
+      <symbol id="i-chevrons-updown" viewBox="0 0 24 24">
+        <path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" />
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6" /></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-corner-down" viewBox="0 0 24 24">
+        <path d="M5 5v6a3 3 0 0 0 3 3h11M14 9l5 5-5 5" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path
+          d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M7 3.5h6.5L18 8v11.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" />
+        <path d="M13.5 3.5V8H18" />
+      </symbol>
+      <symbol id="i-file-edit" viewBox="0 0 24 24">
+        <path d="M12.5 3.5H7a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9" />
+        <path d="m12.5 3.5 5.5 5.5h-4.5a1 1 0 0 1-1-1zM9 15.5l5.5-5.5" />
+      </symbol>
+      <symbol id="i-git-branch" viewBox="0 0 24 24">
+        <circle cx="7" cy="5.5" r="2" />
+        <circle cx="7" cy="18.5" r="2" />
+        <circle cx="17" cy="8.5" r="2" />
+        <path d="M7 7.5v9M17 10.5c0 3.2-2.6 4.5-6 5.2-1.4.3-2.6.7-4 1.3" />
+      </symbol>
+      <symbol id="i-git-merge" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="13" r="2" />
+        <path d="M6.5 7.5v9M6.5 9c0 2.5 2 4 5 4h4" />
+      </symbol>
+      <symbol id="i-git-pr" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="18.5" r="2" />
+        <path d="M6.5 7.5v9M17.5 16.5V10a3 3 0 0 0-3-3H12M14.5 4.5 12 7l2.5 2.5" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+      </symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24">
+        <path
+          d="m19 11.5-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.3 4.3l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"
+        />
+      </symbol>
+      <symbol id="i-at" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.5" />
+        <path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" />
+      </symbol>
+      <symbol id="i-slash" viewBox="0 0 24 24"><path d="M16 4 8 20" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M14.5 4.5v15" />
+      </symbol>
+      <symbol id="i-panel-left" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M9.5 4.5v15" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.8" />
+        <path
+          d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"
+        />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4 3 19.5h18z" />
+        <path d="M12 10v4.5M12 17.2v.01" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.3 7 9 4.2-1.7 7-4.8 7-9V6z" />
+        <path d="m9 12 2.2 2.2L15 10.4" />
+      </symbol>
+      <symbol id="i-list-checks" viewBox="0 0 24 24">
+        <path d="m4 7 1.5 1.5L8 6M4 15l1.5 1.5L8 14M11 7h9M11 15h9" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 24 24">
+        <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+      </symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24">
+        <path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.8 2.8-2.7-.7-.7-2.7z" />
+      </symbol>
+      <symbol id="i-user-single" viewBox="0 0 24 24">
+        <circle cx="12" cy="8.5" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.8a3 3 0 0 1 0 5.4M17.5 14a5.5 5.5 0 0 1 3 5" />
+      </symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24">
+        <rect x="5" y="8" width="14" height="10" rx="3" />
+        <path d="M12 8V5M9.5 12.5v1M14.5 12.5v1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10.5" width="14" height="9" rx="2" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+      </symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24">
+        <rect x="7" y="3.5" width="10" height="17" rx="2" />
+        <path d="M11 17.5h2" />
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path
+          d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5C9.6 18.1 8.5 15.2 8.5 12S9.6 5.9 12 3.5z"
+        />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+        <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path
+          d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5v3.6H14M6.5 20.5v-3.6H10"
+        />
+      </symbol>
+      <symbol id="i-grip" viewBox="0 0 24 24">
+        <path
+          d="M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01"
+          stroke-width="2.6"
+        />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.5" />
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path d="m4.5 19.5.8-3.8L15.8 5.2a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.3 18.7z" />
+        <path d="m14 7 3 3" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 11v5M13.5 11v5" />
+      </symbol>
+      <symbol id="i-external" viewBox="0 0 24 24">
+        <path
+          d="M14 4.5h5.5V10M19.5 4.5 11 13M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4"
+        />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 3.5 6 13h5l-1 7.5L18 11h-5z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
+      </symbol>
+      <symbol id="i-board" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="5" height="15" rx="1.5" />
+        <rect x="10.5" y="4.5" width="5" height="9" rx="1.5" />
+        <rect x="17.5" y="4.5" width="3" height="12" rx="1.2" />
+      </symbol>
+      <symbol id="i-message" viewBox="0 0 24 24">
+        <path
+          d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"
+        />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" />
+      </symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24">
+        <path d="M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4" />
+      </symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24">
+        <path d="M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2" />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <circle cx="9" cy="10" r="1.5" />
+        <path d="m5 17 4.5-4.5L13 16l3-3 4 4" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></symbol>
+      <symbol id="i-hourglass" viewBox="0 0 24 24">
+        <path d="M7 4h10M7 20h10M8 4c0 4 4 5 4 8s-4 4-4 8M16 4c0 4-4 5-4 8s4 4 4 8" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path
+          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+        />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4.5 7h15M4.5 12h15M4.5 17h15" /></symbol>
+    </svg>
+    <!-- @end sprite -->
+
+    <button
+      class="icon-btn icon-btn-md theme-toggle theme-toggle-float"
+      type="button"
+      data-theme-toggle
+      aria-label="Switch to dark theme"
+    >
+      <svg class="icon icon-moon"><use href="#i-moon" /></svg>
+      <svg class="icon icon-sun"><use href="#i-sun" /></svg>
+    </button>
+
+    <div class="gallery">
+      <aside class="gallery-aside">
+        <header>
+          <h1>Paper</h1>
+          <p class="lead">
+            A calm workbench for driving Claude, Codex and Antigravity as one team.
+          </p>
+        </header>
+
+        <ul class="principles" aria-label="Design principles">
+          <li>
+            <strong>Paper first</strong
+            ><span
+              >Warm off-white surfaces and ink-dark text. Dark is a second paper, not an
+              inversion.</span
+            >
+          </li>
+          <li>
+            <strong>Ink is the accent</strong
+            ><span
+              >Buttons, selection and focus are all ink. Colour is kept for who is speaking
+              (provider) and what needs you (amber).</span
+            >
+          </li>
+          <li>
+            <strong>Calm prose, dense evidence</strong
+            ><span
+              >Reading text sits at 16px with room to breathe. Diffs, logs and commands are
+              monospaced and tight, and never below 13px.</span
+            >
+          </li>
+          <li>
+            <strong>One approval pattern</strong
+            ><span
+              >Whether it is a command, a plan or a merge, the decision card looks the same and puts
+              the safe choice first.</span
+            >
+          </li>
+        </ul>
+
+        <section aria-label="Palette at a glance">
+          <div class="swatches">
+            <div class="swatch"><i style="background: var(--surface-canvas)"></i>Canvas</div>
+            <div class="swatch"><i style="background: var(--surface-sidebar)"></i>Sidebar</div>
+            <div class="swatch"><i style="background: var(--surface-raised)"></i>Raised</div>
+            <div class="swatch"><i style="background: var(--ink)"></i>Ink</div>
+            <div class="swatch"><i style="background: var(--warning-solid)"></i>Needs you</div>
+            <div class="swatch"><i style="background: var(--provider-claude-solid)"></i>Claude</div>
+            <div class="swatch"><i style="background: var(--provider-codex-solid)"></i>Codex</div>
+            <div class="swatch">
+              <i style="background: var(--provider-agy-solid)"></i>Antigravity
+            </div>
+            <div class="swatch"><i style="background: var(--success-solid)"></i>Passed</div>
+            <div class="swatch"><i style="background: var(--danger-solid)"></i>Failed</div>
+          </div>
+        </section>
+
+        <nav class="gallery-links" aria-label="Documents">
+          <a class="btn btn-secondary btn-sm" href="design-system.md"
+            ><svg class="icon icon-sm"><use href="#i-file" /></svg>Design system</a
+          >
+          <a class="btn btn-secondary btn-sm" href="mockups/components.html"
+            ><svg class="icon icon-sm"><use href="#i-layers" /></svg>Component sheet</a
+          >
+        </nav>
+      </aside>
+
+      <main class="gallery-main">
+        <article class="entry entry-wide">
+          <a class="shot-link" href="mockups/workspace.html" aria-label="Open the workspace mockup">
+            <img
+              class="shot shot-light"
+              src="screens/workspace-light.png"
+              alt="Workspace in the light theme: sidebar, a thread with an approval card, and the diff panel"
+              width="1440"
+              height="900"
+            />
+            <img
+              class="shot shot-dark"
+              src="screens/workspace-dark.png"
+              alt="Workspace in the dark theme"
+              width="1440"
+              height="900"
+            />
+          </a>
+          <div class="entry-text">
+            <h2>Workspace</h2>
+            <p>
+              The whole loop on one screen. The transcript reads like a notebook: prose at a
+              comfortable measure, tool calls folded to a single line, edits and logs dense and
+              monospaced. The approval card is the only element with a coloured edge, so it is the
+              first thing you see when an agent is waiting.
+            </p>
+          </div>
+          <div class="entry-actions">
+            <a class="btn btn-primary btn-sm" href="mockups/workspace.html"
+              >Open workspace<svg class="icon icon-sm"><use href="#i-arrow-right" /></svg
+            ></a>
+            <a class="btn btn-ghost btn-sm" href="mockups/workspace.html?scroll=top"
+              >Start of the thread</a
+            >
+          </div>
+        </article>
+
+        <article class="entry entry-wide">
+          <a
+            class="shot-link"
+            href="mockups/team.html#running"
+            aria-label="Open the team run mockup"
+          >
+            <img
+              class="shot shot-light"
+              src="screens/team-light.png"
+              alt="Team run in the light theme: task board, reviews, agents and team conversation"
+              width="1440"
+              height="900"
+            />
+            <img
+              class="shot shot-dark"
+              src="screens/team-dark.png"
+              alt="Team run in the dark theme"
+              width="1440"
+              height="900"
+            />
+          </a>
+          <div class="entry-text">
+            <h2>Team run</h2>
+            <p>
+              A run has three moments, so the page has three phases: approve the plan, watch the
+              work, approve the result. Board, roster, conversation and verdicts share one page, so
+              you never open a second window to learn why a task is stuck.
+            </p>
+          </div>
+          <div class="entry-actions">
+            <a class="btn btn-primary btn-sm" href="mockups/team.html#running"
+              >Running<svg class="icon icon-sm"><use href="#i-arrow-right" /></svg
+            ></a>
+            <a class="btn btn-secondary btn-sm" href="mockups/team.html#plan">Plan approval</a>
+            <a class="btn btn-secondary btn-sm" href="mockups/team.html#final">Final approval</a>
+          </div>
+        </article>
+
+        <article class="entry entry-major">
+          <a class="shot-link" href="mockups/settings.html" aria-label="Open the settings mockup">
+            <img
+              class="shot shot-light"
+              src="screens/settings-light.png"
+              alt="Settings in the light theme: provider cards with quota meters"
+              width="1440"
+              height="900"
+            />
+            <img
+              class="shot shot-dark"
+              src="screens/settings-dark.png"
+              alt="Settings in the dark theme"
+              width="1440"
+              height="900"
+            />
+          </a>
+          <div class="entry-text">
+            <h2>Settings</h2>
+            <p>
+              Quota is shown as what it is: a meter, a reset time and the cutoff marked on the
+              track. The routing table is an ordered list per row, because that is exactly how it is
+              evaluated.
+            </p>
+          </div>
+          <div class="entry-actions">
+            <a class="btn btn-primary btn-sm" href="mockups/settings.html"
+              >Open settings<svg class="icon icon-sm"><use href="#i-arrow-right" /></svg
+            ></a>
+          </div>
+        </article>
+
+        <article class="entry entry-minor">
+          <a class="shot-link" href="mockups/mobile.html" aria-label="Open the mobile mockup">
+            <img
+              class="shot shot-light"
+              src="screens/mobile-light.png"
+              alt="Phone thread in the light theme with an approval card"
+              width="390"
+              height="844"
+            />
+            <img
+              class="shot shot-dark"
+              src="screens/mobile-dark.png"
+              alt="Phone thread in the dark theme"
+              width="390"
+              height="844"
+            />
+          </a>
+          <div class="entry-text">
+            <h2>Mobile</h2>
+            <p>
+              The same system at 44px targets. Approving a command and approving a merge are what
+              you do from a phone, so those get full-width buttons.
+            </p>
+          </div>
+          <div class="entry-actions">
+            <a class="btn btn-primary btn-sm" href="mockups/mobile.html"
+              >Open both<svg class="icon icon-sm"><use href="#i-arrow-right" /></svg
+            ></a>
+            <a class="btn btn-ghost btn-sm" href="mockups/mobile.html#screen-team">Final gate</a>
+          </div>
+        </article>
+
+        <article class="entry entry-half">
+          <a
+            class="shot-link"
+            href="mockups/palette.html"
+            aria-label="Open the command palette mockup"
+          >
+            <img
+              class="shot shot-light"
+              src="screens/palette-light.png"
+              alt="Command palette in the light theme with grouped results"
+              width="1440"
+              height="900"
+            />
+            <img
+              class="shot shot-dark"
+              src="screens/palette-dark.png"
+              alt="Command palette in the dark theme"
+              width="1440"
+              height="900"
+            />
+          </a>
+          <div class="entry-text">
+            <h2>Command palette</h2>
+            <p>
+              Ctrl K searches threads, actions and models in one list. Matches are underlined rather
+              than highlighted, so the list stays calm while you type.
+            </p>
+          </div>
+          <div class="entry-actions">
+            <a class="btn btn-primary btn-sm" href="mockups/palette.html"
+              >Open palette<svg class="icon icon-sm"><use href="#i-arrow-right" /></svg
+            ></a>
+          </div>
+        </article>
+
+        <article class="entry entry-half">
+          <a class="shot-link" href="mockups/components.html" aria-label="Open the component sheet">
+            <img
+              class="shot shot-light"
+              src="screens/components-light.png"
+              alt="Component sheet in the light theme"
+              width="1440"
+              height="900"
+            />
+            <img
+              class="shot shot-dark"
+              src="screens/components-dark.png"
+              alt="Component sheet in the dark theme"
+              width="1440"
+              height="900"
+            />
+          </a>
+          <div class="entry-text">
+            <h2>Component sheet</h2>
+            <p>
+              Every component in every state on one page, rendered from the same CSS the mockups
+              use. Written rules and token tables are in design-system.md.
+            </p>
+          </div>
+          <div class="entry-actions">
+            <a class="btn btn-primary btn-sm" href="mockups/components.html"
+              >Open sheet<svg class="icon icon-sm"><use href="#i-arrow-right" /></svg
+            ></a>
+          </div>
+        </article>
+      </main>
+    </div>
+  </body>
+</html>
