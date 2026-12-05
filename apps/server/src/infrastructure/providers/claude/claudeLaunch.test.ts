@@ -1,0 +1,172 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+import type { OpenSessionOptions, ProviderProfile } from "@chorus/core";
+import { describe, expect, it } from "vitest";
+
+import {
+  claudeEnv,
+  mcpConfig,
+  passiveArgs,
+  permissionMode,
+  prepareSessionArgs,
+  resolveClaude,
+  sessionArgs,
+} from "./claudeLaunch.js";
+
+const PROFILE: ProviderProfile = {
+  id: "claude",
+  kind: "claude",
+  enabled: true,
+  label: "Claude",
+  binaryPath: null,
+  lean: false,
+  maxConcurrentSessions: 1,
+};
+
+describe("Claude launch configuration", () => {
+  it("scrubs Claude host state, authentication overrides, and Electron mode regardless of key casing", () => {
+    expect(
+      claudeEnv({
+        Path: "working-path",
+        CLAUDECODE: "1",
+        claude_code_entrypoint: "parent",
+        CLAUDE_CODE_MESSAGING_TOKEN: "ambient",
+        CLAUDE_EFFORT: "max",
+        CLAUDE_PLUGIN_DATA: "",
+        CLAUDE_CONFIG_DIR: "redirect",
+        CLAUDE_AGENT_SDK_VERSION: "",
+        CLAUDE_PID: "42",
+        ELECTRON_RUN_AS_NODE: "1",
+        ANTHROPIC_API_KEY: "secret",
+        ANTHROPIC_AUTH_TOKEN: "secret",
+        PROJECT: "fixture",
+      }),
+    ).toEqual({ Path: "working-path", PROJECT: "fixture", CLAUDE_CODE_ENTRYPOINT: "chorus" });
+  });
+
+  it("maps each permission mode and launches a full-access fork with explicit native flags", () => {
+    expect(
+      ["plan", "ask", "edits", "auto", "full"].map((mode) =>
+        permissionMode(mode as OpenSessionOptions["mode"]),
+      ),
+    ).toEqual(["plan", "default", "acceptEdits", "auto", "bypassPermissions"]);
+    const args = sessionArgs(
+      {
+        cwd: "fixture",
+        model: { model: "haiku", effort: "high" },
+        mode: "full",
+        resume: { nativeSessionId: "native-id", fork: true },
+      },
+      false,
+    );
+    expect(args.slice(-10)).toEqual([
+      "haiku",
+      "--effort",
+      "high",
+      "--permission-mode",
+      "bypassPermissions",
+      "--allow-dangerously-skip-permissions",
+      "--resume",
+      "native-id",
+      "--fork-session",
+      "--forward-subagent-text",
+    ]);
+    expect(passiveArgs(true).slice(-4)).toEqual([
+      "--no-session-persistence",
+      "--setting-sources",
+      "project,local",
+      "--strict-mcp-config",
+    ]);
+  });
+
+  it("writes scoped launch files below dataDir and removes them after use", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chorus-claude-launch-"));
+    const servers: OpenSessionOptions["mcpServers"] = [
+      {
+        name: "board",
+        transport: "http",
+        url: "http://localhost/board",
+        headers: { "X-Test": "fixture" },
+      },
+      {
+        name: "tool",
+        transport: "stdio",
+        command: "node",
+        args: ["tool.js"],
+        env: { SETTING: "on" },
+      },
+    ];
+    const prompt = "Read the assignment.\n" + "Instructions\n".repeat(4000);
+    try {
+      const launch = await prepareSessionArgs(
+        {
+          cwd: dir,
+          model: { model: "haiku" },
+          mode: "ask",
+          systemPromptAppend: prompt,
+          mcpServers: servers,
+        },
+        true,
+        dir,
+      );
+      try {
+        const promptPath = launch.args[launch.args.indexOf("--append-system-prompt-file") + 1];
+        const mcpPath = launch.args[launch.args.indexOf("--mcp-config") + 1];
+        expect(promptPath).toBeDefined();
+        expect(mcpPath).toBeDefined();
+        if (promptPath === undefined || mcpPath === undefined)
+          throw new Error("Expected launch file paths");
+        expect(launch.args).toContain("--strict-mcp-config");
+        expect(launch.args).not.toContain(prompt);
+        expect(await readFile(promptPath, "utf8")).toBe(prompt);
+        expect(JSON.parse(await readFile(mcpPath, "utf8"))).toEqual({
+          mcpServers: {
+            board: {
+              type: "http",
+              url: "http://localhost/board",
+              headers: { "X-Test": "fixture" },
+            },
+            tool: { type: "stdio", command: "node", args: ["tool.js"], env: { SETTING: "on" } },
+          },
+        });
+        expect(mcpConfig([])).toEqual({ mcpServers: {} });
+      } finally {
+        await launch.cleanup();
+      }
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "resolves a native executable beside an npm shim without running the shim",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "chorus-claude-exe-"));
+      try {
+        const invalid = join(dir, "invalid");
+        const valid = join(dir, "valid");
+        const packageDir = join(valid, "node_modules", "@anthropic-ai", "claude-code", "bin");
+        await mkdir(invalid);
+        await mkdir(packageDir, { recursive: true });
+        await writeFile(join(invalid, "claude.cmd"), "");
+        await writeFile(join(valid, "claude.ps1"), "");
+        const binary = join(packageDir, "claude.exe");
+        await writeFile(binary, "");
+        const env = { Path: invalid + delimiter + valid };
+        expect(resolveClaude(PROFILE, env)).toBe(binary);
+        expect(
+          resolveClaude({ ...PROFILE, binaryPath: join(valid, "claude.ps1") }, env),
+        ).toBeNull();
+        expect(resolveClaude({ ...PROFILE, binaryPath: binary }, env)).toBe(binary);
+        const installed = join(valid, "claude.exe");
+        await writeFile(installed, "");
+        expect(resolveClaude(PROFILE, env)).toBe(installed);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});

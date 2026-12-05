@@ -1,0 +1,205 @@
+import type { ItemStatus, TurnItem } from "@chorus/core";
+
+import {
+  safeText,
+  textPreview,
+  wireObject,
+  wireObjects,
+  wireString,
+  type WireObject,
+} from "./claudeWire.js";
+
+const PREVIEW_LIMIT = 16_384;
+
+const TOOL_KINDS: Record<string, "read" | "search" | "fetch" | "web_search"> = {
+  Read: "read",
+  Grep: "search",
+  Glob: "search",
+  WebFetch: "fetch",
+  WebSearch: "web_search",
+};
+
+export function openTool(
+  block: WireObject,
+  parentItemId: string | undefined,
+): TurnItem | undefined {
+  const id = wireString(block.id);
+  const name = wireString(block.name);
+  const input = wireObject(block.input);
+  if (id === undefined || name === undefined || input === undefined) return undefined;
+  const base = { id: safeText(id), status: "running" as const, parentItemId };
+  const description = wireString(input.description);
+  switch (name) {
+    case "Bash":
+      return {
+        ...base,
+        type: "command",
+        command: textPreview(input.command),
+        outputTruncated: false,
+      };
+    case "Edit":
+    case "Write":
+    case "MultiEdit":
+    case "NotebookEdit": {
+      const path = wireString(input.file_path) ?? wireString(input.notebook_path);
+      const paths = new Set(
+        path === undefined
+          ? wireObjects(input.edits).flatMap((edit) => wireString(edit.file_path) ?? [])
+          : [path],
+      );
+      return {
+        ...base,
+        type: "file_change",
+        changes: [...paths].map((entry) => ({ path: safeText(entry), kind: "modify" })),
+      };
+    }
+    case "TodoWrite":
+      return {
+        ...base,
+        type: "todo_list",
+        entries: wireObjects(input.todos).flatMap(({ content, status }) => {
+          const text = wireString(content);
+          return text !== undefined &&
+            (status === "pending" || status === "in_progress" || status === "completed")
+            ? [{ text: safeText(text), status }]
+            : [];
+        }),
+      };
+    case "Agent":
+    case "Task":
+      return {
+        ...base,
+        type: "subagent",
+        name: safeText(wireString(input.subagent_type) ?? name),
+        description: safeText(description ?? wireString(input.prompt) ?? name),
+      };
+    case "ExitPlanMode":
+      return {
+        ...base,
+        type: "proposed_plan",
+        markdown: textPreview(input.plan ?? input.markdown),
+      };
+    default:
+      return {
+        ...base,
+        type: "tool_call",
+        kind: name.startsWith("mcp__")
+          ? "mcp"
+          : Object.hasOwn(TOOL_KINDS, name)
+            ? (TOOL_KINDS[name] ?? "other")
+            : "other",
+        toolName: safeText(name),
+        title: safeText(description ?? name),
+        inputPreview: textPreview(input).slice(0, PREVIEW_LIMIT),
+      };
+  }
+}
+
+export function finishTool(
+  item: TurnItem,
+  result: WireObject,
+  payload: unknown,
+  status: ItemStatus,
+): TurnItem {
+  const structured = wireObject(payload);
+  const text = Array.isArray(result.content)
+    ? wireObjects(result.content)
+        .flatMap((block) => wireString(block.text) ?? [])
+        .map(safeText)
+        .join("\n")
+    : textPreview(result.content);
+  if (item.type === "command") {
+    const commandOutput = [structured?.stdout, structured?.stderr].filter(
+      (entry): entry is string => typeof entry === "string" && entry !== "",
+    );
+    const preview = commandOutput.length === 0 ? text : commandOutput.map(safeText).join("\n");
+    const exitCode = structured?.exitCode ?? structured?.exit_code;
+    const reportedCode =
+      typeof exitCode === "number" && Number.isSafeInteger(exitCode)
+        ? exitCode
+        : text.match(/(?:^|\n)Exit code (\d+)\b/)?.[1];
+    return {
+      ...item,
+      status,
+      exitCode:
+        reportedCode === undefined
+          ? status === "completed"
+            ? 0
+            : undefined
+          : Number(reportedCode),
+      outputPreview: preview === "" ? undefined : preview.slice(-PREVIEW_LIMIT),
+      outputTruncated: preview.length > PREVIEW_LIMIT,
+    };
+  }
+  if (item.type === "file_change" && status === "completed" && structured !== undefined) {
+    const path = wireString(structured.filePath);
+    const resultPath = path === undefined ? undefined : safeText(path);
+    return {
+      ...item,
+      status,
+      changes: item.changes.map((change) =>
+        resultPath !== change.path
+          ? change
+          : {
+              ...change,
+              kind: structured.type === "create" ? "add" : change.kind,
+              diff: unifiedDiff(change.path, structured),
+            },
+      ),
+    };
+  }
+  if (item.type === "tool_call") {
+    return { ...item, status, resultPreview: text.slice(-PREVIEW_LIMIT) || undefined };
+  }
+  return { ...item, status };
+}
+
+function unifiedDiff(path: string, result: WireObject): string | undefined {
+  const patch = wireObjects(result.structuredPatch).flatMap((hunk) => {
+    const { oldStart, oldLines, newStart, newLines, lines } = hunk;
+    if (
+      ![oldStart, oldLines, newStart, newLines].every(
+        (field) => typeof field === "number" && Number.isSafeInteger(field),
+      ) ||
+      !Array.isArray(lines) ||
+      lines.some((line) => typeof line !== "string")
+    )
+      return [];
+    return [
+      "@@ -" + oldStart + "," + oldLines + " +" + newStart + "," + newLines + " @@",
+      ...lines,
+    ];
+  });
+  if (patch.length > 0) return safeText(["--- " + path, "+++ " + path, ...patch].join("\n") + "\n");
+  if (result.type !== "create" || typeof result.content !== "string" || result.content === "")
+    return undefined;
+  const content = result.content.split("\n");
+  const hasNewline = content.at(-1) === "";
+  if (hasNewline) content.pop();
+  const lines = [
+    "--- /dev/null",
+    "+++ " + path,
+    "@@ -0,0 +1," + content.length + " @@",
+    ...content.map((line) => "+" + line),
+  ];
+  if (!hasNewline) lines.push("\\ No newline at end of file");
+  return safeText(lines.join("\n") + "\n");
+}
+
+export function toolResultStatus(
+  result: WireObject,
+  metadata: WireObject | undefined,
+  payload: unknown,
+  interrupting: boolean,
+): ItemStatus {
+  if (wireObject(payload)?.interrupted === true || (interrupting && result.is_error === true))
+    return "interrupted";
+  const decision = wireObject(metadata?.permission_decision);
+  if (
+    decision?.decision === "reject" ||
+    decision?.non_execution_kind === "user-rejected" ||
+    decision?.non_execution_kind === "permission-rule"
+  )
+    return "declined";
+  return result.is_error === true ? "failed" : "completed";
+}

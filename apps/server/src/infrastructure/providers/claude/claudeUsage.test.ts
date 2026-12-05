@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+
+import { ClaudeTokenLedger, cliQuota, liveQuota } from "./claudeUsage.js";
+
+const NOW = "2026-12-06T00:00:00.000Z";
+
+describe("Claude quota and token reporting", () => {
+  it("maps direct and scoped CLI windows and handles unavailable quota", () => {
+    expect(
+      cliQuota("profile", NOW, {
+        rate_limits_available: false,
+        rate_limits: { five_hour: { utilization: 10 } },
+      }),
+    ).toBeNull();
+    expect(cliQuota("profile", NOW, { rate_limits: { five_hour: null } })).toBeNull();
+    expect(
+      cliQuota("profile", NOW, {
+        rate_limits: {
+          five_hour: { utilization: 8, resets_at: "2026-12-06T01:00:00.000Z" },
+          seven_day_opus: { utilization: 4 },
+          limits: [
+            { kind: "session", percent: 8 },
+            { kind: "weekly_all", percent: 15 },
+            { kind: "weekly_scoped", percent: 3, scope: { model: { display_name: "Fable" } } },
+          ],
+        },
+      })?.windows,
+    ).toEqual([
+      {
+        id: "five_hour",
+        label: "5-hour",
+        usedPercent: 8,
+        resetsAt: "2026-12-06T01:00:00.000Z",
+        pool: null,
+      },
+      { id: "seven_day_opus", label: "7-day Opus", usedPercent: 4, resetsAt: null, pool: null },
+      { id: "seven_day", label: "7-day", usedPercent: 15, resetsAt: null, pool: null },
+      {
+        id: "seven_day_fable",
+        label: "7-day Fable",
+        usedPercent: 3,
+        resetsAt: null,
+        pool: "Fable",
+      },
+    ]);
+  });
+
+  it("converts live fractions to percentages and prefers the unified window when repeated", () => {
+    expect(
+      liveQuota("profile", NOW, {
+        rateLimitType: "seven_day",
+        utilization: 0.8,
+        unifiedWindows: {
+          seven_day: { utilization: 0.82, resetsAt: 1796659200 },
+          five_hour: { utilization: 0.2 },
+          invalid: { utilization: "0.5" },
+        },
+      }),
+    ).toMatchObject({
+      source: "live-event",
+      windows: [
+        { id: "seven_day", usedPercent: 82, resetsAt: new Date(1796659200 * 1000).toISOString() },
+        { id: "five_hour", usedPercent: 20, resetsAt: null },
+      ],
+    });
+  });
+
+  it("uses per-result model deltas, cumulative differences, and main-loop context", () => {
+    const ledger = new ClaudeTokenLedger();
+    const modelUsage = { haiku: { inputTokens: 17, outputTokens: 9, contextWindow: 1000 } };
+    const usage = {
+      input_tokens: 5,
+      output_tokens: 6,
+      cache_read_input_tokens: 7,
+      cache_creation_input_tokens: 8,
+    };
+    expect(ledger.read({}, "haiku")).toBeUndefined();
+    expect(
+      ledger.read(
+        {
+          usage,
+          modelUsage,
+          model_usage_since_last_result: {
+            haiku: { inputTokens: 17, outputTokens: 9, cacheReadInputTokens: 4 },
+          },
+        },
+        "haiku[1m]",
+      ),
+    ).toEqual({
+      inputTokens: 17,
+      outputTokens: 9,
+      cachedInputTokens: 4,
+      contextTokens: 20,
+      contextWindow: 1000,
+    });
+    expect(
+      ledger.read(
+        { modelUsage: { haiku: { inputTokens: 18, outputTokens: 11, contextWindow: 1000 } } },
+        "haiku",
+      ),
+    ).toMatchObject({ inputTokens: 1, outputTokens: 2 });
+    expect(ledger.read({ usage }, "haiku")).toMatchObject({
+      inputTokens: 5,
+      outputTokens: 6,
+      cachedInputTokens: 7,
+    });
+  });
+});
