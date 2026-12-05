@@ -1,0 +1,38 @@
+import type { ModelRef } from "../../provider/models.js";
+import type { RoutingContext } from "../routing.js";
+import type { TeamRun, TeamTask, TeamTaskStatus } from "../teamModel.js";
+import type { ReviewIssue } from "../teamPlan.js";
+
+/** One decision of the scheduler; the server executes it and records the resulting facts. */
+export type TeamAction =
+  | { type: "mark_task"; taskId: string; status: TeamTaskStatus; reason?: string }
+  | {
+      type: "start_worker";
+      taskId: string;
+      assignee: ModelRef;
+      variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
+    }
+  | { type: "start_judge"; taskId: string; judge: ModelRef }
+  | {
+      type: "start_reviews";
+      taskId: string;
+      round: number;
+      reviewers: Array<{ ref: ModelRef; independent: boolean }>;
+    }
+  | { type: "send_back"; taskId: string; issues: ReviewIssue[] }
+  | { type: "merge_task"; taskId: string }
+  | { type: "start_integration" }
+  | { type: "fail_run"; reason: string };
+
+export interface SchedulerInput {
+  run: TeamRun;
+  tasks: TeamTask[];
+  /** Open sessions by profile id, per role. */
+  active: {
+    workers: Record<string, number>;
+    reviewers: Record<string, number>;
+    judges: Record<string, number>;
+    merging: boolean;
+  };
+  routing: RoutingContext;
+}

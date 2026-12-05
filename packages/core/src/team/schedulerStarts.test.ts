@@ -1,0 +1,330 @@
+import { describe, expect, it } from "vitest";
+
+import { nextTeamActions } from "./scheduler.js";
+import type { TeamAction } from "./scheduling/teamActions.js";
+import {
+  AGY,
+  CAPABILITIES,
+  CLAUDE,
+  CODEX,
+  GEMINI,
+  OPUS,
+  profile,
+  routingContext,
+  routingTable,
+  schedulerInput,
+  SOL,
+  teamTask,
+  usage,
+} from "./team.fixtures.js";
+import type { TeamTaskStatus } from "./teamModel.js";
+import type { PlannedTask } from "./teamPlan.js";
+
+function workerStarts(actions: TeamAction[]) {
+  return actions.flatMap((action) => (action.type === "start_worker" ? [action] : []));
+}
+
+function types(actions: TeamAction[]): string[] {
+  return actions.map((action) => action.type);
+}
+
+function ready(id: string, planned: Partial<PlannedTask> = {}) {
+  return teamTask(id, "ready", { planned });
+}
+
+describe("nextTeamActions: starting ready tasks (rule h)", () => {
+  it("starts a solo task on the first available preference for its difficulty", () => {
+    const input = schedulerInput([ready("a", { difficulty: "easy" })]);
+    expect(nextTeamActions(input)).toEqual([
+      { type: "start_worker", taskId: "a", assignee: GEMINI, variant: null },
+    ]);
+  });
+
+  it("falls to the next preference when the first is out of quota", () => {
+    const input = schedulerInput([ready("a", { difficulty: "easy" })], {
+      routing: { quota: { [AGY]: usage(AGY, 95) } },
+    });
+    expect(workerStarts(nextTeamActions(input))[0]?.assignee).toEqual(SOL);
+  });
+
+  it("starts ready tasks in plan order while slots remain", () => {
+    const tasks = [
+      ready("a", { area: ["src/a"] }),
+      ready("b", { area: ["src/b"] }),
+      ready("c", { area: ["src/c"] }),
+    ];
+    const input = schedulerInput(tasks, { options: { maxParallel: 2 } });
+    expect(workerStarts(nextTeamActions(input)).map((start) => start.taskId)).toEqual(["a", "b"]);
+  });
+
+  describe("area conflicts", () => {
+    const blockers: TeamTaskStatus[] = [
+      "running",
+      "awaiting_judge",
+      "judging",
+      "awaiting_review",
+      "in_review",
+      "reviewed",
+    ];
+
+    it.each(blockers)("skips a task whose area overlaps a task that is %s", (status) => {
+      const holder = teamTask("holder", status, {
+        assignee: OPUS,
+        planned: { area: ["src/core"] },
+      });
+      const input = schedulerInput([holder, ready("a", { area: ["src/core/index.ts"] })]);
+      expect(workerStarts(nextTeamActions(input))).toEqual([]);
+    });
+
+    it.each<TeamTaskStatus>(["passed", "merging", "merged", "failed", "escalated", "pending"])(
+      "does not treat a %s task as holding its area",
+      (status) => {
+        const other = teamTask("other", status, { planned: { area: ["src/core"] } });
+        const input = schedulerInput([other, ready("a", { area: ["src/core"] })]);
+        expect(workerStarts(nextTeamActions(input))).toHaveLength(1);
+      },
+    );
+
+    it("matches areas by path prefix in either direction after normalising", () => {
+      const holder = teamTask("holder", "running", { planned: { area: ["src\\core\\"] } });
+      const input = schedulerInput([holder, ready("a", { area: ["./src"] })]);
+      expect(workerStarts(nextTeamActions(input))).toEqual([]);
+    });
+
+    it("lets tasks with disjoint areas run together", () => {
+      const holder = teamTask("holder", "running", { planned: { area: ["src/a"] } });
+      const input = schedulerInput([holder, ready("b", { area: ["src/b"] })]);
+      expect(workerStarts(nextTeamActions(input))).toHaveLength(1);
+    });
+
+    it("starts only one of two ready tasks that overlap each other", () => {
+      const tasks = [ready("a", { area: ["src"] }), ready("b", { area: ["src/b.ts"] })];
+      const starts = workerStarts(nextTeamActions(schedulerInput(tasks)));
+      expect(starts.map((start) => start.taskId)).toEqual(["a"]);
+    });
+
+    it("keeps looking at later tasks after skipping a conflicting one", () => {
+      const holder = teamTask("holder", "running", { planned: { area: ["src/a"] } });
+      const tasks = [holder, ready("a", { area: ["src/a"] }), ready("b", { area: ["docs"] })];
+      const starts = workerStarts(nextTeamActions(schedulerInput(tasks)));
+      expect(starts.map((start) => start.taskId)).toEqual(["b"]);
+    });
+  });
+
+  describe("topologies", () => {
+    it("starts two attempts on different profiles for best_of_n by default", () => {
+      const input = schedulerInput([ready("a", { topology: "best_of_n", difficulty: "hard" })]);
+      expect(nextTeamActions(input)).toEqual([
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: OPUS,
+          variant: { index: 0, of: 2, mode: "attempt" },
+        },
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: SOL,
+          variant: { index: 1, of: 2, mode: "attempt" },
+        },
+      ]);
+    });
+
+    it("starts n attempts on n different profiles when they exist", () => {
+      const input = schedulerInput(
+        [ready("a", { topology: "best_of_n", difficulty: "hard", n: 3 })],
+        { options: { routing: routingTable({ hard: [OPUS, SOL, GEMINI] }) } },
+      );
+      const starts = workerStarts(nextTeamActions(input));
+      expect(starts.map((start) => start.assignee.profileId)).toEqual([CLAUDE, CODEX, AGY]);
+      expect(starts.map((start) => start.variant)).toEqual([
+        { index: 0, of: 3, mode: "attempt" },
+        { index: 1, of: 3, mode: "attempt" },
+        { index: 2, of: 3, mode: "attempt" },
+      ]);
+    });
+
+    it("reuses a profile for best_of_n when no other profile is available", () => {
+      const input = schedulerInput([ready("a", { topology: "best_of_n", difficulty: "hardest" })]);
+      const starts = workerStarts(nextTeamActions(input));
+      expect(starts.map((start) => start.assignee)).toEqual([OPUS, OPUS]);
+    });
+
+    it("waits when best_of_n cannot get as many workers as it needs", () => {
+      const input = schedulerInput([ready("a", { topology: "best_of_n", difficulty: "hardest" })], {
+        routing: {
+          profiles: [
+            {
+              profile: profile(CLAUDE, "claude", { maxConcurrentSessions: 1 }),
+              capabilities: CAPABILITIES,
+            },
+          ],
+        },
+      });
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("starts two proposal workers for a debate", () => {
+      const input = schedulerInput([ready("a", { topology: "debate", difficulty: "hard" })]);
+      expect(nextTeamActions(input)).toEqual([
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: OPUS,
+          variant: { index: 0, of: 2, mode: "proposal" },
+        },
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: SOL,
+          variant: { index: 1, of: 2, mode: "proposal" },
+        },
+      ]);
+    });
+
+    it("ignores n for a solo task", () => {
+      const input = schedulerInput([ready("a", { topology: "solo", n: 4 })]);
+      expect(workerStarts(nextTeamActions(input))).toHaveLength(1);
+    });
+  });
+
+  describe("slots", () => {
+    it("needs as many free slots as the task has workers", () => {
+      const input = schedulerInput([ready("a", { topology: "best_of_n", difficulty: "hard" })], {
+        options: { maxParallel: 3 },
+        active: { workers: { [AGY]: 2 } },
+      });
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("stops starting new tasks once one does not fit", () => {
+      const tasks = [
+        ready("big", { topology: "best_of_n", difficulty: "hard", area: ["src/big"] }),
+        ready("small", { area: ["src/small"] }),
+      ];
+      const input = schedulerInput(tasks, {
+        options: { maxParallel: 3 },
+        active: { workers: { [AGY]: 2 } },
+      });
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("takes every worker of a multi-worker task from the free slots", () => {
+      const tasks = [
+        ready("big", { topology: "best_of_n", difficulty: "hard", area: ["src/big"] }),
+        ready("small", { area: ["src/small"] }),
+      ];
+      const input = schedulerInput(tasks, { options: { maxParallel: 3 } });
+      expect(workerStarts(nextTeamActions(input)).map((start) => start.taskId)).toEqual([
+        "big",
+        "big",
+        "small",
+      ]);
+    });
+  });
+
+  describe("no assignee available", () => {
+    it("escalates when every preference for the difficulty is out of quota", () => {
+      const input = schedulerInput([ready("a", { difficulty: "hardest" })], {
+        routing: { quota: { [CLAUDE]: usage(CLAUDE, 90) } },
+      });
+      expect(nextTeamActions(input)).toEqual([
+        {
+          type: "mark_task",
+          taskId: "a",
+          status: "escalated",
+          reason: "no provider with quota for hardest tasks",
+        },
+      ]);
+    });
+
+    it("escalates when every preference's profile is disabled or missing", () => {
+      const input = schedulerInput([ready("a", { difficulty: "hardest" })], {
+        routing: {
+          profiles: [
+            { profile: profile(CLAUDE, "claude", { enabled: false }), capabilities: CAPABILITIES },
+          ],
+        },
+      });
+      expect(types(nextTeamActions(input))).toEqual(["mark_task"]);
+    });
+
+    it("waits when the preferences are merely busy", () => {
+      const input = schedulerInput([ready("a", { difficulty: "hardest" })], {
+        options: { maxParallel: 8 },
+        active: { workers: { [CLAUDE]: 2 } },
+      });
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("still starts a later task whose preferences have room", () => {
+      const tasks = [
+        ready("a", { difficulty: "hardest", area: ["src/a"] }),
+        ready("b", { difficulty: "medium", area: ["src/b"] }),
+      ];
+      const input = schedulerInput(tasks, {
+        options: { maxParallel: 8 },
+        active: { workers: { [CLAUDE]: 2 } },
+      });
+      expect(workerStarts(nextTeamActions(input)).map((start) => start.taskId)).toEqual(["b"]);
+    });
+  });
+});
+
+describe("nextTeamActions: reserving capacity (rule i)", () => {
+  const singleSessionClaude = routingContext({
+    profiles: [
+      {
+        profile: profile(CLAUDE, "claude", { maxConcurrentSessions: 1 }),
+        capabilities: CAPABILITIES,
+      },
+      { profile: profile(CODEX, "codex"), capabilities: CAPABILITIES },
+    ],
+  });
+
+  it("does not hand one profile more sessions than it allows within a call", () => {
+    const tasks = [
+      ready("a", { difficulty: "hardest", area: ["src/a"] }),
+      ready("b", { difficulty: "hardest", area: ["src/b"] }),
+    ];
+    const input = schedulerInput(tasks, { routing: singleSessionClaude });
+    expect(workerStarts(nextTeamActions(input)).map((start) => start.taskId)).toEqual(["a"]);
+  });
+
+  it("moves the next task to another preference once the first profile is reserved", () => {
+    const tasks = [
+      ready("a", { difficulty: "hard", area: ["src/a"] }),
+      ready("b", { difficulty: "hard", area: ["src/b"] }),
+    ];
+    const input = schedulerInput(tasks, { routing: singleSessionClaude });
+    expect(workerStarts(nextTeamActions(input)).map((start) => start.assignee)).toEqual([
+      OPUS,
+      SOL,
+    ]);
+  });
+
+  it("counts reviewers started in the same call against worker capacity", () => {
+    const tasks = [
+      teamTask("review-me", "awaiting_review", { assignee: SOL }),
+      ready("a", { difficulty: "hardest" }),
+    ];
+    const input = schedulerInput(tasks, {
+      options: { routing: routingTable({ reviewers: [OPUS, GEMINI] }) },
+      routing: singleSessionClaude,
+    });
+    const actions = nextTeamActions(input);
+    expect(types(actions)).toEqual(["start_reviews"]);
+  });
+
+  it("counts a judge started in the same call against worker capacity", () => {
+    const tasks = [teamTask("judge-me", "awaiting_judge"), ready("a", { difficulty: "hardest" })];
+    const input = schedulerInput(tasks, { routing: singleSessionClaude });
+    expect(types(nextTeamActions(input))).toEqual(["start_judge"]);
+  });
+
+  it("leaves the caller's routing context unchanged", () => {
+    const input = schedulerInput([ready("a")]);
+    nextTeamActions(input);
+    expect(input.routing.activeSessions).toEqual({});
+  });
+});

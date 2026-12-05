@@ -1,0 +1,88 @@
+import { decideReview } from "../review.js";
+import { allPrefsDepleted, isSameModelRef, pickReviewers } from "../routing.js";
+import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
+import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
+import type { SchedulerInput, TeamAction } from "./teamActions.js";
+
+/** A task whose reviewers have all answered: pass it, send it back, or hand it to the user. */
+export function decideReviewedTask(task: TeamTask, options: TeamOptions): TeamAction {
+  const decision = decideReview(task.verdicts, task.reviewRound, options);
+  switch (decision.outcome) {
+    case "passed":
+      return { type: "mark_task", taskId: task.id, status: "passed" };
+    case "changes_requested":
+      return { type: "send_back", taskId: task.id, issues: decision.issues };
+    case "escalated":
+      return {
+        type: "mark_task",
+        taskId: task.id,
+        status: "escalated",
+        reason: decision.reason,
+      };
+  }
+}
+
+/** Merges are serialised: the earliest passed task goes first, and only when none is merging. */
+export function pickMergeAction(
+  tasks: TeamTask[],
+  active: SchedulerInput["active"],
+): TeamAction | null {
+  if (active.merging || tasks.some((task) => task.status === "merging")) return null;
+  const next = tasks.find((task) => task.status === "passed");
+  return next ? { type: "merge_task", taskId: next.id } : null;
+}
+
+/**
+ * Starts the next review round of a task. A round begins with all of its reviewers together; it
+ * waits for slots unless nothing else is running, in which case it starts with as many as fit.
+ */
+export function startReviewRound(
+  task: TeamTask,
+  run: TeamRun,
+  budget: SessionBudget,
+): TeamAction | null {
+  const { reviewersPerTask, routing } = run.options;
+  if (reviewersPerTask === 0) return { type: "mark_task", taskId: task.id, status: "passed" };
+
+  const worker = task.assignee;
+  if (!worker) {
+    return {
+      type: "mark_task",
+      taskId: task.id,
+      status: "escalated",
+      reason: "no worker assignment recorded, so reviewers cannot be chosen",
+    };
+  }
+
+  const reviewers = pickReviewers(worker, routing.reviewers, reviewersPerTask, budget.routing);
+  if (reviewers.length === 0) {
+    const candidates = routing.reviewers.filter((ref) => !isSameModelRef(ref, worker));
+    return allPrefsDepleted(candidates, budget.routing)
+      ? {
+          type: "mark_task",
+          taskId: task.id,
+          status: "escalated",
+          reason: "no reviewer with quota",
+        }
+      : null;
+  }
+
+  const startable =
+    reviewers.length <= budget.freeSlots
+      ? reviewers
+      : isIdle(budget)
+        ? reviewers.slice(0, budget.freeSlots)
+        : [];
+  if (startable.length === 0) return null;
+
+  reserveSessions(
+    budget,
+    startable.map((reviewer) => reviewer.ref),
+  );
+  return {
+    type: "start_reviews",
+    taskId: task.id,
+    round: task.reviewRound + 1,
+    reviewers: startable,
+  };
+}
