@@ -40,14 +40,23 @@ export const TeamOptionsSchema = z.object({
 });
 export type TeamOptions = z.infer<typeof TeamOptionsSchema>;
 
+/**
+ * Task lifecycle. The engine records facts (a worker submitted, all verdicts of a round arrived);
+ * the pure scheduler turns statuses into actions:
+ * pending -> ready -> running -> [awaiting_judge -> judging ->] awaiting_review -> in_review
+ * -> reviewed -> (passed -> merging -> merged) | (running again with feedback) | escalated.
+ */
 export const TeamTaskStatusSchema = z.enum([
   "pending", // waiting on dependencies
-  "ready", // dependencies met, waiting for a slot
-  "running", // worker(s) working
-  "judging", // best_of_n / debate: judge choosing
-  "in_review",
-  "changes_requested", // sent back to the worker
+  "ready", // dependencies merged, waiting for a free slot
+  "running", // worker(s) working, including after review feedback
+  "awaiting_judge", // best_of_n / debate: every variant finished
+  "judging",
+  "awaiting_review", // the chosen result is ready for reviewers
+  "in_review", // reviewers working on round `reviewRound`
+  "reviewed", // every verdict of the round is in; scheduler decides
   "passed",
+  "merging",
   "merged",
   "failed",
   "escalated", // needs the user

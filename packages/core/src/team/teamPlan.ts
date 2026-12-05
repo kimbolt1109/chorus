@@ -70,6 +70,18 @@ export const VerdictBlockSchema = z.object({
 });
 export type VerdictBlock = z.infer<typeof VerdictBlockSchema>;
 
+/**
+ * What a judge returns in its final ```chorus-judge block. For best_of_n, `winner` is the label of
+ * the chosen candidate and `synthesis` lists ideas to graft from the others; for debate, `winner`
+ * is the stronger proposal and `synthesis` is the combined approach the implementer must follow.
+ */
+export const JudgeBlockSchema = z.object({
+  winner: z.string().min(1),
+  reasons: z.string().min(1),
+  synthesis: z.string(),
+});
+export type JudgeBlock = z.infer<typeof JudgeBlockSchema>;
+
 /** A verdict as stored: the reviewer's block plus who gave it and when. */
 export const ReviewVerdictSchema = VerdictBlockSchema.extend({
   id: z.string().min(1),
