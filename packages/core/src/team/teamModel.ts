@@ -1,0 +1,126 @@
+import { z } from "zod";
+
+import { ModelRefSchema } from "../provider/models.js";
+import { FailureSchema } from "../provider/turnItems.js";
+import { TeamRoleSchema } from "../thread/threadModel.js";
+import {
+  PlannedTaskSchema,
+  ReviewVerdictSchema,
+  TaskResultSchema,
+  TeamPlanSchema,
+} from "./teamPlan.js";
+
+const isoTime = z.string();
+
+/** Preference lists: the first ref whose profile has quota and a free session slot wins. */
+export const RoutingTableSchema = z.object({
+  easy: z.array(ModelRefSchema).min(1),
+  medium: z.array(ModelRefSchema).min(1),
+  hard: z.array(ModelRefSchema).min(1),
+  hardest: z.array(ModelRefSchema).min(1),
+  reviewers: z.array(ModelRefSchema).min(1),
+  judges: z.array(ModelRefSchema).min(1),
+});
+export type RoutingTable = z.infer<typeof RoutingTableSchema>;
+
+export const TeamOptionsSchema = z.object({
+  conductor: ModelRefSchema,
+  routing: RoutingTableSchema,
+  maxParallel: z.number().int().min(1).max(8),
+  reviewersPerTask: z.number().int().min(0).max(3),
+  maxReviewRounds: z.number().int().min(1).max(5),
+  /** A task passes when every verdict is "pass" and the lowest score is at least this. */
+  passScore: z.number().int().min(0).max(100),
+  requirePlanApproval: z.boolean(),
+  requireFinalApproval: z.boolean(),
+  /** Overrides the project's check command for this run. */
+  checkCommand: z.string().nullable(),
+  /** Skip a profile whose busiest quota window is at or above this percent. */
+  usageCutoffPercent: z.number().int().min(1).max(100),
+});
+export type TeamOptions = z.infer<typeof TeamOptionsSchema>;
+
+export const TeamTaskStatusSchema = z.enum([
+  "pending", // waiting on dependencies
+  "ready", // dependencies met, waiting for a slot
+  "running", // worker(s) working
+  "judging", // best_of_n / debate: judge choosing
+  "in_review",
+  "changes_requested", // sent back to the worker
+  "passed",
+  "merged",
+  "failed",
+  "escalated", // needs the user
+  "skipped",
+  "cancelled",
+]);
+export type TeamTaskStatus = z.infer<typeof TeamTaskStatusSchema>;
+
+export const TeamTaskSchema = z.object({
+  runId: z.string().min(1),
+  id: z.string().min(1),
+  planned: PlannedTaskSchema,
+  status: TeamTaskStatusSchema,
+  assignee: ModelRefSchema.nullable(),
+  /** Worker threads (several for best_of_n / debate); the winner is `activeThreadId`. */
+  workerThreadIds: z.array(z.string()),
+  activeThreadId: z.string().nullable(),
+  branch: z.string().nullable(),
+  attempts: z.number().int().nonnegative(),
+  reviewRound: z.number().int().nonnegative(),
+  result: TaskResultSchema.nullable(),
+  verdicts: z.array(ReviewVerdictSchema),
+  /** Why the task needs the user, shown on the gate card. */
+  escalation: z.string().nullable(),
+  updatedAt: isoTime,
+});
+export type TeamTask = z.infer<typeof TeamTaskSchema>;
+
+export const TeamMessageSchema = z.object({
+  id: z.string().min(1),
+  runId: z.string().min(1),
+  from: z.object({
+    role: z.union([TeamRoleSchema, z.literal("user"), z.literal("system")]),
+    label: z.string(),
+    threadId: z.string().nullable(),
+  }),
+  /** "all" = whole team; otherwise a thread id, or "user" for messages that need the person. */
+  to: z.string().min(1),
+  text: z.string().min(1).max(20_000),
+  at: isoTime,
+});
+export type TeamMessage = z.infer<typeof TeamMessageSchema>;
+
+export const TeamRunStatusSchema = z.enum([
+  "planning",
+  "awaiting_plan_approval",
+  "running",
+  "integrating",
+  "awaiting_final_approval",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type TeamRunStatus = z.infer<typeof TeamRunStatusSchema>;
+
+export const TeamRunSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  goal: z.string().min(1),
+  status: TeamRunStatusSchema,
+  options: TeamOptionsSchema,
+  plan: TeamPlanSchema.nullable(),
+  /** Feedback the user gave when rejecting a plan or the final result; fed to the conductor. */
+  feedback: z.array(z.string()),
+  conductorThreadId: z.string().nullable(),
+  /** Commit the run branched from. */
+  baseRef: z.string().nullable(),
+  baseBranch: z.string().nullable(),
+  integrationBranch: z.string().nullable(),
+  /** Conductor's final summary for the approval gate. */
+  summary: z.string().nullable(),
+  failure: FailureSchema.nullable(),
+  createdAt: isoTime,
+  updatedAt: isoTime,
+});
+export type TeamRun = z.infer<typeof TeamRunSchema>;

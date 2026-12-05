@@ -1,0 +1,254 @@
+import { z } from "zod";
+
+import { PreferencesSchema } from "../preferences.js";
+import { RequestDecisionSchema } from "../provider/adapterEvents.js";
+import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
+import { PermissionModeSchema } from "../provider/permissionModes.js";
+import { ProviderProfileSchema } from "../provider/profiles.js";
+import { AttachmentSchema } from "../provider/turnItems.js";
+import { ProviderEntrySchema, ThreadItemSchema } from "../sync/streams.js";
+import { TeamOptionsSchema, TeamRunSchema } from "../team/teamModel.js";
+import { TeamPlanSchema } from "../team/teamPlan.js";
+import {
+  ProjectSchema,
+  RequestStateSchema,
+  RunSchema,
+  ThreadSchema,
+} from "../thread/threadModel.js";
+
+export const GitStatusSchema = z.object({
+  isRepo: z.boolean(),
+  branch: z.string().nullable(),
+  upstream: z.string().nullable(),
+  ahead: z.number().int().nonnegative(),
+  behind: z.number().int().nonnegative(),
+  files: z.array(
+    z.object({
+      path: z.string(),
+      status: z.enum(["added", "modified", "deleted", "renamed", "untracked", "conflicted"]),
+      staged: z.boolean(),
+    }),
+  ),
+  /** GitHub CLI available and signed in, so pull requests can be opened. */
+  canOpenPullRequest: z.boolean(),
+});
+export type GitStatus = z.infer<typeof GitStatusSchema>;
+
+export const DiffFileSchema = z.object({
+  path: z.string(),
+  oldPath: z.string().optional(),
+  kind: z.enum(["add", "modify", "delete", "rename"]),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** Unified diff for this file; empty when binary. */
+  patch: z.string(),
+  binary: z.boolean(),
+  truncated: z.boolean(),
+});
+export type DiffFile = z.infer<typeof DiffFileSchema>;
+
+export const DiffSchema = z.object({
+  baseRef: z.string().nullable(),
+  files: z.array(DiffFileSchema),
+});
+export type Diff = z.infer<typeof DiffSchema>;
+
+export const DeviceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  createdAt: z.string(),
+  lastSeenAt: z.string().nullable(),
+});
+export type Device = z.infer<typeof DeviceSchema>;
+
+const Ok = z.object({ ok: z.literal(true) });
+const Empty = z.object({});
+const id = z.string().min(1);
+const input = { text: z.string(), attachments: z.array(AttachmentSchema) };
+
+function method<P extends z.ZodType, R extends z.ZodType>(
+  params: P,
+  result: R,
+): { params: P; result: R } {
+  return { params, result };
+}
+
+/** Every request the web client can make. The server validates `params` with these schemas. */
+export const RpcMethods = {
+  "projects.add": method(
+    z.object({ path: z.string().min(1), name: z.string().optional() }),
+    ProjectSchema,
+  ),
+  "projects.update": method(
+    z.object({
+      projectId: id,
+      patch: z.object({
+        name: z.string().min(1).optional(),
+        checkCommand: z.string().nullable().optional(),
+        defaultModel: ModelRefSchema.nullable().optional(),
+        defaultMode: PermissionModeSchema.optional(),
+      }),
+    }),
+    ProjectSchema,
+  ),
+  "projects.remove": method(z.object({ projectId: id }), Ok),
+
+  "threads.create": method(
+    z.object({
+      projectId: id,
+      profileId: id,
+      model: ModelSelectionSchema,
+      mode: PermissionModeSchema,
+      title: z.string().optional(),
+      /** null = work in the project directory; object = new worktree (branch auto-named if omitted). */
+      worktree: z.object({ branch: z.string().optional() }).nullable(),
+      message: z.object(input).optional(),
+    }),
+    ThreadSchema,
+  ),
+  /** queue: run after the current turn; steer: add to the running turn; interrupt: stop it, then run. */
+  "threads.send": method(
+    z.object({ threadId: id, ...input, delivery: z.enum(["queue", "steer", "interrupt"]) }),
+    z.object({ runId: id }),
+  ),
+  "threads.interrupt": method(z.object({ threadId: id }), Ok),
+  "threads.respond": method(
+    z.object({ threadId: id, requestId: id, decision: RequestDecisionSchema }),
+    Ok,
+  ),
+  "threads.update": method(
+    z.object({
+      threadId: id,
+      patch: z.object({
+        title: z.string().optional(),
+        profileId: z.string().optional(),
+        model: ModelSelectionSchema.optional(),
+        mode: PermissionModeSchema.optional(),
+        archived: z.boolean().optional(),
+        pinned: z.boolean().optional(),
+      }),
+    }),
+    ThreadSchema,
+  ),
+  "threads.delete": method(z.object({ threadId: id }), Ok),
+  "threads.history": method(
+    z.object({
+      threadId: id,
+      beforeOrdinal: z.number().int().positive(),
+      maxRuns: z.number().int().min(1).max(50),
+    }),
+    z.object({
+      runs: z.array(RunSchema),
+      items: z.array(ThreadItemSchema),
+      requests: z.array(RequestStateSchema),
+      hasOlder: z.boolean(),
+    }),
+  ),
+  "threads.fork": method(z.object({ threadId: id, title: z.string().optional() }), ThreadSchema),
+  /** Restores the workspace to the checkpoint taken before `runId` started. */
+  "threads.revert": method(z.object({ threadId: id, runId: id }), Ok),
+  "threads.listArchived": method(z.object({ projectId: id.optional() }), z.array(ThreadSchema)),
+
+  "git.status": method(z.object({ projectId: id, threadId: id.optional() }), GitStatusSchema),
+  /** run: changes made during one run; thread: everything since the thread started. */
+  "git.diff": method(
+    z.object({ threadId: id, scope: z.enum(["run", "thread"]), runId: id.optional() }),
+    DiffSchema,
+  ),
+  /** Message is generated by the thread's agent when omitted. */
+  "git.commit": method(
+    z.object({ projectId: id, threadId: id.optional(), message: z.string().optional() }),
+    z.object({ commit: z.string(), message: z.string() }),
+  ),
+  "git.push": method(z.object({ projectId: id, threadId: id.optional() }), Ok),
+  "git.openPullRequest": method(
+    z.object({
+      projectId: id,
+      threadId: id.optional(),
+      title: z.string().optional(),
+      body: z.string().optional(),
+      draft: z.boolean(),
+    }),
+    z.object({ url: z.string() }),
+  ),
+  "git.branches": method(
+    z.object({ projectId: id }),
+    z.object({ current: z.string().nullable(), branches: z.array(z.string()) }),
+  ),
+
+  "files.search": method(
+    z.object({
+      projectId: id,
+      threadId: id.optional(),
+      query: z.string(),
+      limit: z.number().int().min(1).max(200),
+    }),
+    z.array(z.object({ path: z.string(), kind: z.enum(["file", "dir"]) })),
+  ),
+  "files.read": method(
+    z.object({ projectId: id, threadId: id.optional(), path: z.string().min(1) }),
+    z.object({ text: z.string(), truncated: z.boolean(), binary: z.boolean() }),
+  ),
+
+  "providers.probe": method(z.object({ profileId: id }), ProviderEntrySchema),
+  "providers.refreshQuota": method(z.object({ profileId: id }), ProviderEntrySchema),
+  "providers.saveProfile": method(
+    z.object({ profile: ProviderProfileSchema }),
+    ProviderEntrySchema,
+  ),
+  "providers.removeProfile": method(z.object({ profileId: id }), Ok),
+
+  "preferences.get": method(Empty, PreferencesSchema),
+  "preferences.update": method(z.object({ patch: PreferencesSchema.partial() }), PreferencesSchema),
+
+  "teams.create": method(
+    z.object({
+      projectId: id,
+      goal: z.string().min(1),
+      options: TeamOptionsSchema.partial().optional(),
+    }),
+    TeamRunSchema,
+  ),
+  /** Optional `plan` replaces the proposed one (user edits) before execution starts. */
+  "teams.approvePlan": method(z.object({ runId: id, plan: TeamPlanSchema.optional() }), Ok),
+  "teams.rejectPlan": method(z.object({ runId: id, feedback: z.string().min(1) }), Ok),
+  "teams.assign": method(z.object({ runId: id, taskId: id, assignee: ModelRefSchema }), Ok),
+  "teams.retryTask": method(z.object({ runId: id, taskId: id, note: z.string().optional() }), Ok),
+  "teams.skipTask": method(z.object({ runId: id, taskId: id }), Ok),
+  /** The user posts to the team board; `to` is "all" or a thread id. */
+  "teams.post": method(z.object({ runId: id, to: id, text: z.string().min(1) }), Ok),
+  "teams.finish": method(
+    z.object({ runId: id, action: z.enum(["merge", "pull_request", "keep_branch"]) }),
+    z.object({ commit: z.string().nullable(), url: z.string().nullable() }),
+  ),
+  /** Sends the run back to the conductor with feedback instead of finishing it. */
+  "teams.feedback": method(z.object({ runId: id, text: z.string().min(1) }), Ok),
+  "teams.cancel": method(z.object({ runId: id }), Ok),
+
+  "terminals.open": method(
+    z.object({
+      projectId: id,
+      threadId: id.optional(),
+      cols: z.number().int().min(2),
+      rows: z.number().int().min(1),
+    }),
+    z.object({ terminalId: id }),
+  ),
+  "terminals.input": method(z.object({ terminalId: id, data: z.string() }), Ok),
+  "terminals.resize": method(
+    z.object({ terminalId: id, cols: z.number().int().min(2), rows: z.number().int().min(1) }),
+    Ok,
+  ),
+  "terminals.close": method(z.object({ terminalId: id }), Ok),
+
+  "devices.createPairingCode": method(
+    Empty,
+    z.object({ code: z.string(), expiresAt: z.string(), urls: z.array(z.string()) }),
+  ),
+  "devices.list": method(Empty, z.array(DeviceSchema)),
+  "devices.revoke": method(z.object({ deviceId: id }), Ok),
+} as const;
+
+export type RpcMethod = keyof typeof RpcMethods;
+export type RpcParams<M extends RpcMethod> = z.input<(typeof RpcMethods)[M]["params"]>;
+export type RpcResult<M extends RpcMethod> = z.infer<(typeof RpcMethods)[M]["result"]>;

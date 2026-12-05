@@ -20,21 +20,12 @@ async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void
   }
 }
 
-describe("GET /greet", () => {
-  it("greets the caller by name", async () => {
+describe("HTTP API", () => {
+  it("reports health with the wire protocol version", async () => {
     await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/greet?name=Ada`);
+      const response = await fetch(`${baseUrl}/api/health`);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ greeting: "Hello, Ada!" });
-    });
-  });
-
-  it("returns 400 when the name is missing or empty", async () => {
-    await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/greet`);
-      expect(response.status).toBe(400);
-      const body = (await response.json()) as { error: string };
-      expect(body.error).toContain("non-empty");
+      expect(await response.json()).toEqual({ ok: true, protocol: 1 });
     });
   });
 

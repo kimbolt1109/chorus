@@ -1,0 +1,110 @@
+import { z } from "zod";
+
+import { RequestDecisionSchema, RuntimeRequestSchema } from "../provider/adapterEvents.js";
+import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
+import { PermissionModeSchema } from "../provider/permissionModes.js";
+import { AttachmentSchema, FailureSchema, TokenUsageSchema } from "../provider/turnItems.js";
+
+const isoTime = z.string();
+
+export const ProjectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  /** Absolute path of the repository root. */
+  path: z.string().min(1),
+  /** Command that proves the project still works (e.g. "pnpm test"); used by team integration. */
+  checkCommand: z.string().nullable(),
+  defaultModel: ModelRefSchema.nullable(),
+  defaultMode: PermissionModeSchema,
+  createdAt: isoTime,
+  updatedAt: isoTime,
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
+export const TeamRoleSchema = z.enum([
+  "conductor",
+  "worker",
+  "reviewer",
+  "judge",
+  "resolver",
+  "fixer",
+]);
+export type TeamRole = z.infer<typeof TeamRoleSchema>;
+
+export const ThreadStatusSchema = z.enum([
+  "idle",
+  "starting",
+  "running",
+  "waiting",
+  "stopped",
+  "error",
+]);
+export type ThreadStatus = z.infer<typeof ThreadStatusSchema>;
+
+/** The durable app thread. It outlives provider processes; `nativeSessionId` is only a reference. */
+export const ThreadSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string(),
+  profileId: z.string().min(1),
+  model: ModelSelectionSchema,
+  mode: PermissionModeSchema,
+  status: ThreadStatusSchema,
+  worktree: z.object({ path: z.string(), branch: z.string(), baseRef: z.string() }).nullable(),
+  nativeSessionId: z.string().nullable(),
+  parent: z.object({ threadId: z.string(), kind: z.enum(["fork", "team"]) }).nullable(),
+  team: z
+    .object({ runId: z.string(), taskId: z.string().nullable(), role: TeamRoleSchema })
+    .nullable(),
+  archived: z.boolean(),
+  pinned: z.boolean(),
+  /** Messages waiting for the running turn to finish. */
+  queuedCount: z.number().int().nonnegative(),
+  /** Latest context usage reported by the CLI. */
+  tokens: TokenUsageSchema.nullable(),
+  lastError: FailureSchema.nullable(),
+  lastRunId: z.string().nullable(),
+  createdAt: isoTime,
+  updatedAt: isoTime,
+});
+export type Thread = z.infer<typeof ThreadSchema>;
+
+export const RunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "waiting",
+  "completed",
+  "interrupted",
+  "failed",
+]);
+export type RunStatus = z.infer<typeof RunStatusSchema>;
+
+/** One user message through to its terminal result (the UI calls it a turn). */
+export const RunSchema = z.object({
+  id: z.string().min(1),
+  threadId: z.string().min(1),
+  /** 1-based position in the thread. */
+  ordinal: z.number().int().positive(),
+  status: RunStatusSchema,
+  input: z.object({ text: z.string(), attachments: z.array(AttachmentSchema) }),
+  model: ModelSelectionSchema,
+  mode: PermissionModeSchema,
+  /** Hidden git ref of the workspace before the run; null when the project is not a git repo. */
+  checkpointRef: z.string().nullable(),
+  failure: FailureSchema.nullable(),
+  tokens: TokenUsageSchema.nullable(),
+  queuedAt: isoTime,
+  startedAt: isoTime.nullable(),
+  endedAt: isoTime.nullable(),
+});
+export type Run = z.infer<typeof RunSchema>;
+
+export const RequestStateSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  request: RuntimeRequestSchema,
+  status: z.enum(["open", "answered", "cancelled", "expired"]),
+  decision: RequestDecisionSchema.nullable(),
+  resolvedAt: isoTime.nullable(),
+});
+export type RequestState = z.infer<typeof RequestStateSchema>;
