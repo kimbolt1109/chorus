@@ -1,4 +1,4 @@
-# ADR 004: `@tests/` alias for shared test support
+# ADR 005: `@tests/` alias for shared test support
 
 Date: 2026-12-06
 Status: accepted
