@@ -14,3 +14,6 @@ export * from "./sync/streams.js";
 export * from "./team/teamModel.js";
 export * from "./team/teamPlan.js";
 export * from "./thread/threadModel.js";
+export * from "./sync/applyEvents.js";
+export * from "./team/prompts.js";
+export * from "./team/resultBlocks.js";
