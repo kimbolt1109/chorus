@@ -1,0 +1,275 @@
+import type { ModelRef } from "../provider/models.js";
+import {
+  fenced,
+  introduceBlockFormat,
+  judgeExample,
+  PLAN_EXAMPLE,
+  renderBlockFormat,
+  RESULT_EXAMPLE,
+  VERDICT_EXAMPLE,
+} from "./promptBlocks.js";
+import {
+  type CheckOutput,
+  joinSections,
+  renderCheckOutput,
+  renderIssues,
+  renderNumbered,
+  renderResult,
+  renderTask,
+} from "./promptSections.js";
+import type { PlannedTask, ReviewIssue, TaskResult, TeamPlan } from "./teamPlan.js";
+
+function describeModel(ref: ModelRef): string {
+  return ref.effort === undefined ? ref.model : `${ref.model}, ${ref.effort} effort`;
+}
+
+function describeCheckCommand(checkCommand: string | null): string {
+  return checkCommand === null
+    ? "No check command is configured for this project."
+    : `Check command: \`${checkCommand}\``;
+}
+
+export interface ConductorPromptInput {
+  goal: string;
+  projectName: string;
+  checkCommand: string | null;
+  feedback: string[];
+  previousPlan: TeamPlan | null;
+  roster: Array<{ label: string; ref: ModelRef }>;
+}
+
+const PLAN_RULES = [
+  "Use at most 30 tasks, and as few as the goal allows.",
+  'Task ids are lowercase slugs: lowercase letters, digits and dashes, at most 40 characters, starting with a letter or digit (for example "add-retry-client").',
+  '"dependsOn" lists ids of EARLIER tasks only, so the graph has no cycles. A task starts only after everything it depends on is merged.',
+  'Tasks that can run in parallel must have non-overlapping "area" (the files or folders each one touches). If two tasks need the same file, make one depend on the other.',
+  "Each brief is self-contained. The worker sees only its brief, the overall goal and the plan summary. Name the files, interfaces and behaviour it needs; never refer to this conversation.",
+  'Acceptance items are checkable by a reviewer who reads the diff: concrete, observable statements such as "fetchWithRetry does not retry a 404", never "code is clean". Every task has at least one.',
+  '"kind" is one of implement, research, test, docs.',
+  "Difficulty guide: easy = mechanical or one file; medium = one feature in a few files; hard = cross-cutting or tricky logic; hardest = a novel algorithm, concurrency or security. Chorus assigns the model from the difficulty, so rate it honestly.",
+  'Topology guide: use "solo" by default. Use "best_of_n" with "n" of 2 or 3 only for hardest or ambiguous tasks: several workers attempt it and a judge picks the best. Use "debate" when the approach is unclear: two workers propose approaches without writing code, a judge combines them, and one worker implements the result.',
+  '"summary" is a short overview of the plan. "risks" lists what could go wrong or what the user should know; use an empty list when there is nothing.',
+];
+
+function renderFeedback(input: ConductorPromptInput): string | null {
+  const { feedback, previousPlan } = input;
+  const plan =
+    previousPlan === null
+      ? null
+      : `Previous plan:\n${fenced(JSON.stringify(previousPlan, null, 2), "json")}`;
+  if (feedback.length === 0) {
+    return plan === null ? null : `${plan}\n\nRevise this plan if it needs it.`;
+  }
+  const heading =
+    previousPlan === null
+      ? "The user gave this feedback. Take it into account:"
+      : "Revise the previous plan according to this feedback:";
+  return joinSections([plan, `${heading}\n${renderNumbered(feedback)}`]);
+}
+
+export function buildConductorPrompt(input: ConductorPromptInput): string {
+  const roster =
+    input.roster.length > 0
+      ? input.roster.map((entry) => `- ${entry.label}: ${describeModel(entry.ref)}`).join("\n")
+      : "- (no models listed)";
+  return joinSections([
+    "You are the lead engineer planning the work of a team of AI coding agents. You do not write code. You produce a plan that other agents carry out in parallel where they can.",
+    `Project: ${input.projectName}\nGoal:\n${input.goal}`,
+    describeCheckCommand(input.checkCommand),
+    renderFeedback(input),
+    "Step 1: explore the repository read-only before you plan. List directories, read the relevant code and tests, and find out how the project is built and tested. Do not edit, create or delete any file, and do not run commands that change anything.",
+    `Step 2: write the plan. Chorus picks a model for each task from its difficulty, so you never name models. The team that can be staffed:\n${roster}`,
+    `Rules for the plan:\n${renderNumbered(PLAN_RULES)}`,
+    introduceBlockFormat("chorus-plan"),
+    renderBlockFormat("chorus-plan", PLAN_EXAMPLE),
+  ]);
+}
+
+export interface WorkerPromptInput {
+  task: PlannedTask;
+  goal: string;
+  planSummary: string;
+  dependencies: Array<{ id: string; title: string; summary: string }>;
+  checkCommand: string | null;
+  variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
+}
+
+function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): string {
+  if (dependencies.length === 0) return "This task has no dependencies.";
+  const lines = dependencies.map((dep) => `- ${dep.id} (${dep.title}): ${dep.summary}`);
+  return `These tasks are already finished and merged into your working directory:\n${lines.join("\n")}`;
+}
+
+function renderVariant(variant: WorkerPromptInput["variant"]): string | null {
+  if (variant === null) return null;
+  if (variant.mode === "attempt") {
+    return `You are one of ${variant.of} agents attempting this same task separately, each in its own worktree. You cannot see the others. A judge picks the best attempt, so aim for the most correct and cleanest solution.`;
+  }
+  return `You are one of ${variant.of} agents proposing an approach for this task. Write NO code and change no files. Propose an approach: the design, the files you would change, and the risks. Read the repository as much as you need. A judge compares the proposals, and one agent then implements the chosen approach.`;
+}
+
+function workerRules(input: WorkerPromptInput): string[] {
+  const proposing = input.variant?.mode === "proposal";
+  if (proposing) {
+    return [
+      "Do not modify, create or delete any file, and do not run commands that change the repository.",
+      "Put the whole proposal in the result block's summary: the design, the files you would change, and the risks. The judge reads only that block.",
+      'List the files you would change in "filesChanged" and use an empty "checks" list.',
+    ];
+  }
+  const check =
+    input.checkCommand === null
+      ? "No check command is configured. Run the tests that are relevant to your change and report them in checks."
+      : `When you are done, run \`${input.checkCommand}\` and fix failures your change caused.`;
+  return [
+    "Work in the current working directory. It is a dedicated git worktree for this task.",
+    "Implement only this task. Leave work that belongs to other tasks alone, even if you notice it. Put anything that blocks you or needs a decision in openQuestions.",
+    "Keep your changes inside the area listed above where you can. If you have to touch other files, say so in the summary.",
+    "Do not commit, push or switch branches. Chorus commits your work. Leave your changes in the working tree.",
+    check,
+    'Report checks honestly. "passed" is true only for a command you ran that succeeded.',
+  ];
+}
+
+export function buildWorkerPrompt(input: WorkerPromptInput): string {
+  return joinSections([
+    input.variant?.mode === "proposal"
+      ? "You are a software engineer on a team of AI coding agents. Your job on this task is to propose an approach, not to implement it."
+      : "You are a software engineer on a team of AI coding agents. Implement only the task below.",
+    `Overall goal (context only; other agents handle the rest):\n${input.goal}`,
+    `Plan summary:\n${input.planSummary}`,
+    renderDependencies(input.dependencies),
+    renderTask(input.task),
+    renderVariant(input.variant),
+    `Rules:\n${renderNumbered(workerRules(input))}`,
+    introduceBlockFormat("chorus-result"),
+    renderBlockFormat("chorus-result", RESULT_EXAMPLE),
+  ]);
+}
+
+export interface ReviewerPromptInput {
+  task: PlannedTask;
+  result: TaskResult;
+  baseRef: string;
+  round: number;
+  previousIssues: ReviewIssue[];
+  checkOutput: CheckOutput | null;
+}
+
+function reviewerSteps(baseRef: string): string[] {
+  return [
+    `Run \`git diff ${baseRef}\` in the current directory to see the worker's changes, and \`git status\` in case new files are untracked. Read the surrounding code and tests as far as you need to judge correctness.`,
+    "Verify every acceptance item explicitly, one by one. In your summary write one line per item: met or not met, with the evidence. An item that is not met is an issue.",
+    "Also look for bugs, unhandled edge cases, missing tests, and changes outside the task.",
+    "Severities. blocker: wrong or missing required behaviour. major: a likely bug or a missing test. minor: a real but small problem. nit: a matter of taste.",
+    'Decide "pass" only when there is no blocker and no major issue. Otherwise decide "fail". A failing check that this change caused is at least a major issue.',
+    "Score from 0 to 100: 90-100 correct, tested and clean; 75-89 correct with small gaps; 50-74 partly working or with major problems; below 50 wrong or incomplete. The score must agree with your decision.",
+  ];
+}
+
+function renderPreviousIssues(round: number, previousIssues: ReviewIssue[]): string | null {
+  if (round <= 1 || previousIssues.length === 0) return null;
+  return `This is review round ${round}. The worker was asked to fix these issues from the earlier round:\n${renderIssues(previousIssues)}\n\nFor each one, say in your summary whether it is fixed. An issue that is still open must appear again in "issues" with its severity.`;
+}
+
+export function buildReviewerPrompt(input: ReviewerPromptInput): string {
+  return joinSections([
+    "You are a code reviewer on a team of AI coding agents. This is a read-only review: do not edit, create or delete any file, and do not run commands that change the repository.",
+    `Review round: ${input.round}`,
+    renderTask(input.task),
+    `What the worker reports (unverified, check it against the code):\n${renderResult(input.result)}`,
+    input.checkOutput === null ? null : renderCheckOutput(input.checkOutput),
+    renderPreviousIssues(input.round, input.previousIssues),
+    `How to review:\n${renderNumbered(reviewerSteps(input.baseRef))}`,
+    introduceBlockFormat("chorus-verdict"),
+    renderBlockFormat("chorus-verdict", VERDICT_EXAMPLE),
+  ]);
+}
+
+export interface FixPromptInput {
+  issues: ReviewIssue[];
+  round: number;
+  maxRounds: number;
+}
+
+export function buildFixPrompt(input: FixPromptInput): string {
+  const steps = [
+    "Fix every blocker and every major issue. Consider the minor issues and fix the ones that are cheap and clearly right. Nits are optional.",
+    "If you believe an issue is wrong, do not skip it silently. Explain why in openQuestions.",
+    "Do not commit, push or switch branches. Leave your changes in the working tree.",
+    "Run the relevant tests and checks again and report the real outcomes.",
+    "Your new result block replaces the previous one, so it must describe the whole task as it stands now, not only the fixes.",
+  ];
+  return joinSections([
+    `A reviewer found problems with your work on this task (review round ${input.round} of ${input.maxRounds}). Issues, most severe first:\n${renderIssues(input.issues)}`,
+    `What to do:\n${renderNumbered(steps)}`,
+    introduceBlockFormat("chorus-result"),
+    renderBlockFormat("chorus-result", RESULT_EXAMPLE),
+  ]);
+}
+
+export interface JudgePromptInput {
+  task: PlannedTask;
+  mode: "best_of_n" | "debate";
+  candidates: Array<{ label: string; result: TaskResult; diffStat: string }>;
+}
+
+function renderCandidate(
+  candidate: JudgePromptInput["candidates"][number],
+  mode: JudgePromptInput["mode"],
+): string {
+  const noun = mode === "debate" ? "Proposal" : "Candidate";
+  const diff =
+    candidate.diffStat.trim() === ""
+      ? null
+      : `Diff stat:\n${fenced(candidate.diffStat.trimEnd(), "text")}`;
+  return joinSections([`${noun} ${candidate.label}`, renderResult(candidate.result), diff]);
+}
+
+function judgeInstructions(mode: JudgePromptInput["mode"]): string {
+  if (mode === "debate") {
+    return [
+      "Several agents proposed approaches for this task without writing code. Compare the proposals against the acceptance criteria: correctness, completeness, risk and fit with the codebase.",
+      '"winner" is the label of the stronger proposal, exactly as written. "reasons" says why it is stronger.',
+      '"synthesis" is the combined approach the implementer must follow: take the best parts of every proposal and give concrete steps, the files involved and the risks to avoid. It must not be empty.',
+    ].join("\n");
+  }
+  return [
+    "Several agents attempted this task separately. Compare the candidates against the acceptance criteria: correctness, completeness, tests, and the size and risk of the change shown in the diff stat.",
+    '"winner" is the label of the best candidate, exactly as written. "reasons" says why it is best.',
+    '"synthesis" lists ideas from the other candidates worth adding to the winner. Use an empty string when there are none.',
+  ].join("\n");
+}
+
+export function buildJudgePrompt(input: JudgePromptInput): string {
+  const labels = input.candidates.map((candidate) => candidate.label);
+  const first = labels[0] ?? "A";
+  return joinSections([
+    "You are the judge on a team of AI coding agents. Do not modify any file. Decide from the material below.",
+    renderTask(input.task),
+    ...input.candidates.map((candidate) => renderCandidate(candidate, input.mode)),
+    judgeInstructions(input.mode),
+    `Valid labels for "winner": ${labels.join(", ")}.`,
+    introduceBlockFormat("chorus-judge"),
+    renderBlockFormat("chorus-judge", judgeExample(first)),
+  ]);
+}
+
+export interface SummaryPromptInput {
+  goal: string;
+  tasks: Array<{ title: string; status: string; summary: string | null }>;
+  checkOutput: CheckOutput | null;
+}
+
+export function buildSummaryPrompt(input: SummaryPromptInput): string {
+  const tasks = input.tasks
+    .map((task) => `- ${task.title} [${task.status}]: ${task.summary ?? "(no summary)"}`)
+    .join("\n");
+  return joinSections([
+    "You are the lead engineer of a team of AI coding agents. The team has finished. Write the summary the user reads before approving the result.",
+    `Goal:\n${input.goal}`,
+    `Tasks:\n${tasks === "" ? "- (none)" : tasks}`,
+    input.checkOutput === null ? "No final check was run." : renderCheckOutput(input.checkOutput),
+    'Write concise markdown with three short sections: "What changed", "What was verified" and "Open risks". Use only the information above and do not invent results. Say plainly which tasks did not finish and why it matters. Do not output JSON or any block.',
+  ]);
+}
