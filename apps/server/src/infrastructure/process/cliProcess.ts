@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
 import { ProviderError } from "@chorus/core";
@@ -45,7 +45,7 @@ const TASKKILL_NOT_FOUND = 128;
 const log = getLogger("cliProcess");
 
 export function spawnCli(options: SpawnCliOptions): CliProcess {
-  let child: PipedChild;
+  let child: ChildProcess;
   try {
     child = spawn(options.command, options.args, {
       cwd: options.cwd,
@@ -56,7 +56,13 @@ export function spawnCli(options: SpawnCliOptions): CliProcess {
       detached: process.platform !== "win32",
     });
   } catch (error) {
-    return new UnstartedCliProcess(options.command, startFailure(options.command, error));
+    return new UnstartedCliProcess(
+      options.command,
+      Promise.resolve(startFailure(options.command, error)),
+    );
+  }
+  if (!hasPipes(child)) {
+    return new UnstartedCliProcess(options.command, awaitStartFailure(child, options.command));
   }
   return new SpawnedCliProcess(child, options);
 }
@@ -83,6 +89,17 @@ function buildEnv(
     result[key] = value;
   }
   return result;
+}
+
+/** Node returns a child without stdio streams when the OS is out of file descriptors. */
+function hasPipes(child: ChildProcess): child is PipedChild {
+  return child.stdin !== null && child.stdout !== null && child.stderr !== null;
+}
+
+function awaitStartFailure(child: ChildProcess, command: string): Promise<ProviderError> {
+  return new Promise<ProviderError>((resolve) => {
+    child.once("error", (error) => resolve(startFailure(command, error)));
+  });
 }
 
 function startFailure(command: string, error: unknown): ProviderError {
@@ -176,12 +193,14 @@ class UnstartedCliProcess implements CliProcess {
   readonly exited: Promise<CliExit>;
   private readonly command: string;
 
-  constructor(command: string, failure: ProviderError) {
+  constructor(command: string, failure: Promise<ProviderError>) {
     const queue = new AsyncQueue<string>();
     queue.end();
     this.lines = queue;
     this.command = command;
-    this.exited = Promise.reject(failure);
+    this.exited = failure.then((error): never => {
+      throw error;
+    });
     this.exited.catch(() => undefined);
   }
 

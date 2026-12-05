@@ -166,7 +166,7 @@ export class JsonRpcPeer {
     }
     clearTimeout(entry.timer);
     this.pending.delete(id);
-    if ("error" in frame) {
+    if (frame.error !== undefined && frame.error !== null) {
       entry.reject(toJsonRpcError(frame.error));
     } else {
       entry.resolve(frame.result);

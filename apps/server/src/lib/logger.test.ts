@@ -89,6 +89,35 @@ describe("getLogger", () => {
     });
   });
 
+  it("serializes dates and other objects with toJSON through toJSON", () => {
+    getLogger("a").info("event", {
+      at: new Date("2026-12-06T10:00:00.000Z"),
+      url: new URL("https://example.test/path?q=1"),
+      nested: { when: new Date("2026-01-02T03:04:05.000Z") },
+    });
+    expect(lastRecord()).toMatchObject({
+      at: "2026-12-06T10:00:00.000Z",
+      url: "https://example.test/path?q=1",
+      nested: { when: "2026-01-02T03:04:05.000Z" },
+    });
+  });
+
+  it("redacts sensitive keys inside the result of toJSON", () => {
+    const session = { toJSON: () => ({ user: "ada", authToken: "abc" }) };
+    getLogger("a").info("session", { session });
+    expect(lastRecord()).toMatchObject({ session: { user: "ada", authToken: "[redacted]" } });
+  });
+
+  it("logs a placeholder when toJSON throws", () => {
+    const broken = {
+      toJSON: () => {
+        throw new Error("nope");
+      },
+    };
+    getLogger("a").info("broken", { broken });
+    expect(lastRecord()).toMatchObject({ broken: "[unserializable]" });
+  });
+
   it("writes to stderr with a trailing newline when no sink is configured", () => {
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     configureLogging({ level: "info" });

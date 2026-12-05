@@ -10,7 +10,7 @@ import {
   fakeCliCommand,
   writeTranscript,
   type TranscriptRecord,
-} from "../../support/transcript.js";
+} from "@tests/support/transcript.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 

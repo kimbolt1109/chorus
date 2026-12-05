@@ -12,7 +12,7 @@ import {
   type SpawnCliOptions,
 } from "@/infrastructure/process/cliProcess.js";
 
-import { nodeScript } from "../../support/nodeScript.js";
+import { nodeScript } from "@tests/support/nodeScript.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -34,7 +34,7 @@ const IDLE = "setInterval(() => {}, 1000);";
 
 const SPAWN_GRANDCHILD = `
 const { spawn } = require('node:child_process');
-const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });
+const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: process.platform === 'win32' });
 process.stdout.write(grandchild.pid + '\\n');
 setInterval(() => {}, 1000);
 `;

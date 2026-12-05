@@ -51,6 +51,39 @@ describe("AsyncQueue", () => {
     expect((await iterator.next()).done).toBe(true);
   });
 
+  it("answers next calls made before any settles in call order", async () => {
+    const queue = new AsyncQueue<number>();
+    const iterator = queue[Symbol.asyncIterator]();
+    const first = iterator.next();
+    const second = iterator.next();
+    queue.push(1);
+    queue.push(2);
+    queue.end();
+    expect(await first).toEqual({ value: 1, done: false });
+    expect(await second).toEqual({ value: 2, done: false });
+    expect((await iterator.next()).done).toBe(true);
+  });
+
+  it("rejects only the first of several pending next calls when the queue ends with an error", async () => {
+    const queue = new AsyncQueue<number>();
+    const iterator = queue[Symbol.asyncIterator]();
+    const first = iterator.next();
+    const second = iterator.next();
+    queue.end(new Error("boom"));
+    await expect(first).rejects.toThrow("boom");
+    expect((await second).done).toBe(true);
+  });
+
+  it("finishes every pending next call when the consumer abandons the iteration", async () => {
+    const queue = new AsyncQueue<number>();
+    const iterator = queue[Symbol.asyncIterator]();
+    const first = iterator.next();
+    const second = iterator.next();
+    await iterator.return?.();
+    expect((await first).done).toBe(true);
+    expect((await second).done).toBe(true);
+  });
+
   it("ignores values pushed after the queue ended", async () => {
     const queue = new AsyncQueue<number>();
     queue.push(1);

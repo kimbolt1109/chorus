@@ -6,10 +6,11 @@ interface Waiter<T> {
 /**
  * Unbounded async queue with a single consumer. Values pushed before the consumer asks are
  * buffered; `end(error)` lets the buffered values drain first and then rejects the iteration.
+ * Overlapping `next()` calls are answered in call order.
  */
 export class AsyncQueue<T> implements AsyncIterable<T> {
   private readonly buffer: T[] = [];
-  private waiter: Waiter<T> | null = null;
+  private readonly waiters: Waiter<T>[] = [];
   private isEnded = false;
   private failure: Error | null = null;
   private consumerClaimed = false;
@@ -20,12 +21,11 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
 
   push(value: T): void {
     if (this.isEnded) return;
-    const waiter = this.waiter;
-    if (waiter === null) {
+    const waiter = this.waiters.shift();
+    if (waiter === undefined) {
       this.buffer.push(value);
       return;
     }
-    this.waiter = null;
     waiter.resolve({ value, done: false });
   }
 
@@ -33,10 +33,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     if (this.isEnded) return;
     this.isEnded = true;
     this.failure = error ?? null;
-    const waiter = this.waiter;
-    if (waiter === null) return;
-    this.waiter = null;
-    this.settleExhausted(waiter);
+    for (const waiter of this.waiters.splice(0)) this.settleExhausted(waiter);
   }
 
   [Symbol.asyncIterator](): AsyncIterator<T> {
@@ -61,7 +58,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
       return new Promise((resolve, reject) => this.settleExhausted({ resolve, reject }));
     }
     return new Promise((resolve, reject) => {
-      this.waiter = { resolve, reject };
+      this.waiters.push({ resolve, reject });
     });
   }
 
@@ -79,8 +76,6 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     this.isEnded = true;
     this.failure = null;
     this.buffer.length = 0;
-    const waiter = this.waiter;
-    this.waiter = null;
-    waiter?.resolve({ value: undefined, done: true });
+    for (const waiter of this.waiters.splice(0)) waiter.resolve({ value: undefined, done: true });
   }
 }

@@ -9,7 +9,7 @@ import {
 } from "@/infrastructure/process/jsonRpcPeer.js";
 import { configureLogging } from "@/lib/logger.js";
 
-import { nodeScript } from "../../support/nodeScript.js";
+import { nodeScript } from "@tests/support/nodeScript.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -34,6 +34,7 @@ const handle = (line) => {
     case 'delayed': setTimeout(() => send({ id: msg.id, result: msg.params.label }), msg.params.delayMs); break;
     case 'fail': send({ id: msg.id, error: { code: -32000, message: 'boom', data: { why: 'test' } } }); break;
     case 'silent': break;
+    case 'nullError': send({ id: msg.id, result: { fine: true }, error: null }); break;
     case 'ask': send({ id: msg.params.askId, method: 'item/ask', params: { q: 1 } }); send({ id: msg.id, result: 'asked' }); break;
     case 'progress': send({ method: 'progress', params: { pct: 50 } }); send({ method: 'explode', params: {} }); send({ id: msg.id, result: 'ok' }); break;
     case 'garbage':
@@ -137,6 +138,11 @@ describe("JsonRpcPeer requests", () => {
     const error: unknown = await peer.request("fail", {}).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(JsonRpcError);
     expect(error).toMatchObject({ code: -32000, message: "boom", data: { why: "test" } });
+  });
+
+  it("resolves with the result when a successful response also carries a null error", async () => {
+    const { peer } = connect();
+    expect(await peer.request("nullError", {})).toEqual({ fine: true });
   });
 
   it("rejects with a transport error that names the method when a request times out", async () => {

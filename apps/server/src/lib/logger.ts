@@ -75,6 +75,9 @@ function redact(value: unknown, seen: WeakSet<object>): unknown {
     if (value instanceof Error) {
       return { name: value.name, message: value.message };
     }
+    if (hasToJson(value)) {
+      return redact(callToJson(value), seen);
+    }
     if (Array.isArray(value)) {
       return value.map((item) => redact(item, seen));
     }
@@ -85,5 +88,17 @@ function redact(value: unknown, seen: WeakSet<object>): unknown {
     return result;
   } finally {
     seen.delete(value);
+  }
+}
+
+function hasToJson(value: object): value is { toJSON: () => unknown } {
+  return "toJSON" in value && typeof value.toJSON === "function";
+}
+
+function callToJson(value: { toJSON: () => unknown }): unknown {
+  try {
+    return value.toJSON();
+  } catch {
+    return "[unserializable]";
   }
 }
