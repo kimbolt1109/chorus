@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 
-import { BACKENDS, type StoreBackend } from "../../support/backends.js";
+import { BACKENDS, type StoreBackend } from "@tests/support/backends.js";
 import {
   aProject,
   aRequest,
@@ -15,8 +15,8 @@ import {
   aTeamRun,
   aTeamTask,
   aThread,
-} from "../../support/entities.js";
-import { appErrorFrom } from "../../support/thrown.js";
+} from "@tests/support/entities.js";
+import { appErrorFrom } from "@tests/support/thrown.js";
 
 describe.each(BACKENDS)("sqlite store entities (%s)", (_name, createBackend) => {
   let backend: StoreBackend;

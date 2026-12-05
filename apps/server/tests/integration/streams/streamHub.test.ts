@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StoredEvent } from "@/domain/persistence/store.js";
 import { StreamHub, type StreamSink } from "@/domain/streams/streamHub.js";
 
-import { aRun, anAssistantItem, aThread } from "../../support/entities.js";
-import { createStreamRig, RecordingSink, type StreamRig } from "../../support/streams.js";
+import { aRun, anAssistantItem, aThread } from "@tests/support/entities.js";
+import { createStreamRig, RecordingSink, type StreamRig } from "@tests/support/streams.js";
 
 const THREAD_STREAM = "thread:thread-1";
 
@@ -137,10 +137,39 @@ describe("StreamHub", () => {
       expect(sink.frames).toEqual([{ kind: "end", reason: "removed" }]);
     });
 
-    it("ends with reason removed even when a resume cursor is given", () => {
+    it("ends with reason removed when a missing thread is resumed from a cursor above its head", () => {
       const sink = new RecordingSink();
       rig.hub.subscribe("thread:ghost", 5, sink);
       expect(sink.frames).toEqual([{ kind: "end", reason: "removed" }]);
+    });
+
+    it("ends with reason removed when a missing thread is resumed from cursor 0", () => {
+      const sink = new RecordingSink();
+      rig.hub.subscribe("thread:ghost", 0, sink);
+      expect(sink.frames).toEqual([{ kind: "end", reason: "removed" }]);
+    });
+
+    it("ends with reason removed when a missing team run is resumed from cursor 0", () => {
+      const sink = new RecordingSink();
+      rig.hub.subscribe("team:ghost", 0, sink);
+      expect(sink.frames).toEqual([{ kind: "end", reason: "removed" }]);
+    });
+
+    it("ends with reason removed when a deleted thread still has events to replay", () => {
+      writeThreadHistory();
+      rig.unitOfWork.run((tx) => tx.deleteThread("thread-1"));
+      const sink = new RecordingSink();
+      rig.hub.subscribe(THREAD_STREAM, 1, sink);
+      expect(sink.frames).toEqual([{ kind: "end", reason: "removed" }]);
+    });
+
+    it("sends nothing after the end frame when events arrive later", () => {
+      const sink = new RecordingSink();
+      rig.hub.subscribe("thread:ghost", 0, sink);
+      rig.unitOfWork.run((tx) => {
+        tx.appendEvent("thread:ghost", { type: "run.upserted" });
+      });
+      expect(sink.kinds()).toEqual(["end"]);
     });
 
     it("sends nothing later to a subscription that ended", () => {
@@ -211,7 +240,7 @@ describe("StreamHub", () => {
       expect(sink.eventSeqs()).toEqual([1, 2, 3]);
     });
 
-    it("delivers an event committed by the sink while it receives its opening frames", () => {
+    it("delivers an event committed by the sink after the sync frame, not between the opening frames", () => {
       const sink = new RecordingSink();
       let committed = false;
       rig.hub.subscribe("shell", null, {
@@ -225,7 +254,99 @@ describe("StreamHub", () => {
           }
         },
       });
+      expect(sink.kinds()).toEqual(["snapshot", "sync", "event"]);
+      expect(sink.frames[1]).toEqual({ kind: "sync", seq: 0 });
       expect(sink.eventSeqs()).toEqual([1]);
+    });
+
+    it("delivers an event committed by the sink while it receives a resume replay after the sync frame", () => {
+      writeThreadHistory();
+      const sink = new RecordingSink();
+      let committed = false;
+      rig.hub.subscribe(THREAD_STREAM, 1, {
+        send(frame) {
+          sink.send(frame);
+          if (!committed) {
+            committed = true;
+            rig.unitOfWork.run((tx) => {
+              tx.appendEvent(THREAD_STREAM, { type: "run.upserted" });
+            });
+          }
+        },
+      });
+      expect(sink.kinds()).toEqual(["event", "event", "sync", "event"]);
+      expect(sink.eventSeqs()).toEqual([2, 3, 4]);
+    });
+
+    it("delivers an event to every subscriber when the first one commits another while receiving it", () => {
+      const first = new RecordingSink();
+      const second = new RecordingSink();
+      let committed = false;
+      rig.hub.subscribe("shell", null, {
+        send(frame) {
+          first.send(frame);
+          if (frame.kind === "event" && !committed) {
+            committed = true;
+            rig.unitOfWork.run((tx) => {
+              tx.appendEvent("shell", { type: "reentrant" });
+            });
+          }
+        },
+      });
+      rig.hub.subscribe("shell", null, second);
+
+      rig.unitOfWork.run((tx) => {
+        tx.appendEvent("shell", { type: "a" });
+      });
+
+      expect(first.eventSeqs()).toEqual([1, 2]);
+      expect(second.eventSeqs()).toEqual([1, 2]);
+    });
+
+    it("delivers a whole batch before the events a sink commits while receiving it", () => {
+      const first = new RecordingSink();
+      const second = new RecordingSink();
+      let committed = false;
+      rig.hub.subscribe("shell", null, {
+        send(frame) {
+          first.send(frame);
+          if (frame.kind === "event" && !committed) {
+            committed = true;
+            rig.unitOfWork.run((tx) => {
+              tx.appendEvent("shell", { type: "reentrant" });
+            });
+          }
+        },
+      });
+      rig.hub.subscribe("shell", null, second);
+
+      rig.unitOfWork.run((tx) => {
+        tx.appendEvent("shell", { type: "a" });
+        tx.appendEvent("shell", { type: "b" });
+      });
+
+      expect(first.eventSeqs()).toEqual([1, 2, 3]);
+      expect(second.eventSeqs()).toEqual([1, 2, 3]);
+    });
+
+    it("does not send an event twice to a subscriber added while that event is being delivered", () => {
+      const late = new RecordingSink();
+      let added = false;
+      rig.hub.subscribe("shell", null, {
+        send(frame) {
+          if (frame.kind === "event" && !added) {
+            added = true;
+            rig.hub.subscribe("shell", null, late);
+          }
+        },
+      });
+
+      rig.unitOfWork.run((tx) => {
+        tx.appendEvent("shell", { type: "a" });
+      });
+
+      expect(late.kinds()).toEqual(["snapshot", "sync"]);
+      expect(late.frames[0]).toMatchObject({ seq: 1 });
     });
 
     it("serves several subscribers of one stream", () => {

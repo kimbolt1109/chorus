@@ -127,16 +127,28 @@ export function applyMigrations(
   for (let version = current; version < migrations.length; version += 1) {
     const sql = migrations[version];
     if (sql === undefined) continue;
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      db.exec(sql);
-      db.exec(`PRAGMA user_version = ${version + 1}`);
-      db.exec("COMMIT");
-    } catch (cause) {
-      if (db.isTransaction) db.exec("ROLLBACK");
-      throw cause;
-    }
-    applied += 1;
+    if (applyMigration(db, version, sql)) applied += 1;
   }
   return applied;
+}
+
+/**
+ * Takes the write lock before trusting the version: another connection may have applied this
+ * migration between the caller's read and the lock. Returns false when it had.
+ */
+function applyMigration(db: DatabaseSync, version: number, sql: string): boolean {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (readSchemaVersion(db) > version) {
+      db.exec("ROLLBACK");
+      return false;
+    }
+    db.exec(sql);
+    db.exec(`PRAGMA user_version = ${version + 1}`);
+    db.exec("COMMIT");
+    return true;
+  } catch (cause) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw cause;
+  }
 }

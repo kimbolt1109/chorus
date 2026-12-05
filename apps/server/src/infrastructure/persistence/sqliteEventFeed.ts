@@ -1,4 +1,5 @@
-import type { EventLimits, StoredEvent, StreamKey } from "@/domain/persistence/store.js";
+import type { StoredEvent, StreamKey } from "@/domain/persistence/store.js";
+import type { EventLimits } from "@/domain/persistence/storeQueries.js";
 
 import { decodeJson, encodePayload, readNumber, readString, type Row } from "./rowCodec.js";
 import type { StatementCache } from "./statementCache.js";

@@ -1,6 +1,7 @@
 import type { ProviderEntry } from "@chorus/core";
 
-import type { EventLimits, Store } from "@/domain/persistence/store.js";
+import type { Store } from "@/domain/persistence/store.js";
+import type { EventLimits } from "@/domain/persistence/storeQueries.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub, type StreamFrame, type StreamSink } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";

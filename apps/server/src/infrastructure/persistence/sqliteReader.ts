@@ -19,15 +19,13 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { StoredEvent, StoreReader, StreamKey } from "@/domain/persistence/store.js";
 import type {
   EventLimits,
   RequestFilter,
-  StoredEvent,
-  StoreReader,
-  StreamKey,
   TeamRunFilter,
   ThreadFilter,
-} from "@/domain/persistence/store.js";
+} from "@/domain/persistence/storeQueries.js";
 
 import { decodePayload, readString, type Row } from "./rowCodec.js";
 import type { SqliteEventFeed } from "./sqliteEventFeed.js";

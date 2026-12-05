@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { aProject, aThread } from "../../support/entities.js";
-import { createStreamRig, RecordingSink, type StreamRig } from "../../support/streams.js";
+import { aProject, aThread } from "@tests/support/entities.js";
+import { createStreamRig, RecordingSink, type StreamRig } from "@tests/support/streams.js";
 
 describe("UnitOfWork", () => {
   let rig: StreamRig;

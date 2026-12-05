@@ -11,6 +11,8 @@ import type {
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { EventLimits, RequestFilter, TeamRunFilter, ThreadFilter } from "./storeQueries.js";
+
 export type StreamKey = "shell" | `thread:${string}` | `team:${string}`;
 
 /** One row of the change feed. `payload` is the whole event object (e.g. a ThreadEvent). */
@@ -22,30 +24,6 @@ export interface StoredEvent {
   at: string;
   type: string;
   payload: unknown;
-}
-
-export interface ThreadFilter {
-  projectId?: string;
-  includeArchived: boolean;
-  /** When true only archived threads are returned, whatever `includeArchived` says. */
-  archivedOnly?: boolean;
-}
-
-export interface TeamRunFilter {
-  projectId?: string;
-  /** Active means the status is not completed, failed or cancelled. */
-  activeOnly?: boolean;
-  limit?: number;
-}
-
-export interface RequestFilter {
-  status?: RequestState["status"];
-  runIds?: string[];
-}
-
-export interface EventLimits {
-  maxEvents: number;
-  maxBytes: number;
 }
 
 /** Persisted projections are the source of truth; the event table is a resumable change feed. */

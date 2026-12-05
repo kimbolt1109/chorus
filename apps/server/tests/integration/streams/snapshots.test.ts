@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import { readSnapshot, type StreamSnapshot } from "@/domain/streams/snapshots.js";
 
-import { createStepClock } from "../../support/backends.js";
+import { createStepClock } from "@tests/support/backends.js";
 import {
   aProject,
   aProviderEntry,
@@ -14,7 +14,7 @@ import {
   aTeamRun,
   aTeamTask,
   aThread,
-} from "../../support/entities.js";
+} from "@tests/support/entities.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 
 const OPTIONS = { threadRuns: 3, teamMessages: 2, providers: () => [aProviderEntry()] };

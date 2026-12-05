@@ -1,9 +1,7 @@
-import type {
-  EventLimits,
-  StoredEvent,
-  StoreReader,
-  StreamKey,
-} from "@/domain/persistence/store.js";
+import type { StoredEvent, StoreReader, StreamKey } from "@/domain/persistence/store.js";
+import type { EventLimits } from "@/domain/persistence/storeQueries.js";
+
+import { parseStreamKey } from "./streamKey.js";
 
 export type StreamFrame =
   | { kind: "snapshot"; seq: number; data: unknown }
@@ -40,37 +38,65 @@ interface Subscription {
  * Fans committed events out to subscribers. node:sqlite is synchronous and `publish` runs after
  * commit, so the read that seeds a subscription and its registration happen in one synchronous
  * call: no event can fall between the snapshot (or replay) and the live feed.
+ *
+ * A sink may commit while it is being sent a frame. Those events are queued and delivered, in
+ * commit order, once the frame loop that triggered them has finished, so every subscriber sees
+ * each event before any later one and an opening snapshot is always followed by its sync.
  */
 export class StreamHub {
   private readonly subscriptions = new Map<StreamKey, Set<Subscription>>();
+  private readonly pending: StoredEvent[][] = [];
+  private delivering = false;
 
   constructor(private readonly deps: StreamHubDeps) {}
 
   /** Returns an idempotent unsubscribe function. */
   subscribe(stream: StreamKey, afterSeq: number | null, sink: StreamSink): () => void {
     const subscription: Subscription = { sink, lastSeq: afterSeq ?? 0 };
-    let opening: Opening;
-    try {
-      opening = this.open(stream, afterSeq);
-    } catch (error) {
-      deliver(subscription, { kind: "end", reason: "error", message: describe(error) });
-      return noop;
+    const opening = this.openSafely(stream, afterSeq);
+    if (opening.live) {
+      subscription.lastSeq = opening.seq;
+      this.register(stream, subscription);
     }
-    if (!opening.live) {
-      deliverAll(subscription, opening.frames);
-      return noop;
-    }
-    subscription.lastSeq = opening.seq;
-    const unsubscribe = this.register(stream, subscription);
-    if (!deliverAll(subscription, opening.frames)) {
-      unsubscribe();
-      return noop;
-    }
-    return unsubscribe;
+    this.whileDelivering(() => {
+      const sent = deliverAll(subscription, opening.frames);
+      if (!sent && opening.live) this.remove(stream, subscription);
+    });
+    return opening.live ? () => this.remove(stream, subscription) : noop;
   }
 
   /** Call after the transaction that wrote `events` has committed. */
   publish(events: StoredEvent[]): void {
+    if (events.length === 0) return;
+    this.pending.push(events);
+    this.flush();
+  }
+
+  private flush(): void {
+    if (this.delivering) return;
+    this.delivering = true;
+    try {
+      for (let batch = this.pending.shift(); batch !== undefined; batch = this.pending.shift()) {
+        this.deliverBatch(batch);
+      }
+    } finally {
+      this.delivering = false;
+    }
+  }
+
+  /** Holds back publishes made by sinks while `task` sends frames, then delivers them. */
+  private whileDelivering(task: () => void): void {
+    const wasDelivering = this.delivering;
+    this.delivering = true;
+    try {
+      task();
+    } finally {
+      this.delivering = wasDelivering;
+      this.flush();
+    }
+  }
+
+  private deliverBatch(events: StoredEvent[]): void {
     for (const event of events) {
       const subscribers = this.subscriptions.get(event.stream);
       if (subscribers === undefined) continue;
@@ -83,14 +109,24 @@ export class StreamHub {
     }
   }
 
+  private openSafely(stream: StreamKey, afterSeq: number | null): Opening {
+    try {
+      return this.open(stream, afterSeq);
+    } catch (error) {
+      return {
+        frames: [{ kind: "end", reason: "error", message: describe(error) }],
+        seq: 0,
+        live: false,
+      };
+    }
+  }
+
   /** Reads the replay or snapshot frames. Synchronous, so nothing can interleave with it. */
   private open(stream: StreamKey, afterSeq: number | null): Opening {
     const replay = this.replay(stream, afterSeq);
     if (replay !== null) return replay;
     const snapshot = this.deps.snapshot(stream);
-    if (snapshot === null) {
-      return { frames: [{ kind: "end", reason: "removed" }], seq: 0, live: false };
-    }
+    if (snapshot === null) return removed();
     return {
       frames: [
         { kind: "snapshot", seq: snapshot.seq, data: snapshot.data },
@@ -103,6 +139,7 @@ export class StreamHub {
 
   private replay(stream: StreamKey, afterSeq: number | null): Opening | null {
     if (afterSeq === null) return null;
+    if (!this.exists(stream)) return removed();
     const { store, limits } = this.deps;
     const head = store.headSeq(stream);
     if (afterSeq < store.prunedThrough(stream) || afterSeq > head) return null;
@@ -117,14 +154,26 @@ export class StreamHub {
     return { frames, seq: head, live: true };
   }
 
-  private register(stream: StreamKey, subscription: Subscription): () => void {
+  /** A deleted thread keeps its events, so replay must not treat them as proof it still exists. */
+  private exists(stream: StreamKey): boolean {
+    const key = parseStreamKey(stream);
+    switch (key.kind) {
+      case "shell":
+        return true;
+      case "thread":
+        return this.deps.store.getThread(key.id) !== null;
+      case "team":
+        return this.deps.store.getTeamRun(key.id) !== null;
+    }
+  }
+
+  private register(stream: StreamKey, subscription: Subscription): void {
     let subscribers = this.subscriptions.get(stream);
     if (subscribers === undefined) {
       subscribers = new Set();
       this.subscriptions.set(stream, subscribers);
     }
     subscribers.add(subscription);
-    return () => this.remove(stream, subscription);
   }
 
   private remove(stream: StreamKey, subscription: Subscription): void {
@@ -136,6 +185,10 @@ export class StreamHub {
 }
 
 function noop(): void {}
+
+function removed(): Opening {
+  return { frames: [{ kind: "end", reason: "removed" }], seq: 0, live: false };
+}
 
 function deliverAll(subscription: Subscription, frames: StreamFrame[]): boolean {
   return frames.every((frame) => deliver(subscription, frame));

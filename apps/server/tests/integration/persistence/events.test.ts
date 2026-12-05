@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 
-import { BACKENDS, createStepClock, type StoreBackend } from "../../support/backends.js";
+import { BACKENDS, createStepClock, type StoreBackend } from "@tests/support/backends.js";
 
 const ROOMY = { maxEvents: 1_000, maxBytes: 1_000_000 };
 

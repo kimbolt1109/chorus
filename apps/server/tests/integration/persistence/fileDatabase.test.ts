@@ -8,9 +8,9 @@ import {
   readSchemaVersion,
 } from "@/infrastructure/persistence/migrations.js";
 
-import { fileBackend, memoryBackend, type StoreBackend } from "../../support/backends.js";
-import { aProject, aRun, anAssistantItem, aThread } from "../../support/entities.js";
-import { appErrorFrom } from "../../support/thrown.js";
+import { fileBackend, memoryBackend, type StoreBackend } from "@tests/support/backends.js";
+import { aProject, aRun, anAssistantItem, aThread } from "@tests/support/entities.js";
+import { appErrorFrom } from "@tests/support/thrown.js";
 
 function withRawDatabase<T>(path: string, fn: (db: DatabaseSync) => T): T {
   const db = new DatabaseSync(path);
@@ -77,6 +77,37 @@ describe("file database", () => {
       db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`),
     );
     expect(() => backend.open()).toThrow(/newer than this build supports/);
+  });
+
+  it("skips a migration another connection applied between the version read and the lock", () => {
+    const migrations = ["CREATE TABLE a (id INTEGER)", "CREATE TABLE b (id INTEGER)"];
+    const winner = new DatabaseSync(backend.path);
+    const loser = new DatabaseSync(backend.path);
+    try {
+      let raced = false;
+      const losing = new Proxy(loser, {
+        get(target, property) {
+          const value: unknown = Reflect.get(target, property, target);
+          if (property !== "exec" || typeof value !== "function") {
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+          return (sql: string) => {
+            if (sql === "BEGIN IMMEDIATE" && !raced) {
+              raced = true;
+              applyMigrations(winner, migrations);
+            }
+            return value.call(target, sql);
+          };
+        },
+      });
+
+      expect(applyMigrations(losing, migrations)).toBe(0);
+      expect(raced).toBe(true);
+      expect(readSchemaVersion(loser)).toBe(migrations.length);
+    } finally {
+      winner.close();
+      loser.close();
+    }
   });
 });
 

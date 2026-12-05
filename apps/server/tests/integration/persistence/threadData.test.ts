@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 
-import { BACKENDS, type StoreBackend } from "../../support/backends.js";
-import { aRequestWithId, aRun, anAssistantItem, aThread } from "../../support/entities.js";
+import { BACKENDS, type StoreBackend } from "@tests/support/backends.js";
+import { aRequestWithId, aRun, anAssistantItem, aThread } from "@tests/support/entities.js";
 
 describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) => {
   let backend: StoreBackend;
