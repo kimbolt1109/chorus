@@ -1,0 +1,39 @@
+import { normalize } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { parseWorktreeList } from "./worktreeParser.js";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+describe("parseWorktreeList", () => {
+  it("reads path, branch and head of every worktree", () => {
+    const output = [
+      "worktree C:/work/my repo",
+      `HEAD ${A}`,
+      "branch refs/heads/main",
+      "",
+      "worktree C:/work/wt",
+      `HEAD ${B}`,
+      "branch refs/heads/chorus/task/x-1",
+      "",
+      "",
+    ].join("\0");
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("C:/work/my repo"), branch: "main", head: A },
+      { path: normalize("C:/work/wt"), branch: "chorus/task/x-1", head: B },
+    ]);
+  });
+
+  it("reports a detached worktree without a branch", () => {
+    const output = ["worktree /srv/detached", `HEAD ${A}`, "detached", "", ""].join("\0");
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/detached"), branch: null, head: A },
+    ]);
+  });
+
+  it("returns nothing for empty output", () => {
+    expect(parseWorktreeList("")).toEqual([]);
+  });
+});

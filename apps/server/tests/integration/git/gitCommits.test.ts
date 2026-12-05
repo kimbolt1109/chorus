@@ -1,0 +1,239 @@
+import { ConflictError, ValidationError } from "@chorus/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { GitError } from "@/infrastructure/git/gitError.js";
+
+import {
+  createBareRemote,
+  createRepo,
+  createWorkspaceForTests,
+  removeTempDirs,
+  type TempRepo,
+} from "@tests/support/gitRepo.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const git = createWorkspaceForTests();
+
+afterEach(removeTempDirs);
+
+/** A repository where `feature` and `main` both edit clash.txt differently; checked out on main. */
+function divergedRepo(): TempRepo {
+  const repo = createRepo();
+  repo.write("clash.txt", "base\n");
+  repo.commit("base");
+  repo.git("switch", "--quiet", "--create", "feature");
+  repo.write("clash.txt", "feature side\n");
+  repo.write("feature only.txt", "f\n");
+  repo.commit("feature work");
+  repo.git("switch", "--quiet", "main");
+  repo.write("clash.txt", "main side\n");
+  repo.commit("main work");
+  return repo;
+}
+
+describe("commitAll", () => {
+  it("stages modified, deleted and untracked files and commits them", async () => {
+    const repo = createRepo();
+    repo.write("edited.txt", "1\n");
+    repo.write("deleted.txt", "1\n");
+    repo.commit("base");
+    repo.write("edited.txt", "2\n");
+    repo.remove("deleted.txt");
+    repo.write("new dir/created.txt", "n\n");
+
+    const commit = await git.commitAll(repo.dir, "agent work\n\nmore detail");
+
+    expect(commit).toBe(repo.git("rev-parse", "HEAD"));
+    expect(repo.git("log", "-1", "--format=%B")).toBe("agent work\n\nmore detail");
+    expect(repo.git("status", "--porcelain")).toBe("");
+    expect(repo.git("show", "--name-status", "--format=", "HEAD").split("\n").sort()).toEqual([
+      "A\tnew dir/created.txt",
+      "D\tdeleted.txt",
+      "M\tedited.txt",
+    ]);
+  });
+
+  it("makes the first commit of an empty repository", async () => {
+    const repo = createRepo({ initialCommit: false });
+    repo.write("first.txt", "1\n");
+    const commit = await git.commitAll(repo.dir, "first");
+    expect(commit).toBe(repo.git("rev-parse", "HEAD"));
+  });
+
+  it("throws ConflictError when there is nothing to commit", async () => {
+    const repo = createRepo();
+    const head = repo.git("rev-parse", "HEAD");
+    await expect(git.commitAll(repo.dir, "empty")).rejects.toBeInstanceOf(ConflictError);
+    expect(repo.git("rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("treats a commit message that starts with a dash as a message", async () => {
+    const repo = createRepo();
+    repo.write("a.txt", "1\n");
+    await git.commitAll(repo.dir, "--amend is just text");
+    expect(repo.git("log", "-1", "--format=%s")).toBe("--amend is just text");
+  });
+
+  it("surfaces git's message when the commit fails", async () => {
+    const repo = createRepo();
+    repo.write("a.txt", "1\n");
+    repo.git("config", "--unset", "user.name");
+    repo.git("config", "--unset", "user.email");
+    const failure = await git.commitAll(repo.dir, "x").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(GitError);
+    expect((failure as GitError).stderr).toContain("Please tell me who you are");
+  });
+});
+
+describe("merge", () => {
+  it("merges with a merge commit even when a fast-forward was possible", async () => {
+    const repo = createRepo();
+    repo.git("switch", "--quiet", "--create", "feature");
+    repo.write("feature.txt", "f\n");
+    repo.commit("feature");
+    repo.git("switch", "--quiet", "main");
+
+    const result = await git.merge(repo.dir, "feature", "Merge feature");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.commit).toBe(repo.git("rev-parse", "HEAD"));
+    expect(repo.git("log", "-1", "--format=%s")).toBe("Merge feature");
+    expect(repo.git("rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3);
+    expect(repo.read("feature.txt")).toBe("f\n");
+  });
+
+  it("merges diverged branches that touch different files", async () => {
+    const repo = createRepo();
+    repo.git("switch", "--quiet", "--create", "feature");
+    repo.write("feature.txt", "f\n");
+    repo.commit("feature");
+    repo.git("switch", "--quiet", "main");
+    repo.write("main.txt", "m\n");
+    repo.commit("main");
+
+    expect((await git.merge(repo.dir, "feature", "Merge feature")).ok).toBe(true);
+    expect(repo.exists("feature.txt") && repo.exists("main.txt")).toBe(true);
+  });
+
+  it("lists the conflicting files and leaves the merge in progress", async () => {
+    const repo = divergedRepo();
+
+    const result = await git.merge(repo.dir, "feature", "Merge feature");
+
+    expect(result).toEqual({ ok: false, conflicts: ["clash.txt"] });
+    expect(repo.exists(".git/MERGE_HEAD")).toBe(true);
+    expect(repo.read("clash.txt")).toContain("<<<<<<<");
+    expect(repo.read("feature only.txt")).toBe("f\n");
+  });
+
+  it("restores the branch exactly when the merge is aborted", async () => {
+    const repo = divergedRepo();
+    const head = repo.git("rev-parse", "HEAD");
+    await git.merge(repo.dir, "feature", "Merge feature");
+
+    await git.abortMerge(repo.dir);
+
+    expect(repo.exists(".git/MERGE_HEAD")).toBe(false);
+    expect(repo.git("rev-parse", "HEAD")).toBe(head);
+    expect(repo.git("status", "--porcelain")).toBe("");
+    expect(repo.read("clash.txt")).toBe("main side\n");
+    expect(repo.exists("feature only.txt")).toBe(false);
+  });
+
+  it("concludes a resolved merge with commitAll", async () => {
+    const repo = divergedRepo();
+    await git.merge(repo.dir, "feature", "Merge feature");
+    repo.write("clash.txt", "resolved\n");
+
+    const commit = await git.commitAll(repo.dir, "Merge feature, resolved");
+
+    expect(repo.exists(".git/MERGE_HEAD")).toBe(false);
+    expect(repo.git("rev-list", "--parents", "-n", "1", commit).split(" ")).toHaveLength(3);
+    expect(repo.read("clash.txt")).toBe("resolved\n");
+  });
+
+  it("reports git's message when the branch does not exist", async () => {
+    const repo = createRepo();
+    await expect(git.merge(repo.dir, "no-such-branch", "x")).rejects.toBeInstanceOf(GitError);
+  });
+
+  it("refuses a branch name that looks like an option", async () => {
+    const repo = createRepo();
+    await expect(git.merge(repo.dir, "--abort", "x")).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("is already up to date when the branch was merged before", async () => {
+    const repo = createRepo();
+    repo.git("branch", "same");
+    const result = await git.merge(repo.dir, "same", "Merge same");
+    expect(result).toEqual({ ok: true, commit: repo.git("rev-parse", "HEAD") });
+  });
+});
+
+describe("branches", () => {
+  it("lists local branches and the current one", async () => {
+    const repo = createRepo();
+    repo.git("branch", "chorus/task/a-1");
+    repo.git("branch", "develop");
+
+    expect(await git.branches(repo.dir)).toEqual({
+      current: "main",
+      branches: ["chorus/task/a-1", "develop", "main"],
+    });
+  });
+
+  it("has no current branch on a detached HEAD", async () => {
+    const repo = createRepo();
+    repo.git("checkout", "--quiet", "--detach");
+    expect((await git.branches(repo.dir)).current).toBeNull();
+  });
+
+  it("names the branch of a repository with no commit", async () => {
+    const repo = createRepo({ initialCommit: false });
+    expect(await git.branches(repo.dir)).toEqual({ current: "main", branches: [] });
+  });
+});
+
+describe("push", () => {
+  it("pushes to origin and sets the upstream on the first push", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("switch", "--quiet", "--create", "chorus/task/push-1");
+    repo.write("pushed.txt", "p\n");
+    const commit = repo.commit("to push");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("rev-parse", "--abbrev-ref", "chorus/task/push-1@{upstream}")).toBe(
+      "origin/chorus/task/push-1",
+    );
+    expect(repo.git("ls-remote", "origin", "refs/heads/chorus/task/push-1")).toContain(commit);
+  });
+
+  it("pushes new commits on later calls", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    await git.push(repo.dir);
+    repo.write("more.txt", "m\n");
+    const second = repo.commit("second");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("ls-remote", "origin", "refs/heads/main")).toContain(second);
+  });
+
+  it("refuses to push a detached HEAD", async () => {
+    const repo = createRepo();
+    repo.git("checkout", "--quiet", "--detach");
+    await expect(git.push(repo.dir)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("fails with git's message when there is no origin", async () => {
+    const repo = createRepo();
+    await expect(git.push(repo.dir)).rejects.toBeInstanceOf(GitError);
+  });
+});
