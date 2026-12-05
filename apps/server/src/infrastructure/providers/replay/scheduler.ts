@@ -23,19 +23,32 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   };
 }
 
-/** Resolves after `ms`, or as soon as `signal` aborts, whichever comes first. Never rejects. */
+/**
+ * Resolves after `ms`, or as soon as `signal` aborts, whichever comes first. A zero wait is an
+ * immediate rather than a timer, because Windows timers are coarse. Never rejects.
+ */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) {
       resolve();
       return;
     }
-    const finish = (): void => {
-      clearTimeout(timer);
+    const cancelWait = ms === 0 ? scheduleImmediate(finish) : scheduleTimer(ms, finish);
+    function finish(): void {
+      cancelWait();
       signal.removeEventListener("abort", finish);
       resolve();
-    };
-    const timer = setTimeout(finish, ms);
+    }
     signal.addEventListener("abort", finish, { once: true });
   });
+}
+
+function scheduleTimer(ms: number, run: () => void): () => void {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+}
+
+function scheduleImmediate(run: () => void): () => void {
+  const immediate = setImmediate(run);
+  return () => clearImmediate(immediate);
 }

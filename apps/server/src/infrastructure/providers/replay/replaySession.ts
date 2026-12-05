@@ -17,7 +17,7 @@ import { ECHO_SCENARIO } from "./builtinScenarios.js";
 import { REPLAY_VERSION, speedFactorOf } from "./replayCatalog.js";
 import { ReplayTurn } from "./replayTurn.js";
 import { RequestRegistry } from "./requestRegistry.js";
-import type { ScenarioEntry } from "./scenarios.js";
+import type { ScenarioEntry, ScenarioMemory } from "./scenarios.js";
 import { createScheduler } from "./scheduler.js";
 import { findScenario, planScenario } from "./scenarioMatcher.js";
 
@@ -31,6 +31,8 @@ export interface ReplaySessionConfig {
   cwd: string;
   model: ModelSelection;
   mode: PermissionMode;
+  /** The role prompt (systemPromptAppend) the session was opened with, or null. */
+  role: string | null;
 }
 
 /** The ProviderSession contract over scripted turns. Model and mode changes apply to the next turn. */
@@ -41,6 +43,7 @@ export class ReplaySession implements ProviderSession {
   private readonly queue = new AsyncQueue<AdapterEvent>();
   private readonly requests: RequestRegistry;
   private readonly remembered = new Set<string>();
+  private readonly memory: ScenarioMemory = { lastTaskId: null };
   private active: ReplayTurn | null = null;
   private closed = false;
   private closing: Promise<void> | null = null;
@@ -72,8 +75,13 @@ export class ReplaySession implements ProviderSession {
     if (this.active !== null) throw new ConflictError("a turn is already running on this session");
     this.rejectUnsupportedAttachments(input);
     const { deps } = this.config;
-    const entry = findScenario(this.config.entries, input.text) ?? ECHO_SCENARIO;
-    const steps = planScenario(entry, { text: input.text, now: deps.clock() });
+    const entry = findScenario(this.config.entries, input.text, this.config.role) ?? ECHO_SCENARIO;
+    const steps = planScenario(entry, {
+      text: input.text,
+      now: deps.clock(),
+      role: this.config.role,
+      memory: this.memory,
+    });
     const turn = new ReplayTurn({
       steps,
       mode: this.mode,

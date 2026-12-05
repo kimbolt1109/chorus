@@ -177,6 +177,8 @@ export interface HarnessOptions {
   /** Approval policy for the auto-responder; omit to answer requests by hand. */
   policy?: ApprovalPolicy;
   adapter?: ReplayAdapterOptions;
+  /** Role prompt passed as systemPromptAppend, as team agents receive it. */
+  systemPromptAppend?: string;
 }
 
 export interface Harness {
@@ -198,6 +200,9 @@ export async function openHarness(options: HarnessOptions = {}): Promise<Harness
     cwd,
     model: { model: options.model ?? "replay-fast" },
     mode: options.mode ?? "auto",
+    ...(options.systemPromptAppend === undefined
+      ? {}
+      : { systemPromptAppend: options.systemPromptAppend }),
   });
   responder?.attach(session);
   const tap = new EventTap(session.events, responder?.onEvent);

@@ -130,3 +130,75 @@ describe("interrupting and closing a turn", () => {
     expect(harness.tap.terminals()).toEqual([]);
   });
 });
+
+const QUESTION_THEN_TEXT: ReplayScenario = {
+  id: "question-then-text",
+  title: "Question then text",
+  match: "^question$",
+  steps: [
+    {
+      type: "question",
+      title: "Where should it go?",
+      questions: [
+        {
+          id: "where",
+          prompt: "Pick a target",
+          choices: ["docs", "src"],
+          multiSelect: false,
+          allowFreeText: false,
+        },
+      ],
+    },
+    { type: "text", text: "continued after the question" },
+  ],
+};
+
+describe("closing a turn while a request is open", () => {
+  it("cancels a pending approval and settles its command when close is called", async () => {
+    const harness = await openHarness({ mode: "ask", adapter: { scenarios: [COMMAND] } });
+    await harness.session.startTurn({ text: "command", attachments: [] });
+    const opened = await harness.tap.waitForEvent((event) => event.type === "request.opened");
+    if (opened.type !== "request.opened") throw new Error("expected request.opened");
+
+    await closeAndDrain(harness);
+
+    expect(harness.tap.events.filter((event) => event.type === "request.resolved")).toEqual([
+      { type: "request.resolved", requestId: opened.request.id, outcome: "cancelled" },
+    ]);
+    expect(latestItems(harness.tap.events).find((item) => item.type === "command")).toMatchObject({
+      status: "interrupted",
+    });
+    expect(harness.tap.terminals()).toEqual([
+      { type: "turn.terminal", status: "interrupted", sessionReusable: true },
+    ]);
+    expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
+  });
+
+  it("cancels a pending question, settles its marker and never plays the steps after it", async () => {
+    const harness = await openHarness({
+      mode: "ask",
+      adapter: { scenarios: [QUESTION_THEN_TEXT] },
+    });
+    await harness.session.startTurn({ text: "question", attachments: [] });
+    const opened = await harness.tap.waitForEvent((event) => event.type === "request.opened");
+    if (opened.type !== "request.opened") throw new Error("expected request.opened");
+
+    await closeAndDrain(harness);
+
+    expect(harness.tap.events.filter((event) => event.type === "request.resolved")).toEqual([
+      { type: "request.resolved", requestId: opened.request.id, outcome: "cancelled" },
+    ]);
+    expect(latestItems(harness.tap.events).find((item) => item.type === "request")).toMatchObject({
+      status: "interrupted",
+    });
+    expect(
+      latestItems(harness.tap.events).some(
+        (item) => item.type === "assistant_message" && item.text.includes("continued"),
+      ),
+    ).toBe(false);
+    expect(harness.tap.terminals()).toEqual([
+      { type: "turn.terminal", status: "interrupted", sessionReusable: true },
+    ]);
+    expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
+  });
+});

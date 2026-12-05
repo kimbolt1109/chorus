@@ -116,11 +116,20 @@ export function parseScenarios(input: unknown): ReplayScenario[] {
   return parsed.data;
 }
 
-/** What a scenario needs to know about the turn it plays: the user's text and the current time. */
+/** What the session remembers between its turns, for derived steps to read and record into. */
+export interface ScenarioMemory {
+  /** Task id the last team worker reply wrote, so a later fix turn rewrites the same file. */
+  lastTaskId: string | null;
+}
+
+/** What a scenario needs to know about the turn it plays. */
 export interface ScenarioInput {
   readonly text: string;
   /** ISO-8601 time from the adapter clock. */
   readonly now: string;
+  /** The role prompt the session was opened with (systemPromptAppend), or null. */
+  readonly role: string | null;
+  readonly memory: ScenarioMemory;
 }
 
 /** Static steps, or steps derived from the turn input (team replies quote the goal and task id). */
@@ -131,5 +140,7 @@ export interface ScenarioEntry {
   readonly id: string;
   readonly title: string;
   readonly match: string;
+  /** Also tested against the session's role prompt, so a role prompt can route a turn. */
+  readonly matchesRole?: boolean;
   readonly steps: ScenarioSteps;
 }

@@ -290,3 +290,48 @@ describe("answering requests by hand", () => {
     expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
   });
 });
+
+describe("declining requests with a decline decision", () => {
+  it("declines an approval and carries on with the next step", async () => {
+    const harness = await openHarness({
+      mode: "ask",
+      adapter: { scenarios: [TESTS_COMMAND] },
+    });
+    const requestId = await startAndWaitForRequest(harness, "run tests");
+    await harness.session.respond(requestId, { type: "decline" });
+    await harness.tap.waitForTerminals(1);
+    await closeAndDrain(harness);
+
+    const items = latestItems(harness.tap.events);
+    expect(items.find((item) => item.type === "command")).toMatchObject({ status: "declined" });
+    expect(harness.tap.events.filter((event) => event.type === "request.resolved")).toEqual([
+      { type: "request.resolved", requestId, outcome: "answered" },
+    ]);
+    expect(outputDeltas(harness.tap.events)).toEqual([]);
+    expect(items.find((item) => item.type === "assistant_message")).toMatchObject({ text: "done" });
+    expect(harness.tap.terminals()[0]).toMatchObject({ status: "completed" });
+    expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
+  });
+
+  it("declines a question and carries on with the next step", async () => {
+    const harness = await openHarness({
+      mode: "ask",
+      adapter: { scenarios: [QUESTION] },
+    });
+    const requestId = await startAndWaitForRequest(harness, "ask");
+    await harness.session.respond(requestId, { type: "decline" });
+    await harness.tap.waitForTerminals(1);
+    await closeAndDrain(harness);
+
+    const items = latestItems(harness.tap.events);
+    expect(items.find((item) => item.type === "request")).toMatchObject({ status: "declined" });
+    expect(items.find((item) => item.type === "assistant_message")).toMatchObject({
+      text: "answered",
+    });
+    expect(harness.tap.events.filter((event) => event.type === "request.resolved")).toEqual([
+      { type: "request.resolved", requestId, outcome: "answered" },
+    ]);
+    expect(harness.tap.terminals()[0]).toMatchObject({ status: "completed" });
+    expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
+  });
+});

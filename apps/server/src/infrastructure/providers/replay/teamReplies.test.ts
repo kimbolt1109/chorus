@@ -1,4 +1,5 @@
 import {
+  extractFencedBlock,
   JudgeBlockSchema,
   parseTeamBlock,
   TaskResultSchema,
@@ -10,9 +11,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildTeamPlan,
   fencedBlock,
+  fixReply,
   judgeReply,
   planReply,
   resultReply,
+  summaryReply,
   verdictReply,
 } from "./teamReplies.js";
 
@@ -71,5 +74,22 @@ describe("team replies", () => {
       ok: true,
       value: { winner: "claude-a" },
     });
+  });
+
+  it("fix reply reports a schema-valid result for the same task file", () => {
+    expect(parseTeamBlock(fixReply("outline"), "chorus-result", TaskResultSchema)).toMatchObject({
+      ok: true,
+      value: { filesChanged: ["outline.txt"] },
+    });
+  });
+
+  it("summary reply is markdown with the three requested sections and no block", () => {
+    const reply = summaryReply("Add retries");
+    for (const heading of ["## What changed", "## What was verified", "## Open risks"]) {
+      expect(reply).toContain(heading);
+    }
+    for (const tag of ["chorus-plan", "chorus-result", "chorus-verdict", "chorus-judge"] as const) {
+      expect(extractFencedBlock(reply, tag)).toBeNull();
+    }
   });
 });

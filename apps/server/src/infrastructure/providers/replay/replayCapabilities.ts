@@ -1,6 +1,9 @@
 import { PERMISSION_MODE_ORDER, type ProviderCapabilities } from "@chorus/core";
 
-/** Every flag is on except image input, which the simulator does not accept. */
+/**
+ * What the simulator honours. It accepts no image input, attaches no MCP servers and runs no work
+ * after a turn ends, so those three flags are false; everything else is on.
+ */
 export function replayCapabilities(): ProviderCapabilities {
   return {
     permissionModes: [...PERMISSION_MODE_ORDER],
@@ -13,10 +16,10 @@ export function replayCapabilities(): ProviderCapabilities {
     supportsApprovals: true,
     supportsQuestions: true,
     supportsSystemPromptAppend: true,
-    supportsMcpInjection: true,
+    supportsMcpInjection: false,
     supportsImages: false,
     streamsCommandOutput: true,
-    hasBackgroundWork: true,
+    hasBackgroundWork: false,
     reportsQuota: true,
   };
 }

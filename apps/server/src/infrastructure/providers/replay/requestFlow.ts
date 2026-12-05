@@ -43,11 +43,15 @@ function markerStatus(verdict: RequestVerdict): ItemStatus {
   }
 }
 
-/** Shows the inline request marker while the user decides, then settles it with the verdict. */
+/**
+ * Shows the inline request marker while the user decides, then settles it with the verdict. A turn
+ * that is already interrupted opens no request, so it gets no marker either.
+ */
 export async function awaitRequest(
   ctx: StepContext,
   request: RuntimeRequest,
 ): Promise<RequestVerdict> {
+  if (ctx.signal.aborted) return { status: "cancelled" };
   const markerId = ctx.newId();
   ctx.ledger.publish({ type: "request", id: markerId, status: "running", requestId: request.id });
   const verdict = await ctx.requests.open(request, ctx.signal);

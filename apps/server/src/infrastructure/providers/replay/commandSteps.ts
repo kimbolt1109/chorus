@@ -38,7 +38,6 @@ export async function runCommand(ctx: StepContext, step: CommandStep): Promise<S
   const verdict = gateStep({
     mode: ctx.mode,
     kind: "command",
-    needsApproval: step.needsApproval === true,
     remembered: ctx.remembered.has(commandKey(step.command)),
   });
   if (verdict === "decline") {
@@ -79,6 +78,7 @@ export async function runCommand(ctx: StepContext, step: CommandStep): Promise<S
 export async function runFileChange(ctx: StepContext, step: FileChangeStep): Promise<StepOutcome> {
   const id = ctx.newId();
   const kind = await changeKindFor(ctx.cwd, step.path);
+  if (ctx.signal.aborted) return { kind: "stopped" };
   if (kind === "refused") {
     ctx.ledger.publish({ type: "file_change", id, status: "failed", changes: [] });
     publishNotice(ctx, `Refused to write outside the workspace: ${step.path}`, "warning");
@@ -88,7 +88,6 @@ export async function runFileChange(ctx: StepContext, step: FileChangeStep): Pro
   const verdict = gateStep({
     mode: ctx.mode,
     kind: "file_change",
-    needsApproval: step.needsApproval === true,
     remembered: ctx.remembered.has(fileKey(step.path)),
   });
   if (verdict === "decline") {

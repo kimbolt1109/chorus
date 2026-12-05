@@ -6,7 +6,6 @@ function gate(overrides: Partial<GateInput>): string {
   return gateStep({
     mode: "auto",
     kind: "command",
-    needsApproval: false,
     remembered: false,
     ...overrides,
   });
@@ -23,16 +22,15 @@ describe("gateStep", () => {
     expect(gate({ mode: "ask", kind: "file_change" })).toBe("ask");
   });
 
-  it("asks only for commands in edits mode, and for file changes marked needsApproval", () => {
+  it("asks for commands but never for file changes in edits mode", () => {
     expect(gate({ mode: "edits", kind: "command" })).toBe("ask");
     expect(gate({ mode: "edits", kind: "file_change" })).toBe("run");
-    expect(gate({ mode: "edits", kind: "file_change", needsApproval: true })).toBe("ask");
   });
 
-  it("never asks in auto or full mode, even when a step is marked needsApproval", () => {
+  it("never asks in auto or full mode", () => {
     for (const mode of ["auto", "full"] as const) {
-      expect(gate({ mode, kind: "command", needsApproval: true })).toBe("run");
-      expect(gate({ mode, kind: "file_change", needsApproval: true })).toBe("run");
+      expect(gate({ mode, kind: "command" })).toBe("run");
+      expect(gate({ mode, kind: "file_change" })).toBe("run");
     }
   });
 

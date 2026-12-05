@@ -70,12 +70,17 @@ describe("replay adapter", () => {
     });
   });
 
-  it("advertises every capability except image input and every permission mode", () => {
+  it("advertises every permission mode and only the flags it honours", () => {
     const capabilities = createReplayAdapter(REPLAY_PROFILE, makeDeps()).capabilities();
 
     expect(capabilities.permissionModes).toEqual(PERMISSION_MODE_ORDER);
     const flags = Object.entries(capabilities).filter(([key]) => key !== "permissionModes");
-    expect(flags.filter(([, value]) => value === false)).toEqual([["supportsImages", false]]);
+    expect(
+      flags
+        .filter(([, value]) => value === false)
+        .map(([key]) => key)
+        .sort(),
+    ).toEqual(["hasBackgroundWork", "supportsImages", "supportsMcpInjection"]);
   });
 
   it("rejects a profile that is not a replay profile", () => {
@@ -184,20 +189,15 @@ describe("replay adapter", () => {
     await forked.close();
   });
 
-  it("refuses to resume a session id this process never issued", async () => {
+  it("resumes a session id from an earlier process with empty history and keeps that id", async () => {
     const adapter = createReplayAdapter(REPLAY_PROFILE, makeDeps(), { stepDelayMs: 0 });
-    const error: unknown = await adapter
-      .open({
-        cwd: makeWorkspace(),
-        model: { model: "replay-fast" },
-        mode: "auto",
-        resume: { nativeSessionId: "never-issued", fork: false },
-      })
-      .then(
-        () => null,
-        (caught: unknown) => caught,
-      );
-    expect(error).toBeInstanceOf(ProviderError);
-    expect(error).toMatchObject({ failure: { code: "unknown_session" } });
+    const resumed = await adapter.open({
+      cwd: makeWorkspace(),
+      model: { model: "replay-fast" },
+      mode: "auto",
+      resume: { nativeSessionId: "from-last-run", fork: false },
+    });
+    expect(resumed.nativeSessionId()).toBe("from-last-run");
+    await resumed.close();
   });
 });

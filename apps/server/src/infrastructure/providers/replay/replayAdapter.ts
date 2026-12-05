@@ -43,8 +43,6 @@ export function createReplayAdapter(
     ...parseScenarios(options.scenarios ?? []),
     ...BUILTIN_SCENARIOS,
   ];
-  const knownSessions = new Set<string>();
-
   return {
     profile,
     capabilities: () => replayCapabilities(),
@@ -64,7 +62,7 @@ export function createReplayAdapter(
       speedFactorOf(openOptions.model.model);
       return new ReplaySession({
         profileId: profile.id,
-        nativeSessionId: resolveNativeSession(openOptions.resume, knownSessions, deps.newId),
+        nativeSessionId: resolveNativeSession(openOptions.resume, deps.newId),
         capabilities: replayCapabilities(),
         deps,
         stepDelayMs,
@@ -72,6 +70,7 @@ export function createReplayAdapter(
         cwd: openOptions.cwd,
         model: openOptions.model,
         mode: openOptions.mode,
+        role: openOptions.systemPromptAppend ?? null,
       });
     },
   };

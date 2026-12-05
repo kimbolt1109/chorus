@@ -21,6 +21,17 @@ describe("createScheduler", () => {
     expect(done).toHaveBeenCalledTimes(2);
   });
 
+  it("waits a zero delay on an immediate instead of arming a timer", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const scheduler = createScheduler({ stepDelayMs: 0, speedFactor: 1 });
+    const done = vi.fn();
+    void scheduler.tick(new AbortController().signal).then(done);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalledOnce();
+    expect(timers).not.toHaveBeenCalled();
+    timers.mockRestore();
+  });
+
   it("waits the requested delay for a scripted delay step", async () => {
     const scheduler = createScheduler({ stepDelayMs: 40, speedFactor: 1 });
     const done = vi.fn();

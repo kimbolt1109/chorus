@@ -8,9 +8,13 @@ function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 3)}...`;
 }
 
+function subjectOf(goal: string): string {
+  return goal.trim() === "" ? "the team goal" : goal.trim();
+}
+
 /** Two tasks, the second depending on the first, with non-overlapping areas. Same goal, same plan. */
 export function buildTeamPlan(goal: string): TeamPlan {
-  const subject = goal.trim() === "" ? "the team goal" : goal.trim();
+  const subject = subjectOf(goal);
   return {
     summary: `Replay plan for: ${clip(subject, SUMMARY_MAX)}`,
     tasks: [
@@ -63,15 +67,38 @@ export function planReply(goal: string): string {
   ].join("\n\n");
 }
 
+function workerResultBlock(taskId: string, action: string): string {
+  return fencedBlock("chorus-result", {
+    summary: `${action} ${taskId}.txt as the scripted output of task ${taskId}.`,
+    filesChanged: [`${taskId}.txt`],
+    checks: [],
+    openQuestions: [],
+  });
+}
+
 export function resultReply(taskId: string): string {
+  return [`Wrote ${taskId}.txt in the working directory.`, workerResultBlock(taskId, "Wrote")].join(
+    "\n\n",
+  );
+}
+
+/** The reply to a review round: the same task file, rewritten with the fixes applied. */
+export function fixReply(taskId: string): string {
   return [
-    `Wrote ${taskId}.txt in the working directory.`,
-    fencedBlock("chorus-result", {
-      summary: `Wrote ${taskId}.txt as the scripted output of task ${taskId}.`,
-      filesChanged: [`${taskId}.txt`],
-      checks: [],
-      openQuestions: [],
-    }),
+    `Applied the review fixes to ${taskId}.txt.`,
+    workerResultBlock(taskId, "Applied the review fixes to"),
+  ].join("\n\n");
+}
+
+/** Markdown only, no block: the summary the user reads before approving a finished team run. */
+export function summaryReply(goal: string): string {
+  return [
+    "## What changed",
+    `Replay summary for: ${clip(subjectOf(goal), SUMMARY_MAX)}. The scripted tasks wrote their files in the working directory.`,
+    "## What was verified",
+    "Nothing was checked against real code: the replay provider only runs scripted output.",
+    "## Open risks",
+    "Replay output is scripted, so nothing here reflects a real model.",
   ].join("\n\n");
 }
 
