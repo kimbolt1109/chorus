@@ -1,0 +1,1811 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Team run - Chorus, Paper direction</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="screens.css" />
+    <script src="../paper.js"></script>
+  </head>
+  <body>
+    <!-- @sprite -->
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <!-- Stroke icons, 24px grid, 1.5 stroke, round caps. Each page inlines this block (see tools/sync.mjs). -->
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 14.5 6-6 6 6" /></symbol>
+      <symbol id="i-chevrons-updown" viewBox="0 0 24 24">
+        <path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" />
+      </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6" /></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-corner-down" viewBox="0 0 24 24">
+        <path d="M5 5v6a3 3 0 0 0 3 3h11M14 9l5 5-5 5" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path
+          d="M3.5 7.5a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M7 3.5h6.5L18 8v11.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" />
+        <path d="M13.5 3.5V8H18" />
+      </symbol>
+      <symbol id="i-file-edit" viewBox="0 0 24 24">
+        <path d="M12.5 3.5H7a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9" />
+        <path d="m12.5 3.5 5.5 5.5h-4.5a1 1 0 0 1-1-1zM9 15.5l5.5-5.5" />
+      </symbol>
+      <symbol id="i-git-branch" viewBox="0 0 24 24">
+        <circle cx="7" cy="5.5" r="2" />
+        <circle cx="7" cy="18.5" r="2" />
+        <circle cx="17" cy="8.5" r="2" />
+        <path d="M7 7.5v9M17 10.5c0 3.2-2.6 4.5-6 5.2-1.4.3-2.6.7-4 1.3" />
+      </symbol>
+      <symbol id="i-git-merge" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="13" r="2" />
+        <path d="M6.5 7.5v9M6.5 9c0 2.5 2 4 5 4h4" />
+      </symbol>
+      <symbol id="i-git-pr" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="5.5" r="2" />
+        <circle cx="6.5" cy="18.5" r="2" />
+        <circle cx="17.5" cy="18.5" r="2" />
+        <path d="M6.5 7.5v9M17.5 16.5V10a3 3 0 0 0-3-3H12M14.5 4.5 12 7l2.5 2.5" />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
+      </symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24">
+        <path
+          d="m19 11.5-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.3 4.3l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"
+        />
+      </symbol>
+      <symbol id="i-at" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.5" />
+        <path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" />
+      </symbol>
+      <symbol id="i-slash" viewBox="0 0 24 24"><path d="M16 4 8 20" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M14.5 4.5v15" />
+      </symbol>
+      <symbol id="i-panel-left" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+        <path d="M9.5 4.5v15" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.8" />
+        <path
+          d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"
+        />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7.5V12l3 2" />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4 3 19.5h18z" />
+        <path d="M12 10v4.5M12 17.2v.01" />
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.3 7 9 4.2-1.7 7-4.8 7-9V6z" />
+        <path d="m9 12 2.2 2.2L15 10.4" />
+      </symbol>
+      <symbol id="i-list-checks" viewBox="0 0 24 24">
+        <path d="m4 7 1.5 1.5L8 6M4 15l1.5 1.5L8 14M11 7h9M11 15h9" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 24 24">
+        <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+      </symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24">
+        <path d="M14.5 5.5a4 4 0 0 0-5 5L4 16l4 4 5.5-5.5a4 4 0 0 0 5-5l-2.8 2.8-2.7-.7-.7-2.7z" />
+      </symbol>
+      <symbol id="i-user-single" viewBox="0 0 24 24">
+        <circle cx="12" cy="8.5" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <circle cx="9" cy="8.5" r="3" />
+        <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.8a3 3 0 0 1 0 5.4M17.5 14a5.5 5.5 0 0 1 3 5" />
+      </symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24">
+        <rect x="5" y="8" width="14" height="10" rx="3" />
+        <path d="M12 8V5M9.5 12.5v1M14.5 12.5v1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10.5" width="14" height="9" rx="2" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+      </symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24">
+        <rect x="7" y="3.5" width="10" height="17" rx="2" />
+        <path d="M11 17.5h2" />
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" />
+        <path
+          d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5C9.6 18.1 8.5 15.2 8.5 12S9.6 5.9 12 3.5z"
+        />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+        <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path
+          d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5v3.6H14M6.5 20.5v-3.6H10"
+        />
+      </symbol>
+      <symbol id="i-grip" viewBox="0 0 24 24">
+        <path
+          d="M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01"
+          stroke-width="2.6"
+        />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.5" />
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path d="m4.5 19.5.8-3.8L15.8 5.2a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.3 18.7z" />
+        <path d="m14 7 3 3" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.5 11v5M13.5 11v5" />
+      </symbol>
+      <symbol id="i-external" viewBox="0 0 24 24">
+        <path
+          d="M14 4.5h5.5V10M19.5 4.5 11 13M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4"
+        />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 3.5 6 13h5l-1 7.5L18 11h-5z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
+      </symbol>
+      <symbol id="i-board" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="5" height="15" rx="1.5" />
+        <rect x="10.5" y="4.5" width="5" height="9" rx="1.5" />
+        <rect x="17.5" y="4.5" width="3" height="12" rx="1.2" />
+      </symbol>
+      <symbol id="i-message" viewBox="0 0 24 24">
+        <path
+          d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"
+        />
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" />
+      </symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24">
+        <path d="M4.5 17a8 8 0 1 1 15 0M12 13l3.5-4" />
+      </symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24">
+        <path d="M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2" />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <circle cx="9" cy="10" r="1.5" />
+        <path d="m5 17 4.5-4.5L13 16l3-3 4 4" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></symbol>
+      <symbol id="i-hourglass" viewBox="0 0 24 24">
+        <path d="M7 4h10M7 20h10M8 4c0 4 4 5 4 8s-4 4-4 8M16 4c0 4-4 5-4 8s4 4 4 8" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path
+          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+        />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4.5 7h15M4.5 12h15M4.5 17h15" /></symbol>
+    </svg>
+    <!-- @end sprite -->
+
+    <div class="app">
+      <!-- @include sidebar active=run-usage -->
+      <aside class="sidebar" aria-label="Workspace">
+        <div class="sidebar-head">
+          <a class="brand" href="../index.html" aria-label="Chorus, back to the gallery">
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 9.5v5M9.5 5.5v13M14.5 8v8M19 10.5v3" />
+            </svg>
+            Chorus
+          </a>
+          <button class="icon-btn" type="button" aria-label="New thread">
+            <svg class="icon"><use href="#i-plus" /></svg>
+          </button>
+          <button class="icon-btn" type="button" aria-label="Hide sidebar">
+            <svg class="icon"><use href="#i-panel-left" /></svg>
+          </button>
+        </div>
+
+        <a class="sidebar-search" href="palette.html">
+          <svg class="icon"><use href="#i-search" /></svg>
+          <span class="grow">Search</span>
+          <span class="kbd-group"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">K</kbd></span>
+        </a>
+
+        <nav class="sidebar-scroll scroll" aria-label="Projects and team runs">
+          <section class="nav-section" aria-labelledby="nav-projects">
+            <div class="nav-title">
+              <span class="grow" id="nav-projects">Projects</span>
+              <button class="icon-btn" type="button" aria-label="Add project">
+                <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+              </button>
+            </div>
+
+            <button class="nav-item" type="button" aria-expanded="true">
+              <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="nav-label">chorus</span>
+              <span class="nav-trail">6</span>
+            </button>
+            <div class="nav-children">
+              <a class="nav-item nav-item-thread" href="workspace.html" data-nav="thread-reconnect">
+                <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+                <span class="nav-label">Reconnect replays events twice</span>
+                <span class="nav-trail"
+                  ><span class="badge badge-warning" role="img" aria-label="Needs approval"
+                    ><svg class="icon"><use href="#i-shield" /></svg></span
+                ></span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#approval-keys"
+                data-nav="thread-approval"
+              >
+                <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+                <span class="nav-label">Rework approval card keys</span>
+                <span class="nav-trail"
+                  ><span class="spinner" role="img" aria-label="Running"></span
+                ></span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#usage-meters"
+                data-nav="thread-usage"
+              >
+                <span class="pglyph" data-provider="agy" aria-label="Antigravity">A</span>
+                <span class="nav-label">Usage meters in the sidebar</span>
+                <span class="nav-trail">2h</span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#flaky-seq"
+                data-nav="thread-flaky"
+              >
+                <span class="pglyph" data-provider="codex" aria-label="Codex">X</span>
+                <span class="nav-label">Fix flaky seq test on CI</span>
+                <span class="nav-trail">Mon</span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#retention-adr"
+                data-nav="thread-adr"
+              >
+                <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+                <span class="nav-label">Draft ADR for event retention</span>
+                <span class="nav-trail">Mon</span>
+              </a>
+              <a
+                class="nav-item nav-item-thread"
+                href="workspace.html#pty-windows"
+                data-nav="thread-pty"
+              >
+                <span class="pglyph" data-provider="claude" aria-label="Claude">C</span>
+                <span class="nav-label">Explore pty on Windows</span>
+                <span class="nav-trail">Dec 2</span>
+              </a>
+            </div>
+
+            <button class="nav-item" type="button" aria-expanded="false">
+              <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="nav-label">paperline-api</span>
+              <span class="nav-trail">3</span>
+            </button>
+            <button class="nav-item" type="button" aria-expanded="false">
+              <svg class="icon icon-sm chevron"><use href="#i-chevron-right" /></svg>
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="nav-label">dotfiles</span>
+              <span class="nav-trail">1</span>
+            </button>
+          </section>
+
+          <section class="nav-section" aria-labelledby="nav-runs">
+            <div class="nav-title">
+              <span class="grow" id="nav-runs">Team runs</span>
+              <button class="icon-btn" type="button" aria-label="Start a team run">
+                <svg class="icon icon-sm"><use href="#i-plus" /></svg>
+              </button>
+            </div>
+            <a class="nav-item" href="team.html" data-nav="run-usage" aria-current="page">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Usage-aware routing</span>
+              <span class="nav-trail"
+                ><span class="spinner" role="img" aria-label="Running"></span>1 of 7</span
+              >
+            </a>
+            <a class="nav-item" href="team.html#plan" data-nav="run-pairing">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Remote pairing flow</span>
+              <span class="nav-trail"><span class="badge badge-warning">Plan</span></span>
+            </a>
+            <a class="nav-item" href="team.html#final" data-nav="run-compaction">
+              <svg class="icon"><use href="#i-users" /></svg>
+              <span class="nav-label">Event store compaction</span>
+              <span class="nav-trail"
+                ><svg class="icon icon-sm" style="color: var(--success-solid)">
+                  <use href="#i-check" /></svg
+                >Fri</span
+              >
+            </a>
+          </section>
+        </nav>
+
+        <div class="sidebar-foot">
+          <section class="usage" aria-labelledby="usage-title">
+            <div class="usage-title"><span id="usage-title">Subscription usage</span></div>
+            <div class="usage-row" data-provider="claude">
+              <span class="pglyph" aria-hidden="true">C</span>
+              <span class="usage-name">Claude</span>
+              <span class="usage-value">64%</span>
+              <div
+                class="meter"
+                data-provider="claude"
+                style="--value: 64"
+                role="meter"
+                aria-label="Claude 5-hour window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="64"
+              >
+                <i></i>
+              </div>
+              <span class="usage-sub">5-hour window, resets in 2h 41m</span>
+            </div>
+            <div class="usage-row" data-provider="codex">
+              <span class="pglyph" aria-hidden="true">X</span>
+              <span class="usage-name">Codex</span>
+              <span class="usage-value">82%</span>
+              <div
+                class="meter"
+                data-provider="codex"
+                data-level="high"
+                style="--value: 82"
+                role="meter"
+                aria-label="Codex weekly window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="82"
+              >
+                <i></i>
+              </div>
+              <span class="usage-sub">Weekly, resets Mon 09:00</span>
+            </div>
+            <div class="usage-row" data-provider="agy">
+              <span class="pglyph" aria-hidden="true">A</span>
+              <span class="usage-name">Antigravity</span>
+              <span class="usage-value">38%</span>
+              <div
+                class="meter"
+                data-provider="agy"
+                style="--value: 38"
+                role="meter"
+                aria-label="Antigravity Gemini pool"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="38"
+              >
+                <i></i>
+              </div>
+              <span class="usage-sub">Gemini pool, resets in 4h 05m</span>
+            </div>
+          </section>
+          <div class="foot-actions">
+            <a
+              class="btn btn-ghost btn-sm grow"
+              style="justify-content: flex-start"
+              href="settings.html"
+            >
+              <svg class="icon"><use href="#i-sliders" /></svg>
+              Settings
+            </a>
+            <button
+              class="icon-btn theme-toggle"
+              type="button"
+              data-theme-toggle
+              aria-label="Switch to dark theme"
+            >
+              <svg class="icon icon-moon"><use href="#i-moon" /></svg>
+              <svg class="icon icon-sun"><use href="#i-sun" /></svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+      <!-- @end include -->
+
+      <main class="main" aria-label="Team run">
+        <header class="topbar">
+          <span class="meta">chorus</span>
+          <svg class="icon icon-sm faint"><use href="#i-chevron-right" /></svg>
+          <span
+            class="topbar-title"
+            style="font-family: var(--font-sans); font-size: var(--fs-ui); font-weight: 500"
+            >Team run</span
+          >
+          <span class="chip"
+            ><svg class="icon"><use href="#i-git-branch" /></svg
+            ><span>chorus/run-7f3/integration</span></span
+          >
+          <div class="topbar-actions">
+            <button class="btn btn-ghost btn-sm" type="button">
+              <svg class="icon icon-sm"><use href="#i-pause" /></svg>Pause
+            </button>
+            <button class="btn btn-ghost btn-sm btn-danger" type="button">Cancel run</button>
+            <button class="icon-btn" type="button" aria-label="More run actions">
+              <svg class="icon"><use href="#i-more" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="team-scroll scroll">
+          <div class="team-inner">
+            <section class="run-head" aria-label="Run summary">
+              <h1>Usage-aware routing</h1>
+              <p class="run-goal">
+                Route work away from any subscription above 85% usage, and show live quota meters in
+                the sidebar.
+              </p>
+            </section>
+
+            <div class="phases">
+              <div class="tabs" role="tablist" aria-label="Run phase" data-hash>
+                <button
+                  class="tab"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  aria-controls="phase-plan"
+                  data-key="plan"
+                >
+                  <span class="phase-mark is-gate"></span>Plan approval
+                </button>
+                <button
+                  class="tab"
+                  role="tab"
+                  type="button"
+                  aria-selected="true"
+                  aria-controls="phase-running"
+                  data-key="running"
+                >
+                  <span class="phase-mark is-current"></span>Running
+                </button>
+                <button
+                  class="tab"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  aria-controls="phase-final"
+                  data-key="final"
+                >
+                  <span class="phase-mark is-gate"></span>Final approval
+                </button>
+              </div>
+              <span class="meta">Preview: each tab is one moment of the same run.</span>
+            </div>
+
+            <!-- ============================================================ PLAN -->
+            <section
+              id="phase-plan"
+              role="tabpanel"
+              aria-label="Plan approval"
+              hidden
+              class="stack stack-lg"
+              style="flex: 1"
+            >
+              <dl class="run-meta">
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span class="badge badge-warning"
+                      ><svg class="icon"><use href="#i-hourglass" /></svg>Awaiting plan
+                      approval</span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Planning took</dt>
+                  <dd class="numeral">00:03:12</dd>
+                </div>
+                <div>
+                  <dt>Conductor</dt>
+                  <dd>
+                    <span class="pbadge" data-provider="claude"
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="pbadge-model">high</span></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Quota used so far</dt>
+                  <dd>
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="claude" aria-hidden="true">C</span
+                      >2%</span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Base</dt>
+                  <dd>
+                    <span class="chip"
+                      ><svg class="icon"><use href="#i-git-branch" /></svg
+                      ><span>main @ 4be19c2</span></span
+                    >
+                  </dd>
+                </div>
+              </dl>
+
+              <div class="plan-grid">
+                <div class="stack stack-lg">
+                  <section class="plan-summary" aria-label="Conductor summary">
+                    <div class="section-title">
+                      <h2>The plan</h2>
+                      <span class="meta"
+                        >7 tasks, 3 providers, about 55 minutes if nothing fails</span
+                      >
+                    </div>
+                    <p>
+                      Usage becomes a first-class event in core, two adapters feed it, and the
+                      router consults it before it assigns anything. The sidebar meters read the
+                      same snapshot, so what you see is what routing uses.
+                    </p>
+                    <ul class="risks" aria-label="Risks the conductor flagged">
+                      <li>
+                        <svg class="icon icon-sm"><use href="#i-alert" /></svg>Codex does not report
+                        reset times on every event, so its meter may show "resets soon" until the
+                        next full snapshot.
+                      </li>
+                      <li>
+                        <svg class="icon icon-sm"><use href="#i-alert" /></svg>The router task is
+                        the only hard one. It runs as best of 2 so a judge can compare approaches.
+                      </li>
+                    </ul>
+                  </section>
+
+                  <ol class="plan-tasks" aria-label="Planned tasks">
+                    <li class="plan-task">
+                      <span class="pt-num">1</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Define the usage snapshot reducer
+                          <span class="chip"><span>usage-model</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Add UsageSnapshot windows and a pure reducer that folds usage.updated
+                          events per profile, with tests for window rollover.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="2"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >medium</span
+                          >
+                          <span class="badge"
+                            ><svg class="icon"><use href="#i-user-single" /></svg>solo</span
+                          >
+                          <span class="pt-deps">No dependencies</span>
+                          <span class="chip"><span>packages/core/src/usage/</span></span>
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5<span
+                            class="pill-meta"
+                            >high</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                    <li class="plan-task">
+                      <span class="pt-num">2</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Read Claude usage windows
+                          <span class="chip"><span>claude-usage-adapter</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Parse the 5-hour and weekly windows Claude Code reports and map them onto
+                          UsageSnapshot, including reset times.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="2"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >medium</span
+                          >
+                          <span class="badge"
+                            ><svg class="icon"><use href="#i-user-single" /></svg>solo</span
+                          >
+                          <span class="pt-deps"
+                            >After <span class="chip"><span>usage-model</span></span></span
+                          >
+                          <span class="chip"
+                            ><span>apps/server/src/infrastructure/claude/</span></span
+                          >
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="codex">
+                          <span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol<span
+                            class="pill-meta"
+                            >high</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                    <li class="plan-task">
+                      <span class="pt-num">3</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Map Codex rate-limit events
+                          <span class="chip"><span>codex-usage-adapter</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Translate Codex rate-limit notifications into the same windows, and fall
+                          back to the last full snapshot when a reset time is missing.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="2"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >medium</span
+                          >
+                          <span class="badge"
+                            ><svg class="icon"><use href="#i-user-single" /></svg>solo</span
+                          >
+                          <span class="pt-deps"
+                            >After <span class="chip"><span>usage-model</span></span></span
+                          >
+                          <span class="chip"
+                            ><span>apps/server/src/infrastructure/codex/</span></span
+                          >
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5<span
+                            class="pill-meta"
+                            >high</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                    <li class="plan-task">
+                      <span class="pt-num">4</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Skip profiles above the cutoff
+                          <span class="chip"><span>router-cutoff</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Make the routing policy skip a profile whose busiest window is at or above
+                          the cutoff, and spread equal candidates by remaining quota.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="3"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >hard</span
+                          >
+                          <span class="badge badge-info"
+                            ><svg class="icon"><use href="#i-layers" /></svg>best of 2</span
+                          >
+                          <span class="pt-deps"
+                            >After <span class="chip"><span>usage-model</span></span></span
+                          >
+                          <span class="chip"><span>apps/server/src/domain/routing/</span></span>
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="codex">
+                          <span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol<span
+                            class="pill-meta"
+                            >max</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                        <button class="assignee" type="button" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>Opus 5.5<span
+                            class="pill-meta"
+                            >high</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                    <li class="plan-task">
+                      <span class="pt-num">5</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Show quota meters in the sidebar
+                          <span class="chip"><span>usage-meters-ui</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Render one meter per provider from the snapshot, with the reset time and a
+                          warning state near the cutoff.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="2"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >medium</span
+                          >
+                          <span class="badge"
+                            ><svg class="icon"><use href="#i-user-single" /></svg>solo</span
+                          >
+                          <span class="pt-deps"
+                            >After <span class="chip"><span>usage-model</span></span></span
+                          >
+                          <span class="chip"><span>apps/web/src/features/usage/</span></span>
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="agy">
+                          <span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon<span
+                            class="pill-meta"
+                            >high</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                    <li class="plan-task">
+                      <span class="pt-num">6</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Cover cutoff routing end to end
+                          <span class="chip"><span>routing-tests</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Boot createApp with fake adapters at 79%, 85% and 100% usage and assert
+                          which profile each difficulty lands on.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="2"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >medium</span
+                          >
+                          <span class="badge"
+                            ><svg class="icon"><use href="#i-user-single" /></svg>solo</span
+                          >
+                          <span class="pt-deps"
+                            >After <span class="chip"><span>claude-usage-adapter</span></span
+                            ><span class="chip"><span>codex-usage-adapter</span></span
+                            ><span class="chip"><span>router-cutoff</span></span></span
+                          >
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="codex">
+                          <span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol<span
+                            class="pill-meta"
+                            >high</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                    <li class="plan-task">
+                      <span class="pt-num">7</span>
+                      <div class="pt-main">
+                        <div class="pt-title">
+                          Document windows and the cutoff
+                          <span class="chip"><span>usage-docs</span></span>
+                        </div>
+                        <p class="pt-brief">
+                          Explain the usage windows, how the cutoff is chosen, and where to change
+                          it, with one screenshot of the meters.
+                        </p>
+                        <div class="pt-meta">
+                          <span class="difficulty" data-level="1"
+                            ><span class="difficulty-bars" aria-hidden="true"
+                              ><i></i><i></i><i></i><i></i></span
+                            >easy</span
+                          >
+                          <span class="badge"
+                            ><svg class="icon"><use href="#i-user-single" /></svg>solo</span
+                          >
+                          <span class="pt-deps"
+                            >After <span class="chip"><span>router-cutoff</span></span></span
+                          >
+                          <span class="chip"><span>docs/usage.md</span></span>
+                        </div>
+                      </div>
+                      <div class="pt-side">
+                        <button class="assignee" type="button" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>Haiku 5.5<span
+                            class="pill-meta"
+                            >low</span
+                          ><svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                        </button>
+                      </div>
+                    </li>
+                  </ol>
+                </div>
+
+                <aside class="plan-side" aria-label="Plan overview">
+                  <section>
+                    <div class="section-title"><h2>Order of work</h2></div>
+                    <div class="waves">
+                      <div class="wave">
+                        <span class="wave-label">Starts now</span>
+                        <div class="row">
+                          <span class="chip"><span>usage-model</span></span>
+                        </div>
+                      </div>
+                      <div class="wave">
+                        <span class="wave-label">After usage-model, in parallel</span>
+                        <div class="row">
+                          <span class="chip"><span>claude-usage-adapter</span></span
+                          ><span class="chip"><span>codex-usage-adapter</span></span
+                          ><span class="chip"><span>router-cutoff</span></span
+                          ><span class="chip"><span>usage-meters-ui</span></span>
+                        </div>
+                      </div>
+                      <div class="wave">
+                        <span class="wave-label">After the adapters and the router</span>
+                        <div class="row">
+                          <span class="chip"><span>routing-tests</span></span
+                          ><span class="chip"><span>usage-docs</span></span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                  <section>
+                    <div class="section-title">
+                      <h2>Expected quota use</h2>
+                      <span class="meta">tick marks the 85% cutoff</span>
+                    </div>
+                    <div class="stack stack-sm">
+                      <div class="meter-row">
+                        <span class="meter-label">Claude, 5-hour</span
+                        ><span class="meter-value">64% to about 78%</span>
+                        <div class="meter meter-cutoff" data-provider="claude" style="--value: 78">
+                          <i></i>
+                        </div>
+                      </div>
+                      <div class="meter-row">
+                        <span class="meter-label">Codex, weekly</span
+                        ><span class="meter-value">82% to about 88%</span>
+                        <div
+                          class="meter meter-cutoff"
+                          data-provider="codex"
+                          data-level="high"
+                          style="--value: 88"
+                        >
+                          <i></i>
+                        </div>
+                      </div>
+                      <div class="meter-row">
+                        <span class="meter-label">Antigravity, Gemini pool</span
+                        ><span class="meter-value">38% to about 44%</span>
+                        <div class="meter meter-cutoff" data-provider="agy" style="--value: 44">
+                          <i></i>
+                        </div>
+                      </div>
+                    </div>
+                    <p class="callout callout-warning" style="margin-top: var(--space-3)">
+                      <svg class="icon"><use href="#i-alert" /></svg
+                      ><span
+                        >Codex may cross your 85% cutoff mid-run. Tasks 4 and 6 would then move to
+                        Claude.</span
+                      >
+                    </p>
+                  </section>
+                  <section>
+                    <div class="section-title">
+                      <h2>Run options</h2>
+                      <button class="btn btn-ghost btn-sm" type="button" style="margin-left: auto">
+                        Change
+                      </button>
+                    </div>
+                    <dl class="kv">
+                      <dt>Tasks at once</dt>
+                      <dd>3</dd>
+                      <dt>Reviewers per task</dt>
+                      <dd>2, other providers</dd>
+                      <dt>Review rounds</dt>
+                      <dd>up to 3</dd>
+                      <dt>Passing score</dt>
+                      <dd>80</dd>
+                      <dt>Final approval</dt>
+                      <dd>required</dd>
+                    </dl>
+                  </section>
+                </aside>
+              </div>
+
+              <div class="gate-bar" role="group" aria-label="Plan decision">
+                <div class="gate-bar-inner">
+                  <div class="field">
+                    <label class="field-label" for="plan-feedback">Notes for the conductor</label>
+                    <textarea
+                      class="textarea"
+                      id="plan-feedback"
+                      rows="1"
+                      style="min-height: 44px; height: 44px"
+                      placeholder="Required to reject. Also sent with Edit, for example: split task 4 into smaller diffs."
+                    ></textarea>
+                  </div>
+                  <div class="gate-actions">
+                    <button class="btn btn-ghost btn-danger btn-lg" type="button">Reject</button>
+                    <button class="btn btn-secondary btn-lg" type="button">
+                      <svg class="icon"><use href="#i-pencil" /></svg>Edit plan
+                    </button>
+                    <button class="btn btn-primary btn-lg" type="button">
+                      <svg class="icon"><use href="#i-check" /></svg>Approve plan
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ======================================================== RUNNING -->
+            <section id="phase-running" role="tabpanel" aria-label="Running" class="stack stack-lg">
+              <dl class="run-meta">
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span class="badge badge-ink"
+                      ><span class="dot dot-live" style="background: var(--text-inverse)"></span
+                      >Running</span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Elapsed</dt>
+                  <dd class="numeral" aria-live="off">00:41:07</dd>
+                </div>
+                <div>
+                  <dt>Conductor</dt>
+                  <dd>
+                    <span class="pbadge" data-provider="claude"
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="pbadge-model">high</span></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Quota used by this run</dt>
+                  <dd>
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="claude" aria-hidden="true">C</span
+                      >12%</span
+                    >
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="codex" aria-hidden="true">X</span
+                      >9%</span
+                    >
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="agy" aria-hidden="true">A</span>4%</span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Tasks</dt>
+                  <dd>
+                    <span class="numeral">1</span
+                    ><span class="faint" style="font-weight: 400">of 7 merged</span>
+                  </dd>
+                </div>
+              </dl>
+
+              <section aria-label="Task board">
+                <div class="board">
+                  <div class="lane">
+                    <div class="lane-head">Waiting <span class="count">2</span></div>
+                    <article class="task-card is-waiting">
+                      <div class="task-card-top">
+                        <span class="chip"><span>routing-tests</span></span>
+                      </div>
+                      <div class="task-title">Cover cutoff routing end to end</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="codex"
+                          ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol</span
+                        >
+                      </div>
+                      <div class="task-foot">
+                        <svg class="icon icon-sm"><use href="#i-hourglass" /></svg>Needs 3 more
+                        tasks
+                      </div>
+                    </article>
+                    <article class="task-card is-waiting">
+                      <div class="task-card-top">
+                        <span class="chip"><span>usage-docs</span></span>
+                      </div>
+                      <div class="task-title">Document windows and the cutoff</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Haiku 5.5</span
+                        >
+                      </div>
+                      <div class="task-foot">
+                        <svg class="icon icon-sm"><use href="#i-hourglass" /></svg>Needs
+                        router-cutoff
+                      </div>
+                    </article>
+                  </div>
+
+                  <div class="lane">
+                    <div class="lane-head">Working <span class="count">3</span></div>
+                    <article class="task-card">
+                      <div class="task-card-top">
+                        <span class="chip"><span>codex-usage-adapter</span></span>
+                      </div>
+                      <div class="task-title">Map Codex rate-limit events</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5</span
+                        >
+                      </div>
+                      <div
+                        class="meter meter-thin"
+                        style="--value: 60"
+                        role="meter"
+                        aria-label="Reported progress"
+                        aria-valuenow="60"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                      >
+                        <i></i>
+                      </div>
+                      <div class="task-foot">
+                        <span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>Step 3 of 5</span
+                        ><span class="spacer"></span><span>00:19:48</span>
+                      </div>
+                    </article>
+                    <article class="task-card">
+                      <div class="task-card-top">
+                        <span class="chip"><span>router-cutoff</span></span
+                        ><span class="badge badge-info"
+                          ><svg class="icon"><use href="#i-layers" /></svg>best of 2</span
+                        >
+                      </div>
+                      <div class="task-title">Skip profiles above the cutoff</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="codex"
+                          ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol</span
+                        >
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5</span
+                        >
+                      </div>
+                      <div class="task-foot">
+                        <span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>2 of 2 working</span
+                        ><span class="spacer"></span><span>00:24:03</span>
+                      </div>
+                    </article>
+                    <article class="task-card">
+                      <div class="task-card-top">
+                        <span class="chip"><span>usage-meters-ui</span></span>
+                      </div>
+                      <div class="task-title">Show quota meters in the sidebar</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="agy"
+                          ><span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon</span
+                        >
+                      </div>
+                      <div
+                        class="meter meter-thin"
+                        style="--value: 40"
+                        role="meter"
+                        aria-label="Reported progress"
+                        aria-valuenow="40"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                      >
+                        <i></i>
+                      </div>
+                      <div class="task-foot">
+                        <span class="status status-warning"
+                          ><svg class="icon"><use href="#i-message" /></svg>Asked a question</span
+                        ><span class="spacer"></span><span>00:17:30</span>
+                      </div>
+                    </article>
+                  </div>
+
+                  <div class="lane">
+                    <div class="lane-head">In review <span class="count">1</span></div>
+                    <article class="task-card">
+                      <div class="task-card-top">
+                        <span class="chip"><span>claude-usage-adapter</span></span>
+                      </div>
+                      <div class="task-title">Read Claude usage windows</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="codex"
+                          ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol</span
+                        >
+                      </div>
+                      <div class="task-foot">
+                        <span class="badge">Round 1 of 3</span><span class="spacer"></span
+                        ><span class="status status-danger"
+                          ><svg class="icon"><use href="#i-x" /></svg>71, fail</span
+                        >
+                      </div>
+                      <div class="task-foot">
+                        <span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>1 reviewer still
+                          reading</span
+                        >
+                      </div>
+                    </article>
+                  </div>
+
+                  <div class="lane">
+                    <div class="lane-head">Merged <span class="count">1</span></div>
+                    <article class="task-card is-done">
+                      <div class="task-card-top">
+                        <span class="chip"><span>usage-model</span></span>
+                      </div>
+                      <div class="task-title">Define the usage snapshot reducer</div>
+                      <div class="task-assignees">
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5</span
+                        >
+                      </div>
+                      <div class="task-foot">
+                        <span class="status status-success"
+                          ><svg class="icon"><use href="#i-git-merge" /></svg>Merged, 92 and
+                          88</span
+                        ><span class="spacer"></span><span>00:12:56</span>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </section>
+
+              <div class="split-main">
+                <section class="stack-panel" aria-label="Reviews">
+                  <div class="panel-title">
+                    <h2>Reviews</h2>
+                    <span class="meta"
+                      >Every reviewer runs on a different provider than the worker</span
+                    >
+                  </div>
+                  <div class="verdicts">
+                    <article class="verdict" data-provider="claude">
+                      <header class="verdict-head">
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5 reviewing</span
+                        >
+                        <span class="chip"><span>claude-usage-adapter</span></span>
+                        <span class="badge">Round 1 of 3</span>
+                        <div class="verdict-score">
+                          <span class="badge badge-danger"
+                            ><svg class="icon"><use href="#i-x" /></svg>Fail</span
+                          ><span class="score">71<small>/100</small></span>
+                        </div>
+                      </header>
+                      <p class="verdict-summary">
+                        The window mapping is right and well tested, but reset times are read as
+                        local time, which will be wrong for anyone not on UTC. One major issue
+                        blocks the pass.
+                      </p>
+                      <div class="issues">
+                        <div class="issue">
+                          <span class="sev sev-major">Major</span>
+                          <div>
+                            <span class="chip"
+                              ><span>apps/server/src/infrastructure/claude/usage.ts:88</span></span
+                            ><br />Parses <code>resets_at</code> with
+                            <code>new Date(value)</code> and no zone. Claude Code prints local time
+                            without an offset on Windows, so the meter would show the wrong
+                            countdown.
+                          </div>
+                        </div>
+                        <div class="issue">
+                          <span class="sev sev-minor">Minor</span>
+                          <div>
+                            <span class="chip"><span>usage.test.ts:41</span></span
+                            ><br />The fixture only covers the 5-hour window. Add one with the
+                            weekly window and a missing reset time.
+                          </div>
+                        </div>
+                        <div class="issue">
+                          <span class="sev sev-nit">Nit</span>
+                          <div>
+                            <span class="chip"><span>usage.ts:112</span></span
+                            ><br />Rename <code>mapWin</code> to <code>mapWindow</code>.
+                          </div>
+                        </div>
+                      </div>
+                      <footer class="verdict-foot">
+                        <svg class="icon icon-sm"><use href="#i-corner-down" /></svg>Sent back to
+                        the Codex worker. It acknowledged and is fixing it.
+                      </footer>
+                    </article>
+
+                    <article class="verdict is-pending">
+                      <header class="verdict-head">
+                        <span class="pbadge" data-provider="agy"
+                          ><span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon
+                          reviewing</span
+                        >
+                        <span class="chip"><span>claude-usage-adapter</span></span>
+                        <span class="badge">Round 1 of 3</span>
+                        <div class="verdict-score">
+                          <span class="status"
+                            ><span class="spinner" aria-hidden="true"></span>Reading the diff</span
+                          >
+                        </div>
+                      </header>
+                      <div class="stack stack-sm">
+                        <span class="skeleton" style="width: 92%"></span
+                        ><span class="skeleton" style="width: 68%"></span>
+                      </div>
+                    </article>
+
+                    <article class="verdict" data-provider="codex">
+                      <header class="verdict-head">
+                        <span class="pbadge" data-provider="codex"
+                          ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol
+                          reviewing</span
+                        >
+                        <span class="chip"><span>usage-model</span></span>
+                        <span class="badge">Round 1 of 3</span>
+                        <div class="verdict-score">
+                          <span class="badge badge-success"
+                            ><svg class="icon"><use href="#i-check" /></svg>Pass</span
+                          ><span class="score">92<small>/100</small></span>
+                        </div>
+                      </header>
+                      <p class="verdict-summary">
+                        Small, pure and well covered. The rollover test catches the off-by-one at
+                        the window boundary.
+                      </p>
+                      <div class="issues">
+                        <div class="issue">
+                          <span class="sev sev-nit">Nit</span>
+                          <div>
+                            <span class="chip"
+                              ><span>packages/core/src/usage/reduceUsage.ts:57</span></span
+                            ><br />A comment could say why a window with no reset time is kept
+                            rather than dropped.
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+
+                    <article class="verdict" data-provider="agy">
+                      <header class="verdict-head">
+                        <span class="pbadge" data-provider="agy"
+                          ><span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon
+                          reviewing</span
+                        >
+                        <span class="chip"><span>usage-model</span></span>
+                        <span class="badge">Round 1 of 3</span>
+                        <div class="verdict-score">
+                          <span class="badge badge-success"
+                            ><svg class="icon"><use href="#i-check" /></svg>Pass</span
+                          ><span class="score">88<small>/100</small></span>
+                        </div>
+                      </header>
+                      <p class="verdict-summary">
+                        Matches the acceptance list. Window rollover and a missing reset time are
+                        both tested.
+                      </p>
+                      <div class="issues">
+                        <div class="issue">
+                          <span class="sev sev-minor">Minor</span>
+                          <div>
+                            <span class="chip"><span>reduceUsage.test.ts:23</span></span
+                            ><br />Two tests share one fixture and depend on run order. Build the
+                            snapshot inside each test.
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  </div>
+                </section>
+
+                <div class="stack stack-lg">
+                  <section class="stack-panel" aria-label="Agents">
+                    <div class="panel-title">
+                      <h2>Agents</h2>
+                      <span class="meta">7 active</span>
+                    </div>
+                    <ul>
+                      <li class="agent-row" data-provider="claude">
+                        <span class="pglyph" aria-hidden="true">C</span
+                        ><span class="agent-name">Conductor</span
+                        ><span class="status"><span class="dot"></span>Idle</span
+                        ><span class="agent-activity">Opus 5.5 is waiting for reviews</span>
+                      </li>
+                      <li class="agent-row" data-provider="claude">
+                        <span class="pglyph" aria-hidden="true">C</span
+                        ><span class="agent-name">Worker, codex-usage-adapter</span
+                        ><span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>Working</span
+                        ><span class="agent-activity">Sonnet 5.5 is running the adapter tests</span>
+                      </li>
+                      <li class="agent-row" data-provider="codex">
+                        <span class="pglyph" aria-hidden="true">X</span
+                        ><span class="agent-name">Worker, router-cutoff (a)</span
+                        ><span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>Working</span
+                        ><span class="agent-activity"
+                          >GPT-6.2 Sol is editing routing/pickProfile.ts</span
+                        >
+                      </li>
+                      <li class="agent-row" data-provider="claude">
+                        <span class="pglyph" aria-hidden="true">C</span
+                        ><span class="agent-name">Worker, router-cutoff (b)</span
+                        ><span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>Working</span
+                        ><span class="agent-activity">Opus 5.5 is reading the routing table</span>
+                      </li>
+                      <li class="agent-row" data-provider="agy">
+                        <span class="pglyph" aria-hidden="true">A</span
+                        ><span class="agent-name">Worker, usage-meters-ui</span
+                        ><span class="status status-warning"
+                          ><svg class="icon"><use href="#i-message" /></svg>Waiting</span
+                        ><span class="agent-activity"
+                          >Gemini 4 Neon asked the conductor a question</span
+                        >
+                      </li>
+                      <li class="agent-row" data-provider="claude">
+                        <span class="pglyph" aria-hidden="true">C</span
+                        ><span class="agent-name">Reviewer, claude-usage-adapter</span
+                        ><span class="status status-success"
+                          ><svg class="icon"><use href="#i-check" /></svg>Done</span
+                        ><span class="agent-activity">Opus 5.5 submitted a verdict</span>
+                      </li>
+                      <li class="agent-row" data-provider="agy">
+                        <span class="pglyph" aria-hidden="true">A</span
+                        ><span class="agent-name">Reviewer, claude-usage-adapter</span
+                        ><span class="status"
+                          ><span class="spinner" aria-hidden="true"></span>Reviewing</span
+                        ><span class="agent-activity">Gemini 4 Neon is reading the diff</span>
+                      </li>
+                    </ul>
+                  </section>
+
+                  <section class="stack-panel" aria-label="Team conversation">
+                    <div class="panel-title">
+                      <h2>Team conversation</h2>
+                      <span class="meta">Agents talk here. You can too.</span>
+                    </div>
+                    <div class="feed">
+                      <div
+                        class="feed-scroll scroll"
+                        role="log"
+                        aria-live="polite"
+                        data-stick-bottom
+                      >
+                        <div class="feed-event">
+                          <svg class="icon"><use href="#i-git-merge" /></svg>usage-model merged into
+                          chorus/run-7f3/integration<span class="spacer"></span><span>10:36</span>
+                        </div>
+                        <div class="feed-msg" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>
+                          <div class="feed-head">
+                            <strong>Sonnet 5.5, codex-usage-adapter</strong
+                            ><span class="to"
+                              >to everyone
+                              <svg class="icon"><use href="#i-arrow-right" /></svg></span
+                            ><span>10:44</span>
+                          </div>
+                          <div class="feed-body">
+                            Codex rate-limit events carry <code>used_percent</code> per window. I am
+                            mapping them to the <code>5h</code> and <code>weekly</code> windows from
+                            usage-model.
+                          </div>
+                        </div>
+                        <div class="feed-msg is-question" data-provider="agy">
+                          <span class="pglyph" aria-hidden="true">A</span>
+                          <div class="feed-head">
+                            <strong>Gemini 4 Neon, usage-meters-ui</strong
+                            ><span class="to"
+                              >asked the conductor
+                              <svg class="icon"><use href="#i-arrow-right" /></svg></span
+                            ><span>10:47</span>
+                          </div>
+                          <div class="feed-body">
+                            Is <code>resetsAt</code> an ISO string or epoch milliseconds? The meter
+                            needs to print "resets in 2h 41m".
+                          </div>
+                        </div>
+                        <div class="feed-msg" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>
+                          <div class="feed-head">
+                            <strong>Opus 5.5, conductor</strong
+                            ><span class="to"
+                              >answered usage-meters-ui
+                              <svg class="icon"><use href="#i-arrow-right" /></svg></span
+                            ><span>10:47</span>
+                          </div>
+                          <div class="feed-body">
+                            ISO 8601 in UTC. The type is <code>UsageWindow.resetsAt</code> in
+                            packages/core/src/usage/.
+                          </div>
+                        </div>
+                        <div class="feed-msg" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>
+                          <div class="feed-head">
+                            <strong>Opus 5.5, reviewer</strong
+                            ><span class="to"
+                              >to GPT-6.2 Sol, claude-usage-adapter
+                              <svg class="icon"><use href="#i-arrow-right" /></svg></span
+                            ><span>10:52</span>
+                          </div>
+                          <div class="feed-body">
+                            One blocker-level concern: <code>resets_at</code> has no zone on
+                            Windows. Details are in the verdict.
+                          </div>
+                        </div>
+                        <div class="feed-msg is-user">
+                          <span
+                            class="pglyph"
+                            style="
+                              background: var(--ink);
+                              color: var(--text-inverse);
+                              box-shadow: none;
+                            "
+                            aria-hidden="true"
+                            >Y</span
+                          >
+                          <div class="feed-head">
+                            <strong>You</strong
+                            ><span class="to"
+                              >to the conductor
+                              <svg class="icon"><use href="#i-arrow-right" /></svg></span
+                            ><span>10:55</span>
+                          </div>
+                          <div class="feed-body">
+                            Keep the cutoff configurable per profile, not only one global number.
+                          </div>
+                        </div>
+                        <div class="feed-msg" data-provider="claude">
+                          <span class="pglyph" aria-hidden="true">C</span>
+                          <div class="feed-head">
+                            <strong>Opus 5.5, conductor</strong
+                            ><span class="to"
+                              >to router-cutoff workers
+                              <svg class="icon"><use href="#i-arrow-right" /></svg></span
+                            ><span>10:56</span>
+                          </div>
+                          <div class="feed-body">
+                            Both variants: add an optional <code>cutoffPercent</code> per profile
+                            that overrides the run default.
+                          </div>
+                        </div>
+                      </div>
+                      <form class="feed-compose" onsubmit="return false;">
+                        <div class="row">
+                          <button
+                            class="pill"
+                            type="button"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                            aria-label="Send to"
+                          >
+                            To the conductor
+                            <svg class="icon icon-sm"><use href="#i-chevrons-updown" /></svg>
+                          </button>
+                          <span class="spacer"></span>
+                          <span class="meta">Enter to send</span>
+                        </div>
+                        <div class="row">
+                          <textarea
+                            class="textarea"
+                            aria-label="Message to the team"
+                            placeholder="Message the team, or ask a worker something"
+                          ></textarea>
+                          <button
+                            class="icon-btn icon-btn-solid icon-btn-md"
+                            type="button"
+                            aria-label="Send message"
+                          >
+                            <svg class="icon"><use href="#i-send" /></svg>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            </section>
+
+            <!-- =========================================================== FINAL -->
+            <section
+              id="phase-final"
+              role="tabpanel"
+              aria-label="Final approval"
+              hidden
+              class="stack stack-lg"
+            >
+              <dl class="run-meta">
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span class="badge badge-warning"
+                      ><svg class="icon"><use href="#i-hourglass" /></svg>Awaiting final
+                      approval</span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Total time</dt>
+                  <dd class="numeral">01:26:40</dd>
+                </div>
+                <div>
+                  <dt>Conductor</dt>
+                  <dd>
+                    <span class="pbadge" data-provider="claude"
+                      ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5
+                      <span class="pbadge-model">high</span></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Quota used by this run</dt>
+                  <dd>
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="claude" aria-hidden="true">C</span
+                      >21%</span
+                    >
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="codex" aria-hidden="true">X</span
+                      >14%</span
+                    >
+                    <span class="quota-chip"
+                      ><span class="pglyph" data-provider="agy" aria-hidden="true">A</span>7%</span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt>Tasks</dt>
+                  <dd>
+                    <span class="numeral">7</span
+                    ><span class="faint" style="font-weight: 400">of 7 merged</span>
+                  </dd>
+                </div>
+              </dl>
+
+              <div class="final-grid">
+                <div class="stack stack-lg">
+                  <section aria-label="Conductor summary">
+                    <div class="section-title">
+                      <h2>What changed</h2>
+                      <span class="meta">Written by the conductor</span>
+                    </div>
+                    <div class="final-summary">
+                      <p>
+                        Routing now reads a usage snapshot before it assigns work. A profile whose
+                        busiest window is at or above its cutoff is skipped, and the sidebar meters
+                        show the same numbers the router used.
+                      </p>
+                      <p>
+                        Claude and Codex each have an adapter that fills the snapshot. Codex reports
+                        reset times less often, so its meter falls back to the last full snapshot.
+                        One review round was needed on the Claude adapter, for a time zone bug that
+                        is now covered by a test.
+                      </p>
+                    </div>
+                  </section>
+
+                  <section aria-label="Merged tasks">
+                    <div class="section-title">
+                      <h2>Tasks</h2>
+                      <span class="meta">Lowest review score 84</span>
+                    </div>
+                    <ul>
+                      <li class="merged-row">
+                        <div class="name">
+                          Define the usage snapshot reducer<span class="meta">usage-model</span>
+                        </div>
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5</span
+                        ><span class="status">92 and 88</span
+                        ><span class="stat"
+                          ><span class="stat-add">+148</span><span class="stat-del">−6</span></span
+                        >
+                      </li>
+                      <li class="merged-row">
+                        <div class="name">
+                          Read Claude usage windows<span class="meta"
+                            >claude-usage-adapter, 2 rounds</span
+                          >
+                        </div>
+                        <span class="pbadge" data-provider="codex"
+                          ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol</span
+                        ><span class="status">71, then 90</span
+                        ><span class="stat"
+                          ><span class="stat-add">+121</span><span class="stat-del">−4</span></span
+                        >
+                      </li>
+                      <li class="merged-row">
+                        <div class="name">
+                          Map Codex rate-limit events<span class="meta">codex-usage-adapter</span>
+                        </div>
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Sonnet 5.5</span
+                        ><span class="status">87 and 91</span
+                        ><span class="stat"
+                          ><span class="stat-add">+96</span><span class="stat-del">−11</span></span
+                        >
+                      </li>
+                      <li class="merged-row">
+                        <div class="name">
+                          Skip profiles above the cutoff<span class="meta"
+                            >router-cutoff, Opus 5.5 variant won</span
+                          >
+                        </div>
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Opus 5.5</span
+                        ><span class="status">84 and 89</span
+                        ><span class="stat"
+                          ><span class="stat-add">+137</span><span class="stat-del">−38</span></span
+                        >
+                      </li>
+                      <li class="merged-row">
+                        <div class="name">
+                          Show quota meters in the sidebar<span class="meta">usage-meters-ui</span>
+                        </div>
+                        <span class="pbadge" data-provider="agy"
+                          ><span class="pglyph" aria-hidden="true">A</span>Gemini 4 Neon</span
+                        ><span class="status">93 and 90</span
+                        ><span class="stat"
+                          ><span class="stat-add">+104</span><span class="stat-del">−21</span></span
+                        >
+                      </li>
+                      <li class="merged-row">
+                        <div class="name">
+                          Cover cutoff routing end to end<span class="meta">routing-tests</span>
+                        </div>
+                        <span class="pbadge" data-provider="codex"
+                          ><span class="pglyph" aria-hidden="true">X</span>GPT-6.2 Sol</span
+                        ><span class="status">95 and 94</span
+                        ><span class="stat"
+                          ><span class="stat-add">+31</span><span class="stat-del">−0</span></span
+                        >
+                      </li>
+                      <li class="merged-row">
+                        <div class="name">
+                          Document windows and the cutoff<span class="meta">usage-docs</span>
+                        </div>
+                        <span class="pbadge" data-provider="claude"
+                          ><span class="pglyph" aria-hidden="true">C</span>Haiku 5.5</span
+                        ><span class="status">89 and 92</span
+                        ><span class="stat"
+                          ><span class="stat-add">+5</span><span class="stat-del">−38</span></span
+                        >
+                      </li>
+                    </ul>
+                  </section>
+                </div>
+
+                <aside class="stack stack-lg" aria-label="Decision">
+                  <section class="gate-card" aria-labelledby="gate-title">
+                    <div class="stack stack-sm">
+                      <h2 id="gate-title">Ready to merge into main</h2>
+                      <p class="muted" style="font-size: var(--fs-ui)">
+                        chorus/run-7f3/integration is 11 commits ahead of main and has no conflicts.
+                      </p>
+                    </div>
+                    <dl class="gate-stats">
+                      <div>
+                        <dt>Files changed</dt>
+                        <dd>17</dd>
+                      </div>
+                      <div>
+                        <dt>Lines</dt>
+                        <dd>
+                          <span class="stat"
+                            ><span class="stat-add">+642</span
+                            ><span class="stat-del">−118</span></span
+                          >
+                        </dd>
+                      </div>
+                    </dl>
+                    <div class="stack stack-sm">
+                      <button class="btn btn-primary btn-lg btn-block" type="button">
+                        <svg class="icon"><use href="#i-git-merge" /></svg>Merge into main
+                      </button>
+                      <button class="btn btn-secondary btn-lg btn-block" type="button">
+                        <svg class="icon"><use href="#i-git-pr" /></svg>Open pull request
+                      </button>
+                      <button class="btn btn-ghost btn-lg btn-block" type="button">
+                        <svg class="icon"><use href="#i-git-branch" /></svg>Keep the branch
+                      </button>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="final-feedback">Not quite right?</label>
+                      <textarea
+                        class="textarea"
+                        id="final-feedback"
+                        rows="2"
+                        placeholder="Send feedback and the conductor will plan another pass."
+                      ></textarea>
+                      <button
+                        class="btn btn-ghost btn-sm"
+                        type="button"
+                        style="align-self: flex-start"
+                      >
+                        Send feedback and re-plan
+                      </button>
+                    </div>
+                  </section>
+
+                  <section aria-label="Check result">
+                    <div class="section-title">
+                      <h2>Check result</h2>
+                      <span class="badge badge-success"
+                        ><svg class="icon"><use href="#i-check" /></svg>Passed</span
+                      >
+                    </div>
+                    <p class="chip" style="margin-bottom: var(--space-2)">
+                      <span>pnpm run build; pnpm run lint; pnpm run test</span>
+                    </p>
+                    <div class="check-line">
+                      <svg class="icon"><use href="#i-check" /></svg>Build<span class="meta"
+                        >41 s</span
+                      >
+                    </div>
+                    <div class="check-line">
+                      <svg class="icon"><use href="#i-check" /></svg>Lint<span class="meta"
+                        >23 s</span
+                      >
+                    </div>
+                    <div class="check-line">
+                      <svg class="icon"><use href="#i-check" /></svg>Tests, 214 passed<span
+                        class="meta"
+                        >1 m 10 s</span
+                      >
+                    </div>
+                  </section>
+                </aside>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,256 @@
+/* Diff viewer: toolbar, file list, unified hunks, inline (compact) diff, notes. */
+
+.diffview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.diff-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--space-3);
+}
+.diff-summary {
+  font-size: var(--fs-ui);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.stat {
+  display: inline-flex;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.stat-add {
+  color: var(--success-text);
+}
+.stat-del {
+  color: var(--danger-text);
+}
+
+/* ------------------------------------------------------------ file list */
+.file-list {
+  flex: none;
+  padding: 0 var(--space-2) var(--space-2);
+  max-height: 232px;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-ui);
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.file-row:hover {
+  background: var(--fill-hover);
+}
+.file-row[aria-current="true"] {
+  background: var(--fill-selected);
+  color: var(--text-primary);
+}
+.file-row .path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.file-row .path bdi {
+  direction: ltr;
+}
+.file-row .path .dir {
+  color: var(--text-tertiary);
+}
+.file-row .path .name {
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+}
+.fstatus {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  background: var(--fill-active);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+.fstatus-add {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+.fstatus-del {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+/* ---------------------------------------------------------- file + hunks */
+.diff-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--space-3) var(--space-4);
+}
+.diff-file {
+  margin-top: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-code);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.diff-file-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  background: var(--surface-raised);
+  box-shadow: 0 1px 0 var(--line);
+  font-size: var(--fs-ui);
+}
+.diff-file-head .path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff {
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-code);
+  scrollbar-width: thin;
+}
+.dl {
+  display: flex;
+  min-width: 100%;
+  width: max-content;
+  min-height: 22px;
+}
+.dl .ln {
+  flex: none;
+  width: 38px;
+  padding-right: var(--space-2);
+  color: var(--diff-gutter);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.dl .sg {
+  flex: none;
+  width: 20px;
+  text-align: center;
+  user-select: none;
+}
+.dl code {
+  flex: 1;
+  padding-right: var(--space-4);
+  font-size: inherit;
+  white-space: pre;
+  color: var(--text-primary);
+}
+.dl.add {
+  background: var(--diff-add-bg);
+}
+.dl.add .sg {
+  color: var(--diff-add-mark);
+}
+.dl.del {
+  background: var(--diff-del-bg);
+}
+.dl.del .sg {
+  color: var(--diff-del-mark);
+}
+.dl.hunk {
+  background: var(--diff-hunk-bg);
+  color: var(--text-tertiary);
+  min-height: 28px;
+  align-items: center;
+}
+.dl.hunk code {
+  color: var(--text-tertiary);
+}
+.dl ins,
+.dl del {
+  text-decoration: none;
+  border-radius: 3px;
+}
+.dl.add ins {
+  background: var(--diff-add-word);
+}
+.dl.del del {
+  background: var(--diff-del-word);
+}
+
+/* Compact variant for inline edits inside the transcript: one gutter */
+.diff-compact {
+  padding-bottom: var(--space-2);
+}
+.diff-compact .dl .ln:first-child {
+  display: none;
+}
+
+/* Reviewer or user note anchored under a line */
+.diff-note {
+  display: flex;
+  gap: var(--space-3);
+  margin: var(--space-2) var(--space-3) var(--space-2) 58px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-1);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: var(--lh-ui);
+  white-space: normal;
+}
+.diff-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* Wrapped lines: the default in the narrow side panel; toggled by the Wrap button */
+.diff-wrap {
+  overflow-x: hidden;
+}
+.diff-wrap .dl {
+  width: 100%;
+  align-items: flex-start;
+}
+.diff-wrap .dl code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: 0;
+}
+.diff-wrap .dl.hunk {
+  align-items: center;
+}
+.diff-wrap .dl.hunk code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

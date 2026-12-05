@@ -1,0 +1,268 @@
+/* Page-level compositions for the static mockups. Reusable pieces live in ../components/. */
+
+/* ------------------------------------------------------------ palette page */
+.is-dimmed {
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------ mobile frames */
+.mobile-stage {
+  min-height: 100vh;
+  background: var(--surface-sidebar);
+}
+.phones {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 56px;
+  padding: 56px 24px;
+}
+.phone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 390px;
+  height: 844px;
+  overflow: hidden;
+  border-radius: 40px;
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-3);
+}
+.phone .topbar {
+  padding: 0 var(--space-2);
+  gap: var(--space-2);
+}
+.phone .topbar-title {
+  font-size: var(--fs-lead);
+}
+.phone-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.phone-title .meta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone .transcript {
+  padding: var(--space-4) var(--space-4) var(--space-5);
+}
+.phone .transcript-inner {
+  gap: var(--space-4);
+}
+.phone .msg-user {
+  max-width: 92%;
+}
+.phone .composer-dock {
+  padding: 0 var(--space-3) var(--space-4);
+}
+.phone .composer-bar {
+  gap: var(--space-1);
+}
+.phone .composer-input {
+  min-height: 48px;
+}
+.phone .approval-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+.phone .approval-actions .row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.phone-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-5);
+  background: var(--surface-canvas);
+  box-shadow: 0 -1px 0 var(--line);
+}
+.phone .team-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-4);
+}
+.stat-trio {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) 0;
+  box-shadow:
+    0 1px 0 var(--line),
+    inset 0 1px 0 var(--line);
+}
+.stat-trio dt {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+.stat-trio dd {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-h2);
+  letter-spacing: var(--tracking-heading);
+  font-variant-numeric: tabular-nums;
+}
+.phone details.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-medium);
+  list-style: none;
+  cursor: pointer;
+}
+.phone details.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.phone details.disclosure[open] .chevron {
+  rotate: 90deg;
+}
+
+@media (max-width: 899px) {
+  .mobile-stage {
+    background: var(--surface-canvas);
+  }
+  .phones {
+    display: block;
+    padding: 0;
+  }
+  .phone {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .phone + .phone {
+    display: none;
+  }
+  .phones:has(.phone:target) .phone:not(:target) {
+    display: none;
+  }
+  .phone:target {
+    display: flex;
+  }
+}
+
+/* ------------------------------------------------------------ component sheet */
+.sheet {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-12) var(--space-8) var(--space-20);
+}
+.sheet > header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-10);
+}
+.sheet > header h1 {
+  font-size: 44px;
+  letter-spacing: var(--tracking-display);
+}
+.sheet > header p {
+  max-width: 62ch;
+  font-size: var(--fs-lead);
+  color: var(--text-secondary);
+}
+.sheet-section {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--space-8);
+  padding: var(--space-8) 0;
+  box-shadow: inset 0 1px 0 var(--line);
+}
+.sheet-section > h2 {
+  font-size: var(--fs-h3);
+}
+.sheet-section > h2 small {
+  display: block;
+  margin-top: var(--space-1);
+  font-family: var(--font-sans);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-regular);
+  color: var(--text-tertiary);
+  letter-spacing: 0;
+}
+.specimens {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+.specimen-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+.specimen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.specimen > .meta {
+  font-size: var(--fs-meta);
+}
+.stage {
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--line-subtle);
+}
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.matrix {
+  display: grid;
+  grid-template-columns: 96px repeat(5, auto);
+  justify-content: start;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+.matrix .meta {
+  font-size: var(--fs-meta);
+}
+
+/* Forced states, for the sheet only */
+.btn-primary.force-hover {
+  background: var(--ink-hover);
+}
+.btn-secondary.force-hover {
+  background: var(--surface-overlay);
+  box-shadow:
+    var(--shadow-ring),
+    0 1px 3px rgb(70 52 28 / 0.1);
+}
+.btn-ghost.force-hover,
+.icon-btn.force-hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+.btn-danger.force-hover {
+  background: var(--danger-soft);
+}
+.force-focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.input.force-focus {
+  border-color: var(--text-primary);
+  outline-offset: 1px;
+}
+.nav-item.force-hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}

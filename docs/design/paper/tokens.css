@@ -1,0 +1,294 @@
+/*
+  Chorus design direction "Paper: a calm workbench" - design tokens.
+  Colour roles are defined twice: light (default) and dark, switched with
+  <html data-theme="light|dark">. Everything else (type, space, radii, motion) is theme-free.
+  System font stacks only; nothing here touches the network.
+*/
+
+:root {
+  color-scheme: light;
+
+  /* Type families */
+  --font-sans:
+    "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-serif:
+    "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Times New Roman",
+    serif;
+  --font-mono:
+    "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "Liberation Mono", monospace;
+
+  /* Type scale. 13px is the floor; dense surfaces (diff, logs) use it, nothing smaller exists. */
+  --fs-meta: 13px;
+  --fs-ui: 14px;
+  --fs-body: 15px;
+  --fs-prose: 16px;
+  --fs-lead: 18px;
+  --fs-h3: 20px;
+  --fs-h2: 24px;
+  --fs-h1: 32px;
+  --fs-display: 44px;
+
+  --lh-tight: 1.2;
+  --lh-ui: 1.4;
+  --lh-body: 1.6;
+  --lh-prose: 1.68;
+  --lh-code: 1.55;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  --tracking-heading: -0.012em;
+  --tracking-display: -0.02em;
+
+  /* Spacing: 4px base */
+  --space-0: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+
+  /*
+    Radii, one rule: controls 8, cards 12, dialogs 16, chips and meters fully round.
+    A control nested in a card sits 4px inside it, so 12 = 8 + 4 stays concentric.
+  */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  /* Control sizes */
+  --control-h: 36px;
+  --control-h-sm: 32px;
+  --control-h-lg: 44px;
+  --hit-min: 32px;
+
+  /* Layout */
+  --sidebar-w: 288px;
+  --panel-w: 500px;
+  --reading-w: 720px;
+  --topbar-h: 56px;
+
+  /* Motion. Only transform, opacity, colour and shadow ever animate. */
+  --dur-instant: 80ms;
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-soft: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --press-scale: 0.97;
+
+  /* Stacking: systemic layers only */
+  --z-sticky: 10;
+  --z-popover: 40;
+  --z-dialog: 60;
+  --z-toast: 80;
+}
+
+/* ------------------------------------------------------------------ light */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Paper surfaces, from the room outward */
+  --surface-canvas: #f6f3ed;
+  --surface-sidebar: #eeeae1;
+  --surface-raised: #fcfaf6;
+  --surface-sunken: #efebe2;
+  --surface-code: #f1ede4;
+  --surface-overlay: #fdfbf8;
+  --surface-scrim: rgb(38 32 22 / 0.42);
+
+  /* Ink */
+  --text-primary: #26231f;
+  --text-secondary: #4d473f;
+  --text-tertiary: #675f54;
+  --text-disabled: #8d8576;
+  --text-inverse: #f6f3ed;
+
+  /* Ink as a fill (primary buttons, selection bar) */
+  --ink: #26231f;
+  --ink-hover: #3a352e;
+  --ink-active: #14110e;
+  --focus-ring: #26231f;
+
+  /* Lines and fills are translucent ink, so they sit on any paper layer */
+  --line-subtle: rgb(70 52 28 / 0.08);
+  --line: rgb(70 52 28 / 0.14);
+  --line-strong: rgb(70 52 28 / 0.26);
+  --line-control: #8a8272;
+  --fill-hover: rgb(70 52 28 / 0.055);
+  --fill-active: rgb(70 52 28 / 0.095);
+  --fill-selected: rgb(70 52 28 / 0.085);
+
+  /* Provider identities: soft tint, readable text, solid for bars and glyph squares */
+  --provider-claude-text: #98481b;
+  --provider-claude-soft: #f6e3d6;
+  --provider-claude-solid: #b8602d;
+  --provider-codex-text: #1c6575;
+  --provider-codex-soft: #d9ecef;
+  --provider-codex-solid: #2a7c8e;
+  --provider-agy-text: #4a4c9b;
+  --provider-agy-soft: #e3e3f5;
+  --provider-agy-solid: #5b5eb0;
+
+  /* Semantic states */
+  --success-text: #3a6a28;
+  --success-soft: #e1edd8;
+  --success-solid: #4c8535;
+  --warning-text: #835000;
+  --warning-soft: #f6e6c5;
+  --warning-solid: #b57516;
+  --danger-text: #a02838;
+  --danger-soft: #f6dcdd;
+  --danger-solid: #b83245;
+  --info-text: #3d4f78;
+  --info-soft: #e0e6f2;
+
+  /* Meters */
+  --meter-track: rgb(70 52 28 / 0.12);
+  --meter-fill: #5d564b;
+
+  /* Diff */
+  --diff-add-bg: #e5efdc;
+  --diff-add-word: #c9e0b8;
+  --diff-add-mark: #3a6a28;
+  --diff-del-bg: #f7e1e0;
+  --diff-del-word: #efc2c2;
+  --diff-del-mark: #a02838;
+  --diff-hunk-bg: #e8e4da;
+  --diff-gutter: #655d51;
+
+  /* Syntax */
+  --syn-keyword: #8a3a5e;
+  --syn-string: #3a6a28;
+  --syn-number: #8a5400;
+  --syn-function: #1f5a88;
+  --syn-type: #1f6565;
+  --syn-property: #5a4a8a;
+  --syn-comment: #6b6458;
+
+  /* Elevation: layered, paper-tinted, never pure black */
+  --shadow-ring: 0 0 0 1px rgb(70 52 28 / 0.09);
+  --shadow-1: 0 0 0 1px rgb(70 52 28 / 0.09), 0 1px 2px rgb(70 52 28 / 0.05);
+  --shadow-2:
+    0 0 0 1px rgb(70 52 28 / 0.1), 0 2px 4px rgb(70 52 28 / 0.05), 0 8px 20px rgb(70 52 28 / 0.08);
+  --shadow-3:
+    0 0 0 1px rgb(70 52 28 / 0.1), 0 4px 8px rgb(70 52 28 / 0.06), 0 24px 48px rgb(70 52 28 / 0.14);
+  --image-outline: rgb(0 0 0 / 0.1);
+}
+
+/* ------------------------------------------------------------------- dark */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-canvas: #1c1b19;
+  --surface-sidebar: #151412;
+  --surface-raised: #252321;
+  --surface-sunken: #171614;
+  --surface-code: #181715;
+  --surface-overlay: #2a2826;
+  --surface-scrim: rgb(8 7 5 / 0.62);
+
+  --text-primary: #ece8df;
+  --text-secondary: #cac4b8;
+  --text-tertiary: #a39c8f;
+  --text-disabled: #766f63;
+  --text-inverse: #1c1b19;
+
+  --ink: #ece8df;
+  --ink-hover: #ffffff;
+  --ink-active: #d4cfc3;
+  --focus-ring: #ece8df;
+
+  --line-subtle: rgb(236 232 223 / 0.07);
+  --line: rgb(236 232 223 / 0.12);
+  --line-strong: rgb(236 232 223 / 0.22);
+  --line-control: #7d7667;
+  --fill-hover: rgb(236 232 223 / 0.06);
+  --fill-active: rgb(236 232 223 / 0.1);
+  --fill-selected: rgb(236 232 223 / 0.09);
+
+  --provider-claude-text: #eba67e;
+  --provider-claude-soft: #3a2a20;
+  --provider-claude-solid: #d9824f;
+  --provider-codex-text: #7ac3d1;
+  --provider-codex-soft: #1d3338;
+  --provider-codex-solid: #4aa3b5;
+  --provider-agy-text: #a9abe8;
+  --provider-agy-soft: #2a2b45;
+  --provider-agy-solid: #8183d4;
+
+  --success-text: #9fd183;
+  --success-soft: #25311f;
+  --success-solid: #6fae55;
+  --warning-text: #ebbf6a;
+  --warning-soft: #392d16;
+  --warning-solid: #d49a2e;
+  --danger-text: #f09aa3;
+  --danger-soft: #3b2024;
+  --danger-solid: #de6071;
+  --info-text: #a8b8de;
+  --info-soft: #232a3b;
+
+  --meter-track: rgb(236 232 223 / 0.14);
+  --meter-fill: #b5ad9f;
+
+  --diff-add-bg: #212d1c;
+  --diff-add-word: #2f4727;
+  --diff-add-mark: #9fd183;
+  --diff-del-bg: #35201f;
+  --diff-del-word: #542c2d;
+  --diff-del-mark: #f09aa3;
+  --diff-hunk-bg: #211f1c;
+  --diff-gutter: #a29b8d;
+
+  --syn-keyword: #e59bb8;
+  --syn-string: #9fd183;
+  --syn-number: #e8b565;
+  --syn-function: #8cc0ee;
+  --syn-type: #7ccfcf;
+  --syn-property: #bfb0ec;
+  --syn-comment: #a09989;
+
+  --shadow-ring: 0 0 0 1px rgb(236 232 223 / 0.1);
+  --shadow-1: 0 0 0 1px rgb(236 232 223 / 0.09), 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-2:
+    0 0 0 1px rgb(236 232 223 / 0.1), 0 2px 4px rgb(0 0 0 / 0.3), 0 8px 20px rgb(0 0 0 / 0.35);
+  --shadow-3:
+    0 0 0 1px rgb(236 232 223 / 0.12), 0 4px 8px rgb(0 0 0 / 0.35), 0 24px 48px rgb(0 0 0 / 0.5);
+  --image-outline: rgb(255 255 255 / 0.1);
+}
+
+/* Touch density: every control reaches 44px, body text steps up one size. */
+[data-density="touch"] {
+  --control-h: 44px;
+  --control-h-sm: 44px;
+  --control-h-lg: 52px;
+  --hit-min: 44px;
+  --fs-ui: 15px;
+  --fs-body: 16px;
+  --fs-prose: 17px;
+  --topbar-h: 60px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-instant: 0ms;
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+    --press-scale: 1;
+  }
+}
