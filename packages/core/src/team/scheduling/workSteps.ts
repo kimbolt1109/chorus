@@ -1,0 +1,128 @@
+import { pickAssignee } from "../routing.js";
+import type { TeamRun, TeamTask } from "../teamModel.js";
+import { areasOverlap } from "./areas.js";
+import { allPrefsDepleted } from "./depletion.js";
+import { reserveSessions, type SessionBudget } from "./sessionBudget.js";
+import {
+  minimumWorkers,
+  pickWorkers,
+  staffingCeiling,
+  variantFor,
+  workerCount,
+} from "./staffing.js";
+import type { TeamAction } from "./teamActions.js";
+
+/**
+ * Moves a pending task forward once its dependencies settle, skips it when one broke, and hands
+ * it to the user when the plan names a dependency that does not exist.
+ */
+export function resolvePendingTask(
+  task: TeamTask,
+  tasksByPlannedId: ReadonlyMap<string, TeamTask>,
+): TeamAction | null {
+  const dependencies = task.planned.dependsOn.map((id) => ({
+    id,
+    status: tasksByPlannedId.get(id)?.status,
+  }));
+  const broken = dependencies.find(
+    (dependency) => dependency.status === "failed" || dependency.status === "cancelled",
+  );
+  if (broken) {
+    return {
+      type: "mark_task",
+      taskId: task.id,
+      status: "skipped",
+      reason: `dependency ${broken.id} ${broken.status}`,
+    };
+  }
+  const missing = dependencies.find((dependency) => dependency.status === undefined);
+  if (missing) {
+    return {
+      type: "mark_task",
+      taskId: task.id,
+      status: "escalated",
+      reason: `dependency ${missing.id} missing`,
+    };
+  }
+  const settled = dependencies.every(
+    (dependency) => dependency.status === "merged" || dependency.status === "skipped",
+  );
+  return settled ? { type: "mark_task", taskId: task.id, status: "ready" } : null;
+}
+
+/** Starts a judge for a task whose variants are all finished. */
+export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget): TeamAction | null {
+  const prefs = run.options.routing.judges;
+  const judge = pickAssignee(prefs, budget.routing);
+  if (!judge) {
+    return allPrefsDepleted(prefs, budget.routing)
+      ? { type: "mark_task", taskId: task.id, status: "escalated", reason: "no judge with quota" }
+      : null;
+  }
+  if (budget.freeSlots < 1) return null;
+  reserveSessions(budget, [judge]);
+  return { type: "start_judge", taskId: task.id, judge };
+}
+
+/** Why a ready task can never start as planned, or null when waiting may help. */
+function escalationReason(task: TeamTask, run: TeamRun, budget: SessionBudget): string | null {
+  const { planned } = task;
+  const prefs = run.options.routing[planned.difficulty];
+  if (allPrefsDepleted(prefs, budget.routing)) {
+    return `no provider with quota for ${planned.difficulty} tasks`;
+  }
+  const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
+  const minimum = minimumWorkers(planned);
+  if (ceiling < minimum) {
+    return `${planned.topology} needs at least ${minimum} workers but at most ${ceiling} can run at once for ${planned.difficulty} tasks`;
+  }
+  return null;
+}
+
+/**
+ * Starts ready tasks in plan order while slots remain. A task whose area overlaps work in flight
+ * is skipped. A task that needs more slots than are free stops the pass so it is not starved, but
+ * later tasks are still checked for escalation, which needs no slot. A multi-worker task that the
+ * preferences can never fully staff starts with as many workers as they can field, at least two.
+ */
+export function startReadyTasks(
+  readyTasks: TeamTask[],
+  run: TeamRun,
+  budget: SessionBudget,
+): TeamAction[] {
+  const actions: TeamAction[] = [];
+  let stopped = budget.reviewWaitingForSlots;
+  for (const task of readyTasks) {
+    const { planned } = task;
+    if (budget.heldAreas.some((held) => areasOverlap(planned.area, held))) continue;
+
+    const reason = escalationReason(task, run, budget);
+    if (reason !== null) {
+      actions.push({ type: "mark_task", taskId: task.id, status: "escalated", reason });
+      continue;
+    }
+    if (stopped) continue;
+
+    const prefs = run.options.routing[planned.difficulty];
+    const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
+    const size = Math.min(workerCount(planned), ceiling);
+    if (size > budget.freeSlots) {
+      stopped = true;
+      continue;
+    }
+    const assignees = pickWorkers(prefs, size, budget.routing);
+    if (assignees.length < size) continue;
+
+    reserveSessions(budget, assignees);
+    budget.heldAreas.push(planned.area);
+    assignees.forEach((assignee, index) => {
+      actions.push({
+        type: "start_worker",
+        taskId: task.id,
+        assignee,
+        variant: variantFor(planned, index, size),
+      });
+    });
+  }
+  return actions;
+}
