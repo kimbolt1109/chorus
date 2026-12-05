@@ -1,0 +1,12 @@
+{"seq":1,"t":1,"dir":"spawn","bin":"codex.exe","args":["app-server","-c","notify=[]","--disable","hooks","--disable","apps","--disable","computer_use","--disable","browser_use","--disable","in_app_browser"],"cwd":"C:/Users/<user>/AppData/Local/Temp/claude/s/637433699314/scratchpad/lab/codex/ws","label":"permission-profiles-and-modes"}
+{"seq":2,"t":25,"dir":"out","msg":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"chorus-lab","title":"Chorus lab probe","version":"0.0.0"},"capabilities":{"experimentalApi":true}}}}
+{"seq":3,"t":806,"dir":"in","msg":{"id":1,"result":{"userAgent":"chorus-lab/0.173.0 (Windows 10.0.26300; x86_64) xterm-256color (chorus-lab; 0.0.0)","codexHome":"C:\\Users\\<user>\\.codex","platformFamily":"windows","platformOs":"windows"}}}
+{"seq":4,"t":807,"dir":"out","msg":{"method":"initialized"}}
+{"seq":5,"t":807,"dir":"out","msg":{"id":2,"method":"permissionProfile/list","params":{}}}
+{"seq":6,"t":807,"dir":"in","msg":{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"<redacted>","installationId":"<redacted>","environmentId":null},"emittedAtMs":1796486908296}}
+{"seq":7,"t":817,"dir":"in","msg":{"id":2,"result":{"data":[{"id":":read-only","description":null,"allowed":true},{"id":":workspace","description":null,"allowed":true},{"id":":danger-full-access","description":null,"allowed":true}],"nextCursor":null}}}
+{"seq":8,"t":818,"dir":"out","msg":{"id":3,"method":"collaborationMode/list","params":{}}}
+{"seq":9,"t":821,"dir":"in","msg":{"id":3,"result":{"data":[{"name":"Plan","mode":"plan","model":null,"reasoning_effort":"medium"},{"name":"Default","mode":"default","model":null,"reasoning_effort":null}]}}}
+{"seq":10,"t":821,"dir":"out","msg":{"id":4,"method":"windowsSandbox/readiness"}}
+{"seq":11,"t":826,"dir":"in","msg":{"id":4,"result":{"status":"ready"}}}
+{"seq":12,"t":889,"dir":"exit","code":0,"signal":null}

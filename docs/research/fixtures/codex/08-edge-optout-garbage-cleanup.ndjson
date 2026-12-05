@@ -1,0 +1,24 @@
+{"seq":1,"t":1,"dir":"spawn","bin":"codex.exe","args":["app-server","-c","notify=[]","--disable","hooks","--disable","apps","--disable","computer_use","--disable","browser_use","--disable","in_app_browser"],"cwd":"C:/Users/<user>/AppData/Local/Temp/claude/s/637433699314/scratchpad/lab/codex/ws","label":"edge-optout-garbage-cleanup"}
+{"seq":2,"t":31,"dir":"out","msg":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"chorus-lab","title":null,"version":"0.0.0"},"capabilities":{"experimentalApi":false,"optOutNotificationMethods":["mcpServer/startupStatus/updated","remoteControl/status/changed"]}}}}
+{"seq":3,"t":456,"dir":"in","msg":{"id":1,"result":{"userAgent":"chorus-lab/0.173.0 (Windows 10.0.26300; x86_64) xterm-256color (chorus-lab; 0.0.0)","codexHome":"C:\\Users\\<user>\\.codex","platformFamily":"windows","platformOs":"windows"}}}
+{"seq":4,"t":456,"dir":"out","msg":{"method":"initialized"}}
+{"seq":5,"t":463,"dir":"stderr","text":"\u001b[2m2026-12-05T16:02:54.084447Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_app_server_transport::transport\u001b[0m\u001b[2m:\u001b[0m Failed to deserialize JSONRPCMessage: expected ident at line 1 column 2\n"}
+{"seq":6,"t":1262,"dir":"stderr","text":"\u001b[2m2026-12-05T16:02:54.888752Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_app_server_transport::transport\u001b[0m\u001b[2m:\u001b[0m Failed to deserialize JSONRPCMessage: data did not match any variant of untagged enum JSONRPCMessage\n"}
+{"seq":7,"t":1622,"dir":"in","msg":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus","reason":"workspaceRoutingReady"},"emittedAtMs":1796486575248}}
+{"seq":8,"t":2068,"dir":"out","msg":{"id":2,"method":"thread/settings/update","params":{"threadId":"00000000-0000-0000-0000-000000000000","serviceTier":null}}}
+{"seq":9,"t":2070,"dir":"in","msg":{"error":{"code":-32600,"message":"thread/settings/update requires experimentalApi capability"},"id":2}}
+{"seq":10,"t":2072,"dir":"out","msg":{"id":3,"method":"thread/loaded/list","params":{"bogusField":1}}}
+{"seq":11,"t":2072,"dir":"in","msg":{"id":3,"result":{"data":[],"nextCursor":null}}}
+{"seq":12,"t":2073,"dir":"out","msg":{"id":4,"method":"thread/read","params":{"threadId":"00000000-0000-0000-0000-000000000000"}}}
+{"seq":13,"t":2482,"dir":"in","msg":{"error":{"code":-32600,"message":"thread not loaded: 00000000-0000-0000-0000-000000000000"},"id":4}}
+{"seq":14,"t":2483,"dir":"out","msg":{"id":5,"method":"thread/resume","params":{"threadId":"00000000-0000-0000-0000-000000000000"}}}
+{"seq":15,"t":2780,"dir":"in","msg":{"error":{"code":-32600,"message":"no rollout found for thread id 00000000-0000-0000-0000-000000000000"},"id":5}}
+{"seq":16,"t":2780,"dir":"out","msg":{"id":6,"method":"turn/start","params":{"threadId":"00000000-0000-0000-0000-000000000000","input":[{"type":"text","text":"x","text_elements":[]}]}}}
+{"seq":17,"t":2783,"dir":"in","msg":{"error":{"code":-32600,"message":"thread not found: 00000000-0000-0000-0000-000000000000"},"id":6}}
+{"seq":18,"t":2784,"dir":"out","msg":{"id":7,"method":"thread/delete","params":{"threadId":"01a246ee-627f-7fc3-ac7a-f38381585ae7"}}}
+{"seq":19,"t":6403,"dir":"in","msg":{"id":7,"result":{}}}
+{"seq":20,"t":6404,"dir":"out","msg":{"id":8,"method":"thread/delete","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0"}}}
+{"seq":21,"t":6404,"dir":"in","msg":{"method":"thread/deleted","params":{"threadId":"01a246ee-627f-7fc3-ac7a-f38381585ae7"},"emittedAtMs":1796486580029}}
+{"seq":22,"t":8387,"dir":"in","msg":{"id":8,"result":{}}}
+{"seq":23,"t":8387,"dir":"in","msg":{"method":"thread/deleted","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0"},"emittedAtMs":1796486582013}}
+{"seq":24,"t":8431,"dir":"exit","code":0,"signal":null}

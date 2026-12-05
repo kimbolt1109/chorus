@@ -1,0 +1,488 @@
+{
+  "scenario": "permission-approval",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--permission-mode",
+    "default",
+    "--permission-prompt-tool",
+    "stdio",
+    "--tools",
+    "Write,Read",
+    "--session-id",
+    "49cde240-72a3-42ff-9865-50edcd3a87d9"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "ms": 11964
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 73,
+  "stdinLineCount": 5,
+  "stderr": "",
+  "order": [
+    [
+      "in",
+      0,
+      15
+    ],
+    [
+      "out",
+      0,
+      4527
+    ],
+    [
+      "in",
+      1,
+      4531
+    ],
+    [
+      "out",
+      1,
+      5381
+    ],
+    [
+      "out",
+      2,
+      5408
+    ],
+    [
+      "out",
+      3,
+      5876
+    ],
+    [
+      "out",
+      4,
+      6290
+    ],
+    [
+      "out",
+      5,
+      6290
+    ],
+    [
+      "out",
+      6,
+      6291
+    ],
+    [
+      "out",
+      7,
+      6429
+    ],
+    [
+      "out",
+      8,
+      6430
+    ],
+    [
+      "out",
+      9,
+      7570
+    ],
+    [
+      "out",
+      10,
+      7570
+    ],
+    [
+      "out",
+      11,
+      7571
+    ],
+    [
+      "out",
+      12,
+      7576
+    ],
+    [
+      "out",
+      13,
+      7576
+    ],
+    [
+      "out",
+      14,
+      7577
+    ],
+    [
+      "out",
+      15,
+      7577
+    ],
+    [
+      "out",
+      16,
+      7580
+    ],
+    [
+      "out",
+      17,
+      7602
+    ],
+    [
+      "out",
+      18,
+      7632
+    ],
+    [
+      "out",
+      19,
+      7651
+    ],
+    [
+      "out",
+      20,
+      7679
+    ],
+    [
+      "out",
+      21,
+      7694
+    ],
+    [
+      "out",
+      22,
+      7718
+    ],
+    [
+      "out",
+      23,
+      7785
+    ],
+    [
+      "out",
+      24,
+      7850
+    ],
+    [
+      "out",
+      25,
+      7862
+    ],
+    [
+      "out",
+      26,
+      7877
+    ],
+    [
+      "out",
+      27,
+      7881
+    ],
+    [
+      "out",
+      28,
+      7885
+    ],
+    [
+      "out",
+      29,
+      8109
+    ],
+    [
+      "in",
+      2,
+      8110
+    ],
+    [
+      "out",
+      30,
+      8114
+    ],
+    [
+      "out",
+      31,
+      8296
+    ],
+    [
+      "out",
+      32,
+      8323
+    ],
+    [
+      "out",
+      33,
+      9099
+    ],
+    [
+      "out",
+      34,
+      9100
+    ],
+    [
+      "out",
+      35,
+      9100
+    ],
+    [
+      "out",
+      36,
+      9103
+    ],
+    [
+      "out",
+      37,
+      9103
+    ],
+    [
+      "out",
+      38,
+      9107
+    ],
+    [
+      "out",
+      39,
+      9110
+    ],
+    [
+      "out",
+      40,
+      9147
+    ],
+    [
+      "in",
+      3,
+      9147
+    ],
+    [
+      "out",
+      41,
+      9240
+    ],
+    [
+      "out",
+      42,
+      9248
+    ],
+    [
+      "out",
+      43,
+      10083
+    ],
+    [
+      "out",
+      44,
+      10084
+    ],
+    [
+      "out",
+      45,
+      10084
+    ],
+    [
+      "out",
+      46,
+      10084
+    ],
+    [
+      "out",
+      47,
+      10093
+    ],
+    [
+      "out",
+      48,
+      10115
+    ],
+    [
+      "out",
+      49,
+      10136
+    ],
+    [
+      "out",
+      50,
+      10338
+    ],
+    [
+      "out",
+      51,
+      10339
+    ],
+    [
+      "out",
+      52,
+      10339
+    ],
+    [
+      "out",
+      53,
+      10339
+    ],
+    [
+      "out",
+      54,
+      10339
+    ],
+    [
+      "out",
+      55,
+      10340
+    ],
+    [
+      "out",
+      56,
+      10343
+    ],
+    [
+      "out",
+      57,
+      10345
+    ],
+    [
+      "out",
+      58,
+      10350
+    ],
+    [
+      "out",
+      59,
+      10439
+    ],
+    [
+      "in",
+      4,
+      10439
+    ],
+    [
+      "out",
+      60,
+      10441
+    ],
+    [
+      "out",
+      61,
+      10445
+    ],
+    [
+      "out",
+      62,
+      10454
+    ],
+    [
+      "out",
+      63,
+      10464
+    ],
+    [
+      "out",
+      64,
+      10473
+    ],
+    [
+      "out",
+      65,
+      11273
+    ],
+    [
+      "out",
+      66,
+      11273
+    ],
+    [
+      "out",
+      67,
+      11273
+    ],
+    [
+      "out",
+      68,
+      11275
+    ],
+    [
+      "out",
+      69,
+      11276
+    ],
+    [
+      "out",
+      70,
+      11278
+    ],
+    [
+      "out",
+      71,
+      11283
+    ],
+    [
+      "out",
+      72,
+      11295
+    ]
+  ],
+  "sessionId": "49cde240-72a3-42ff-9865-50edcd3a87d9",
+  "asked": [
+    {
+      "turn": 1,
+      "tool": "Write",
+      "tool_use_id": "toolu_01TCrpYEqBR7AuznDTPL4peM",
+      "keys": [
+        "subtype",
+        "tool_name",
+        "display_name",
+        "input",
+        "description",
+        "permission_suggestions",
+        "tool_use_id"
+      ]
+    },
+    {
+      "turn": 2,
+      "tool": "Write",
+      "tool_use_id": "toolu_01Qpmd8DfoKH2VK1KQgxG4Vm",
+      "keys": [
+        "subtype",
+        "tool_name",
+        "display_name",
+        "input",
+        "description",
+        "permission_suggestions",
+        "tool_use_id"
+      ]
+    }
+  ],
+  "files": {
+    "allowed.txt": "hello",
+    "denied.txt": false
+  },
+  "histogram": {
+    "control_response": 3,
+    "system/init": 2,
+    "system/status": 4,
+    "rate_limit_event": 1,
+    "user": 4,
+    "stream_event": 48,
+    "system/thinking_tokens": 2,
+    "assistant": 5,
+    "control_request": 2,
+    "result/success": 2
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {
+    "email": 2,
+    "organizationUuid": 1,
+    "thinkingSignature": 2
+  }
+}

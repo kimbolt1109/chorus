@@ -1,0 +1,83 @@
+{
+  "scenario": "error-not-logged-in",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--no-session-persistence"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "ms": 1636
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 6,
+  "stdinLineCount": 1,
+  "stderr": "",
+  "order": [
+    [
+      "in",
+      0,
+      16
+    ],
+    [
+      "out",
+      0,
+      1019
+    ],
+    [
+      "out",
+      1,
+      1135
+    ],
+    [
+      "out",
+      2,
+      1143
+    ],
+    [
+      "out",
+      3,
+      1199
+    ],
+    [
+      "out",
+      4,
+      1199
+    ],
+    [
+      "out",
+      5,
+      1205
+    ]
+  ],
+  "histogram": {
+    "system/ui_invalidate": 1,
+    "system/init": 1,
+    "system/status": 1,
+    "user": 1,
+    "assistant": 1,
+    "result/success": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {}
+}

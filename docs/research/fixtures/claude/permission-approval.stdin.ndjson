@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"init-1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Create a file named allowed.txt in the current directory containing exactly: hello. Use the Write tool. Then reply with exactly: done"},"parent_tool_use_id":null}
+{"type":"control_response","response":{"subtype":"success","request_id":"db17ab06-3ab8-4068-873a-d1db7d9a1363","response":{"behavior":"allow","updatedInput":{"file_path":"C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work\\allowed.txt","content":"hello"},"toolUseID":"toolu_01TCrpYEqBR7AuznDTPL4peM"}}}
+{"type":"user","message":{"role":"user","content":"Create a file named denied.txt in the current directory containing exactly: nope. Use the Write tool. If the tool is denied, do not retry and do not use any other tool; reply exactly: denied"},"parent_tool_use_id":null}
+{"type":"control_response","response":{"subtype":"success","request_id":"cd807134-114c-4455-bba5-f9b481fd3d83","response":{"behavior":"deny","message":"Denied by the Chorus capture harness.","toolUseID":"toolu_01Qpmd8DfoKH2VK1KQgxG4Vm"}}}

@@ -1,0 +1,55 @@
+{
+  "scenario": "error-resume-unknown-session",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--resume",
+    "00000000-0000-4000-8000-000000000000",
+    "--no-session-persistence"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "ms": 2434
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 1,
+  "stdinLineCount": 1,
+  "stderr": "No conversation found with session ID: 00000000-0000-4000-8000-000000000000\n",
+  "order": [
+    [
+      "in",
+      0,
+      20
+    ],
+    [
+      "out",
+      0,
+      1860
+    ]
+  ],
+  "histogram": {
+    "result/error_during_execution": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {}
+}

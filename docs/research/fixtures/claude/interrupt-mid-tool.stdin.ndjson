@@ -1,0 +1,4 @@
+{"type":"user","message":{"role":"user","content":"Using the Bash tool, run exactly this command: node -e \"setTimeout(()=>{},45123)\"   Then reply with exactly: finished"},"parent_tool_use_id":null}
+{"type":"control_response","response":{"subtype":"success","request_id":"dbedd9aa-313a-416a-8c13-a9e485ebb6fb","response":{"behavior":"allow","updatedInput":{"command":"node -e \"setTimeout(()=>{},45123)\"","description":"Run node script that waits about 45 seconds"},"toolUseID":"toolu_01NdThphvb8fQ1CpyNwRjU8r"}}}
+{"type":"control_request","request_id":"int-1","request":{"subtype":"interrupt"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: alive"},"parent_tool_use_id":null}

@@ -1,0 +1,339 @@
+{
+  "scenario": "resume-session-no-prompt-tool",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--permission-mode",
+    "default",
+    "--tools",
+    "Write,Read",
+    "--resume",
+    "49cde240-72a3-42ff-9865-50edcd3a87d9"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "ms": 6680
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 54,
+  "stdinLineCount": 2,
+  "stderr": "",
+  "order": [
+    [
+      "in",
+      0,
+      17
+    ],
+    [
+      "out",
+      0,
+      2569
+    ],
+    [
+      "out",
+      1,
+      2579
+    ],
+    [
+      "out",
+      2,
+      3420
+    ],
+    [
+      "out",
+      3,
+      3421
+    ],
+    [
+      "out",
+      4,
+      3422
+    ],
+    [
+      "out",
+      5,
+      3476
+    ],
+    [
+      "out",
+      6,
+      3476
+    ],
+    [
+      "out",
+      7,
+      3478
+    ],
+    [
+      "out",
+      8,
+      3478
+    ],
+    [
+      "out",
+      9,
+      3479
+    ],
+    [
+      "out",
+      10,
+      3479
+    ],
+    [
+      "out",
+      11,
+      3597
+    ],
+    [
+      "out",
+      12,
+      3598
+    ],
+    [
+      "out",
+      13,
+      3598
+    ],
+    [
+      "out",
+      14,
+      3609
+    ],
+    [
+      "out",
+      15,
+      3612
+    ],
+    [
+      "out",
+      16,
+      3614
+    ],
+    [
+      "out",
+      17,
+      3628
+    ],
+    [
+      "in",
+      1,
+      3630
+    ],
+    [
+      "out",
+      18,
+      3673
+    ],
+    [
+      "out",
+      19,
+      3678
+    ],
+    [
+      "out",
+      20,
+      4509
+    ],
+    [
+      "out",
+      21,
+      4509
+    ],
+    [
+      "out",
+      22,
+      4510
+    ],
+    [
+      "out",
+      23,
+      4510
+    ],
+    [
+      "out",
+      24,
+      4512
+    ],
+    [
+      "out",
+      25,
+      4533
+    ],
+    [
+      "out",
+      26,
+      4555
+    ],
+    [
+      "out",
+      27,
+      4743
+    ],
+    [
+      "out",
+      28,
+      4743
+    ],
+    [
+      "out",
+      29,
+      4743
+    ],
+    [
+      "out",
+      30,
+      4743
+    ],
+    [
+      "out",
+      31,
+      4743
+    ],
+    [
+      "out",
+      32,
+      4748
+    ],
+    [
+      "out",
+      33,
+      4752
+    ],
+    [
+      "out",
+      34,
+      4757
+    ],
+    [
+      "out",
+      35,
+      4758
+    ],
+    [
+      "out",
+      36,
+      4760
+    ],
+    [
+      "out",
+      37,
+      4844
+    ],
+    [
+      "out",
+      38,
+      4848
+    ],
+    [
+      "out",
+      39,
+      4855
+    ],
+    [
+      "out",
+      40,
+      5618
+    ],
+    [
+      "out",
+      41,
+      5618
+    ],
+    [
+      "out",
+      42,
+      5856
+    ],
+    [
+      "out",
+      43,
+      5856
+    ],
+    [
+      "out",
+      44,
+      5856
+    ],
+    [
+      "out",
+      45,
+      5857
+    ],
+    [
+      "out",
+      46,
+      5857
+    ],
+    [
+      "out",
+      47,
+      5857
+    ],
+    [
+      "out",
+      48,
+      5877
+    ],
+    [
+      "out",
+      49,
+      5877
+    ],
+    [
+      "out",
+      50,
+      5877
+    ],
+    [
+      "out",
+      51,
+      5886
+    ],
+    [
+      "out",
+      52,
+      5888
+    ],
+    [
+      "out",
+      53,
+      5894
+    ]
+  ],
+  "requestedResume": "49cde240-72a3-42ff-9865-50edcd3a87d9",
+  "noPromptToolFileExists": false,
+  "histogram": {
+    "system/init": 2,
+    "system/status": 3,
+    "user": 3,
+    "stream_event": 37,
+    "assistant": 5,
+    "rate_limit_event": 1,
+    "result/success": 2,
+    "system/permission_denied": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {
+    "thinkingSignature": 4
+  }
+}

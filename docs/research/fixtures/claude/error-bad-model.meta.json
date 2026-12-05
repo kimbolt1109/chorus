@@ -1,0 +1,77 @@
+{
+  "scenario": "error-bad-model",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "definitely-not-a-model",
+    "--safe-mode",
+    "--no-session-persistence"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "ms": 4353
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 5,
+  "stdinLineCount": 1,
+  "stderr": "[claude-code:unrecognized_model] {\"model\":\"definitely-not-a-model\",\"query_source\":\"sdk\"}\n",
+  "order": [
+    [
+      "in",
+      0,
+      13
+    ],
+    [
+      "out",
+      0,
+      2558
+    ],
+    [
+      "out",
+      1,
+      2581
+    ],
+    [
+      "out",
+      2,
+      3278
+    ],
+    [
+      "out",
+      3,
+      3287
+    ],
+    [
+      "out",
+      4,
+      3300
+    ]
+  ],
+  "histogram": {
+    "system/init": 1,
+    "system/status": 1,
+    "user": 1,
+    "assistant": 1,
+    "result/success": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {}
+}

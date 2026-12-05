@@ -1,0 +1,229 @@
+{
+  "scenario": "fork-session-effort-no-replay",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--permission-mode",
+    "default",
+    "--permission-prompt-tool",
+    "stdio",
+    "--tools",
+    "Write,Read",
+    "--resume",
+    "49cde240-72a3-42ff-9865-50edcd3a87d9",
+    "--fork-session",
+    "--effort",
+    "low"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "ms": 4668
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 31,
+  "stdinLineCount": 2,
+  "stderr": "",
+  "order": [
+    [
+      "in",
+      0,
+      15
+    ],
+    [
+      "out",
+      0,
+      1721
+    ],
+    [
+      "out",
+      1,
+      1729
+    ],
+    [
+      "out",
+      2,
+      2635
+    ],
+    [
+      "out",
+      3,
+      2636
+    ],
+    [
+      "out",
+      4,
+      2636
+    ],
+    [
+      "out",
+      5,
+      2667
+    ],
+    [
+      "out",
+      6,
+      2688
+    ],
+    [
+      "out",
+      7,
+      2871
+    ],
+    [
+      "out",
+      8,
+      2871
+    ],
+    [
+      "out",
+      9,
+      2871
+    ],
+    [
+      "out",
+      10,
+      2872
+    ],
+    [
+      "out",
+      11,
+      2872
+    ],
+    [
+      "out",
+      12,
+      2872
+    ],
+    [
+      "out",
+      13,
+      2872
+    ],
+    [
+      "out",
+      14,
+      2922
+    ],
+    [
+      "out",
+      15,
+      2927
+    ],
+    [
+      "out",
+      16,
+      2932
+    ],
+    [
+      "out",
+      17,
+      3013
+    ],
+    [
+      "in",
+      1,
+      3015
+    ],
+    [
+      "out",
+      18,
+      3017
+    ],
+    [
+      "out",
+      19,
+      3021
+    ],
+    [
+      "out",
+      20,
+      3024
+    ],
+    [
+      "out",
+      21,
+      3078
+    ],
+    [
+      "out",
+      22,
+      3091
+    ],
+    [
+      "out",
+      23,
+      3850
+    ],
+    [
+      "out",
+      24,
+      3850
+    ],
+    [
+      "out",
+      25,
+      3850
+    ],
+    [
+      "out",
+      26,
+      3852
+    ],
+    [
+      "out",
+      27,
+      3852
+    ],
+    [
+      "out",
+      28,
+      3857
+    ],
+    [
+      "out",
+      29,
+      3860
+    ],
+    [
+      "out",
+      30,
+      3868
+    ]
+  ],
+  "requestedResume": "49cde240-72a3-42ff-9865-50edcd3a87d9",
+  "forkedSessionId": "ad32c0ee-9d7f-4a05-b00d-f307b5e8c046",
+  "parentSizeBefore": 100303,
+  "parentSizeAfter": 100303,
+  "childTranscriptExists": true,
+  "histogram": {
+    "system/init": 1,
+    "system/status": 2,
+    "stream_event": 22,
+    "assistant": 2,
+    "control_request": 1,
+    "rate_limit_event": 1,
+    "user": 1,
+    "result/success": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {}
+}

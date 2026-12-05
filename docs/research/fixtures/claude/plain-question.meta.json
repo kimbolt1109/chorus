@@ -1,0 +1,116 @@
+{
+  "scenario": "plain-question",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--session-id",
+    "f211337e-c8df-45cb-ae1e-7df9d3872fef"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "ms": 6606
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 12,
+  "stdinLineCount": 1,
+  "stderr": "",
+  "order": [
+    [
+      "in",
+      0,
+      16
+    ],
+    [
+      "out",
+      0,
+      3798
+    ],
+    [
+      "out",
+      1,
+      3834
+    ],
+    [
+      "out",
+      2,
+      4405
+    ],
+    [
+      "out",
+      3,
+      4983
+    ],
+    [
+      "out",
+      4,
+      4984
+    ],
+    [
+      "out",
+      5,
+      4984
+    ],
+    [
+      "out",
+      6,
+      4993
+    ],
+    [
+      "out",
+      7,
+      5019
+    ],
+    [
+      "out",
+      8,
+      5019
+    ],
+    [
+      "out",
+      9,
+      5052
+    ],
+    [
+      "out",
+      10,
+      5079
+    ],
+    [
+      "out",
+      11,
+      5288
+    ]
+  ],
+  "sessionId": "f211337e-c8df-45cb-ae1e-7df9d3872fef",
+  "histogram": {
+    "system/init": 1,
+    "system/status": 1,
+    "rate_limit_event": 1,
+    "user": 1,
+    "stream_event": 6,
+    "assistant": 1,
+    "result/success": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {}
+}

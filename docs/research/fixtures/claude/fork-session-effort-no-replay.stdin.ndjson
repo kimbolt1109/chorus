@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Create a file named fork.txt in the current directory containing exactly: y. Use the Write tool. Then reply with exactly: forked"},"parent_tool_use_id":null}
+{"type":"control_response","response":{"subtype":"success","request_id":"e90e7236-1f42-4bc7-b386-821840721873","response":{"behavior":"allow","updatedInput":{"file_path":"C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work\\fork.txt","content":"y"},"toolUseID":"toolu_01GBmogsnuh29jxkv5mYicxX"}}}

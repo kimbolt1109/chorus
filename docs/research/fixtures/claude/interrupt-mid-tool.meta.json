@@ -1,0 +1,345 @@
+{
+  "scenario": "interrupt-mid-tool",
+  "spawnedAs": [
+    "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--replay-user-messages",
+    "--model",
+    "haiku",
+    "--safe-mode",
+    "--permission-mode",
+    "default",
+    "--permission-prompt-tool",
+    "stdio",
+    "--tools",
+    "Bash",
+    "--session-id",
+    "1aeae497-7d32-42f3-bb06-a4e06cf0a395"
+  ],
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\637433699314\\scratchpad\\lab\\claude\\work",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "ms": 9972
+  },
+  "killedByHarness": false,
+  "stdinError": null,
+  "crlfLines": 0,
+  "stdoutLineCount": 52,
+  "stdinLineCount": 4,
+  "stderr": "",
+  "order": [
+    [
+      "in",
+      0,
+      20
+    ],
+    [
+      "out",
+      0,
+      1443
+    ],
+    [
+      "out",
+      1,
+      1451
+    ],
+    [
+      "out",
+      2,
+      2225
+    ],
+    [
+      "out",
+      3,
+      2226
+    ],
+    [
+      "out",
+      4,
+      2226
+    ],
+    [
+      "out",
+      5,
+      2427
+    ],
+    [
+      "out",
+      6,
+      2435
+    ],
+    [
+      "out",
+      7,
+      2435
+    ],
+    [
+      "out",
+      8,
+      2991
+    ],
+    [
+      "out",
+      9,
+      2991
+    ],
+    [
+      "out",
+      10,
+      2991
+    ],
+    [
+      "out",
+      11,
+      2993
+    ],
+    [
+      "out",
+      12,
+      2994
+    ],
+    [
+      "out",
+      13,
+      2994
+    ],
+    [
+      "out",
+      14,
+      2994
+    ],
+    [
+      "out",
+      15,
+      3034
+    ],
+    [
+      "out",
+      16,
+      3055
+    ],
+    [
+      "out",
+      17,
+      3077
+    ],
+    [
+      "out",
+      18,
+      3151
+    ],
+    [
+      "out",
+      19,
+      3163
+    ],
+    [
+      "out",
+      20,
+      3184
+    ],
+    [
+      "out",
+      21,
+      3206
+    ],
+    [
+      "out",
+      22,
+      3278
+    ],
+    [
+      "out",
+      23,
+      3322
+    ],
+    [
+      "out",
+      24,
+      3415
+    ],
+    [
+      "out",
+      25,
+      3427
+    ],
+    [
+      "out",
+      26,
+      3433
+    ],
+    [
+      "out",
+      27,
+      3533
+    ],
+    [
+      "in",
+      1,
+      3533
+    ],
+    [
+      "out",
+      28,
+      3541
+    ],
+    [
+      "in",
+      2,
+      7330
+    ],
+    [
+      "out",
+      29,
+      7347
+    ],
+    [
+      "out",
+      30,
+      7367
+    ],
+    [
+      "out",
+      31,
+      7374
+    ],
+    [
+      "out",
+      32,
+      7379
+    ],
+    [
+      "in",
+      3,
+      8068
+    ],
+    [
+      "out",
+      33,
+      8102
+    ],
+    [
+      "out",
+      34,
+      8107
+    ],
+    [
+      "out",
+      35,
+      8839
+    ],
+    [
+      "out",
+      36,
+      8840
+    ],
+    [
+      "out",
+      37,
+      8840
+    ],
+    [
+      "out",
+      38,
+      9084
+    ],
+    [
+      "out",
+      39,
+      9085
+    ],
+    [
+      "out",
+      40,
+      9363
+    ],
+    [
+      "out",
+      41,
+      9364
+    ],
+    [
+      "out",
+      42,
+      9364
+    ],
+    [
+      "out",
+      43,
+      9365
+    ],
+    [
+      "out",
+      44,
+      9365
+    ],
+    [
+      "out",
+      45,
+      9365
+    ],
+    [
+      "out",
+      46,
+      9366
+    ],
+    [
+      "out",
+      47,
+      9367
+    ],
+    [
+      "out",
+      48,
+      9367
+    ],
+    [
+      "out",
+      49,
+      9375
+    ],
+    [
+      "out",
+      50,
+      9377
+    ],
+    [
+      "out",
+      51,
+      9388
+    ]
+  ],
+  "sessionId": "1aeae497-7d32-42f3-bb06-a4e06cf0a395",
+  "interruptMs": 2644,
+  "helperProcessesAliveAfter": "0",
+  "histogram": {
+    "system/init": 2,
+    "system/status": 2,
+    "user": 4,
+    "stream_event": 30,
+    "rate_limit_event": 1,
+    "system/thinking_tokens": 4,
+    "assistant": 4,
+    "control_request": 1,
+    "control_response": 2,
+    "result/error_during_execution": 1,
+    "result/success": 1
+  },
+  "capturedWith": {
+    "claudeCode": "2.1.337",
+    "node": "v24.17.0",
+    "os": "Windows 11 (10.0.26300)",
+    "capturedOn": "2026-12-05"
+  },
+  "redactions": {
+    "thinkingSignature": 4
+  }
+}

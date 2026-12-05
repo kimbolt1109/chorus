@@ -1,0 +1,9 @@
+{"node":"v24.17.0","platform":"win32","name":"A: spawn('claude', ['--version'])","ok":false,"error":"ENOENT spawn claude","ms":17}
+{"node":"v24.17.0","platform":"win32","name":"B: spawn('claude.cmd', ['--version'])","ok":false,"thrown":"EINVAL spawn EINVAL"}
+{"node":"v24.17.0","platform":"win32","name":"C: spawn('claude.cmd', ['--version'], {shell:true})","ok":true,"code":0,"signal":null,"stdout":"2.1.337 (Claude Code)","stderr":"","ms":2645}
+{"node":"v24.17.0","platform":"win32","name":"D: spawn('claude', ['--version'], {shell:true})","ok":true,"code":0,"signal":null,"stdout":"2.1.337 (Claude Code)","stderr":"","ms":653}
+{"node":"v24.17.0","platform":"win32","name":"E: powershell.exe -File claude.ps1 --version","ok":false,"hung":true,"note":"no exit within 20s (killed)","ms":20051}
+{"node":"v24.17.0","platform":"win32","name":"F: spawn(claude.exe, ['--version'])","ok":true,"code":0,"signal":null,"stdout":"2.1.337 (Claude Code)","stderr":"","ms":235}
+{"node":"v24.17.0","platform":"win32","name":"G: native exe, nasty --settings value (no shell)","ok":true,"code":0,"signal":null,"stdout":"2.1.337 (Claude Code)","stderr":"","ms":720}
+{"node":"v24.17.0","platform":"win32","name":"H: shell:true with '&' in args -> injection check","ok":true,"code":0,"signal":null,"stdout":"2.1.337 (Claude Code)\nINJECTED_BY_CMD","stderr":"","ms":170}
+{"node":"v24.17.0","platform":"win32","name":"I: native exe with '&' in args, no shell","ok":true,"code":0,"signal":null,"stdout":"2.1.337 (Claude Code)","stderr":"","ms":330}
