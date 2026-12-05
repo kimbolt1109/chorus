@@ -238,7 +238,7 @@
 
       <main class="main">
         <div class="settings">
-          <nav class="settings__nav" aria-label="Settings sections">
+          <nav class="settings__nav" aria-label="Settings sections" data-spy>
             <h1>Settings</h1>
             <a class="nav-item" href="#providers" aria-current="true"
               ><svg class="icon" aria-hidden="true"><use href="#i-bolt" /></svg
@@ -262,7 +262,7 @@
             >
           </nav>
 
-          <div class="settings__scroll">
+          <div class="settings__scroll" data-spy-root>
             <div class="settings__col">
               <!-- Providers -->
               <section class="set-section" id="providers" aria-labelledby="providers-h">
@@ -379,8 +379,14 @@
                             <div class="setting__help">Open at the same time on this account.</div>
                           </div>
                           <div class="stepper-input" role="group" aria-labelledby="max-claude">
-                            <button type="button" aria-label="Fewer">-</button><output>3</output
-                            ><button type="button" aria-label="More">+</button>
+                            <button type="button" aria-label="Fewer">
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-minus" />
+                              </svg></button
+                            ><output>3</output
+                            ><button type="button" aria-label="More">
+                              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -491,8 +497,14 @@
                             <div class="setting__help">Open at the same time on this account.</div>
                           </div>
                           <div class="stepper-input" role="group" aria-labelledby="max-codex">
-                            <button type="button" aria-label="Fewer">-</button><output>3</output
-                            ><button type="button" aria-label="More">+</button>
+                            <button type="button" aria-label="Fewer">
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-minus" />
+                              </svg></button
+                            ><output>3</output
+                            ><button type="button" aria-label="More">
+                              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -611,8 +623,14 @@
                             <div class="setting__help">Open at the same time on this account.</div>
                           </div>
                           <div class="stepper-input" role="group" aria-labelledby="max-agy">
-                            <button type="button" aria-label="Fewer">-</button><output>2</output
-                            ><button type="button" aria-label="More">+</button>
+                            <button type="button" aria-label="Fewer">
+                              <svg class="icon" aria-hidden="true">
+                                <use href="#i-minus" />
+                              </svg></button
+                            ><output>2</output
+                            ><button type="button" aria-label="More">
+                              <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1078,8 +1096,12 @@
                         <div class="setting__help">Workers running at once.</div>
                       </div>
                       <div class="stepper-input" role="group" aria-labelledby="par-l">
-                        <button type="button" aria-label="Fewer">-</button><output>3</output
-                        ><button type="button" aria-label="More">+</button>
+                        <button type="button" aria-label="Fewer">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>3</output
+                        ><button type="button" aria-label="More">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
                       </div>
                     </div>
                     <div class="setting" style="align-items: center">
@@ -1088,8 +1110,12 @@
                         <div class="setting__help">Each on a different provider.</div>
                       </div>
                       <div class="stepper-input" role="group" aria-labelledby="rev-l">
-                        <button type="button" aria-label="Fewer">-</button><output>2</output
-                        ><button type="button" aria-label="More">+</button>
+                        <button type="button" aria-label="Fewer">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>2</output
+                        ><button type="button" aria-label="More">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
                       </div>
                     </div>
                     <div class="setting" style="align-items: center">
@@ -1098,8 +1124,12 @@
                         <div class="setting__help">Then the task goes to you.</div>
                       </div>
                       <div class="stepper-input" role="group" aria-labelledby="rounds-l">
-                        <button type="button" aria-label="Fewer">-</button><output>3</output
-                        ><button type="button" aria-label="More">+</button>
+                        <button type="button" aria-label="Fewer">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>3</output
+                        ><button type="button" aria-label="More">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
                       </div>
                     </div>
                     <div class="setting" style="align-items: center">
@@ -1108,8 +1138,12 @@
                         <div class="setting__help">Every reviewer must reach it.</div>
                       </div>
                       <div class="stepper-input" role="group" aria-labelledby="pass-l">
-                        <button type="button" aria-label="Lower">-</button><output>80</output
-                        ><button type="button" aria-label="Higher">+</button>
+                        <button type="button" aria-label="Lower">
+                          <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button
+                        ><output>80</output
+                        ><button type="button" aria-label="Higher">
+                          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                        </button>
                       </div>
                     </div>
                     <div class="setting" style="align-items: center">

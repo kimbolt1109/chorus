@@ -249,6 +249,12 @@ body {
   border-left: 1px solid var(--line);
 }
 
+.nav-item .prov,
+.run-item .prov,
+.run-item .markstack {
+  flex: none;
+}
+
 .nav-item .icon:first-child {
   color: var(--text-3);
 }
@@ -315,7 +321,7 @@ body {
   width: 20px;
   height: 20px;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: var(--fs-1);
 }
 
 .usage {
@@ -468,7 +474,7 @@ body {
   border-radius: var(--r-xs);
   background: var(--surface-3);
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: max(var(--fs-1), 0.88em);
   font-variant-ligatures: none;
 }
 
@@ -1274,6 +1280,7 @@ body {
   display: flex;
   align-items: center;
   gap: var(--sp-4);
+  min-height: 32px;
   color: var(--text-2);
   font-size: var(--fs-1);
 }
@@ -1282,6 +1289,7 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 456px;
   gap: var(--sp-9);
+  min-height: 120px;
   padding: var(--sp-3) 0 var(--sp-5);
 }
 
@@ -1560,7 +1568,7 @@ body {
 .task__foot .prov__mark {
   width: 20px;
   height: 20px;
-  font-size: 12px;
+  font-size: var(--fs-1);
 }
 
 .task[data-status="merged"] .task__title {
@@ -1576,14 +1584,88 @@ body {
   color: var(--text-2);
 }
 
-/* Roster */
-.roster__head {
+/* Roster: a one-row chip strip by default, the full list on demand */
+.roster {
+  flex: none;
+}
+
+.roster__head,
+.feed-head {
   display: flex;
   align-items: center;
   gap: var(--sp-4);
   min-height: 40px;
   padding: 0 var(--sp-5) 0 var(--sp-7);
-  border-bottom: 1px solid var(--line);
+}
+
+.roster__head h2,
+.feed-head h2 {
+  font-size: var(--fs-2);
+}
+
+.roster__head {
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.roster__toggle .icon {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.roster__toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+
+.roster__strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-7);
+}
+
+.agent-chip {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.agent-chip:hover {
+  background: var(--surface-3);
+}
+
+.agent-chip__state {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-1);
+  color: var(--text-3);
+}
+
+.agent-chip__state .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.agent-chip__state--ok {
+  color: var(--success);
+}
+
+.roster__list {
+  max-height: 32vh;
+  overflow: auto;
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .agent {
@@ -1591,7 +1673,7 @@ body {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: var(--sp-5);
   align-items: center;
-  min-height: 38px;
+  min-height: 36px;
   padding: var(--sp-2) var(--sp-7);
 }
 
@@ -1634,8 +1716,13 @@ body {
   min-height: 0;
   padding: var(--sp-6) var(--sp-7);
   overflow: auto;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+}
+
+.feed-head {
+  flex: none;
   border-top: 1px solid var(--line);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 20px);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .fm {
@@ -1694,7 +1781,7 @@ body {
   border-radius: 6px;
   background: var(--surface-3);
   color: var(--text-2);
-  font: 700 12px / 1 var(--font-sans);
+  font: 700 var(--fs-1) / 1 var(--font-sans);
 }
 
 .fm--system {
@@ -1964,7 +2051,7 @@ body {
 .assignee .prov__mark {
   width: 20px;
   height: 20px;
-  font-size: 12px;
+  font-size: var(--fs-1);
 }
 
 .assignee small {
@@ -2153,10 +2240,10 @@ body {
 }
 
 .scorechip .prov__mark {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--fs-1);
   letter-spacing: -0.08em;
 }
 
@@ -2441,7 +2528,7 @@ body {
 .rchip .prov__mark {
   width: 20px;
   height: 20px;
-  font-size: 12px;
+  font-size: var(--fs-1);
 }
 
 .rchip small {
@@ -2930,11 +3017,11 @@ body {
   line-height: 1.5;
 }
 
-.tile__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-3);
+.tile__states {
+  display: block;
   margin-top: var(--sp-3);
+  color: var(--text-3);
+  font-size: var(--fs-1);
 }
 
 /* Resolved approval, tool failure */
@@ -3064,6 +3151,7 @@ body {
 
 .spec__cols > small {
   color: var(--text-3);
+  font-size: var(--fs-1);
 }
 
 .spec__two {

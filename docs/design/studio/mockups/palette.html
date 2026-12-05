@@ -27,7 +27,8 @@
       </button>
     </header>
 
-    <div class="app" aria-hidden="true">
+    <div class="app" aria-hidden="true" inert>
+      <!-- Sidebar -->
       <aside class="sidebar" aria-label="Projects and runs">
         <div class="sidebar__head">
           <div class="brand">
@@ -239,6 +240,7 @@
         </div>
       </aside>
 
+      <!-- Main thread -->
       <main class="main">
         <div class="topbar">
           <span class="prov prov--quiet prov--mark-only" data-p="claude"
@@ -251,29 +253,48 @@
           >
           <span class="spacer"></span>
           <span class="state state--running"
-            ><span class="eq"><i></i><i></i><i></i></span
+            ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
             ><span class="num">Working 02:14</span></span
           >
+          <button
+            class="icon-btn"
+            type="button"
+            aria-pressed="true"
+            aria-label="Diff panel (Ctrl+Shift+D)"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
+          </button>
+          <button class="icon-btn" type="button" aria-label="Thread actions">
+            <svg class="icon" aria-hidden="true"><use href="#i-more" /></svg>
+          </button>
         </div>
-        <div class="thread">
+
+        <div class="thread" id="thread" data-scroll-end>
           <div class="thread__col">
-            <section class="turn">
+            <!-- User -->
+            <section class="turn" aria-label="You, 10:42">
               <div class="turn__head">
                 <span class="turn__who">You</span><span class="turn__time">10:42</span>
               </div>
-              <div class="user-msg">
-                The event stream drops the connection when a client reads slowly. Add backpressure
-                to the WebSocket sender in
-                <span class="mention">apps/server/src/api/wsHandler.ts</span>, keep the seq
-                guarantee, and add a test.
+              <div class="turn__body">
+                <div class="user-msg">
+                  The event stream drops the connection when a client reads slowly. Add backpressure
+                  to the WebSocket sender in
+                  <span class="mention">apps/server/src/api/wsHandler.ts</span>, keep the seq
+                  guarantee from <span class="mention">packages/core/src/sync/streams.ts</span>, and
+                  add a test. Don't change the protocol schemas.
+                </div>
               </div>
             </section>
-            <section class="turn">
+
+            <!-- Assistant -->
+            <section class="turn" aria-label="Claude, 10:42">
               <div class="turn__head">
                 <span class="prov prov--quiet" data-p="claude"
                   ><span class="prov__mark">Cl</span><span class="turn__who">Claude</span></span
-                ><span class="prov__model">opus-5.5</span><span class="badge">high</span
-                ><span class="turn__time">10:42 to 10:44</span>
+                >
+                <span class="prov__model">opus-5.5</span><span class="badge">high</span>
+                <span class="turn__time">10:42 to 10:44</span>
               </div>
               <div class="turn__body">
                 <div class="prose">
@@ -282,79 +303,625 @@
                     <code>bufferedAmount</code> is already used.
                   </p>
                 </div>
+
                 <div class="tools">
-                  <div class="tool">
-                    <div
-                      style="
-                        display: flex;
-                        align-items: center;
-                        gap: 8px;
-                        min-height: 32px;
-                        padding: 0 12px;
-                        color: var(--text-2);
-                      "
-                    >
-                      <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg
+                  <details class="tool">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true"><use href="#i-file" /></svg
                       ><span class="tool__verb">Read</span
-                      ><span class="tool__target">apps/server/src/api/wsHandler.ts</span>
+                      ><span class="tool__target">apps/server/src/api/wsHandler.ts</span
+                      ><span class="tool__meta">214 lines</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                    <div class="tool__body">
+                      <pre class="snippet">
+export function attachEventStream(socket, hub, request) { ... }
+async function pump(sub, socket) { ... }
+function sendEvent(socket, event) { ... }</pre>
                     </div>
-                  </div>
-                  <div class="tool">
-                    <div
-                      style="
-                        display: flex;
-                        align-items: center;
-                        gap: 8px;
-                        min-height: 32px;
-                        padding: 0 12px;
-                        color: var(--text-2);
-                      "
-                    >
-                      <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+                  </details>
+                  <details class="tool">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true"><use href="#i-search" /></svg
                       ><span class="tool__verb">Search</span
-                      ><span class="tool__target">bufferedAmount in apps/server/src</span>
+                      ><span class="tool__target">bufferedAmount in apps/server/src</span
+                      ><span class="tool__meta">3 matches</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                    <div class="tool__body">
+                      <pre class="snippet">
+api/heartbeat.ts:41      if (socket.bufferedAmount === 0) return markAlive(socket);
+api/heartbeat.ts:57      logger.debug({ buffered: socket.bufferedAmount }, "ping skipped");
+api/wsHandler.test.ts:19 expect(socket.bufferedAmount).toBe(0);</pre>
                     </div>
-                  </div>
+                  </details>
+                  <details class="tool">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true"><use href="#i-file" /></svg
+                      ><span class="tool__verb">Read</span
+                      ><span class="tool__target">packages/core/src/sync/streams.ts</span
+                      ><span class="tool__meta">96 lines</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                    <div class="tool__body">
+                      <pre class="snippet">
+export const StreamCursorSchema = z.object({ streamId: z.string(), seq: z.number().int() });</pre>
+                    </div>
+                  </details>
                 </div>
+
                 <div class="prose">
                   <p>
                     <strong>Cause.</strong> <code>pump</code> calls <code>socket.send</code> for
                     every event and never looks at <code>socket.bufferedAmount</code>. A client on a
-                    slow link lets the outgoing buffer grow until the heartbeat times out.
+                    slow link lets the outgoing buffer grow until the heartbeat times out and the
+                    server closes the socket.
                   </p>
+                  <p>
+                    The fix keeps the replay cursor per subscription and pauses the loop while the
+                    buffer is full:
+                  </p>
+                  <ul>
+                    <li>Pause at 1 MiB buffered and resume below 256 KiB.</li>
+                    <li>
+                      Never drop or reorder events. The loop resumes from the last
+                      <code>seq</code> it sent.
+                    </li>
+                    <li>
+                      Close the socket with <code>1013</code> if the buffer stays full for 15
+                      seconds.
+                    </li>
+                  </ul>
+                </div>
+
+                <div class="codeblock">
+                  <div class="codeblock__head">
+                    <span class="mono">apps/server/src/api/wsHandler.ts</span
+                    ><span class="badge badge--outline">typescript</span><span class="spacer"></span
+                    ><button class="icon-btn" type="button" aria-label="Copy code">
+                      <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+                    </button>
+                  </div>
+                  <pre><span class="tk">const</span> HIGH_WATER <span class="tp">=</span> <span class="tn">1_048_576</span><span class="tp">;</span>
+<span class="tk">const</span> LOW_WATER <span class="tp">=</span> <span class="tn">262_144</span><span class="tp">;</span>
+
+<span class="tk">async function</span> <span class="tf">pump</span><span class="tp">(</span>sub<span class="tp">:</span> <span class="tt">Subscription</span><span class="tp">,</span> socket<span class="tp">:</span> <span class="tt">WebSocket</span><span class="tp">):</span> <span class="tt">Promise</span><span class="tp">&lt;</span><span class="tt">void</span><span class="tp">&gt;</span> <span class="tp">{</span>
+  <span class="tk">for await</span> <span class="tp">(</span><span class="tk">const</span> event <span class="tk">of</span> sub<span class="tp">.</span><span class="tf">events</span><span class="tp">(</span>sub<span class="tp">.</span>cursor<span class="tp">))</span> <span class="tp">{</span>
+    <span class="tk">if</span> <span class="tp">(</span>socket<span class="tp">.</span>bufferedAmount <span class="tp">&gt;</span> HIGH_WATER<span class="tp">)</span> <span class="tp">{</span>
+      <span class="tk">await</span> <span class="tf">waitForDrain</span><span class="tp">(</span>socket<span class="tp">,</span> LOW_WATER<span class="tp">);</span>
+    <span class="tp">}</span>
+    socket<span class="tp">.</span><span class="tf">send</span><span class="tp">(</span><span class="tf">encodeEvent</span><span class="tp">(</span>event<span class="tp">));</span>
+    sub<span class="tp">.</span>cursor <span class="tp">=</span> event<span class="tp">.</span>seq<span class="tp">;</span>
+  <span class="tp">}</span>
+<span class="tp">}</span></pre>
+                </div>
+
+                <div class="tools">
+                  <details class="tool">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true"><use href="#i-edit" /></svg
+                      ><span class="tool__verb">Edit</span
+                      ><span class="tool__target">apps/server/src/api/wsHandler.ts</span
+                      ><span class="tool__meta diffstat"
+                        ><span class="add">+3</span><span class="del">-0</span></span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                    <div class="tool__body">
+                      <pre class="snippet">
++ const HIGH_WATER = 1_048_576;
++ const LOW_WATER = 262_144;
++ const DRAIN_TIMEOUT_MS = 15_000;</pre>
+                    </div>
+                  </details>
+                </div>
+
+                <div class="editcard">
+                  <div class="editcard__head">
+                    <svg class="icon" style="color: var(--text-3)" aria-hidden="true">
+                      <use href="#i-edit" />
+                    </svg>
+                    <span class="path"
+                      ><span class="path__dir">apps/server/src/api/</span>wsHandler.ts</span
+                    >
+                    <span class="diffstat"
+                      ><span class="add">+4</span><span class="del">-1</span></span
+                    >
+                    <span class="spacer"></span>
+                    <span class="badge badge--success">Applied</span>
+                    <button class="btn btn--ghost" type="button">Open in panel</button>
+                    <button class="icon-btn" type="button" aria-label="Revert this edit">
+                      <svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg>
+                    </button>
+                  </div>
+                  <div class="diff">
+                    <div class="diff__body">
+                      <div class="diff__row hunk">
+                        @@ -59,7 +62,10 @@ async function pump(sub: Subscription, socket: WebSocket)
+                      </div>
+                      <div class="diff__row ctx">
+                        <span class="ln">59</span><span class="ln">62</span><span class="sg"></span>
+                        <pre class="cd">
+async function pump(sub: Subscription, socket: WebSocket) {</pre>
+                      </div>
+                      <div class="diff__row ctx">
+                        <span class="ln">60</span><span class="ln">63</span><span class="sg"></span>
+                        <pre class="cd">  try {</pre>
+                      </div>
+                      <div class="diff__row ctx">
+                        <span class="ln">61</span><span class="ln">64</span><span class="sg"></span>
+                        <pre class="cd">
+    for await (const event of sub.events(sub.cursor)) {</pre>
+                      </div>
+                      <div class="diff__row add">
+                        <span class="ln"></span><span class="ln">65</span><span class="sg">+</span>
+                        <pre class="cd">      if (socket.bufferedAmount &gt; HIGH_WATER) {</pre>
+                      </div>
+                      <div class="diff__row add">
+                        <span class="ln"></span><span class="ln">66</span><span class="sg">+</span>
+                        <pre class="cd">
+        await waitForDrain(socket, LOW_WATER, DRAIN_TIMEOUT_MS);</pre>
+                      </div>
+                      <div class="diff__row add">
+                        <span class="ln"></span><span class="ln">67</span><span class="sg">+</span>
+                        <pre class="cd">      }</pre>
+                      </div>
+                      <div class="diff__row del">
+                        <span class="ln">62</span><span class="ln"></span><span class="sg">-</span>
+                        <pre class="cd">      socket.send(encodeEvent(event));</pre>
+                      </div>
+                      <div class="diff__row add">
+                        <span class="ln"></span><span class="ln">68</span><span class="sg">+</span>
+                        <pre
+                          class="cd"
+                        >      socket.send(encodeEvent(event)<span class="w-add">, (err) =&gt; err &amp;&amp; sub.close(err)</span>);</pre>
+                      </div>
+                      <div class="diff__row ctx">
+                        <span class="ln">63</span><span class="ln">69</span><span class="sg"></span>
+                        <pre class="cd">      sub.cursor = event.seq;</pre>
+                      </div>
+                      <div class="diff__row ctx">
+                        <span class="ln">64</span><span class="ln">70</span><span class="sg"></span>
+                        <pre class="cd">    }</pre>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="todo" role="group" aria-label="Plan">
+                  <div class="todo__head">
+                    <svg class="icon" aria-hidden="true"><use href="#i-list-check" /></svg>Plan<span
+                      class="spacer"
+                    ></span
+                    ><span class="faint num" style="font-weight: 400">2 of 5</span>
+                  </div>
+                  <div class="todo__item" data-state="done">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                    ><span class="todo__text">Read the handler and the stream contract</span>
+                  </div>
+                  <div class="todo__item" data-state="done">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                    ><span class="todo__text">Pause the pump above the high-water mark</span>
+                  </div>
+                  <div class="todo__item" data-state="active">
+                    <span class="eq" role="img" aria-label="In progress"><i></i><i></i><i></i></span
+                    ><span class="todo__text">Add a backpressure test with a slow client</span>
+                  </div>
+                  <div class="todo__item" data-state="pending">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle" /></svg
+                    ><span class="todo__text">Run the server tests</span>
+                  </div>
+                  <div class="todo__item" data-state="pending">
+                    <svg class="icon" aria-hidden="true"><use href="#i-circle" /></svg
+                    ><span class="todo__text"
+                      >Replay a long recorded session through a throttled client</span
+                    >
+                  </div>
+                </div>
+
+                <details class="subagent">
+                  <summary>
+                    <svg class="icon" style="color: var(--text-3)" aria-hidden="true">
+                      <use href="#i-split" />
+                    </svg>
+                    <span style="font-weight: 600">Subagent</span
+                    ><span class="mono muted">explorer</span>
+                    <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <span class="muted truncate"
+                      >Find every caller that writes to the event socket</span
+                    >
+                    <span class="spacer"></span>
+                    <span class="state state--ok"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg
+                      >Done 8s</span
+                    >
+                    <svg class="icon icon--sm tool__chev" aria-hidden="true">
+                      <use href="#i-chevron-right" />
+                    </svg>
+                  </summary>
+                  <div class="subagent__body">
+                    <div class="row">
+                      <svg class="icon tool__icon" style="color: var(--text-3)" aria-hidden="true">
+                        <use href="#i-search" /></svg
+                      ><span class="tool__verb">Search</span
+                      ><span class="tool__target">sendEvent|socket.send</span
+                      ><span class="spacer"></span><span class="faint num">7 matches</span>
+                    </div>
+                    <div class="row">
+                      <svg class="icon" style="color: var(--text-3)" aria-hidden="true">
+                        <use href="#i-file" /></svg
+                      ><span class="tool__verb">Read</span
+                      ><span class="tool__target">apps/server/src/api/replayTail.ts</span
+                      ><span class="spacer"></span><span class="faint num">88 lines</span>
+                    </div>
+                    <p class="subagent__result">
+                      Two places write to the socket: <code>pump</code> and <code>replayTail</code>.
+                      <code>replayTail</code> has its own loop and needs the same guard.
+                    </p>
+                  </div>
+                </details>
+
+                <div class="cmdcard" role="group" aria-label="Running command">
+                  <span class="progress-line" aria-hidden="true"></span>
+                  <div class="cmdcard__head">
+                    <svg class="icon" style="color: var(--accent-text)" aria-hidden="true">
+                      <use href="#i-terminal" />
+                    </svg>
+                    <span class="cmdcard__cmd"
+                      ><b>$</b> pnpm --filter @chorus/server exec vitest run
+                      src/api/wsHandler.backpressure.test.ts</span
+                    >
+                    <span class="spacer"></span>
+                    <span class="state state--running num">00:12</span>
+                    <button class="btn btn--ghost" type="button">Stop command</button>
+                  </div>
+                  <pre
+                    class="term"
+                  ><span class="dim"> RUN </span> <span class="hl">v3.2.7</span> <span class="dim">C:/dev/chorus/apps/server</span>
+
+ <span class="ok">✓</span> src/api/wsHandler.backpressure.test.ts <span class="dim">(2 of 3)</span>
+   <span class="ok">✓</span> pauses the pump while the socket buffer is above the high-water mark <span class="dim">41ms</span>
+   <span class="ok">✓</span> resumes from the last sent seq after the buffer drains <span class="dim">63ms</span>
+   <span class="dim">&gt;</span> closes with 1013 when the buffer stays full past the drain timeout<span class="caret"></span></pre>
+                </div>
+
+                <div class="approval" role="group" aria-label="Command needs approval">
+                  <div class="approval__head">
+                    <svg class="icon icon--lg" aria-hidden="true"><use href="#i-shield" /></svg>
+                    <span class="approval__title">Command needs approval</span>
+                    <span class="spacer"></span>
+                    <span class="faint num">Waiting 0:42</span>
+                  </div>
+                  <div class="approval__body">
+                    <pre
+                      class="cmdline"
+                    ><b>$</b> node scripts/replay-fixture.mjs docs/research/fixtures/claude/long-session.jsonl --client slow --out .tmp/replay</pre>
+                    <p class="muted" style="font-size: var(--fs-2)">
+                      Replays a recorded 40 minute session through a client that reads 8 KB/s, to
+                      confirm the fix against the original failure. Writes to
+                      <code>.tmp/replay</code>.
+                    </p>
+                    <dl class="kv">
+                      <dt>Directory</dt>
+                      <dd class="mono">C:\dev\chorus\.worktrees\ws-backpressure</dd>
+                      <dt>Mode</dt>
+                      <dd>Ask before every command</dd>
+                    </dl>
+                  </div>
+                  <div class="approval__actions">
+                    <button class="btn btn--primary" type="button">
+                      Allow once<span class="keys"><kbd>Y</kbd></span>
+                    </button>
+                    <button class="btn" type="button">
+                      Always allow in this project<span class="keys"><kbd>A</kbd></span>
+                    </button>
+                    <span class="spacer"></span>
+                    <button class="btn btn--danger" type="button">
+                      Deny<span class="keys"><kbd>N</kbd></span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </section>
           </div>
         </div>
+
+        <!-- Composer -->
+        <div class="thread__foot">
+          <div class="queued">
+            <svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg
+            ><span class="faint">Queued</span
+            ><span class="truncate" style="flex: 1"
+              >Also log a warning when the drain times out</span
+            ><button class="icon-btn" type="button" aria-label="Send now">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-arrow-up" /></svg></button
+            ><button class="icon-btn" type="button" aria-label="Remove queued message">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-x" /></svg>
+            </button>
+          </div>
+          <div class="composer">
+            <label class="sr-only" for="composer-text">Message Claude</label>
+            <textarea
+              class="composer__text"
+              id="composer-text"
+              rows="2"
+              placeholder="Message Claude. It is working, so this will be queued."
+            ></textarea>
+            <div class="composer__bar">
+              <button class="icon-btn" type="button" aria-label="Attach files">
+                <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg>
+              </button>
+              <button class="icon-btn" type="button" aria-label="Mention a file or model">
+                <svg class="icon" aria-hidden="true"><use href="#i-at" /></svg>
+              </button>
+              <button class="icon-btn" type="button" aria-label="Commands">
+                <svg class="icon" aria-hidden="true"><use href="#i-slash" /></svg>
+              </button>
+              <span class="mockbar__sep" style="margin: 0 4px"></span>
+              <button class="pill" type="button" aria-haspopup="listbox">
+                <span class="prov prov--quiet" data-p="claude"
+                  ><span class="prov__mark">Cl</span></span
+                >opus-5.5<span class="pill__sub">high</span
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+              </button>
+              <button
+                class="pill"
+                type="button"
+                aria-haspopup="listbox"
+                title="Cycle permission mode with Shift+Tab"
+              >
+                <svg class="icon" style="color: var(--text-2)" aria-hidden="true">
+                  <use href="#i-shield-check" /></svg
+                >Ask<span class="keys"><kbd>Shift</kbd><kbd>Tab</kbd></span>
+              </button>
+              <span class="spacer"></span>
+              <span class="faint num" style="font-size: var(--fs-1)" title="Context used"
+                >42k / 200k</span
+              >
+              <button class="btn btn--danger" type="button" aria-label="Stop turn">
+                Stop<span class="keys"><kbd>Esc</kbd></span>
+              </button>
+              <button
+                class="icon-btn icon-btn--send"
+                type="button"
+                aria-label="Queue message (Enter)"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="composer__hint">
+            <span><kbd>@</kbd>files and models</span>
+            <span><kbd>/</kbd>commands</span>
+            <span><kbd>Ctrl</kbd><kbd>V</kbd>paste image</span>
+            <span style="margin-left: auto"
+              ><kbd>Enter</kbd>queue<kbd>Shift</kbd><kbd>Enter</kbd>new line</span
+            >
+          </div>
+        </div>
       </main>
 
-      <aside class="panel">
+      <!-- Right panel -->
+      <aside class="panel" aria-label="Changes">
         <div class="panel__head">
-          <div class="tabs">
-            <button class="tab" aria-selected="true" type="button">
-              Diff<span class="tab__count">4</span></button
-            ><button class="tab" aria-selected="false" type="button">Files</button
-            ><button class="tab" aria-selected="false" type="button">Terminal</button>
+          <div class="tabs" role="tablist">
+            <button class="tab" role="tab" aria-selected="true" data-tab-group="rp" data-tab="diff">
+              Diff<span class="tab__count">4</span>
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="false"
+              data-tab-group="rp"
+              data-tab="files"
+            >
+              Files
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="false"
+              data-tab-group="rp"
+              data-tab="term"
+            >
+              Terminal
+            </button>
+          </div>
+          <button class="icon-btn" type="button" aria-label="Close panel">
+            <svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>
+          </button>
+        </div>
+
+        <div
+          data-panel-group="rp"
+          data-panel="diff"
+          style="display: flex; flex-direction: column; min-height: 0; flex: 1"
+        >
+          <div class="panel__summary">
+            <span class="num"
+              ><strong style="color: var(--text); font-weight: 600">4 files</strong> against
+              <span class="mono">main</span></span
+            >
+            <span class="diffstat"><span class="add">+77</span><span class="del">-4</span></span>
+            <span class="spacer"></span>
+            <div class="seg" role="group" aria-label="Diff layout">
+              <button type="button" aria-pressed="true">Unified</button
+              ><button type="button" aria-pressed="false">Split</button>
+            </div>
+          </div>
+
+          <div class="filelist" role="list">
+            <button class="file" type="button" aria-current="true" role="listitem">
+              <span class="file__st" data-s="M">M</span
+              ><span class="path"><span class="path__dir">api/</span>wsHandler.ts</span
+              ><span class="diffstat"><span class="add">+7</span><span class="del">-1</span></span>
+            </button>
+            <button class="file" type="button" role="listitem">
+              <span class="file__st" data-s="A">A</span
+              ><span class="path"
+                ><span class="path__dir">api/</span>wsHandler.backpressure.test.ts</span
+              ><span class="diffstat"><span class="add">+58</span></span>
+            </button>
+            <button class="file" type="button" role="listitem">
+              <span class="file__st" data-s="M">M</span
+              ><span class="path"><span class="path__dir">domain/</span>subscriptions.ts</span
+              ><span class="diffstat"><span class="add">+3</span></span>
+            </button>
+            <button class="file" type="button" role="listitem">
+              <span class="file__st" data-s="M">M</span
+              ><span class="path"><span class="path__dir">thread/</span>useThreadStream.ts</span
+              ><span class="diffstat"><span class="add">+9</span><span class="del">-3</span></span>
+            </button>
+          </div>
+
+          <div class="panel__file">
+            <span class="path" style="flex: 1"
+              ><span class="path__dir">apps/server/src/api/</span>wsHandler.ts</span
+            >
+            <button class="icon-btn" type="button" aria-label="Copy path">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+            </button>
+            <button class="icon-btn" type="button" aria-label="Open in editor">
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-up-right" /></svg>
+            </button>
+          </div>
+
+          <div class="panel__diff">
+            <div class="diff diff--panel">
+              <div class="diff__body">
+                <div class="diff__row hunk">@@ -11,7 +11,10 @@</div>
+                <div class="diff__row ctx">
+                  <span class="ln">11</span><span class="ln">11</span><span class="sg"></span>
+                  <pre class="cd">import type { Subscription } from "@/domain/subscriptions";</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">12</span><span class="ln">12</span><span class="sg"></span>
+                  <pre class="cd">import { encodeEvent } from "@/api/wireCodec";</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">13</span><span class="ln">13</span><span class="sg"></span>
+                  <pre class="cd"></pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">14</span><span class="ln">14</span><span class="sg"></span>
+                  <pre class="cd">const HEARTBEAT_MS = 20_000;</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">15</span><span class="sg">+</span>
+                  <pre class="cd">const HIGH_WATER = 1_048_576;</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">16</span><span class="sg">+</span>
+                  <pre class="cd">const LOW_WATER = 262_144;</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">17</span><span class="sg">+</span>
+                  <pre class="cd">const DRAIN_TIMEOUT_MS = 15_000;</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">15</span><span class="ln">18</span><span class="sg"></span>
+                  <pre class="cd"></pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">16</span><span class="ln">19</span><span class="sg"></span>
+                  <pre class="cd">export function attachEventStream(</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">17</span><span class="ln">20</span><span class="sg"></span>
+                  <pre class="cd">  socket: WebSocket,</pre>
+                </div>
+                <div class="diff__row hunk">@@ -59,7 +62,10 @@ async function pump(</div>
+                <div class="diff__row ctx">
+                  <span class="ln">59</span><span class="ln">62</span><span class="sg"></span>
+                  <pre class="cd">async function pump(sub: Subscription, socket: WebSocket) {</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">60</span><span class="ln">63</span><span class="sg"></span>
+                  <pre class="cd">  try {</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">61</span><span class="ln">64</span><span class="sg"></span>
+                  <pre class="cd">    for await (const event of sub.events(sub.cursor)) {</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">65</span><span class="sg">+</span>
+                  <pre class="cd">      if (socket.bufferedAmount &gt; HIGH_WATER) {</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">66</span><span class="sg">+</span>
+                  <pre class="cd">
+        await waitForDrain(socket, LOW_WATER, DRAIN_TIMEOUT_MS);</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">67</span><span class="sg">+</span>
+                  <pre class="cd">      }</pre>
+                </div>
+                <div class="diff__row del">
+                  <span class="ln">62</span><span class="ln"></span><span class="sg">-</span>
+                  <pre class="cd">      socket.send(encodeEvent(event));</pre>
+                </div>
+                <div class="diff__row add">
+                  <span class="ln"></span><span class="ln">68</span><span class="sg">+</span>
+                  <pre
+                    class="cd"
+                  >      socket.send(encodeEvent(event)<span class="w-add">, (err) =&gt; err &amp;&amp; sub.close(err)</span>);</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">63</span><span class="ln">69</span><span class="sg"></span>
+                  <pre class="cd">      sub.cursor = event.seq;</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">64</span><span class="ln">70</span><span class="sg"></span>
+                  <pre class="cd">    }</pre>
+                </div>
+                <div class="diff__row ctx">
+                  <span class="ln">65</span><span class="ln">71</span><span class="sg"></span>
+                  <pre class="cd">  } finally {</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel__foot">
+            <button class="btn btn--primary" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-commit" /></svg>Commit<span
+                class="keys"
+                ><kbd>Ctrl</kbd><kbd>Enter</kbd></span
+              >
+            </button>
+            <button class="btn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-pr" /></svg>Open PR
+            </button>
+            <span class="spacer"></span>
+            <button
+              class="icon-btn"
+              type="button"
+              title="Revert the worktree to the end of turn 3"
+              aria-label="Revert the worktree to the end of turn 3"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg>
+            </button>
           </div>
         </div>
-        <div class="panel__summary">
-          <span class="num"
-            ><strong style="color: var(--text); font-weight: 600">4 files</strong> against
-            <span class="mono">main</span></span
-          ><span class="diffstat"><span class="add">+77</span><span class="del">-4</span></span>
-        </div>
-        <div class="filelist">
-          <div class="file" aria-current="true">
-            <span class="file__st" data-s="M">M</span
-            ><span class="path"><span class="path__dir">api/</span>wsHandler.ts</span
-            ><span class="diffstat"><span class="add">+7</span><span class="del">-1</span></span>
+
+        <div data-panel-group="rp" data-panel="files" hidden>
+          <div class="empty">
+            <span class="empty__title">Files</span
+            ><span>Worktree tree for chorus/ws-backpressure.</span>
           </div>
-          <div class="file">
-            <span class="file__st" data-s="A">A</span
-            ><span class="path"
-              ><span class="path__dir">api/</span>wsHandler.backpressure.test.ts</span
-            ><span class="diffstat"><span class="add">+58</span></span>
+        </div>
+        <div data-panel-group="rp" data-panel="term" hidden>
+          <div class="empty">
+            <span class="empty__title">Terminal</span><span>A shell in the thread's worktree.</span>
           </div>
         </div>
       </aside>

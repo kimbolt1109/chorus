@@ -5,6 +5,9 @@
   3. Injects the icon sprite so pages can write <svg class="icon"><use href="#i-name"/></svg>.
   4. Tabs: [data-tab-group] buttons control [data-panel-group] panels, synced with the URL hash.
   5. Optional shortcuts: <body data-ctrlk="palette.html" data-esc="workspace.html">.
+  6. Swaps: a [data-swap="g"] button toggles aria-expanded and shows the [data-swap-view="list"]
+     element of [data-swap-group="g"] instead of its "strip" element.
+  7. Scroll-spy: links inside [data-spy] get aria-current as [data-spy-root] scrolls past their targets.
 */
 (function () {
   var KEY = "chorus-studio-theme";
@@ -25,6 +28,7 @@
     team: '<circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.5-5 6-5s6 2 6 5"/><circle cx="17" cy="9" r="2.2"/><path d="M17 14c2.5 0 4 1.6 4 4"/>',
     search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
     "chevron-right": '<path d="m9 6 6 6-6 6"/>',
     "chevron-down": '<path d="m6 9 6 6 6-6"/>',
     "chevron-up": '<path d="m6 15 6-6 6 6"/>',
@@ -206,6 +210,46 @@
     });
   }
 
+  function initSwaps() {
+    document.querySelectorAll("[data-swap]").forEach(function (btn) {
+      var group = btn.getAttribute("data-swap");
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("aria-expanded") !== "true";
+        btn.setAttribute("aria-expanded", String(open));
+        document.querySelectorAll('[data-swap-group="' + group + '"]').forEach(function (view) {
+          view.hidden = (view.getAttribute("data-swap-view") === "list") !== open;
+        });
+      });
+    });
+  }
+
+  function initSpy() {
+    var nav = document.querySelector("[data-spy]");
+    var root = document.querySelector("[data-spy-root]");
+    if (!nav || !root) return;
+    var pairs = Array.prototype.slice
+      .call(nav.querySelectorAll("a[href^='#']"))
+      .map(function (a) {
+        return { link: a, target: document.getElementById(a.getAttribute("href").slice(1)) };
+      })
+      .filter(function (p) {
+        return p.target;
+      });
+    function update() {
+      var line = root.getBoundingClientRect().top + root.clientHeight * 0.3;
+      var current = pairs[0];
+      pairs.forEach(function (p) {
+        if (p.target.getBoundingClientRect().top <= line) current = p;
+      });
+      pairs.forEach(function (p) {
+        if (p === current) p.link.setAttribute("aria-current", "true");
+        else p.link.removeAttribute("aria-current");
+      });
+    }
+    root.addEventListener("scroll", update, { passive: true });
+    update();
+  }
+
   function initScreens() {
     var screens = document.querySelectorAll("[data-screen-btn]");
     if (!screens.length) return;
@@ -246,6 +290,8 @@
     initTheme();
     initTabs();
     initKeys();
+    initSwaps();
+    initSpy();
     initScreens();
     scrollEnds();
     window.addEventListener("hashchange", scrollEnds);

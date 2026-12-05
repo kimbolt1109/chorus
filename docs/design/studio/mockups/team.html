@@ -697,99 +697,206 @@
             </div>
 
             <aside class="team__people" aria-label="Agents and team conversation">
-              <div class="roster__head">
-                <h2 style="font-size: var(--fs-2)">Agents</h2>
-                <span class="faint num">7</span><span class="spacer"></span
-                ><button class="icon-btn" type="button" aria-label="Collapse roster">
-                  <svg class="icon" aria-hidden="true"><use href="#i-chevron-up" /></svg>
-                </button>
-              </div>
-              <div role="list">
-                <div class="agent" role="listitem" title="Waiting on T3, T4 and the T5 review">
-                  <span class="prov prov--mark-only" data-p="claude"
-                    ><span class="prov__mark">Cl</span></span
+              <section class="roster" aria-labelledby="roster-h">
+                <div class="roster__head">
+                  <h2 id="roster-h">Agents</h2>
+                  <span class="faint num">4 of 7 working</span><span class="spacer"></span
+                  ><button
+                    class="btn btn--ghost roster__toggle"
+                    type="button"
+                    data-swap="roster"
+                    aria-expanded="false"
+                    aria-controls="roster-list"
                   >
-                  <div class="agent__name">Conductor<span class="agent__model">opus-5.5</span></div>
-                  <span class="state"
-                    ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg
-                    >Idle</span
-                  >
+                    Details<svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </button>
                 </div>
-                <div class="agent" role="listitem" title="T3: editing replayTail.ts">
-                  <span class="prov prov--mark-only" data-p="agy"
-                    ><span class="prov__mark">Ag</span></span
+                <div class="roster__strip" data-swap-group="roster" data-swap-view="strip">
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Conductor, Claude opus-5.5, idle"
+                    title="Conductor: idle, waiting on T3, T4 and the T5 review"
                   >
-                  <div class="agent__name">
-                    Worker<span class="agent__model">gemini-4-neon-high</span>
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="agent-chip__state"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-clock" /></svg
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker on T3, Antigravity gemini-4-neon-high, working"
+                    title="Worker, T3: editing replayTail.ts"
+                  >
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker A on T4, Claude opus-5.5, working"
+                    title="Worker A, T4: reading useThreadStream.ts"
+                  >
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker B on T4, Codex gpt-6.2-sol, working"
+                    title="Worker B, T4: running the web tests"
+                  >
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Worker on T5, Codex gpt-6.2-sol, waiting"
+                    title="Worker, T5: waiting for the verdicts"
+                  >
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="agent-chip__state"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-clock" /></svg
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Reviewer on T5, Claude opus-5.5, done"
+                    title="Reviewer, T5: verdict sent, fail 71"
+                  >
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="agent-chip__state agent-chip__state--ok"
+                      ><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg
+                    ></span>
+                  </button>
+                  <button
+                    class="agent-chip"
+                    type="button"
+                    aria-label="Reviewer on T5, Antigravity gemini-4-neon-high, reviewing"
+                    title="Reviewer, T5: reading the diff"
+                  >
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    ><span class="agent-chip__state"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+                    ></span>
+                  </button>
+                </div>
+                <div
+                  class="roster__list"
+                  id="roster-list"
+                  role="list"
+                  data-swap-group="roster"
+                  data-swap-view="list"
+                  hidden
+                >
+                  <div class="agent" role="listitem" title="Waiting on T3, T4 and the T5 review">
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <div class="agent__name">
+                      Conductor<span class="agent__model">opus-5.5</span>
+                    </div>
+                    <span class="state"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg
+                      >Idle</span
+                    >
                   </div>
-                  <span class="state state--running"
-                    ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T3
-                    working</span
-                  >
-                </div>
-                <div class="agent" role="listitem" title="T4: reading useThreadStream.ts">
-                  <span class="prov prov--mark-only" data-p="claude"
-                    ><span class="prov__mark">Cl</span></span
-                  >
-                  <div class="agent__name">Worker A<span class="agent__model">opus-5.5</span></div>
-                  <span class="state state--running"
-                    ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T4
-                    working</span
-                  >
-                </div>
-                <div class="agent" role="listitem" title="T4: running the web tests">
-                  <span class="prov prov--mark-only" data-p="codex"
-                    ><span class="prov__mark">Cx</span></span
-                  >
-                  <div class="agent__name">
-                    Worker B<span class="agent__model">gpt-6.2-sol</span>
+                  <div class="agent" role="listitem" title="T3: editing replayTail.ts">
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    >
+                    <div class="agent__name">
+                      Worker<span class="agent__model">gemini-4-neon-high</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T3
+                      working</span
+                    >
                   </div>
-                  <span class="state state--running"
-                    ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T4
-                    working</span
-                  >
-                </div>
-                <div class="agent" role="listitem" title="T5: waiting for the verdicts">
-                  <span class="prov prov--mark-only" data-p="codex"
-                    ><span class="prov__mark">Cx</span></span
-                  >
-                  <div class="agent__name">Worker<span class="agent__model">gpt-6.2-sol</span></div>
-                  <span class="state"
-                    ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg>T5
-                    waiting</span
-                  >
-                </div>
-                <div class="agent" role="listitem" title="T5: verdict sent, fail 71">
-                  <span class="prov prov--mark-only" data-p="claude"
-                    ><span class="prov__mark">Cl</span></span
-                  >
-                  <div class="agent__name">Reviewer<span class="agent__model">opus-5.5</span></div>
-                  <span class="state state--ok"
-                    ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg>T5
-                    done</span
-                  >
-                </div>
-                <div class="agent" role="listitem" title="T5: reading the diff">
-                  <span class="prov prov--mark-only" data-p="agy"
-                    ><span class="prov__mark">Ag</span></span
-                  >
-                  <div class="agent__name">
-                    Reviewer<span class="agent__model">gemini-4-neon-high</span>
+                  <div class="agent" role="listitem" title="T4: reading useThreadStream.ts">
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <div class="agent__name">
+                      Worker A<span class="agent__model">opus-5.5</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T4
+                      working</span
+                    >
                   </div>
-                  <span class="state state--running"
-                    ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T5
-                    reviewing</span
-                  >
+                  <div class="agent" role="listitem" title="T4: running the web tests">
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    >
+                    <div class="agent__name">
+                      Worker B<span class="agent__model">gpt-6.2-sol</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T4
+                      working</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T5: waiting for the verdicts">
+                    <span class="prov prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    >
+                    <div class="agent__name">
+                      Worker<span class="agent__model">gpt-6.2-sol</span>
+                    </div>
+                    <span class="state"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg>T5
+                      waiting</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T5: verdict sent, fail 71">
+                    <span class="prov prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    >
+                    <div class="agent__name">
+                      Reviewer<span class="agent__model">opus-5.5</span>
+                    </div>
+                    <span class="state state--ok"
+                      ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg>T5
+                      done</span
+                    >
+                  </div>
+                  <div class="agent" role="listitem" title="T5: reading the diff">
+                    <span class="prov prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    >
+                    <div class="agent__name">
+                      Reviewer<span class="agent__model">gemini-4-neon-high</span>
+                    </div>
+                    <span class="state state--running"
+                      ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>T5
+                      reviewing</span
+                    >
+                  </div>
                 </div>
-              </div>
+              </section>
 
-              <div
-                class="feed"
-                data-scroll-end
-                role="log"
-                aria-label="Team conversation"
-                tabindex="0"
-              >
+              <div class="feed-head">
+                <h2 id="feed-h">Conversation</h2>
+                <span class="faint num">7 messages</span>
+              </div>
+              <div class="feed" data-scroll-end role="log" aria-labelledby="feed-h" tabindex="0">
                 <div class="fm fm--system">
                   <svg class="icon icon--sm" aria-hidden="true"><use href="#i-flag" /></svg
                   ><span>10:52 Plan approved. T1 and T2 started in parallel.</span>
@@ -900,10 +1007,7 @@
                         >You</span
                       ><span class="fm__time">11:14</span>
                     </div>
-                    <p class="fm__text">
-                      Understood. T6 only touches the two constants and the heartbeat test. No
-                      config.
-                    </p>
+                    <p class="fm__text">Understood. T6 stays small, no config.</p>
                   </div>
                 </div>
               </div>

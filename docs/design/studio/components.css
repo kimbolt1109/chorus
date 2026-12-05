@@ -110,6 +110,10 @@ button {
   color: var(--text-3);
 }
 
+small {
+  font-size: var(--fs-1);
+}
+
 .truncate {
   min-width: 0;
   overflow: hidden;
@@ -754,6 +758,8 @@ kbd,
 }
 
 .stepper-input button {
+  display: grid;
+  place-items: center;
   width: var(--h-control);
   height: 100%;
   border: 0;
@@ -920,7 +926,7 @@ kbd,
   border-radius: 6px;
   background: var(--p-bg);
   color: var(--p);
-  font: 700 12px / 1 var(--font-mono);
+  font: 700 var(--fs-1) / 1 var(--font-mono);
   letter-spacing: -0.04em;
 }
 
@@ -944,6 +950,7 @@ kbd,
 }
 
 .prov--mark-only {
+  flex: none;
   gap: 0;
 }
 
@@ -951,7 +958,7 @@ kbd,
   width: 20px;
   height: 20px;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: var(--fs-1);
 }
 
 /* ------------------------------------------------------------------ */
