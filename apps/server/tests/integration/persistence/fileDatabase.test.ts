@@ -1,0 +1,143 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  applyMigrations,
+  MIGRATIONS,
+  readSchemaVersion,
+} from "@/infrastructure/persistence/migrations.js";
+
+import { fileBackend, memoryBackend, type StoreBackend } from "../../support/backends.js";
+import { aProject, aRun, anAssistantItem, aThread } from "../../support/entities.js";
+import { appErrorFrom } from "../../support/thrown.js";
+
+function withRawDatabase<T>(path: string, fn: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(path);
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+
+describe("file database", () => {
+  let backend: StoreBackend;
+
+  beforeEach(() => {
+    backend = fileBackend();
+  });
+  afterEach(() => backend.dispose());
+
+  it("keeps its data when the store is closed and opened again", () => {
+    const first = backend.open();
+    first.transaction((tx) => {
+      tx.putProject(aProject());
+      tx.appendEvent("shell", { type: "project.upserted" });
+    });
+    backend.close(first);
+
+    const second = backend.open();
+    expect(second.getProject("project-1")).toEqual(aProject());
+    expect(second.headSeq("shell")).toBe(1);
+  });
+
+  it("continues the seq counter after a reopen", () => {
+    const first = backend.open();
+    first.transaction((tx) => tx.appendEvent("shell", { type: "a" }));
+    backend.close(first);
+
+    const second = backend.open();
+    const next = second.transaction((tx) => tx.appendEvent("shell", { type: "b" }));
+    expect(next.seq).toBe(2);
+  });
+
+  it("migrates a new database to the latest schema version", () => {
+    backend.close(backend.open());
+    expect(withRawDatabase(backend.path, readSchemaVersion)).toBe(MIGRATIONS.length);
+  });
+
+  it("does not run migrations again when the database is reopened", () => {
+    backend.close(backend.open());
+    backend.close(backend.open());
+    expect(withRawDatabase(backend.path, readSchemaVersion)).toBe(MIGRATIONS.length);
+    expect(withRawDatabase(backend.path, (db) => applyMigrations(db))).toBe(0);
+  });
+
+  it("opens the database in write-ahead logging mode", () => {
+    const store = backend.open();
+    const mode = withRawDatabase(backend.path, (db) => db.prepare("PRAGMA journal_mode").get());
+    expect(mode).toEqual({ journal_mode: "wal" });
+    backend.close(store);
+  });
+
+  it("refuses a database written by a newer build", () => {
+    backend.close(backend.open());
+    withRawDatabase(backend.path, (db) =>
+      db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`),
+    );
+    expect(() => backend.open()).toThrow(/newer than this build supports/);
+  });
+});
+
+describe("in-memory database", () => {
+  it("starts empty every time it is opened", () => {
+    const backend = memoryBackend();
+    backend.open().transaction((tx) => tx.putProject(aProject()));
+    expect(backend.open().listProjects()).toEqual([]);
+    backend.dispose();
+  });
+});
+
+describe("corrupt rows", () => {
+  let backend: StoreBackend;
+
+  beforeEach(() => {
+    backend = fileBackend();
+    const store = backend.open();
+    store.transaction((tx) => {
+      tx.putProject(aProject());
+      tx.putThread(aThread());
+      tx.putRun(aRun());
+      tx.putItem("thread-1", "run-1", anAssistantItem("item-1"));
+    });
+    backend.close(store);
+  });
+  afterEach(() => backend.dispose());
+
+  function corrupt(table: string, json: string): void {
+    withRawDatabase(backend.path, (db) => {
+      db.prepare(`UPDATE ${table} SET payload_json = ?`).run(json);
+    });
+  }
+
+  it("names the table and id of a project that fails schema validation", () => {
+    corrupt("projects", JSON.stringify({ id: "project-1" }));
+    const error = appErrorFrom(() => backend.open().getProject("project-1"));
+    expect(error.code).toBe("internal");
+    expect(error.message).toContain("projects");
+    expect(error.message).toContain("project-1");
+  });
+
+  it("names the table and id of a thread in a list that fails schema validation", () => {
+    corrupt("threads", JSON.stringify({ id: "thread-1" }));
+    const error = appErrorFrom(() => backend.open().listThreads({ includeArchived: true }));
+    expect(error.message).toContain("threads");
+    expect(error.message).toContain("thread-1");
+  });
+
+  it("names the run and item ids of an item that fails schema validation", () => {
+    corrupt("items", JSON.stringify({ type: "assistant_message" }));
+    const error = appErrorFrom(() => backend.open().listItems(["run-1"]));
+    expect(error.message).toContain("items");
+    expect(error.message).toContain("run-1/item-1");
+  });
+
+  it("names the table when the stored text is not JSON", () => {
+    corrupt("runs", "{not json");
+    const error = appErrorFrom(() => backend.open().getRun("run-1"));
+    expect(error.code).toBe("internal");
+    expect(error.message).toContain("runs");
+    expect(error.message).toContain("not valid JSON");
+  });
+});

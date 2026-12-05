@@ -1,0 +1,100 @@
+import type {
+  ProviderEntry,
+  RequestState,
+  ShellSnapshot,
+  TeamSnapshot,
+  ThreadSnapshot,
+} from "@chorus/core";
+
+import type { StoreReader, StreamKey } from "@/domain/persistence/store.js";
+
+import { parseStreamKey } from "./streamKey.js";
+
+const SHELL_TEAM_RUNS = 50;
+
+export interface SnapshotOptions {
+  /** How many of the newest runs a thread snapshot carries. */
+  threadRuns: number;
+  /** How many of the newest messages a team snapshot carries. */
+  teamMessages: number;
+  providers: () => ProviderEntry[];
+}
+
+export interface StreamSnapshot {
+  /** The stream's head seq when the snapshot was read; resume with events after it. */
+  seq: number;
+  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot;
+}
+
+/** Null when the thread or team run behind the stream does not exist. */
+export function readSnapshot(
+  store: StoreReader,
+  stream: StreamKey,
+  options: SnapshotOptions,
+): StreamSnapshot | null {
+  const key = parseStreamKey(stream);
+  const seq = store.headSeq(stream);
+  switch (key.kind) {
+    case "shell":
+      return { seq, data: readShell(store, options) };
+    case "thread": {
+      const data = readThread(store, key.id, options);
+      return data === null ? null : { seq, data };
+    }
+    case "team": {
+      const data = readTeam(store, key.id, options);
+      return data === null ? null : { seq, data };
+    }
+  }
+}
+
+function readShell(store: StoreReader, options: SnapshotOptions): ShellSnapshot {
+  return {
+    projects: store.listProjects(),
+    threads: store.listThreads({ includeArchived: false }),
+    teamRuns: store.listTeamRuns({ limit: SHELL_TEAM_RUNS }),
+    providers: options.providers(),
+  };
+}
+
+function readThread(
+  store: StoreReader,
+  threadId: string,
+  options: SnapshotOptions,
+): ThreadSnapshot | null {
+  const thread = store.getThread(threadId);
+  if (thread === null) return null;
+  const newestFirst = store.listRuns(threadId, { limit: options.threadRuns + 1 });
+  const hasOlder = newestFirst.length > options.threadRuns;
+  const runs = newestFirst.slice(0, options.threadRuns).reverse();
+  const runIds = runs.map((run) => run.id);
+  return {
+    thread,
+    runs,
+    items: store.listItems(runIds),
+    requests: mergeRequests(
+      store.listRequests(threadId, { runIds }),
+      store.listRequests(threadId, { status: "open" }),
+    ),
+    hasOlder,
+  };
+}
+
+function mergeRequests(inWindow: RequestState[], open: RequestState[]): RequestState[] {
+  const seen = new Set(inWindow.map((state) => state.request.id));
+  return [...inWindow, ...open.filter((state) => !seen.has(state.request.id))];
+}
+
+function readTeam(
+  store: StoreReader,
+  runId: string,
+  options: SnapshotOptions,
+): TeamSnapshot | null {
+  const run = store.getTeamRun(runId);
+  if (run === null) return null;
+  return {
+    run,
+    tasks: store.listTeamTasks(runId),
+    messages: store.listTeamMessages(runId, { limit: options.teamMessages }),
+  };
+}
