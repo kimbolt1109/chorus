@@ -1,0 +1,8 @@
+node_modules/
+dist/
+pnpm-lock.yaml
+# CLAUDE.md must stay a byte-exact copy of the conventions kit; prettier would rewrap it.
+CLAUDE.md
+docs/research/
+.claude-flow/
+.omc/

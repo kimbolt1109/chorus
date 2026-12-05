@@ -1,0 +1,18 @@
+# environment
+.env
+
+# dependencies
+node_modules/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# test output
+coverage/
+
+# local tool state and runtime data
+.claude-flow/
+.omc/
+.chorus/
+
