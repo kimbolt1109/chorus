@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Chorus Studio: Mobile</title>
+    <script src="mock.js"></script>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="../screens.css" />
+  </head>
+  <body data-screen="thread">
+    <header class="mockbar">
+      <a href="../index.html" aria-label="Gallery"
+        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-arrow-left" /></svg
+        ><span class="mockbar__desc">Gallery</span></a
+      >
+      <span class="mockbar__sep mockbar__desc"></span>
+      <span class="mockbar__title">Mobile</span>
+      <span class="mockbar__desc">390px: approval card, composer and the team final gate</span>
+      <div class="seg seg--screens" role="tablist" aria-label="Screen shown in this mockup">
+        <button type="button" role="tab" data-screen-btn="thread" aria-selected="true">
+          Thread
+        </button>
+        <button type="button" role="tab" data-screen-btn="gate" aria-selected="false">
+          Team gate
+        </button>
+      </div>
+      <span class="spacer"></span>
+      <button class="theme-toggle" type="button" data-theme-toggle>
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-moon" /></svg
+        ><span data-theme-label>Dark</span>
+      </button>
+    </header>
+
+    <main class="devices">
+      <!-- Thread -->
+      <section class="phone phone--thread" aria-label="Thread on a phone">
+        <div class="m-top">
+          <button class="icon-btn icon-btn--touch" type="button" aria-label="Back to threads">
+            <svg class="icon icon--lg" aria-hidden="true"><use href="#i-arrow-left" /></svg>
+          </button>
+          <div class="m-top__title">
+            <h1>Backpressure on the event stream</h1>
+            <div class="m-top__sub">
+              <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span
+              ><span class="num">Working 02:14</span><span class="faint">&middot;</span
+              ><span class="mono">opus-5.5</span>
+            </div>
+          </div>
+          <button class="icon-btn icon-btn--touch" type="button" aria-label="Changes, 4 files">
+            <svg class="icon icon--lg" aria-hidden="true"><use href="#i-diff" /></svg>
+          </button>
+        </div>
+
+        <div class="m-scroll" data-scroll-end>
+          <div class="m-stack">
+            <div class="user-msg">
+              Add backpressure to the WebSocket sender in
+              <span class="mention">wsHandler.ts</span> and keep the seq guarantee. Add a test.
+            </div>
+
+            <div class="turn__head" style="margin: 0">
+              <span class="prov prov--quiet" data-p="claude"
+                ><span class="prov__mark">Cl</span><span class="turn__who">Claude</span></span
+              ><span class="prov__model">opus-5.5</span><span class="badge">high</span
+              ><span class="turn__time">10:44</span>
+            </div>
+            <div class="prose">
+              <p>
+                <strong>Cause.</strong> <code>pump</code> never checks <code>bufferedAmount</code>.
+                I pause the loop at 1 MiB and resume below 256 KiB, then wrote a test with a slow
+                client.
+              </p>
+            </div>
+
+            <div class="tools">
+              <details class="tool">
+                <summary>
+                  <svg class="icon tool__icon" aria-hidden="true"><use href="#i-edit" /></svg
+                  ><span class="tool__verb">Edit</span
+                  ><span class="tool__target">api/wsHandler.ts</span
+                  ><span class="tool__meta diffstat"
+                    ><span class="add">+7</span><span class="del">-1</span></span
+                  ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                    <use href="#i-chevron-right" />
+                  </svg>
+                </summary>
+                <div class="tool__body">
+                  <pre class="snippet">+ const HIGH_WATER = 1_048_576;</pre>
+                </div>
+              </details>
+              <details class="tool">
+                <summary>
+                  <svg class="icon tool__icon" aria-hidden="true"><use href="#i-file" /></svg
+                  ><span class="tool__verb">Write</span
+                  ><span class="tool__target">api/wsHandler.backpressure.test.ts</span
+                  ><span class="tool__meta">58 lines</span
+                  ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                    <use href="#i-chevron-right" />
+                  </svg>
+                </summary>
+                <div class="tool__body">
+                  <pre class="snippet">describe("backpressure", ...)</pre>
+                </div>
+              </details>
+            </div>
+
+            <div class="cmdcard" role="group" aria-label="Running command">
+              <span class="progress-line" aria-hidden="true"></span>
+              <div class="cmdcard__head">
+                <svg class="icon" style="color: var(--accent-text)" aria-hidden="true">
+                  <use href="#i-terminal" />
+                </svg>
+                <span class="cmdcard__cmd"><b>$</b> pnpm exec vitest run wsHandler</span>
+                <span class="spacer"></span>
+                <span class="state state--running num">00:12</span>
+              </div>
+              <pre
+                class="term"
+              ><span class="ok">✓</span> pauses the pump above high water <span class="dim">41ms</span>
+<span class="ok">✓</span> resumes from the last sent seq <span class="dim">63ms</span>
+<span class="dim">&gt;</span> closes with 1013 after the timeout<span class="caret"></span></pre>
+            </div>
+
+            <div class="approval m-approval" role="group" aria-label="Command needs approval">
+              <div class="approval__head">
+                <svg class="icon icon--lg" aria-hidden="true"><use href="#i-shield" /></svg>
+                <span class="approval__title">Command needs approval</span>
+                <span class="spacer"></span>
+                <span class="faint num">0:42</span>
+              </div>
+              <div class="approval__body">
+                <pre
+                  class="cmdline"
+                ><b>$</b> node scripts/replay-fixture.mjs long-session.jsonl --client slow --out .tmp/replay</pre>
+                <p class="muted" style="font-size: var(--fs-2); line-height: 1.5">
+                  Replays a recorded 40 minute session through a client that reads 8 KB/s. Writes to
+                  <code>.tmp/replay</code>.
+                </p>
+              </div>
+              <div class="m-actions">
+                <button class="btn btn--primary btn--touch" type="button">Allow once</button>
+                <button class="btn btn--touch" type="button">Always allow</button>
+                <button class="btn btn--danger btn--touch" type="button">Deny</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="m-compose">
+          <div class="m-queued">
+            <svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg
+            ><span class="truncate" style="flex: 1">Also log a warning on timeout</span
+            ><button
+              class="icon-btn icon-btn--touch"
+              type="button"
+              aria-label="Remove queued message"
+            >
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-x" /></svg>
+            </button>
+          </div>
+          <div class="composer">
+            <label class="sr-only" for="m-text">Message Claude</label>
+            <textarea
+              class="composer__text"
+              id="m-text"
+              rows="1"
+              placeholder="Message Claude"
+            ></textarea>
+            <div class="composer__bar">
+              <button class="icon-btn icon-btn--touch" type="button" aria-label="Attach">
+                <svg class="icon icon--lg" aria-hidden="true"><use href="#i-paperclip" /></svg>
+              </button>
+              <button
+                class="pill"
+                type="button"
+                aria-haspopup="listbox"
+                aria-label="Model: Claude opus-5.5 high"
+              >
+                <span class="prov prov--quiet" data-p="claude"
+                  ><span class="prov__mark">Cl</span></span
+                >opus-5.5<span class="pill__sub">high</span
+                ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+              </button>
+              <button
+                class="pill"
+                type="button"
+                aria-haspopup="listbox"
+                aria-label="Permission mode: Ask"
+              >
+                <svg class="icon" style="color: var(--text-2)" aria-hidden="true">
+                  <use href="#i-shield-check" /></svg
+                >Ask
+              </button>
+              <span class="spacer"></span>
+              <button
+                class="icon-btn icon-btn--touch icon-btn--stop"
+                type="button"
+                aria-label="Stop"
+              >
+                <svg class="icon icon--lg" aria-hidden="true"><use href="#i-stop" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Team final gate -->
+      <section class="phone phone--gate" aria-label="Team run final approval on a phone">
+        <div class="m-top">
+          <button class="icon-btn icon-btn--touch" type="button" aria-label="Back to team runs">
+            <svg class="icon icon--lg" aria-hidden="true"><use href="#i-arrow-left" /></svg>
+          </button>
+          <div class="m-top__title">
+            <h1>Team run 0412</h1>
+            <div class="m-top__sub">
+              <span class="mono">chorus</span><span class="faint">&middot;</span
+              ><span class="num">58:42</span>
+            </div>
+          </div>
+          <span class="badge badge--success" style="margin-right: 8px"
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-circle-check" /></svg
+            >Ready</span
+          >
+        </div>
+
+        <div class="m-scroll">
+          <div class="m-stack">
+            <div>
+              <h2 style="font-size: var(--fs-5)">Resume and backpressure for the event stream</h2>
+              <p
+                class="muted"
+                style="margin-top: var(--sp-3); font-size: var(--fs-3); line-height: 1.5"
+              >
+                All seven tasks passed review and merged. Build, lint and tests pass on the combined
+                result.
+              </p>
+            </div>
+
+            <div class="m-kpis">
+              <div class="m-kpi">
+                <div class="metric__label">Merged</div>
+                <div class="metric__value">7 <small>of 7</small></div>
+              </div>
+              <div class="m-kpi">
+                <div class="metric__label">Files</div>
+                <div class="metric__value">14</div>
+              </div>
+              <div class="m-kpi">
+                <div class="metric__label">Lines</div>
+                <div class="metric__value" style="font-size: var(--fs-4)">
+                  <span class="diffstat" style="gap: 6px"
+                    ><span class="add">+468</span><span class="del">-41</span></span
+                  >
+                </div>
+              </div>
+            </div>
+
+            <div class="checks">
+              <div class="check-row">
+                <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                ><span class="mono">pnpm run build</span><span class="spacer"></span
+                ><span class="faint num">41 s</span>
+              </div>
+              <div class="check-row">
+                <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                ><span class="mono">pnpm run lint</span><span class="spacer"></span
+                ><span class="faint num">28 s</span>
+              </div>
+              <div class="check-row">
+                <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg
+                ><span class="mono">pnpm run test</span><span class="spacer"></span
+                ><span class="faint num">312 tests</span>
+              </div>
+            </div>
+
+            <div>
+              <div class="section-head">
+                <h2 style="font-size: var(--fs-3)">Lowest verdict per task</h2>
+              </div>
+              <div class="tasklist">
+                <div class="tasklist__row">
+                  <span class="plan__n">T1</span><span class="truncate">Drain wait in the pump</span
+                  ><span class="scorechip">88</span>
+                </div>
+                <div class="tasklist__row">
+                  <span class="plan__n">T2</span
+                  ><span class="truncate">Slow client replay script</span
+                  ><span class="scorechip">86</span>
+                </div>
+                <div class="tasklist__row">
+                  <span class="plan__n">T3</span><span class="truncate">Guard in replayTail</span
+                  ><span class="scorechip">85</span>
+                </div>
+                <div class="tasklist__row">
+                  <span class="plan__n">T4</span
+                  ><span class="truncate">Resume from the last seq</span
+                  ><span class="scorechip">81</span>
+                </div>
+              </div>
+              <p class="faint" style="margin-top: var(--sp-4); font-size: var(--fs-2)">
+                3 more tasks, all above 80.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="m-gate" role="group" aria-label="Final approval">
+          <div class="branchflow m-gate__flow">
+            <span class="badge badge--mono"
+              ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-branch" /></svg
+              >chorus/run-0412/integration</span
+            >
+          </div>
+          <button class="btn btn--primary btn--touch" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-merge" /></svg>Merge into main
+          </button>
+          <button class="btn btn--touch" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-pr" /></svg>Open PR
+          </button>
+          <button class="btn btn--touch" type="button">Keep branch</button>
+          <button class="btn btn--ghost btn--touch m-gate__link" type="button">
+            Send feedback and re-plan
+          </button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

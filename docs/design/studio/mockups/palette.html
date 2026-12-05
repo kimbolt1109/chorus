@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chorus Studio: Command palette</title>
+    <script src="mock.js"></script>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="../screens.css" />
+  </head>
+  <body data-esc="workspace.html">
+    <header class="mockbar">
+      <a href="../index.html"
+        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-arrow-left" /></svg>Gallery</a
+      >
+      <span class="mockbar__sep"></span>
+      <span class="mockbar__title">Command palette</span>
+      <span>Ctrl+K over the workspace, query "sol"</span>
+      <span class="spacer"></span>
+      <span class="row"
+        ><span class="keys"><kbd>Esc</kbd></span> returns to the workspace</span
+      >
+      <button class="theme-toggle" type="button" data-theme-toggle>
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-moon" /></svg
+        ><span data-theme-label>Dark</span>
+      </button>
+    </header>
+
+    <div class="app" aria-hidden="true">
+      <aside class="sidebar" aria-label="Projects and runs">
+        <div class="sidebar__head">
+          <div class="brand">
+            <span class="brand__mark" aria-hidden="true"><i></i><i></i><i></i></span>Chorus
+          </div>
+          <span class="spacer"></span>
+          <button class="icon-btn" type="button" aria-label="Collapse sidebar (Ctrl+B)">
+            <svg class="icon" aria-hidden="true"><use href="#i-menu" /></svg>
+          </button>
+        </div>
+        <div class="sidebar__actions">
+          <button class="btn" type="button" style="justify-content: flex-start; width: 100%">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>New thread<span
+              class="spacer"
+            ></span
+            ><span class="keys"><kbd>Ctrl</kbd><kbd>N</kbd></span>
+          </button>
+          <button class="jump" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+            ><span>Search or jump to</span><span class="keys"><kbd>Ctrl</kbd><kbd>K</kbd></span>
+          </button>
+        </div>
+
+        <nav class="sidebar__scroll" aria-label="Threads">
+          <div class="side-label">
+            <span>Projects</span
+            ><button class="icon-btn" type="button" aria-label="Add project">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
+          </div>
+
+          <button class="nav-item" type="button" aria-expanded="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">chorus</span><span class="nav-item__meta">6</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+          </button>
+          <div class="nav-children">
+            <a class="nav-item" href="#" aria-current="true">
+              <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                ><span class="prov__mark">Cl</span></span
+              >
+              <span class="nav-item__main">Backpressure on the thread event stream</span>
+              <span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="codex"
+                ><span class="prov__mark">Cx</span></span
+              >
+              <span class="nav-item__main">Replay harness for Codex fixtures</span>
+              <svg
+                class="icon"
+                style="color: var(--warning)"
+                role="img"
+                aria-label="Waiting for approval"
+              >
+                <use href="#i-alert-circle" />
+              </svg>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="agy"
+                ><span class="prov__mark">Ag</span></span
+              >
+              <span class="nav-item__main">Device tokens for the pairing flow</span>
+              <span class="nav-item__meta">2h</span>
+            </a>
+            <a class="nav-item" href="#">
+              <span class="prov prov--quiet prov--mark-only" data-p="claude"
+                ><span class="prov__mark">Cl</span></span
+              >
+              <span class="nav-item__main">Flaky checkpoint ref test</span>
+              <span class="nav-item__meta">1d</span>
+            </a>
+          </div>
+
+          <button class="nav-item" type="button" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">ledgerline</span><span class="nav-item__meta">4</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+          <button class="nav-item" type="button" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+            ><span class="nav-item__main">harbor-site</span><span class="nav-item__meta">2</span
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+
+          <div class="side-label">
+            <span>Team runs</span
+            ><button class="icon-btn" type="button" aria-label="New team run (Ctrl+Shift+N)">
+              <svg class="icon icon--sm" aria-hidden="true"><use href="#i-plus" /></svg>
+            </button>
+          </div>
+          <a class="run-item" href="team.html">
+            <span class="run-item__title">Resume and backpressure for the event stream</span>
+            <span class="run-item__sub"
+              ><span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span
+              ><span>2 of 7 merged</span
+              ><span class="markstack" aria-label="Claude, Codex, Antigravity"
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-claude);
+                    background: var(--prov-claude-subtle);
+                    border: 1px solid var(--prov-claude-line);
+                  "
+                  >Cl</span
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-codex);
+                    background: var(--prov-codex-subtle);
+                    border: 1px solid var(--prov-codex-line);
+                  "
+                  >Cx</span
+                ><span
+                  class="prov__mark"
+                  style="
+                    color: var(--prov-agy);
+                    background: var(--prov-agy-subtle);
+                    border: 1px solid var(--prov-agy-line);
+                  "
+                  >Ag</span
+                ></span
+              ><span style="margin-left: auto">24:18</span></span
+            >
+          </a>
+          <a class="run-item" href="team.html#plan">
+            <span class="run-item__title">Usage cutoffs in the routing table</span>
+            <span class="run-item__sub"
+              ><svg class="icon icon--sm" style="color: var(--warning)" aria-hidden="true">
+                <use href="#i-alert-circle" /></svg
+              ><span>Plan needs approval</span><span style="margin-left: auto">6 tasks</span></span
+            >
+          </a>
+          <a class="run-item" href="team.html#final">
+            <span class="run-item__title">Port vitest config to workspace mode</span>
+            <span class="run-item__sub"
+              ><svg class="icon icon--sm" style="color: var(--success)" aria-hidden="true">
+                <use href="#i-circle-check" /></svg
+              ><span>Ready to merge</span><span style="margin-left: auto">2h</span></span
+            >
+          </a>
+        </nav>
+
+        <section class="usage" aria-label="Provider usage">
+          <div class="usage__head">
+            <span>Usage</span><span class="faint" style="font-weight: 400">updated 14s ago</span>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="claude"
+                ><span class="prov__mark">Cl</span>Claude</span
+              ><span class="meter__value num">62%</span>
+            </div>
+            <div class="meter" style="--v: 62">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Claude 5 hour window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="62"
+              ></div>
+              <div class="meter__foot"><span>5h window</span><span>resets in 1h 48m</span></div>
+            </div>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="codex"
+                ><span class="prov__mark">Cx</span>Codex</span
+              ><span class="meter__value num">31%</span>
+            </div>
+            <div class="meter" style="--v: 31">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Codex weekly window"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="31"
+              ></div>
+              <div class="meter__foot"><span>Weekly</span><span>resets Thu 09:00</span></div>
+            </div>
+          </div>
+          <div class="usage-row">
+            <div class="usage-row__top">
+              <span class="prov prov--quiet" data-p="agy"
+                ><span class="prov__mark">Ag</span>Antigravity</span
+              ><span class="meter__value num" style="color: var(--warning)">84%</span>
+            </div>
+            <div class="meter" data-level="warn" style="--v: 84">
+              <div
+                class="meter__track"
+                role="meter"
+                aria-label="Antigravity Gemini pool"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="84"
+              ></div>
+              <div class="meter__foot"><span>Gemini pool</span><span>resets in 3h 12m</span></div>
+            </div>
+          </div>
+        </section>
+        <div class="sidebar__foot">
+          <a class="nav-item" href="settings.html"
+            ><svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg
+            ><span class="nav-item__main">Settings</span
+            ><span class="keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></a
+          >
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="topbar">
+          <span class="prov prov--quiet prov--mark-only" data-p="claude"
+            ><span class="prov__mark">Cl</span></span
+          >
+          <h1 class="topbar__title truncate">Backpressure on the thread event stream</h1>
+          <span class="badge badge--mono"
+            ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-branch" /></svg
+            >chorus/ws-backpressure</span
+          >
+          <span class="spacer"></span>
+          <span class="state state--running"
+            ><span class="eq"><i></i><i></i><i></i></span
+            ><span class="num">Working 02:14</span></span
+          >
+        </div>
+        <div class="thread">
+          <div class="thread__col">
+            <section class="turn">
+              <div class="turn__head">
+                <span class="turn__who">You</span><span class="turn__time">10:42</span>
+              </div>
+              <div class="user-msg">
+                The event stream drops the connection when a client reads slowly. Add backpressure
+                to the WebSocket sender in
+                <span class="mention">apps/server/src/api/wsHandler.ts</span>, keep the seq
+                guarantee, and add a test.
+              </div>
+            </section>
+            <section class="turn">
+              <div class="turn__head">
+                <span class="prov prov--quiet" data-p="claude"
+                  ><span class="prov__mark">Cl</span><span class="turn__who">Claude</span></span
+                ><span class="prov__model">opus-5.5</span><span class="badge">high</span
+                ><span class="turn__time">10:42 to 10:44</span>
+              </div>
+              <div class="turn__body">
+                <div class="prose">
+                  <p>
+                    I'll read the handler and the stream contract first, then check where
+                    <code>bufferedAmount</code> is already used.
+                  </p>
+                </div>
+                <div class="tools">
+                  <div class="tool">
+                    <div
+                      style="
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        min-height: 32px;
+                        padding: 0 12px;
+                        color: var(--text-2);
+                      "
+                    >
+                      <svg class="icon" aria-hidden="true"><use href="#i-file" /></svg
+                      ><span class="tool__verb">Read</span
+                      ><span class="tool__target">apps/server/src/api/wsHandler.ts</span>
+                    </div>
+                  </div>
+                  <div class="tool">
+                    <div
+                      style="
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        min-height: 32px;
+                        padding: 0 12px;
+                        color: var(--text-2);
+                      "
+                    >
+                      <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+                      ><span class="tool__verb">Search</span
+                      ><span class="tool__target">bufferedAmount in apps/server/src</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="prose">
+                  <p>
+                    <strong>Cause.</strong> <code>pump</code> calls <code>socket.send</code> for
+                    every event and never looks at <code>socket.bufferedAmount</code>. A client on a
+                    slow link lets the outgoing buffer grow until the heartbeat times out.
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <aside class="panel">
+        <div class="panel__head">
+          <div class="tabs">
+            <button class="tab" aria-selected="true" type="button">
+              Diff<span class="tab__count">4</span></button
+            ><button class="tab" aria-selected="false" type="button">Files</button
+            ><button class="tab" aria-selected="false" type="button">Terminal</button>
+          </div>
+        </div>
+        <div class="panel__summary">
+          <span class="num"
+            ><strong style="color: var(--text); font-weight: 600">4 files</strong> against
+            <span class="mono">main</span></span
+          ><span class="diffstat"><span class="add">+77</span><span class="del">-4</span></span>
+        </div>
+        <div class="filelist">
+          <div class="file" aria-current="true">
+            <span class="file__st" data-s="M">M</span
+            ><span class="path"><span class="path__dir">api/</span>wsHandler.ts</span
+            ><span class="diffstat"><span class="add">+7</span><span class="del">-1</span></span>
+          </div>
+          <div class="file">
+            <span class="file__st" data-s="A">A</span
+            ><span class="path"
+              ><span class="path__dir">api/</span>wsHandler.backpressure.test.ts</span
+            ><span class="diffstat"><span class="add">+58</span></span>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div
+      class="scrim"
+      style="inset: var(--mockbar-h) 0 0 0; place-items: start center; padding-top: 72px"
+    >
+      <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+        <div class="palette__input">
+          <svg class="icon icon--lg" aria-hidden="true"><use href="#i-search" /></svg>
+          <input
+            class="palette__field"
+            value="sol"
+            aria-label="Search threads, actions and models"
+            spellcheck="false"
+          />
+          <span class="keys"><kbd>Esc</kbd></span>
+        </div>
+        <div class="palette__scopes">
+          <div class="seg" role="tablist" aria-label="Scope">
+            <button type="button" role="tab" aria-selected="true">
+              All<span class="tab__count" style="background: var(--surface-3)">8</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false">
+              Threads<span class="tab__count">2</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false">
+              Actions<span class="tab__count">3</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false">
+              Models<span class="tab__count">3</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="palette__list" role="listbox" aria-label="Results">
+          <div class="palette__group" role="presentation">Threads</div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <span class="prov prov--quiet prov--mark-only" data-p="codex"
+              ><span class="prov__mark">Cx</span></span
+            >
+            <span class="truncate" style="flex: 1">Replay harness for Codex fixtures</span>
+            <span class="palette__meta"
+              >chorus &middot; gpt-6.2-<mark>sol</mark> &middot; waiting for approval</span
+            >
+          </div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <span class="prov prov--quiet prov--mark-only" data-p="codex"
+              ><span class="prov__mark">Cx</span></span
+            >
+            <span class="truncate" style="flex: 1">Document the teamPlan schema</span>
+            <span class="palette__meta">chorus &middot; gpt-6.2-<mark>sol</mark> &middot; 3d</span>
+          </div>
+
+          <div class="palette__group" role="presentation">Actions</div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-merge" /></svg>
+            <span class="truncate" style="flex: 1"
+              >Re<mark>sol</mark>ve conflicts in this worktree</span
+            >
+            <span class="palette__meta">Git</span>
+          </div>
+          <div class="palette__item" role="option" aria-selected="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-layers" /></svg>
+            <span class="truncate" style="flex: 1"
+              >Route the hardest tasks to gpt-6.2-<mark>sol</mark></span
+            >
+            <span class="palette__meta">Routing table</span>
+            <span class="keys"><kbd>Enter</kbd></span>
+          </div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-team" /></svg>
+            <span class="truncate" style="flex: 1"
+              >Set the team conductor to gpt-6.2-<mark>sol</mark></span
+            >
+            <span class="palette__meta">Team defaults</span>
+          </div>
+
+          <div class="palette__group" role="presentation">Models</div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <span class="prov prov--quiet prov--mark-only" data-p="codex"
+              ><span class="prov__mark">Cx</span></span
+            >
+            <span class="truncate" style="flex: 1"
+              >Switch this thread to gpt-6.2-<mark>sol</mark></span
+            >
+            <span class="palette__meta">high</span>
+            <span class="keys"><kbd>Ctrl</kbd><kbd>1</kbd></span>
+          </div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <span class="prov prov--quiet prov--mark-only" data-p="codex"
+              ><span class="prov__mark">Cx</span></span
+            >
+            <span class="truncate" style="flex: 1"
+              >Switch this thread to gpt-6.2-<mark>sol</mark></span
+            >
+            <span class="palette__meta">max</span>
+            <span class="keys"><kbd>Ctrl</kbd><kbd>2</kbd></span>
+          </div>
+          <div class="palette__item" role="option" aria-selected="false">
+            <span class="prov prov--quiet prov--mark-only" data-p="codex"
+              ><span class="prov__mark">Cx</span></span
+            >
+            <span class="truncate" style="flex: 1"
+              >Switch this thread to gpt-6.2-<mark>sol</mark></span
+            >
+            <span class="palette__meta">low</span>
+            <span class="keys"><kbd>Ctrl</kbd><kbd>3</kbd></span>
+          </div>
+        </div>
+
+        <div class="palette__foot">
+          <span><kbd>&uarr;</kbd><kbd>&darr;</kbd>move</span>
+          <span><kbd>Enter</kbd>run</span>
+          <span><kbd>Tab</kbd>next scope</span>
+          <span style="margin-left: auto"><kbd>Ctrl</kbd><kbd>K</kbd>toggle</span>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

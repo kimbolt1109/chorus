@@ -1,0 +1,952 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chorus Studio: Component sheet</title>
+    <script src="mock.js"></script>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="../components.css" />
+    <link rel="stylesheet" href="../screens.css" />
+  </head>
+  <body>
+    <header class="mockbar">
+      <a href="../index.html"
+        ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-arrow-left" /></svg>Gallery</a
+      >
+      <span class="mockbar__sep"></span>
+      <span class="mockbar__title">Component sheet</span>
+      <span>Every component with its states</span>
+      <span class="spacer"></span>
+      <button class="theme-toggle" type="button" data-theme-toggle>
+        <svg class="icon icon--sm" aria-hidden="true"><use href="#i-moon" /></svg
+        ><span data-theme-label>Dark</span>
+      </button>
+    </header>
+
+    <main class="gallery">
+      <div class="sheet">
+        <h1>Component sheet</h1>
+        <p>
+          Hover, pressed and focus are drawn with the same rules the real states use. Disabled,
+          busy, selected and invalid use their ARIA attributes, so what you see here is what the
+          markup produces.
+        </p>
+
+        <section aria-labelledby="c-btn">
+          <h2 id="c-btn">Button</h2>
+          <div class="spec">
+            <div class="spec__row spec__head">
+              <span>Variant</span>
+              <div class="spec__cols">
+                <span>Default</span><span>Hover</span><span>Pressed</span><span>Focus</span
+                ><span>Disabled</span><span>Busy</span>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Primary</span>
+              <div class="spec__cols">
+                <span><button class="btn btn--primary" type="button">Approve plan</button></span>
+                <span
+                  ><button class="btn btn--primary is-hover" type="button">
+                    Approve plan
+                  </button></span
+                >
+                <span
+                  ><button class="btn btn--primary is-active" type="button">
+                    Approve plan
+                  </button></span
+                >
+                <span
+                  ><button class="btn btn--primary is-focus" type="button">
+                    Approve plan
+                  </button></span
+                >
+                <span
+                  ><button class="btn btn--primary" type="button" disabled>
+                    Approve plan
+                  </button></span
+                >
+                <span
+                  ><button class="btn btn--primary" type="button" aria-busy="true">
+                    Merging
+                  </button></span
+                >
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Secondary</span>
+              <div class="spec__cols">
+                <span><button class="btn" type="button">Open PR</button></span>
+                <span><button class="btn is-hover" type="button">Open PR</button></span>
+                <span><button class="btn is-active" type="button">Open PR</button></span>
+                <span><button class="btn is-focus" type="button">Open PR</button></span>
+                <span><button class="btn" type="button" disabled>Open PR</button></span>
+                <span><button class="btn" type="button" aria-busy="true">Opening</button></span>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Ghost</span>
+              <div class="spec__cols">
+                <span><button class="btn btn--ghost" type="button">Re-check</button></span>
+                <span><button class="btn btn--ghost is-hover" type="button">Re-check</button></span>
+                <span
+                  ><button class="btn btn--ghost is-active" type="button">Re-check</button></span
+                >
+                <span><button class="btn btn--ghost is-focus" type="button">Re-check</button></span>
+                <span><button class="btn btn--ghost" type="button" disabled>Re-check</button></span>
+                <span
+                  ><button class="btn btn--ghost" type="button" aria-busy="true">
+                    Checking
+                  </button></span
+                >
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Danger</span>
+              <div class="spec__cols">
+                <span><button class="btn btn--danger" type="button">Deny</button></span>
+                <span><button class="btn btn--danger is-hover" type="button">Deny</button></span>
+                <span><button class="btn btn--danger is-active" type="button">Deny</button></span>
+                <span><button class="btn btn--danger is-focus" type="button">Deny</button></span>
+                <span><button class="btn btn--danger" type="button" disabled>Deny</button></span>
+                <span><button class="btn btn--danger-solid" type="button">Revoke</button></span>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">With shortcut</span>
+              <div class="spec__items">
+                <button class="btn btn--primary" type="button">
+                  Allow once<span class="keys"><kbd>Y</kbd></span>
+                </button>
+                <button class="btn" type="button">
+                  Always allow<span class="keys"><kbd>A</kbd></span>
+                </button>
+                <button class="btn btn--danger" type="button">
+                  Deny<span class="keys"><kbd>N</kbd></span>
+                </button>
+                <button class="btn btn--primary btn--lg" type="button">
+                  Merge into main<span class="keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span>
+                </button>
+                <button class="btn btn--primary btn--touch" type="button">Touch 44px</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-ib">
+          <h2 id="c-ib">Icon button and pill</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Icon button</span>
+              <div class="spec__items">
+                <div class="spec__cell">
+                  <button class="icon-btn" type="button" aria-label="Attach">
+                    <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg></button
+                  ><small>Default</small>
+                </div>
+                <div class="spec__cell">
+                  <button class="icon-btn is-hover" type="button" aria-label="Attach">
+                    <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg></button
+                  ><small>Hover</small>
+                </div>
+                <div class="spec__cell">
+                  <button
+                    class="icon-btn"
+                    type="button"
+                    aria-pressed="true"
+                    aria-label="Diff panel"
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#i-panel-right" /></svg></button
+                  ><small>Pressed</small>
+                </div>
+                <div class="spec__cell">
+                  <button class="icon-btn is-focus" type="button" aria-label="Attach">
+                    <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg></button
+                  ><small>Focus</small>
+                </div>
+                <div class="spec__cell">
+                  <button class="icon-btn" type="button" disabled aria-label="Attach">
+                    <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg></button
+                  ><small>Disabled</small>
+                </div>
+                <div class="spec__cell">
+                  <button class="icon-btn icon-btn--send" type="button" aria-label="Send">
+                    <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg></button
+                  ><small>Send</small>
+                </div>
+                <div class="spec__cell">
+                  <button class="icon-btn icon-btn--stop" type="button" aria-label="Stop">
+                    <svg class="icon" aria-hidden="true"><use href="#i-stop" /></svg></button
+                  ><small>Stop</small>
+                </div>
+                <div class="spec__cell">
+                  <button
+                    class="icon-btn icon-btn--touch icon-btn--filled"
+                    type="button"
+                    aria-label="Attach"
+                  >
+                    <svg class="icon icon--lg" aria-hidden="true">
+                      <use href="#i-paperclip" />
+                    </svg></button
+                  ><small>Touch 44px</small>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Pill and select</span>
+              <div class="spec__items">
+                <button class="pill" type="button">
+                  <span class="prov prov--quiet" data-p="claude"
+                    ><span class="prov__mark">Cl</span></span
+                  >opus-5.5<span class="pill__sub">high</span
+                  ><svg class="icon icon--sm" aria-hidden="true">
+                    <use href="#i-chevron-down" />
+                  </svg>
+                </button>
+                <button class="pill is-hover" type="button">
+                  <span class="prov prov--quiet" data-p="codex"
+                    ><span class="prov__mark">Cx</span></span
+                  >gpt-6.2-sol<span class="pill__sub">xhigh</span
+                  ><svg class="icon icon--sm" aria-hidden="true">
+                    <use href="#i-chevron-down" />
+                  </svg>
+                </button>
+                <button class="pill" type="button" aria-expanded="true">
+                  <span class="prov prov--quiet" data-p="agy"
+                    ><span class="prov__mark">Ag</span></span
+                  >gemini-4-neon-high<svg class="icon icon--sm" aria-hidden="true">
+                    <use href="#i-chevron-up" />
+                  </svg>
+                </button>
+                <button class="pill" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-shield-check" /></svg>Ask<span
+                    class="keys"
+                    ><kbd>Shift</kbd><kbd>Tab</kbd></span
+                  >
+                </button>
+                <button class="pill pill--plan" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-eye" /></svg>Plan
+                </button>
+                <button class="pill pill--full" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-alert" /></svg>Full access
+                </button>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Menu</span>
+              <div class="spec__items">
+                <div class="menu" role="listbox" aria-label="Permission mode">
+                  <div class="menu__label">Permission mode</div>
+                  <button class="menu__item" type="button" role="option" aria-selected="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-eye" /></svg>Plan<span
+                      class="spacer"
+                    ></span
+                    ><span class="faint" style="font-size: var(--fs-1)">Read only</span>
+                  </button>
+                  <button class="menu__item" type="button" role="option" aria-selected="true">
+                    <svg class="icon" aria-hidden="true"><use href="#i-shield-check" /></svg
+                    >Ask<span class="spacer"></span
+                    ><svg
+                      class="icon icon--sm"
+                      style="color: var(--accent-text)"
+                      aria-hidden="true"
+                    >
+                      <use href="#i-check" />
+                    </svg>
+                  </button>
+                  <button class="menu__item" type="button" role="option" aria-selected="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-edit" /></svg>Edits<span
+                      class="spacer"
+                    ></span
+                    ><span class="faint" style="font-size: var(--fs-1)">Files auto-approved</span>
+                  </button>
+                  <div class="menu__sep"></div>
+                  <button class="menu__item" type="button" role="option" aria-selected="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-alert" /></svg>Full<span
+                      class="spacer"
+                    ></span
+                    ><span class="faint" style="font-size: var(--fs-1)">Nothing asks</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-in">
+          <h2 id="c-in">Fields and controls</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Text input</span>
+              <div class="spec__two" style="flex: 1">
+                <div class="field">
+                  <label class="field__label" for="f1">Check command</label
+                  ><input class="input input--mono" id="f1" value="pnpm run build" /><span
+                    class="field__help"
+                    >Default. Label above, help below.</span
+                  >
+                </div>
+                <div class="field">
+                  <label class="field__label" for="f2">Check command</label
+                  ><input
+                    class="input input--mono is-focus"
+                    id="f2"
+                    value="pnpm run build &amp;&amp; pnpm run"
+                  /><span class="field__help">Focus: azure border and ring.</span>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="f3">Pass score</label
+                  ><input
+                    class="input num"
+                    id="f3"
+                    value="180"
+                    aria-invalid="true"
+                    aria-describedby="f3e"
+                  /><span class="field__error" id="f3e"
+                    ><svg class="icon icon--sm" aria-hidden="true">
+                      <use href="#i-alert-circle" /></svg
+                    >Enter a number from 0 to 100.</span
+                  >
+                </div>
+                <div class="field">
+                  <label class="field__label" for="f4">Executable</label
+                  ><input
+                    class="input input--mono"
+                    id="f4"
+                    value="C:\tools\codex.cmd"
+                    disabled
+                  /><span class="field__help">Disabled while the provider is off.</span>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="f5">Search</label>
+                  <div class="input-wrap">
+                    <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+                    ><input class="input" id="f5" placeholder="Search or jump to" /><span
+                      class="keys"
+                      ><kbd>Ctrl</kbd><kbd>K</kbd></span
+                    >
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="field__label" for="f6">Feedback for the conductor</label
+                  ><textarea class="textarea" id="f6" placeholder="Required to reject."></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Switch and check</span>
+              <div class="spec__items">
+                <div class="spec__cell">
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Off"
+                  ></button
+                  ><small>Off</small>
+                </div>
+                <div class="spec__cell">
+                  <button
+                    class="switch"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-label="On"
+                  ></button
+                  ><small>On</small>
+                </div>
+                <div class="spec__cell">
+                  <button
+                    class="switch is-focus"
+                    type="button"
+                    role="switch"
+                    aria-checked="true"
+                    aria-label="Focus"
+                  ></button
+                  ><small>Focus</small>
+                </div>
+                <div class="spec__cell">
+                  <label class="check-hit"
+                    ><input class="check" type="checkbox" aria-label="Unchecked" /></label
+                  ><small>Unchecked</small>
+                </div>
+                <div class="spec__cell">
+                  <label class="check-hit"
+                    ><input class="check" type="checkbox" checked aria-label="Checked" /></label
+                  ><small>Checked</small>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Segmented and stepper</span>
+              <div class="spec__items">
+                <div class="seg" role="group" aria-label="Streaming">
+                  <button type="button" aria-pressed="true">Paragraph</button
+                  ><button type="button" aria-pressed="false">Turn</button>
+                </div>
+                <div class="seg" role="group" aria-label="Mode">
+                  <button type="button" aria-pressed="false">Plan</button
+                  ><button type="button" aria-pressed="true">Ask</button
+                  ><button type="button" aria-pressed="false">Edits</button
+                  ><button type="button" aria-pressed="false">Auto</button
+                  ><button type="button" aria-pressed="false">Full</button>
+                </div>
+                <div class="stepper-input" role="group" aria-label="Parallel tasks">
+                  <button type="button" aria-label="Fewer">-</button><output>3</output
+                  ><button type="button" aria-label="More">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-badge">
+          <h2 id="c-badge">Badge, provider badge, difficulty and meter</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Badge</span>
+              <div class="spec__items">
+                <span class="badge">neutral</span><span class="badge badge--accent">accent</span
+                ><span class="badge badge--success">passed</span
+                ><span class="badge badge--warning">needs approval</span
+                ><span class="badge badge--danger">failed</span
+                ><span class="badge badge--outline">implement</span
+                ><span class="badge badge--mono">chorus/ws-backpressure</span>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Provider badge</span>
+              <div class="spec__items">
+                <span class="prov" data-p="claude"><span class="prov__mark">Cl</span>Claude</span>
+                <span class="prov" data-p="codex"><span class="prov__mark">Cx</span>Codex</span>
+                <span class="prov" data-p="agy"><span class="prov__mark">Ag</span>Antigravity</span>
+                <span class="prov" data-p="claude"
+                  ><span class="prov__mark">Cl</span>Claude<span class="prov__model"
+                    >opus-5.5</span
+                  ></span
+                >
+                <span class="prov prov--mark-only" data-p="codex"
+                  ><span class="prov__mark">Cx</span></span
+                >
+                <span class="prov prov--lg" data-p="agy"
+                  ><span class="prov__mark">Ag</span>Antigravity</span
+                >
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Difficulty</span>
+              <div class="spec__items">
+                <span class="level" data-level="1"
+                  ><span class="level__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+                  >Easy</span
+                >
+                <span class="level" data-level="2"
+                  ><span class="level__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+                  >Medium</span
+                >
+                <span class="level" data-level="3"
+                  ><span class="level__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+                  >Hard</span
+                >
+                <span class="level" data-level="4"
+                  ><span class="level__bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span
+                  >Hardest</span
+                >
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">State</span>
+              <div class="spec__items">
+                <span class="state state--running"
+                  ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Working</span
+                >
+                <span class="state"
+                  ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-clock" /></svg
+                  >Idle</span
+                >
+                <span class="state state--waiting"
+                  ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-alert-circle" /></svg
+                  >Needs approval</span
+                >
+                <span class="state state--ok"
+                  ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-check" /></svg
+                  >Done</span
+                >
+                <span class="state state--bad"
+                  ><svg class="icon icon--sm" aria-hidden="true"><use href="#i-circle-x" /></svg
+                  >Failed</span
+                >
+                <span class="state"><span class="spinner" aria-hidden="true"></span>Checking</span>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Meter</span>
+              <div class="spec__items" style="gap: var(--sp-8)">
+                <div class="meter" style="--v: 31; width: 220px">
+                  <div class="meter__head">
+                    <span>Weekly</span><span class="meter__value num">31%</span>
+                  </div>
+                  <div
+                    class="meter__track"
+                    role="meter"
+                    aria-label="Weekly"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow="31"
+                  ></div>
+                  <div class="meter__foot"><span>Normal</span><span>resets Thu 09:00</span></div>
+                </div>
+                <div class="meter" data-level="warn" style="--v: 84; width: 220px">
+                  <div class="meter__head">
+                    <span>Gemini pool</span><span class="meter__value num">84%</span>
+                  </div>
+                  <div
+                    class="meter__track"
+                    role="meter"
+                    aria-label="Gemini pool"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow="84"
+                  ></div>
+                  <div class="meter__foot"><span>From 75%</span><span>resets in 3h 12m</span></div>
+                </div>
+                <div class="meter" data-level="high" style="--v: 96; width: 220px">
+                  <div class="meter__head">
+                    <span>5 hour window</span><span class="meter__value num">96%</span>
+                  </div>
+                  <div
+                    class="meter__track"
+                    role="meter"
+                    aria-label="5 hour window"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow="96"
+                  ></div>
+                  <div class="meter__foot"><span>From 90%</span><span>resets in 22m</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-nav">
+          <h2 id="c-nav">Tabs, sidebar items and cards</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Tabs</span>
+              <div class="tabs" style="flex: 1; padding: 0">
+                <button class="tab" type="button" role="tab" aria-selected="true">
+                  Diff<span class="tab__count">4</span>
+                </button>
+                <button class="tab" type="button" role="tab" aria-selected="false">Files</button>
+                <button class="tab" type="button" role="tab" aria-selected="false">Terminal</button>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Sidebar item</span>
+              <div class="spec__two" style="flex: 1">
+                <div class="stack" style="gap: 2px; width: 280px">
+                  <a class="nav-item" href="#"
+                    ><span class="prov prov--quiet prov--mark-only" data-p="agy"
+                      ><span class="prov__mark">Ag</span></span
+                    ><span class="nav-item__main">Device tokens for the pairing flow</span
+                    ><span class="nav-item__meta">2h</span></a
+                  >
+                  <a class="nav-item is-hover" href="#"
+                    ><span class="prov prov--quiet prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="nav-item__main">Flaky checkpoint ref test</span
+                    ><span class="nav-item__meta">1d</span></a
+                  >
+                  <a class="nav-item" href="#" aria-current="true"
+                    ><span class="prov prov--quiet prov--mark-only" data-p="claude"
+                      ><span class="prov__mark">Cl</span></span
+                    ><span class="nav-item__main">Backpressure on the event stream</span
+                    ><span class="eq" role="img" aria-label="Running"><i></i><i></i><i></i></span
+                  ></a>
+                  <a class="nav-item" href="#"
+                    ><span class="prov prov--quiet prov--mark-only" data-p="codex"
+                      ><span class="prov__mark">Cx</span></span
+                    ><span class="nav-item__main">Replay harness for Codex fixtures</span
+                    ><svg
+                      class="icon"
+                      style="color: var(--warning)"
+                      role="img"
+                      aria-label="Waiting for approval"
+                    >
+                      <use href="#i-alert-circle" /></svg
+                  ></a>
+                </div>
+                <div class="stack" style="width: 280px">
+                  <small class="faint"
+                    >Default, hover, current and running, waiting for approval. The current row
+                    carries a 2px azure edge.</small
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Card</span>
+              <div class="spec__two" style="flex: 1">
+                <div class="card">
+                  <div class="card__head">
+                    <span class="card__title">Card with a header</span><span class="spacer"></span
+                    ><span class="badge">3</span>
+                  </div>
+                  <div class="card__body muted" style="font-size: var(--fs-2)">
+                    Hairline border, 10px radius, no shadow. Elevation is for things that float.
+                  </div>
+                </div>
+                <div class="empty card card--flat">
+                  <svg class="icon icon--lg" style="color: var(--text-3)" aria-hidden="true">
+                    <use href="#i-team" /></svg
+                  ><span class="empty__title">No team runs yet</span
+                  ><span>Start one from the plus in the sidebar, or press Ctrl+Shift+N.</span
+                  ><button class="btn" type="button">New team run</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-tc">
+          <h2 id="c-tc">Tool call, approval and diff</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Tool call row</span>
+              <div style="flex: 1; min-width: 0">
+                <div class="tools">
+                  <details class="tool">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true"><use href="#i-file" /></svg
+                      ><span class="tool__verb">Read</span
+                      ><span class="tool__target">apps/server/src/api/wsHandler.ts</span
+                      ><span class="tool__meta">214 lines</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                    <div class="tool__body">
+                      <pre class="snippet">export function attachEventStream(...)</pre>
+                    </div>
+                  </details>
+                  <details class="tool" open>
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true"><use href="#i-search" /></svg
+                      ><span class="tool__verb">Search</span
+                      ><span class="tool__target">bufferedAmount in apps/server/src</span
+                      ><span class="tool__meta">3 matches</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                    <div class="tool__body">
+                      <pre class="snippet">
+api/heartbeat.ts:41  if (socket.bufferedAmount === 0)</pre>
+                    </div>
+                  </details>
+                  <details class="tool">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true">
+                        <use href="#i-terminal" /></svg
+                      ><span class="tool__verb">Run</span
+                      ><span class="tool__target">pnpm run lint</span
+                      ><span class="tool__meta state state--running"
+                        ><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>00:08</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                  </details>
+                  <details class="tool" data-status="error">
+                    <summary>
+                      <svg class="icon tool__icon" aria-hidden="true">
+                        <use href="#i-circle-x" /></svg
+                      ><span class="tool__verb">Run</span
+                      ><span class="tool__target">pnpm run test</span
+                      ><span class="tool__meta">exit 1, 14 s</span
+                      ><svg class="icon icon--sm tool__chev" aria-hidden="true">
+                        <use href="#i-chevron-right" />
+                      </svg>
+                    </summary>
+                  </details>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Approval</span>
+              <div
+                style="
+                  flex: 1;
+                  min-width: 0;
+                  display: flex;
+                  flex-direction: column;
+                  gap: var(--sp-4);
+                "
+              >
+                <div class="approval">
+                  <div class="approval__head">
+                    <svg class="icon icon--lg" aria-hidden="true"><use href="#i-shield" /></svg
+                    ><span class="approval__title">Command needs approval</span
+                    ><span class="spacer"></span><span class="faint num">Waiting 0:42</span>
+                  </div>
+                  <div class="approval__body">
+                    <pre class="cmdline"><b>$</b> git push origin chorus/ws-backpressure</pre>
+                  </div>
+                  <div class="approval__actions">
+                    <button class="btn btn--primary" type="button">
+                      Allow once<span class="keys"><kbd>Y</kbd></span></button
+                    ><button class="btn" type="button">
+                      Always allow<span class="keys"><kbd>A</kbd></span></button
+                    ><span class="spacer"></span
+                    ><button class="btn btn--danger" type="button">
+                      Deny<span class="keys"><kbd>N</kbd></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="resolved">
+                  <svg class="icon" aria-hidden="true"><use href="#i-circle-check" /></svg>Allowed
+                  once<code>pnpm run test</code><span class="spacer"></span
+                  ><span class="faint num">10:46</span>
+                </div>
+                <div class="resolved resolved--deny">
+                  <svg class="icon" aria-hidden="true"><use href="#i-circle-x" /></svg>Denied<code
+                    >rm -rf node_modules</code
+                  ><span class="spacer"></span><span class="faint num">10:51</span>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Diff</span>
+              <div style="flex: 1; min-width: 0">
+                <div class="editcard">
+                  <div class="editcard__head">
+                    <svg class="icon" style="color: var(--text-3)" aria-hidden="true">
+                      <use href="#i-edit" /></svg
+                    ><span class="path"
+                      ><span class="path__dir">apps/server/src/api/</span>wsHandler.ts</span
+                    ><span class="diffstat"
+                      ><span class="add">+2</span><span class="del">-1</span></span
+                    >
+                  </div>
+                  <div class="diff">
+                    <div class="diff__body">
+                      <div class="diff__row hunk">@@ -62,3 +62,4 @@</div>
+                      <div class="diff__row ctx">
+                        <span class="ln">62</span><span class="ln">62</span><span class="sg"></span>
+                        <pre class="cd">
+    for await (const event of sub.events(sub.cursor)) {</pre>
+                      </div>
+                      <div class="diff__row del">
+                        <span class="ln">63</span><span class="ln"></span><span class="sg">-</span>
+                        <pre class="cd">      socket.send(encodeEvent(event));</pre>
+                      </div>
+                      <div class="diff__row add">
+                        <span class="ln"></span><span class="ln">63</span><span class="sg">+</span>
+                        <pre
+                          class="cd"
+                        >      socket.send(encodeEvent(event)<span class="w-add">, onSendError</span>);</pre>
+                      </div>
+                      <div class="diff__row add">
+                        <span class="ln"></span><span class="ln">64</span><span class="sg">+</span>
+                        <pre class="cd">      sub.cursor = event.seq;</pre>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-ov">
+          <h2 id="c-ov">Toast, dialog, tooltip and notice</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Toast</span>
+              <div class="spec__items">
+                <div class="toast" data-kind="warning" role="status">
+                  <svg class="icon toast__icon" aria-hidden="true">
+                    <use href="#i-alert-circle" />
+                  </svg>
+                  <div class="toast__body">
+                    <div class="toast__title">Approval needed</div>
+                    <div class="toast__text">
+                      Backpressure on the event stream wants to run a command.
+                    </div>
+                    <div class="toast__actions">
+                      <button class="btn" type="button">
+                        Review<span class="keys"><kbd>Y</kbd></span></button
+                      ><button class="btn btn--ghost" type="button">Later</button>
+                    </div>
+                  </div>
+                  <button class="icon-btn" type="button" aria-label="Dismiss">
+                    <svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>
+                  </button>
+                </div>
+                <div class="toast" data-kind="success" role="status">
+                  <svg class="icon toast__icon" aria-hidden="true">
+                    <use href="#i-circle-check" />
+                  </svg>
+                  <div class="toast__body">
+                    <div class="toast__title">Run ready to merge</div>
+                    <div class="toast__text">All 7 tasks passed review. Checks are green.</div>
+                  </div>
+                  <button class="icon-btn" type="button" aria-label="Dismiss">
+                    <svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>
+                  </button>
+                </div>
+                <div class="toast" data-kind="danger" role="alert">
+                  <svg class="icon toast__icon" aria-hidden="true"><use href="#i-circle-x" /></svg>
+                  <div class="toast__body">
+                    <div class="toast__title">Codex session ended</div>
+                    <div class="toast__text">
+                      The CLI exited with code 1. Retry once, or reassign the task.
+                    </div>
+                    <div class="toast__actions">
+                      <button class="btn" type="button">Retry</button>
+                    </div>
+                  </div>
+                  <button class="icon-btn" type="button" aria-label="Dismiss">
+                    <svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>
+                  </button>
+                </div>
+                <div class="toast" role="status">
+                  <svg class="icon toast__icon" aria-hidden="true"><use href="#i-info" /></svg>
+                  <div class="toast__body">
+                    <div class="toast__title">Copied</div>
+                    <div class="toast__text">Path copied to the clipboard.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Dialog</span>
+              <div class="spec__items">
+                <div class="dialog" role="dialog" aria-label="Revoke device">
+                  <div class="dialog__head">
+                    <h2 class="dialog__title">Revoke this device?</h2>
+                    <p class="dialog__desc">
+                      Pixel 9 will be signed out and must pair again with a new code. Running turns
+                      on it are not affected.
+                    </p>
+                  </div>
+                  <div class="dialog__foot">
+                    <button class="btn btn--ghost" type="button">
+                      Cancel<span class="keys"><kbd>Esc</kbd></span></button
+                    ><button class="btn btn--danger-solid" type="button">Revoke device</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Tooltip and notice</span>
+              <div class="spec__items">
+                <span class="tip"
+                  >Diff panel<span class="keys"
+                    ><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>D</kbd></span
+                  ></span
+                >
+                <div class="notice" data-kind="warning" style="width: 420px">
+                  <svg class="icon" aria-hidden="true"><use href="#i-alert" /></svg
+                  ><span
+                    >Antigravity is at 84% of its Gemini pool. The router skips it at 85%.</span
+                  >
+                </div>
+                <div class="notice" data-kind="danger" style="width: 420px">
+                  <svg class="icon" aria-hidden="true"><use href="#i-circle-x" /></svg
+                  ><span
+                    >codex was not found on PATH. Set the executable or install it, then
+                    re-check.</span
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Skeleton</span>
+              <div class="spec__items">
+                <div class="stack" style="width: 320px" aria-hidden="true">
+                  <span class="skeleton" style="height: 14px; width: 92%"></span
+                  ><span class="skeleton" style="height: 14px; width: 78%"></span
+                  ><span class="skeleton" style="height: 14px; width: 64%"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="c-comp">
+          <h2 id="c-comp">Composer</h2>
+          <div class="spec">
+            <div class="spec__row">
+              <span class="spec__label">Idle</span>
+              <div style="flex: 1; min-width: 0">
+                <div class="composer">
+                  <textarea
+                    class="composer__text"
+                    rows="2"
+                    placeholder="Message Claude"
+                    aria-label="Message Claude"
+                  ></textarea>
+                  <div class="composer__bar">
+                    <button class="icon-btn" type="button" aria-label="Attach files">
+                      <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg>
+                    </button>
+                    <button class="icon-btn" type="button" aria-label="Mention">
+                      <svg class="icon" aria-hidden="true"><use href="#i-at" /></svg>
+                    </button>
+                    <button class="icon-btn" type="button" aria-label="Commands">
+                      <svg class="icon" aria-hidden="true"><use href="#i-slash" /></svg>
+                    </button>
+                    <button class="pill" type="button">
+                      <span class="prov prov--quiet" data-p="claude"
+                        ><span class="prov__mark">Cl</span></span
+                      >opus-5.5<span class="pill__sub">high</span
+                      ><svg class="icon icon--sm" aria-hidden="true">
+                        <use href="#i-chevron-down" />
+                      </svg>
+                    </button>
+                    <button class="pill" type="button">
+                      <svg class="icon" aria-hidden="true"><use href="#i-shield-check" /></svg
+                      >Ask<span class="keys"><kbd>Shift</kbd><kbd>Tab</kbd></span>
+                    </button>
+                    <span class="spacer"></span>
+                    <button class="icon-btn icon-btn--send" type="button" aria-label="Send (Enter)">
+                      <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="spec__row">
+              <span class="spec__label">Focused with a draft</span>
+              <div style="flex: 1; min-width: 0">
+                <div
+                  class="composer"
+                  style="border-color: var(--accent-line); outline: 2px solid var(--focus-ring)"
+                >
+                  <textarea class="composer__text" rows="2" aria-label="Draft">
+Run the replay again with @docs/research/fixtures</textarea>
+                  <div class="composer__bar">
+                    <button class="icon-btn" type="button" aria-label="Attach files">
+                      <svg class="icon" aria-hidden="true"><use href="#i-paperclip" /></svg></button
+                    ><span class="spacer"></span
+                    ><button
+                      class="icon-btn icon-btn--send"
+                      type="button"
+                      aria-label="Send (Enter)"
+                    >
+                      <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
