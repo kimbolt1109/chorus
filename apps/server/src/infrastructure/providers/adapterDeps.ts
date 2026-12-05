@@ -2,8 +2,8 @@ import type { CliProcess, SpawnCliOptions } from "@/infrastructure/process/cliPr
 import type { Logger } from "@/lib/logger.js";
 
 /**
- * What every provider adapter receives from the composition root. Adapters never read
- * process.env, the clock or Math.random directly, so tests can replay transcripts
+ * What every provider adapter receives from the composition root. Adapters never read the
+ * process environment, the clock or Math.random directly, so tests can replay transcripts
  * deterministically and assert the exact command line an adapter builds.
  */
 export interface AdapterDeps {
