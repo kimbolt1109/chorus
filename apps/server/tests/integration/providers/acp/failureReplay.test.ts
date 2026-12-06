@@ -8,6 +8,7 @@ import {
   type ProviderSession,
 } from "@chorus/core";
 
+import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import type { AcpTimeouts } from "@/infrastructure/providers/acp/acpTimeouts.js";
 import { sessionContractViolations } from "@tests/support/sessionContract.js";
@@ -100,6 +101,45 @@ describe("a startup failure", () => {
     expect(failure).toBeInstanceOf(ProviderError);
     const { failure: detail } = failure as ProviderError;
     expect(detail.class).toBe("transport_error");
+    expect(detail.message).toContain("api_key=[redacted]");
+    expect(detail.message).not.toContain("sk-abcdef");
+    expect((await harness.processes[0]?.exited)?.code).toBe(5);
+  });
+
+  it("rejects open when the agent exits right after answering session/new", async () => {
+    const holdLineUntilExit = (proc: CliProcess, lineIndex: number): CliProcess => ({
+      get pid() {
+        return proc.pid;
+      },
+      get exited() {
+        return proc.exited;
+      },
+      lines: (async function* () {
+        let seen = 0;
+        for await (const line of proc.lines) {
+          seen += 1;
+          if (seen === lineIndex) await proc.exited.catch(() => undefined);
+          yield line;
+        }
+      })(),
+      write: (line) => proc.write(line),
+      closeStdin: () => proc.closeStdin(),
+      stderrTail: () => proc.stderrTail(),
+      terminate: (graceMs) => proc.terminate(graceMs),
+    });
+
+    const harness = start({
+      transcripts: ["startup-exit-after-new"],
+      spawns: [agySpawn("strict")],
+      decorate: (proc) => holdLineUntilExit(proc, 2),
+    });
+    const adapter = createAcpAdapter(agyProfile(), harness.deps);
+    const failure = await adapter.open(NEUTRAL).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ProviderError);
+    const { failure: detail } = failure as ProviderError;
+    expect(detail.class).toBe("transport_error");
+    expect(detail.message).toContain("died right after session/new");
     expect(detail.message).toContain("api_key=[redacted]");
     expect(detail.message).not.toContain("sk-abcdef");
     expect((await harness.processes[0]?.exited)?.code).toBe(5);

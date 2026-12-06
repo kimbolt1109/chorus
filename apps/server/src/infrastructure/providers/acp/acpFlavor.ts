@@ -68,6 +68,8 @@ export interface AcpFlavor {
   readonly repliesEndWithUsageUpdate: boolean;
   /** Pass HTTP MCP servers even though the agent does not advertise mcpCapabilities.http. */
   readonly acceptsUnadvertisedHttpMcp: boolean;
+  /** False when the agent ignores stdio MCP servers given over ACP (agy, research §16.1). */
+  readonly supportsStdioMcp: boolean;
   /** Static capabilities, known before any session opens. */
   capabilities(): ProviderCapabilities;
   /** What a session on this agent can honestly do, once `initialize` and the config are known. */
@@ -124,6 +126,7 @@ export const genericFlavor: AcpFlavor = {
   reapplyOnResume: true,
   repliesEndWithUsageUpdate: false,
   acceptsUnadvertisedHttpMcp: false,
+  supportsStdioMcp: true,
   capabilities: () => GENERIC_CAPABILITIES,
   sessionCapabilities: (agent, config) => ({
     ...GENERIC_CAPABILITIES,
@@ -135,7 +138,11 @@ export const genericFlavor: AcpFlavor = {
   }),
   findBinary: (profile) => profile.binaryPath,
   mapMode: (mode) => (mode === "auto" ? { level: null, sessionModes: null } : null),
-  launch: ({ binary, deps }) => ({ command: binary, args: ["acp"], env: deps.env }),
+  launch: ({ profile, binary, deps }) => ({
+    command: binary,
+    args: profile.launchArgs !== undefined ? [...profile.launchArgs] : ["acp"],
+    env: deps.env,
+  }),
   probe: probeVersionOnly,
   readQuota: () => Promise.resolve(null),
   classifyReply: () => null,

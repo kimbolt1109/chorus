@@ -157,14 +157,24 @@ describe("classifyAgyReply", () => {
     expect(result?.window?.resetsAt).toBeNull();
   });
 
-  it("treats a refusal as a quota failure", () => {
-    expect(classifyAgyReply(reply({ stopReason: "refusal" }))?.failure.class).toBe("usage_limit");
+  it("treats a refusal or RESOURCE_EXHAUSTED stopReason as a quota failure", () => {
+    expect(classifyAgyReply(reply({ stopReason: "refusal" }))?.failure).toMatchObject({
+      class: "usage_limit",
+      retryable: true,
+    });
+    expect(classifyAgyReply(reply({ stopReason: "RESOURCE_EXHAUSTED" }))?.failure).toMatchObject({
+      class: "usage_limit",
+      retryable: true,
+    });
   });
 
-  it("recognises RESOURCE_EXHAUSTED text", () => {
-    expect(classifyAgyReply(reply({ text: "429 RESOURCE_EXHAUSTED" }))?.failure.class).toBe(
-      "usage_limit",
-    );
+  it("does not classify assistant prose mentioning RESOURCE_EXHAUSTED as a usage limit", () => {
+    expect(classifyAgyReply(reply({ text: "429 RESOURCE_EXHAUSTED" }))).toBeNull();
+    expect(
+      classifyAgyReply(
+        reply({ text: "RESOURCE_EXHAUSTED is the gRPC status code for rate limiting." }),
+      ),
+    ).toBeNull();
   });
 
   it("leaves ordinary replies alone, including long ones and ones after tool calls", () => {

@@ -12,7 +12,7 @@ import {
   type PermissionOutcome,
 } from "@/infrastructure/providers/acp/acpPermissions.js";
 import type { IdleGuard, TurnLedger } from "@/infrastructure/providers/acp/acpTurn.js";
-import { redactedTail } from "@/infrastructure/providers/acp/redact.js";
+import { failureText } from "@/infrastructure/providers/acp/redact.js";
 import type { Logger } from "@/lib/logger.js";
 
 /** The part of a running turn the agent's messages feed. */
@@ -41,6 +41,7 @@ const CONFIG_UPDATES: ReadonlySet<string> = new Set([
   "current_mode_update",
 ]);
 const SIGN_IN_LINE = /Open the following link to authenticate/i;
+const PREVIEW_MAX = 60;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 
@@ -86,7 +87,7 @@ export class InboundRouter {
   onProtocolError = (line: string): void => {
     if (SIGN_IN_LINE.test(line)) this.options.onSignInLink();
     this.options.log.debug("skipping a stdout line that is not a JSON-RPC frame", {
-      preview: redactedTail(line.slice(0, 60), 60),
+      preview: failureText(line.trim(), PREVIEW_MAX),
     });
   };
 

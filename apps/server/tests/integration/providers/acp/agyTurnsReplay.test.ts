@@ -195,4 +195,37 @@ describe("agy over ACP: cancel mid-turn", () => {
     expect(log.of("turn.terminal")).toHaveLength(0);
     expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
+
+  it("ends interrupted when the agent answers end_turn after cancel, keeping completed items", async () => {
+    const harness = start({
+      transcripts: ["cancel-answers-end-turn"],
+      spawns: [agySpawn("strict")],
+    });
+    const { session, log } = await open(
+      harness,
+      openOptions({ model: { model: "gemini-4-hydrogen", effort: "low" } }),
+    );
+    const [prompt] = promptTexts("cancel-answers-end-turn");
+
+    await session.startTurn({ text: prompt ?? "", attachments: [] });
+    await log.waitFor(
+      (event) => event.type === "item.updated" && event.item.type === "assistant_message",
+    );
+    await session.interrupt();
+    const terminal = await log.terminal();
+
+    expect(terminal).toMatchObject({ status: "interrupted", sessionReusable: true });
+    expect(log.items().find((item) => item.type === "file_change")).toMatchObject({
+      status: "completed",
+    });
+    expect(log.items().find((item) => item.type === "command")).toMatchObject({
+      status: "interrupted",
+    });
+    expect(log.items().find((item) => item.type === "assistant_message")).toMatchObject({
+      status: "interrupted",
+      streaming: false,
+    });
+    await finish(harness, session, log);
+    expect(sessionContractViolations(log.events, { turns: 1 })).toEqual([]);
+  });
 });

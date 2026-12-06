@@ -232,4 +232,15 @@ describe("InboundRouter noise", () => {
     router.onProtocolError("token=abcdef12345 and more");
     expect(JSON.stringify(entries)).not.toContain("abcdef12345");
   });
+
+  it("redacts a long Bearer token straddling character 60 before cutting the preview", () => {
+    const { router, entries } = rig();
+    const straddling = `${"x".repeat(48)} Bearer abcd1234567890secret`;
+    router.onProtocolError(straddling);
+    const preview = entries[0]?.fields?.preview;
+    expect(typeof preview).toBe("string");
+    expect((preview as string).length).toBeLessThanOrEqual(60);
+    expect(preview).not.toContain("abcd");
+    expect(preview).not.toContain("1234567890secret");
+  });
 });

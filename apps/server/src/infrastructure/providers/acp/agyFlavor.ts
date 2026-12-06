@@ -1,11 +1,11 @@
 import { join } from "node:path";
 
-import {
-  ProviderError,
-  type Effort,
-  type ModelInfo,
-  type PermissionMode,
-  type ProviderCapabilities,
+import type {
+  Effort,
+  ModelInfo,
+  PermissionMode,
+  ProviderCapabilities,
+  UsageSnapshot,
 } from "@chorus/core";
 
 import { findOnPath } from "@/infrastructure/process/findExecutable.js";
@@ -32,9 +32,10 @@ import {
   shortCommand,
   type CliContext,
 } from "@/infrastructure/providers/acp/cliCommand.js";
-import { failureText } from "@/infrastructure/providers/acp/redact.js";
+import { failureText, redactedTail } from "@/infrastructure/providers/acp/redact.js";
 
 const MIN_VERSION = [1, 5, 22] as const;
+const QUOTA_STDERR_TAIL_CHARS = 500;
 const EFFORT_ORDER: readonly Effort[] = ["low", "medium", "high", "xhigh"];
 const MODEL_SUFFIX = /^(.+)-(low|medium|high|xhigh)$/;
 const NAME_SUFFIX = /^(.*?)\s*\((low|medium|high|xhigh|extra)\)$/i;
@@ -75,6 +76,7 @@ export const agyFlavor: AcpFlavor = {
   reapplyOnResume: true,
   repliesEndWithUsageUpdate: true,
   acceptsUnadvertisedHttpMcp: true,
+  supportsStdioMcp: false,
   capabilities: () => CAPABILITIES,
   sessionCapabilities: (agent) => limitCapabilities(CAPABILITIES, agent),
   findBinary: (profile, deps) => {
@@ -145,24 +147,43 @@ export function parseAgyModels(lines: readonly string[]): ModelInfo[] {
   return [...families.values()];
 }
 
-async function readAgyQuota(context: CliContext) {
+async function readAgyQuota(context: CliContext): Promise<UsageSnapshot | null> {
   const agy = { ...context, env: { ...context.deps.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" } };
-  const run = await runCli(agy.deps, shortCommand(agy, ["usage", "--json"]), agy.timeoutMs);
-  if (run.timedOut) {
-    throw new ProviderError({
-      class: "transport_error",
-      message: `agy usage did not finish within ${agy.timeoutMs} ms`,
-      retryable: true,
+  let run;
+  try {
+    run = await runCli(agy.deps, shortCommand(agy, ["usage", "--json"]), agy.timeoutMs);
+  } catch (error) {
+    agy.deps.logger.warn("agy usage could not run", {
+      profileId: agy.profileId,
+      detail: failureText(error instanceof Error ? error.message : String(error), 300),
     });
+    return null;
+  }
+  const stderr = redactedTail(run.stderr, QUOTA_STDERR_TAIL_CHARS);
+  if (run.timedOut) {
+    agy.deps.logger.warn(`agy usage did not finish within ${agy.timeoutMs} ms`, {
+      profileId: agy.profileId,
+      stderr,
+    });
+    return null;
   }
   if (run.exit?.code !== 0) {
-    throw new ProviderError({
-      class: "provider_error",
-      message: failureText(`agy usage failed (exit ${run.exit?.code}): ${run.stderr.trim()}`),
-      retryable: false,
+    agy.deps.logger.warn(`agy usage failed (exit ${run.exit?.code})`, {
+      profileId: agy.profileId,
+      stderr,
     });
+    return null;
   }
-  return parseAgyUsage(run.lines.join("\n"), agy.profileId, agy.deps.clock());
+  try {
+    return parseAgyUsage(run.lines.join("\n"), agy.profileId, agy.deps.clock());
+  } catch (error) {
+    agy.deps.logger.warn("agy usage --json returned an unexpected shape", {
+      profileId: agy.profileId,
+      stderr,
+      detail: failureText(error instanceof Error ? error.message : String(error), 300),
+    });
+    return null;
+  }
 }
 
 /** agy adds `name`/`args`, keeps shell input in `CommandLine`, and tags MCP calls by title. */

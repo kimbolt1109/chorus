@@ -9,7 +9,7 @@ import {
 import type { ReplyFailure } from "@/infrastructure/providers/acp/acpFlavor.js";
 import type { PromptResult } from "@/infrastructure/providers/acp/acpMessages.js";
 import type { SettleStatus } from "@/infrastructure/providers/acp/acpTurn.js";
-import { failureText } from "@/infrastructure/providers/acp/redact.js";
+import { failureText, redactSecrets } from "@/infrastructure/providers/acp/redact.js";
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 
 export interface TurnOutcome {
@@ -20,6 +20,9 @@ export interface TurnOutcome {
 const AUTH_REQUIRED_CODE = -32000;
 const AUTH_MESSAGE =
   /No browser is available here|sign[ -]?in|log[ -]?in|unauthori[sz]ed|authenticat/i;
+const RESOURCE_EXHAUSTED = /\bRESOURCE_EXHAUSTED\b/i;
+const FAILURE_CODE_MAX = 128;
+const FAILURE_MESSAGE_MAX = 4096;
 
 export const SETTLE_COMPLETED: SettleStatus = { open: "completed", text: "completed" };
 export const SETTLE_INTERRUPTED: SettleStatus = { open: "interrupted", text: "interrupted" };
@@ -43,23 +46,25 @@ interface FinishPlan {
 }
 
 /**
- * How a turn ends once session/prompt answered. `reply` is the agent's in-band failure, if the
- * flavor found one in the reply text; it wins over the stop reason (agy says `end_turn` for a
- * quota error) unless the user cancelled and the agent confirmed.
+ * How a turn ends once session/prompt answered. If the user cancelled before the response arrived,
+ * the turn always ends interrupted even when the agent answered `end_turn` (R7). Otherwise an
+ * in-band failure found in the reply wins over the stop reason (agy says `end_turn` for quota).
  */
 export function planFinish(
   result: PromptResult,
   context: { interrupted: boolean; reply: ReplyFailure | null },
 ): FinishPlan {
-  const cancelled = context.interrupted && result.stopReason === "cancelled";
-  if (context.reply !== null && !cancelled) {
+  if (context.interrupted) {
+    return { outcome: { status: "interrupted" }, settle: SETTLE_INTERRUPTED };
+  }
+  if (context.reply !== null) {
     return {
       outcome: { status: "failed", failure: context.reply.failure },
       settle: SETTLE_FAILED,
       window: context.reply.window,
     };
   }
-  const outcome = outcomeForStopReason(result.stopReason);
+  const outcome = outcomeForStopReason(result.stopReason, result);
   if (outcome.status === "interrupted") return { outcome, settle: SETTLE_INTERRUPTED };
   if (outcome.status === "failed") return { outcome, settle: SETTLE_FAILED_AFTER_REPLY };
   return { outcome, settle: SETTLE_COMPLETED };
@@ -95,7 +100,7 @@ export function finishEvents(
 }
 
 /** Maps the stop reason of a finished session/prompt (ACP: end_turn, max_tokens, ...). */
-export function outcomeForStopReason(stopReason: string): TurnOutcome {
+export function outcomeForStopReason(stopReason: string, payload?: PromptResult): TurnOutcome {
   switch (stopReason) {
     case "end_turn":
       return { status: "completed" };
@@ -112,15 +117,30 @@ export function outcomeForStopReason(stopReason: string): TurnOutcome {
         { code: "max_turn_requests" },
       );
     case "refusal":
+      if (payloadHasResourceExhausted(payload)) {
+        return failed(
+          "usage_limit",
+          "The agent refused to continue because quota or resources are exhausted.",
+          { code: "refusal", retryable: true },
+        );
+      }
       return failed("provider_error", "The agent refused to continue.", { code: "refusal" });
-    default:
+    default: {
+      const redacted = redactSecrets(stopReason);
+      const code = clampStopCode(redacted);
+      const extra = code === undefined ? {} : { code };
+      if (RESOURCE_EXHAUSTED.test(stopReason)) {
+        return failed("usage_limit", clipMessage(`The agent stopped with "${redacted}".`), {
+          ...extra,
+          retryable: true,
+        });
+      }
       return failed(
         "unknown",
-        `The agent ended the turn with an unknown stop reason "${stopReason}".`,
-        {
-          code: stopReason,
-        },
+        clipMessage(`The agent ended the turn with an unknown stop reason "${redacted}".`),
+        extra,
       );
+    }
   }
 }
 
@@ -128,9 +148,24 @@ export function outcomeForStopReason(stopReason: string): TurnOutcome {
 export function failureForPromptError(error: unknown): Failure {
   if (error instanceof ProviderError) return error.failure;
   if (error instanceof JsonRpcError) {
-    const isAuth = error.code === AUTH_REQUIRED_CODE || AUTH_MESSAGE.test(error.message);
+    if (error.code === AUTH_REQUIRED_CODE || AUTH_MESSAGE.test(error.message)) {
+      return {
+        class: "auth",
+        message: failureText(error.message),
+        code: String(error.code),
+        retryable: false,
+      };
+    }
+    if (RESOURCE_EXHAUSTED.test(error.message) || valueHasResourceExhausted(error.data)) {
+      return {
+        class: "usage_limit",
+        message: failureText(error.message),
+        code: String(error.code),
+        retryable: true,
+      };
+    }
     return {
-      class: isAuth ? "auth" : "provider_error",
+      class: "provider_error",
       message: failureText(error.message),
       code: String(error.code),
       retryable: false,
@@ -165,11 +200,49 @@ export function tokensFromResult(
 function failed(
   failureClass: Failure["class"],
   message: string,
-  extra: { code?: string } = {},
+  extra: { code?: string; retryable?: boolean } = {},
 ): TurnOutcome {
-  const failure: Failure = { class: failureClass, message, retryable: false };
+  const failure: Failure = {
+    class: failureClass,
+    message,
+    retryable: extra.retryable ?? false,
+  };
   if (extra.code !== undefined) failure.code = extra.code;
   return { status: "failed", failure };
+}
+
+function clampStopCode(redactedStopReason: string): string | undefined {
+  const clean = redactedStopReason
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, FAILURE_CODE_MAX);
+  return clean === "" ? undefined : clean;
+}
+
+function clipMessage(text: string): string {
+  return text.length <= FAILURE_MESSAGE_MAX ? text : `${text.slice(0, FAILURE_MESSAGE_MAX - 1)}…`;
+}
+
+function payloadHasResourceExhausted(payload: PromptResult | undefined): boolean {
+  if (payload === undefined) return false;
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === "stopReason" || key === "usage") continue;
+    extra[key] = value;
+  }
+  if (Object.keys(extra).length === 0) return false;
+  return valueHasResourceExhausted(extra);
+}
+
+function valueHasResourceExhausted(value: unknown): boolean {
+  if (typeof value === "string") return RESOURCE_EXHAUSTED.test(value);
+  if (value === null || value === undefined || typeof value !== "object") return false;
+  try {
+    return RESOURCE_EXHAUSTED.test(JSON.stringify(value));
+  } catch {
+    return false;
+  }
 }
 
 function wholeNumber(value: number | undefined): number {

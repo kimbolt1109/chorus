@@ -37,16 +37,16 @@ function depsWithEnv(env: Record<string, string | undefined>): AdapterDeps {
 }
 
 describe("opencode flavor", () => {
-  it("offers plan and auto, the two agents opencode enforces itself", () => {
+  it("offers only auto and does not advertise plan while opencode behaviour is unverified", () => {
     expect(opencodeFlavor.capabilities()).toMatchObject({
-      permissionModes: ["plan", "auto"],
-      supportsModeSwitch: true,
+      permissionModes: ["auto"],
+      supportsModeSwitch: false,
       supportsSystemPromptAppend: false,
       reportsQuota: false,
       supportsSteer: false,
     });
-    expect(opencodeFlavor.mapMode("plan")).toEqual({ level: null, sessionModes: ["plan"] });
     expect(opencodeFlavor.mapMode("auto")).toEqual({ level: null, sessionModes: ["build"] });
+    expect(opencodeFlavor.mapMode("plan")).toBeNull();
     expect(opencodeFlavor.mapMode("ask")).toBeNull();
     expect(opencodeFlavor.mapMode("full")).toBeNull();
   });

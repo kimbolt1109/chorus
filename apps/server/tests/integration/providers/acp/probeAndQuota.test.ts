@@ -2,8 +2,6 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ProviderError } from "@chorus/core";
-
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
@@ -207,27 +205,43 @@ describe("readQuota", () => {
     expect(harness.spawned[0]?.cwd).toBe(harness.dataDir);
   });
 
-  it("fails with a ProviderError when agy usage exits non-zero", async () => {
+  it("returns null and logs a warning with redacted stderr when agy usage exits non-zero", async () => {
     const harness = scriptedAgy({
-      "usage --json": `console.error("usage: unknown command token=abc"); process.exit(2)`,
+      "usage --json": `console.error("usage: unknown command token=abc123secret"); process.exit(2)`,
     });
-    const attempt = createAcpAdapter(agyProfile(installed), harness.deps).readQuota();
-    await expect(attempt).rejects.toBeInstanceOf(ProviderError);
-    await expect(attempt).rejects.toThrow(/exit 2/);
-    await expect(attempt).rejects.not.toThrow(/abc/);
+    const snapshot = await createAcpAdapter(agyProfile(installed), harness.deps).readQuota();
+    expect(snapshot).toBeNull();
+    const warnings = harness.logs.filter((entry) => entry.level === "warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toContain("exit 2");
+    expect(warnings[0]?.fields?.stderr).toContain("token=[redacted]");
+    expect(JSON.stringify(warnings)).not.toContain("abc123secret");
   });
 
-  it("fails with a retryable transport error when agy usage hangs", async () => {
+  it("returns null and logs a warning when agy usage hangs", async () => {
     const harness = scriptedAgy({ "usage --json": `setInterval(() => {}, 1000)` });
     const adapter = createAcpAdapter(agyProfile(installed), harness.deps, {
       timeouts: { requestMs: 300 },
     });
-    const failure = await adapter.readQuota().catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(ProviderError);
-    expect((failure as ProviderError).failure).toMatchObject({
-      class: "transport_error",
-      retryable: true,
+    const snapshot = await adapter.readQuota();
+    expect(snapshot).toBeNull();
+    const warnings = harness.logs.filter((entry) => entry.level === "warn");
+    expect(warnings.some((entry) => entry.message.includes("did not finish within 300 ms"))).toBe(
+      true,
+    );
+  });
+
+  it("returns null and logs a warning with redacted stderr when agy usage prints an unexpected shape", async () => {
+    const harness = scriptedAgy({
+      "usage --json": `console.error("debug password=hunter2"); console.log("not json")`,
     });
+    const snapshot = await createAcpAdapter(agyProfile(installed), harness.deps).readQuota();
+    expect(snapshot).toBeNull();
+    const warnings = harness.logs.filter((entry) => entry.level === "warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toContain("unexpected shape");
+    expect(warnings[0]?.fields?.stderr).toContain("password=[redacted]");
+    expect(JSON.stringify(warnings)).not.toContain("hunter2");
   });
 
   it("returns null instead of failing when the configured executable does not exist", async () => {

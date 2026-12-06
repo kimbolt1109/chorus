@@ -111,6 +111,33 @@ describe("agy over ACP: cold init and session/new", () => {
       expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
     }
   });
+
+  it("passes only http MCP servers to agy and logs a warning for each dropped stdio server", async () => {
+    const harness = start({ transcripts: ["mcp-http-only"], spawns: [agySpawn("strict")] });
+    const { session, log } = await open(
+      harness,
+      openOptions({
+        model: { model: "gemini-4-neon", effort: "high" },
+        mcpServers: [
+          { name: "ignored-stdio", transport: "stdio", command: "node", args: ["server.mjs"] },
+          {
+            name: "chorus-team",
+            transport: "http",
+            url: "http://127.0.0.1:43123/mcp/team/tok1",
+            headers: { "X-Test": "1" },
+          },
+        ],
+      }),
+    );
+
+    expect(session.capabilities.supportsMcpInjection).toBe(true);
+    const warnings = harness.logs.filter((entry) => entry.level === "warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toContain("ignored-stdio");
+    expect(warnings[0]?.fields).toMatchObject({ name: "ignored-stdio" });
+    await finish(harness, session, log);
+    expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
+  });
 });
 
 describe("agy over ACP: a plain prompt with config changes", () => {

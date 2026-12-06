@@ -40,6 +40,7 @@ interface Script {
   hold: Set<string>;
   rejectSetConfig: boolean;
   promptStopReason: string | null;
+  exitAfterNew?: { code: number; stderr: string };
 }
 
 interface Rig {
@@ -76,6 +77,10 @@ function rig(overrides: Partial<Script> = {}): Rig {
           sessionId: "native-1",
           configOptions: agyLikeConfigOptions(state),
         });
+        if (script.exitAfterNew !== undefined) {
+          agent.stderr = script.exitAfterNew.stderr;
+          agent.finish(script.exitAfterNew.code);
+        }
         break;
       case "session/set_config_option": {
         if (script.rejectSetConfig) {
@@ -164,6 +169,23 @@ describe("AcpSession.start", () => {
 
     expect(failure).toBeInstanceOf(ProviderError);
     expect((failure as ProviderError).failure.message).toMatch(/aborted/);
+    expect(
+      events.some((event) => event.type === "session.updated" && event.status === "ready"),
+    ).toBe(false);
+  });
+
+  it("rejects with a transport error and stderr tail when the agent exits right after session/new", async () => {
+    const { session, events } = rig({
+      exitAfterNew: { code: 5, stderr: "fatal: died after new api_key=sk-abcdef0123456789abcdef" },
+    });
+    const failure = await session.start(OPTIONS, MAPPING).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ProviderError);
+    const { failure: detail } = failure as ProviderError;
+    expect(detail.class).toBe("transport_error");
+    expect(detail.message).toContain("exit code 5");
+    expect(detail.message).toContain("api_key=[redacted]");
+    expect(detail.message).not.toContain("sk-abcdef");
     expect(
       events.some((event) => event.type === "session.updated" && event.status === "ready"),
     ).toBe(false);

@@ -66,19 +66,36 @@ describe("genericFlavor", () => {
     });
   });
 
-  it("runs the agent's own `acp` command and offers the auto mode only", () => {
+  it("defaults launch args to `acp` and uses profile.launchArgs when set", () => {
     expect(genericFlavor.mapMode("auto")).toEqual({ level: null, sessionModes: null });
     expect(genericFlavor.mapMode("ask")).toBeNull();
     expect(genericFlavor.findBinary(PROFILE, depsStub())).toBe("C:\\a.exe");
     const env = { PATH: "x" };
+    const mode = { level: null, sessionModes: null };
     expect(
       genericFlavor.launch({
         profile: PROFILE,
         deps: depsStub({ env }),
         binary: "C:\\a.exe",
-        mode: { level: null, sessionModes: null },
+        mode,
       }),
     ).toEqual({ command: "C:\\a.exe", args: ["acp"], env });
+    expect(
+      genericFlavor.launch({
+        profile: { ...PROFILE, launchArgs: ["--acp", "--stdio"] },
+        deps: depsStub({ env }),
+        binary: "C:\\a.exe",
+        mode,
+      }),
+    ).toEqual({ command: "C:\\a.exe", args: ["--acp", "--stdio"], env });
+    expect(
+      genericFlavor.launch({
+        profile: { ...PROFILE, launchArgs: [] },
+        deps: depsStub({ env }),
+        binary: "C:\\a.exe",
+        mode,
+      }),
+    ).toEqual({ command: "C:\\a.exe", args: [], env });
   });
 
   it("finds no in-band failure, no quota and no system prompt support", async () => {

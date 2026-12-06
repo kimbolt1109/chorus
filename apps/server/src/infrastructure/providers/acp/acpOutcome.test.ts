@@ -1,4 +1,4 @@
-import { ProviderError, type Failure } from "@chorus/core";
+import { FailureSchema, ProviderError, type Failure } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
@@ -33,6 +33,38 @@ describe("outcomeForStopReason", () => {
       class: failureClass,
       code: stopReason,
       retryable: false,
+    });
+  });
+
+  it("clamps a 10 KB unknown stopReason into Failure.code and Failure.message limits", () => {
+    const huge = `Weird! Reason ${"A".repeat(10_240)}`;
+    const outcome = outcomeForStopReason(huge);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.failure?.class).toBe("unknown");
+    expect(outcome.failure?.code).toBeDefined();
+    expect(outcome.failure?.code?.length).toBeLessThanOrEqual(128);
+    expect(outcome.failure?.code).toMatch(/^[a-z0-9_.-]+$/);
+    expect(outcome.failure?.message.length).toBeLessThanOrEqual(4096);
+    expect(FailureSchema.safeParse(outcome.failure).success).toBe(true);
+  });
+
+  it("omits Failure.code when an unknown stopReason has no allowed characters", () => {
+    const outcome = outcomeForStopReason("!!! ???");
+    expect(outcome.status).toBe("failed");
+    expect(outcome.failure?.code).toBeUndefined();
+    expect(FailureSchema.safeParse(outcome.failure).success).toBe(true);
+  });
+
+  it("treats RESOURCE_EXHAUSTED in stopReason or a refusal payload as usage_limit", () => {
+    expect(outcomeForStopReason("RESOURCE_EXHAUSTED")).toMatchObject({
+      status: "failed",
+      failure: { class: "usage_limit", code: "resource_exhausted", retryable: true },
+    });
+    expect(
+      outcomeForStopReason("refusal", { stopReason: "refusal", reason: "RESOURCE_EXHAUSTED" }),
+    ).toMatchObject({
+      status: "failed",
+      failure: { class: "usage_limit", code: "refusal", retryable: true },
     });
   });
 });
@@ -73,6 +105,22 @@ describe("planFinish", () => {
     );
     expect(plan.outcome.status).toBe("interrupted");
   });
+
+  it("ends interrupted even when the agent answers end_turn after cancel", () => {
+    const plan = planFinish({ stopReason: "end_turn" }, { interrupted: true, reply: null });
+    expect(plan).toEqual({
+      outcome: { status: "interrupted" },
+      settle: SETTLE_INTERRUPTED,
+    });
+    const withReply = planFinish(
+      { stopReason: "end_turn" },
+      { interrupted: true, reply: { failure: quotaFailure } },
+    );
+    expect(withReply).toEqual({
+      outcome: { status: "interrupted" },
+      settle: SETTLE_INTERRUPTED,
+    });
+  });
 });
 
 describe("failureForPromptError", () => {
@@ -90,6 +138,25 @@ describe("failureForPromptError", () => {
     expect(
       failureForPromptError(new JsonRpcError(-32603, "No browser is available here")).class,
     ).toBe("auth");
+  });
+
+  it("classifies a JSON-RPC error carrying RESOURCE_EXHAUSTED in message or data as usage_limit", () => {
+    expect(
+      failureForPromptError(new JsonRpcError(-32603, "429 RESOURCE_EXHAUSTED: quota exceeded")),
+    ).toMatchObject({
+      class: "usage_limit",
+      code: "-32603",
+      retryable: true,
+    });
+    expect(
+      failureForPromptError(
+        new JsonRpcError(-32603, "upstream limit hit", { status: "RESOURCE_EXHAUSTED" }),
+      ),
+    ).toMatchObject({
+      class: "usage_limit",
+      code: "-32603",
+      retryable: true,
+    });
   });
 
   it("calls any other JSON-RPC error a provider error and redacts its message", () => {

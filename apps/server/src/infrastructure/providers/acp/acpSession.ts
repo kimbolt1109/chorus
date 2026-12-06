@@ -64,6 +64,7 @@ export class AcpSession implements ProviderSession {
   private startingTurn = false;
   private interruptRequested = false;
   private authLinkSeen = false;
+  private transportClosed = false;
   private closing: Promise<void> | null = null;
 
   constructor(private readonly init: AcpSessionInit) {
@@ -112,7 +113,18 @@ export class AcpSession implements ProviderSession {
   /** Runs the handshake. On any failure the process is gone and the error says why. */
   async start(options: OpenSessionOptions, mapping: ModeMapping): Promise<void> {
     this.peer.start();
-    void this.peer.closed.then(() => this.handleProcessClosed());
+    void this.peer.closed.then(() => {
+      this.transportClosed = true;
+      this.handleProcessClosed();
+    });
+    void this.init.proc.exited.then(
+      () => {
+        this.transportClosed = true;
+      },
+      () => {
+        this.transportClosed = true;
+      },
+    );
     this.emit({ type: "session.updated", status: "starting" });
     const { timeouts, flavor, profile } = this.init;
     try {
@@ -144,6 +156,25 @@ export class AcpSession implements ProviderSession {
         message: "opening the session was aborted",
         retryable: false,
       });
+    }
+    if (this.transportClosed) {
+      await this.abort();
+      const exit = await this.init.proc.exited.catch(() => null);
+      const how =
+        exit === null
+          ? "no exit status"
+          : exit.code === null
+            ? `signal ${exit.signal ?? "unknown"}`
+            : `exit code ${exit.code}`;
+      const failure = await explainStartupFailure(
+        new ProviderError({
+          class: "transport_error",
+          message: `the agent process exited before the session became ready (${how})`,
+          retryable: true,
+        }),
+        { proc: this.init.proc, authLinkSeen: this.authLinkSeen },
+      );
+      throw failure;
     }
     this.phase = "ready";
     this.emit(readyEvent(this.requireStarted()));

@@ -65,8 +65,8 @@ describe("opencode over ACP", () => {
     expect(spawn?.removeEnv).toBeUndefined();
     expect(session.nativeSessionId()).toBe("ses_db8fc5dc1ffe7wK7M3CiwW5UAs");
     expect(session.capabilities).toMatchObject({
-      permissionModes: ["plan", "auto"],
-      supportsModeSwitch: true,
+      permissionModes: ["auto"],
+      supportsModeSwitch: false,
       supportsSystemPromptAppend: false,
       reportsQuota: false,
     });
@@ -76,10 +76,13 @@ describe("opencode over ACP", () => {
     expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 
-  it("offers only the modes opencode enforces and has no quota call", async () => {
+  it("offers only auto and has no quota call", async () => {
     const harness = start({ transcripts: [], spawns: [] });
     const adapter = createAcpAdapter(opencodeProfile(), harness.deps);
-    expect(adapter.capabilities().permissionModes).toEqual(["plan", "auto"]);
+    expect(adapter.capabilities().permissionModes).toEqual(["auto"]);
+    await expect(
+      adapter.open(openOptions({ model: { model: OPENCODE_MODEL }, mode: "plan" })),
+    ).rejects.toThrow(ValidationError);
     await expect(
       adapter.open(openOptions({ model: { model: OPENCODE_MODEL }, mode: "ask" })),
     ).rejects.toThrow(ValidationError);
@@ -105,8 +108,12 @@ describe("opencode over ACP", () => {
       const session = await adapter.open(
         openOptions({ model: { model: OPENCODE_MODEL }, mode: "auto" }),
       );
+      const log = new EventLog(session);
       expect(harness.spawned[0]?.command).toBe(join(bin, "opencode.exe"));
       await session.close();
+      await log.ended;
+      expect(await exitCodes(harness)).toEqual([0]);
+      expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
     },
   );
 });

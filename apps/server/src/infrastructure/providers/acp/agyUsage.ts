@@ -21,8 +21,8 @@ const UsageSchema = z.looseObject({
 });
 
 const NOT_STARTED_YEAR = 1971;
-const QUOTA_TEXT = /Individual quota reached/i;
-const RESOURCE_EXHAUSTED = /\bRESOURCE_EXHAUSTED\b/;
+const QUOTA_TEXT = /Individual quota reached/;
+const RESOURCE_EXHAUSTED = /\bRESOURCE_EXHAUSTED\b/i;
 const RESETS_IN = /Resets in ((?:\d+(?:\.\d+)?(?:ns|us|µs|ms|h|m|s))+)/i;
 const DURATION_PART = /(\d+(?:\.\d+)?)(ns|us|µs|ms|h|m|s)/gi;
 const IN_BAND_REPLY_MAX = 600;
@@ -82,8 +82,11 @@ export function classifyAgyReply(reply: {
   if (reply.stopReason === "refusal") {
     return quotaFailure("agy refused the request because the account quota is exhausted.", reply);
   }
+  if (RESOURCE_EXHAUSTED.test(reply.stopReason)) {
+    return quotaFailure(failureText(`agy stopped the turn with "${reply.stopReason}".`), reply);
+  }
   if (reply.toolCallCount > 0 || text.length === 0 || text.length > IN_BAND_REPLY_MAX) return null;
-  if (!QUOTA_TEXT.test(text) && !RESOURCE_EXHAUSTED.test(text)) return null;
+  if (!QUOTA_TEXT.test(text)) return null;
   return quotaFailure(failureText(text), reply);
 }
 

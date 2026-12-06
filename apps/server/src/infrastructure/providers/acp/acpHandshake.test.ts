@@ -278,9 +278,11 @@ describe("toAcpMcpServers", () => {
     advertisesSystemPromptAppend: false,
   };
 
-  it("builds the ACP shapes for http and stdio servers", () => {
+  it("builds the ACP shapes for http and stdio servers on a flavor that supports both", () => {
     const { logger } = recordingLogger();
-    expect(toAcpMcpServers([http, stdio], agyFlavor, agent, logger)).toEqual([
+    expect(
+      toAcpMcpServers([http, stdio], genericFlavor, { ...agent, advertisesHttpMcp: true }, logger),
+    ).toEqual([
       {
         type: "http",
         name: "chorus",
@@ -289,6 +291,29 @@ describe("toAcpMcpServers", () => {
       },
       { name: "local", command: "node", args: ["srv.js"], env: [{ name: "A", value: "1" }] },
     ]);
+  });
+
+  it("passes only http servers to agy, dropping stdio servers with a warning naming each", () => {
+    const { logger, entries } = recordingLogger();
+    const secondStdio: McpServerSpec = {
+      name: "extra-stdio",
+      transport: "stdio",
+      command: "node",
+      args: ["other.js"],
+    };
+    expect(toAcpMcpServers([http, stdio, secondStdio], agyFlavor, agent, logger)).toEqual([
+      {
+        type: "http",
+        name: "chorus",
+        url: "http://127.0.0.1:7/mcp",
+        headers: [{ name: "Authorization", value: "Bearer x" }],
+      },
+    ]);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ level: "warn", fields: { name: "local" } });
+    expect(entries[0]?.message).toContain("local");
+    expect(entries[1]).toMatchObject({ level: "warn", fields: { name: "extra-stdio" } });
+    expect(entries[1]?.message).toContain("extra-stdio");
   });
 
   it("skips an http server the agent does not advertise unless the flavor knows better", () => {

@@ -119,6 +119,13 @@ export function toAcpMcpServers(
   const servers: unknown[] = [];
   for (const spec of specs ?? []) {
     if (spec.transport === "stdio") {
+      if (!flavor.supportsStdioMcp) {
+        log.warn(
+          `skipping stdio MCP server "${spec.name}" because ${flavor.id} ignores stdio MCP servers`,
+          { name: spec.name },
+        );
+        continue;
+      }
       servers.push({
         name: spec.name,
         command: spec.command,

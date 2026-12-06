@@ -317,6 +317,55 @@ synthetic("load-without-resume", `${LOAD}.ndjson`, () => {
   return toRecords(entries);
 });
 
+synthetic("mcp-http-only", "init-session-new-cold.ndjson", () => {
+  const records = toRecords(rows("init-session-new-cold", span(1, 6)));
+  records[2].frame.params.mcpServers = [
+    {
+      type: "http",
+      name: "chorus-team",
+      url: "http://127.0.0.1:43123/mcp/team/tok1",
+      headers: [{ name: "X-Test", value: "1" }],
+    },
+  ];
+  return records;
+});
+
+synthetic("startup-exit-after-new", "init-session-new-cold.ndjson", () => [
+  ...toRecords(rows("init-session-new-cold", span(1, 4))),
+  {
+    type: "emit_stderr",
+    text: "fatal: died right after session/new api_key=sk-abcdef0123456789abcdef\n",
+  },
+  { type: "runtime_exit", code: 5 },
+]);
+
+synthetic("cancel-answers-end-turn", `${PLAIN}.ndjson`, () => {
+  const sessionId = rows(PLAIN, [4])[0].msg.result.sessionId;
+  const completedTool = rows(PERMISSION, [19, 20]).map((entry) => {
+    entry.msg.params.sessionId = sessionId;
+    return entry;
+  });
+  const openTool = rows(PERMISSION, [35]).map((entry) => {
+    entry.msg.params.sessionId = sessionId;
+    return entry;
+  });
+  return [
+    ...prefix(),
+    ...emits(completedTool),
+    ...emits(openTool),
+    ...emits(rows(PLAIN, [47])),
+    {
+      type: "expect_outbound",
+      label: "session/cancel before end_turn response",
+      frame: { jsonrpc: "2.0", method: "session/cancel", params: { sessionId } },
+    },
+    {
+      type: "emit_inbound",
+      frame: { jsonrpc: "2.0", id: 5, result: { stopReason: "end_turn" } },
+    },
+  ];
+});
+
 function emits(entries) {
   return entries.map((entry) => ({ type: "emit_inbound", frame: entry.msg }));
 }

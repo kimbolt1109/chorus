@@ -13,13 +13,13 @@ import { genericToolFacts } from "@/infrastructure/providers/acp/acpToolCalls.js
 import { readCliVersion, type CliContext } from "@/infrastructure/providers/acp/cliCommand.js";
 
 const CAPABILITIES: ProviderCapabilities = {
-  permissionModes: ["plan", "auto"],
+  permissionModes: ["auto"],
   supportsInterrupt: true,
   supportsResume: true,
   supportsFork: true,
   supportsSteer: false,
   supportsModelSwitch: true,
-  supportsModeSwitch: true,
+  supportsModeSwitch: false,
   supportsApprovals: true,
   supportsQuestions: false,
   supportsSystemPromptAppend: false,
@@ -30,9 +30,11 @@ const CAPABILITIES: ProviderCapabilities = {
   reportsQuota: false,
 };
 
-/** opencode's `plan` agent is read-only; `build` is the agent whose own settings decide. */
+/**
+ * Only `auto` (`build`) is advertised: opencode behaviour beyond the handshake is unverified
+ * (research section 16), so `plan` is not advertised as a read-only guarantee.
+ */
 const MODES: Partial<Record<PermissionMode, ModeMapping>> = {
-  plan: { level: null, sessionModes: ["plan"] },
   auto: { level: null, sessionModes: ["build"] },
 };
 
@@ -42,6 +44,7 @@ export const opencodeFlavor: AcpFlavor = {
   reapplyOnResume: true,
   repliesEndWithUsageUpdate: false,
   acceptsUnadvertisedHttpMcp: false,
+  supportsStdioMcp: true,
   capabilities: () => CAPABILITIES,
   sessionCapabilities: (agent) => limitCapabilities(CAPABILITIES, agent),
   findBinary: (profile, deps) => {
