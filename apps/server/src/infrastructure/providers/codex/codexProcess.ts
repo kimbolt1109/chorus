@@ -92,15 +92,17 @@ function codexEnv(env: Environment): Environment {
   return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
+export function canDisableMcpServer(name: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(name);
+}
+
 export function codexArgs(lean: boolean, userMcpNames: readonly string[] = []): string[] {
   const args = ["app-server", "-c", "notify=[]"];
   if (!lean) return args;
   for (const feature of LEAN_FEATURES) args.push("--disable", feature);
   for (const name of userMcpNames) {
-    const key = /^[a-zA-Z0-9_-]+$/.test(name)
-      ? name
-      : JSON.stringify(name).replaceAll(String.fromCharCode(0x7f), "\\u007f");
-    args.push("-c", `mcp_servers.${key}.enabled=false`);
+    // Codex splits override paths on dots and does not interpret quoted keys.
+    if (canDisableMcpServer(name)) args.push("-c", `mcp_servers.${name}.enabled=false`);
   }
   return args;
 }

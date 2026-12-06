@@ -56,3 +56,53 @@ it("represents empty file creation and deletion with mode headers", () => {
       "diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n",
   );
 });
+
+it("uses cwd-relative Windows headers and keeps outside paths absolute, including rename targets", () => {
+  expect(
+    unifiedApprovalDiff(
+      [
+        { path: "C:\\Project\\sub\\new.txt", kind: "add", diff: "" },
+        {
+          path: "c:\\project\\old.txt",
+          movePath: "C:\\project-other\\moved.txt",
+          kind: "rename",
+          diff: "@@ -1 +1 @@\n-before\n+after\n",
+        },
+        { path: "D:\\project\\gone.txt", kind: "delete", diff: "line\n" },
+      ],
+      "C:\\project",
+    ),
+  ).toBe(
+    [
+      "diff --git a/sub/new.txt b/sub/new.txt",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/sub/new.txt",
+      "--- a/old.txt",
+      "+++ b/C:/project-other/moved.txt",
+      "@@ -1 +1 @@",
+      "-before",
+      "+after",
+      "--- a/D:/project/gone.txt",
+      "+++ /dev/null",
+      "@@ -1,1 +0,0 @@",
+      "-line",
+      "",
+    ].join("\n"),
+  );
+});
+
+it("resolves POSIX cwd paths by directory boundaries", () => {
+  expect(
+    unifiedApprovalDiff(
+      [
+        { path: "/project/root/../outside.txt", kind: "delete", diff: "line\n" },
+        { path: "/project/root/.config", kind: "add", diff: "config\n" },
+      ],
+      "/project/root",
+    ),
+  ).toBe(
+    "--- a//project/root/../outside.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-line\n" +
+      "--- /dev/null\n+++ b/.config\n@@ -0,0 +1,1 @@\n+config\n",
+  );
+});

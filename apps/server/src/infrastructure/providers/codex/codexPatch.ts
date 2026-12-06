@@ -1,3 +1,5 @@
+import { posix, win32 } from "node:path";
+
 import type { TurnItem } from "@chorus/core";
 import { z } from "zod";
 
@@ -31,17 +33,18 @@ const fileHeaders =
   /^(?:diff --git [^\n]*\n(?:(?:index|new file mode|deleted file mode) [^\n]*\n)*)?--- [^\n]*\n\+\+\+ [^\n]*\n/;
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 
-export function unifiedApprovalDiff(changes: Changes): string | undefined {
+export function unifiedApprovalDiff(changes: Changes, cwd?: string): string | undefined {
   const patches = changes.flatMap((change) => {
     if (change.diff === undefined) return [];
-    const before = change.kind === "add" ? "/dev/null" : patchPath("a", change.path);
-    const after =
-      change.kind === "delete" ? "/dev/null" : patchPath("b", change.movePath ?? change.path);
+    const source = relativeInsideCwd(change.path, cwd);
+    const target = change.movePath === undefined ? source : relativeInsideCwd(change.movePath, cwd);
+    const before = change.kind === "add" ? "/dev/null" : patchPath("a", source);
+    const after = change.kind === "delete" ? "/dev/null" : patchPath("b", target);
     const headers = `--- ${before}\n+++ ${after}\n`;
     if (change.diff === "" && (change.kind === "add" || change.kind === "delete")) {
       const mode = change.kind === "add" ? "new file mode" : "deleted file mode";
-      const from = patchPath("a", change.path);
-      const to = patchPath("b", change.path);
+      const from = patchPath("a", source);
+      const to = patchPath("b", target);
       return [`diff --git ${from} ${to}\n${mode} 100644\n${headers}`];
     }
     const suppliedHunks = change.kind === "add" ? "" : change.diff.replace(fileHeaders, "");
@@ -53,6 +56,21 @@ export function unifiedApprovalDiff(changes: Changes): string | undefined {
     return [`${headers}${body}${newline}`];
   });
   return patches.length === 0 ? undefined : patches.join("");
+}
+
+function relativeInsideCwd(path: string, cwd: string | undefined): string {
+  if (cwd === undefined) return path;
+  const paths = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(cwd) ? win32 : posix;
+  if (!paths.isAbsolute(cwd) || !paths.isAbsolute(path)) return path;
+  const relative = paths.relative(cwd, path);
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(".." + paths.sep) ||
+    paths.isAbsolute(relative)
+  )
+    return path;
+  return relative;
 }
 
 function patchPath(side: "a" | "b", path: string): string {

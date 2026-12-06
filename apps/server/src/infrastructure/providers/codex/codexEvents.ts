@@ -28,6 +28,20 @@ const runtimeRequests = new Set([
   "item/tool/requestUserInput",
 ]);
 
+export function isTurnNotification(method: string, params: unknown): boolean {
+  switch (method) {
+    case "account/rateLimits/updated":
+    case "thread/settings/updated":
+      return false;
+    case "turn/started":
+    case "turn/completed":
+    case "serverRequest/resolved":
+      return true;
+    default:
+      return notificationFields.safeParse(params).data?.turnId !== undefined;
+  }
+}
+
 export class CodexEvents {
   private readonly queue = new AsyncQueue<AdapterEvent>();
   readonly stream: AsyncIterable<AdapterEvent> = this.queue;
@@ -41,6 +55,7 @@ export class CodexEvents {
   constructor(
     private readonly profileId: string,
     private readonly deps: AdapterDeps,
+    private readonly cwd: string,
   ) {
     this.sessionStatus("starting");
   }
@@ -177,7 +192,7 @@ export class CodexEvents {
     if (params.turnId !== turn.id) throw noActiveTurn();
     this.start(turn);
     try {
-      return await turn.receiveRequest(method, params, nativeId);
+      return await turn.receiveRequest(method, params, nativeId, this.cwd);
     } catch (error) {
       if (error instanceof JsonRpcError && error.code === -32601) this.notice(error.message, turn);
       else if (error instanceof JsonRpcError && error.code === -32602) this.ignored(method);

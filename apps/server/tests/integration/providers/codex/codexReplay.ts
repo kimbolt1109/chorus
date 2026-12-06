@@ -22,6 +22,7 @@ import { collectEvents, sessionContractViolations } from "@tests/support/session
 import { fakeCliCommand } from "@tests/support/transcript.js";
 
 export const CWD = fileURLToPath(new URL(".", import.meta.url));
+export const DEFAULT_CWD = dirname(process.execPath);
 export const NOW = "2026-12-05T17:00:00.000Z";
 export const THREAD = "01a246ed-42cf-7901-ac90-6d12094f73f0";
 const model = { model: "gpt-6-luna", effort: "low" } as const;
@@ -43,6 +44,8 @@ interface Launch {
   role: "version" | "discovery" | "session";
   fixture?: string;
   mcpOverrides?: string[];
+  cwd?: string;
+  configReadCwd?: string;
 }
 
 interface ReplayOptions {
@@ -50,6 +53,7 @@ interface ReplayOptions {
   spawned?: () => void;
   launches?: Launch[];
   timeouts?: CodexTimeouts;
+  beforeInbound?: (line: string) => Promise<void> | undefined;
 }
 
 afterEach(async () => {
@@ -58,15 +62,21 @@ afterEach(async () => {
 
 export function replay(
   fixture: string,
-  { lean = true, spawned, launches, timeouts }: ReplayOptions = {},
+  { lean = true, spawned, launches, timeouts, beforeInbound }: ReplayOptions = {},
 ) {
   const probe = fixture === "01-probe" || fixture === "09-killed-discovery";
   const discovery = probe || fixture === "01-quota";
   const lazyDiscovery = launches === undefined && lean && !discovery;
   const expected: Launch[] = launches ?? [
     ...(probe ? [{ role: "version" as const }] : []),
-    ...(lazyDiscovery ? [{ role: "discovery" as const, fixture: "lean-no-mcp" }] : []),
-    { role: discovery ? "discovery" : "session", fixture },
+    ...(lazyDiscovery
+      ? [{ role: "discovery" as const, fixture: "lean-no-mcp", configReadCwd: CWD }]
+      : []),
+    {
+      role: discovery ? "discovery" : "session",
+      fixture,
+      configReadCwd: fixture === "01-probe" ? DEFAULT_CWD : undefined,
+    },
   ];
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const profile: ProviderProfile = {
@@ -91,7 +101,7 @@ export function replay(
       expect(options.env).toEqual(env);
       const launch = expected[started.length];
       if (launch === undefined) throw new Error("Unexpected Codex launch");
-      expect(options.cwd).toBe(launch.role === "session" ? CWD : dirname(process.execPath));
+      expect(options.cwd).toBe(launch.cwd ?? (launch.role === "session" ? CWD : DEFAULT_CWD));
       expect(options.args).toEqual(
         launch.role === "version"
           ? ["--version"]
@@ -127,18 +137,33 @@ export function replay(
       processes.push(child);
       started.push(child);
       if (launch.role === "session") spawned?.();
-      if (launch.fixture !== "08-garbage-and-deletion") return child;
-      // The fake CLI JSON-encodes strings. Reproduce the non-JSON stdout line before decoding.
+      const gate = launch.role === "session" ? beforeInbound : undefined;
+      if (
+        launch.fixture !== "08-garbage-and-deletion" &&
+        launch.configReadCwd === undefined &&
+        gate === undefined
+      )
+        return child;
       return {
         pid: child.pid,
         exited: child.exited,
         lines: {
           async *[Symbol.asyncIterator]() {
-            for await (const line of child.lines)
+            for await (const line of child.lines) {
+              if (gate !== undefined) await gate(line);
+              // The fake CLI JSON-encodes strings. Reproduce the non-JSON stdout line.
               yield line === '"not JSON from Codex"' ? "not JSON from Codex" : line;
+            }
           },
         },
-        write: (line) => child.write(line),
+        write: (line) => {
+          if (launch.configReadCwd !== undefined) {
+            const frame: { method?: string; params?: unknown } = JSON.parse(line);
+            if (frame.method === "config/read")
+              expect(frame.params).toEqual({ includeLayers: false, cwd: launch.configReadCwd });
+          }
+          child.write(line);
+        },
         closeStdin: () => child.closeStdin(),
         stderrTail: () => child.stderrTail(),
         terminate: (grace) => child.terminate(grace),

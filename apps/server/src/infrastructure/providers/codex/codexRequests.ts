@@ -107,6 +107,7 @@ export function mapRequest(
   params: Record<string, unknown>,
   base: { id: string; openedAt: string },
   item?: TurnItem,
+  cwd?: string,
 ): CodexRequest | undefined {
   if (method === "item/tool/requestUserInput") {
     const { data } = questionList.safeParse(params.questions);
@@ -187,7 +188,7 @@ export function mapRequest(
       subject: command ? "command" : "file_change",
       title: command ? "Run command" : "Apply file changes",
       detail,
-      diff: unifiedApprovalDiff(changes),
+      diff: unifiedApprovalDiff(changes, cwd),
       options: choices.map(({ option }) => option),
     },
     reply: (decision) => ({ decision: selected(decision, choices) }),

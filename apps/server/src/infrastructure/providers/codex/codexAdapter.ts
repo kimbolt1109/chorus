@@ -17,6 +17,7 @@ import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { codexFailure, redactText } from "./codexFailure.js";
 import { codexCapabilities, permissionSettings } from "./codexOptions.js";
 import {
+  canDisableMcpServer,
   CodexProcess,
   duringStartup,
   readCodexVersion,
@@ -88,11 +89,11 @@ export function createCodexAdapter(
 
 const configResponse = z.object({ config: z.object({ mcp_servers: z.unknown().optional() }) });
 
-async function configuredMcpNames(appServer: CodexProcess): Promise<string[]> {
+async function configuredMcpNames(appServer: CodexProcess, cwd: string): Promise<string[]> {
   const response = configResponse.safeParse(
     await appServer.peer.request(
       "config/read",
-      { includeLayers: false },
+      { includeLayers: false, cwd },
       { timeoutMs: DISCOVERY_TIMEOUT_MS },
     ),
   );
@@ -105,31 +106,38 @@ async function configuredMcpNames(appServer: CodexProcess): Promise<string[]> {
 }
 
 class LeanMcpServers {
-  private names?: readonly string[];
+  private readonly namesByCwd = new Map<string, readonly string[]>();
 
   constructor(
     private readonly profile: ProviderProfile,
     private readonly deps: AdapterDeps,
   ) {}
 
-  invalidate(): void {
-    this.names = undefined;
+  invalidate(cwd: string): void {
+    this.namesByCwd.delete(cwd);
   }
 
-  async refresh(appServer: CodexProcess): Promise<void> {
-    this.names = await configuredMcpNames(appServer);
+  async refresh(appServer: CodexProcess, cwd: string): Promise<string[]> {
+    const names = await configuredMcpNames(appServer, cwd);
+    this.namesByCwd.set(cwd, names);
+    return this.warnUnsupportedNames(names);
   }
 
-  async forSession(binary: string, signal?: AbortSignal): Promise<readonly string[]> {
-    if (this.names !== undefined) return this.names;
+  async forSession(binary: string, cwd: string, signal?: AbortSignal): Promise<readonly string[]> {
+    const cached = this.namesByCwd.get(cwd);
+    if (cached !== undefined) return cached;
     let appServer: CodexProcess | undefined;
     try {
       const names = await duringStartup(signal, async () => {
         appServer = new CodexProcess(binary, dirname(binary), this.profile, this.deps);
         await appServer.initialize();
-        return configuredMcpNames(appServer);
+        return configuredMcpNames(appServer, cwd);
       });
-      return (this.names ??= names);
+      const concurrent = this.namesByCwd.get(cwd);
+      if (concurrent !== undefined) return concurrent;
+      this.namesByCwd.set(cwd, names);
+      this.warnUnsupportedNames(names);
+      return names;
     } catch {
       if (signal?.aborted) throw startupAborted();
       throw new ProviderError({
@@ -141,6 +149,18 @@ class LeanMcpServers {
       await closeDiscovery(appServer, this.deps);
     }
   }
+
+  private warnUnsupportedNames(names: readonly string[]): string[] {
+    const warnings: string[] = [];
+    for (const name of names) {
+      if (canDisableMcpServer(name)) continue;
+      this.deps.logger.warn("Codex lean mode cannot disable this MCP server", {
+        server: redactText(name),
+      });
+      warnings.push(`Codex lean mode cannot disable MCP server ${JSON.stringify(name)}.`);
+    }
+    return warnings;
+  }
 }
 
 async function probe(
@@ -148,7 +168,6 @@ async function probe(
   deps: AdapterDeps,
   leanServers?: LeanMcpServers,
 ): Promise<ProviderStatus> {
-  leanServers?.invalidate();
   const binaryPath = resolveCodexBinary(profile, deps.env);
   const status: ProviderStatus = {
     profileId: profile.id,
@@ -161,6 +180,8 @@ async function probe(
     checkedAt: deps.clock(),
   };
   if (binaryPath === null) return status;
+  const cwd = dirname(binaryPath);
+  leanServers?.invalidate(cwd);
 
   try {
     status.version = await readCodexVersion(binaryPath, deps);
@@ -169,7 +190,7 @@ async function probe(
   }
   let appServer: CodexProcess | undefined;
   try {
-    appServer = new CodexProcess(binaryPath, dirname(binaryPath), profile, deps);
+    appServer = new CodexProcess(binaryPath, cwd, profile, deps);
     const initialized = await appServer.initialize();
     status.version ??= initialized.version ?? null;
     if (status.version !== null && status.version !== RESEARCH_VERSION) {
@@ -200,7 +221,7 @@ async function probe(
       await checkWindowsSandbox(appServer, status.warnings);
     if (leanServers !== undefined) {
       try {
-        await leanServers.refresh(appServer);
+        status.warnings.push(...(await leanServers.refresh(appServer, cwd)));
       } catch {
         status.warnings.push("Codex could not read user MCP server names for lean mode.");
       }
@@ -303,7 +324,7 @@ async function open(
     });
   let session: CodexSession | undefined;
   try {
-    const mcpNames = await leanServers?.forSession(binary, options.signal);
+    const mcpNames = await leanServers?.forSession(binary, options.cwd, options.signal);
     if (options.signal?.aborted) throw startupAborted();
     session = new CodexSession(binary, profile, deps, options, mcpNames, timeouts);
     await session.initialize();

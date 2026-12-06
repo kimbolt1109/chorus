@@ -120,10 +120,11 @@ export class CodexTurn {
     method: string,
     params: Record<string, unknown>,
     nativeId: RpcId,
+    cwd: string,
   ): Promise<unknown> {
     const id = this.deps.newId();
     const item = typeof params.itemId === "string" ? this.items.get(params.itemId) : undefined;
-    const mapping = mapRequest(method, params, { id, openedAt: this.deps.clock() }, item);
+    const mapping = mapRequest(method, params, { id, openedAt: this.deps.clock() }, item, cwd);
     if (mapping === undefined)
       throw new JsonRpcError(-32601, "Chorus does not handle this Codex server request.");
     return new Promise((resolve, reject) => {

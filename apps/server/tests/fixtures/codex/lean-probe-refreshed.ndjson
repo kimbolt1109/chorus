@@ -10,5 +10,5 @@
 {"type":"emit_inbound","frame":{"id":3,"result":{"account":{"type":"chatgpt","email":"<redacted>","planType":"plus","workspaceName":null},"userId":"<redacted>","requiresOpenaiAuth":true,"workspaceRouting":{"chatgptAccountId":"<redacted>","backendOrigin":"https://chatgpt.com","accountRoutingOverride":"NO_CONSTRAINT"}}}}
 {"type":"expect_outbound","label":"10-permission-profiles-and-modes.ndjson:10","frame":{"id":4,"method":"windowsSandbox/readiness"}}
 {"type":"emit_inbound","frame":{"id":4,"result":{"status":"ready"}}}
-{"type":"expect_outbound","label":"01-meta.ndjson:21","frame":{"id":5,"method":"config/read","params":{"includeLayers":false}}}
-{"type":"emit_inbound","frame":{"id":5,"result":{"config":{"mcp_servers":{"review team":{"enabled":true,"url":"https://example.invalid/mcp"}}}}}}
+{"type":"expect_outbound","label":"01-meta.ndjson:21","frame":{"id":5,"method":"config/read","params":{"includeLayers":false,"cwd":"<string>"}}}
+{"type":"emit_inbound","frame":{"id":5,"result":{"config":{"mcp_servers":{"refreshed":{"enabled":true,"command":"demo-server"},"review team":{"enabled":true,"url":"https://example.invalid/mcp"}}}}}}

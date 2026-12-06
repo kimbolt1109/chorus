@@ -2,53 +2,74 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 
-import { assertContract, NOW, replay, THREAD, watch } from "./codexReplay.js";
+import { assertContract, CWD, DEFAULT_CWD, NOW, replay, THREAD, watch } from "./codexReplay.js";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
+const defaultWarnings = [
+  'Codex lean mode cannot disable MCP server "review team".',
+  'Codex lean mode cannot disable MCP server "team.dev".',
+];
+
 describe("Codex discovery and startup", () => {
-  it("discovers user MCP names passively, reuses them across launches and refreshes them on probe", async () => {
-    const originalOverrides = [
-      "-c",
-      "mcp_servers.codegraph.enabled=false",
-      "-c",
-      'mcp_servers."team.dev".enabled=false',
-    ];
+  it("caches MCP names per cwd, refreshes the probe cwd and warns about unsupported keys", async () => {
+    const defaultLaunch = {
+      role: "session" as const,
+      fixture: "03-fork",
+      cwd: DEFAULT_CWD,
+      mcpOverrides: ["-c", "mcp_servers.codegraph.enabled=false"],
+    };
+    const projectLaunch = {
+      role: "session" as const,
+      fixture: "03-fork",
+      cwd: CWD,
+      mcpOverrides: ["-c", "mcp_servers.project_tools.enabled=false"],
+    };
     const run = replay("01-probe", {
       launches: [
         { role: "version" },
-        { role: "discovery", fixture: "01-probe" },
-        { role: "session", fixture: "03-fork", mcpOverrides: originalOverrides },
-        { role: "session", fixture: "03-fork", mcpOverrides: originalOverrides },
+        { role: "discovery", fixture: "01-probe", configReadCwd: DEFAULT_CWD },
+        defaultLaunch,
+        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: CWD },
+        projectLaunch,
+        defaultLaunch,
         { role: "version" },
-        { role: "discovery", fixture: "lean-probe-refreshed" },
+        { role: "discovery", fixture: "lean-probe-refreshed", configReadCwd: DEFAULT_CWD },
         {
-          role: "session",
-          fixture: "03-fork",
-          mcpOverrides: ["-c", 'mcp_servers."review team".enabled=false'],
+          ...defaultLaunch,
+          mcpOverrides: ["-c", "mcp_servers.refreshed.enabled=false"],
         },
+        projectLaunch,
       ],
     });
-    async function fork() {
-      const session = await run.open({ resume: { nativeSessionId: THREAD, fork: true } });
+    async function fork(cwd: string) {
+      const session = await run.open({ cwd, resume: { nativeSessionId: THREAD, fork: true } });
       const events = watch(session);
       await session.close();
       assertContract(await events.done, 0);
     }
     const first = await run.adapter.probe();
-    expect(first.warnings).toEqual([]);
+    expect(first.warnings).toEqual(defaultWarnings);
     expect(JSON.stringify(first)).not.toContain("synthetic-config-value");
-    await fork();
-    await fork();
-    expect((await run.adapter.probe()).warnings).toEqual([]);
-    await fork();
+    await fork(DEFAULT_CWD);
+    await fork(CWD);
+    await fork(DEFAULT_CWD);
+    expect((await run.adapter.probe()).warnings).toEqual([defaultWarnings[0]]);
+    await fork(DEFAULT_CWD);
+    await fork(CWD);
+    expect(run.logger.warn.mock.calls).toEqual(
+      ["review team", "team.dev", "project.tool", "review team"].map((server) => [
+        "Codex lean mode cannot disable this MCP server",
+        { server },
+      ]),
+    );
     expect(JSON.stringify(run.logger.debug.mock.calls)).not.toContain("synthetic-config-value");
-    await run.assertExit([0, 0, 0, 0, 0, 0, 0]);
+    await run.assertExit([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("closes malformed passive discovery without opening an unisolated lean session", async () => {
     const run = replay("lean-config-failure", {
-      launches: [{ role: "discovery", fixture: "lean-config-failure" }],
+      launches: [{ role: "discovery", fixture: "lean-config-failure", configReadCwd: CWD }],
     });
     await expect(run.open()).rejects.toMatchObject({
       code: "provider",
@@ -65,7 +86,7 @@ describe("Codex discovery and startup", () => {
       version: "0.173.0",
       signedIn: "yes",
       checkedAt: NOW,
-      warnings: [],
+      warnings: defaultWarnings,
     });
     expect(status.models[0]?.id).toBe("gpt-6.2-sol");
     expect(status.models).toContainEqual({

@@ -116,6 +116,8 @@ function expectedFrame(msg, mode) {
       return { ...msg, params: { ...msg.params, ...threadOptions(mode), excludeTurns: true } };
     case "turn/start":
       return { ...msg, params: { ...msg.params, ...turnOptions(mode) } };
+    case "config/read":
+      return { ...msg, params: { ...msg.params, cwd: "<string>" } };
     default:
       return { ...msg };
   }
@@ -185,6 +187,7 @@ write(
         mcp_servers: {
           codegraph: { enabled: true, env: { TOKEN: "synthetic-config-value" } },
           "team.dev": { enabled: true, command: "demo-server" },
+          "review team": { enabled: true, command: "demo-server" },
         },
       },
     }),
@@ -198,6 +201,7 @@ write(
     reply(5, {
       config: {
         mcp_servers: {
+          refreshed: { enabled: true, command: "demo-server" },
           "review team": { enabled: true, url: "https://example.invalid/mcp" },
         },
       },
@@ -208,6 +212,22 @@ write(
 write("lean-no-mcp", [...include("01", 4, 6), ...include("01", 21), reply(2, { config: {} })], {
   synthetic: true,
 });
+write(
+  "lean-project-mcp",
+  [
+    ...include("01", 4, 6),
+    ...include("01", 21),
+    reply(2, {
+      config: {
+        mcp_servers: {
+          project_tools: { enabled: true, command: "demo-server" },
+          "project.tool": { enabled: true, command: "demo-server" },
+        },
+      },
+    }),
+  ],
+  { synthetic: true },
+);
 write(
   "lean-config-failure",
   [...include("01", 4, 6), ...include("01", 21), reply(2, { config: { mcp_servers: [] } })],
@@ -619,6 +639,26 @@ for (const [name, interruptResponse] of [
     synthetic,
   );
 }
+
+write(
+  "interrupt-finalizing",
+  [
+    ...START,
+    ...TURN,
+    outbound(
+      { id: 4, method: "turn/interrupt", params: { threadId: THREAD, turnId: "turn-3" } },
+      "interrupt",
+    ),
+    terminal("turn-3", "failed", {
+      message: "Usage limit reached",
+      codexErrorInfo: "usageLimitExceeded",
+    }),
+    outbound({ id: 5, method: "account/rateLimits/read", params: null }, "resolve usage reset"),
+    inbound({ id: 4, error: { code: -32600, message: "no active turn to interrupt" } }),
+    reply(5, { rateLimits }),
+  ],
+  synthetic,
+);
 
 write(
   "effective-settings",

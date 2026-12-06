@@ -4,15 +4,43 @@ import { assertContract, input, items, replay, start, watch } from "./codexRepla
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
+function holdReply(id: number) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    release,
+    beforeInbound: (line: string) => (line.startsWith(`{"id":${id},`) ? released : undefined),
+  };
+}
+
 describe("Codex turn lifecycle", () => {
-  it("rejects a failed start without publishing the buffered turn and accepts a retry", async () => {
-    const run = replay("rejected-start");
+  it("publishes quota and settings before a rejected start without publishing the buffered turn", async () => {
+    const reply = holdReply(3);
+    const run = replay("rejected-start", { beforeInbound: reply.beforeInbound });
     const session = await run.open();
     const events = watch(session);
-    await expect(start(session, "reject")).rejects.toMatchObject({
+    const rejected = expect(start(session, "reject")).rejects.toMatchObject({
       code: "provider",
       message: "Invalid model",
     });
+    try {
+      expect((await events.until("quota.updated"))[0]?.usage).toMatchObject({
+        source: "live-event",
+        windows: [
+          { id: "five_hour", usedPercent: 100 },
+          { id: "weekly", usedPercent: 49 },
+        ],
+      });
+      expect((await events.until("session.updated", 3))[2]).toMatchObject({
+        status: "ready",
+        model: "unaccepted-model",
+      });
+    } finally {
+      reply.release();
+      await rejected;
+    }
     await start(session, "retry");
     await events.until("turn.terminal");
     await session.close();
@@ -22,13 +50,13 @@ describe("Codex turn lifecycle", () => {
     ]);
     expect(
       seen.some((event) =>
-        ["item.updated", "request.opened", "request.resolved", "quota.updated"].includes(
-          event.type,
-        ),
+        ["item.updated", "request.opened", "request.resolved"].includes(event.type),
       ),
     ).toBe(false);
-    expect(JSON.stringify(seen)).not.toContain("unaccepted");
-    expect(run.logger.warn).not.toHaveBeenCalled();
+    expect(run.logger.warn).toHaveBeenCalledWith(
+      "Codex is using a different reasoning effort than requested",
+      { requestedEffort: "low", effectiveEffort: "max" },
+    );
     assertContract(seen, 1);
     await run.assertExit([0]);
   });
@@ -117,6 +145,27 @@ describe("Codex turn lifecycle", () => {
       }),
     );
     assertContract(seen, 2);
+    await run.assertExit([0]);
+  });
+
+  it("preserves a finalizing usage-limit failure when the interrupt finds no active turn", async () => {
+    const quotaReply = holdReply(5);
+    const run = replay("interrupt-finalizing", { beforeInbound: quotaReply.beforeInbound });
+    const session = await run.open();
+    const events = watch(session);
+    await start(session);
+    try {
+      await session.interrupt();
+    } finally {
+      quotaReply.release();
+    }
+    expect((await events.until("turn.terminal"))[0]).toMatchObject({
+      status: "failed",
+      failure: { class: "usage_limit", resetsAt: "2026-12-05T17:28:47.000Z" },
+      sessionReusable: true,
+    });
+    await session.close();
+    assertContract(await events.done, 1);
     await run.assertExit([0]);
   });
 

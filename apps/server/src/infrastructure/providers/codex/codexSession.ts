@@ -16,7 +16,7 @@ import {
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
-import { CodexEvents, turnResult, type WireTurn } from "./codexEvents.js";
+import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./codexEvents.js";
 import { codexFailure } from "./codexFailure.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
 import { CodexProcess } from "./codexProcess.js";
@@ -50,7 +50,7 @@ export class CodexSession implements ProviderSession {
   ) {
     this.model = modelSettings(options.model);
     this.mode = options.mode;
-    this.output = new CodexEvents(profile.id, deps);
+    this.output = new CodexEvents(profile.id, deps, options.cwd);
     this.events = this.output.stream;
     this.appServer = new CodexProcess(binary, options.cwd, profile, deps, {
       userMcpNames,
@@ -186,7 +186,7 @@ export class CodexSession implements ProviderSession {
       );
     } catch (error) {
       if (error instanceof JsonRpcError && /no active turn to interrupt/i.test(error.message)) {
-        this.finish(turn, "interrupted", true);
+        if (!turn.finalizing) this.finish(turn, "interrupted", true);
         return;
       }
       turn.interrupted = undefined;
@@ -225,9 +225,12 @@ export class CodexSession implements ProviderSession {
   private notify(method: string, params: unknown): void {
     if (this.dead || this.closing !== undefined) return;
     const turn = this.active;
-    // Codex can notify before answering turn/start. Process those frames only after acceptance.
+    // Codex can send turn notifications before answering turn/start.
     if (
-      turn?.defer((accepted) => {
+      turn !== undefined &&
+      turn.id === undefined &&
+      isTurnNotification(method, params) &&
+      turn.defer((accepted) => {
         if (accepted) this.notify(method, params);
       })
     )
