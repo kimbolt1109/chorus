@@ -19,6 +19,11 @@ export const ProviderProfileSchema = z.object({
   enabled: z.boolean(),
   /** Only for kind "acp". */
   flavor: AcpFlavorSchema.optional(),
+  /**
+   * Only for kind "acp" with flavor "generic": arguments placed after the executable to start
+   * the agent in ACP mode (agents differ: `acp`, `--acp`, none). Omitted means `["acp"]`.
+   */
+  launchArgs: z.array(z.string()).max(32).optional(),
   /** Run with a Chorus-managed config profile instead of the user's (no user hooks, plugins, skills). */
   lean: z.boolean().default(false),
   /** Maximum concurrent sessions Chorus opens on this account. */
