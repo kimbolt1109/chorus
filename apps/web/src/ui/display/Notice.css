@@ -1,0 +1,102 @@
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-2);
+  line-height: var(--lh-ui);
+}
+
+.notice--info {
+  border-color: var(--accent-line);
+  background: var(--accent-subtle);
+}
+
+.notice--warning {
+  border-color: var(--warning-line);
+  background: var(--warning-subtle);
+}
+
+.notice--danger {
+  border-color: var(--danger-line);
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+.notice--success {
+  border-color: var(--success-line);
+  background: var(--success-subtle);
+  color: var(--success);
+}
+
+.skeleton {
+  display: block;
+  border-radius: var(--r-sm);
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: chorus-skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes chorus-skeleton-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.snippet {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-inline-start: 2px;
+  vertical-align: -2px;
+  background: var(--accent-text);
+  animation: chorus-caret-blink 1s steps(2, start) infinite;
+}
+
+@keyframes chorus-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--h-control);
+  color: var(--text);
+  cursor: pointer;
+}
+
+@media (max-width: 819px) {
+  .check-row {
+    min-height: var(--h-touch);
+  }
+}

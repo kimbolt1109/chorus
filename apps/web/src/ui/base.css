@@ -1,3 +1,5 @@
+@import "./display/Notice.css";
+
 *,
 *::before,
 *::after {
@@ -7,6 +9,8 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  scroll-padding-top: var(--h-topbar);
+  scroll-padding-bottom: var(--sp-9);
 }
 
 body {
@@ -41,6 +45,8 @@ h3 {
 
 p {
   text-wrap: pretty;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 a {
@@ -139,4 +145,59 @@ small {
 
 .spacer {
   flex: 1 1 auto;
+}
+
+.skip-link {
+  position: fixed;
+  top: var(--sp-3);
+  left: var(--sp-3);
+  z-index: var(--z-toast);
+  padding: var(--sp-3) var(--sp-5);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  transform: translateY(-160%);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .btn,
+  .card,
+  .dialog,
+  .palette,
+  .toast,
+  .approval,
+  .composer,
+  .switch__track {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+
+  .btn--primary,
+  .switch[aria-checked="true"] .switch__track {
+    background: Highlight;
+    color: HighlightText;
+  }
 }
