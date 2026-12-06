@@ -1,0 +1,196 @@
+import {
+  ValidationError,
+  type RequestDecision,
+  type RequestOption,
+  type RuntimeRequest,
+  type TurnItem,
+} from "@chorus/core";
+import { z } from "zod";
+
+import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
+
+import { commandText } from "./codexItems.js";
+import { unifiedApprovalDiff } from "./codexPatch.js";
+
+export interface CodexRequest {
+  request: RuntimeRequest;
+  reply(decision: RequestDecision): unknown;
+}
+
+export function unsupportedRequest(method: string): { message: string; notice: boolean } {
+  if (/auth|credential|token|login|credit|purchase|attestation/i.test(method)) {
+    return {
+      message: "Chorus does not handle credentials, sign-in, credits, or purchases for Codex.",
+      notice: true,
+    };
+  }
+  if (method === "mcpServer/elicitation/request") {
+    return { message: "Chorus does not handle Codex MCP elicitation requests.", notice: true };
+  }
+  return { message: "Chorus does not handle this Codex server request.", notice: false };
+}
+
+const questionList = z
+  .array(
+    z.object({
+      id: z.string().min(1),
+      header: z.string().optional(),
+      question: z.string(),
+      isOther: z.boolean().optional(),
+      isSecret: z.boolean().optional(),
+      options: z.array(z.object({ label: z.string() })).nullish(),
+    }),
+  )
+  .min(1);
+
+const simpleDecisions = {
+  accept: { label: "Allow once", kind: "allow_once" },
+  acceptForSession: { label: "Allow for this session", kind: "allow_always" },
+  decline: { label: "Decline", kind: "reject_once" },
+  cancel: { label: "Cancel", kind: "reject_once" },
+} satisfies Record<string, Omit<RequestOption, "id">>;
+
+const commandAmendment = z.object({
+  acceptWithExecpolicyAmendment: z.object({ execpolicy_amendment: z.array(z.string()) }),
+});
+const networkAmendment = z.object({
+  applyNetworkPolicyAmendment: z.object({
+    network_policy_amendment: z.object({ host: z.string(), action: z.enum(["allow", "deny"]) }),
+  }),
+});
+const permissionProfile = z.object({
+  network: z.looseObject({}).nullish(),
+  fileSystem: z.looseObject({}).nullish(),
+});
+
+type OfferedDecision = { option: RequestOption; value: unknown };
+
+function approvalChoices(values: readonly unknown[], command: boolean): OfferedDecision[] {
+  return values.flatMap<OfferedDecision>((value, index) => {
+    if (typeof value === "string" && Object.hasOwn(simpleDecisions, value)) {
+      return [
+        { option: { id: value, ...simpleDecisions[value as keyof typeof simpleDecisions] }, value },
+      ];
+    }
+    if (!command) return [];
+    const rule =
+      networkAmendment.safeParse(value).data?.applyNetworkPolicyAmendment.network_policy_amendment;
+    const allowsCommand = commandAmendment.safeParse(value).success;
+    if (!allowsCommand && rule === undefined) return [];
+    // Compound Codex decisions have no id. Keep the wire value private and return it verbatim.
+    const option: RequestOption =
+      rule === undefined
+        ? { id: `exec-policy-${index}`, label: "Allow this command pattern", kind: "allow_always" }
+        : {
+            id: `network-policy-${index}`,
+            label: `${rule.action === "allow" ? "Allow" : "Deny"} ${rule.host}`,
+            kind: rule.action === "allow" ? "allow_always" : "reject_always",
+          };
+    return [{ option, value }];
+  });
+}
+
+function selected(decision: RequestDecision, choices: OfferedDecision[]): unknown {
+  const choice =
+    decision.type === "option"
+      ? choices.find(({ option }) => option.id === decision.optionId)
+      : decision.type === "decline"
+        ? (choices.find(({ option }) => option.id === "decline") ??
+          choices.find(({ option }) => option.id === "cancel"))
+        : undefined;
+  if (choice === undefined) throw new ValidationError("Codex did not offer that approval decision");
+  return choice.value;
+}
+
+export function mapRequest(
+  method: string,
+  params: Record<string, unknown>,
+  base: { id: string; openedAt: string },
+  item?: TurnItem,
+  cwd?: string,
+): CodexRequest | undefined {
+  if (method === "item/tool/requestUserInput") {
+    const { data } = questionList.safeParse(params.questions);
+    if (data === undefined) throw new JsonRpcError(-32602, "Malformed Codex user input request");
+    if (data.some(({ isSecret }) => isSecret === true))
+      throw new JsonRpcError(-32601, unsupportedRequest("credential").message);
+    return {
+      request: {
+        ...base,
+        kind: "question",
+        title: data[0]?.header || "Codex question",
+        questions: data.map((question) => ({
+          id: question.id,
+          prompt: question.question,
+          choices: question.options?.map(({ label }) => label) ?? [],
+          multiSelect: false,
+          allowFreeText: question.isOther === true || !question.options?.length,
+        })),
+      },
+      reply(decision) {
+        if (decision.type === "decline") return { answers: {} };
+        if (decision.type !== "answers")
+          throw new ValidationError("Codex expected answers to its questions");
+        return {
+          answers: Object.fromEntries(
+            Object.entries(decision.answers).map(([id, answer]) => {
+              if (!data.some((question) => question.id === id))
+                throw new ValidationError("Unknown Codex question");
+              return [id, { answers: [answer] }];
+            }),
+          ),
+        };
+      },
+    };
+  }
+
+  if (method === "item/permissions/requestApproval") {
+    const { data } = permissionProfile.safeParse(params.permissions);
+    if (data === undefined) throw new JsonRpcError(-32602, "Malformed Codex permissions request");
+    const permissions = Object.fromEntries(
+      Object.entries(data).filter(([, value]) => value != null),
+    );
+    const choices = approvalChoices(["accept", "decline"], false);
+    return {
+      request: {
+        ...base,
+        kind: "approval",
+        subject: "other",
+        title: "Codex permissions",
+        detail: JSON.stringify({ reason: params.reason, permissions }),
+        options: choices.map(({ option }) => option),
+      },
+      reply: (decision) => ({
+        permissions: selected(decision, choices) === "accept" ? permissions : {},
+        scope: "turn",
+      }),
+    };
+  }
+
+  const command = method === "item/commandExecution/requestApproval";
+  if (!command && method !== "item/fileChange/requestApproval") return undefined;
+  const defaults = ["accept", "acceptForSession", "decline", "cancel"];
+  const choices = approvalChoices(
+    Array.isArray(params.availableDecisions) ? params.availableDecisions : defaults,
+    command,
+  );
+  if (choices.length === 0)
+    throw new JsonRpcError(-32602, "Codex did not offer a supported approval decision");
+  const changes = item?.type === "file_change" ? item.changes : [];
+  const reason = typeof params.reason === "string" ? params.reason : undefined;
+  const detail = command
+    ? commandText(params.command ?? params.reason, params.commandActions)
+    : changes.map(({ path }) => path).join("\n") || reason || "Apply the requested changes";
+  return {
+    request: {
+      ...base,
+      kind: "approval",
+      subject: command ? "command" : "file_change",
+      title: command ? "Run command" : "Apply file changes",
+      detail,
+      diff: unifiedApprovalDiff(changes, cwd),
+      options: choices.map(({ option }) => option),
+    },
+    reply: (decision) => ({ decision: selected(decision, choices) }),
+  };
+}

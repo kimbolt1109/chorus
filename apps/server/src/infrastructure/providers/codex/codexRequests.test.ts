@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+
+import { mapRequest, unsupportedRequest } from "./codexRequests.js";
+
+const envelope = { id: "approval-1", openedAt: "2026-12-05T15:00:00.000Z" };
+
+describe("Codex request mapping", () => {
+  it("passes compound policy decisions back unchanged and uses cancel when decline is absent", () => {
+    const rule = {
+      acceptWithExecpolicyAmendment: { execpolicy_amendment: ["pwsh", "-Command", "echo okay"] },
+    };
+    const mapping = mapRequest(
+      "item/commandExecution/requestApproval",
+      { availableDecisions: ["accept", rule, "futureChoice", "cancel"], command: "echo okay" },
+      envelope,
+    );
+    expect(mapping?.request).toMatchObject({
+      kind: "approval",
+      options: [
+        { id: "accept", kind: "allow_once" },
+        { kind: "allow_always" },
+        { id: "cancel", kind: "reject_once" },
+      ],
+    });
+    if (mapping?.request.kind !== "approval") throw new Error("Expected a command approval");
+    expect(mapping.reply({ type: "option", optionId: mapping.request.options[1]!.id })).toEqual({
+      decision: rule,
+    });
+    expect(mapping.reply({ type: "decline" })).toEqual({ decision: "cancel" });
+  });
+
+  it("declines a permissions request with an empty grant and turn scope", () => {
+    const mapping = mapRequest(
+      "item/permissions/requestApproval",
+      { permissions: { network: { enabled: true }, fileSystem: null } },
+      envelope,
+    );
+    expect(mapping?.reply({ type: "decline" })).toEqual({ permissions: {}, scope: "turn" });
+  });
+
+  it("rejects secret questions and emits a notice for unsupported credential methods", () => {
+    const reason = unsupportedRequest("account/chatgptAuthTokens/refresh");
+    expect(reason).toMatchObject({
+      notice: true,
+      message: expect.stringContaining("does not handle credentials"),
+    });
+    expect(() =>
+      mapRequest(
+        "item/tool/requestUserInput",
+        { questions: [{ id: "key", question: "Type a key", isSecret: true }] },
+        envelope,
+      ),
+    ).toThrow(reason.message);
+    expect(unsupportedRequest("mcpServer/elicitation/request").notice).toBe(true);
+    expect(unsupportedRequest("item/tool/call").notice).toBe(false);
+  });
+
+  it("rejects answers keyed to a question Codex did not ask", () => {
+    const mapping = mapRequest(
+      "item/tool/requestUserInput",
+      { questions: [{ id: "known", question: "Type a color", isOther: true, options: null }] },
+      envelope,
+    );
+    expect(mapping?.request).toMatchObject({
+      kind: "question",
+      questions: [{ id: "known", allowFreeText: true, multiSelect: false, choices: [] }],
+    });
+    expect(() => mapping?.reply({ type: "answers", answers: { unknown: "Blue" } })).toThrow(
+      "Unknown Codex question",
+    );
+    expect(mapping?.reply({ type: "decline" })).toEqual({ answers: {} });
+  });
+});
