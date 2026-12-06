@@ -750,11 +750,30 @@ The same probe client ran both agents unchanged apart from the command, so the a
 - `elicitation/create` and `interaction_` question requests.
 - `fs/read_text_file` and `fs/write_text_file` behaviour when advertised.
 - Non-zero exit code reporting from `run_command` (T3 says `completed`).
-- Whether the MCP servers given in `session/new` actually connect.
+- Whether the MCP servers given in `session/new` actually connect: answered in 16.1.
 - `plan` mode as a read-only guarantee.
 - The cause of the one-off `agy --version` hang.
 - opencode: permission option ids, quota, cancel and resume behaviour (only the handshake was captured).
 - Official SDK beyond the handshake.
+
+### 16.1 MCP servers passed in `session/new` (verified live 2026-12-06, agy 1.5.25)
+
+Probe: the Chorus ACP adapter (agy flavour, private profile, `ask` mode, gemini-4-hydrogen)
+opened a session with two MCP servers, then ran one turn ("Reply with exactly: pong"), which
+completed. `[live: orchestrator probe]`
+
+- **stdio** (`{name, command: node, args: [server.cjs], env: {}}`, the server writes a marker
+  file the moment it starts): never started, neither after `session/new` (30 s wait) nor
+  after the completed turn. agy ignores stdio MCP servers given over ACP.
+- **http** (`{type: "http", name, url: "http://127.0.0.1:<port>/mcp"}`, a minimal JSON MCP
+  server): connected during the session. Requests in order: `POST /mcp server/discover`,
+  `POST /mcp initialize` (clientInfo `antigravity-client v1.0.0`),
+  `POST /mcp notifications/initialized`, `GET /.well-known/oauth-protected-resource/mcp`,
+  `GET /.well-known/oauth-protected-resource` (both answered 404, which agy accepted),
+  `POST /mcp tools/list`, `POST /mcp notifications/roots/list_changed`.
+
+Consequence for Chorus: injected MCP servers must be HTTP for agy; the Chorus team bridge is
+an HTTP MCP endpoint (ADR 009). The agy flavour skips stdio servers with a warning.
 
 ---
 
