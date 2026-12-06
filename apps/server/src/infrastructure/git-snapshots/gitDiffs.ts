@@ -15,7 +15,8 @@ import { resolveTree } from "./gitRefs.js";
 import { snapshotTree } from "./gitSnapshots.js";
 
 const WORKTREE = "worktree";
-const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"];
+/** `--submodule=short` pins the gitlink format; `diff.submodule=log` would drop the `diff --git` header the patch split relies on. */
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "-M"];
 
 export async function diffTrees(
   git: ToolRunner,

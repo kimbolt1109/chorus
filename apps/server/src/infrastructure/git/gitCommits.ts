@@ -5,10 +5,15 @@ import type { MergeResult } from "@/domain/git/workspaceGit.js";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { stageWorkingTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 
-/** Stages everything and commits. A merge in progress is concluded even when it adds no changes. */
+/**
+ * Stages everything the snapshot and diff show and commits it; a nested repository is left out, so
+ * the commit holds what the reviewed diff held. A merge in progress is concluded even when it adds
+ * no changes.
+ */
 export async function commitAll(git: ToolRunner, cwd: string, message: string): Promise<string> {
-  await git.run(["add", "-A"], { cwd });
+  await stageWorkingTree(git, cwd);
   if (!(await isMergeInProgress(git, cwd))) {
     const staged = await git.run(["diff", "--cached", "--quiet"], { cwd, okCodes: [0, 1] });
     if (staged.code === 0) throw new ConflictError("There is nothing to commit");

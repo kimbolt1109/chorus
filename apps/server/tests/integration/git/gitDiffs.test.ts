@@ -1,7 +1,17 @@
 import { NotFoundError, ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createRepo, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
+import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
+
+import {
+  createNestedRepo,
+  createRepo,
+  createWorkspaceForTests,
+  gitPathForTests,
+  hermeticEnv,
+  removeTempDirs,
+  type TempRepo,
+} from "@tests/support/gitRepo.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -244,6 +254,59 @@ describe("diff", () => {
     );
     expect(repo.exists("evil.txt")).toBe(false);
   });
+});
+
+/** A workspace whose git runs with `diff.submodule` set, as a user's own configuration would. */
+function workspaceWithSubmoduleFormat(format: string) {
+  return createGitWorkspace({
+    env: {
+      ...hermeticEnv(),
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "diff.submodule",
+      GIT_CONFIG_VALUE_0: format,
+    },
+    gitPath: gitPathForTests(),
+  });
+}
+
+/** a.txt is edited, and the gitlink lib has moved to a newer commit of its own repository. */
+function repoWithMovedGitlink(): TempRepo {
+  const repo = createRepo();
+  repo.write("a.txt", "one\n");
+  const lib = createNestedRepo(repo, "lib");
+  repo.git("update-index", "--add", "--cacheinfo", `160000,${lib.git("rev-parse", "HEAD")},lib`);
+  repo.commit("record lib");
+  lib.write("inner.txt", "inner, changed\n");
+  lib.commit("nested change");
+  repo.write("a.txt", "one\ntwo\n");
+  return repo;
+}
+
+describe("diff of a changed gitlink", () => {
+  it("lists the gitlink next to the other files", async () => {
+    const repo = repoWithMovedGitlink();
+
+    const diff = await git.diff(repo.dir, "HEAD", "worktree");
+
+    expect(diff.files.map((file) => [file.path, file.kind])).toEqual([
+      ["a.txt", "modify"],
+      ["lib", "modify"],
+    ]);
+    expect(diff.files[1]?.patch).toContain("-Subproject commit ");
+  });
+
+  it.each(["log", "diff"])(
+    "gives the same files when the user configures diff.submodule=%s",
+    async (format) => {
+      const repo = repoWithMovedGitlink();
+      const configured = workspaceWithSubmoduleFormat(format);
+
+      const diff = await configured.diff(repo.dir, "HEAD", "worktree");
+
+      expect(diff).toEqual(await git.diff(repo.dir, "HEAD", "worktree"));
+      expect(diff.files.map((file) => file.path)).toEqual(["a.txt", "lib"]);
+    },
+  );
 });
 
 describe("diffStat", () => {

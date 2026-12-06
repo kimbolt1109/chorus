@@ -77,6 +77,26 @@ describe("orderRemovals", () => {
     expect(orderRemovals(["link"], ["link"]).beforeWrite).toEqual(["link"]);
   });
 
+  it("puts a removal that differs from a write only in case before the writes", () => {
+    const result = orderRemovals(["NOTES.md", "other.txt"], ["notes.md"]);
+    expect(result).toEqual({ beforeWrite: ["NOTES.md"], afterWrite: ["other.txt"] });
+  });
+
+  it("puts a file before the writes when a folder of that name differing in case is due", () => {
+    const result = orderRemovals(["Folder"], ["folder/inside.txt"]);
+    expect(result.beforeWrite).toEqual(["Folder"]);
+  });
+
+  it("puts a folder's content before the writes when a file of that name differing in case is due", () => {
+    const result = orderRemovals(["FLIP/inside.txt"], ["flip"]);
+    expect(result.beforeWrite).toEqual(["FLIP/inside.txt"]);
+  });
+
+  it("puts a removal in a folder renamed only by case before the write of the same file", () => {
+    const result = orderRemovals(["Docs/Guide.md", "Docs/other.md"], ["docs/guide.md"]);
+    expect(result).toEqual({ beforeWrite: ["Docs/Guide.md"], afterWrite: ["Docs/other.md"] });
+  });
+
   it("leaves unrelated removals for after the writes", () => {
     const result = orderRemovals(["a/b.txt", "c.txt"], ["a/other.txt", "d/e.txt"]);
     expect(result).toEqual({ beforeWrite: [], afterWrite: ["a/b.txt", "c.txt"] });

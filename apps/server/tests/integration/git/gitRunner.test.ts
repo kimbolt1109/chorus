@@ -221,6 +221,22 @@ describe("createToolRunners", () => {
     );
     expect(result.stdout.trim()).toBe("0-never-C-yes");
   });
+
+  it("never lets gh wait on a prompt and fixes its locale too", async () => {
+    const { gh } = createToolRunners({
+      env: { PATH: process.env.PATH, LC_ALL: "de_DE.UTF-8", GIT_TERMINAL_PROMPT: "1" },
+      gitPath: process.execPath,
+      ghPath: process.execPath,
+    });
+    const result = await gh.run(
+      [
+        "-p",
+        "JSON.stringify([process.env.GIT_TERMINAL_PROMPT, process.env.GCM_INTERACTIVE, process.env.LC_ALL])",
+      ],
+      { cwd: process.cwd() },
+    );
+    expect(JSON.parse(result.stdout)).toEqual(["0", "never", "C"]);
+  });
 });
 
 function isRunning(pid: number): boolean {

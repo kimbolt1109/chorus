@@ -35,22 +35,32 @@ export function planRestore(output: string): RestorePlan {
 
 /**
  * Splits `paths` into those that must be removed before the `write` files are put down (a file
- * where a folder is due, a folder's content where a file is due) and those that can go afterwards.
+ * where a folder is due, a folder's content where a file is due, a name the write puts down under
+ * other casing) and those that can go afterwards. Paths are compared without regard to case: on a
+ * case-insensitive file system (Windows, macOS) `NOTES.md` and `notes.md` are one file, so removing
+ * the old name after the write would delete the checkpoint's file.
  */
 export function orderRemovals(
   paths: readonly string[],
   write: readonly string[],
 ): { beforeWrite: string[]; afterWrite: string[] } {
-  const files = new Set(write);
-  const folders = new Set(write.flatMap(ancestorsOf));
+  const files = new Set(write.map(foldCase));
+  const folders = new Set(write.flatMap(ancestorsOf).map(foldCase));
   const beforeWrite: string[] = [];
   const afterWrite: string[] = [];
   for (const path of paths) {
+    const name = foldCase(path);
     const blocks =
-      files.has(path) || folders.has(path) || ancestorsOf(path).some((dir) => files.has(dir));
+      files.has(name) ||
+      folders.has(name) ||
+      ancestorsOf(path).some((dir) => files.has(foldCase(dir)));
     (blocks ? beforeWrite : afterWrite).push(path);
   }
   return { beforeWrite, afterWrite };
+}
+
+function foldCase(path: string): string {
+  return path.toLowerCase();
 }
 
 function ancestorsOf(path: string): string[] {

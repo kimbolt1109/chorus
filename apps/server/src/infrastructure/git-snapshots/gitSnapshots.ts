@@ -30,18 +30,30 @@ export async function withTemporaryIndex<T>(
 export function snapshotTree(git: ToolRunner, cwd: string): Promise<string> {
   return withTemporaryIndex(async (env) => {
     if ((await headCommit(git, cwd)) !== null) await git.run(["read-tree", "HEAD"], { cwd, env });
-    const nested = await untrackedRepositories(git, cwd, env);
-    const excluded = nested.map((path) => `:(top,exclude,literal)${path}`);
-    await git.run(["add", "-A", "--", WHOLE_TREE, ...excluded], { cwd, env });
+    await stageWorkingTree(git, cwd, env);
     return (await git.run(["write-tree"], { cwd, env })).stdout.trim();
   });
+}
+
+/**
+ * `git add -A` over the whole working tree, leaving out the untracked directories that are their
+ * own repository (see `snapshotTree`). Stages into the index `env` names, or the real one without it.
+ */
+export async function stageWorkingTree(
+  git: ToolRunner,
+  cwd: string,
+  env?: Record<string, string>,
+): Promise<void> {
+  const nested = await untrackedRepositories(git, cwd, env);
+  const excluded = nested.map((path) => `:(top,exclude,literal)${path}`);
+  await git.run(["add", "-A", "--", WHOLE_TREE, ...excluded], { cwd, env });
 }
 
 /** Root-relative paths, with a trailing slash, of the untracked directories that hold their own repository. */
 async function untrackedRepositories(
   git: ToolRunner,
   cwd: string,
-  env: Record<string, string>,
+  env?: Record<string, string>,
 ): Promise<string[]> {
   const listed = await git.run(
     ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", WHOLE_TREE],

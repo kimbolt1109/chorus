@@ -5,6 +5,7 @@ import { GitError } from "@/infrastructure/git-core/gitError.js";
 
 import {
   createBareRemote,
+  createNestedRepo,
   createRepo,
   createWorkspaceForTests,
   removeTempDirs,
@@ -59,6 +60,43 @@ describe("commitAll", () => {
     repo.write("first.txt", "1\n");
     const commit = await git.commitAll(repo.dir, "first");
     expect(commit).toBe(repo.git("rev-parse", "HEAD"));
+  });
+
+  it("leaves out a nested repository that has no commit yet, as the diff does", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "newcrate", { commit: false });
+    repo.write("a.txt", "a\n");
+
+    const diff = await git.diff(repo.dir, "HEAD", "worktree");
+    const commit = await git.commitAll(repo.dir, "agent work");
+
+    expect(diff.files.map((file) => file.path)).toEqual(["a.txt"]);
+    expect(repo.git("show", "--name-only", "--format=", commit)).toBe("a.txt");
+  });
+
+  it("does not record a nested repository with commits as a gitlink", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "vendor/lib");
+    repo.write("a.txt", "a\n");
+
+    const diff = await git.diff(repo.dir, "HEAD", "worktree");
+    const commit = await git.commitAll(repo.dir, "agent work");
+
+    expect(diff.files.map((file) => file.path)).toEqual(["a.txt"]);
+    expect(repo.git("ls-tree", "-r", "--name-only", commit).split("\n")).toEqual([
+      "README.md",
+      "a.txt",
+    ]);
+    expect(repo.git("status", "--porcelain")).toBe("?? vendor/");
+  });
+
+  it("throws ConflictError when only a nested repository is new", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "newcrate", { commit: false });
+    const head = repo.git("rev-parse", "HEAD");
+
+    await expect(git.commitAll(repo.dir, "empty")).rejects.toBeInstanceOf(ConflictError);
+    expect(repo.git("rev-parse", "HEAD")).toBe(head);
   });
 
   it("throws ConflictError when there is nothing to commit", async () => {
