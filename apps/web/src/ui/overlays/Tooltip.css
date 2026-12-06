@@ -1,0 +1,28 @@
+.tooltip {
+  position: relative;
+  display: inline-flex;
+}
+
+.tip {
+  position: absolute;
+  z-index: var(--z-popover);
+  left: 0;
+  top: 100%;
+  width: max-content;
+  max-width: 260px;
+  visibility: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5);
+  border-radius: var(--r-sm);
+  background: var(--surface-4);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
+}
+
+.tooltip:not([data-dismissed]):is(:hover, :focus-within) > .tip {
+  visibility: visible;
+}
