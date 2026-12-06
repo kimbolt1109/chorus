@@ -2,12 +2,21 @@ import type { TeamBlockTag } from "./resultBlocks.js";
 import type { JudgeBlock, TaskResult, TeamPlan, VerdictBlock } from "./teamPlan.js";
 
 const BLOCK_FENCE = "```";
+const HAS_FENCE_LINE = /^[ \t]*(?:`{3,}|~{3,})/m;
 
 /** Wraps `content` in a code fence long enough that backticks inside it cannot close the fence. */
 export function fenced(content: string, info = ""): string {
   const longestRun = Math.max(0, ...(content.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(Math.max(3, longestRun + 1));
   return `${fence}${info}\n${content}\n${fence}`;
+}
+
+/**
+ * Defensively fences caller-supplied text when it contains a fence line, so an unbalanced code
+ * fence inside user or agent text can never swallow the closing format block.
+ */
+export function safeUserText(content: string): string {
+  return HAS_FENCE_LINE.test(content) ? fenced(content, "text") : content;
 }
 
 /** The exact fence an agent must reply with: opening tag, JSON example, closing fence. */

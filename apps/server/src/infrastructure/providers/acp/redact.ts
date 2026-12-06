@@ -10,7 +10,10 @@ const REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
     /\b(authorization|proxy-authorization|x-api-key|set-cookie|cookie)\s*[:=]\s*[^\r\n]+/gi,
     `$1: ${REDACTED}`,
   ],
-  [new RegExp(`(${SECRET_NAME})(["']?\\s*[:=]\\s*["']?)[^\\s"',;&]+`, "gi"), `$1$2${REDACTED}`],
+  [
+    new RegExp(`(?<![A-Za-z0-9_.-])(${SECRET_NAME})(["']?\\s*[:=]\\s*["']?)[^\\s"',;&]+`, "gi"),
+    `$1$2${REDACTED}`,
+  ],
   [/\bya29\.[A-Za-z0-9._-]{10,}/g, REDACTED],
   [/\bAIza[0-9A-Za-z_-]{20,}/g, REDACTED],
   [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, REDACTED],

@@ -88,6 +88,15 @@ describe("buildConductorPrompt", () => {
     expect(parsed.ok && parsed.value.summary).not.toBe("Build the feature in small steps.");
   });
 
+  it("defensively fences caller text with an unbalanced code fence so the closing block stays parseable", () => {
+    const prompt = buildConductorPrompt({
+      ...input,
+      goal: "Fix the parser bug:\n```ts\nconst x = 1;",
+      feedback: ['Keep this snippet:\n~~~json\n{"a": 1}'],
+    });
+    expect(parseTeamBlock(prompt, "chorus-plan", TEAM_BLOCK_SCHEMAS["chorus-plan"]).ok).toBe(true);
+  });
+
   it("stays under the size limit with five tasks of previous plan and feedback", () => {
     const prompt = buildConductorPrompt({
       ...input,

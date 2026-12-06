@@ -6,6 +6,7 @@ import {
   PLAN_EXAMPLE,
   renderBlockFormat,
   RESULT_EXAMPLE,
+  safeUserText,
   VERDICT_EXAMPLE,
 } from "./promptBlocks.js";
 import {
@@ -74,7 +75,7 @@ export function buildConductorPrompt(input: ConductorPromptInput): string {
       : "- (no models listed)";
   return joinSections([
     "You are the lead engineer planning the work of a team of AI coding agents. You do not write code. You produce a plan that other agents carry out in parallel where they can.",
-    `Project: ${input.projectName}\nGoal:\n${input.goal}`,
+    `Project: ${safeUserText(input.projectName)}\nGoal:\n${safeUserText(input.goal)}`,
     describeCheckCommand(input.checkCommand),
     renderFeedback(input),
     "Step 1: explore the repository read-only before you plan. List directories, read the relevant code and tests, and find out how the project is built and tested. Do not edit, create or delete any file, and do not run commands that change anything.",
@@ -97,7 +98,7 @@ export interface WorkerPromptInput {
 function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): string {
   if (dependencies.length === 0) return "This task has no dependencies.";
   const lines = dependencies.map((dep) => `- ${dep.id} (${dep.title}): ${dep.summary}`);
-  return `These tasks are already finished and merged into your working directory:\n${lines.join("\n")}`;
+  return `These tasks are already finished and merged into your working directory:\n${safeUserText(lines.join("\n"))}`;
 }
 
 function renderVariant(variant: WorkerPromptInput["variant"]): string | null {
@@ -136,8 +137,8 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.variant?.mode === "proposal"
       ? "You are a software engineer on a team of AI coding agents. Your job on this task is to propose an approach, not to implement it."
       : "You are a software engineer on a team of AI coding agents. Implement only the task below.",
-    `Overall goal (context only; other agents handle the rest):\n${input.goal}`,
-    `Plan summary:\n${input.planSummary}`,
+    `Overall goal (context only; other agents handle the rest):\n${safeUserText(input.goal)}`,
+    `Plan summary:\n${safeUserText(input.planSummary)}`,
     renderDependencies(input.dependencies),
     renderTask(input.task),
     renderVariant(input.variant),
@@ -267,8 +268,8 @@ export function buildSummaryPrompt(input: SummaryPromptInput): string {
     .join("\n");
   return joinSections([
     "You are the lead engineer of a team of AI coding agents. The team has finished. Write the summary the user reads before approving the result.",
-    `Goal:\n${input.goal}`,
-    `Tasks:\n${tasks === "" ? "- (none)" : tasks}`,
+    `Goal:\n${safeUserText(input.goal)}`,
+    `Tasks:\n${tasks === "" ? "- (none)" : safeUserText(tasks)}`,
     input.checkOutput === null ? "No final check was run." : renderCheckOutput(input.checkOutput),
     'Write concise markdown with three short sections: "What changed", "What was verified" and "Open risks". Use only the information above and do not invent results. Say plainly which tasks did not finish and why it matters. Do not output JSON or any block.',
   ]);

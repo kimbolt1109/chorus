@@ -42,6 +42,52 @@ export const TeamPlanSchema = z.object({
 });
 export type TeamPlan = z.infer<typeof TeamPlanSchema>;
 
+export type TeamPlanValidation = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Validates graph invariants zod cannot check alone: unique task ids, every `dependsOn` references
+ * a known task in the plan, and no dependency cycles (including self-dependencies).
+ */
+export function validateTeamPlan(plan: TeamPlan): TeamPlanValidation {
+  const byId = new Map<string, PlannedTask>();
+  for (const task of plan.tasks) {
+    if (byId.has(task.id)) return { ok: false, reason: `duplicate task id "${task.id}"` };
+    byId.set(task.id, task);
+  }
+  for (const task of plan.tasks) {
+    for (const dep of task.dependsOn) {
+      if (dep === task.id) return { ok: false, reason: `task "${task.id}" depends on itself` };
+      if (!byId.has(dep)) {
+        return { ok: false, reason: `task "${task.id}" depends on unknown task "${dep}"` };
+      }
+    }
+  }
+  const state = new Map<string, "visiting" | "done">();
+  const visit = (id: string, trail: string[]): string | null => {
+    const current = state.get(id);
+    if (current === "done") return null;
+    if (current === "visiting") {
+      const start = trail.indexOf(id);
+      return [...trail.slice(start), id].join(" -> ");
+    }
+    state.set(id, "visiting");
+    const task = byId.get(id);
+    if (task !== undefined) {
+      for (const dep of task.dependsOn) {
+        const cycle = visit(dep, [...trail, id]);
+        if (cycle !== null) return cycle;
+      }
+    }
+    state.set(id, "done");
+    return null;
+  };
+  for (const task of plan.tasks) {
+    const cycle = visit(task.id, []);
+    if (cycle !== null) return { ok: false, reason: `dependency cycle: ${cycle}` };
+  }
+  return { ok: true };
+}
+
 /** What a worker returns in its final ```chorus-result block. */
 export const TaskResultSchema = z.object({
   summary: z.string().min(1),

@@ -128,6 +128,17 @@ describe("StreamHub", () => {
       rig.hub.subscribe(THREAD_STREAM, 99, sink);
       expect(sink.kinds()).toEqual(["snapshot", "sync"]);
     });
+
+    it("ends with an error when afterSeq is NaN, negative or fractional", () => {
+      writeThreadHistory();
+      for (const bad of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+        const sink = new RecordingSink();
+        rig.hub.subscribe(THREAD_STREAM, bad, sink);
+        expect(sink.frames).toEqual([
+          { kind: "end", reason: "error", message: "afterSeq must be a non-negative integer" },
+        ]);
+      }
+    });
   });
 
   describe("a stream that no longer exists", () => {

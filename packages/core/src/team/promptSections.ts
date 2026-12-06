@@ -1,4 +1,4 @@
-import { fenced } from "./promptBlocks.js";
+import { fenced, safeUserText } from "./promptBlocks.js";
 import type { PlannedTask, ReviewIssue, TaskResult } from "./teamPlan.js";
 
 export interface CheckOutput {
@@ -17,15 +17,15 @@ export function joinSections(sections: ReadonlyArray<string | null | false>): st
 }
 
 export function renderNumbered(items: readonly string[]): string {
-  return items.map((item, index) => `${index + 1}. ${item}`).join("\n");
+  return safeUserText(items.map((item, index) => `${index + 1}. ${item}`).join("\n"));
 }
 
 export function renderTask(task: PlannedTask): string {
   const area = task.area.length > 0 ? task.area.join(", ") : "not specified";
   return joinSections([
-    `Task ${task.id}: ${task.title}`,
-    `Kind: ${task.kind}. Difficulty: ${task.difficulty}. Area: ${area}.`,
-    `Brief:\n${task.brief}`,
+    safeUserText(`Task ${task.id}: ${task.title}`),
+    safeUserText(`Kind: ${task.kind}. Difficulty: ${task.difficulty}. Area: ${area}.`),
+    `Brief:\n${safeUserText(task.brief)}`,
     `Acceptance criteria:\n${renderNumbered(task.acceptance)}`,
   ]);
 }
@@ -34,20 +34,22 @@ export function renderResult(result: TaskResult): string {
   const files = result.filesChanged.length > 0 ? result.filesChanged.join(", ") : "none";
   const checks =
     result.checks.length > 0
-      ? result.checks
-          .map(
-            (check) =>
-              `- ${check.command}: ${check.passed ? "passed" : "failed"}${check.note ? ` (${check.note})` : ""}`,
-          )
-          .join("\n")
+      ? safeUserText(
+          result.checks
+            .map(
+              (check) =>
+                `- ${check.command}: ${check.passed ? "passed" : "failed"}${check.note ? ` (${check.note})` : ""}`,
+            )
+            .join("\n"),
+        )
       : "- none reported";
   const questions =
     result.openQuestions.length > 0
-      ? `Open questions:\n${result.openQuestions.map((question) => `- ${question}`).join("\n")}`
+      ? `Open questions:\n${safeUserText(result.openQuestions.map((question) => `- ${question}`).join("\n"))}`
       : "Open questions: none";
   return joinSections([
-    `Summary: ${result.summary}`,
-    `Files changed: ${files}`,
+    `Summary: ${safeUserText(result.summary)}`,
+    `Files changed: ${safeUserText(files)}`,
     `Checks reported:\n${checks}`,
     questions,
   ]);

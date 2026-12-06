@@ -1,0 +1,12 @@
+import type { Attachment } from "@chorus/core";
+
+export interface StoredAttachment {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+export interface AttachmentStorePort {
+  save(input: { name: string; mimeType: string; bytes: Uint8Array }): Promise<Attachment>;
+  read(id: string): Promise<StoredAttachment | null>;
+}

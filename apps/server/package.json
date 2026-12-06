@@ -5,6 +5,8 @@
   "type": "module",
   "dependencies": {
     "@chorus/core": "workspace:*",
+    "node-pty": "^1.1.0",
+    "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "scripts": {
@@ -12,5 +14,8 @@
     "build": "tsc --noEmit -p tsconfig.build.json && esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --packages=external --sourcemap --outfile=dist/index.js",
     "test": "vitest run",
     "lint": "eslint . && tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }

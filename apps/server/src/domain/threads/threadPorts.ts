@@ -1,0 +1,71 @@
+import type {
+  Failure,
+  McpServerSpec,
+  ModelSelection,
+  PermissionMode,
+  RpcParams,
+  RpcResult,
+  TeamRole,
+  Thread,
+  TokenUsage,
+  TurnInput,
+} from "@chorus/core";
+
+export interface CreateTeamThreadOptions {
+  projectId: string;
+  profileId: string;
+  model: ModelSelection;
+  mode: PermissionMode;
+  title: string;
+  worktree: { path: string; branch: string; baseRef: string } | null;
+  team: { runId: string; taskId: string | null; role: TeamRole };
+  parentThreadId?: string | null;
+}
+
+export interface TeamTurnOptions {
+  systemPromptAppend?: string;
+  mcpServers?: McpServerSpec[];
+  signal?: AbortSignal;
+}
+
+export interface TeamTurnOutcome {
+  runId: string;
+  status: "completed" | "interrupted" | "failed";
+  finalText: string;
+  failure: Failure | null;
+  tokens: TokenUsage | null;
+}
+
+export interface ThreadServicePort {
+  create(params: RpcParams<"threads.create">): Promise<Thread>;
+  send(params: RpcParams<"threads.send">): Promise<RpcResult<"threads.send">>;
+  interrupt(params: RpcParams<"threads.interrupt">): Promise<{ ok: true }>;
+  respond(params: RpcParams<"threads.respond">): Promise<{ ok: true }>;
+  update(params: RpcParams<"threads.update">): Promise<Thread>;
+  delete(params: RpcParams<"threads.delete">): Promise<{ ok: true }>;
+  history(params: RpcParams<"threads.history">): RpcResult<"threads.history">;
+  fork(params: RpcParams<"threads.fork">): Promise<Thread>;
+  revert(params: RpcParams<"threads.revert">): Promise<{ ok: true }>;
+  listArchived(params: RpcParams<"threads.listArchived">): Thread[];
+
+  gitStatus(params: RpcParams<"git.status">): Promise<RpcResult<"git.status">>;
+  gitDiff(params: RpcParams<"git.diff">): Promise<RpcResult<"git.diff">>;
+  gitCommit(params: RpcParams<"git.commit">): Promise<RpcResult<"git.commit">>;
+  gitPush(params: RpcParams<"git.push">): Promise<{ ok: true }>;
+  gitOpenPullRequest(
+    params: RpcParams<"git.openPullRequest">,
+  ): Promise<RpcResult<"git.openPullRequest">>;
+  gitBranches(params: RpcParams<"git.branches">): Promise<RpcResult<"git.branches">>;
+
+  /** Internal primitives for the team engine so every team agent runs as a real thread. */
+  createTeamThread(options: CreateTeamThreadOptions): Thread;
+  runTeamTurn(
+    threadId: string,
+    input: TurnInput,
+    options?: TeamTurnOptions,
+  ): Promise<TeamTurnOutcome>;
+  closeThreadSession(threadId: string): Promise<void>;
+
+  recoverOnStartup(): void;
+  shutdown(): Promise<void>;
+}

@@ -123,6 +123,15 @@ export class StreamHub {
 
   /** Reads the replay or snapshot frames. Synchronous, so nothing can interleave with it. */
   private open(stream: StreamKey, afterSeq: number | null): Opening {
+    if (afterSeq !== null && (!Number.isInteger(afterSeq) || afterSeq < 0)) {
+      return {
+        frames: [
+          { kind: "end", reason: "error", message: "afterSeq must be a non-negative integer" },
+        ],
+        seq: 0,
+        live: false,
+      };
+    }
     const replay = this.replay(stream, afterSeq);
     if (replay !== null) return replay;
     const snapshot = this.deps.snapshot(stream);
