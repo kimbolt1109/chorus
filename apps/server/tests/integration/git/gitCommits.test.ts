@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { ConflictError, ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -7,8 +9,10 @@ import {
   createBareRemote,
   createNestedRepo,
   createRepo,
+  createTempDir,
   createWorkspaceForTests,
   removeTempDirs,
+  repoAt,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 
@@ -285,17 +289,81 @@ describe("push", () => {
     expect(repo.git("ls-remote", "origin", "refs/heads/other")).toBe(otherOnRemote);
   });
 
-  it("pushes to the branch the upstream names when it differs from the local name", async () => {
+  it("pushes a task branch made from origin/main to origin/<branch> and leaves origin/main alone", async () => {
     const remote = createBareRemote();
     const repo = createRepo();
     repo.git("remote", "add", "origin", remote);
-    repo.git("push", "--quiet", "--set-upstream", "origin", "main:trunk");
+    repo.git("push", "--quiet", "origin", "main");
+    const mainOnRemote = repo.git("ls-remote", "origin", "refs/heads/main");
+    const path = join(createTempDir("chorus worktrees "), "task");
+    const branch = "chorus/task/pushed-1";
+    await git.createWorktree(repo.dir, { path, branch, baseRef: "origin/main" });
+    const task = repoAt(path);
+    expect(() => task.git("config", "--get", `branch.${branch}.remote`)).toThrow();
+    expect(() => task.git("config", "--get", `branch.${branch}.merge`)).toThrow();
+    task.write("agent.txt", "a\n");
+    const first = task.commit("agent work");
+
+    await git.push(path);
+
+    expect(task.git("ls-remote", "origin", `refs/heads/${branch}`)).toContain(first);
+    expect(task.git("ls-remote", "origin", "refs/heads/main")).toBe(mainOnRemote);
+    expect(task.git("rev-parse", "--abbrev-ref", `${branch}@{upstream}`)).toBe(`origin/${branch}`);
+
+    task.write("more.txt", "m\n");
+    const second = task.commit("more agent work");
+    await git.push(path);
+
+    expect(task.git("ls-remote", "origin", `refs/heads/${branch}`)).toContain(second);
+    expect(task.git("ls-remote", "origin", "refs/heads/main")).toBe(mainOnRemote);
+  });
+
+  it("pushes a branch switched off origin/main to origin/<branch> and leaves origin/main alone", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("push", "--quiet", "origin", "main");
+    const mainOnRemote = repo.git("ls-remote", "origin", "refs/heads/main");
+    repo.git("switch", "--quiet", "-c", "feat", "origin/main");
+    expect(repo.git("rev-parse", "--abbrev-ref", "feat@{upstream}")).toBe("origin/main");
+    repo.write("feat.txt", "f\n");
+    const commit = repo.commit("feature work");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("ls-remote", "origin", "refs/heads/feat")).toContain(commit);
+    expect(repo.git("ls-remote", "origin", "refs/heads/main")).toBe(mainOnRemote);
+    expect(repo.git("rev-parse", "--abbrev-ref", "feat@{upstream}")).toBe("origin/feat");
+  });
+
+  it("pushes HEAD:refs/heads/<branch> even when a tag shares the branch name", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("switch", "--quiet", "--create", "release");
+    repo.git("tag", "release");
+    repo.write("rel.txt", "r\n");
+    const commit = repo.commit("release work");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("ls-remote", "origin", "refs/heads/release")).toContain(commit);
+    expect(repo.git("config", "--get", "branch.release.remote")).toBe("origin");
+    expect(repo.git("config", "--get", "branch.release.merge")).toBe("refs/heads/release");
+  });
+
+  it("pushes to the same-named branch of a remote other than origin when that is the upstream", async () => {
+    const fork = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", createBareRemote());
+    repo.git("remote", "add", "fork", fork);
+    repo.git("push", "--quiet", "--set-upstream", "fork", "main");
     repo.write("more.txt", "m\n");
     const second = repo.commit("second");
 
     await git.push(repo.dir);
 
-    expect(repo.git("ls-remote", "origin", "refs/heads/trunk")).toContain(second);
+    expect(repo.git("ls-remote", "fork", "refs/heads/main")).toContain(second);
     expect(repo.git("ls-remote", "origin", "refs/heads/main")).toBe("");
   });
 

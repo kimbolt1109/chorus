@@ -7,11 +7,13 @@ const PUSH_TIMEOUT_MS = 180_000;
 
 /** The checked-out branch, or null when HEAD is detached. Also answers for a repository with no commit yet. */
 export async function currentBranch(git: ToolRunner, cwd: string): Promise<string | null> {
-  const result = await git.run(["symbolic-ref", "--quiet", "--short", "HEAD"], {
+  const result = await git.run(["symbolic-ref", "--quiet", "HEAD"], {
     cwd,
     okCodes: "any",
   });
-  return result.code === 0 ? result.stdout.trim() : null;
+  if (result.code !== 0) return null;
+  const ref = result.stdout.trim();
+  return ref.startsWith(HEADS_PREFIX) ? ref.slice(HEADS_PREFIX.length) : null;
 }
 
 export async function listBranches(
@@ -28,17 +30,20 @@ export async function listBranches(
 }
 
 /**
- * Pushes the current branch and nothing else, whatever `push.default` says. With an upstream it
- * goes to that remote branch; the first push sets origin/<branch> as the upstream.
+ * Pushes the current branch and nothing else, whatever `push.default` says, and only to a remote
+ * branch of the same name. The upstream is reused when it is refs/heads/<branch> on its remote;
+ * any other upstream (a task branch cut from origin/main tracks origin/main) is replaced by
+ * origin/<branch> on this push, so the shared base branch is never moved.
  */
 export async function pushCurrentBranch(git: ToolRunner, cwd: string): Promise<void> {
   const branch = await currentBranch(git, cwd);
   if (branch === null) throw new ConflictError("Cannot push a detached HEAD");
+  const targetRef = `${HEADS_PREFIX}${branch}`;
   const upstream = await upstreamOf(git, cwd, branch);
   const args =
-    upstream === null
-      ? ["push", "--set-upstream", "origin", "--", branch]
-      : ["push", "--", upstream.remote, `HEAD:${upstream.ref}`];
+    upstream !== null && upstream.ref === targetRef
+      ? ["push", "--", upstream.remote, `HEAD:${targetRef}`]
+      : ["push", "--set-upstream", "origin", "--", `HEAD:${targetRef}`];
   await git.run(args, { cwd, timeoutMs: PUSH_TIMEOUT_MS });
 }
 

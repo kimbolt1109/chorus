@@ -10,6 +10,10 @@ import { parseWorktreeList } from "@/infrastructure/git-parsing/worktreeParser.j
 
 const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
 
+/**
+ * Adds a worktree on a new branch cut from `baseRef`. The branch tracks nothing, even when the base
+ * is a remote branch such as origin/main, so a later push cannot land on the base.
+ */
 export async function createWorktree(
   git: ToolRunner,
   repoCwd: string,
@@ -31,6 +35,7 @@ export async function createWorktree(
       "add",
       "-b",
       options.branch,
+      "--no-track",
       "--",
       resolve(repoCwd, options.path),
       options.baseRef,

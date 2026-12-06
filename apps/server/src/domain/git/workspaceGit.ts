@@ -55,6 +55,13 @@ export interface WorkspaceGit {
   /** from/to: commits, trees or checkpoint refs; "worktree" is a fresh snapshot. */
   diff(cwd: string, from: string, to: string | "worktree", options?: DiffOptions): Promise<Diff>;
   diffStat(cwd: string, from: string, to: string | "worktree"): Promise<DiffStat>;
+  /**
+   * The new branch is cut from baseRef and tracks nothing, even when baseRef is a remote branch.
+   * Branch names built with `branchNameFor` are capped at 60 characters in total: the suffix is
+   * kept whole first (up to 41 characters for `thread` and 43 for `team` and `task`, so a
+   * 36-character UUID always fits) and the slug is trimmed to the remaining room (at least 4
+   * characters, falling back to "work").
+   */
   createWorktree(
     repoCwd: string,
     options: { path: string; branch: string; baseRef: string },
@@ -68,7 +75,11 @@ export interface WorkspaceGit {
   merge(cwd: string, branch: string, message: string): Promise<MergeResult>;
   abortMerge(cwd: string): Promise<void>;
   branches(cwd: string): Promise<{ current: string | null; branches: string[] }>;
-  /** Pushes only the current branch, whatever push.default says; sets upstream to origin/<branch> on the first push. */
+  /**
+   * Pushes only the current branch, whatever push.default says, and only to a remote branch of the
+   * same name. An upstream is reused when it is that same-named branch; otherwise the push sets
+   * origin/<branch> as the upstream, so a branch cut from origin/main never moves origin/main.
+   */
   push(cwd: string): Promise<void>;
   /** gh installed, gh auth status ok, origin is a GitHub remote. */
   canOpenPullRequest(cwd: string): Promise<boolean>;

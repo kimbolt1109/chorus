@@ -94,6 +94,12 @@ async function removeFiles(root: string, paths: readonly string[]): Promise<Remo
   return failed;
 }
 
+/**
+ * Removes the folders a deleted file leaves empty, up to the root. Git records no empty folders,
+ * so a folder that was already empty at checkpoint time is removed too when a file the run
+ * created in it goes. Accepted, see ADR 007: `git checkout` likewise drops a folder once it
+ * deletes the last file in it.
+ */
 async function removeEmptyParents(root: string, start: string): Promise<void> {
   for (let dir = start; dir !== root && dir.startsWith(root); dir = dirname(dir)) {
     try {

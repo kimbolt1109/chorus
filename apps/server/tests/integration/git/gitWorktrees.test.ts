@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 
 import {
+  createBareRemote,
   createRepo,
   createTempDir,
   createWorkspaceForTests,
@@ -35,6 +36,27 @@ describe("worktrees", () => {
     expect(existsSync(join(path, "later.txt"))).toBe(false);
     expect(repo.gitIn(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("chorus/task/one-1");
     expect(repo.gitIn(path, "rev-parse", "HEAD")).toBe(base);
+  });
+
+  it("does not track the base ref when created from a remote branch", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("push", "--quiet", "origin", "main");
+    const path = join(createTempDir("chorus worktrees "), "from-remote");
+
+    await git.createWorktree(repo.dir, {
+      path,
+      branch: "chorus/task/untracked-1",
+      baseRef: "origin/main",
+    });
+
+    expect(() =>
+      repo.gitIn(path, "config", "--get", "branch.chorus/task/untracked-1.remote"),
+    ).toThrow();
+    expect(() =>
+      repo.gitIn(path, "config", "--get", "branch.chorus/task/untracked-1.merge"),
+    ).toThrow();
   });
 
   it("lists the main worktree and every added one with branch and head", async () => {

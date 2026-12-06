@@ -46,10 +46,47 @@ describe("branchNameFor", () => {
     expect(name.length).toBeLessThanOrEqual(60);
   });
 
-  it("caps an oversized suffix so the slug keeps room", () => {
-    const name = branchNameFor("thread", "topic", "z".repeat(100));
-    expect(name.length).toBeLessThanOrEqual(60);
-    expect(name.startsWith("chorus/thread/topic-")).toBe(true);
+  it("keeps a full UUID suffix whole and shortens the slug to the room left", () => {
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+    const name = branchNameFor("thread", "Implement the new login flow", uuid);
+    expect(name).toBe(`chorus/thread/implement-${uuid}`);
+    expect(name).toHaveLength(60);
+  });
+
+  it("keeps a full UUID suffix whole for every kind and any slug", () => {
+    const uuid = "123E4567-E89B-12D3-A456-426614174000";
+    for (const kind of ["thread", "team", "task"] as const) {
+      for (const slug of ["", "x", "a".repeat(200), "Fix the login bug"]) {
+        const name = branchNameFor(kind, slug, uuid);
+        expect(name.endsWith(`-${uuid.toLowerCase()}`)).toBe(true);
+        expect(name.length).toBeLessThanOrEqual(60);
+      }
+    }
+  });
+
+  it("cuts an oversized suffix only as far as the limit needs, leaving the slug 4 characters", () => {
+    const thread = branchNameFor("thread", "topic", "z".repeat(100));
+    expect(thread).toBe(`chorus/thread/topi-${"z".repeat(41)}`);
+    expect(thread).toHaveLength(60);
+    const task = branchNameFor("task", "topic", "z".repeat(100));
+    expect(task).toBe(`chorus/task/topi-${"z".repeat(43)}`);
+    expect(task).toHaveLength(60);
+  });
+
+  it("keeps the placeholder slug when a long suffix leaves no room for the slug", () => {
+    const name = branchNameFor("thread", "???", "z".repeat(100));
+    expect(name).toBe(`chorus/thread/work-${"z".repeat(41)}`);
+    expect(name).toHaveLength(60);
+  });
+
+  it("does not let leading punctuation steal room from the slug or suffix", () => {
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+    expect(branchNameFor("thread", "  Implement the flow", `---${uuid}`)).toBe(
+      `chorus/thread/implement-${uuid}`,
+    );
+    expect(branchNameFor("thread", "topic", `-${"z".repeat(41)}`)).toBe(
+      `chorus/thread/topi-${"z".repeat(41)}`,
+    );
   });
 
   it("only produces characters git accepts in a branch name", () => {
