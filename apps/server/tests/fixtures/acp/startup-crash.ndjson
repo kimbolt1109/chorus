@@ -1,0 +1,4 @@
+{"type":"transcript_start","provider":"acp","cliVersion":"1.5.25","scenario":"startup-crash","metadata":{"source":"plain-prompt-and-config.ndjson","converter":"apps/server/scripts/fixtures/acpToTranscripts.mjs","synthetic":true}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"<string>","title":"<string>","version":"<string>"}}}}
+{"type":"emit_stderr","text":"panic: cannot start api_key=sk-abcdef0123456789abcdef\n"}
+{"type":"runtime_exit","code":5}
