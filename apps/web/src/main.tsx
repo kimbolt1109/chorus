@@ -12,3 +12,10 @@ createRoot(root).render(
     <App client={client} />
   </StrictMode>,
 );
+
+// The service worker only runs in a production build: it would cache Vite's dev modules.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  });
+}

@@ -2,8 +2,20 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/chorus.svg" />
+    <link rel="apple-touch-icon" href="/chorus-maskable.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Chorus" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta
+      name="description"
+      content="Run coding agents in parallel, review their work, and merge what passes."
+    />
     <script>
       try {
         if (localStorage.getItem("chorus.theme") === "light") {

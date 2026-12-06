@@ -1,0 +1,28 @@
+{
+  "name": "Chorus",
+  "short_name": "Chorus",
+  "description": "Run coding agents in parallel, review their work, and merge what passes.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#121315",
+  "theme_color": "#121315",
+  "orientation": "any",
+  "categories": ["developer", "productivity"],
+  "icons": [
+    {
+      "src": "/chorus.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "/chorus-maskable.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "maskable"
+    }
+  ]
+}
