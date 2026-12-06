@@ -1,0 +1,119 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.field__label {
+  color: var(--text);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+}
+
+.field__help {
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  line-height: 1.45;
+}
+
+.field__error {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--danger);
+  font-size: var(--fs-1);
+}
+
+.input,
+.select {
+  width: 100%;
+  height: var(--h-control);
+  padding: 0 var(--sp-5);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font-size: var(--fs-2);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.input::placeholder {
+  color: var(--text-3);
+}
+
+.input:hover,
+.select:hover {
+  border-color: var(--text-3);
+}
+
+.input:focus-visible,
+.select:focus-visible {
+  border-color: var(--focus-ring);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.input[disabled],
+.select[disabled] {
+  background: var(--surface-1);
+  border-color: var(--line);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.input--mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+}
+.input-wrap,
+.select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-wrap > .icon {
+  position: absolute;
+  left: var(--sp-4);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.input--with-icon {
+  padding-left: 32px;
+}
+
+.input-wrap > .keys {
+  position: absolute;
+  right: var(--sp-4);
+}
+
+.input--with-hint {
+  padding-right: var(--sp-11);
+}
+
+.select {
+  appearance: none;
+  padding-right: var(--sp-9);
+}
+
+.select-wrap > .icon {
+  position: absolute;
+  right: var(--sp-4);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+@media (max-width: 819px) {
+  .input,
+  .select {
+    min-height: var(--h-touch);
+  }
+}

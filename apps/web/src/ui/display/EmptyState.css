@@ -1,0 +1,26 @@
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-9) var(--sp-6);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.empty__title {
+  color: var(--text);
+  font-size: var(--fs-4);
+  font-weight: var(--fw-semibold);
+}
+
+.empty__icon {
+  display: grid;
+  place-items: center;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  color: var(--text-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}

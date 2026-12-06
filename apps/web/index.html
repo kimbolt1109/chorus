@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try {
+        if (localStorage.getItem("chorus.theme") === "light") {
+          document.documentElement.dataset.theme = "light";
+        }
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="/src/ui/tokens.css" />
+    <style>
+      html {
+        background: var(--bg);
+      }
+    </style>
     <title>Chorus</title>
   </head>
   <body>

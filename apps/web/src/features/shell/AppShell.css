@@ -1,0 +1,131 @@
+.app {
+  position: relative;
+  display: grid;
+  height: 100dvh;
+  --visible-sidebar: var(--sidebar-w);
+  --visible-panel: var(--panel-w);
+  grid-template-columns: var(--visible-sidebar) minmax(0, 1fr) var(--visible-panel);
+}
+
+.app[data-sidebar="closed"] {
+  --visible-sidebar: 0px;
+}
+
+.app[data-panel="closed"] {
+  --visible-panel: 0px;
+}
+
+.main {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--topbar-h);
+  padding: 0 var(--sp-5) 0 var(--sp-8);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar__title {
+  min-width: 0;
+  font-size: var(--fs-3);
+  font-weight: var(--fw-semibold);
+}
+
+.topbar__branch {
+  max-width: 35%;
+  overflow: hidden;
+}
+
+.outlet {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+}
+
+.route-home {
+  width: auto;
+}
+
+.connection-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-8);
+  border-bottom: 1px solid var(--accent-line);
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+
+.connection-banner--unauthorized {
+  color: var(--warning);
+  background: var(--warning-subtle);
+  border-color: var(--warning-line);
+}
+
+.panel {
+  grid-column: 3;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--topbar-h);
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 1099px) {
+  .app,
+  .app[data-panel] {
+    --visible-panel: 0px;
+  }
+
+  .panel {
+    position: absolute;
+    z-index: var(--z-panel);
+    inset: var(--topbar-h) 0 0 auto;
+    width: min(var(--panel-w), 100vw);
+  }
+}
+
+@media (max-width: 819px) {
+  .app[data-sidebar="open"] {
+    --visible-sidebar: 100%;
+  }
+
+  .app[data-sidebar="open"] .main,
+  .app[data-sidebar="open"] .panel,
+  .topbar__branch,
+  .topbar__state {
+    display: none;
+  }
+
+  .topbar,
+  .sidebar__head,
+  .panel__head {
+    min-height: calc(var(--h-touch) + var(--sp-4));
+  }
+
+  .topbar {
+    padding: 0 var(--sp-4);
+  }
+
+  .panel {
+    top: calc(var(--h-touch) + var(--sp-4));
+  }
+}

@@ -1,0 +1,49 @@
+.modal {
+  max-height: calc(100dvh - var(--sp-9));
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  overscroll-behavior: contain;
+}
+
+.modal:not([open]) {
+  display: none;
+}
+
+.modal::backdrop {
+  background: var(--overlay);
+}
+
+.dialog {
+  width: min(480px, calc(100vw - 32px));
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-dialog);
+}
+
+.dialog__head {
+  padding: var(--sp-7) var(--sp-8) var(--sp-4);
+}
+
+.dialog__title {
+  font-size: var(--fs-5);
+}
+
+.dialog__desc {
+  margin-top: var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-3);
+  line-height: 1.5;
+}
+
+.dialog__body {
+  padding: var(--sp-4) var(--sp-8) var(--sp-6);
+}
+
+.dialog__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-8);
+  border-top: 1px solid var(--line);
+}
