@@ -1,0 +1,2 @@
+{"type":"transcript_start","provider":"claude","cliVersion":"2.1.337","scenario":"abort-startup","metadata":{"synthetic":true}}
+{"type":"expect_outbound","frame":{"type":"control_request","request_id":"<string>","request":{"subtype":"initialize"}}}

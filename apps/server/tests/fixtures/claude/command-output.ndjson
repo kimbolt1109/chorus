@@ -1,0 +1,8 @@
+{"type":"transcript_start","provider":"claude","cliVersion":"2.1.337","scenario":"command-output","metadata":{"synthetic":true}}
+{"type":"expect_outbound","frame":{"type":"control_request","request_id":"<string>","request":{"subtype":"initialize"}}}
+{"type":"emit_inbound","frame":{"type":"control_response","response":{"subtype":"success","request_id":"synthetic-initialize","response":{"claude_code_version":"2.1.337","current_permission_mode":"default","models":[{"value":"haiku","displayName":"Haiku","resolvedModel":"claude-haiku-5-5","supportedEffortLevels":["low","medium","high"]}]}}}}
+{"type":"expect_outbound","frame":{"type":"user","message":{"role":"user","content":"Report the Node version."},"parent_tool_use_id":null}}
+{"type":"emit_inbound","frame":{"type":"system","subtype":"init","session_id":"250b51e1-2240-4c1f-bc77-3656ea8ea1aa","model":"claude-haiku-5-5","permissionMode":"default"}}
+{"type":"emit_inbound","frame":{"type":"assistant","session_id":"250b51e1-2240-4c1f-bc77-3656ea8ea1aa","message":{"id":"msg_synthetic","content":[{"type":"tool_use","id":"tool_command","name":"Bash","input":{"command":"node --version","description":"Check the Node version"}}]},"parent_tool_use_id":null}}
+{"type":"emit_inbound","frame":{"type":"user","session_id":"250b51e1-2240-4c1f-bc77-3656ea8ea1aa","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_command","content":"v24.17.0"}]},"tool_use_result":{"stdout":"v24.17.0\n","stderr":"","exitCode":0}}}
+{"type":"emit_inbound","frame":{"type":"result","session_id":"250b51e1-2240-4c1f-bc77-3656ea8ea1aa","subtype":"success","is_error":false,"terminal_reason":"completed","result_index":0}}

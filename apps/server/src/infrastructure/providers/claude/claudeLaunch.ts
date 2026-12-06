@@ -1,0 +1,265 @@
+import {
+  accessSync,
+  closeSync,
+  constants,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { mkdir, mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
+
+import type {
+  McpServerSpec,
+  OpenSessionOptions,
+  PermissionMode,
+  ProviderCapabilities,
+  ProviderProfile,
+} from "@chorus/core";
+
+import { findOnPath, npmGlobalRoot } from "@/infrastructure/process/findExecutable.js";
+import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+
+const STREAM_ARGS = [
+  "-p",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--include-partial-messages",
+  "--replay-user-messages",
+  "--permission-prompt-tool",
+  "stdio",
+];
+const LEAN_ARGS = ["--setting-sources", "project,local", "--strict-mcp-config"];
+
+const PERMISSION_MODES = {
+  plan: "plan",
+  ask: "default",
+  edits: "acceptEdits",
+  auto: "auto",
+  full: "bypassPermissions",
+} satisfies Record<PermissionMode, string>;
+
+export const CLAUDE_CAPABILITIES: ProviderCapabilities = {
+  permissionModes: ["plan", "ask", "edits", "auto", "full"],
+  supportsInterrupt: true,
+  supportsResume: true,
+  supportsFork: true,
+  supportsSteer: false,
+  supportsModelSwitch: true,
+  supportsModeSwitch: true,
+  supportsApprovals: true,
+  supportsQuestions: true,
+  supportsSystemPromptAppend: true,
+  supportsMcpInjection: true,
+  supportsImages: false,
+  streamsCommandOutput: false,
+  hasBackgroundWork: true,
+  reportsQuota: true,
+};
+
+const SCRUBBED = new Set([
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_HOST_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_DESKTOP_APP_VERSION",
+  "CLAUDE_CODE_BRIDGE_SESSION_ID",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CLAUDE_AGENT_SDK_VERSION",
+  "CLAUDE_PLUGIN_DATA",
+  "ELECTRON_RUN_AS_NODE",
+]);
+const ENTRYPOINT = "CLAUDE_CODE_ENTRYPOINT";
+
+export function claudeEnv(env: AdapterDeps["env"]): AdapterDeps["env"] {
+  const entries = Object.entries(env).filter(([name]) => {
+    const key = name.toUpperCase();
+    return !SCRUBBED.has(key) && key !== ENTRYPOINT;
+  });
+  return { ...Object.fromEntries(entries), [ENTRYPOINT]: "chorus" };
+}
+
+export function resolveClaude(
+  profile: ProviderProfile,
+  env: AdapterDeps["env"],
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const windows = platform === "win32";
+  if (profile.binaryPath !== null) {
+    return isAbsolute(profile.binaryPath) && isNative(profile.binaryPath, windows)
+      ? profile.binaryPath
+      : null;
+  }
+  const native = findOnPath(["claude"], { env, platform });
+  if (native !== null && isNative(native, windows)) return native;
+
+  const path = Object.entries(env).find(
+    ([key, value]) => key.toUpperCase() === "PATH" && value !== undefined,
+  )?.[1];
+  const directories = (path ?? "")
+    .split(delimiter)
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(isAbsolute);
+  if (!windows) {
+    for (const directory of directories) {
+      const candidate = join(directory, "claude");
+      if (isNative(candidate, false)) return candidate;
+    }
+    return null;
+  }
+  for (const directory of directories) {
+    if (!["claude.cmd", "claude.ps1", "claude"].some((shim) => isFile(join(directory, shim))))
+      continue;
+    const exe = packageBinary(join(directory, "node_modules"));
+    if (isFile(exe)) return exe;
+  }
+  const npmRoot = npmGlobalRoot(env, platform);
+  if (npmRoot !== null && directories.includes(dirname(npmRoot))) {
+    const exe = packageBinary(npmRoot);
+    if (isFile(exe)) return exe;
+  }
+  return null;
+}
+
+function packageBinary(npmRoot: string): string {
+  return join(npmRoot, "@anthropic-ai", "claude-code", "bin", "claude.exe");
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const NATIVE_HEADERS = new Set([
+  0x7f454c46, // ELF
+  0xfeedface,
+  0xfeedfacf,
+  0xcefaedfe,
+  0xcffaedfe, // Mach-O
+  0xcafebabe,
+  0xbebafeca,
+  0xcafebabf,
+  0xbfbafeca, // Universal Mach-O
+]);
+const SCRIPT_EXTENSIONS = [".bat", ".cmd", ".ps1", ".sh"];
+
+function isNative(path: string, windows: boolean): boolean {
+  const extension = extname(path).toLowerCase();
+  if (windows) return extension === ".exe" && isFile(path);
+  if (SCRIPT_EXTENSIONS.includes(extension) || !isFile(path)) return false;
+  try {
+    const target = realpathSync(path);
+    if (SCRIPT_EXTENSIONS.includes(extname(target).toLowerCase())) return false;
+    accessSync(target, constants.X_OK);
+    // Trust executable metadata in the CLI's private directory without opening its files.
+    if (target.split(/[\\/]/).includes(".claude")) return true;
+    const file = openSync(target, "r");
+    try {
+      const magic = Buffer.alloc(4);
+      return (
+        readSync(file, magic, 0, magic.length, 0) === magic.length &&
+        NATIVE_HEADERS.has(magic.readUInt32BE())
+      );
+    } finally {
+      closeSync(file);
+    }
+  } catch {
+    return false;
+  }
+}
+
+export function permissionMode(mode: PermissionMode): string {
+  return PERMISSION_MODES[mode];
+}
+
+export function passiveArgs(): string[] {
+  return [
+    ...STREAM_ARGS,
+    "--no-session-persistence",
+    ...LEAN_ARGS,
+    "--mcp-config",
+    JSON.stringify(mcpConfig([])),
+  ];
+}
+
+export function sessionArgs(
+  options: OpenSessionOptions,
+  lean: boolean,
+  files: { prompt?: string; mcp?: string } = {},
+): string[] {
+  const args = [...STREAM_ARGS, "--model", options.model.model];
+  if (options.model.effort !== undefined) args.push("--effort", options.model.effort);
+  args.push("--permission-mode", permissionMode(options.mode));
+  if (options.mode === "full") args.push("--allow-dangerously-skip-permissions");
+  if (options.resume !== undefined) {
+    args.push("--resume", options.resume.nativeSessionId);
+    if (options.resume.fork) args.push("--fork-session");
+  }
+  args.push("--forward-subagent-text");
+  if (lean) args.push(...LEAN_ARGS);
+  if (files.prompt !== undefined) args.push("--append-system-prompt-file", files.prompt);
+  if (files.mcp !== undefined) args.push("--mcp-config", files.mcp);
+  return args;
+}
+
+export function mcpConfig(servers: McpServerSpec[]) {
+  return {
+    mcpServers: Object.fromEntries(
+      servers.map(({ name, transport, ...options }) => [name, { type: transport, ...options }]),
+    ),
+  };
+}
+
+export async function prepareSessionArgs(
+  options: OpenSessionOptions,
+  lean: boolean,
+  dataDir: string,
+) {
+  const hasPrompt = options.systemPromptAppend !== undefined && options.systemPromptAppend !== "";
+  const needsMcp = lean || (options.mcpServers?.length ?? 0) > 0;
+  if (!hasPrompt && !needsMcp) {
+    return { args: sessionArgs(options, lean), cleanup: async () => {} };
+  }
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(dataDir, "claude-"));
+  const written: string[] = [];
+  async function put(name: string, content: string): Promise<string> {
+    const path = join(dir, name);
+    written.push(path);
+    await writeFile(path, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    return path;
+  }
+  async function cleanup(): Promise<void> {
+    for (const path of written) {
+      await unlink(path).catch((error: unknown) => {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      });
+    }
+    await rmdir(dir);
+  }
+  try {
+    const prompt = hasPrompt
+      ? await put("system-prompt.txt", options.systemPromptAppend ?? "")
+      : undefined;
+    const mcp = needsMcp
+      ? await put("mcp.json", JSON.stringify(mcpConfig(options.mcpServers ?? [])))
+      : undefined;
+    return { args: sessionArgs(options, lean, { prompt, mcp }), cleanup };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}

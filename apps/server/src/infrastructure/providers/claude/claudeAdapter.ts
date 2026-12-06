@@ -1,0 +1,187 @@
+import {
+  ProviderError,
+  type OpenSessionOptions,
+  type ProviderAdapter,
+  type ProviderProfile,
+  type ProviderSession,
+  type ProviderStatus,
+} from "@chorus/core";
+
+import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+
+import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
+import { claudeFailure } from "./claudeFailure.js";
+import {
+  CLAUDE_CAPABILITIES,
+  claudeEnv,
+  passiveArgs,
+  prepareSessionArgs,
+  resolveClaude,
+} from "./claudeLaunch.js";
+import { ClaudeSession, type ClaudeSessionTimeouts } from "./claudeSession.js";
+import { cliQuota } from "./claudeUsage.js";
+import { parseWireLine } from "./claudeWire.js";
+
+export function createClaudeAdapter(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  timeouts: ClaudeSessionTimeouts = {},
+): ProviderAdapter {
+  const env = claudeEnv(deps.env);
+  const spawn = (command: string, args: string[], cwd: string = deps.dataDir) =>
+    deps.spawn({ command, args, cwd, env });
+  const passive = (command: string) => new ClaudeConnection(spawn(command, passiveArgs()), deps);
+  const resolve = () => resolveClaude(profile, env);
+
+  async function commandOutput(command: string, args: string[]) {
+    const child = spawn(command, args);
+    const completion = (async () => {
+      child.closeStdin();
+      let stdout = "";
+      for await (const line of child.lines) stdout = (stdout + line + "\n").slice(-65_536);
+      return { stdout, exit: await child.exited };
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Claude probe command timed out")), 20_000);
+    });
+    try {
+      return await Promise.race([completion, deadline]);
+    } finally {
+      clearTimeout(timer);
+      await child.terminate(0);
+    }
+  }
+
+  async function probe(): Promise<ProviderStatus> {
+    const result: ProviderStatus = {
+      profileId: profile.id,
+      installed: false,
+      version: null,
+      signedIn: "unknown",
+      binaryPath: null,
+      models: [],
+      warnings: [],
+      checkedAt: deps.clock(),
+    };
+    for (const variable of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) {
+      const isSet = Object.entries(env).some(
+        ([name, value]) =>
+          (process.platform === "win32" ? name.toUpperCase() : name) === variable &&
+          value !== undefined &&
+          value !== "",
+      );
+      if (isSet)
+        result.warnings.push(
+          variable + " is set: Claude Code will bill that API key instead of your subscription.",
+        );
+    }
+    let command: string | null;
+    try {
+      command = resolve();
+    } catch {
+      result.warnings.push("Could not resolve the Claude executable.");
+      return result;
+    }
+    if (command === null) return result;
+    result.binaryPath = command;
+    try {
+      const { stdout, exit } = await commandOutput(command, ["--version"]);
+      result.version =
+        exit.code === 0
+          ? (/^\s*(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)(?=\s|$)/.exec(stdout)?.[1] ?? null)
+          : null;
+    } catch {
+      result.warnings.push("Could not run Claude --version.");
+      return result;
+    }
+    if (result.version === null) {
+      result.warnings.push("Claude --version did not return a version.");
+      return result;
+    }
+    result.installed = true;
+
+    const [auth, init] = await Promise.allSettled([
+      commandOutput(command, ["auth", "status"]),
+      (async () => {
+        const connection = passive(command);
+        try {
+          return readInitialization(await connection.request({ subtype: "initialize" }));
+        } finally {
+          await connection.terminate();
+        }
+      })(),
+    ]);
+    if (auth.status === "fulfilled") {
+      const loggedIn = parseWireLine(auth.value.stdout)?.loggedIn;
+      if (typeof loggedIn === "boolean") result.signedIn = loggedIn ? "yes" : "no";
+      else result.warnings.push("Claude auth status did not report a login state.");
+    } else result.warnings.push("Could not read Claude auth status.");
+    if (init.status === "fulfilled") result.models = init.value.models.map(({ info }) => info);
+    else result.warnings.push("Could not read Claude models.");
+    return result;
+  }
+
+  async function readQuota() {
+    try {
+      const command = resolve();
+      if (command === null) return null;
+      const connection = passive(command);
+      try {
+        await connection.request({ subtype: "initialize" });
+        const response = await connection.request({ subtype: "get_usage", skip_behaviors: true });
+        return cliQuota(profile.id, deps.clock(), response);
+      } finally {
+        await connection.terminate();
+      }
+    } catch {
+      deps.logger.debug("Claude quota is unavailable");
+      return null;
+    }
+  }
+
+  async function open(options: OpenSessionOptions): Promise<ProviderSession> {
+    let session: ClaudeSession | undefined;
+    let cleanup: (() => Promise<void>) | undefined;
+    try {
+      if (options.signal?.aborted === true)
+        throw new ProviderError(claudeFailure("transport_error", "Claude startup was aborted."));
+      const command = resolve();
+      if (command === null)
+        throw new ProviderError(
+          claudeFailure("transport_error", "Claude executable was not found."),
+        );
+      const launch = await prepareSessionArgs(options, profile.lean, deps.dataDir);
+      cleanup = launch.cleanup;
+      options.signal?.throwIfAborted();
+      session = new ClaudeSession(
+        profile.id,
+        options,
+        deps,
+        spawn(command, launch.args, options.cwd),
+        cleanup,
+        timeouts,
+      );
+      await session.initialize();
+      options.signal?.throwIfAborted();
+      return session;
+    } catch (error) {
+      try {
+        if (session !== undefined) await session.close();
+        else await cleanup?.();
+      } catch {
+        deps.logger.warn("Claude startup cleanup failed");
+      }
+      if (options.signal?.aborted === true) {
+        throw new ProviderError(claudeFailure("transport_error", "Claude startup was aborted."));
+      }
+      if (error instanceof ProviderError) {
+        const { class: kind, message, ...details } = error.failure;
+        throw new ProviderError(claudeFailure(kind, message, details));
+      }
+      throw new ProviderError(claudeFailure("transport_error", "Could not start Claude CLI."));
+    }
+  }
+
+  return { profile, capabilities: () => CLAUDE_CAPABILITIES, probe, readQuota, open };
+}
