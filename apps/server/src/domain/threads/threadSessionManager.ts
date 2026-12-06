@@ -1,0 +1,367 @@
+import {
+  ConflictError,
+  NotFoundError,
+  type ModelSelection,
+  type PermissionMode,
+  type RequestDecision,
+  type RequestState,
+  type Thread,
+  type TurnInput,
+} from "@chorus/core";
+
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { Store } from "@/domain/persistence/store.js";
+import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
+import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
+import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { Logger } from "@/lib/logger.js";
+
+import { ParagraphBuffer } from "./paragraphBuffer.js";
+import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
+import { ThreadQueueStore } from "./threadQueueStore.js";
+import { emitThreadEvent } from "./threadRecovery.js";
+import {
+  interruptLiveSession,
+  ThreadSessionRunner,
+  type PendingRun,
+  type ThreadRuntime,
+} from "./threadSessionRunner.js";
+import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
+
+export type DeliveryMode = "queue" | "steer" | "interrupt";
+
+export interface ThreadSessionManagerDeps {
+  store: Store;
+  unitOfWork: UnitOfWork;
+  liveOutput: LiveOutputHub;
+  providers: ProviderRegistryPort;
+  projects: ProjectServicePort;
+  git: WorkspaceGit;
+  clock: () => string;
+  newId: () => string;
+  logger: Logger;
+}
+
+/** Coordinates per-thread run queues, steering, interrupts, approvals, and live session lifecycle. */
+export class ThreadSessionManager {
+  private readonly store: Store;
+  private readonly unitOfWork: UnitOfWork;
+  private readonly projects: ProjectServicePort;
+  private readonly clock: () => string;
+  private readonly queueStore: ThreadQueueStore;
+  private readonly runner: ThreadSessionRunner;
+
+  private readonly runtimes = new Map<string, ThreadRuntime>();
+  private shuttingDown = false;
+
+  constructor(deps: ThreadSessionManagerDeps) {
+    this.store = deps.store;
+    this.unitOfWork = deps.unitOfWork;
+    this.projects = deps.projects;
+    this.clock = deps.clock;
+    this.queueStore = new ThreadQueueStore(deps.store, deps.unitOfWork, deps.clock, deps.newId);
+    this.runner = new ThreadSessionRunner({
+      store: deps.store,
+      unitOfWork: deps.unitOfWork,
+      liveOutput: deps.liveOutput,
+      providers: deps.providers,
+      projects: deps.projects,
+      git: deps.git,
+      queueStore: this.queueStore,
+      clock: deps.clock,
+      logger: deps.logger,
+      isShuttingDown: () => this.shuttingDown,
+      onTurnSettled: (runtime) => {
+        void this.drainQueue(runtime);
+      },
+    });
+  }
+
+  async send(thread: Thread, input: TurnInput, delivery: DeliveryMode): Promise<{ runId: string }> {
+    const runtime = this.getOrCreateRuntime(thread.id);
+
+    if (
+      delivery === "steer" &&
+      runtime.active !== null &&
+      runtime.active.started &&
+      !runtime.active.settled &&
+      runtime.session !== null &&
+      runtime.session.capabilities.supportsSteer
+    ) {
+      const targetRunId = runtime.active.runId;
+      try {
+        await runtime.session.steer(input);
+        return { runId: targetRunId };
+      } catch (error) {
+        if (!(error instanceof ConflictError)) throw error;
+      }
+    }
+
+    const pending: PendingRun = { runId: "", input };
+    const run = this.queueStore.enqueueRun(thread, input, (runId) => {
+      pending.runId = runId;
+      if (delivery === "interrupt") runtime.queue.unshift(pending);
+      else runtime.queue.push(pending);
+      return runtime.queue.length;
+    });
+
+    if (runtime.active !== null && !runtime.active.settled) {
+      if (delivery === "interrupt") {
+        await this.runner.interruptActive(runtime);
+      }
+    } else {
+      void this.drainQueue(runtime);
+    }
+    return { runId: run.id };
+  }
+
+  runTeamTurn(
+    thread: Thread,
+    input: TurnInput,
+    options?: TeamTurnOptions,
+  ): Promise<TeamTurnOutcome> {
+    if (options?.signal?.aborted === true) {
+      const run = this.queueStore.createInterruptedRun(thread, input);
+      return Promise.resolve(interruptedOutcome(run.id));
+    }
+
+    const runtime = this.getOrCreateRuntime(thread.id);
+    return new Promise<TeamTurnOutcome>((resolve) => {
+      const pending: PendingRun = {
+        runId: "",
+        input,
+        ...(options === undefined ? {} : { teamOptions: options }),
+        resolveTeam: resolve,
+      };
+      this.queueStore.enqueueRun(thread, input, (runId) => {
+        pending.runId = runId;
+        runtime.queue.push(pending);
+        return runtime.queue.length;
+      });
+
+      if (options?.signal !== undefined) {
+        const signal = options.signal;
+        const onQueueAbort = (): void => {
+          const index = runtime.queue.indexOf(pending);
+          if (index === -1) return;
+          runtime.queue.splice(index, 1);
+          this.cancelPendingRuns(runtime, [pending]);
+        };
+        signal.addEventListener("abort", onQueueAbort, { once: true });
+        pending.cleanupQueueAbort = () => signal.removeEventListener("abort", onQueueAbort);
+      }
+
+      if (runtime.active === null) {
+        void this.drainQueue(runtime);
+      }
+    });
+  }
+
+  async interrupt(threadId: string): Promise<void> {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined) {
+      this.queueStore.cancelOrphanedQueuedRuns(threadId);
+      return;
+    }
+
+    if (runtime.active !== null && !runtime.active.settled) {
+      if (runtime.active.started && runtime.session !== null) {
+        await interruptLiveSession(runtime.session);
+        return;
+      }
+      runtime.active.cancellingStartup = true;
+      runtime.active.openAbort?.abort();
+    }
+
+    const cancelled = runtime.queue.splice(0);
+    if (cancelled.length > 0) {
+      this.cancelPendingRuns(runtime, cancelled);
+    } else if (runtime.active === null) {
+      this.queueStore.cancelOrphanedQueuedRuns(threadId);
+    }
+  }
+
+  async respond(threadId: string, requestId: string, decision: RequestDecision): Promise<void> {
+    const existing = this.store.getRequest(threadId, requestId);
+    if (existing === null) throw new NotFoundError("Request", requestId);
+    if (existing.status !== "open") {
+      throw new ConflictError(`Request "${requestId}" is already ${existing.status}`);
+    }
+
+    const runtime = this.runtimes.get(threadId);
+    if (runtime?.session === null || runtime?.session === undefined) {
+      throw new ConflictError(`Thread "${threadId}" has no live session to answer this request`);
+    }
+
+    await runtime.session.respond(requestId, decision);
+
+    const now = this.clock();
+    this.unitOfWork.run((tx) => {
+      const current = tx.getRequest(threadId, requestId);
+      if (current === null) return;
+      const updated: RequestState = {
+        ...current,
+        status: "answered",
+        decision,
+        resolvedAt: current.resolvedAt ?? now,
+      };
+      tx.putRequest(updated);
+      emitThreadEvent(tx, threadId, { type: "request.upserted", request: updated });
+    });
+  }
+
+  async applyLiveSettings(
+    threadId: string,
+    patch: { model?: ModelSelection; mode?: PermissionMode },
+  ): Promise<void> {
+    const session = this.runtimes.get(threadId)?.session;
+    if (session === null || session === undefined) return;
+    if (patch.model !== undefined && session.capabilities.supportsModelSwitch) {
+      await session.setModel(patch.model);
+    }
+    if (patch.mode !== undefined && session.capabilities.supportsModeSwitch) {
+      await session.setMode(patch.mode);
+    }
+  }
+
+  markPendingFork(threadId: string, parentNativeSessionId: string): void {
+    this.getOrCreateRuntime(threadId).pendingForkNativeSessionId = parentNativeSessionId;
+  }
+
+  isBusy(threadId: string): boolean {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined) return false;
+    return (runtime.active !== null && !runtime.active.settled) || runtime.queue.length > 0;
+  }
+
+  async closeSession(threadId: string): Promise<void> {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime !== undefined) await this.runner.closeSession(runtime);
+  }
+
+  async deleteThreadRuntime(threadId: string): Promise<void> {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined) return;
+    runtime.deleted = true;
+    this.runtimes.delete(threadId);
+    this.resolveAndDropQueue(runtime);
+
+    if (runtime.active !== null && !runtime.active.settled) {
+      runtime.active.cancellingStartup = true;
+      runtime.active.openAbort?.abort();
+    }
+    await this.runner.closeSession(runtime);
+    if (runtime.active !== null && !runtime.active.settled) {
+      this.runner.finishNow(runtime, runtime.active, "interrupted", null, true);
+    }
+    runtime.paragraphBuffer.clear();
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    const all = [...this.runtimes.values()];
+    this.runtimes.clear();
+
+    await Promise.allSettled(
+      all.map(async (runtime) => {
+        this.resolveAndDropQueue(runtime);
+        if (runtime.active !== null && !runtime.active.settled) {
+          runtime.active.cancellingStartup = true;
+          runtime.active.openAbort?.abort();
+        }
+        await this.runner.closeSession(runtime);
+        runtime.paragraphBuffer.clear();
+      }),
+    );
+  }
+
+  private getOrCreateRuntime(threadId: string): ThreadRuntime {
+    let runtime = this.runtimes.get(threadId);
+    if (runtime === undefined) {
+      runtime = {
+        threadId,
+        session: null,
+        sessionProfileId: null,
+        sessionCwd: null,
+        sessionSystemPrompt: null,
+        sessionMcpKey: "",
+        eventsTask: null,
+        pendingForkNativeSessionId: null,
+        active: null,
+        queue: [],
+        paragraphBuffer: new ParagraphBuffer({
+          getMode: () => this.projects.getPreferences().streaming,
+          onFlush: (runId, item) => persistFlushedItem(this.unitOfWork, threadId, runId, item),
+        }),
+        draining: false,
+        deleted: false,
+      };
+      this.runtimes.set(threadId, runtime);
+    }
+    return runtime;
+  }
+
+  private async drainQueue(runtime: ThreadRuntime): Promise<void> {
+    if (runtime.draining || runtime.active !== null || runtime.deleted || this.shuttingDown) return;
+    const next = runtime.queue.shift();
+    if (next === undefined) return;
+    next.cleanupQueueAbort?.();
+
+    const thread = this.store.getThread(runtime.threadId);
+    const run = this.store.getRun(next.runId);
+    if (thread === null || run === null) {
+      next.resolveTeam?.(interruptedOutcome(next.runId));
+      return;
+    }
+
+    runtime.draining = true;
+    const active = createActiveTurn(
+      run.id,
+      thread.model,
+      thread.mode,
+      next.teamOptions,
+      next.resolveTeam,
+    );
+    runtime.active = active;
+    this.queueStore.markStarting(thread.id, run.id, runtime.queue.length);
+
+    try {
+      await this.runner.startRun(runtime, next, active);
+    } finally {
+      runtime.draining = false;
+      if (
+        runtime.active === null &&
+        runtime.queue.length > 0 &&
+        !runtime.deleted &&
+        !this.shuttingDown
+      ) {
+        void this.drainQueue(runtime);
+      }
+    }
+  }
+
+  private cancelPendingRuns(runtime: ThreadRuntime, cancelled: PendingRun[]): void {
+    for (const pending of cancelled) pending.cleanupQueueAbort?.();
+    this.queueStore.cancelRuns(
+      runtime.threadId,
+      cancelled.map((pending) => pending.runId),
+      runtime.queue.length,
+    );
+    for (const pending of cancelled) {
+      pending.resolveTeam?.(interruptedOutcome(pending.runId));
+    }
+  }
+
+  private resolveAndDropQueue(runtime: ThreadRuntime): void {
+    const queued = runtime.queue.splice(0);
+    for (const pending of queued) {
+      pending.cleanupQueueAbort?.();
+      pending.resolveTeam?.(interruptedOutcome(pending.runId));
+    }
+  }
+}
+
+function interruptedOutcome(runId: string): TeamTurnOutcome {
+  return { runId, status: "interrupted", finalText: "", failure: null, tokens: null };
+}

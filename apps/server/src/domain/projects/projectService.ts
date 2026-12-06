@@ -1,0 +1,229 @@
+import {
+  ConflictError,
+  DEFAULT_PREFERENCES,
+  NotFoundError,
+  PreferencesSchema,
+  ProjectSchema,
+  ValidationError,
+  type Preferences,
+  type Project,
+  type RpcParams,
+  type RpcResult,
+  type ShellEvent,
+  type ThreadEvent,
+  type ThreadStatus,
+} from "@chorus/core";
+
+import type { Store } from "@/domain/persistence/store.js";
+import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+
+import type { ProjectServicePort, WorkspaceFilesPort } from "./projectPorts.js";
+
+export const PREFERENCES_KEY = "preferences";
+const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
+  "starting",
+  "running",
+  "waiting",
+]);
+
+export interface ProjectServiceDeps {
+  store: Store;
+  unitOfWork: UnitOfWork;
+  files: WorkspaceFilesPort;
+  clock?: () => string;
+  newId?: () => string;
+}
+
+/** Manages registered workspace projects, workspace file lookups, and user preferences. */
+export class ProjectService implements ProjectServicePort {
+  private readonly store: Store;
+  private readonly unitOfWork: UnitOfWork;
+  private readonly files: WorkspaceFilesPort;
+  private readonly clock: () => string;
+  private readonly newId: () => string;
+
+  constructor(deps: ProjectServiceDeps) {
+    this.store = deps.store;
+    this.unitOfWork = deps.unitOfWork;
+    this.files = deps.files;
+    this.clock = deps.clock ?? (() => new Date().toISOString());
+    this.newId = deps.newId ?? (() => crypto.randomUUID());
+  }
+
+  async addProject(params: RpcParams<"projects.add">): Promise<Project> {
+    const normalizedPath = normalizeProjectPath(params.path);
+    if (normalizedPath === "") {
+      throw new ValidationError("Project path must not be empty");
+    }
+    const exists = await this.files.directoryExists(normalizedPath);
+    if (!exists) {
+      throw new ValidationError(`Directory does not exist: "${normalizedPath}"`);
+    }
+
+    const canonical = canonicalPathKey(normalizedPath);
+    const derivedName = params.name?.trim() || basenameOf(normalizedPath);
+    if (derivedName === "") {
+      throw new ValidationError("Project name must not be empty");
+    }
+
+    return this.unitOfWork.run((tx) => {
+      const duplicate = tx
+        .listProjects()
+        .find((existing) => canonicalPathKey(existing.path) === canonical);
+      if (duplicate !== undefined) {
+        throw new ConflictError(`Project "${duplicate.name}" is already registered at that path`);
+      }
+
+      const now = this.clock();
+      const project = ProjectSchema.parse({
+        id: this.newId(),
+        name: derivedName,
+        path: normalizedPath,
+        checkCommand: null,
+        defaultModel: null,
+        defaultMode: "ask",
+        createdAt: now,
+        updatedAt: now,
+      });
+      const event: ShellEvent = { type: "project.upserted", project };
+      tx.putProject(project);
+      tx.appendEvent("shell", event);
+      return project;
+    });
+  }
+
+  updateProject(params: RpcParams<"projects.update">): Project {
+    return this.unitOfWork.run((tx) => {
+      const existing = tx.getProject(params.projectId);
+      if (existing === null) throw new NotFoundError("Project", params.projectId);
+
+      const { patch } = params;
+      if (patch.name !== undefined && patch.name.trim() === "") {
+        throw new ValidationError("Project name must not be empty");
+      }
+
+      const updated = ProjectSchema.parse({
+        ...existing,
+        ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+        ...(patch.checkCommand !== undefined ? { checkCommand: patch.checkCommand } : {}),
+        ...(patch.defaultModel !== undefined ? { defaultModel: patch.defaultModel } : {}),
+        ...(patch.defaultMode !== undefined ? { defaultMode: patch.defaultMode } : {}),
+        updatedAt: this.clock(),
+      });
+      const event: ShellEvent = { type: "project.upserted", project: updated };
+      tx.putProject(updated);
+      tx.appendEvent("shell", event);
+      return updated;
+    });
+  }
+
+  removeProject(params: RpcParams<"projects.remove">): { ok: true } {
+    this.unitOfWork.run((tx) => {
+      const existing = tx.getProject(params.projectId);
+      if (existing === null) throw new NotFoundError("Project", params.projectId);
+
+      const threads = tx.listThreads({ projectId: params.projectId, includeArchived: true });
+      const activeThread = threads.find((thread) => ACTIVE_THREAD_STATUSES.has(thread.status));
+      if (activeThread !== undefined) {
+        throw new ConflictError(
+          `Cannot remove project "${existing.name}" while thread "${activeThread.id}" is ${activeThread.status}`,
+        );
+      }
+
+      const activeTeams = tx.listTeamRuns({ projectId: params.projectId, activeOnly: true });
+      if (activeTeams.length > 0) {
+        throw new ConflictError(
+          `Cannot remove project "${existing.name}" while a team run is active`,
+        );
+      }
+
+      for (const thread of threads) {
+        tx.deleteThread(thread.id);
+        const threadRemoved: ThreadEvent = { type: "thread.removed", threadId: thread.id };
+        tx.appendEvent(`thread:${thread.id}`, threadRemoved);
+        if (!thread.archived) {
+          const shellRemoved: ShellEvent = { type: "thread.removed", threadId: thread.id };
+          tx.appendEvent("shell", shellRemoved);
+        }
+      }
+
+      tx.deleteProject(params.projectId);
+      const event: ShellEvent = { type: "project.removed", projectId: params.projectId };
+      tx.appendEvent("shell", event);
+    });
+    return { ok: true };
+  }
+
+  listProjects(): Project[] {
+    return this.store.listProjects();
+  }
+
+  resolveCwd(projectId: string, threadId?: string): string {
+    const project = this.store.getProject(projectId);
+    if (project === null) throw new NotFoundError("Project", projectId);
+    if (threadId === undefined) return project.path;
+
+    const thread = this.store.getThread(threadId);
+    if (thread === null) throw new NotFoundError("Thread", threadId);
+    if (thread.projectId !== projectId) {
+      throw new ValidationError(`Thread "${threadId}" does not belong to project "${projectId}"`);
+    }
+    return thread.worktree !== null ? thread.worktree.path : project.path;
+  }
+
+  async searchFiles(params: RpcParams<"files.search">): Promise<RpcResult<"files.search">> {
+    const cwd = this.resolveCwd(params.projectId, params.threadId);
+    return this.files.searchFiles(cwd, params.query, params.limit);
+  }
+
+  async readFile(params: RpcParams<"files.read">): Promise<RpcResult<"files.read">> {
+    const cwd = this.resolveCwd(params.projectId, params.threadId);
+    return this.files.readFile(cwd, params.path);
+  }
+
+  getPreferences(): Preferences {
+    return this.store.getValue(PREFERENCES_KEY, PreferencesSchema) ?? cloneDefaultPreferences();
+  }
+
+  updatePreferences(params: RpcParams<"preferences.update">): Preferences {
+    return this.unitOfWork.run((tx) => {
+      const current = tx.getValue(PREFERENCES_KEY, PreferencesSchema) ?? cloneDefaultPreferences();
+      const merged: Record<string, unknown> = { ...current };
+      for (const [key, value] of Object.entries(params.patch)) {
+        if (value !== undefined) merged[key] = value;
+      }
+      const parsed = PreferencesSchema.safeParse(merged);
+      if (!parsed.success) {
+        const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+        throw new ValidationError(`Invalid preferences: ${message}`);
+      }
+      tx.setValue(PREFERENCES_KEY, parsed.data);
+      return parsed.data;
+    });
+  }
+}
+
+function cloneDefaultPreferences(): Preferences {
+  return {
+    ...DEFAULT_PREFERENCES,
+    remote: { ...DEFAULT_PREFERENCES.remote },
+  };
+}
+
+function normalizeProjectPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  if (/^[a-zA-Z]:[\\/]+$/.test(trimmed)) return `${trimmed.slice(0, 2)}${trimmed[2]}`;
+  if (/^[\\/]+$/.test(trimmed)) return trimmed[0] ?? "/";
+  return trimmed.replace(/[\\/]+$/, "");
+}
+
+function canonicalPathKey(filePath: string): string {
+  const normalized = normalizeProjectPath(filePath).replace(/\\/g, "/");
+  return /^[a-zA-Z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
+function basenameOf(filePath: string): string {
+  const segments = filePath.split(/[\\/]+/).filter((part) => part !== "");
+  return segments.at(-1) ?? filePath;
+}
