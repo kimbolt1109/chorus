@@ -53,6 +53,17 @@
   place-items: center;
 }
 
+/*
+  Routes whose content fills the outlet (thread, team): the route owns its own scroll
+  regions, so the outlet must not scroll and must not centre anything.
+*/
+.outlet--fill {
+  display: flex;
+  flex-direction: column;
+  place-items: stretch;
+  overflow: hidden;
+}
+
 .route-home {
   width: auto;
 }

@@ -3,14 +3,6 @@
   Component rules follow docs/design/studio/screens.css; the shell layout stays in AppShell.css.
 */
 
-/* A full-height route fills the outlet as a column: the transcript scrolls, the foot stays. */
-.outlet--fill {
-  display: flex;
-  flex-direction: column;
-  place-items: stretch;
-  overflow: hidden;
-}
-
 .thread {
   flex: 1;
   min-height: 0;

@@ -1,30 +1,11 @@
-import { Link } from "@/features/routing/Link";
+﻿import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
-import { useTeamRun } from "@/features/sync/useTeamRun";
+import { TeamView } from "@/features/team/TeamView";
 import { ThreadView } from "@/features/thread/ThreadView";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { EmptyState } from "@/ui/display/EmptyState";
-
-function TeamPlaceholder({ runId }: { runId: string }) {
-  const { data, endReason } = useTeamRun(runId);
-  return (
-    <EmptyState
-      title={endReason === "removed" ? "Team run unavailable" : data?.run.goal || "Team run"}
-      icon="team"
-      description={
-        endReason === "removed"
-          ? "This team run is no longer available."
-          : endReason === "error"
-            ? "Can't load this team run right now. Retrying…"
-            : endReason === "closed"
-              ? "The team run connection closed."
-              : "The team workspace will appear here."
-      }
-    />
-  );
-}
 
 export function RouteContent({
   route,
@@ -57,7 +38,7 @@ export function RouteContent({
     case "thread":
       return <ThreadView threadId={route.threadId} />;
     case "team":
-      return <TeamPlaceholder runId={route.runId} />;
+      return <TeamView runId={route.runId} />;
     case "settings":
       return (
         <EmptyState
