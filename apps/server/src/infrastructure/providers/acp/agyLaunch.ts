@@ -5,9 +5,6 @@ import type { LaunchContext, LaunchSpec } from "@/infrastructure/providers/acp/a
 
 export const AGY_APP_DATA_DIR = "antigravity-acp";
 
-/** Variables that would redirect agy's profile or sign-in storage; Chorus never sets them. */
-const REMOVED_ENV = new Set(["GEMINI_HOME", "AGY_ACP_FORCE_FILE_STORAGE", "SSH_CONNECTION"]);
-
 /**
  * The private profile directory for one profile and permission level. It is keyed by both so a
  * session always resumes from the directory that created it; agy keeps its conversations there.
@@ -31,6 +28,7 @@ export function prepareAgyProfile(dataDir: string, profileId: string, level: str
   return profileDir;
 }
 
+/** The user's environment is passed through as it is (docs/adr/008-acp-sign-in-and-agy-environment.md). */
 export function buildAgyLaunch(context: LaunchContext): LaunchSpec {
   const level = context.mode.level;
   if (level === null) throw new Error("agy needs a permission level to pick its private profile");
@@ -39,7 +37,6 @@ export function buildAgyLaunch(context: LaunchContext): LaunchSpec {
     command: context.binary,
     args: ["acp", "--gemini-dir", profileDir, "--app-data-dir", AGY_APP_DATA_DIR],
     env: { ...context.deps.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
-    removeEnv: (key) => REMOVED_ENV.has(key.toUpperCase()),
   };
 }
 

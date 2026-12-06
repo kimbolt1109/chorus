@@ -12,6 +12,7 @@ import {
   EventLog,
   SESSION_CWD,
   agyProfile,
+  agySpawn,
   createHarness,
   exitCodes,
   openOptions,
@@ -50,7 +51,11 @@ async function finish(harness: Harness, session: ProviderSession, log: EventLog)
 
 describe("agy over ACP: cold init and session/new", () => {
   it("opens a session on a private strict profile and reports its native id", async () => {
-    const harness = start({ transcripts: ["init-session-new"] });
+    const harness = start({
+      transcripts: ["init-session-new"],
+      spawns: [agySpawn("strict")],
+      env: { GEMINI_HOME: "/home/me/.gemini", SSH_CONNECTION: "10.0.0.1 22 10.0.0.2 22" },
+    });
     const { session, log } = await open(
       harness,
       openOptions({ model: { model: "gemini-4-neon", effort: "high" } }),
@@ -68,10 +73,10 @@ describe("agy over ACP: cold init and session/new", () => {
     ]);
     expect(spawn?.cwd).toBe(SESSION_CWD);
     expect(spawn?.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
-    for (const name of ["GEMINI_HOME", "AGY_ACP_FORCE_FILE_STORAGE", "SSH_CONNECTION"]) {
-      expect(spawn?.removeEnv?.(name)).toBe(true);
-    }
-    expect(spawn?.removeEnv?.("PATH")).toBe(false);
+    expect(spawn?.env.GEMINI_HOME).toBe("/home/me/.gemini");
+    expect(spawn?.env.SSH_CONNECTION).toBe("10.0.0.1 22 10.0.0.2 22");
+    expect(spawn?.env.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+    expect(spawn?.removeEnv).toBeUndefined();
     const settings = JSON.parse(
       readFileSync(join(profileDir, "antigravity-acp", "settings.json"), "utf8"),
     ) as unknown;
@@ -97,20 +102,23 @@ describe("agy over ACP: cold init and session/new", () => {
       { mode: "auto", level: "request-review", transcript: "mode-auto" },
     ] as const;
     for (const { mode, level, transcript } of cases) {
-      const harness = start({ transcripts: [transcript] });
+      const harness = start({ transcripts: [transcript], spawns: [agySpawn(level)] });
       const { session, log } = await open(
         harness,
         openOptions({ mode, model: { model: "gemini-4-neon", effort: "high" } }),
       );
-      expect(harness.spawned[0]?.args[2]).toBe(join(harness.dataDir, "agy", "agy-main", level));
       await finish(harness, session, log);
+      expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
     }
   });
 });
 
 describe("agy over ACP: a plain prompt with config changes", () => {
   it("applies model and effort, streams the reply and reports tokens", async () => {
-    const harness = start({ transcripts: ["plain-prompt-and-config"] });
+    const harness = start({
+      transcripts: ["plain-prompt-and-config"],
+      spawns: [agySpawn("strict")],
+    });
     const { session, log } = await open(
       harness,
       openOptions({ model: { model: "gemini-4-hydrogen", effort: "low" } }),
@@ -141,7 +149,7 @@ describe("agy over ACP: a plain prompt with config changes", () => {
   });
 
   it("switches the model between turns with session/set_config_option", async () => {
-    const harness = start({ transcripts: ["set-model-midsession"] });
+    const harness = start({ transcripts: ["set-model-midsession"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(
       harness,
       openOptions({ model: { model: "gemini-4-hydrogen", effort: "low" } }),
@@ -156,17 +164,41 @@ describe("agy over ACP: a plain prompt with config changes", () => {
     expect(sessionContractViolations(log.events, { turns: 1 })).toEqual([]);
   });
 
+  it("refuses a model the agent does not offer and still runs the next turn", async () => {
+    const harness = start({
+      transcripts: ["plain-prompt-and-config"],
+      spawns: [agySpawn("strict")],
+    });
+    const { session, log } = await open(
+      harness,
+      openOptions({ model: { model: "gemini-4-hydrogen", effort: "low" } }),
+    );
+    await expect(session.setModel({ model: "no-such-model" })).rejects.toThrow(ValidationError);
+
+    await session.startTurn({
+      text: promptTexts("plain-prompt-and-config")[0] ?? "",
+      attachments: [],
+    });
+    expect(await log.terminal()).toMatchObject({ status: "completed", sessionReusable: true });
+    await finish(harness, session, log);
+    expect(sessionContractViolations(log.events, { turns: 1 })).toEqual([]);
+  });
+
   it("accepts an agy model id with the effort baked in", async () => {
-    const harness = start({ transcripts: ["plain-config-only"] });
+    const harness = start({ transcripts: ["plain-config-only"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(
       harness,
       openOptions({ model: { model: "gemini-4-hydrogen-low" } }),
     );
     await finish(harness, session, log);
+    expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 
   it("rejects a model the agent does not offer and leaves no child process", async () => {
-    const harness = start({ transcripts: ["plain-prompt-and-config"] });
+    const harness = start({
+      transcripts: ["plain-prompt-and-config"],
+      spawns: [agySpawn("strict")],
+    });
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     await expect(adapter.open(openOptions({ model: { model: "no-such-model" } }))).rejects.toThrow(
       ValidationError,
@@ -176,153 +208,9 @@ describe("agy over ACP: a plain prompt with config changes", () => {
   });
 });
 
-describe("agy over ACP: permission round trip", () => {
-  it("shows a file write without asking under request-review, then asks for a command", async () => {
-    const harness = start({ transcripts: ["permission-roundtrip"] });
-    const { session, log } = await open(harness, openOptions({ mode: "edits" }));
-    const [writePrompt, commandPrompt] = promptTexts("permission-roundtrip");
-
-    await session.startTurn({ text: writePrompt ?? "", attachments: [] });
-    expect(await log.terminal(1)).toMatchObject({ status: "completed" });
-    expect(log.of("request.opened")).toHaveLength(0);
-    const change = log.items().find((item) => item.type === "file_change");
-    expect(change).toMatchObject({ status: "completed" });
-    expect(change?.type === "file_change" ? change.changes : []).toEqual([
-      {
-        path: "C:\\lab\\agy\\hello.txt",
-        kind: "add",
-        diff: "--- /dev/null\n+++ b/C:/lab/agy/hello.txt\n@@ -0,0 +1,1 @@\n+hi\n",
-      },
-    ]);
-
-    await session.startTurn({ text: commandPrompt ?? "", attachments: [] });
-    const opened = await log.waitFor((event) => event.type === "request.opened");
-    if (opened.type !== "request.opened" || opened.request.kind !== "approval") {
-      throw new Error("expected an approval");
-    }
-    expect(opened.request).toMatchObject({
-      subject: "command",
-      title: "node --version",
-      detail: "node --version",
-      options: [
-        { id: "allow", label: "Allow", kind: "allow_once" },
-        { id: "deny", label: "Deny", kind: "reject_once" },
-      ],
-    });
-    await session.respond(opened.request.id, { type: "option", optionId: "allow" });
-    expect(await log.terminal(2)).toMatchObject({ status: "completed" });
-
-    const resolved = log.of("request.resolved");
-    expect(resolved).toEqual([
-      { type: "request.resolved", requestId: opened.request.id, outcome: "answered" },
-    ]);
-    const command = log.items().find((item) => item.type === "command");
-    expect(command).toMatchObject({
-      command: "node --version",
-      status: "completed",
-      exitCode: 0,
-    });
-    expect(command?.type === "command" ? command.outputPreview : "").toContain("v24.17.0");
-    await finish(harness, session, log);
-    expect(sessionContractViolations(log.events, { turns: 2 })).toEqual([]);
-  });
-
-  it("rejects an answer to a request that is not open", async () => {
-    const harness = start({ transcripts: ["init-session-new"] });
-    const { session, log } = await open(
-      harness,
-      openOptions({ model: { model: "gemini-4-neon", effort: "high" } }),
-    );
-    await expect(session.respond("no-such-request", { type: "decline" })).rejects.toThrow(
-      ValidationError,
-    );
-    await finish(harness, session, log);
-  });
-});
-
-describe("agy over ACP: rejecting under strict", () => {
-  it("declines a file write and a command, and the tool calls fail", async () => {
-    const harness = start({ transcripts: ["permission-reject-strict"] });
-    const { session, log } = await open(harness, openOptions({ mode: "ask" }));
-    const [writePrompt, commandPrompt] = promptTexts("permission-reject-strict");
-
-    await session.startTurn({ text: writePrompt ?? "", attachments: [] });
-    const first = await log.waitFor((event) => event.type === "request.opened");
-    if (first.type !== "request.opened") throw new Error("unreachable");
-    expect(first.request).toMatchObject({ kind: "approval", subject: "file_change" });
-    await session.respond(first.request.id, { type: "decline" });
-    expect(await log.terminal(1)).toMatchObject({ status: "completed" });
-
-    await session.startTurn({ text: commandPrompt ?? "", attachments: [] });
-    const second = await log.waitFor((event) => event.type === "request.opened", {
-      from: log.events.length - 1,
-    });
-    if (second.type !== "request.opened") throw new Error("unreachable");
-    await session.respond(second.request.id, { type: "option", optionId: "deny" });
-    expect(await log.terminal(2)).toMatchObject({ status: "completed" });
-
-    const statuses = log
-      .items()
-      .flatMap((item) => (item.type === "assistant_message" ? [] : [item.status]));
-    expect(statuses).toEqual(["failed", "failed"]);
-    await finish(harness, session, log);
-    expect(sessionContractViolations(log.events, { turns: 2 })).toEqual([]);
-  });
-});
-
-describe("agy over ACP: cancel mid-turn", () => {
-  it("interrupts a stream, a pending permission, and keeps the session usable", async () => {
-    const harness = start({ transcripts: ["cancel-midturn"] });
-    const { session, log } = await open(harness, openOptions({ mode: "ask" }));
-    const [streamPrompt, commandPrompt, okPrompt] = promptTexts("cancel-midturn");
-
-    await session.startTurn({ text: streamPrompt ?? "", attachments: [] });
-    await log.waitFor(
-      (event) => event.type === "item.updated" && event.item.type === "assistant_message",
-    );
-    await session.interrupt();
-    expect(await log.terminal(1)).toMatchObject({ status: "interrupted", sessionReusable: true });
-    const streamed = log.items().find((item) => item.type === "assistant_message");
-    expect(streamed).toMatchObject({ streaming: false, status: "interrupted" });
-
-    await session.startTurn({ text: commandPrompt ?? "", attachments: [] });
-    const opened = await log.waitFor((event) => event.type === "request.opened");
-    if (opened.type !== "request.opened") throw new Error("unreachable");
-    await session.interrupt();
-    expect(await log.terminal(2)).toMatchObject({ status: "interrupted" });
-    expect(log.of("request.resolved")).toEqual([
-      { type: "request.resolved", requestId: opened.request.id, outcome: "cancelled" },
-    ]);
-    await expect(
-      session.respond(opened.request.id, { type: "option", optionId: "allow" }),
-    ).rejects.toThrow(/already resolved/);
-
-    await session.startTurn({ text: okPrompt ?? "", attachments: [] });
-    expect((await log.terminal(3)).status).toBe("completed");
-    const reply = log
-      .items()
-      .filter((item) => item.type === "assistant_message")
-      .at(-1);
-    expect(reply).toMatchObject({ text: "OK" });
-    await finish(harness, session, log);
-    expect(sessionContractViolations(log.events, { turns: 3 })).toEqual([]);
-  });
-
-  it("does nothing when interrupted with no turn running", async () => {
-    const harness = start({ transcripts: ["init-session-new"] });
-    const { session, log } = await open(
-      harness,
-      openOptions({ model: { model: "gemini-4-neon", effort: "high" } }),
-    );
-    await session.interrupt();
-    await finish(harness, session, log);
-    expect(log.of("turn.terminal")).toHaveLength(0);
-  });
-});
-
 describe("agy over ACP: resume, fork and close", () => {
   it("resumes with session/resume, re-applies the stored model and keeps the context", async () => {
-    const harness = start({ transcripts: ["resume-and-prompt"] });
+    const harness = start({ transcripts: ["resume-and-prompt"], spawns: [agySpawn("strict")] });
     const nativeSessionId = "d2f7bfb4-25d7-4626-a54e-415c79977069";
     const { session, log } = await open(
       harness,
@@ -336,7 +224,7 @@ describe("agy over ACP: resume, fork and close", () => {
   });
 
   it("forks a session into a new native session", async () => {
-    const harness = start({ transcripts: ["fork-session"] });
+    const harness = start({ transcripts: ["fork-session"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(
       harness,
       openOptions({
@@ -347,10 +235,14 @@ describe("agy over ACP: resume, fork and close", () => {
     expect(session.nativeSessionId()).toBe("c99e9e0f-574b-4ee2-b3f3-c95edbe63e29");
     expect(session.capabilities.supportsFork).toBe(true);
     await finish(harness, session, log);
+    expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 
   it("fails open with the agent's error when the session id is unknown", async () => {
-    const harness = start({ transcripts: ["resume-unknown-session"] });
+    const harness = start({
+      transcripts: ["resume-unknown-session"],
+      spawns: [agySpawn("strict")],
+    });
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     const attempt = adapter.open(
       openOptions({
@@ -364,7 +256,7 @@ describe("agy over ACP: resume, fork and close", () => {
   });
 
   it("closes more than once without error and ends the events", async () => {
-    const harness = start({ transcripts: ["init-session-new"] });
+    const harness = start({ transcripts: ["init-session-new"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(
       harness,
       openOptions({ model: { model: "gemini-4-neon", effort: "high" } }),
@@ -373,6 +265,7 @@ describe("agy over ACP: resume, fork and close", () => {
     await session.close();
     await log.ended;
     expect(log.of("session.updated").at(-1)?.status).toBe("stopped");
+    expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 });
 
@@ -380,6 +273,7 @@ describe("agy over ACP: concurrent sessions and the system prompt append", () =>
   it("runs two sessions in separate processes and appends the role prompt to one", async () => {
     const harness = start({
       transcripts: ["concurrent-session-with-system-prompt", "concurrent-session-plain"],
+      spawns: [agySpawn("strict"), agySpawn("strict")],
     });
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     const [first, second] = await Promise.all([
@@ -419,7 +313,10 @@ describe("agy over ACP: concurrent sessions and the system prompt append", () =>
 
 describe("agy over ACP: quota exhausted as chat text", () => {
   it("turns the in-band quota message into a usage_limit failure with a reset time", async () => {
-    const harness = start({ transcripts: ["quota-exhausted-gemini"] });
+    const harness = start({
+      transcripts: ["quota-exhausted-gemini"],
+      spawns: [agySpawn("strict")],
+    });
     const { session, log } = await open(
       harness,
       openOptions({ model: { model: "gemini-4-hydrogen", effort: "low" } }),

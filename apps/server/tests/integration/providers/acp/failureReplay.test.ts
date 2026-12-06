@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ConflictError, ProviderError, UnsupportedError, type ProviderSession } from "@chorus/core";
+import {
+  ConflictError,
+  ProviderError,
+  UnsupportedError,
+  ValidationError,
+  type ProviderSession,
+} from "@chorus/core";
 
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import type { AcpTimeouts } from "@/infrastructure/providers/acp/acpTimeouts.js";
@@ -9,6 +15,7 @@ import { sessionContractViolations } from "@tests/support/sessionContract.js";
 import {
   EventLog,
   agyProfile,
+  agySpawn,
   createHarness,
   exitCodes,
   openOptions,
@@ -48,7 +55,7 @@ const PONG = (): string => promptTexts("plain-prompt-and-config")[0] ?? "";
 
 describe("a crash mid-turn", () => {
   it("fails the turn with the redacted stderr tail, marks the session unusable and ends events", async () => {
-    const harness = start({ transcripts: ["crash-midturn"] });
+    const harness = start({ transcripts: ["crash-midturn"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness);
     await session.startTurn({ text: PONG(), attachments: [] });
     const terminal = await log.terminal();
@@ -74,7 +81,7 @@ describe("a crash mid-turn", () => {
   });
 
   it("rejects further turns once the session ended", async () => {
-    const harness = start({ transcripts: ["crash-midturn"] });
+    const harness = start({ transcripts: ["crash-midturn"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness);
     await session.startTurn({ text: PONG(), attachments: [] });
     await log.ended;
@@ -86,7 +93,7 @@ describe("a crash mid-turn", () => {
 
 describe("a startup failure", () => {
   it("rejects open with the redacted stderr and leaves no child process", async () => {
-    const harness = start({ transcripts: ["startup-crash"] });
+    const harness = start({ transcripts: ["startup-crash"], spawns: [agySpawn("strict")] });
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     const failure = await adapter.open(HYDROGEN).catch((error: unknown) => error);
 
@@ -101,6 +108,7 @@ describe("a startup failure", () => {
   it("reports a sign-in prompt on stdout as an auth failure", async () => {
     const harness = start({
       transcripts: ["startup-crash"],
+      spawns: [agySpawn("strict")],
       decorate: (proc) =>
         withStdoutNoise(proc, [
           "Open the following link to authenticate the ACP server: https://accounts.example/o?code=SECRET",
@@ -114,7 +122,7 @@ describe("a startup failure", () => {
   });
 
   it("rejects when the executable cannot be started", async () => {
-    const harness = start({ transcripts: [] });
+    const harness = start({ transcripts: [], spawns: [] });
     harness.deps.spawn = () => {
       throw new Error("spawn must not be reached");
     };
@@ -126,7 +134,7 @@ describe("a startup failure", () => {
   });
 
   it("stops opening when the abort signal fires and kills the child", async () => {
-    const harness = start({ transcripts: ["startup-stall"] });
+    const harness = start({ transcripts: ["startup-stall"], spawns: [agySpawn("strict")] });
     const controller = new AbortController();
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     const attempt = adapter.open({ ...HYDROGEN, signal: controller.signal });
@@ -136,7 +144,7 @@ describe("a startup failure", () => {
   });
 
   it("does not spawn when the signal is already aborted", async () => {
-    const harness = start({ transcripts: ["startup-stall"] });
+    const harness = start({ transcripts: ["startup-stall"], spawns: [] });
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     await expect(adapter.open({ ...HYDROGEN, signal: AbortSignal.abort() })).rejects.toThrow(
       /aborted/,
@@ -147,7 +155,7 @@ describe("a startup failure", () => {
 
 describe("a hung or unresponsive agent", () => {
   it("fails a prompt that gets no update for the idle timeout", async () => {
-    const harness = start({ transcripts: ["unanswered-prompt"] });
+    const harness = start({ transcripts: ["unanswered-prompt"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness, HYDROGEN, { idleMs: 200, commandMs: 400 });
     await session.startTurn({ text: PONG(), attachments: [] });
     const terminal = await log.terminal();
@@ -160,7 +168,7 @@ describe("a hung or unresponsive agent", () => {
   });
 
   it("ends an interrupted turn itself when the agent never answers session/cancel", async () => {
-    const harness = start({ transcripts: ["unanswered-prompt"] });
+    const harness = start({ transcripts: ["unanswered-prompt"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness, HYDROGEN, { cancelGraceMs: 200 });
     await session.startTurn({ text: PONG(), attachments: [] });
     await log.waitFor((event) => event.type === "item.updated");
@@ -172,8 +180,19 @@ describe("a hung or unresponsive agent", () => {
     expect(sessionContractViolations(log.events, { turns: 1 })).toEqual([]);
   });
 
+  it("refuses a model the agent does not offer while a turn runs, and the turn is unaffected", async () => {
+    const harness = start({ transcripts: ["unanswered-prompt"], spawns: [agySpawn("strict")] });
+    const { session, log } = await open(harness);
+    await session.startTurn({ text: PONG(), attachments: [] });
+    await expect(session.setModel({ model: "no-such-model" })).rejects.toThrow(ValidationError);
+    expect(log.of("turn.terminal")).toEqual([]);
+    await session.close();
+    await log.ended;
+    expect(sessionContractViolations(log.events, { turns: 1 })).toEqual([]);
+  });
+
   it("refuses a second turn while one runs, and close settles the running turn", async () => {
-    const harness = start({ transcripts: ["unanswered-prompt"] });
+    const harness = start({ transcripts: ["unanswered-prompt"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness);
     await session.startTurn({ text: PONG(), attachments: [] });
     await expect(session.startTurn({ text: "second", attachments: [] })).rejects.toThrow(
@@ -191,7 +210,7 @@ describe("a hung or unresponsive agent", () => {
 
 describe("errors and noise from the agent", () => {
   it("classifies a JSON-RPC error on session/prompt as an auth failure and keeps the session", async () => {
-    const harness = start({ transcripts: ["prompt-auth-error"] });
+    const harness = start({ transcripts: ["prompt-auth-error"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness);
     await session.startTurn({ text: PONG(), attachments: [] });
     const terminal = await log.terminal();
@@ -206,6 +225,7 @@ describe("errors and noise from the agent", () => {
   it("skips non-JSON stdout lines and non-object frames without disturbing the session", async () => {
     const harness = start({
       transcripts: ["noisy-handshake"],
+      spawns: [agySpawn("strict")],
       decorate: (proc) =>
         withStdoutNoise(proc, [
           "Open the following link to authenticate the ACP server: https://accounts.example/o?code=SECRET",
@@ -221,10 +241,14 @@ describe("errors and noise from the agent", () => {
     await session.close();
     await log.ended;
     expect(await exitCodes(harness)).toEqual([0]);
+    expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 
   it("answers a permission request that arrives with no turn open as cancelled", async () => {
-    const harness = start({ transcripts: ["late-permission-request"] });
+    const harness = start({
+      transcripts: ["late-permission-request"],
+      spawns: [agySpawn("strict")],
+    });
     const { session, log } = await open(harness);
     await session.startTurn({ text: PONG(), attachments: [] });
     await log.terminal();
@@ -233,12 +257,13 @@ describe("errors and noise from the agent", () => {
     await session.close();
     await log.ended;
     expect(await exitCodes(harness)).toEqual([0]);
+    expect(sessionContractViolations(log.events, { turns: 1 })).toEqual([]);
   });
 });
 
 describe("capabilities guard the unsupported calls", () => {
   it("rejects steer and setMode with UnsupportedError on agy", async () => {
-    const harness = start({ transcripts: ["init-session-new"] });
+    const harness = start({ transcripts: ["init-session-new"], spawns: [agySpawn("strict")] });
     const { session, log } = await open(harness, NEUTRAL);
     const input = { text: "x", attachments: [] };
     await expect(session.steer(input)).rejects.toThrow(UnsupportedError);
@@ -252,10 +277,11 @@ describe("capabilities guard the unsupported calls", () => {
     });
     await session.close();
     await log.ended;
+    expect(sessionContractViolations(log.events, { turns: 0 })).toEqual([]);
   });
 
   it("rejects a permission mode agy does not enforce, before spawning", async () => {
-    const harness = start({ transcripts: ["init-session-new"] });
+    const harness = start({ transcripts: ["init-session-new"], spawns: [] });
     const adapter = createAcpAdapter(agyProfile(), harness.deps);
     await expect(adapter.open({ ...NEUTRAL, mode: "plan" })).rejects.toThrow(/not supported/);
     expect(harness.spawned).toHaveLength(0);

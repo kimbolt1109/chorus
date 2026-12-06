@@ -17,7 +17,7 @@ export interface ToolCallFacts {
   paths?: string[];
 }
 
-export interface FileDiff {
+interface FileDiff {
   path: string;
   oldText: string | null;
   newText: string;

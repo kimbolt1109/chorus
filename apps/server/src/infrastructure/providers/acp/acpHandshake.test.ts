@@ -6,24 +6,17 @@ import {
 } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import type { CliExit, CliProcess } from "@/infrastructure/process/cliProcess.js";
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
-import {
-  EMPTY_CONFIG,
-  parseSessionConfig,
-  withCurrent,
-} from "@/infrastructure/providers/acp/acpConfig.js";
+import { EMPTY_CONFIG } from "@/infrastructure/providers/acp/acpConfig.js";
 import { genericFlavor, type ModeMapping } from "@/infrastructure/providers/acp/acpFlavor.js";
 import {
-  applySelection,
-  SelectionKeeper,
-  explainStartupFailure,
   performHandshake,
   readyEvent,
   toAcpMcpServers,
   type RequestFn,
 } from "@/infrastructure/providers/acp/acpHandshake.js";
-import { SessionSetupSchema, type AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
+import type { AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
+import { SelectionKeeper } from "@/infrastructure/providers/acp/acpSelection.js";
 import { agyFlavor } from "@/infrastructure/providers/acp/agyFlavor.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 
@@ -211,6 +204,17 @@ describe("performHandshake", () => {
     expect((failure as ProviderError).failure.message).toContain("session/resume failed");
   });
 
+  it("keeps the failure message within the limit when the agent sends a huge error", async () => {
+    const agent = scriptedAgent({
+      "session/new": new JsonRpcError(-32603, "boom ".repeat(5000)),
+    });
+    const failure = await handshake(agent, options()).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ProviderError);
+    const { message } = (failure as ProviderError).failure;
+    expect(message.startsWith("session/new failed: boom")).toBe(true);
+    expect(message.length).toBeLessThanOrEqual(4096);
+  });
+
   it("rejects an unreadable initialize result", async () => {
     const agent = scriptedAgent({ initialize: "garbage" });
     await expect(handshake(agent, options())).rejects.toThrow(/unreadable initialize/);
@@ -298,102 +302,5 @@ describe("toAcpMcpServers", () => {
 
   it("sends an empty list when there are no servers", () => {
     expect(toAcpMcpServers(undefined, agyFlavor, agent, recordingLogger().logger)).toEqual([]);
-  });
-});
-
-describe("applySelection", () => {
-  it("stops, with a warning, when the agent does not apply a change", async () => {
-    const { logger, entries } = recordingLogger();
-    const config = parseSessionConfig(
-      SessionSetupSchema.parse({ configOptions: configOptions(START) }),
-    );
-    const calls: string[] = [];
-    const stubborn = (method: string, params: unknown) => {
-      calls.push(`${method} ${JSON.stringify(params)}`);
-      return Promise.resolve({ configOptions: configOptions(START) });
-    };
-    const result = await applySelection(
-      stubborn,
-      "s1",
-      config,
-      { model: { model: "claude-sonnet-5-5" }, sessionModes: null },
-      logger,
-    );
-    expect(calls).toHaveLength(1);
-    expect(result.model?.current).toBe("gemini-4-neon");
-    expect(entries.map((entry) => entry.message)).toEqual(["the agent did not apply a setting"]);
-  });
-
-  it("records a legacy change locally because set_model answers with an empty result", async () => {
-    const config = parseSessionConfig(
-      SessionSetupSchema.parse({
-        models: { currentModelId: "a", availableModels: [{ modelId: "a" }, { modelId: "b" }] },
-      }),
-    );
-    const result = await applySelection(
-      () => Promise.resolve({}),
-      "s1",
-      config,
-      { model: { model: "b" }, sessionModes: null },
-      recordingLogger().logger,
-    );
-    expect(result.model?.current).toBe("b");
-    expect(withCurrent(config, "model", "b")).toEqual(result);
-  });
-});
-
-describe("explainStartupFailure", () => {
-  function fakeProcess(overrides: Partial<CliProcess> & { tail?: string }): CliProcess {
-    return {
-      pid: 123,
-      lines: (async function* () {})(),
-      write: () => undefined,
-      closeStdin: () => undefined,
-      stderrTail: () => overrides.tail ?? "",
-      exited: new Promise<CliExit>(() => undefined),
-      terminate: () => Promise.resolve({ code: 0, signal: null }),
-      ...overrides,
-    };
-  }
-
-  const transport = new ProviderError({
-    class: "transport_error",
-    message: "initialize failed: the process ended",
-    retryable: true,
-  });
-
-  it("returns the launch failure of a process that never started", async () => {
-    const launch = new ProviderError({
-      class: "transport_error",
-      message: "could not start agy",
-      retryable: false,
-    });
-    const proc = fakeProcess({ pid: -1, exited: Promise.reject(launch) });
-    await expect(explainStartupFailure(transport, { proc, authLinkSeen: false })).resolves.toBe(
-      launch,
-    );
-  });
-
-  it("calls a printed sign-in link an auth failure", async () => {
-    const proc = fakeProcess({});
-    const failure = await explainStartupFailure(transport, { proc, authLinkSeen: true });
-    expect(failure).toBeInstanceOf(ProviderError);
-    expect((failure as ProviderError).failure.class).toBe("auth");
-  });
-
-  it("adds the redacted stderr tail to a transport failure", async () => {
-    const proc = fakeProcess({ tail: "panic: boom api_key=sk-abcdef0123456789abcdef\n" });
-    const failure = (await explainStartupFailure(transport, {
-      proc,
-      authLinkSeen: false,
-    })) as ProviderError;
-    expect(failure.failure.message).toContain("panic: boom");
-    expect(failure.failure.message).not.toContain("sk-abcdef");
-  });
-
-  it("passes any other error through", async () => {
-    const proc = fakeProcess({});
-    const other = new Error("odd");
-    await expect(explainStartupFailure(other, { proc, authLinkSeen: false })).resolves.toBe(other);
   });
 });

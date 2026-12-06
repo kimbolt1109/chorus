@@ -78,7 +78,7 @@ export function createAcpAdapter(
 
     async readQuota(): Promise<UsageSnapshot | null> {
       const binary = flavor.findBinary(profile, deps);
-      if (binary === null) return null;
+      if (binary === null || !existsSync(binary)) return null;
       return flavor.readQuota(cliContext(binary));
     },
 
@@ -120,7 +120,6 @@ async function openSession(
     args: launch.args,
     cwd: options.cwd,
     env: launch.env,
-    ...(launch.removeEnv === undefined ? {} : { removeEnv: launch.removeEnv }),
   });
   const session = new AcpSession({ profile, deps, flavor, proc, timeouts });
   const onAbort = (): void => void session.abort();

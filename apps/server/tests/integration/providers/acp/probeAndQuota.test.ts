@@ -29,7 +29,7 @@ function printFile(url: URL): string {
 
 /** An agy whose subcommands answer from scripts; the adapter's real spawn arguments are kept. */
 function scriptedAgy(answers: Record<string, string>): Harness {
-  const harness = createHarness({ transcripts: [] });
+  const harness = createHarness({ transcripts: [], spawns: [] });
   harnesses.push(harness);
   harness.deps.spawn = (spec) => {
     harness.spawned.push(spec);
@@ -137,6 +137,28 @@ describe("probe", () => {
     expect((await hung?.exited)?.code ?? "killed").not.toBe(0);
   });
 
+  it("reads only the version for a generic ACP profile and lists no models", async () => {
+    const harness = scriptedAgy({ "--version": `console.log("acp-agent 0.9.1")` });
+    const profile = agyProfile({ flavor: undefined, ...installed });
+    const status = await createAcpAdapter(profile, harness.deps).probe();
+    expect(status).toMatchObject({
+      installed: true,
+      version: "0.9.1",
+      models: [],
+      warnings: [],
+      binaryPath: process.execPath,
+    });
+    expect(harness.spawned.map((spec) => spec.args)).toEqual([["--version"]]);
+  });
+
+  it("reports a generic agent whose --version fails without throwing", async () => {
+    const harness = scriptedAgy({ "--version": `console.error("no such flag"); process.exit(2)` });
+    const profile = agyProfile({ flavor: undefined, ...installed });
+    const status = await createAcpAdapter(profile, harness.deps).probe();
+    expect(status).toMatchObject({ installed: true, version: null, models: [] });
+    expect(status.warnings).toEqual([expect.stringContaining("--version failed (exit 2)")]);
+  });
+
   it("reads only the version for an opencode profile and never opens a session", async () => {
     const harness = scriptedAgy({ "--version": `console.log("2.4.5")` });
     const profile = agyProfile({ flavor: "opencode", ...installed });
@@ -206,6 +228,16 @@ describe("readQuota", () => {
       class: "transport_error",
       retryable: true,
     });
+  });
+
+  it("returns null instead of failing when the configured executable does not exist", async () => {
+    const harness = scriptedAgy({});
+    const adapter = createAcpAdapter(
+      agyProfile({ binaryPath: "C:\\no\\such\\dir\\agy.EXE" }),
+      harness.deps,
+    );
+    expect(await adapter.readQuota()).toBeNull();
+    expect(harness.spawned).toHaveLength(0);
   });
 
   it("returns null when agy is not installed", async () => {

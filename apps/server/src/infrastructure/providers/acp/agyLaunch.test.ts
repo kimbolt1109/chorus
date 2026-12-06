@@ -98,19 +98,30 @@ describe("buildAgyLaunch", () => {
     expect(spec.env).toMatchObject({ PATH: "x", AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
   });
 
-  it("never lets the profile or sign-in storage be redirected from outside", () => {
+  it("keeps the user's own environment as it is", () => {
     const spec = buildAgyLaunch({
       profile: PROFILE,
       deps: deps(),
       binary: "agy",
       mode: { level: "strict", sessionModes: null },
     });
-    const removed = (key: string) => spec.removeEnv?.(key) ?? false;
-    expect(removed("GEMINI_HOME")).toBe(true);
-    expect(removed("gemini_home")).toBe(true);
-    expect(removed("AGY_ACP_FORCE_FILE_STORAGE")).toBe(true);
-    expect(removed("SSH_CONNECTION")).toBe(true);
-    expect(removed("PATH")).toBe(false);
+    expect(spec.env).toEqual({
+      PATH: "x",
+      GEMINI_HOME: "g",
+      SSH_CONNECTION: "s",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    });
+    expect("removeEnv" in spec).toBe(false);
+  });
+
+  it("sets no variable that redirects the profile or the sign-in storage", () => {
+    const spec = buildAgyLaunch({
+      profile: PROFILE,
+      deps: depsStub({ dataDir, env: { PATH: "x" } }),
+      binary: "agy",
+      mode: { level: "strict", sessionModes: null },
+    });
+    expect(Object.keys(spec.env).sort()).toEqual(["AGY_CLI_DISABLE_AUTO_UPDATE", "PATH"]);
   });
 
   it("needs a permission level", () => {

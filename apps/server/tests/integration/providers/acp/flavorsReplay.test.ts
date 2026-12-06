@@ -11,6 +11,10 @@ import { sessionContractViolations } from "@tests/support/sessionContract.js";
 
 import {
   EventLog,
+  GENERIC_BINARY,
+  GENERIC_SPAWN,
+  OPENCODE_BINARY,
+  OPENCODE_SPAWN,
   agyProfile,
   createHarness,
   exitCodes,
@@ -42,13 +46,13 @@ function opencodeProfile() {
     id: "opencode-main",
     label: "opencode",
     flavor: "opencode",
-    binaryPath: "C:\\fake\\bin\\opencode.exe",
+    binaryPath: OPENCODE_BINARY,
   });
 }
 
 describe("opencode over ACP", () => {
   it("handshakes with `opencode acp` and reads its config from configOptions", async () => {
-    const harness = start({ transcripts: ["opencode-handshake"] });
+    const harness = start({ transcripts: ["opencode-handshake"], spawns: [OPENCODE_SPAWN] });
     const adapter = createAcpAdapter(opencodeProfile(), harness.deps);
     const session = await adapter.open(
       openOptions({ model: { model: OPENCODE_MODEL }, mode: "auto" }),
@@ -73,7 +77,7 @@ describe("opencode over ACP", () => {
   });
 
   it("offers only the modes opencode enforces and has no quota call", async () => {
-    const harness = start({ transcripts: [] });
+    const harness = start({ transcripts: [], spawns: [] });
     const adapter = createAcpAdapter(opencodeProfile(), harness.deps);
     expect(adapter.capabilities().permissionModes).toEqual(["plan", "auto"]);
     await expect(
@@ -91,7 +95,11 @@ describe("opencode over ACP", () => {
       mkdirSync(bin, { recursive: true });
       writeFileSync(join(bin, "opencode.exe"), "");
       writeFileSync(join(root, "npm", "opencode.cmd"), "");
-      const harness = start({ transcripts: ["opencode-handshake"], env: { APPDATA: root } });
+      const harness = start({
+        transcripts: ["opencode-handshake"],
+        spawns: [{ command: join(bin, "opencode.exe"), args: ["acp"] }],
+        env: { APPDATA: root },
+      });
       harness.deps.env.PATH = join(root, "npm");
       const adapter = createAcpAdapter({ ...opencodeProfile(), binaryPath: null }, harness.deps);
       const session = await adapter.open(
@@ -105,8 +113,8 @@ describe("opencode over ACP", () => {
 
 describe("a generic ACP agent", () => {
   it("falls back to session/load when the agent does not advertise resume", async () => {
-    const harness = start({ transcripts: ["load-without-resume"] });
-    const profile = agyProfile({ flavor: undefined, binaryPath: "C:\\fake\\bin\\acp-agent.exe" });
+    const harness = start({ transcripts: ["load-without-resume"], spawns: [GENERIC_SPAWN] });
+    const profile = agyProfile({ flavor: undefined, binaryPath: GENERIC_BINARY });
     const adapter = createAcpAdapter(profile, harness.deps);
     expect(adapter.capabilities()).toMatchObject({
       permissionModes: ["auto"],
@@ -140,8 +148,8 @@ describe("a generic ACP agent", () => {
   });
 
   it("refuses modes it cannot enforce and has no quota call", async () => {
-    const harness = start({ transcripts: [] });
-    const profile = agyProfile({ flavor: undefined, binaryPath: "C:\\fake\\bin\\acp-agent.exe" });
+    const harness = start({ transcripts: [], spawns: [] });
+    const profile = agyProfile({ flavor: undefined, binaryPath: GENERIC_BINARY });
     const adapter = createAcpAdapter(profile, harness.deps);
     await expect(
       adapter.open(openOptions({ model: { model: "x" }, mode: "full" })),
@@ -152,7 +160,7 @@ describe("a generic ACP agent", () => {
 
 describe("the adapter factory", () => {
   it("rejects a profile of another kind", () => {
-    const harness = start({ transcripts: [] });
+    const harness = start({ transcripts: [], spawns: [] });
     expect(() => createAcpAdapter(agyProfile({ kind: "codex" }), harness.deps)).toThrow(
       ValidationError,
     );

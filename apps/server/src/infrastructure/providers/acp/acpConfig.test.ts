@@ -6,6 +6,7 @@ import {
   nextConfigCall,
   parseSessionConfig,
   resolveModel,
+  validateSelection,
   withCurrent,
   type ConfigSelect,
   type DesiredSelection,
@@ -191,6 +192,41 @@ describe("resolveModel", () => {
 
   it("has nothing to resolve when the agent has no model setting", () => {
     expect(resolveModel(null, "anything")).toBeNull();
+  });
+});
+
+describe("validateSelection", () => {
+  const desired = (overrides: Partial<DesiredSelection> = {}): DesiredSelection => ({
+    model: { model: "claude-sonnet-5-5", effort: "low" },
+    sessionModes: ["default"],
+    ...overrides,
+  });
+
+  it("accepts a selection the agent offers, without logging or sending anything", () => {
+    expect(() => validateSelection(agy(), desired())).not.toThrow();
+  });
+
+  it("rejects a model the agent does not offer", () => {
+    expect(() => validateSelection(agy(), desired({ model: { model: "typo" } }))).toThrow(
+      ValidationError,
+    );
+  });
+
+  it("rejects modes the agent offers none of, and accepts a list with one it offers", () => {
+    expect(() => validateSelection(agy(), desired({ sessionModes: ["yolo"] }))).toThrow(
+      /offers none of the modes yolo/,
+    );
+    expect(() =>
+      validateSelection(agy(), desired({ sessionModes: ["yolo", "plan"] })),
+    ).not.toThrow();
+  });
+
+  it("has nothing to check when the agent has no such setting or the mode is left alone", () => {
+    const bare = { model: null, effort: null, mode: null };
+    expect(() =>
+      validateSelection(bare, desired({ model: { model: "typo" }, sessionModes: ["yolo"] })),
+    ).not.toThrow();
+    expect(() => validateSelection(agy(), desired({ sessionModes: null }))).not.toThrow();
   });
 });
 

@@ -4,7 +4,6 @@ import {
   UnsupportedError,
   ValidationError,
   type AdapterEvent,
-  type Failure,
   type ModelSelection,
   type OpenSessionOptions,
   type PermissionMode,
@@ -23,23 +22,14 @@ import {
   explainStartupFailure,
   performHandshake,
   readyEvent,
-  type SelectionKeeper,
+  sendRequest,
 } from "@/infrastructure/providers/acp/acpHandshake.js";
 import { InboundRouter } from "@/infrastructure/providers/acp/acpInbound.js";
-import { PromptResultSchema, type AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
-import {
-  SETTLE_FAILED,
-  SETTLE_INTERRUPTED,
-  failureForPromptError,
-  finishEvents,
-  planFinish,
-  tokensFromResult,
-  type TurnFinish,
-  type TurnOutcome,
-} from "@/infrastructure/providers/acp/acpOutcome.js";
+import type { AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
 import { buildPromptBlocks } from "@/infrastructure/providers/acp/acpPrompt.js";
-import { createActiveTurn, type ActiveTurn } from "@/infrastructure/providers/acp/acpTurn.js";
+import type { SelectionKeeper } from "@/infrastructure/providers/acp/acpSelection.js";
 import type { AcpTimeouts } from "@/infrastructure/providers/acp/acpTimeouts.js";
+import { TurnRunner } from "@/infrastructure/providers/acp/acpTurnRunner.js";
 import { failureText, redactedTail } from "@/infrastructure/providers/acp/redact.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
@@ -65,13 +55,14 @@ export class AcpSession implements ProviderSession {
   private readonly queue = new AsyncQueue<AdapterEvent>();
   private readonly peer: JsonRpcPeer;
   private readonly desk: ApprovalDesk;
+  private readonly turns: TurnRunner;
   private readonly log: AdapterDeps["logger"];
   private phase: Phase = "starting";
   private sessionId: string | null = null;
   private agent: AgentFacts | null = null;
   private selection: SelectionKeeper | null = null;
-  private turn: ActiveTurn | null = null;
   private startingTurn = false;
+  private interruptRequested = false;
   private authLinkSeen = false;
   private closing: Promise<void> | null = null;
 
@@ -84,12 +75,26 @@ export class AcpSession implements ProviderSession {
       newId: init.deps.newId,
       clock: init.deps.clock,
     });
+    this.turns = new TurnRunner({
+      profileId: init.profile.id,
+      deps: init.deps,
+      flavor: init.flavor,
+      timeouts: init.timeouts,
+      desk: this.desk,
+      emit: (event) => this.emit(event),
+      sendCancel: () => this.sendCancel(),
+      currentModel: () => this.selection?.config.model?.current ?? null,
+      isReady: () => this.phase === "ready",
+      onTransportLost: () => this.handleProcessClosed(),
+      onSessionFailed: (summary, detail, status) => this.failSession(summary, detail, status),
+    });
     const inbound = new InboundRouter({
       log: this.log,
       desk: this.desk,
       flavor: init.flavor,
       sessionId: () => this.sessionId,
-      turn: () => this.turn,
+      turn: () => this.turns.current,
+      onConfigUpdate: (update) => this.selection?.observe(update),
       onSignInLink: () => {
         this.authLinkSeen = true;
       },
@@ -133,6 +138,13 @@ export class AcpSession implements ProviderSession {
       await this.abort();
       throw failure;
     }
+    if (this.phase !== "starting") {
+      throw new ProviderError({
+        class: "transport_error",
+        message: "opening the session was aborted",
+        retryable: false,
+      });
+    }
     this.phase = "ready";
     this.emit(readyEvent(this.requireStarted()));
   }
@@ -150,11 +162,12 @@ export class AcpSession implements ProviderSession {
 
   async startTurn(input: TurnInput): Promise<void> {
     this.assertReady();
-    if (this.turn !== null || this.startingTurn) {
+    if (this.turns.current !== null || this.startingTurn) {
       throw new ConflictError("a turn is already running");
     }
     const { sessionId, agent, selection } = this.requireStarted();
     this.startingTurn = true;
+    this.interruptRequested = false;
     let prompt: unknown[];
     try {
       await selection.apply((m, p) => this.request(m, p), sessionId, this.log);
@@ -163,10 +176,15 @@ export class AcpSession implements ProviderSession {
       this.startingTurn = false;
     }
     this.assertReady();
-    const turn = this.beginTurn();
-    this.peer.request("session/prompt", { sessionId, prompt }, { timeoutMs: NEVER_MS }).then(
-      (result) => this.handlePromptResult(turn, result),
-      (error: unknown) => this.handlePromptError(turn, error),
+    const turn = this.turns.begin();
+    if (this.interruptRequested) {
+      this.interruptRequested = false;
+      this.turns.endBeforePrompt(turn);
+      return;
+    }
+    this.turns.follow(
+      turn,
+      this.peer.request("session/prompt", { sessionId, prompt }, { timeoutMs: NEVER_MS }),
     );
   }
 
@@ -175,15 +193,11 @@ export class AcpSession implements ProviderSession {
   }
 
   interrupt(): Promise<void> {
-    const turn = this.turn;
-    if (turn === null || turn.interrupted) return Promise.resolve();
-    turn.interrupted = true;
-    turn.ledger.markInterrupted();
-    this.sendCancel();
-    this.desk.cancelAll();
-    const stuck = (): void => this.handleCancelStuck(turn);
-    turn.cancelTimer = setTimeout(stuck, this.init.timeouts.cancelGraceMs);
-    turn.cancelTimer.unref();
+    if (this.turns.current === null) {
+      if (this.startingTurn) this.interruptRequested = true;
+    } else {
+      this.turns.interrupt();
+    }
     return Promise.resolve();
   }
 
@@ -229,11 +243,9 @@ export class AcpSession implements ProviderSession {
 
   private async runClose(): Promise<void> {
     this.phase = "closing";
-    const turn = this.turn;
-    if (turn !== null) {
+    if (this.turns.current !== null) {
       this.sendCancel();
-      const outcome: TurnOutcome = { status: "interrupted" };
-      this.finishTurn(turn, { outcome, settle: SETTLE_INTERRUPTED, reusable: false });
+      this.turns.abandon({ status: "interrupted" });
     }
     await this.endSession(true);
   }
@@ -251,74 +263,6 @@ export class AcpSession implements ProviderSession {
     } catch (error) {
       this.log.warn("the agent process did not stop cleanly", { error });
     }
-  }
-
-  private beginTurn(): ActiveTurn {
-    const { flavor, deps, timeouts } = this.init;
-    const turn: ActiveTurn = createActiveTurn({
-      emitItem: (item) => this.emit({ type: "item.updated", item }),
-      newId: deps.newId,
-      normalizeToolCall: (record) => flavor.normalizeToolCall(record),
-      usageEndsReply: flavor.repliesEndWithUsageUpdate,
-      onIgnored: (kind) => this.log.debug("ignoring a session update", { kind }),
-      idleMs: timeouts.idleMs,
-      commandMs: timeouts.commandMs,
-      isWaitingOnUser: () => this.desk.isWaiting,
-      onHung: () => this.handleHung(turn),
-    });
-    this.turn = turn;
-    this.emit({ type: "turn.started" });
-    this.emit({ type: "session.updated", status: "running" });
-    turn.guard.start();
-    return turn;
-  }
-
-  private handlePromptResult(turn: ActiveTurn, result: unknown): void {
-    if (this.turn !== turn) return;
-    const parsed = PromptResultSchema.safeParse(result);
-    if (!parsed.success) {
-      const message = "the agent answered session/prompt with an unreadable result";
-      this.finishTurn(turn, failed({ class: "provider_error", message, retryable: false }));
-      return;
-    }
-    const { flavor, deps } = this.init;
-    const reply = flavor.classifyReply({
-      text: turn.ledger.replyText(),
-      stopReason: parsed.data.stopReason,
-      toolCallCount: turn.ledger.toolCallCount(),
-      model: this.selection?.config.model?.current ?? null,
-      now: deps.clock(),
-    });
-    const plan = planFinish(parsed.data, { interrupted: turn.interrupted, reply });
-    this.finishTurn(turn, {
-      ...plan,
-      reusable: true,
-      tokens: tokensFromResult(parsed.data, turn.ledger.usage),
-    });
-  }
-
-  private handlePromptError(turn: ActiveTurn, error: unknown): void {
-    if (error instanceof ProviderError && error.failure.class === "transport_error") {
-      this.handleProcessClosed();
-      return;
-    }
-    this.finishTurn(turn, failed(failureForPromptError(error)));
-  }
-
-  private handleHung(turn: ActiveTurn): void {
-    if (this.turn !== turn) return;
-    this.sendCancel();
-    const seconds = Math.round(this.init.timeouts.idleMs / 1000);
-    this.failSession("the agent stopped answering", `no update for ${seconds} s`, "failed");
-  }
-
-  private handleCancelStuck(turn: ActiveTurn): void {
-    if (this.turn !== turn) return;
-    this.failSession(
-      "the agent did not answer session/cancel",
-      "interrupt timed out",
-      "interrupted",
-    );
   }
 
   private handleProcessClosed(): void {
@@ -340,44 +284,28 @@ export class AcpSession implements ProviderSession {
     const tail = redactedTail(this.init.proc.stderrTail(), STDERR_TAIL_CHARS);
     const message = failureText(`${summary} (${detail})${tail === "" ? "" : `: ${tail}`}`);
     this.emit({ type: "session.updated", status: "error", detail: message });
-    const turn = this.turn;
-    if (turn !== null) {
-      const failure: Failure = { class: "transport_error", message, retryable: true };
-      const interrupted = status === "interrupted";
-      this.finishTurn(turn, {
-        outcome: interrupted ? { status: "interrupted" } : { status: "failed", failure },
-        settle: interrupted ? SETTLE_INTERRUPTED : SETTLE_FAILED,
-        reusable: false,
-      });
-    }
+    this.turns.abandon(
+      status === "interrupted"
+        ? { status }
+        : { status, failure: { class: "transport_error", message, retryable: true } },
+    );
     this.closing ??= this.endSession(false);
-  }
-
-  private finishTurn(turn: ActiveTurn, finish: TurnFinish): void {
-    if (this.turn !== turn) return;
-    turn.guard.stop();
-    if (turn.cancelTimer !== null) clearTimeout(turn.cancelTimer);
-    this.desk.cancelAll();
-    turn.ledger.settle(finish.settle);
-    this.turn = null;
-    const { profile, deps } = this.init;
-    for (const event of finishEvents(finish, { profileId: profile.id, readAt: deps.clock() })) {
-      this.emit(event);
-    }
-    if (finish.reusable && this.phase === "ready") {
-      this.emit({ type: "session.updated", status: "ready" });
-    }
   }
 
   /** Sends the stored selection now, unless a turn is starting that will send it anyway. */
   private async syncSelection(): Promise<void> {
-    if (this.turn !== null || this.startingTurn) return;
+    if (this.turns.current !== null || this.startingTurn) return;
     const { sessionId, selection } = this.requireStarted();
     await selection.apply((m, p) => this.request(m, p), sessionId, this.log);
   }
 
   private request(method: string, params: unknown): Promise<unknown> {
-    return this.peer.request(method, params, { timeoutMs: this.init.timeouts.requestMs });
+    return sendRequest(
+      (name, body, timeoutMs) => this.peer.request(name, body, { timeoutMs }),
+      method,
+      params,
+      this.init.timeouts.requestMs,
+    );
   }
 
   private sendCancel(): void {
@@ -404,12 +332,4 @@ export class AcpSession implements ProviderSession {
     }
     return { sessionId: this.sessionId, agent: this.agent, selection: this.selection };
   }
-}
-
-function failed(failure: Failure): TurnFinish {
-  return {
-    outcome: { status: "failed", failure },
-    settle: SETTLE_FAILED,
-    reusable: true,
-  };
 }

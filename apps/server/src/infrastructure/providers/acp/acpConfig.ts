@@ -4,9 +4,9 @@ import { z } from "zod";
 import type { SessionSetup } from "@/infrastructure/providers/acp/acpMessages.js";
 import type { Logger } from "@/lib/logger.js";
 
-export type ConfigSlot = "model" | "effort" | "mode";
+type ConfigSlot = "model" | "effort" | "mode";
 
-export interface SelectOption {
+interface SelectOption {
   value: string;
   name: string;
 }
@@ -33,7 +33,7 @@ export interface DesiredSelection {
   sessionModes: string[] | null;
 }
 
-export interface ConfigCall {
+interface ConfigCall {
   slot: ConfigSlot;
   value: string;
   method: "session/set_config_option" | "session/set_model" | "session/set_mode";
@@ -125,6 +125,15 @@ export function nextConfigCall(
   return null;
 }
 
+/**
+ * Throws ValidationError when `desired` names a model or modes the agent does not offer, without
+ * sending anything; lets a bad selection be refused before it is stored.
+ */
+export function validateSelection(config: SessionConfig, desired: DesiredSelection): void {
+  resolveModel(config.model, desired.model.model);
+  modeChoice(config.mode, desired.sessionModes);
+}
+
 /** Maps a model id to an option value; a legacy id with an effort suffix is split in two. */
 export function resolveModel(
   select: ConfigSelect | null,
@@ -174,14 +183,26 @@ function chooseMode(
     });
     return null;
   }
+  const choice = modeChoice(select, candidates);
+  if (choice !== null && choice.index > 0) {
+    log.warn("the preferred session mode is missing; using a fallback", { pick: choice.pick });
+  }
+  return choice === null ? null : choice.pick;
+}
+
+/** The first candidate the agent offers; throws when it offers none. Null when there is nothing to pick. */
+function modeChoice(
+  select: ConfigSelect | null,
+  candidates: string[] | null,
+): { pick: string; index: number } | null {
+  if (select === null || candidates === null || candidates.length === 0) return null;
   const offered = new Set(select.options.map((option) => option.value));
   const index = candidates.findIndex((candidate) => offered.has(candidate));
   const pick = index < 0 ? undefined : candidates[index];
   if (pick === undefined) {
     throw new ValidationError(`the agent offers none of the modes ${candidates.join(", ")}`);
   }
-  if (index > 0) log.warn("the preferred session mode is missing; using a fallback", { pick });
-  return pick;
+  return { pick, index };
 }
 
 function buildCall(slot: ConfigSlot, select: ConfigSelect, value: string): ConfigCall {

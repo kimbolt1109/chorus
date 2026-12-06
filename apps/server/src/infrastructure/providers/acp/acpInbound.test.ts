@@ -16,6 +16,7 @@ interface Rig {
   entries: ReturnType<typeof recordingLogger>["entries"];
   turn: InboundTurn;
   state: { turn: InboundTurn | null; sessionId: string | null; signInLinks: number };
+  configUpdates: Array<{ sessionUpdate: string; [key: string]: unknown }>;
 }
 
 const guards: IdleGuard[] = [];
@@ -41,7 +42,9 @@ function rig(overrides: { withTurn?: boolean; sessionId?: string | null } = {}):
     onHung: () => undefined,
   });
   guards.push(guard);
+  const configUpdates: Rig["configUpdates"] = [];
   const turn: InboundTurn = {
+    interrupted: false,
     guard,
     ledger: new TurnLedger({
       emit: (item) => items.push(item),
@@ -62,11 +65,12 @@ function rig(overrides: { withTurn?: boolean; sessionId?: string | null } = {}):
     flavor: genericFlavor,
     sessionId: () => state.sessionId,
     turn: () => state.turn,
+    onConfigUpdate: (update) => configUpdates.push(update),
     onSignInLink: () => {
       state.signInLinks += 1;
     },
   });
-  return { router, events, items, entries, turn, state };
+  return { router, events, items, entries, turn, state, configUpdates };
 }
 
 const messageUpdate = (sessionId: string, text: string) => ({
@@ -98,6 +102,35 @@ describe("InboundRouter notifications", () => {
     const { router, items } = rig({ sessionId: null });
     router.onNotification("session/update", messageUpdate("anything", "x"));
     expect(items).toHaveLength(1);
+  });
+
+  it("hands the agent's own config and mode changes on, during a turn or outside one", () => {
+    const during = rig();
+    during.router.onNotification("session/update", {
+      sessionId: "s1",
+      update: { sessionUpdate: "current_mode_update", currentModeId: "plan" },
+    });
+    expect(during.configUpdates).toEqual([
+      { sessionUpdate: "current_mode_update", currentModeId: "plan" },
+    ]);
+    expect(during.entries).toEqual([]);
+
+    const outside = rig({ withTurn: false });
+    outside.router.onNotification("session/update", {
+      sessionId: "s1",
+      update: { sessionUpdate: "config_option_update", configOptions: [] },
+    });
+    expect(outside.configUpdates).toHaveLength(1);
+    expect(outside.entries).toEqual([]);
+  });
+
+  it("does not hand on a config change meant for another session", () => {
+    const { router, configUpdates } = rig();
+    router.onNotification("session/update", {
+      sessionId: "other",
+      update: { sessionUpdate: "current_mode_update", currentModeId: "plan" },
+    });
+    expect(configUpdates).toEqual([]);
   });
 
   it("skips malformed updates and other notifications without throwing", () => {
@@ -139,6 +172,19 @@ describe("InboundRouter requests", () => {
     });
     expect(events).toEqual([]);
     expect(entries[0]).toMatchObject({ level: "warn" });
+  });
+
+  it("answers a permission request that arrives after the turn was interrupted as cancelled", async () => {
+    const { router, events, turn, entries } = rig();
+    turn.interrupted = true;
+    await expect(router.onRequest("session/request_permission", permission())).resolves.toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+    expect(events).toEqual([]);
+    expect(entries[0]).toMatchObject({
+      level: "warn",
+      fields: { hasTurn: true, interrupted: true },
+    });
   });
 
   it("cancels agy's native questions, which are not approvals", async () => {

@@ -33,7 +33,7 @@ export interface LaunchContext {
   mode: ModeMapping;
 }
 
-export type LaunchSpec = Pick<SpawnCliOptions, "command" | "args" | "env" | "removeEnv">;
+export type LaunchSpec = Pick<SpawnCliOptions, "command" | "args" | "env">;
 
 export interface ProbeResult {
   version: string | null;

@@ -36,7 +36,7 @@ export interface TurnFinish {
   window?: QuotaWindow | undefined;
 }
 
-export interface FinishPlan {
+interface FinishPlan {
   outcome: TurnOutcome;
   settle: SettleStatus;
   window?: QuotaWindow | undefined;

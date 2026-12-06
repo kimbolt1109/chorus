@@ -19,6 +19,8 @@ import type { Logger } from "@/lib/logger.js";
 export interface InboundTurn {
   ledger: TurnLedger;
   guard: IdleGuard;
+  /** The user stopped the turn; a request that arrives now is answered cancelled. */
+  interrupted: boolean;
 }
 
 export interface InboundOptions {
@@ -28,10 +30,16 @@ export interface InboundOptions {
   /** Null while the session id is still unknown (during session/new). */
   sessionId: () => string | null;
   turn: () => InboundTurn | null;
+  /** The agent changed its own model, effort or mode (`config_option_update`, `current_mode_update`). */
+  onConfigUpdate: (update: { sessionUpdate: string; [key: string]: unknown }) => void;
   /** The agent printed a sign-in link instead of a JSON-RPC frame. */
   onSignInLink: () => void;
 }
 
+const CONFIG_UPDATES: ReadonlySet<string> = new Set([
+  "config_option_update",
+  "current_mode_update",
+]);
 const SIGN_IN_LINE = /Open the following link to authenticate/i;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
@@ -54,6 +62,10 @@ export class InboundRouter {
     const sessionId = this.options.sessionId();
     if (sessionId !== null && envelope.data.sessionId !== sessionId) {
       log.debug("ignoring an update for another session");
+      return;
+    }
+    if (CONFIG_UPDATES.has(envelope.data.update.sessionUpdate)) {
+      this.options.onConfigUpdate(envelope.data.update);
       return;
     }
     const turn = this.options.turn();
@@ -88,8 +100,16 @@ export class InboundRouter {
     }
     const turn = this.options.turn();
     const options = offeredOptions(parsed.data);
-    if (turn === null || options.length === 0 || isInteractionRequest(parsed.data)) {
-      log.warn("answering a permission request with cancelled", { hasTurn: turn !== null });
+    if (
+      turn === null ||
+      turn.interrupted ||
+      options.length === 0 ||
+      isInteractionRequest(parsed.data)
+    ) {
+      log.warn("answering a permission request with cancelled", {
+        hasTurn: turn !== null,
+        interrupted: turn?.interrupted === true,
+      });
       return Promise.resolve({ outcome: CANCELLED_OUTCOME });
     }
     turn.guard.touch();

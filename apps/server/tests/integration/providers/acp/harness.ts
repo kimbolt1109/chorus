@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { expect } from "vitest";
+
 import type {
   AdapterEvent,
   OpenSessionOptions,
@@ -24,6 +26,30 @@ const FIXTURES = fileURLToPath(new URL("../../../fixtures/acp/", import.meta.url
 export const SESSION_CWD = "C:\\lab\\agy";
 export const FIXED_NOW = "2026-12-05T20:00:00.000Z";
 export const AGY_BINARY = "C:\\fake\\bin\\agy.EXE";
+export const OPENCODE_BINARY = "C:\\fake\\bin\\opencode.exe";
+export const GENERIC_BINARY = "C:\\fake\\bin\\acp-agent.exe";
+
+/** The command line one spawn must have; `args` may depend on the harness's data directory. */
+export interface ExpectedSpawn {
+  command: string;
+  args: string[] | ((dataDir: string) => string[]);
+}
+
+export function agySpawn(level: "strict" | "request-review" | "always-proceed"): ExpectedSpawn {
+  return {
+    command: AGY_BINARY,
+    args: (dataDir) => [
+      "acp",
+      "--gemini-dir",
+      join(dataDir, "agy", "agy-main", level),
+      "--app-data-dir",
+      "antigravity-acp",
+    ],
+  };
+}
+
+export const OPENCODE_SPAWN: ExpectedSpawn = { command: OPENCODE_BINARY, args: ["acp"] };
+export const GENERIC_SPAWN: ExpectedSpawn = { command: GENERIC_BINARY, args: ["acp"] };
 
 export function agyProfile(overrides: Partial<ProviderProfile> = {}): ProviderProfile {
   return {
@@ -69,6 +95,8 @@ export interface Harness {
 export interface HarnessOptions {
   /** Transcript names (tests/fixtures/acp) handed out to successive spawns. */
   transcripts: string[];
+  /** The command and argv of each spawn, in order; a spawn that differs fails the test. */
+  spawns: ExpectedSpawn[];
   /** Wraps each started process, e.g. to inject stdout noise. */
   decorate?: (proc: CliProcess, index: number) => CliProcess;
   env?: Record<string, string | undefined>;
@@ -127,6 +155,14 @@ export function createHarness(options: HarnessOptions): Harness {
     spawn: (spec) => {
       const index = spawned.length;
       spawned.push(spec);
+      const expected = options.spawns[index];
+      if (expected === undefined) {
+        throw new Error(`unexpected spawn #${index + 1}: ${spec.command} ${spec.args.join(" ")}`);
+      }
+      expect(spec.command).toBe(expected.command);
+      expect(spec.args).toEqual(
+        typeof expected.args === "function" ? expected.args(dataDir) : expected.args,
+      );
       const name = options.transcripts[index];
       if (name === undefined) throw new Error(`no transcript for spawn #${index + 1}`);
       const started = spawnCli({ ...fakeCliCommand(transcriptPath(name)), cwd: workDir, env: {} });
