@@ -1,0 +1,74 @@
+﻿import type {
+  PermissionMode,
+  Preferences,
+  ProviderEntry,
+  ProviderProfile,
+  Preferences as PreferencesShape,
+} from "@chorus/core";
+
+/** "in 1h 48m", "in 3d", or "now"; null when the reset time is unknown. */
+export function formatReset(iso: string | null, now = Date.now()): string | null {
+  if (iso === null) return null;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return null;
+  const minutes = Math.round((at - now) / 60_000);
+  if (minutes <= 0) return "now";
+  if (minutes < 60) return `in ${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours < 24) return rest === 0 ? `in ${hours}h` : `in ${hours}h ${rest}m`;
+  const days = Math.floor(hours / 24);
+  return `in ${days}d`;
+}
+
+/** Signed-out providers cannot run a turn, so their state is the first thing to fix. */
+export function providerHealth(status: ProviderEntry["status"]): {
+  tone: "success" | "warning" | "danger" | null;
+  label: string;
+} {
+  if (status === null) return { tone: null, label: "Not checked yet" };
+  if (!status.installed) return { tone: "danger", label: "Not installed" };
+  if (status.signedIn === "no") return { tone: "danger", label: "Signed out" };
+  if (status.warnings.length > 0) return { tone: "warning", label: "Needs attention" };
+  return {
+    tone: status.signedIn === "yes" ? "success" : "warning",
+    label: status.signedIn === "yes" ? "Ready" : "Signed in?",
+  };
+}
+
+/** Only modes the provider enforces natively are offered. */
+export function offeredModes(entry: ProviderEntry): readonly PermissionMode[] {
+  return entry.capabilities.permissionModes;
+}
+
+/**
+ * Shallow patch for `preferences.update`: scalars pass through, `remote` merges into the
+ * existing object so a partial edit never wipes the other remote fields.
+ */
+export function preferencesPatch(
+  current: Preferences,
+  changes: Partial<Preferences>,
+): Partial<Preferences> {
+  const patch: Partial<Preferences> = {};
+  for (const [key, value] of Object.entries(changes) as [keyof Preferences, unknown][]) {
+    if (value === undefined) continue;
+    if (key === "remote" && isRecord(value)) {
+      patch.remote = { ...current.remote, ...value } as PreferencesShape["remote"];
+      continue;
+    }
+    (patch as Record<string, unknown>)[key] = value;
+  }
+  return patch;
+}
+
+/** Turns a profile delta into the whole profile the save RPC expects. */
+export function withProfilePatch(
+  profile: ProviderProfile,
+  patch: Partial<ProviderProfile>,
+): ProviderProfile {
+  return { ...profile, ...patch };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

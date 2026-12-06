@@ -1,0 +1,204 @@
+/*
+  Settings screen: section nav, provider cards, team defaults, preferences and pairing.
+  Component rules follow docs/design/studio/screens.css.
+*/
+
+.settings {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.settings__nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  flex: none;
+  width: 200px;
+  padding: var(--sp-6) var(--sp-4);
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.settings__nav a {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  text-decoration: none;
+}
+
+.settings__nav a:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.settings__nav a[aria-current="page"] {
+  background: var(--surface-4);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.settings__scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sp-7) var(--sp-8) var(--sp-9);
+}
+
+.set-section {
+  scroll-margin-top: var(--sp-8);
+}
+
+.set-section + .set-section {
+  margin-top: var(--sp-9);
+}
+
+.set-section > .section-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-5);
+}
+
+.set-section > .section-head h2 {
+  font-size: var(--fs-5);
+}
+
+.set-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  max-width: 760px;
+}
+
+/* Provider card */
+.pcard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.pcard__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.pcard__foot {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-5);
+  margin: 0;
+  font-size: var(--fs-2);
+}
+
+.kv dt {
+  color: var(--text-3);
+}
+
+.kv dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.quota {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-4);
+}
+
+/* Pairing */
+.pair {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.pair__code {
+  flex: 1;
+  padding: var(--sp-5) var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--inset);
+  color: var(--text);
+  font-size: var(--fs-6);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.14em;
+  text-align: center;
+}
+
+.pair__urls {
+  margin: 0;
+  padding-left: 1.25em;
+  font-size: var(--fs-1);
+}
+
+.devices {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 40px;
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: var(--fs-2);
+}
+
+.device:last-child {
+  border-bottom: 0;
+}
+
+.device > .icon {
+  color: var(--text-3);
+}
+
+@media (max-width: 819px) {
+  .settings {
+    flex-direction: column;
+  }
+
+  .settings__nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: auto;
+    padding: var(--sp-3) var(--sp-4);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings__scroll {
+    padding: var(--sp-5);
+  }
+
+  .settings__nav a {
+    min-height: var(--h-touch);
+  }
+}

@@ -1,5 +1,6 @@
 ﻿import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
+import { SettingsView } from "@/features/settings/SettingsView";
 import { TeamView } from "@/features/team/TeamView";
 import { ThreadView } from "@/features/thread/ThreadView";
 import { platformModifier } from "@/lib/keyboard";
@@ -40,13 +41,7 @@ export function RouteContent({
     case "team":
       return <TeamView runId={route.runId} />;
     case "settings":
-      return (
-        <EmptyState
-          title={route.section || "Settings"}
-          description="Chorus preferences will appear here."
-          icon="sliders"
-        />
-      );
+      return <SettingsView section={route.section} />;
     case "components":
       return null;
     case "notFound":
@@ -62,5 +57,5 @@ export function RouteContent({
 
 /** Routes whose content fills the outlet height instead of centring an empty state. */
 export function fillsOutlet(route: Route): boolean {
-  return route.name === "thread" || route.name === "team";
+  return route.name === "thread" || route.name === "team" || route.name === "settings";
 }

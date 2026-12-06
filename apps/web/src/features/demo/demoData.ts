@@ -45,7 +45,7 @@ export function createDemoData(now = Date.now()) {
       status: {
         profileId: id,
         installed: true,
-        version: null,
+        version: id === "claude" ? "2.1.337" : id === "codex" ? "0.173.0" : "1.5.24",
         signedIn: "yes",
         binaryPath: null,
         models: [

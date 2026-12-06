@@ -1,4 +1,5 @@
 ﻿import type { ThreadSnapshot, Topic } from "@chorus/core";
+import { DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
@@ -83,6 +84,10 @@ const DEMO_FILES = [
 function demoCall(method: string, params: unknown): unknown | undefined {
   const args = typeof params === "object" && params !== null ? params : {};
   switch (method) {
+    case "preferences.get":
+      return DEFAULT_PREFERENCES;
+    case "devices.list":
+      return [];
     case "git.diff":
       return shareBackpressurePatch();
     case "files.search": {
