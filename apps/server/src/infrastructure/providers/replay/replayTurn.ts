@@ -32,6 +32,7 @@ export class ReplayTurn {
   private readonly ctx: StepContext;
   private readonly options: ReplayTurnOptions;
   private accepting = true;
+  private interrupting = false;
   private finished: Promise<void> = Promise.resolve();
 
   constructor(options: ReplayTurnOptions) {
@@ -58,6 +59,7 @@ export class ReplayTurn {
 
   /** Queues a text reply that plays after the steps already scheduled. */
   steer(text: string): void {
+    if (this.interrupting) throw new ConflictError("turn is being interrupted");
     if (!this.accepting) {
       throw new ConflictError("the turn is ending and cannot take steering input");
     }
@@ -66,6 +68,7 @@ export class ReplayTurn {
 
   /** Aborts the turn and resolves once its turn.terminal has been emitted. */
   interrupt(): Promise<void> {
+    this.interrupting = true;
     this.controller.abort();
     return this.finished;
   }

@@ -3,9 +3,13 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { PermissionMode } from "@chorus/core";
+import { ValidationError, type PermissionMode } from "@chorus/core";
 
-import type { ReplayScenario, ReplayStep } from "@/infrastructure/providers/replay/scenarios.js";
+import {
+  parseScenarios,
+  type ReplayScenario,
+  type ReplayStep,
+} from "@/infrastructure/providers/replay/scenarios.js";
 import { sessionContractViolations } from "@tests/support/sessionContract.js";
 
 import {
@@ -58,8 +62,8 @@ const WRITE_AND_RUN = scenario("write-and-run", "^write and run$", [
   { type: "text", text: "all done" },
 ]);
 
-const GATED_WRITE = scenario("gated-write", "^gated write$", [
-  { type: "file_change", path: "auto.txt", content: "auto\n", needsApproval: true },
+const WRITE_THEN_BUILD = scenario("write-then-build", "^write then build$", [
+  { type: "file_change", path: "auto.txt", content: "auto\n" },
   { type: "command", command: "pnpm build", output: "built\n", exitCode: 0 },
 ]);
 
@@ -199,14 +203,14 @@ describe("approvals and permission modes", () => {
   });
 
   it.each<PermissionMode>(["auto", "full"])(
-    "never asks in %s mode, even for a step marked needsApproval",
+    "never asks in %s mode: approval comes from the permission mode alone",
     async (mode) => {
       const harness = await openHarness({
         mode,
         policy: "reject",
-        adapter: { scenarios: [GATED_WRITE] },
+        adapter: { scenarios: [WRITE_THEN_BUILD] },
       });
-      await harness.session.startTurn({ text: "gated write", attachments: [] });
+      await harness.session.startTurn({ text: "write then build", attachments: [] });
       await harness.tap.waitForTerminals(1);
       await closeAndDrain(harness);
 
@@ -216,6 +220,21 @@ describe("approvals and permission modes", () => {
       expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
     },
   );
+
+  it.each([
+    ["command", { type: "command", command: "pnpm test", output: "ok\n", exitCode: 0 }],
+    ["file_change", { type: "file_change", path: "a.txt", content: "a\n" }],
+  ])("rejects a scenario whose %s step still carries needsApproval", (_type, step) => {
+    const legacy: unknown = {
+      id: "legacy",
+      title: "Legacy",
+      match: "^legacy$",
+      steps: [{ ...step, needsApproval: true }],
+    };
+
+    expect(() => parseScenarios([legacy])).toThrow(ValidationError);
+    expect(() => parseScenarios([legacy])).toThrow(/needsApproval is no longer supported/);
+  });
 
   it("applies a mode change to the next turn only", async () => {
     const harness = await openHarness({ mode: "plan", adapter: { scenarios: [WRITE_ONLY] } });

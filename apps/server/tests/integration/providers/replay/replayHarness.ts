@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 import type {
   AdapterEvent,
+  OpenSessionOptions,
   PermissionMode,
+  ProviderAdapter,
   ProviderProfile,
   ProviderSession,
   RequestDecision,
@@ -177,6 +179,10 @@ export interface HarnessOptions {
   /** Approval policy for the auto-responder; omit to answer requests by hand. */
   policy?: ApprovalPolicy;
   adapter?: ReplayAdapterOptions;
+  /** Open on this adapter instead of a fresh one, so sessions share what the adapter remembers. */
+  using?: ProviderAdapter;
+  /** Resume or fork a native session id issued by `using`. */
+  resume?: NonNullable<OpenSessionOptions["resume"]>;
   /** Role prompt passed as systemPromptAppend, as team agents receive it. */
   systemPromptAppend?: string;
 }
@@ -188,18 +194,21 @@ export interface Harness {
   cwd: string;
 }
 
+/** A replay adapter with instant timing unless the test asks for real delays. */
+export function makeAdapter(options: ReplayAdapterOptions = {}): ProviderAdapter {
+  return createReplayAdapter(REPLAY_PROFILE, makeDeps(), { stepDelayMs: 0, ...options });
+}
+
 /** Opens a replay session with instant timing unless the test asks for real delays. */
 export async function openHarness(options: HarnessOptions = {}): Promise<Harness> {
-  const adapter = createReplayAdapter(REPLAY_PROFILE, makeDeps(), {
-    stepDelayMs: 0,
-    ...options.adapter,
-  });
+  const adapter = options.using ?? makeAdapter(options.adapter);
   const cwd = options.cwd ?? makeWorkspace();
   const responder = options.policy === undefined ? null : new AutoResponder(options.policy);
   const session = await adapter.open({
     cwd,
     model: { model: options.model ?? "replay-fast" },
     mode: options.mode ?? "auto",
+    ...(options.resume === undefined ? {} : { resume: options.resume }),
     ...(options.systemPromptAppend === undefined
       ? {}
       : { systemPromptAppend: options.systemPromptAppend }),

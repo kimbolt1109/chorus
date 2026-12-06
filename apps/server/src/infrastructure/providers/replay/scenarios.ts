@@ -6,19 +6,32 @@ const TODO_STATUSES = ["pending", "in_progress", "completed"] as const;
 
 const TextStepSchema = z.object({ type: z.literal("text"), text: z.string() });
 const ReasoningStepSchema = z.object({ type: z.literal("reasoning"), text: z.string() });
-const CommandStepSchema = z.object({
+
+const NEEDS_APPROVAL_REMOVED =
+  "needsApproval is no longer supported: approval follows the session's permission mode";
+
+/** Strict, so the removed `needsApproval` flag fails loudly instead of being silently dropped. */
+function strictStep<T extends z.ZodRawShape>(shape: T): z.ZodObject<T, z.core.$strict> {
+  return z.strictObject(shape, {
+    error: (issue) =>
+      issue.code === "unrecognized_keys" && issue.keys.includes("needsApproval")
+        ? NEEDS_APPROVAL_REMOVED
+        : undefined,
+  });
+}
+
+const CommandStepSchema = strictStep({
   type: z.literal("command"),
   command: z.string().min(1),
   output: z.string(),
   exitCode: z.number().int(),
-  needsApproval: z.boolean().optional(),
 });
-const FileChangeStepSchema = z.object({
+const FileChangeStepSchema = strictStep({
   type: z.literal("file_change"),
   path: z.string().min(1),
   content: z.string(),
-  needsApproval: z.boolean().optional(),
 });
+
 const ToolCallStepSchema = z.object({
   type: z.literal("tool_call"),
   kind: z.enum(TOOL_KINDS),

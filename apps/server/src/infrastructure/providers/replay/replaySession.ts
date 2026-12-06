@@ -28,6 +28,8 @@ export interface ReplaySessionConfig {
   deps: AdapterDeps;
   stepDelayMs: number;
   entries: readonly ScenarioEntry[];
+  /** What the session's native id remembers between turns; shared with a later resume of it. */
+  memory: ScenarioMemory;
   cwd: string;
   model: ModelSelection;
   mode: PermissionMode;
@@ -43,7 +45,6 @@ export class ReplaySession implements ProviderSession {
   private readonly queue = new AsyncQueue<AdapterEvent>();
   private readonly requests: RequestRegistry;
   private readonly remembered = new Set<string>();
-  private readonly memory: ScenarioMemory = { lastTaskId: null };
   private active: ReplayTurn | null = null;
   private closed = false;
   private closing: Promise<void> | null = null;
@@ -80,7 +81,7 @@ export class ReplaySession implements ProviderSession {
       text: input.text,
       now: deps.clock(),
       role: this.config.role,
-      memory: this.memory,
+      memory: this.config.memory,
     });
     const turn = new ReplayTurn({
       steps,

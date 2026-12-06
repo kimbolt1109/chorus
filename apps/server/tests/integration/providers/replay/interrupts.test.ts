@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ConflictError } from "@chorus/core";
+
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { sessionContractViolations } from "@tests/support/sessionContract.js";
 
@@ -83,6 +85,43 @@ describe("interrupting and closing a turn", () => {
     expect(latestItems(harness.tap.events).find((item) => item.type === "command")).toMatchObject({
       status: "interrupted",
     });
+    expect(harness.tap.terminals()).toEqual([
+      { type: "turn.terminal", status: "interrupted", sessionReusable: true },
+    ]);
+    expect(sessionContractViolations(harness.tap.events, { turns: 1 })).toEqual([]);
+  });
+
+  it("refuses steering once the turn is being interrupted and never plays the reply", async () => {
+    const harness = await openHarness({
+      adapter: { stepDelayMs: 30, scenarios: [LONG_REPLY] },
+    });
+    await harness.session.startTurn({ text: "long", attachments: [] });
+    await harness.tap.waitForEvent(
+      (event) =>
+        event.type === "item.updated" &&
+        event.item.type === "assistant_message" &&
+        event.item.text !== "",
+    );
+
+    const interrupting = harness.session.interrupt();
+    const caught: unknown = await harness.session.steer({ text: "too late", attachments: [] }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(caught).toBeInstanceOf(ConflictError);
+    expect(caught).toMatchObject({
+      code: "conflict",
+      message: "turn is being interrupted",
+    });
+    await interrupting;
+    await closeAndDrain(harness);
+
+    expect(
+      latestItems(harness.tap.events).some(
+        (item) => item.type === "assistant_message" && item.text.includes("too late"),
+      ),
+    ).toBe(false);
     expect(harness.tap.terminals()).toEqual([
       { type: "turn.terminal", status: "interrupted", sessionReusable: true },
     ]);

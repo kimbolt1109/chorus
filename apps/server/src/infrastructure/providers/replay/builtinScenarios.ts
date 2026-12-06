@@ -48,7 +48,6 @@ const SHOW_EVERYTHING_STEPS: ReplayStep[] = [
     type: "file_change",
     path: "replay-demo.md",
     content: "# Replay demo\n\nWritten by the replay provider.\n",
-    needsApproval: true,
   },
   {
     type: "subagent",

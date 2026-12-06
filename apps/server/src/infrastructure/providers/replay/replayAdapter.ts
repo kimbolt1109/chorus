@@ -15,6 +15,7 @@ import { replayCapabilities } from "./replayCapabilities.js";
 import { replayUsage } from "./replayQuota.js";
 import { resolveNativeSession } from "./replaySessionIds.js";
 import { ReplaySession } from "./replaySession.js";
+import { ScenarioMemories } from "./scenarioMemories.js";
 import { parseScenarios, type ReplayScenario, type ScenarioEntry } from "./scenarios.js";
 
 export const DEFAULT_STEP_DELAY_MS = 40;
@@ -43,6 +44,7 @@ export function createReplayAdapter(
     ...parseScenarios(options.scenarios ?? []),
     ...BUILTIN_SCENARIOS,
   ];
+  const memories = new ScenarioMemories();
   return {
     profile,
     capabilities: () => replayCapabilities(),
@@ -60,13 +62,15 @@ export function createReplayAdapter(
         throw new ValidationError("cwd must be an absolute path");
       }
       speedFactorOf(openOptions.model.model);
+      const nativeSessionId = resolveNativeSession(openOptions.resume, deps.newId);
       return new ReplaySession({
         profileId: profile.id,
-        nativeSessionId: resolveNativeSession(openOptions.resume, deps.newId),
+        nativeSessionId,
         capabilities: replayCapabilities(),
         deps,
         stepDelayMs,
         entries,
+        memory: memories.open(nativeSessionId, openOptions.resume),
         cwd: openOptions.cwd,
         model: openOptions.model,
         mode: openOptions.mode,

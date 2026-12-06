@@ -77,6 +77,16 @@ export async function runCommand(ctx: StepContext, step: CommandStep): Promise<S
 
 export async function runFileChange(ctx: StepContext, step: FileChangeStep): Promise<StepOutcome> {
   const id = ctx.newId();
+  const verdict = gateStep({
+    mode: ctx.mode,
+    kind: "file_change",
+    remembered: ctx.remembered.has(fileKey(step.path)),
+  });
+  if (verdict === "decline") {
+    ctx.ledger.publish({ type: "file_change", id, status: "declined", changes: [] });
+    publishNotice(ctx, `Plan mode declined the file change: ${step.path}`);
+    return { kind: "continue" };
+  }
   const kind = await changeKindFor(ctx.cwd, step.path);
   if (ctx.signal.aborted) return { kind: "stopped" };
   if (kind === "refused") {
@@ -85,16 +95,6 @@ export async function runFileChange(ctx: StepContext, step: FileChangeStep): Pro
     return { kind: "continue" };
   }
   const base = { type: "file_change" as const, id, changes: [{ path: step.path, kind }] };
-  const verdict = gateStep({
-    mode: ctx.mode,
-    kind: "file_change",
-    remembered: ctx.remembered.has(fileKey(step.path)),
-  });
-  if (verdict === "decline") {
-    ctx.ledger.publish({ ...base, status: "declined" });
-    publishNotice(ctx, `Plan mode declined the file change: ${step.path}`);
-    return { kind: "continue" };
-  }
   if (verdict === "ask") {
     ctx.ledger.publish({ ...base, status: "pending" });
     const decided = await awaitRequest(
