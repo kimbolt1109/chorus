@@ -1,0 +1,294 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+
+import { PROTOCOL_VERSION } from "@chorus/core";
+import { WebSocketServer, type WebSocket } from "ws";
+import { z } from "zod";
+
+import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
+import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
+import type { StreamHub } from "@/domain/streams/streamHub.js";
+import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
+
+import { handleAttachmentRequest } from "./attachmentRoutes.js";
+import {
+  extractAuthToken,
+  httpStatusForError,
+  parseRequestUrl,
+  PayloadTooLargeError,
+  readBody,
+  sendJson,
+} from "./httpCodec.js";
+import { toWireError, type RpcRouter } from "./rpcRouter.js";
+import { handleTeamMcpRequest } from "./teamMcpRoute.js";
+import { attachWsSession, validateWsUpgrade } from "./wsSession.js";
+
+const MAX_PAIR_BODY_BYTES = 64 * 1024;
+const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const DEFAULT_PAIR_RATE_LIMIT: PairRateLimitOptions = { maxAttempts: 10, windowMs: 60_000 };
+
+const PairBodySchema = z.object({
+  code: z.string().min(1),
+  deviceName: z.string().min(1),
+});
+
+export type StaticAssetHandler = (
+  pathname: string,
+  res: ServerResponse,
+  method?: "GET" | "HEAD",
+) => Promise<boolean>;
+
+export interface PairRateLimitOptions {
+  maxAttempts: number;
+  windowMs: number;
+}
+
+export interface HttpServerDeps {
+  auth: AuthServicePort;
+  attachments: AttachmentStorePort;
+  rpc: RpcRouter;
+  streamHub: StreamHub;
+  liveOutput: LiveOutputHub;
+  teamBridge?: TeamBridgePort;
+  serveStatic?: StaticAssetHandler;
+  logger?: Logger;
+  heartbeatIntervalMs?: number;
+  maxAttachmentBytes?: number;
+  maxWsPending?: number;
+  maxWsBufferedBytes?: number;
+  pairRateLimit?: PairRateLimitOptions;
+  now?: () => number;
+}
+
+export interface HttpServerHandle {
+  readonly server: Server;
+  close(): Promise<void>;
+}
+
+interface ActiveWsSession {
+  ws: WebSocket;
+  dispose: () => void;
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
+  const logger = deps.logger ?? getLogger("api.httpServer");
+  const maxAttachmentBytes = deps.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+  const pairLimit = deps.pairRateLimit ?? DEFAULT_PAIR_RATE_LIMIT;
+  const now = deps.now ?? (() => Date.now());
+  const pairBuckets = new Map<string, RateBucket>();
+  const activeSessions = new Set<ActiveWsSession>();
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+  let closePromise: Promise<void> | null = null;
+
+  const server = createServer((req, res) => {
+    void handleHttpRequest(req, res).catch((error: unknown) => {
+      logger.error("Unhandled HTTP error", { path: req.url, error });
+      sendJson(res, httpStatusForError(error), { error: toWireError(error) });
+    });
+  });
+
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const url = parseRequestUrl(req);
+    if (url === null) {
+      rejectUpgrade(socket, 400, "Bad Request");
+      return;
+    }
+    if (url.pathname !== "/ws") {
+      rejectUpgrade(socket, 404, "Not Found");
+      return;
+    }
+    const validation = validateWsUpgrade(req, url);
+    if (!validation.ok) {
+      rejectUpgrade(socket, validation.status, validation.reason, validation.message);
+      return;
+    }
+
+    const token = extractAuthToken(req, url);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      if (token === null || !deps.auth.verifyToken(token)) {
+        ws.close(4401, "unauthorized");
+        return;
+      }
+      const handle = attachWsSession(ws, {
+        rpc: deps.rpc,
+        streamHub: deps.streamHub,
+        liveOutput: deps.liveOutput,
+        logger,
+        heartbeatIntervalMs: deps.heartbeatIntervalMs,
+        maxPending: deps.maxWsPending,
+        maxBufferedBytes: deps.maxWsBufferedBytes,
+      });
+      const entry: ActiveWsSession = { ws, dispose: handle.dispose };
+      activeSessions.add(entry);
+      const forget = (): void => {
+        activeSessions.delete(entry);
+      };
+      ws.on("close", forget);
+      ws.on("error", forget);
+    });
+  });
+
+  async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = parseRequestUrl(req);
+    if (url === null) {
+      sendJson(res, 400, { error: { code: "validation", message: "Invalid request URL" } });
+      return;
+    }
+
+    const method = req.method ?? "GET";
+
+    if (method === "GET" && url.pathname === "/api/health") {
+      sendJson(res, 200, { ok: true, protocol: PROTOCOL_VERSION });
+      return;
+    }
+
+    if (method === "POST" && url.pathname === "/api/pair") {
+      await handlePair(req, res);
+      return;
+    }
+
+    const attachmentHandled = await handleAttachmentRequest(req, res, url, {
+      auth: deps.auth,
+      attachments: deps.attachments,
+      maxAttachmentBytes,
+    });
+    if (attachmentHandled) return;
+
+    const mcpHandled = await handleTeamMcpRequest(req, res, url, deps.teamBridge, logger);
+    if (mcpHandled) return;
+
+    if ((method === "GET" || method === "HEAD") && deps.serveStatic !== undefined) {
+      const served = await deps.serveStatic(url.pathname, res, method);
+      if (served) return;
+    }
+
+    sendJson(res, 404, { error: { code: "not_found", message: "Not found" } });
+  }
+
+  async function handlePair(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const clientKey = req.socket?.remoteAddress ?? "unknown";
+    const retryAfter = checkPairRateLimit(pairBuckets, clientKey, pairLimit, now());
+    if (retryAfter !== null) {
+      sendJson(
+        res,
+        429,
+        { error: { code: "rate_limited", message: "Too many pairing attempts; try again later" } },
+        { "retry-after": String(retryAfter) },
+      );
+      return;
+    }
+
+    let raw: Buffer;
+    try {
+      raw = await readBody(req, MAX_PAIR_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof PayloadTooLargeError) {
+        sendJson(
+          res,
+          413,
+          { error: { code: "validation", message: error.message } },
+          { connection: "close" },
+        );
+        return;
+      }
+      throw error;
+    }
+
+    let body: unknown;
+    try {
+      body = JSON.parse(raw.toString("utf8"));
+    } catch {
+      sendJson(res, 400, { error: { code: "validation", message: "Invalid JSON body" } });
+      return;
+    }
+
+    const parsed = PairBodySchema.safeParse(body);
+    if (!parsed.success) {
+      sendJson(res, 400, {
+        error: { code: "validation", message: "code and deviceName are required" },
+      });
+      return;
+    }
+
+    try {
+      const result = deps.auth.redeemPairingCode(parsed.data.code, parsed.data.deviceName);
+      sendJson(res, 200, result);
+    } catch (error) {
+      sendJson(res, httpStatusForError(error), { error: toWireError(error) });
+    }
+  }
+
+  function close(): Promise<void> {
+    if (closePromise !== null) return closePromise;
+    closePromise = (async () => {
+      for (const entry of [...activeSessions]) {
+        entry.dispose();
+        if (entry.ws.readyState === 1 || entry.ws.readyState === 0) {
+          entry.ws.close(1001, "server shutting down");
+        }
+      }
+      activeSessions.clear();
+      await new Promise<void>((resolve) => {
+        wss.close(() => resolve());
+      });
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => {
+            if (error !== undefined && error !== null) reject(error);
+            else resolve();
+          });
+          server.closeIdleConnections();
+        });
+      }
+    })();
+    return closePromise;
+  }
+
+  return { server, close };
+}
+
+function checkPairRateLimit(
+  buckets: Map<string, RateBucket>,
+  key: string,
+  limit: PairRateLimitOptions,
+  nowMs: number,
+): number | null {
+  if (buckets.size > 1000) {
+    for (const [k, bucket] of buckets) {
+      if (bucket.resetAt <= nowMs) buckets.delete(k);
+    }
+  }
+
+  const current = buckets.get(key);
+  if (current === undefined || current.resetAt <= nowMs) {
+    buckets.set(key, { count: 1, resetAt: nowMs + limit.windowMs });
+    return null;
+  }
+
+  if (current.count >= limit.maxAttempts) {
+    return Math.max(1, Math.ceil((current.resetAt - nowMs) / 1000));
+  }
+
+  current.count += 1;
+  return null;
+}
+
+function rejectUpgrade(socket: Duplex, status: number, reason: string, message?: string): void {
+  const body = `${message ?? reason}\n`;
+  const response = [
+    `HTTP/1.1 ${status} ${reason}`,
+    "Content-Type: text/plain; charset=utf-8",
+    `Content-Length: ${Buffer.byteLength(body)}`,
+    "Connection: close",
+    "",
+    body,
+  ].join("\r\n");
+  socket.end(response);
+}

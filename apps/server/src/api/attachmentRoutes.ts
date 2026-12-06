@@ -1,0 +1,192 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import { ValidationError } from "@chorus/core";
+import { z } from "zod";
+
+import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
+import type { AuthServicePort } from "@/domain/auth/authPort.js";
+
+import {
+  extractAuthToken,
+  httpStatusForError,
+  PayloadTooLargeError,
+  readBody,
+  sendJson,
+} from "./httpCodec.js";
+import { toWireError } from "./rpcRouter.js";
+
+const ATTACHMENTS_PREFIX = "/api/attachments/";
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+const JsonAttachmentSchema = z.object({
+  name: z.string().min(1),
+  mimeType: z.string().min(1),
+  base64: z.string(),
+});
+
+export interface AttachmentRouteDeps {
+  auth: AuthServicePort;
+  attachments: AttachmentStorePort;
+  maxAttachmentBytes: number;
+}
+
+export async function handleAttachmentRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: AttachmentRouteDeps,
+): Promise<boolean> {
+  const method = req.method ?? "GET";
+  if (method === "POST" && url.pathname === "/api/attachments") {
+    await handleUpload(req, res, url, deps);
+    return true;
+  }
+  if (method === "GET" && url.pathname.startsWith(ATTACHMENTS_PREFIX)) {
+    await handleDownload(req, res, url, deps);
+    return true;
+  }
+  return false;
+}
+
+async function handleUpload(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: AttachmentRouteDeps,
+): Promise<void> {
+  if (!requireAuth(req, res, url, deps.auth)) return;
+
+  const mediaType = parseMediaType(req.headers["content-type"]);
+  try {
+    if (mediaType === "application/json") {
+      const maxJsonBytes = Math.ceil((deps.maxAttachmentBytes * 4) / 3) + 64 * 1024;
+      const raw = await readBody(req, maxJsonBytes);
+      const input = parseJsonAttachment(raw, deps.maxAttachmentBytes);
+      const saved = await deps.attachments.save(input);
+      sendJson(res, 201, saved);
+      return;
+    }
+
+    const raw = await readBody(req, deps.maxAttachmentBytes);
+    const name = decodeFilenameHeader(req.headers["x-filename"]);
+    const mimeType = mediaType.length > 0 ? mediaType : "application/octet-stream";
+    const saved = await deps.attachments.save({
+      name,
+      mimeType,
+      bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+    });
+    sendJson(res, 201, saved);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      sendJson(
+        res,
+        413,
+        { error: { code: "validation", message: error.message } },
+        { connection: "close" },
+      );
+      return;
+    }
+    sendJson(res, httpStatusForError(error), { error: toWireError(error) });
+  }
+}
+
+async function handleDownload(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: AttachmentRouteDeps,
+): Promise<void> {
+  if (!requireAuth(req, res, url, deps.auth)) return;
+
+  const rawId = url.pathname.slice(ATTACHMENTS_PREFIX.length);
+  if (rawId.length === 0 || rawId.includes("/")) {
+    sendJson(res, 404, { error: { code: "not_found", message: "Attachment not found" } });
+    return;
+  }
+
+  let id: string;
+  try {
+    id = decodeURIComponent(rawId);
+  } catch {
+    sendJson(res, 404, { error: { code: "not_found", message: "Attachment not found" } });
+    return;
+  }
+
+  const stored = await deps.attachments.read(id);
+  if (stored === null) {
+    sendJson(res, 404, { error: { code: "not_found", message: "Attachment not found" } });
+    return;
+  }
+
+  res.writeHead(200, {
+    "content-type": stored.mimeType,
+    "content-length": String(stored.bytes.byteLength),
+    "x-content-type-options": "nosniff",
+    "content-disposition": `inline; filename="${safeHeaderFilename(stored.name)}"`,
+    "cache-control": "private, max-age=3600",
+  });
+  res.end(stored.bytes);
+}
+
+function requireAuth(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  auth: AuthServicePort,
+): boolean {
+  const token = extractAuthToken(req, url);
+  if (token === null || !auth.verifyToken(token)) {
+    sendJson(res, 401, { error: { code: "unauthorized", message: "Unauthorized" } });
+    return false;
+  }
+  return true;
+}
+
+function parseJsonAttachment(
+  raw: Buffer,
+  maxBytes: number,
+): { name: string; mimeType: string; bytes: Uint8Array } {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    throw new ValidationError("Invalid JSON body");
+  }
+  const parsed = JsonAttachmentSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new ValidationError("name, mimeType, and base64 are required");
+  }
+  const compact = parsed.data.base64.replace(/\s+/g, "");
+  if (compact.length % 4 !== 0 || !BASE64_PATTERN.test(compact)) {
+    throw new ValidationError("base64 field is not valid base64");
+  }
+  const decoded = Buffer.from(compact, "base64");
+  if (decoded.byteLength > maxBytes) {
+    throw new PayloadTooLargeError(maxBytes);
+  }
+  return {
+    name: parsed.data.name,
+    mimeType: parseMediaType(parsed.data.mimeType) || "application/octet-stream",
+    bytes: new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength),
+  };
+}
+
+function parseMediaType(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? (header[0] ?? "") : (header ?? "");
+  return (raw.split(";")[0] ?? "").trim().toLowerCase();
+}
+
+function decodeFilenameHeader(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? (header[0] ?? "") : (header ?? "");
+  if (raw.trim().length === 0) return "attachment";
+  try {
+    return decodeURIComponent(raw.trim());
+  } catch {
+    return raw.trim();
+  }
+}
+
+function safeHeaderFilename(name: string): string {
+  const cleaned = name.replace(/["\\\r\n]/g, "_").trim();
+  return cleaned.length > 0 ? cleaned : "attachment";
+}
