@@ -2,8 +2,8 @@ import { ValidationError } from "@chorus/core";
 
 import type { PullRequestOptions } from "@/domain/git/workspaceGit.js";
 
-import { GitError } from "./gitError.js";
-import type { ToolRunner } from "./gitRunner.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 const GITHUB_HOST = "github.com";
 const AUTH_CACHE_MS = 60_000;

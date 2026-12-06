@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { GitError } from "./gitError.js";
+import type { DiffOptions } from "@/domain/git/workspaceGit.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
 import {
   buildDiff,
-  DEFAULT_PATCH_LIMITS,
   parseDiffSummary,
   splitPatches,
   truncateBytes,
@@ -143,7 +143,7 @@ describe("truncateBytes", () => {
 });
 
 describe("buildDiff", () => {
-  const limits = DEFAULT_PATCH_LIMITS;
+  const limits: DiffOptions = {};
 
   it("pairs each entry with its patch and records the base ref", () => {
     const diff = buildDiff("HEAD", [entry()], ["diff --git a/a.txt b/a.txt\n"], limits);
@@ -173,6 +173,24 @@ describe("buildDiff", () => {
   it("truncates every text file when the patch text was unavailable", () => {
     const diff = buildDiff(null, [entry(), entry({ binary: true })], null, limits);
     expect(diff.files.map((file) => file.truncated)).toEqual([true, false]);
+  });
+
+  it("cuts a file at 256 KiB and the whole diff at 4 MiB when no limits are given", () => {
+    const line = `${"x".repeat(1023)}\n`;
+    const big = line.repeat(300);
+    const single = buildDiff(null, [entry()], [big]);
+    expect(single.files[0]?.truncated).toBe(true);
+    expect(Buffer.byteLength(single.files[0]?.patch ?? "")).toBe(256 * 1024);
+
+    const entries = Array.from({ length: 20 }, (_, index) => entry({ path: `f${index}` }));
+    const many = buildDiff(
+      null,
+      entries,
+      entries.map(() => line.repeat(250)),
+    );
+    const kept = many.files.reduce((total, file) => total + Buffer.byteLength(file.patch), 0);
+    expect(kept).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect(many.files.at(-1)).toMatchObject({ patch: "", truncated: true });
   });
 
   it("throws when patches and entries disagree", () => {

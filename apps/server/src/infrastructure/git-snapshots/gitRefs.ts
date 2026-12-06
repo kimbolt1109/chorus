@@ -1,6 +1,6 @@
 import { NotFoundError, ValidationError } from "@chorus/core";
 
-import type { ToolRunner } from "./gitRunner.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 export const CHECKPOINT_REF_PREFIX = "refs/chorus/checkpoints/";
 

@@ -1,46 +1,28 @@
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
-
-import { createGithubCli } from "./githubCli.js";
-import { listBranches, pushCurrentBranch } from "./gitBranches.js";
-import { abortMerge, commitAll, mergeBranch } from "./gitCommits.js";
-import { diffTreeStat, diffTrees } from "./gitDiffs.js";
-import { headCommit, isRepository, readStatus, repositoryRoot } from "./gitRepository.js";
-import { createToolRunner } from "./gitRunner.js";
+import {
+  headCommit,
+  isRepository,
+  repositoryRoot,
+} from "@/infrastructure/git-core/gitRepository.js";
+import { createToolRunners, type ToolRunnerSetDeps } from "@/infrastructure/git-core/gitTools.js";
 import {
   createCheckpoint,
   deleteCheckpoints,
-  restoreCheckpoint,
-  snapshotTree,
-} from "./gitSnapshots.js";
+} from "@/infrastructure/git-snapshots/gitCheckpoints.js";
+import { diffTreeStat, diffTrees } from "@/infrastructure/git-snapshots/gitDiffs.js";
+import { restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
+import { snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
+import { createGithubCli } from "@/infrastructure/github/githubCli.js";
+
+import { listBranches, pushCurrentBranch } from "./gitBranches.js";
+import { abortMerge, commitAll, mergeBranch } from "./gitCommits.js";
+import { readStatus } from "./gitStatus.js";
 import { createWorktree, listWorktrees, removeWorktree } from "./gitWorktrees.js";
 
-export interface GitWorkspaceDeps {
-  env: Record<string, string | undefined>;
-  /** Absolute path of git; looked up on PATH when omitted. */
-  gitPath?: string;
-  /** Absolute path of gh; looked up on PATH when omitted. */
-  ghPath?: string;
-}
-
-const GIT_ENV = {
-  GIT_TERMINAL_PROMPT: "0",
-  GCM_INTERACTIVE: "never",
-  LC_ALL: "C",
-};
-const GIT_BASE_ARGS = ["-c", "core.quotepath=false", "-c", "color.ui=false"];
+export type GitWorkspaceDeps = ToolRunnerSetDeps;
 
 export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
-  const git = createToolRunner("git", {
-    env: deps.env,
-    path: deps.gitPath,
-    extraEnv: GIT_ENV,
-    baseArgs: GIT_BASE_ARGS,
-  });
-  const gh = createToolRunner("gh", {
-    env: deps.env,
-    path: deps.ghPath,
-    extraEnv: { LC_ALL: "C" },
-  });
+  const { git, gh } = createToolRunners(deps);
   const github = createGithubCli({ git, gh });
 
   return {

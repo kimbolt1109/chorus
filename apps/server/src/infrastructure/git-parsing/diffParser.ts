@@ -1,8 +1,9 @@
 import type { Diff, DiffFile } from "@chorus/core";
 
-import { GitError } from "./gitError.js";
+import type { DiffOptions } from "@/domain/git/workspaceGit.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
 
-export type DiffKind = DiffFile["kind"];
+type DiffKind = DiffFile["kind"];
 
 export interface DiffEntry {
   path: string;
@@ -13,15 +14,8 @@ export interface DiffEntry {
   binary: boolean;
 }
 
-export interface PatchLimits {
-  maxFileBytes: number;
-  maxTotalBytes: number;
-}
-
-export const DEFAULT_PATCH_LIMITS: PatchLimits = {
-  maxFileBytes: 256 * 1024,
-  maxTotalBytes: 4 * 1024 * 1024,
-};
+const DEFAULT_MAX_FILE_BYTES = 256 * 1024;
+const DEFAULT_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 
 const NUMSTAT_ENTRY = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/;
 const PATCH_HEADER = /^(?=diff --git )/m;
@@ -84,24 +78,26 @@ export function splitPatches(output: string): string[] {
 }
 
 /**
- * Combines the summary with per-file patches under the size limits. Binary files carry no patch.
+ * Combines the summary with per-file patches under the size limits (defaults: 256 KiB per file,
+ * 4 MiB in total). Binary files carry no patch.
  * `patches` is null when the patch text was too large to read; every text file is then truncated.
  */
 export function buildDiff(
   baseRef: string | null,
   entries: DiffEntry[],
   patches: string[] | null,
-  limits: PatchLimits,
+  limits: DiffOptions = {},
 ): Diff {
+  const maxFileBytes = limits.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   if (patches !== null && patches.length !== entries.length) {
     throw new GitError("git diff patches do not match its file list");
   }
-  let remaining = limits.maxTotalBytes;
+  let remaining = limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
   const files = entries.map((entry, index): DiffFile => {
     if (entry.binary) return { ...entry, patch: "", truncated: false };
     if (patches === null) return { ...entry, patch: "", truncated: true };
     const full = patches[index] ?? "";
-    const kept = truncateBytes(full, Math.max(0, Math.min(limits.maxFileBytes, remaining)));
+    const kept = truncateBytes(full, Math.max(0, Math.min(maxFileBytes, remaining)));
     remaining -= Buffer.byteLength(kept.text);
     return { ...entry, patch: kept.text, truncated: kept.truncated };
   });

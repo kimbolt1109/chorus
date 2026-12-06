@@ -35,13 +35,20 @@ export interface WorkspaceGit {
   repositoryRoot(cwd: string): Promise<string>;
   status(cwd: string): Promise<GitStatus>;
   headCommit(cwd: string): Promise<string | null>;
-  /** Tree id of the whole working tree incl. untracked, honouring .gitignore, without touching the real index. */
+  /**
+   * Tree id of the whole working tree incl. untracked, honouring .gitignore, without touching the
+   * real index. A directory that is its own git repository (a nested clone, a `git init`, a
+   * worktree placed inside the repository) is left out.
+   */
   snapshot(cwd: string): Promise<string>;
   /** Commit of snapshot() stored at refs/chorus/checkpoints/<refName>; returns the commit id. */
   createCheckpoint(cwd: string, refName: string, message: string): Promise<string>;
   /**
    * Working tree becomes exactly the checkpoint: changed and deleted files restored, files
-   * created since removed; ignored files untouched; the real index is left alone.
+   * created since removed; the real index is left alone. Files the checkpoint's own ignore rules
+   * ignored are untouched even when the run edited .gitignore, and a file the run created and then
+   * ignored is still removed. Directories that are their own repository are never deleted or
+   * written into. Files are written back before the leftovers are deleted.
    */
   restoreCheckpoint(cwd: string, refName: string): Promise<void>;
   deleteCheckpoints(cwd: string, prefix: string): Promise<number>;
@@ -61,7 +68,7 @@ export interface WorkspaceGit {
   merge(cwd: string, branch: string, message: string): Promise<MergeResult>;
   abortMerge(cwd: string): Promise<void>;
   branches(cwd: string): Promise<{ current: string | null; branches: string[] }>;
-  /** Sets upstream to origin/<branch> on the first push. */
+  /** Pushes only the current branch, whatever push.default says; sets upstream to origin/<branch> on the first push. */
   push(cwd: string): Promise<void>;
   /** gh installed, gh auth status ok, origin is a GitHub remote. */
   canOpenPullRequest(cwd: string): Promise<boolean>;

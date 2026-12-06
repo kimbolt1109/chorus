@@ -1,7 +1,7 @@
 import { ConflictError, ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { GitError } from "@/infrastructure/git/gitError.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
 
 import {
   createBareRemote,
@@ -224,6 +224,53 @@ describe("push", () => {
     await git.push(repo.dir);
 
     expect(repo.git("ls-remote", "origin", "refs/heads/main")).toContain(second);
+  });
+
+  it("pushes only the current branch even when push.default is matching", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("config", "push.default", "matching");
+    await git.push(repo.dir);
+    repo.git("switch", "--quiet", "--create", "other");
+    repo.git("push", "--quiet", "origin", "other");
+    const otherOnRemote = repo.git("ls-remote", "origin", "refs/heads/other");
+    repo.write("other.txt", "o\n");
+    repo.commit("other moves on");
+    repo.git("switch", "--quiet", "main");
+    repo.write("main.txt", "m\n");
+    const mainCommit = repo.commit("main moves on");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("ls-remote", "origin", "refs/heads/main")).toContain(mainCommit);
+    expect(repo.git("ls-remote", "origin", "refs/heads/other")).toBe(otherOnRemote);
+  });
+
+  it("pushes to the branch the upstream names when it differs from the local name", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("push", "--quiet", "--set-upstream", "origin", "main:trunk");
+    repo.write("more.txt", "m\n");
+    const second = repo.commit("second");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("ls-remote", "origin", "refs/heads/trunk")).toContain(second);
+    expect(repo.git("ls-remote", "origin", "refs/heads/main")).toBe("");
+  });
+
+  it("sets origin as the upstream when the branch only tracks a local branch", async () => {
+    const remote = createBareRemote();
+    const repo = createRepo();
+    repo.git("remote", "add", "origin", remote);
+    repo.git("branch", "--quiet", "--track", "follower", "main");
+    repo.git("switch", "--quiet", "follower");
+
+    await git.push(repo.dir);
+
+    expect(repo.git("rev-parse", "--abbrev-ref", "follower@{upstream}")).toBe("origin/follower");
   });
 
   it("refuses to push a detached HEAD", async () => {

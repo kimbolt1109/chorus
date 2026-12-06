@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { GitError } from "@/infrastructure/git/gitError.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
 
 import {
   createRepo,

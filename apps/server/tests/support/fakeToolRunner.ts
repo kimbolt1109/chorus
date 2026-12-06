@@ -3,7 +3,7 @@ import type {
   RunResult,
   ToolName,
   ToolRunner,
-} from "@/infrastructure/git/gitRunner.js";
+} from "@/infrastructure/git-core/gitRunner.js";
 
 export interface RecordedCall {
   args: readonly string[];

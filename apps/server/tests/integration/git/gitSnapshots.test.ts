@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createBareRemote,
+  createNestedRepo,
   createRepo,
   createWorkspaceForTests,
   removeTempDirs,
+  repoAt,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 
@@ -81,6 +83,93 @@ describe("snapshot", () => {
       "outer.txt",
       "sub/inner.txt",
     ]);
+  });
+});
+
+describe("snapshot with repositories inside the tree", () => {
+  function names(repo: TempRepo, tree: string): string[] {
+    return repo.git("ls-tree", "-r", "--name-only", tree).split("\n");
+  }
+
+  it("leaves out a repository that has no commit yet instead of failing", async () => {
+    const repo = createRepo();
+    repo.write("keep.txt", "1");
+    createNestedRepo(repo, "scaffold", { commit: false });
+    repo.write("scaffold/new.txt", "2");
+
+    const tree = await git.snapshot(repo.dir);
+
+    expect(names(repo, tree)).toEqual(["README.md", "keep.txt"]);
+  });
+
+  it("leaves out a repository with commits and a worktree placed inside the tree", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "vendor/lib");
+    repo.git("worktree", "add", "--quiet", "-b", "task", ".worktrees/task", "HEAD");
+
+    const tree = await git.snapshot(repo.dir);
+
+    expect(names(repo, tree)).toEqual(["README.md"]);
+  });
+
+  it("finds a repository below an untracked folder, from a subfolder", async () => {
+    const repo = createRepo();
+    repo.write("sub/plain.txt", "p");
+    createNestedRepo(repo, "sub/deep/inner", { commit: false });
+
+    const tree = await git.snapshot(join(repo.dir, "sub"));
+
+    expect(names(repo, tree)).toEqual(["README.md", "sub/plain.txt"]);
+  });
+
+  it("still tracks the files of a folder that holds a repository and tracked files", async () => {
+    const repo = createRepo();
+    repo.write("mixed/tracked.txt", "t");
+    repo.commit("mixed");
+    createNestedRepo(repo, "mixed/inner", { commit: false });
+    repo.write("mixed/tracked.txt", "t2");
+
+    const tree = await git.snapshot(repo.dir);
+
+    expect(names(repo, tree)).toEqual(["README.md", "mixed/tracked.txt"]);
+    expect(repo.git("cat-file", "blob", `${tree}:mixed/tracked.txt`)).toBe("t2");
+  });
+
+  it("records a committed submodule at the commit it is on", async () => {
+    const library = createRepo();
+    const repo = createRepo();
+    repo.git(
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      "--quiet",
+      library.dir,
+      "libs/lib",
+    );
+    repo.commit("add submodule");
+    const submodule = repoAt(join(repo.dir, "libs/lib"));
+    submodule.git("config", "user.name", "S");
+    submodule.git("config", "user.email", "s@example.com");
+    submodule.write("more.txt", "m");
+    const moved = submodule.commit("move submodule");
+
+    const tree = await git.snapshot(repo.dir);
+
+    expect(repo.git("ls-tree", tree, "libs/lib")).toContain(moved);
+  });
+
+  it("can diff and checkpoint a tree that holds an uncommitted repository", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "scaffold", { commit: false });
+    repo.write("work.txt", "w");
+
+    const commit = await git.createCheckpoint(repo.dir, "run-1", "before");
+    const diff = await git.diff(repo.dir, "run-1", "worktree");
+    const stat = await git.diffStat(repo.dir, commit, "worktree");
+
+    expect(diff.files).toEqual([]);
+    expect(stat).toEqual({ files: 0, additions: 0, deletions: 0 });
   });
 });
 

@@ -1,17 +1,26 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   GitError,
   GitOutputTooLargeError,
   MAX_STDERR_CHARS,
-} from "@/infrastructure/git/gitError.js";
+} from "@/infrastructure/git-core/gitError.js";
+import { createToolRunners } from "@/infrastructure/git-core/gitTools.js";
 import {
   childEnvironment,
   createToolRunner,
   type ToolRunner,
-} from "@/infrastructure/git/gitRunner.js";
+} from "@/infrastructure/git-core/gitRunner.js";
 
-import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import {
+  createTempDir,
+  gitPathForTests,
+  hermeticEnv,
+  removeTempDirs,
+} from "@tests/support/gitRepo.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -119,6 +128,39 @@ describe("createToolRunner", () => {
     expect((failure as GitError).message).toContain("timed out after 400 ms");
   });
 
+  it("ends the processes a timed-out git started, not only git itself", async () => {
+    const dir = createTempDir();
+    const pidFile = join(dir, "hook.pid");
+    const hook = join(dir, "hook.js");
+    writeFileSync(
+      hook,
+      "require('node:fs').writeFileSync(process.env.CHORUS_PID_FILE, String(process.pid));" +
+        "setInterval(() => {}, 1000);",
+    );
+    const runner = createToolRunner("git", {
+      env: {
+        ...hermeticEnv(),
+        CHORUS_NODE: process.execPath,
+        CHORUS_SCRIPT: hook,
+        CHORUS_PID_FILE: pidFile,
+      },
+      path: gitPathForTests(),
+    });
+
+    const failure = await runner
+      .run(["-c", 'alias.hang=!"$CHORUS_NODE" "$CHORUS_SCRIPT"', "hang"], {
+        cwd: dir,
+        timeoutMs: 3000,
+      })
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(GitError);
+    expect((failure as GitError).message).toContain("timed out after 3000 ms");
+    const child = Number(readFileSync(pidFile, "utf8"));
+    await waitUntil(() => !isRunning(child));
+    expect(isRunning(child)).toBe(false);
+  });
+
   it("reports output beyond the 64 MiB buffer as GitOutputTooLargeError", async () => {
     const failure = await script(
       nodeRunner(),
@@ -161,6 +203,41 @@ describe("createToolRunner", () => {
     expect(JSON.parse(result.stdout)).toEqual(["base", "yes", "call"]);
   });
 });
+
+describe("createToolRunners", () => {
+  it("runs git without prompts, in the C locale, with the caller's environment underneath", async () => {
+    const { git } = createToolRunners({
+      env: {
+        ...hermeticEnv(),
+        LC_ALL: "de_DE.UTF-8",
+        GIT_TERMINAL_PROMPT: "1",
+        FROM_CALLER: "yes",
+      },
+      gitPath: gitPathForTests(),
+    });
+    const result = await git.run(
+      ["-c", "alias.dump=!echo $GIT_TERMINAL_PROMPT-$GCM_INTERACTIVE-$LC_ALL-$FROM_CALLER", "dump"],
+      { cwd: createTempDir() },
+    );
+    expect(result.stdout.trim()).toBe("0-never-C-yes");
+  });
+});
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntil(condition: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 
 describe("childEnvironment", () => {
   it("drops undefined values and repository-location variables a wrapper may have set", () => {

@@ -84,6 +84,26 @@ export function createRepo(options: { initialCommit?: boolean } = {}): TempRepo 
   return repo;
 }
 
+/** A repository of its own at `path` inside `parent`'s working tree; with one commit unless `commit` is false. */
+export function createNestedRepo(
+  parent: TempRepo,
+  path: string,
+  options: { commit?: boolean } = {},
+): TempRepo {
+  const dir = join(parent.dir, path);
+  mkdirSync(dir, { recursive: true });
+  const nested = repoAt(dir);
+  nested.git("init", "--quiet", "--initial-branch=main");
+  nested.git("config", "user.name", "Nested User");
+  nested.git("config", "user.email", "nested@example.com");
+  nested.git("config", "core.autocrlf", "false");
+  if (options.commit !== false) {
+    nested.write("inner.txt", "inner\n");
+    nested.commit("nested initial");
+  }
+  return nested;
+}
+
 /** An empty bare repository usable as `origin`. */
 export function createBareRemote(): string {
   const dir = createTempDir("chorus git remote ");

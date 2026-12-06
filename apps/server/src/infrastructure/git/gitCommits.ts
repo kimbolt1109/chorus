@@ -2,9 +2,9 @@ import { ConflictError, ValidationError } from "@chorus/core";
 
 import type { MergeResult } from "@/domain/git/workspaceGit.js";
 
-import { GitError } from "./gitError.js";
-import { headCommit } from "./gitRepository.js";
-import type { ToolRunner } from "./gitRunner.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
+import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 /** Stages everything and commits. A merge in progress is concluded even when it adds no changes. */
 export async function commitAll(git: ToolRunner, cwd: string, message: string): Promise<string> {

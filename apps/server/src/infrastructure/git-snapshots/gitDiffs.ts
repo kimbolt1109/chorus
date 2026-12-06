@@ -2,16 +2,16 @@ import type { Diff } from "@chorus/core";
 
 import type { DiffOptions, DiffStat } from "@/domain/git/workspaceGit.js";
 
+import { GitOutputTooLargeError } from "@/infrastructure/git-core/gitError.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import {
   buildDiff,
-  DEFAULT_PATCH_LIMITS,
   parseDiffSummary,
   splitPatches,
   type DiffEntry,
-} from "./diffParser.js";
-import { GitOutputTooLargeError } from "./gitError.js";
+} from "@/infrastructure/git-parsing/diffParser.js";
+
 import { resolveTree } from "./gitRefs.js";
-import type { ToolRunner } from "./gitRunner.js";
 import { snapshotTree } from "./gitSnapshots.js";
 
 const WORKTREE = "worktree";
@@ -25,15 +25,11 @@ export async function diffTrees(
   options: DiffOptions = {},
 ): Promise<Diff> {
   const trees = await resolveEnds(git, cwd, from, to);
-  const limits = {
-    maxFileBytes: options.maxFileBytes ?? DEFAULT_PATCH_LIMITS.maxFileBytes,
-    maxTotalBytes: options.maxTotalBytes ?? DEFAULT_PATCH_LIMITS.maxTotalBytes,
-  };
   if (trees.from === trees.to) return { baseRef: from, files: [] };
   const entries = await readSummary(git, cwd, trees);
   if (entries.length === 0) return { baseRef: from, files: [] };
   const patches = await readPatches(git, cwd, trees);
-  return buildDiff(from, entries, patches, limits);
+  return buildDiff(from, entries, patches, options);
 }
 
 export async function diffTreeStat(

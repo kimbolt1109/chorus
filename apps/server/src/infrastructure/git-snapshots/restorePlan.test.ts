@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+
+import { orderRemovals, planRestore } from "./restorePlan.js";
+
+const SHA = "1111111111111111111111111111111111111111";
+const ZERO = "0000000000000000000000000000000000000000";
+
+function raw(oldMode: string, newMode: string, status: string, path: string): string {
+  return `:${oldMode} ${newMode} ${SHA} ${ZERO} ${status}\0${path}\0`;
+}
+
+describe("planRestore", () => {
+  it("sorts changes into files to write back and files to delete", () => {
+    const plan = planRestore(
+      raw("100644", "000000", "D", "created since.txt") +
+        raw("000000", "100644", "A", "deleted since.txt") +
+        raw("100644", "100755", "M", "edited since.sh"),
+    );
+    expect(plan).toEqual({
+      write: ["deleted since.txt", "edited since.sh"],
+      delete: ["created since.txt"],
+      retype: [],
+      ignoreRulesDiffer: false,
+    });
+  });
+
+  it("lists a type change both to delete first and to write", () => {
+    const plan = planRestore(raw("100644", "120000", "T", "link"));
+    expect(plan.retype).toEqual(["link"]);
+    expect(plan.write).toEqual(["link"]);
+    expect(plan.delete).toEqual([]);
+  });
+
+  it("skips gitlinks on either side so a repository is never deleted or overwritten", () => {
+    const plan = planRestore(
+      raw("160000", "000000", "D", "nested") +
+        raw("000000", "160000", "A", "submodule") +
+        raw("160000", "160000", "M", "moved submodule") +
+        raw("160000", "100644", "T", "was a repository"),
+    );
+    expect(plan).toMatchObject({ write: [], delete: [], retype: [] });
+  });
+
+  it("flags a changed .gitignore at any depth, even one that is not restored itself", () => {
+    expect(planRestore(raw("100644", "100644", "M", ".gitignore")).ignoreRulesDiffer).toBe(true);
+    expect(planRestore(raw("100644", "000000", "D", "a/b/.gitignore")).ignoreRulesDiffer).toBe(
+      true,
+    );
+    expect(planRestore(raw("100644", "100644", "M", "a/not.gitignore")).ignoreRulesDiffer).toBe(
+      false,
+    );
+  });
+
+  it("returns an empty plan for no changes", () => {
+    expect(planRestore("")).toEqual({
+      write: [],
+      delete: [],
+      retype: [],
+      ignoreRulesDiffer: false,
+    });
+  });
+});
+
+describe("orderRemovals", () => {
+  it("puts a file standing where a folder is due before the writes", () => {
+    const result = orderRemovals(["folder", "other.txt"], ["folder/inside.txt"]);
+    expect(result).toEqual({ beforeWrite: ["folder"], afterWrite: ["other.txt"] });
+  });
+
+  it("puts a folder's content standing where a file is due before the writes", () => {
+    const result = orderRemovals(["flip/now inside.txt", "flip/deeper/x.txt"], ["flip"]);
+    expect(result.beforeWrite).toEqual(["flip/now inside.txt", "flip/deeper/x.txt"]);
+    expect(result.afterWrite).toEqual([]);
+  });
+
+  it("puts a retyped path before the writes", () => {
+    expect(orderRemovals(["link"], ["link"]).beforeWrite).toEqual(["link"]);
+  });
+
+  it("leaves unrelated removals for after the writes", () => {
+    const result = orderRemovals(["a/b.txt", "c.txt"], ["a/other.txt", "d/e.txt"]);
+    expect(result).toEqual({ beforeWrite: [], afterWrite: ["a/b.txt", "c.txt"] });
+  });
+});

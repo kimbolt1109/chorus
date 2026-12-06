@@ -4,9 +4,9 @@ import { ValidationError } from "@chorus/core";
 
 import type { WorktreeInfo } from "@/domain/git/workspaceGit.js";
 
-import { GitError } from "./gitError.js";
-import type { ToolRunner } from "./gitRunner.js";
-import { parseWorktreeList } from "./worktreeParser.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { parseWorktreeList } from "@/infrastructure/git-parsing/worktreeParser.js";
 
 const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
 

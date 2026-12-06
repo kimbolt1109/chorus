@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeToolRunner } from "@tests/support/fakeToolRunner.js";
 
 import { diffTrees } from "./gitDiffs.js";
-import { GitError, GitOutputTooLargeError } from "./gitError.js";
+import { GitError, GitOutputTooLargeError } from "@/infrastructure/git-core/gitError.js";
 
 const SUMMARY = [
   ":100644 100644 1111111 2222222 M",

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakeToolRunner } from "@tests/support/fakeToolRunner.js";
 
-import { GitError } from "./gitError.js";
+import { GitError } from "@/infrastructure/git-core/gitError.js";
 import {
   buildPullRequestArgs,
   createGithubCli,

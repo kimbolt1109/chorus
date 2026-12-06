@@ -1,6 +1,6 @@
 import { ConflictError } from "@chorus/core";
 
-import type { ToolRunner } from "./gitRunner.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 const HEADS_PREFIX = "refs/heads/";
 const PUSH_TIMEOUT_MS = 180_000;
@@ -27,14 +27,37 @@ export async function listBranches(
   return { current, branches };
 }
 
-/** Pushes the current branch; the first push sets origin/<branch> as its upstream. */
+/**
+ * Pushes the current branch and nothing else, whatever `push.default` says. With an upstream it
+ * goes to that remote branch; the first push sets origin/<branch> as the upstream.
+ */
 export async function pushCurrentBranch(git: ToolRunner, cwd: string): Promise<void> {
   const branch = await currentBranch(git, cwd);
   if (branch === null) throw new ConflictError("Cannot push a detached HEAD");
-  const upstream = await git.run(["rev-parse", "--abbrev-ref", `${branch}@{upstream}`], {
-    cwd,
-    okCodes: "any",
-  });
-  const args = upstream.code === 0 ? ["push"] : ["push", "--set-upstream", "origin", "--", branch];
+  const upstream = await upstreamOf(git, cwd, branch);
+  const args =
+    upstream === null
+      ? ["push", "--set-upstream", "origin", "--", branch]
+      : ["push", "--", upstream.remote, `HEAD:${upstream.ref}`];
   await git.run(args, { cwd, timeoutMs: PUSH_TIMEOUT_MS });
+}
+
+/** The remote and full ref `branch` tracks; null when it tracks nothing or only a local branch. */
+async function upstreamOf(
+  git: ToolRunner,
+  cwd: string,
+  branch: string,
+): Promise<{ remote: string; ref: string } | null> {
+  const remote = await configValue(git, cwd, `branch.${branch}.remote`);
+  const ref = await configValue(git, cwd, `branch.${branch}.merge`);
+  if (remote === null || remote === "." || ref === null || !ref.startsWith(HEADS_PREFIX)) {
+    return null;
+  }
+  return { remote, ref };
+}
+
+async function configValue(git: ToolRunner, cwd: string, key: string): Promise<string | null> {
+  const result = await git.run(["config", "--get", key], { cwd, okCodes: [0, 1] });
+  const value = result.stdout.trim();
+  return result.code === 0 && value !== "" ? value : null;
 }
