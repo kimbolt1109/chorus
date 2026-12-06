@@ -9,8 +9,8 @@ import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 
-import { redactText, safePreview } from "./codexFailure.js";
 import { commandText } from "./codexItems.js";
+import { unifiedApprovalDiff } from "./codexPatch.js";
 
 export interface CodexRequest {
   request: RuntimeRequest;
@@ -83,7 +83,7 @@ function approvalChoices(values: readonly unknown[], command: boolean): OfferedD
         ? { id: `exec-policy-${index}`, label: "Allow this command pattern", kind: "allow_always" }
         : {
             id: `network-policy-${index}`,
-            label: `${rule.action === "allow" ? "Allow" : "Deny"} ${redactText(rule.host)}`,
+            label: `${rule.action === "allow" ? "Allow" : "Deny"} ${rule.host}`,
             kind: rule.action === "allow" ? "allow_always" : "reject_always",
           };
     return [{ option, value }];
@@ -117,11 +117,11 @@ export function mapRequest(
       request: {
         ...base,
         kind: "question",
-        title: redactText(data[0]?.header || "Codex question"),
+        title: data[0]?.header || "Codex question",
         questions: data.map((question) => ({
           id: question.id,
-          prompt: redactText(question.question),
-          choices: question.options?.map(({ label }) => redactText(label)) ?? [],
+          prompt: question.question,
+          choices: question.options?.map(({ label }) => label) ?? [],
           multiSelect: false,
           allowFreeText: question.isOther === true || !question.options?.length,
         })),
@@ -156,7 +156,7 @@ export function mapRequest(
         kind: "approval",
         subject: "other",
         title: "Codex permissions",
-        detail: safePreview({ reason: params.reason, permissions }) ?? "",
+        detail: JSON.stringify({ reason: params.reason, permissions }),
         options: choices.map(({ option }) => option),
       },
       reply: (decision) => ({
@@ -176,14 +176,10 @@ export function mapRequest(
   if (choices.length === 0)
     throw new JsonRpcError(-32602, "Codex did not offer a supported approval decision");
   const changes = item?.type === "file_change" ? item.changes : [];
-  const diff = changes
-    .flatMap((change) => (change.diff === undefined ? [] : [change.diff]))
-    .join("\n");
+  const reason = typeof params.reason === "string" ? params.reason : undefined;
   const detail = command
     ? commandText(params.command ?? params.reason, params.commandActions)
-    : changes.map(({ path }) => path).join("\n") ||
-      safePreview(params.reason) ||
-      "Apply the requested changes";
+    : changes.map(({ path }) => path).join("\n") || reason || "Apply the requested changes";
   return {
     request: {
       ...base,
@@ -191,7 +187,7 @@ export function mapRequest(
       subject: command ? "command" : "file_change",
       title: command ? "Run command" : "Apply file changes",
       detail,
-      diff: diff || undefined,
+      diff: unifiedApprovalDiff(changes),
       options: choices.map(({ option }) => option),
     },
     reply: (decision) => ({ decision: selected(decision, choices) }),

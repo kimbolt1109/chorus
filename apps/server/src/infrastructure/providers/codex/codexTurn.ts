@@ -1,6 +1,7 @@
 import {
   ValidationError,
   type AdapterEvent,
+  type Effort,
   type Failure,
   type RequestDecision,
   type TokenUsage,
@@ -39,6 +40,8 @@ export class CodexTurn {
   interrupted?: Promise<void>;
   tokens?: TokenUsage;
   failure?: Failure;
+  private buffered?: Array<(accepted: boolean) => void> = [];
+  private interruptTimer?: NodeJS.Timeout;
   private resolveAccepted!: (id: string | undefined) => void;
   readonly accepted = new Promise<string | undefined>((resolve) => {
     this.resolveAccepted = resolve;
@@ -51,6 +54,7 @@ export class CodexTurn {
   constructor(
     private readonly deps: AdapterDeps,
     private readonly emit: (event: AdapterEvent) => void,
+    readonly requestedEffort: Effort,
   ) {
     this.items = new CodexItems(emit, deps.newId);
   }
@@ -65,9 +69,31 @@ export class CodexTurn {
     this.echoes.delete(id);
   }
 
+  defer(deliver: (accepted: boolean) => void): boolean {
+    if (this.buffered === undefined) return false;
+    this.buffered.push(deliver);
+    return true;
+  }
+
   accept(id: string): void {
-    this.id ??= id;
+    this.id = id;
+    this.releaseBuffered(true);
+  }
+
+  discard(failure?: Failure): void {
+    this.failure = failure;
+    this.releaseBuffered(false);
+  }
+
+  private releaseBuffered(accepted: boolean): void {
+    const frames = this.buffered;
+    this.buffered = undefined;
     this.resolveAccepted(this.id);
+    for (const deliver of frames ?? []) deliver(accepted);
+  }
+
+  waitForInterruptCompletion(timeoutMs: number, interrupt: () => void): void {
+    this.interruptTimer = setTimeout(interrupt, timeoutMs);
   }
 
   notice(text: string): void {
@@ -122,7 +148,8 @@ export class CodexTurn {
   }
 
   settle(status: TerminalStatus): void {
-    this.resolveAccepted(this.id);
+    clearTimeout(this.interruptTimer);
+    this.finalizing = true;
     for (const [id, pending] of this.requests) this.cancelRequest(id, pending);
     this.items.settle(status);
   }

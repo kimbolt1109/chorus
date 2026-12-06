@@ -47,3 +47,23 @@ it("turns off notify and uses only the researched lean feature arguments", () =>
     "in_app_browser",
   ]);
 });
+
+it("disables each configured MCP server and quotes literal non-bare TOML keys in lean mode", () => {
+  const names = ["codegraph", "a-b_2", "team.dev", 'quoted "key"', "a\\b", "has space"];
+  expect(codexArgs(false, names)).toEqual(codexArgs(false));
+  expect(codexArgs(true, names)).toEqual([
+    ...codexArgs(true),
+    "-c",
+    "mcp_servers.codegraph.enabled=false",
+    "-c",
+    "mcp_servers.a-b_2.enabled=false",
+    "-c",
+    'mcp_servers."team.dev".enabled=false',
+    "-c",
+    'mcp_servers."quoted \\"key\\"".enabled=false',
+    "-c",
+    'mcp_servers."a\\\\b".enabled=false',
+    "-c",
+    'mcp_servers."has space".enabled=false',
+  ]);
+});

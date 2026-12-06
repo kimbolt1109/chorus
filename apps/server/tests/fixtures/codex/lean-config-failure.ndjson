@@ -1,0 +1,6 @@
+{"type":"transcript_start","provider":"codex","cliVersion":"0.173.0","scenario":"lean-config-failure","metadata":{"captures":["01-meta.ndjson"],"synthetic":true}}
+{"type":"expect_outbound","label":"01-meta.ndjson:4","frame":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"chorus","title":"Chorus","version":"<string>"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["mcpServer/startupStatus/updated","hook/started","hook/completed"]}}}}
+{"type":"emit_inbound","frame":{"id":1,"result":{"userAgent":"chorus-lab/0.173.0 (Windows 10.0.26300; x86_64) xterm-256color (chorus-lab; 0.0.0)","codexHome":"C:\\Users\\<user>\\.codex","platformFamily":"windows","platformOs":"windows"}}}
+{"type":"expect_outbound","label":"01-meta.ndjson:6","frame":{"method":"initialized"}}
+{"type":"expect_outbound","label":"01-meta.ndjson:21","frame":{"id":2,"method":"config/read","params":{"includeLayers":false}}}
+{"type":"emit_inbound","frame":{"id":2,"result":{"config":{"mcp_servers":[]}}}}

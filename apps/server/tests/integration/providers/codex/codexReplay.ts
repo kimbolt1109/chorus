@@ -9,12 +9,14 @@ import {
   type OpenSessionOptions,
   type ProviderProfile,
   type ProviderSession,
+  type TurnInput,
 } from "@chorus/core";
 import { afterEach, expect, vi } from "vitest";
 
 import { spawnCli, type CliProcess } from "@/infrastructure/process/cliProcess.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
+import type { CodexTimeouts } from "@/infrastructure/providers/codex/codexSession.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
 import { fakeCliCommand } from "@tests/support/transcript.js";
@@ -25,17 +27,47 @@ export const THREAD = "01a246ed-42cf-7901-ac90-6d12094f73f0";
 const model = { model: "gpt-6-luna", effort: "low" } as const;
 const processes: CliProcess[] = [];
 
+export function input(text: string): TurnInput {
+  return { text, attachments: [] };
+}
+
+export function start(session: ProviderSession, text = "test"): Promise<void> {
+  return session.startTurn(input(text));
+}
+
+export function items(events: readonly AdapterEvent[]) {
+  return events.flatMap((event) => (event.type === "item.updated" ? [event.item] : []));
+}
+
+interface Launch {
+  role: "version" | "discovery" | "session";
+  fixture?: string;
+  mcpOverrides?: string[];
+}
+
+interface ReplayOptions {
+  lean?: boolean;
+  spawned?: () => void;
+  launches?: Launch[];
+  timeouts?: CodexTimeouts;
+}
+
 afterEach(async () => {
   await Promise.all(processes.splice(0).map((child) => child.terminate(1500)));
 });
 
 export function replay(
   fixture: string,
-  { lean = true, spawned }: { lean?: boolean; spawned?: () => void } = {},
+  { lean = true, spawned, launches, timeouts }: ReplayOptions = {},
 ) {
-  const transcript = fileURLToPath(
-    new URL(`../../../fixtures/codex/${fixture}.ndjson`, import.meta.url),
-  );
+  const probe = fixture === "01-probe" || fixture === "09-killed-discovery";
+  const discovery = probe || fixture === "01-quota";
+  const lazyDiscovery = launches === undefined && lean && !discovery;
+  const expected: Launch[] = launches ?? [
+    ...(probe ? [{ role: "version" as const }] : []),
+    ...(lazyDiscovery ? [{ role: "discovery" as const, fixture: "lean-no-mcp" }] : []),
+    { role: discovery ? "discovery" : "session", fixture },
+  ];
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const profile: ProviderProfile = {
     id: "codex-test",
@@ -57,12 +89,11 @@ export function replay(
     spawn(options) {
       expect(options.command).toBe(process.execPath);
       expect(options.env).toEqual(env);
-      const version = options.args[0] === "--version";
-      const discovery =
-        fixture === "01-probe" || fixture === "01-quota" || fixture === "09-killed-discovery";
-      expect(options.cwd).toBe(discovery ? dirname(process.execPath) : CWD);
+      const launch = expected[started.length];
+      if (launch === undefined) throw new Error("Unexpected Codex launch");
+      expect(options.cwd).toBe(launch.role === "session" ? CWD : dirname(process.execPath));
       expect(options.args).toEqual(
-        version
+        launch.role === "version"
           ? ["--version"]
           : [
               "app-server",
@@ -82,16 +113,21 @@ export function replay(
                     "in_app_browser",
                   ]
                 : []),
+              ...(launch.mcpOverrides ?? []),
             ],
       );
-      const command = version
-        ? nodeScript("process.stdout.write('codex-cli 0.173.0\\n')")
-        : fakeCliCommand(transcript);
+      const transcript = fileURLToPath(
+        new URL(`../../../fixtures/codex/${launch.fixture}.ndjson`, import.meta.url),
+      );
+      const command =
+        launch.role === "version"
+          ? nodeScript("process.stdout.write('codex-cli 0.173.0\\n')")
+          : fakeCliCommand(transcript);
       const child = spawnCli({ ...options, ...command });
       processes.push(child);
       started.push(child);
-      spawned?.();
-      if (fixture !== "08-garbage-and-deletion") return child;
+      if (launch.role === "session") spawned?.();
+      if (launch.fixture !== "08-garbage-and-deletion") return child;
       // The fake CLI JSON-encodes strings. Reproduce the non-JSON stdout line before decoding.
       return {
         pid: child.pid,
@@ -109,7 +145,7 @@ export function replay(
       };
     },
   };
-  const adapter = createCodexAdapter(profile, deps);
+  const adapter = createCodexAdapter(profile, deps, timeouts);
   return {
     adapter,
     logger,
@@ -118,10 +154,11 @@ export function replay(
     open: (options: Partial<OpenSessionOptions> = {}) =>
       adapter.open({ cwd: CWD, model, mode: "plan", ...options }),
     async assertExit(codes: number[]) {
-      expect(started).toHaveLength(codes.length);
+      const allCodes = lazyDiscovery && codes.length > 0 ? [0, ...codes] : codes;
+      expect(started).toHaveLength(allCodes.length);
       for (const [i, child] of started.entries()) {
         const exit = await child.exited;
-        expect(exit.code, child.stderrTail()).toBe(codes[i]);
+        expect(exit.code, child.stderrTail()).toBe(allCodes[i]);
       }
     },
   };

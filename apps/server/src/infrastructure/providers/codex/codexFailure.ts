@@ -38,17 +38,6 @@ export function redactText(text: string): string {
     );
 }
 
-export function safePreview(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const text =
-    typeof value === "string"
-      ? value
-      : JSON.stringify(value, (key, child: unknown) =>
-          sensitiveKey.test(key) ? "[redacted]" : child,
-        );
-  return text === undefined ? undefined : redactText(text).slice(0, 16_384);
-}
-
 // TurnError and JsonRpcError.data are open to additional fields in future protocol versions.
 const errorFields = z.object({
   message: z.string().optional(),

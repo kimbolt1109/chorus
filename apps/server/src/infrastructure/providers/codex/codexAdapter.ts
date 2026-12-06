@@ -14,15 +14,16 @@ import { z } from "zod";
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
-import { codexFailure } from "./codexFailure.js";
+import { codexFailure, redactText } from "./codexFailure.js";
 import { codexCapabilities, permissionSettings } from "./codexOptions.js";
 import {
   CodexProcess,
+  duringStartup,
   readCodexVersion,
   resolveCodexBinary,
   startupAborted,
 } from "./codexProcess.js";
-import { CodexSession } from "./codexSession.js";
+import { CodexSession, type CodexTimeouts } from "./codexSession.js";
 import { mergeRateLimits, quotaSnapshot } from "./codexUsage.js";
 
 const DISCOVERY_TIMEOUT_MS = 30_000;
@@ -70,17 +71,84 @@ export function decodeModelPage(
   return { models, nextCursor: data.nextCursor ?? null };
 }
 
-export function createCodexAdapter(profile: ProviderProfile, deps: AdapterDeps): ProviderAdapter {
+export function createCodexAdapter(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  timeouts: CodexTimeouts = {},
+): ProviderAdapter {
+  const leanServers = profile.lean ? new LeanMcpServers(profile, deps) : undefined;
   return {
     profile,
     capabilities: codexCapabilities,
-    probe: () => probe(profile, deps),
+    probe: () => probe(profile, deps, leanServers),
     readQuota: () => readQuota(profile, deps),
-    open: (options) => open(profile, deps, options),
+    open: (options) => open(profile, deps, options, leanServers, timeouts),
   };
 }
 
-async function probe(profile: ProviderProfile, deps: AdapterDeps): Promise<ProviderStatus> {
+const configResponse = z.object({ config: z.object({ mcp_servers: z.unknown().optional() }) });
+
+async function configuredMcpNames(appServer: CodexProcess): Promise<string[]> {
+  const response = configResponse.safeParse(
+    await appServer.peer.request(
+      "config/read",
+      { includeLayers: false },
+      { timeoutMs: DISCOVERY_TIMEOUT_MS },
+    ),
+  );
+  if (!response.success) throw new Error("Malformed Codex configuration response");
+  const table = response.data.config.mcp_servers;
+  if (table == null) return [];
+  if (typeof table !== "object" || Array.isArray(table))
+    throw new Error("Malformed Codex MCP table");
+  return Object.keys(table).sort();
+}
+
+class LeanMcpServers {
+  private names?: readonly string[];
+
+  constructor(
+    private readonly profile: ProviderProfile,
+    private readonly deps: AdapterDeps,
+  ) {}
+
+  invalidate(): void {
+    this.names = undefined;
+  }
+
+  async refresh(appServer: CodexProcess): Promise<void> {
+    this.names = await configuredMcpNames(appServer);
+  }
+
+  async forSession(binary: string, signal?: AbortSignal): Promise<readonly string[]> {
+    if (this.names !== undefined) return this.names;
+    let appServer: CodexProcess | undefined;
+    try {
+      const names = await duringStartup(signal, async () => {
+        appServer = new CodexProcess(binary, dirname(binary), this.profile, this.deps);
+        await appServer.initialize();
+        return configuredMcpNames(appServer);
+      });
+      return (this.names ??= names);
+    } catch {
+      if (signal?.aborted) throw startupAborted();
+      throw new ProviderError({
+        class: "provider_error",
+        message: "Codex could not read user MCP server names for lean mode",
+        retryable: true,
+      });
+    } finally {
+      await closeDiscovery(appServer, this.deps);
+    }
+  }
+}
+
+async function probe(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  leanServers?: LeanMcpServers,
+): Promise<ProviderStatus> {
+  leanServers?.invalidate();
   const binaryPath = resolveCodexBinary(profile, deps.env);
   const status: ProviderStatus = {
     profileId: profile.id,
@@ -99,24 +167,24 @@ async function probe(profile: ProviderProfile, deps: AdapterDeps): Promise<Provi
   } catch {
     status.warnings.push("Codex executable version check failed.");
   }
-  let process: CodexProcess | undefined;
+  let appServer: CodexProcess | undefined;
   try {
-    process = new CodexProcess(binaryPath, dirname(binaryPath), profile, deps);
-    const initialized = await process.initialize();
+    appServer = new CodexProcess(binaryPath, dirname(binaryPath), profile, deps);
+    const initialized = await appServer.initialize();
     status.version ??= initialized.version ?? null;
     if (status.version !== null && status.version !== RESEARCH_VERSION) {
       deps.logger.warn("Codex version differs from the adapter's protocol fixtures", {
-        version: status.version,
+        version: redactText(status.version),
       });
     }
     try {
-      status.models = await readModels(process);
+      status.models = await readModels(appServer);
     } catch {
       status.warnings.push("Codex did not return its model catalog.");
     }
     try {
       const account = accountResponse.safeParse(
-        await process.peer.request("account/read", {}, { timeoutMs: DISCOVERY_TIMEOUT_MS }),
+        await appServer.peer.request("account/read", {}, { timeoutMs: DISCOVERY_TIMEOUT_MS }),
       ).data;
       if (account === undefined) status.warnings.push("Codex did not return its account status.");
       else if (account.account === null) status.signedIn = "no";
@@ -129,23 +197,30 @@ async function probe(profile: ProviderProfile, deps: AdapterDeps): Promise<Provi
       status.warnings.push("Codex did not return its account status.");
     }
     if (initialized.platformFamily === "windows")
-      await checkWindowsSandbox(process, status.warnings);
+      await checkWindowsSandbox(appServer, status.warnings);
+    if (leanServers !== undefined) {
+      try {
+        await leanServers.refresh(appServer);
+      } catch {
+        status.warnings.push("Codex could not read user MCP server names for lean mode.");
+      }
+    }
   } catch {
     status.warnings.push("Codex app-server discovery failed.");
   } finally {
-    await closeDiscovery(process, deps);
+    await closeDiscovery(appServer, deps);
   }
   return status;
 }
 
-async function readModels(process: CodexProcess): Promise<ModelInfo[]> {
+async function readModels(appServer: CodexProcess): Promise<ModelInfo[]> {
   const models = new Map<string, { model: ModelInfo; isDefault: boolean }>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
     const params = cursor === null ? { includeHidden: true } : { includeHidden: true, cursor };
     const page = decodeModelPage(
-      await process.peer.request("model/list", params, { timeoutMs: DISCOVERY_TIMEOUT_MS }),
+      await appServer.peer.request("model/list", params, { timeoutMs: DISCOVERY_TIMEOUT_MS }),
     );
     if (page === undefined) throw new Error("Malformed Codex model list");
     for (const row of page.models) models.set(row.model.id, row);
@@ -160,12 +235,12 @@ async function readModels(process: CodexProcess): Promise<ModelInfo[]> {
     .map(({ model }) => model);
 }
 
-async function checkWindowsSandbox(process: CodexProcess, warnings: string[]): Promise<void> {
+async function checkWindowsSandbox(appServer: CodexProcess, warnings: string[]): Promise<void> {
   try {
     const response = z
       .object({ status: z.string() })
       .safeParse(
-        await process.peer.request("windowsSandbox/readiness", undefined, { timeoutMs: 5000 }),
+        await appServer.peer.request("windowsSandbox/readiness", undefined, { timeoutMs: 5000 }),
       ).data;
     if (response?.status !== "ready")
       warnings.push("Codex did not report that its Windows sandbox is ready.");
@@ -180,11 +255,11 @@ async function readQuota(
 ): Promise<UsageSnapshot | null> {
   const binary = resolveCodexBinary(profile, deps.env);
   if (binary === null) return null;
-  let process: CodexProcess | undefined;
+  let appServer: CodexProcess | undefined;
   try {
-    process = new CodexProcess(binary, dirname(binary), profile, deps);
-    await process.initialize();
-    const raw = await process.peer.request("account/rateLimits/read", null, {
+    appServer = new CodexProcess(binary, dirname(binary), profile, deps);
+    await appServer.initialize();
+    const raw = await appServer.peer.request("account/rateLimits/read", null, {
       timeoutMs: DISCOVERY_TIMEOUT_MS,
     });
     const limits = mergeRateLimits(raw);
@@ -195,13 +270,16 @@ async function readQuota(
     deps.logger.debug("Codex quota is unavailable");
     return null;
   } finally {
-    await closeDiscovery(process, deps);
+    await closeDiscovery(appServer, deps);
   }
 }
 
-async function closeDiscovery(process: CodexProcess | undefined, deps: AdapterDeps): Promise<void> {
+async function closeDiscovery(
+  appServer: CodexProcess | undefined,
+  deps: AdapterDeps,
+): Promise<void> {
   try {
-    await process?.close();
+    await appServer?.close();
   } catch {
     deps.logger.debug("Codex discovery process shutdown failed");
   }
@@ -211,6 +289,8 @@ async function open(
   profile: ProviderProfile,
   deps: AdapterDeps,
   options: OpenSessionOptions,
+  leanServers: LeanMcpServers | undefined,
+  timeouts: CodexTimeouts,
 ): Promise<CodexSession> {
   permissionSettings(options.mode, profile.id);
   if (options.signal?.aborted) throw startupAborted();
@@ -223,7 +303,9 @@ async function open(
     });
   let session: CodexSession | undefined;
   try {
-    session = new CodexSession(binary, profile, deps, options);
+    const mcpNames = await leanServers?.forSession(binary, options.signal);
+    if (options.signal?.aborted) throw startupAborted();
+    session = new CodexSession(binary, profile, deps, options, mcpNames, timeouts);
     await session.initialize();
     return session;
   } catch (error) {

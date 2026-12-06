@@ -4,7 +4,7 @@ import { z } from "zod";
 import { resetTime } from "./codexFailure.js";
 
 const rateWindow = z.object({
-  usedPercent: z.number().min(0).max(100).optional(),
+  usedPercent: z.number().nonnegative().optional(),
   windowDurationMins: z.number().positive().nullish(),
   resetsAt: z.number().nullish(),
 });
@@ -57,7 +57,7 @@ export function quotaSnapshot(
     windows.push({
       id,
       label: duration === defaultDuration ? defaultLabel : `${duration}-minute`,
-      usedPercent: window.usedPercent,
+      usedPercent: Math.min(window.usedPercent, 100),
       resetsAt: resetTime(window.resetsAt) ?? null,
       pool: null,
     });

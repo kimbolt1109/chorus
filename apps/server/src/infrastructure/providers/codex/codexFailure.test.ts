@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 
-import { codexFailure, redactText, resetTime, safePreview } from "./codexFailure.js";
+import { codexFailure, redactText, resetTime } from "./codexFailure.js";
 
 describe("Codex failure and credential redaction", () => {
   it("strips tracing escapes and redacts authorization, cookies and command options", () => {
@@ -11,16 +11,6 @@ describe("Codex failure and credential redaction", () => {
     const safe = redactText(input);
     expect(safe).toContain("ERROR\nAuthorization: [redacted]");
     expect(safe).not.toMatch(/opaque-|sk-private|\[31m/);
-  });
-
-  it("removes structured credential values before previewing tool payloads", () => {
-    const safe = safePreview({
-      name: "test",
-      data: [{ refreshToken: "private-refresh", Authorization: { Bearer: "private-auth" } }],
-    });
-    expect(safe).toContain('"name":"test"');
-    expect(safe).not.toMatch(/private-refresh|private-auth/);
-    expect(safePreview("x".repeat(18_000))).toHaveLength(16_384);
   });
 
   it("classifies usage limits and retains the known reset time", () => {

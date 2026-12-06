@@ -45,6 +45,22 @@ describe("Codex usage conversion", () => {
     expect(quotaSnapshot({ primary: null, secondary: null }, "codex", now, "cli-call")).toBeNull();
   });
 
+  it("clamps over-limit windows without losing their reset or the other window", () => {
+    const limits = mergeRateLimits({
+      rateLimits: {
+        limitId: "codex",
+        primary: { usedPercent: 105.5, resetsAt: 1796491727 },
+        secondary: { usedPercent: 24 },
+      },
+    });
+    const snapshot = quotaSnapshot(limits!, "codex", now, "live-event");
+    expect(snapshot?.windows).toMatchObject([
+      { id: "five_hour", usedPercent: 100, resetsAt: "2026-12-05T17:28:47.000Z" },
+      { id: "weekly", usedPercent: 24 },
+    ]);
+    expect(exhaustedReset(snapshot)).toBe("2026-12-05T17:28:47.000Z");
+  });
+
   it("adds the latest request's token counts while tracking context separately", () => {
     const first = turnTokens({
       total: { inputTokens: 1000, outputTokens: 98 },

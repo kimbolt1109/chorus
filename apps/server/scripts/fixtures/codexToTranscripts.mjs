@@ -121,11 +121,11 @@ function expectedFrame(msg, mode) {
   }
 }
 
-function write(scenario, records, { mode = "plan", synthetic = false } = {}) {
+function write(scenario, records, { mode = "plan", synthetic = false, adaptations } = {}) {
   const origins = [
     ...new Set(records.flatMap((entry) => (entry.source === undefined ? [] : [entry.source]))),
   ];
-  const metadata = { captures: origins, ...(synthetic ? { synthetic: true } : {}) };
+  const metadata = { captures: origins, ...(synthetic ? { synthetic: true } : {}), adaptations };
   const transcript = [
     { type: "transcript_start", provider: "codex", cliVersion: "0.173.0", scenario, metadata },
   ];
@@ -168,12 +168,51 @@ function write(scenario, records, { mode = "plan", synthetic = false } = {}) {
 
 // Select the captured exchanges the adapter performs. Setup probes from the lab, history
 // reads, repeated interrupts and explicit thread cleanup are outside those exchanges.
-write("01-probe", [
+const probeFrames = [
   ...include("01", 4, 6),
   ...include("01", 8),
   ...include("01", 14, 18),
   ...include("10", 10, 11),
-]);
+  ...include("01", 21),
+];
+// Capture 01 intentionally withheld the config/read payload.
+write(
+  "01-probe",
+  [
+    ...probeFrames,
+    reply(5, {
+      config: {
+        mcp_servers: {
+          codegraph: { enabled: true, env: { TOKEN: "synthetic-config-value" } },
+          "team.dev": { enabled: true, command: "demo-server" },
+        },
+      },
+    }),
+  ],
+  { synthetic: true },
+);
+write(
+  "lean-probe-refreshed",
+  [
+    ...probeFrames,
+    reply(5, {
+      config: {
+        mcp_servers: {
+          "review team": { enabled: true, url: "https://example.invalid/mcp" },
+        },
+      },
+    }),
+  ],
+  { synthetic: true },
+);
+write("lean-no-mcp", [...include("01", 4, 6), ...include("01", 21), reply(2, { config: {} })], {
+  synthetic: true,
+});
+write(
+  "lean-config-failure",
+  [...include("01", 4, 6), ...include("01", 21), reply(2, { config: { mcp_servers: [] } })],
+  { synthetic: true },
+);
 write("01-quota", [...include("01", 4, 6), ...include("01", 19, 20)]);
 write("02-plain-turn", include("02", 2, 49));
 write("03-resume", [
@@ -183,8 +222,13 @@ write("03-resume", [
   ...include("03", 30, 44),
 ]);
 write("03-fork", [...include("03", 2, 4), ...include("03", 45, 47), ...include("03", 49, 54)]);
-// The captures use untrusted + workspace-write; Chorus explicitly requests its edits preset.
-write("04-command-approval", include("04", 2, 44), { mode: "edits" });
+const askCapture = {
+  mode: "ask",
+  adaptations: [
+    "The outgoing thread/start sandbox is read-only for Chorus ask mode. The capture used workspace-write and the same untrusted approval policy.",
+  ],
+};
+write("04-command-approval", include("04", 2, 44), askCapture);
 write("05-file-decline", include("05", 2, 48), { mode: "ask" });
 write("06-interrupt-streaming", include("06", 2, 32));
 write(
@@ -196,7 +240,7 @@ write(
       "cancelled approval",
     ),
   ],
-  { mode: "edits" },
+  askCapture,
 );
 write("08-missing-rollout", [...include("08", 2, 7), ...include("08", 14, 15)]);
 write("09-killed-discovery", include("09", 2, 7));
@@ -476,5 +520,116 @@ write(
 write(
   "abort-startup",
   [outbound({ id: 1, method: "initialize", params: INITIALIZE }, "aborted initialize")],
+  synthetic,
+);
+
+const [rejectStart, , rejectedStarted] = syntheticTurn(3, "reject");
+write(
+  "rejected-start",
+  [
+    ...START,
+    rejectStart,
+    rejectedStarted,
+    notify("item/agentMessage/delta", {
+      ...scoped,
+      itemId: "unaccepted",
+      delta: "unaccepted text",
+    }),
+    notify("thread/settings/updated", {
+      threadId: THREAD,
+      threadSettings: { model: "unaccepted-model", effort: "max" },
+    }),
+    notify("account/rateLimits/updated", { rateLimits }),
+    inbound({
+      id: 0,
+      method: "item/commandExecution/requestApproval",
+      params: { ...scoped, itemId: "unaccepted-command", command: "unaccepted command" },
+    }),
+    inbound({ id: 3, error: { code: -32600, message: "Invalid model" } }),
+    outbound(
+      { id: 0, error: { code: -32800, message: "Codex request has no active turn" } },
+      "cancel unaccepted request",
+    ),
+    ...syntheticTurn(4, "retry"),
+    terminal("turn-4"),
+  ],
+  synthetic,
+);
+
+const [timedStart, , timedStarted] = syntheticTurn(3, "test");
+write(
+  "start-timeout",
+  [
+    ...START,
+    timedStart,
+    timedStarted,
+    {
+      type: "emit_stderr",
+      text: "waiting for turn start\nAuthorization: Bearer synthetic-stderr-value\n",
+    },
+  ],
+  synthetic,
+);
+write(
+  "steer-timeout",
+  [
+    ...START,
+    ...TURN,
+    outbound(
+      {
+        id: 4,
+        method: "turn/steer",
+        params: {
+          threadId: THREAD,
+          expectedTurnId: "turn-3",
+          input: [textInput("continue")],
+          clientUserMessageId: "<uuid>",
+        },
+      },
+      "unanswered steer",
+    ),
+    { type: "emit_stderr", text: "waiting for steer\n" },
+  ],
+  synthetic,
+);
+
+for (const [name, interruptResponse] of [
+  [
+    "interrupt-no-active",
+    inbound({ id: 4, error: { code: -32600, message: "no active turn to interrupt" } }),
+  ],
+  ["interrupt-missed-completion", reply(4, {})],
+]) {
+  write(
+    name,
+    [
+      ...START,
+      ...TURN,
+      notify("item/agentMessage/delta", { ...scoped, itemId: "partial", delta: "in progress" }),
+      outbound(
+        { id: 4, method: "turn/interrupt", params: { threadId: THREAD, turnId: "turn-3" } },
+        "interrupt",
+      ),
+      interruptResponse,
+      notify("turn/completed", { threadId: THREAD, turn: { id: 3 } }),
+      ...syntheticTurn(5, "retry"),
+      terminal("turn-3", "interrupted"),
+      terminal("turn-5"),
+    ],
+    synthetic,
+  );
+}
+
+write(
+  "effective-settings",
+  [
+    ...START,
+    ...syntheticTurn(3, "test", "plan", "turn-3", "gpt-6.2-sol", "high"),
+    notify("thread/settings/updated", {
+      threadId: THREAD,
+      threadSettings: { model: "gpt-6.1-sol", effort: "low" },
+    }),
+    END,
+  ],
   synthetic,
 );

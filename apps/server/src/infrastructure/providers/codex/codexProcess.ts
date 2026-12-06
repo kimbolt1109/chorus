@@ -32,6 +32,11 @@ const LEAN_FEATURES = ["hooks", "apps", "computer_use", "browser_use", "in_app_b
 
 type Environment = AdapterDeps["env"];
 type PeerHandlers = Pick<JsonRpcPeerOptions, "onRequest" | "onNotification">;
+interface CodexProcessOptions {
+  handlers?: PeerHandlers;
+  userMcpNames?: readonly string[];
+  requestTimeoutMs?: number;
+}
 
 export function resolveCodexBinary(profile: ProviderProfile, env: Environment): string | null {
   if (profile.binaryPath !== null) {
@@ -87,14 +92,21 @@ function codexEnv(env: Environment): Environment {
   return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
-export function codexArgs(lean: boolean): string[] {
+export function codexArgs(lean: boolean, userMcpNames: readonly string[] = []): string[] {
   const args = ["app-server", "-c", "notify=[]"];
-  if (lean) for (const feature of LEAN_FEATURES) args.push("--disable", feature);
+  if (!lean) return args;
+  for (const feature of LEAN_FEATURES) args.push("--disable", feature);
+  for (const name of userMcpNames) {
+    const key = /^[a-zA-Z0-9_-]+$/.test(name)
+      ? name
+      : JSON.stringify(name).replaceAll(String.fromCharCode(0x7f), "\\u007f");
+    args.push("-c", `mcp_servers.${key}.enabled=false`);
+  }
   return args;
 }
 
 export async function readCodexVersion(binary: string, deps: AdapterDeps): Promise<string | null> {
-  const process = deps.spawn({
+  const child = deps.spawn({
     command: binary,
     args: ["--version"],
     cwd: dirname(binary),
@@ -102,15 +114,15 @@ export async function readCodexVersion(binary: string, deps: AdapterDeps): Promi
   });
   const stdout = (async () => {
     let version: string | null = null;
-    for await (const line of process.lines)
+    for await (const line of child.lines)
       version ??= /^codex-cli\s+([\w.+-]+)\s*$/.exec(line)?.[1] ?? null;
     return version;
   })();
   try {
-    const result = await beforeDeadline(Promise.all([stdout, process.exited]), STARTUP_TIMEOUT_MS);
+    const result = await beforeDeadline(Promise.all([stdout, child.exited]), STARTUP_TIMEOUT_MS);
     return result?.[1].code === 0 ? result[0] : null;
   } finally {
-    await process.terminate(SHUTDOWN_GRACE_MS);
+    await child.terminate(SHUTDOWN_GRACE_MS);
   }
 }
 
@@ -126,27 +138,28 @@ const threadResponse = z.object({
 export class CodexProcess {
   readonly peer: JsonRpcPeer;
   readonly disconnected: Promise<Failure>;
-  private readonly process: CliProcess;
+  private readonly child: CliProcess;
   private closing?: Promise<void>;
+  private retirementCause?: string;
 
   constructor(
     binary: string,
     cwd: string,
     profile: ProviderProfile,
     deps: AdapterDeps,
-    handlers?: PeerHandlers,
+    { handlers, userMcpNames, requestTimeoutMs = REQUEST_TIMEOUT_MS }: CodexProcessOptions = {},
   ) {
-    this.process = deps.spawn({
+    this.child = deps.spawn({
       command: binary,
-      args: codexArgs(profile.lean),
+      args: codexArgs(profile.lean, userMcpNames),
       cwd,
       env: codexEnv(deps.env),
       stderrTailBytes: STDERR_TAIL_BYTES,
     });
     this.peer = new JsonRpcPeer({
-      process: this.process,
+      process: this.child,
       dialect: { jsonrpcField: false },
-      requestTimeoutMs: REQUEST_TIMEOUT_MS,
+      requestTimeoutMs,
       onNotification: handlers?.onNotification ?? (() => undefined),
       onRequest:
         handlers?.onRequest ??
@@ -161,10 +174,10 @@ export class CodexProcess {
     this.peer.start();
     this.disconnected = this.peer.closed.then(async () => {
       const exit = await beforeDeadline(
-        this.process.exited.catch(() => null),
+        this.child.exited.catch(() => null),
         EXIT_STATUS_GRACE_MS,
       );
-      return this.transportFailure("Codex app-server disconnected", exit);
+      return this.transportFailure(this.retirementCause ?? "Codex app-server disconnected", exit);
     });
   }
 
@@ -195,7 +208,7 @@ export class CodexProcess {
   }
 
   openThread(options: OpenSessionOptions, profileId: string) {
-    return whileStarting(options.signal, async () => {
+    return duringStartup(options.signal, async () => {
       const { version } = await this.initialize();
       const { cwd, resume } = options;
       const { approvalPolicy, approvalsReviewer, sandbox } = permissionSettings(
@@ -226,9 +239,28 @@ export class CodexProcess {
     });
   }
 
+  async runtimeRequest(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+    try {
+      return await this.peer.request(method, params, { timeoutMs });
+    } catch (error) {
+      if (
+        !(error instanceof ProviderError) ||
+        error.failure.class !== "transport_error" ||
+        (this.closing !== undefined && this.retirementCause === undefined)
+      )
+        throw error;
+      this.retirementCause ??= error.message;
+      const failure = await this.close().then(
+        () => this.disconnected,
+        () => this.transportFailure(this.retirementCause ?? error.message),
+      );
+      throw new ProviderError(failure);
+    }
+  }
+
   transportFailure(message: string, exit?: CliExit | null): Failure {
     const status = exit?.signal ?? (exit?.code == null ? undefined : `exit ${exit.code}`);
-    const stderr = this.process.stderrTail();
+    const stderr = this.child.stderrTail();
     // A bounded tail can start inside a credential value whose label was cut off.
     const firstBreak = stderr.indexOf("\n");
     let start = 0;
@@ -250,8 +282,8 @@ export class CodexProcess {
   }
 
   private async shutdown(): Promise<void> {
-    this.process.closeStdin();
-    await this.process.terminate(SHUTDOWN_GRACE_MS);
+    this.child.closeStdin();
+    await this.child.terminate(SHUTDOWN_GRACE_MS);
     await this.peer.closed;
   }
 }
@@ -264,7 +296,7 @@ export function startupAborted(): ProviderError {
   });
 }
 
-async function whileStarting<T>(
+export async function duringStartup<T>(
   signal: AbortSignal | undefined,
   launch: () => Promise<T>,
 ): Promise<T> {

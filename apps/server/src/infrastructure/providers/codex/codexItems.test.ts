@@ -1,7 +1,8 @@
 import type { AdapterEvent } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { CodexItems, commandText, itemSnapshot, patchChanges } from "./codexItems.js";
+import { CodexItems, commandText, contentPreview, itemSnapshot } from "./codexItems.js";
+import { patchChanges } from "./codexPatch.js";
 
 describe("Codex item conversion", () => {
   it("renders inner command actions and maps updates with a destination to renames", () => {
@@ -37,12 +38,21 @@ describe("Codex item conversion", () => {
       kind: "mcp",
       toolName: "demo/lookup",
       resultPreview: '{"matched":true}',
-      inputPreview: expect.stringContaining("[redacted]"),
+      inputPreview: '{"access_token":"private-value"}',
     });
     expect(itemSnapshot({ type: "futureItem", id: "future" }, true)).toBeUndefined();
   });
 
-  it("streams command output, redacts split headers and settles the preview", () => {
+  it("keeps tool payloads intact within the preview limit", () => {
+    const payload = {
+      name: "test",
+      data: [{ refreshToken: "demo-token", Authorization: "Bearer demo-auth" }],
+    };
+    expect(contentPreview(payload)).toBe(JSON.stringify(payload));
+    expect(contentPreview("x".repeat(18_000))).toHaveLength(16_384);
+  });
+
+  it("streams each raw command chunk immediately and retains the full preview for short output", () => {
     const events: AdapterEvent[] = [];
     const items = new CodexItems(
       (event) => events.push(event),
@@ -53,23 +63,71 @@ describe("Codex item conversion", () => {
     });
     items.update("item/commandExecution/outputDelta", {
       itemId: "command",
-      delta: "hello\nAuthorization: Bear",
+      delta: "hello\rAuthorization: Bear",
+    });
+    expect(events).toContainEqual({
+      type: "output.delta",
+      itemId: "command",
+      text: "hello\rAuthorization: Bear",
     });
     items.update("item/commandExecution/outputDelta", {
       itemId: "command",
       delta: "er private-value\nend",
     });
     items.update("item/completed", {
-      item: { id: "command", type: "commandExecution", status: "completed", exitCode: 2 },
+      item: {
+        id: "command",
+        type: "commandExecution",
+        status: "completed",
+        exitCode: 2,
+        aggregatedOutput: "hello",
+      },
     });
     expect(events.filter((event) => event.type === "output.delta").map(({ text }) => text)).toEqual(
-      ["hello\n", "Authorization: [redacted]\n", "end"],
+      ["hello\rAuthorization: Bear", "er private-value\nend"],
     );
     expect(items.get("command")).toMatchObject({
       status: "completed",
       exitCode: 2,
-      outputPreview: "hello\nAuthorization: [redacted]\nend",
+      outputPreview: "hello\rAuthorization: Bearer private-value\nend",
     });
+  });
+
+  it("streams a long line and keeps its tail when the command arrives after a delta", () => {
+    const events: AdapterEvent[] = [];
+    const items = new CodexItems(
+      (event) => events.push(event),
+      () => "generated",
+    );
+    const text = "x".repeat(17_000);
+    items.update("item/commandExecution/outputDelta", { itemId: "command", delta: text });
+    expect(events[0]).toEqual({ type: "output.delta", itemId: "command", text });
+    items.update("item/started", {
+      item: { id: "command", type: "commandExecution", command: "echo" },
+    });
+    expect(items.get("command")).toMatchObject({
+      outputPreview: text.slice(-16_384),
+      outputTruncated: true,
+    });
+  });
+
+  it("preserves assistant and reasoning text across multiple deltas and completion", () => {
+    const items = new CodexItems(
+      () => undefined,
+      () => "generated",
+    );
+    for (const [method, itemId, type] of [
+      ["item/agentMessage/delta", "assistant", "agentMessage"],
+      ["item/reasoning/textDelta", "reasoning", "reasoning"],
+    ] as const) {
+      items.update(method, { itemId, delta: "Authorization: Bear" });
+      items.update(method, { itemId, delta: "er synthetic-content\r\n" });
+      items.update("item/completed", { item: { id: itemId, type } });
+      expect(items.get(itemId)).toMatchObject({
+        text: "Authorization: Bearer synthetic-content\r\n",
+        streaming: false,
+      });
+    }
   });
 
   it("settles streamed reasoning and reuses one id for tool plan updates", () => {
