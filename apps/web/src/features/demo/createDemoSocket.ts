@@ -3,24 +3,31 @@ import type { ThreadSnapshot, Topic } from "@chorus/core";
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
 import { createDemoData } from "./demoData";
+import { demoThreadSnapshot } from "./demoThread";
 
 export function createDemoSocket() {
   const { shell, teams } = createDemoData();
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  const threads = new Map<string, ThreadSnapshot>();
+  for (const thread of shell.threads) {
+    // Only the backpressure thread has a written transcript; others open empty.
+    if (thread.id === "backpressure") {
+      threads.set(thread.id, demoThreadSnapshot(thread, at));
+    } else {
+      threads.set(thread.id, {
+        thread,
+        runs: [],
+        items: [],
+        requests: [],
+        hasOlder: false,
+      });
+    }
+  }
 
   function snapshot(topic: Topic) {
     if (topic.kind === "shell") return shell;
     if (topic.kind === "team") return teams.find(({ run }) => run.id === topic.runId);
-    if (topic.kind === "thread") {
-      const thread = shell.threads.find(({ id }) => id === topic.threadId);
-      if (thread)
-        return {
-          thread,
-          runs: [],
-          items: [],
-          requests: [],
-          hasOlder: false,
-        } satisfies ThreadSnapshot;
-    }
+    if (topic.kind === "thread") return threads.get(topic.threadId);
     return undefined;
   }
 

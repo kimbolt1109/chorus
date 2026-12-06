@@ -9,7 +9,7 @@ import { Badge } from "@/ui/display/Badge";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 
 import { ConnectionBanner } from "./ConnectionNotice";
-import { RouteContent } from "./RouteContent";
+import { fillsOutlet, RouteContent } from "./RouteContent";
 import { Sidebar } from "./Sidebar";
 import { ThreadState } from "./ThreadState";
 import { useActivityClock } from "./useActivityClock";
@@ -139,7 +139,7 @@ export function AppShell({
           />
         </header>
         {(!compact || !sidebarOpen) && <ConnectionBanner />}
-        <div className="outlet">
+        <div className={fillsOutlet(route) ? "outlet outlet--fill" : "outlet"}>
           <RouteContent route={route} newThread={newThread} newThreadShortcut={newThreadShortcut} />
         </div>
       </main>

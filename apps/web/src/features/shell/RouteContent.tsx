@@ -1,30 +1,11 @@
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { useTeamRun } from "@/features/sync/useTeamRun";
-import { useThread } from "@/features/sync/useThread";
+import { ThreadView } from "@/features/thread/ThreadView";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { EmptyState } from "@/ui/display/EmptyState";
-
-function ThreadPlaceholder({ threadId }: { threadId: string }) {
-  const { data, endReason } = useThread(threadId);
-  return (
-    <EmptyState
-      title={endReason === "removed" ? "Thread unavailable" : data?.thread.title || "Thread"}
-      icon="thread"
-      description={
-        endReason === "removed"
-          ? "This thread is no longer available."
-          : endReason === "error"
-            ? "Can't load this thread right now. Retrying…"
-            : endReason === "closed"
-              ? "The thread connection closed."
-              : "The conversation will appear here."
-      }
-    />
-  );
-}
 
 function TeamPlaceholder({ runId }: { runId: string }) {
   const { data, endReason } = useTeamRun(runId);
@@ -74,7 +55,7 @@ export function RouteContent({
         </EmptyState>
       );
     case "thread":
-      return <ThreadPlaceholder threadId={route.threadId} />;
+      return <ThreadView threadId={route.threadId} />;
     case "team":
       return <TeamPlaceholder runId={route.runId} />;
     case "settings":
@@ -96,4 +77,9 @@ export function RouteContent({
         </EmptyState>
       );
   }
+}
+
+/** Routes whose content fills the outlet height instead of centring an empty state. */
+export function fillsOutlet(route: Route): boolean {
+  return route.name === "thread" || route.name === "team";
 }

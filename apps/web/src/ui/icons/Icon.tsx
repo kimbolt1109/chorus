@@ -71,6 +71,94 @@ const shapes = {
       <path d="m9.5 9.5 5 5m0-5-5 5" />
     </>
   ),
+  file: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+      <path d="m9 14.5 4.5-4.5 1.5 1.5-4.5 4.5H9z" />
+    </>
+  ),
+  terminal: (
+    <>
+      <rect x="3" y="4.5" width="18" height="15" rx="2" />
+      <path d="m7 9.5 3 2.5-3 2.5M12.5 14.5H17" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3 5 6v5.5c0 4.4 3 7.6 7 9.5 4-1.9 7-5.1 7-9.5V6z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+    </>
+  ),
+  "chevron-up": <path d="m6 15 6-6 6 6" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  send: <path d="M12 19V6M6 12l6-6 6 6" />,
+  "alert-triangle": (
+    <>
+      <path d="M12 4 3 20h18z" />
+      <path d="M12 10v4M12 17v.2" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M4.5 20c0-3.6 3.2-6 7.5-6s7.5 2.4 7.5 6" />
+    </>
+  ),
+  list: <path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" />,
+  branch: (
+    <>
+      <circle cx="6.5" cy="6" r="2.2" />
+      <circle cx="6.5" cy="18" r="2.2" />
+      <circle cx="17.5" cy="8" r="2.2" />
+      <path d="M6.5 8.2v7.6M17.5 10.2c0 3.3-3 4.3-7 4.6" />
+    </>
+  ),
+  "circle-alert": (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 8v5M12 16v.2" />
+    </>
+  ),
+  team2: (
+    <>
+      <circle cx="8" cy="8.5" r="2.8" />
+      <circle cx="16" cy="8.5" r="2.8" />
+      <path d="M2.5 19c0-3 2.2-5 5.5-5s5.5 2 5.5 5M13 14.4c.9-.3 1.9-.4 3-.4 3.3 0 5.5 2 5.5 5" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 12a8 8 0 1 1-2.6-5.9" />
+      <path d="M20 4v5h-5" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6" />
+    </>
+  ),
+  play: <path d="M8 5.5v13l10-6.5z" />,
+  "corner-down-right": <path d="M5 5v6a3 3 0 0 0 3 3h11M15 10l4 4-4 4" />,
 } as const;
 
 export type IconName = keyof typeof shapes;

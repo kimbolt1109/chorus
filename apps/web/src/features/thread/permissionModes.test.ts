@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+
+import { canCycleModes, modeHint, modeLabel, modeTone, nextMode } from "./permissionModes";
+
+describe("permission modes", () => {
+  it("cycles through the supported modes in order and wraps", () => {
+    expect(nextMode("plan", ["plan", "ask", "edits"])).toBe("ask");
+    expect(nextMode("edits", ["plan", "ask", "edits"])).toBe("plan");
+  });
+
+  it("skips modes the provider does not support", () => {
+    expect(nextMode("plan", ["plan", "full"])).toBe("full");
+    expect(nextMode("full", ["plan", "full"])).toBe("plan");
+  });
+
+  it("falls back to every mode when support is unknown", () => {
+    expect(nextMode("ask", undefined)).toBe("edits");
+  });
+
+  it("stays put when the provider has a single mode", () => {
+    expect(nextMode("ask", ["ask"])).toBe("ask");
+  });
+
+  it("tints the modes that change risk", () => {
+    expect(modeTone("plan")).toBe("plan");
+    expect(modeTone("full")).toBe("full");
+    expect(modeTone("auto")).toBe("full");
+    expect(modeTone("ask")).toBeUndefined();
+    expect(modeTone("edits")).toBeUndefined();
+  });
+
+  it("labels and explains every mode", () => {
+    for (const mode of ["plan", "ask", "edits", "auto", "full"] as const) {
+      expect(modeLabel(mode)).toBeTruthy();
+      expect(modeHint(mode)).toBeTruthy();
+    }
+  });
+
+  it("offers the cycle control only when there is something to cycle to", () => {
+    const base = {
+      supportsInterrupt: true,
+      supportsResume: true,
+      supportsFork: false,
+      supportsSteer: false,
+      supportsModelSwitch: false,
+      supportsModeSwitch: false,
+      supportsApprovals: false,
+      supportsQuestions: false,
+      supportsSystemPromptAppend: false,
+      supportsMcpInjection: false,
+      supportsImages: false,
+      streamsCommandOutput: false,
+      hasBackgroundWork: false,
+      reportsQuota: false,
+    };
+    expect(canCycleModes({ ...base, permissionModes: ["ask"] })).toBe(false);
+    expect(canCycleModes({ ...base, permissionModes: ["plan", "ask"] })).toBe(true);
+    expect(canCycleModes(undefined)).toBe(false);
+  });
+});
