@@ -1,0 +1,21 @@
+{
+  "name": "@chorus/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "dependencies": {
+    "@chorus/core": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1",
+    "electron": "^35.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm run build && electron dist/main.js",
+    "build": "tsc --noEmit -p tsconfig.build.json && esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --packages=external --sourcemap --outfile=dist/main.js && esbuild src/preload.ts --bundle --platform=node --target=node24 --format=cjs --packages=external --sourcemap --outfile=dist/preload.cjs",
+    "test": "vitest run",
+    "lint": "eslint . && tsc --noEmit"
+  }
+}
