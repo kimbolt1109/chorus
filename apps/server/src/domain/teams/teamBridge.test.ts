@@ -1,0 +1,232 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { aProject, aTeamRun, aThread } from "@tests/support/entities.js";
+import { createStreamRig, RecordingSink } from "@tests/support/streams.js";
+
+import { TeamBridge, type TeamAgentBinding } from "./teamBridge.js";
+
+function seedRunWithThreads() {
+  const rig = createStreamRig();
+  rig.unitOfWork.run((tx) => {
+    tx.putProject(aProject());
+    tx.putTeamRun(aTeamRun({ id: "run-1" }));
+    tx.putThread(
+      aThread({
+        id: "thread-a",
+        title: "Worker A",
+        team: { runId: "run-1", taskId: "task-1", role: "worker" },
+      }),
+    );
+    tx.putThread(
+      aThread({
+        id: "thread-b",
+        title: "Worker B",
+        team: { runId: "run-1", taskId: "task-2", role: "worker" },
+      }),
+    );
+    tx.putThread(
+      aThread({
+        id: "thread-other",
+        title: "Other Run Worker",
+        team: { runId: "run-other", taskId: "task-9", role: "worker" },
+      }),
+    );
+  });
+  return rig;
+}
+
+const BINDING_A: TeamAgentBinding = {
+  runId: "run-1",
+  taskId: "task-1",
+  threadId: "thread-a",
+  role: "worker",
+  label: "Worker A",
+};
+
+const BINDING_B: TeamAgentBinding = {
+  runId: "run-1",
+  taskId: "task-2",
+  threadId: "thread-b",
+  role: "worker",
+  label: "Worker B",
+};
+
+describe("TeamBridge", () => {
+  it("mints 128-bit hex tokens, validates them, and revokes by token or run", () => {
+    const rig = seedRunWithThreads();
+    const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+
+    const tokenA = bridge.mintToken(BINDING_A);
+    const tokenB = bridge.mintToken(BINDING_B);
+
+    expect(tokenA).toMatch(/^[0-9a-f]{32}$/);
+    expect(tokenB).toMatch(/^[0-9a-f]{32}$/);
+    expect(tokenA).not.toBe(tokenB);
+    expect(bridge.isValidToken(tokenA)).toBe(true);
+    expect(bridge.isValidToken("deadbeef")).toBe(false);
+
+    bridge.revokeToken(tokenA);
+    expect(bridge.isValidToken(tokenA)).toBe(false);
+    expect(bridge.isValidToken(tokenB)).toBe(true);
+
+    bridge.revokeRunTokens("run-1");
+    expect(bridge.isValidToken(tokenB)).toBe(false);
+  });
+
+  it("exposes all 5 Chorus team MCP tools", () => {
+    const rig = seedRunWithThreads();
+    const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+
+    expect(bridge.listTools().map((tool) => tool.name)).toEqual([
+      "team_post",
+      "team_inbox",
+      "ask_agent",
+      "report_status",
+      "submit_result",
+    ]);
+  });
+
+  it("handles team_post, report_status, and team_inbox filtering with stream events", async () => {
+    const rig = seedRunWithThreads();
+    const sink = new RecordingSink();
+    rig.hub.subscribe("team:run-1", null, sink);
+    const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+
+    const tokenA = bridge.mintToken(BINDING_A);
+    const tokenB = bridge.mintToken(BINDING_B);
+
+    const postAll = await bridge.handleToolCall(tokenA, "team_post", {
+      to: "all",
+      text: "Starting API endpoint",
+    });
+    expect(postAll.isError).toBeUndefined();
+
+    const postDirect = await bridge.handleToolCall(tokenA, "team_post", {
+      to: "thread-b",
+      text: "Check schema change",
+    });
+    expect(postDirect.isError).toBeUndefined();
+
+    const postPrivate = await bridge.handleToolCall(tokenA, "team_post", {
+      to: "thread-other",
+      text: "Not for B",
+    });
+    expect(postPrivate.isError).toBeUndefined();
+
+    const status = await bridge.handleToolCall(tokenB, "report_status", {
+      message: "Tests running",
+    });
+    expect(status.isError).toBeUndefined();
+
+    const inboxB = await bridge.handleToolCall(tokenB, "team_inbox", { limit: 10 });
+    expect(inboxB.isError).toBeUndefined();
+    const parsed = JSON.parse(inboxB.content[0]?.text ?? "{}") as {
+      messages: Array<{ to: string; text: string }>;
+    };
+    expect(parsed.messages.map((m) => m.text)).toEqual([
+      "Starting API endpoint",
+      "Check schema change",
+      "Tests running",
+    ]);
+
+    const addedEvents = sink.frames.filter((frame) => frame.kind === "event");
+    expect(addedEvents.length).toBe(4);
+  });
+
+  it("validates and stores submit_result and posts a board notice", async () => {
+    const rig = seedRunWithThreads();
+    const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+    const tokenA = bridge.mintToken(BINDING_A);
+
+    const bad = await bridge.handleToolCall(tokenA, "submit_result", { summary: "" });
+    expect(bad.isError).toBe(true);
+    expect(bridge.getSubmittedResult(tokenA)).toBeNull();
+
+    const good = await bridge.handleToolCall(tokenA, "submit_result", {
+      summary: "Added health endpoint",
+      filesChanged: ["src/health.ts"],
+      checks: [{ command: "pnpm test", passed: true }],
+      openQuestions: [],
+    });
+    expect(good.isError).toBeUndefined();
+    expect(bridge.getSubmittedResult(tokenA)).toEqual({
+      summary: "Added health endpoint",
+      filesChanged: ["src/health.ts"],
+      checks: [{ command: "pnpm test", passed: true }],
+      openQuestions: [],
+    });
+    expect(rig.store.listTeamMessages("run-1", { limit: 10 })).toHaveLength(1);
+  });
+
+  it("handles ask_agent side turns, records question+answer, and blocks recursion/cycles", async () => {
+    const rig = seedRunWithThreads();
+    const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+    const tokenA = bridge.mintToken(BINDING_A);
+    const tokenB = bridge.mintToken(BINDING_B);
+
+    const handler = vi.fn(async (req) => {
+      // Simulate target trying to call ask_agent back to caller (cycle guard)
+      const cyclic = await bridge.handleToolCall(tokenB, "ask_agent", {
+        targetThreadId: "thread-a",
+        question: "Wait, what about you?",
+      });
+      expect(cyclic.isError).toBe(true);
+      expect(cyclic.content[0]?.text).toContain("recursive or cyclic");
+      return `Use port 4317 for ${req.fromLabel}`;
+    });
+    bridge.registerRunAskHandler("run-1", handler);
+
+    const selfCall = await bridge.handleToolCall(tokenA, "ask_agent", {
+      targetThreadId: "thread-a",
+      question: "Asking myself",
+    });
+    expect(selfCall.isError).toBe(true);
+
+    const crossRun = await bridge.handleToolCall(tokenA, "ask_agent", {
+      targetThreadId: "thread-other",
+      question: "Wrong run",
+    });
+    expect(crossRun.isError).toBe(true);
+
+    const reply = await bridge.handleToolCall(tokenA, "ask_agent", {
+      targetThreadId: "thread-b",
+      question: "Which port?",
+    });
+    expect(reply.isError).toBeUndefined();
+    expect(reply.content[0]?.text).toBe("Use port 4317 for Worker A");
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    const messages = rig.store.listTeamMessages("run-1", { limit: 10 });
+    expect(messages.map((m) => ({ from: m.from.threadId, to: m.to, text: m.text }))).toEqual([
+      { from: "thread-a", to: "thread-b", text: "Which port?" },
+      { from: "thread-b", to: "thread-a", text: "Use port 4317 for Worker A" },
+    ]);
+  });
+
+  it("enforces bounded ask_agent timeout and returns error on invalid token or unknown tool", async () => {
+    const rig = seedRunWithThreads();
+    const bridge = new TeamBridge({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      askTimeoutMs: 50,
+      onAskAgent: ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        }),
+    });
+    const tokenA = bridge.mintToken(BINDING_A);
+
+    const timedOut = await bridge.handleToolCall(tokenA, "ask_agent", {
+      targetThreadId: "thread-b",
+      question: "Will you hang?",
+    });
+    expect(timedOut.isError).toBe(true);
+    expect(timedOut.content[0]?.text).toContain("timed out");
+
+    const invalid = await bridge.handleToolCall("bad-token", "team_inbox", {});
+    expect(invalid.isError).toBe(true);
+
+    const unknown = await bridge.handleToolCall(tokenA, "does_not_exist", {});
+    expect(unknown.isError).toBe(true);
+  });
+});

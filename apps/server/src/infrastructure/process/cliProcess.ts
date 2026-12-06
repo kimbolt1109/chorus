@@ -14,6 +14,8 @@ export interface SpawnCliOptions {
   /** Called for every variable in `env`; return true to keep it out of the child. */
   removeEnv?: (key: string) => boolean;
   stderrTailBytes?: number;
+  /** Passed to child_process.spawn on win32 so cmd.exe /d /s /c keeps quotes intact. */
+  windowsVerbatimArguments?: boolean;
 }
 
 export interface CliExit {
@@ -53,6 +55,7 @@ export function spawnCli(options: SpawnCliOptions): CliProcess {
       stdio: ["pipe", "pipe", "pipe"],
       shell: false,
       windowsHide: true,
+      windowsVerbatimArguments: options.windowsVerbatimArguments,
       detached: process.platform !== "win32",
     });
   } catch (error) {
