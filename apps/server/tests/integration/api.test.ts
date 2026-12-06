@@ -1,11 +1,29 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { createApp } from "@/index.js";
+import { createChorusApp } from "@/index.js";
 
 async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void> {
-  const server: Server = createApp();
+  // A throwaway data dir keeps the test from touching the user's real Chorus data.
+  const dataDir = mkdtempSync(join(tmpdir(), "chorus-api-test-"));
+  const app = createChorusApp({
+    config: {
+      port: 0,
+      host: "127.0.0.1",
+      dataDir,
+      logLevel: "error",
+      sessionToken: "api-test-session-token-000000000000",
+      webDir: null,
+      publicUrl: "http://127.0.0.1:4317",
+      env: {},
+    },
+    startBackgroundWork: false,
+  });
+  const server: Server = app.server;
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const address = server.address();
   if (address === null || typeof address === "string") {
@@ -14,9 +32,8 @@ async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void
   try {
     await run(`http://127.0.0.1:${address.port}`);
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
+    await app.close();
+    rmSync(dataDir, { recursive: true, force: true });
   }
 }
 
