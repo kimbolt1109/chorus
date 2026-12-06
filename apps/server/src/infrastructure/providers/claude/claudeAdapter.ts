@@ -18,18 +18,14 @@ import {
   prepareSessionArgs,
   resolveClaude,
 } from "./claudeLaunch.js";
-import { ClaudeSession } from "./claudeSession.js";
+import { ClaudeSession, type ClaudeSessionTimeouts } from "./claudeSession.js";
 import { cliQuota } from "./claudeUsage.js";
 import { parseWireLine } from "./claudeWire.js";
-
-interface ClaudeAdapterOptions {
-  interruptResultTimeoutMs?: number;
-}
 
 export function createClaudeAdapter(
   profile: ProviderProfile,
   deps: AdapterDeps,
-  adapterOptions: ClaudeAdapterOptions = {},
+  timeouts: ClaudeSessionTimeouts = {},
 ): ProviderAdapter {
   const env = claudeEnv(deps.env);
   const spawn = (command: string, args: string[], cwd: string = deps.dataDir) =>
@@ -164,7 +160,7 @@ export function createClaudeAdapter(
         deps,
         spawn(command, launch.args, options.cwd),
         cleanup,
-        adapterOptions.interruptResultTimeoutMs,
+        timeouts,
       );
       await session.initialize();
       options.signal?.throwIfAborted();

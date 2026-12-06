@@ -115,6 +115,8 @@ interface Counts {
   created: number;
 }
 
+const COUNT_FIELDS = ["input", "output", "cached", "created"] as const;
+
 function count(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
@@ -150,27 +152,15 @@ export class ClaudeTokenLedger {
   read(frame: WireObject, model: string, contextTokens?: number): TokenUsage | undefined {
     const main = wireObject(frame.usage);
     const totals = wireObject(frame.modelUsage);
-    const delta = wireObject(frame.model_usage_since_last_result);
-    const ids = new Set([...Object.keys(totals ?? {}), ...Object.keys(delta ?? {})]);
-    if (main === undefined && ids.size === 0) return undefined;
-
-    const used: Counts = { input: 0, output: 0, cached: 0, created: 0 };
-    for (const id of ids) {
-      const total = wireObject(totals?.[id]);
-      const current = modelCounts(total ?? {});
-      const previous = this.cumulative.get(id);
-      const reportedDelta = wireObject(delta?.[id]);
-      if (total !== undefined) this.cumulative.set(id, current);
-      const change = reportedDelta !== undefined ? modelCounts(reportedDelta) : current;
-      for (const key of ["input", "output", "cached", "created"] as const) {
-        used[key] += Math.max(
-          0,
-          change[key] - (reportedDelta === undefined ? (previous?.[key] ?? 0) : 0),
-        );
-      }
-    }
-
-    const tokens = main === undefined ? used : apiCounts(main);
+    const delta = wireObjects(Object.values(wireObject(frame.model_usage_since_last_result) ?? {}));
+    const cumulativeDelta = this.readCumulativeDelta(totals);
+    const tokens =
+      delta.length > 0
+        ? this.sumModelDelta(delta)
+        : main === undefined
+          ? cumulativeDelta
+          : apiCounts(main);
+    if (tokens === undefined) return undefined;
     const selected =
       wireObject(totals?.[model]) ?? wireObject(totals?.[model.replace(/\[1m\]$/, "")]);
     const context = count(selected?.contextWindow);
@@ -181,5 +171,29 @@ export class ClaudeTokenLedger {
       ...(contextTokens === undefined ? {} : { contextTokens }),
       ...(context === 0 ? {} : { contextWindow: context }),
     };
+  }
+
+  private readCumulativeDelta(totals: WireObject | undefined): Counts | undefined {
+    let used: Counts | undefined;
+    for (const [id, value] of Object.entries(totals ?? {})) {
+      const total = wireObject(value);
+      if (total === undefined) continue;
+      const current = modelCounts(total);
+      const previous = this.cumulative.get(id);
+      this.cumulative.set(id, current);
+      used ??= { input: 0, output: 0, cached: 0, created: 0 };
+      for (const key of COUNT_FIELDS)
+        used[key] += Math.max(0, current[key] - (previous?.[key] ?? 0));
+    }
+    return used;
+  }
+
+  private sumModelDelta(delta: WireObject[]): Counts {
+    const used: Counts = { input: 0, output: 0, cached: 0, created: 0 };
+    for (const model of delta) {
+      const counts = modelCounts(model);
+      for (const key of COUNT_FIELDS) used[key] += counts[key];
+    }
+    return used;
   }
 }

@@ -65,7 +65,7 @@ describe("Claude quota and token reporting", () => {
     });
   });
 
-  it("uses turn totals, last-call context and model totals as a fallback", () => {
+  it("uses the reported model deltas for totals and the last main call for context", () => {
     const ledger = new ClaudeTokenLedger();
     const modelUsage = { haiku: { inputTokens: 17, outputTokens: 9, contextWindow: 1000 } };
     const usage = {
@@ -85,18 +85,24 @@ describe("Claude quota and token reporting", () => {
       ledger.read(
         {
           usage,
-          modelUsage,
+          modelUsage: { ...modelUsage, other: { inputTokens: 200, outputTokens: 99 } },
           model_usage_since_last_result: {
             haiku: { inputTokens: 17, outputTokens: 9, cacheReadInputTokens: 4 },
+            sonnet: {
+              inputTokens: 11,
+              outputTokens: 4,
+              cacheReadInputTokens: 2,
+              cacheCreationInputTokens: 3,
+            },
           },
         },
         "haiku[1m]",
         contextTokens,
       ),
     ).toEqual({
-      inputTokens: 13,
-      outputTokens: 6,
-      cachedInputTokens: 7,
+      inputTokens: 31,
+      outputTokens: 13,
+      cachedInputTokens: 6,
       contextTokens: 9,
       contextWindow: 1000,
     });
@@ -116,7 +122,7 @@ describe("Claude quota and token reporting", () => {
         "haiku",
       ),
     ).toMatchObject({ inputTokens: 7, cachedInputTokens: 5 });
-    expect(ledger.read({ usage }, "haiku")).toEqual({
+    expect(ledger.read({ usage, model_usage_since_last_result: {} }, "haiku")).toEqual({
       inputTokens: 13,
       outputTokens: 6,
       cachedInputTokens: 7,

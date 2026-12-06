@@ -9,11 +9,6 @@ import {
 import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow once", kind: "allow_once" };
-const ALLOW_ALWAYS: RequestOption = {
-  id: "allow_always",
-  label: "Always allow",
-  kind: "allow_always",
-};
 const REJECT_ONCE: RequestOption = { id: "reject_once", label: "Reject", kind: "reject_once" };
 
 interface ClaudeToolRequest {
@@ -68,8 +63,14 @@ export function toolRequest(
   }
 
   const options = [ALLOW_ONCE];
-  if (suggestions.length > 0)
-    options.push({ ...ALLOW_ALWAYS, label: alwaysAllowLabel(suggestions) });
+  if (suggestions.length > 0) {
+    const label = suggestions.map(permissionChangeLabel).join(" and ");
+    options.push({
+      id: "allow_always",
+      kind: "allow_always",
+      label: label.charAt(0).toUpperCase() + label.slice(1),
+    });
+  }
   options.push(REJECT_ONCE);
   const file = ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(name);
   const subject =
@@ -96,21 +97,49 @@ export function toolRequest(
   };
 }
 
-function alwaysAllowLabel(suggestions: WireObject[]): string {
-  const labels = suggestions.flatMap((suggestion) => {
-    if (suggestion.type === "setMode" && suggestion.mode === "acceptEdits") {
-      return ["Allow edits for this session"];
+function permissionChangeLabel(suggestion: WireObject): string {
+  const { type, destination } = suggestion;
+  if (type === "setMode") {
+    const mode = wireString(suggestion.mode);
+    if (mode === "acceptEdits" && (destination === "session" || destination === undefined)) {
+      return "allow edits for this session";
     }
-    if (suggestion.type !== "addRules") return [];
+    if (mode !== undefined) {
+      const scope = wireString(destination);
+      return "set permission mode to " + mode + (scope === undefined ? "" : " in " + scope);
+    }
+  }
+  if (
+    type === "addRules" &&
+    (suggestion.behavior === "allow" || suggestion.behavior === undefined)
+  ) {
     const rules = wireObjects(suggestion.rules).flatMap((rule) => {
       const toolName = wireString(rule.toolName);
       if (toolName === undefined) return [];
       const pattern = wireString(rule.ruleContent);
       return [pattern === undefined ? toolName : toolName + "(" + pattern + ")"];
     });
-    return rules.length === 0 ? [] : ["Always allow " + rules.join(", ")];
-  });
-  return labels.length === 0 ? ALLOW_ALWAYS.label : labels.join(" and ");
+    if (
+      Array.isArray(suggestion.rules) &&
+      rules.length > 0 &&
+      rules.length === suggestion.rules.length
+    ) {
+      return "always allow " + rules.join(", ");
+    }
+  }
+  if (type === "addDirectories" || type === "removeDirectories") {
+    const directories = suggestion.directories;
+    if (
+      Array.isArray(directories) &&
+      directories.length > 0 &&
+      directories.every((directory) => typeof directory === "string" && directory !== "")
+    ) {
+      const verb = type === "addDirectories" ? "add " : "remove ";
+      const noun = directories.length === 1 ? "directory " : "directories ";
+      return verb + noun + directories.join(", ");
+    }
+  }
+  return "apply permission update " + textPreview(suggestion);
 }
 
 export function toolDecision(pending: ClaudeToolRequest, decision: RequestDecision): WireObject {

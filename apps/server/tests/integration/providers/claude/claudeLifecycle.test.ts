@@ -169,6 +169,43 @@ describe("Claude session lifecycle", () => {
     expect(JSON.stringify(events)).toContain("[redacted]");
   });
 
+  it("settles an interrupt locally when the control request times out", async () => {
+    const scenario = replay("interrupt-no-ack", {
+      controlIds: ["synthetic-initialize", "synthetic-interrupt"],
+      interruptRequestTimeoutMs: 50,
+    });
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(
+      session,
+      1,
+      async (event) => {
+        if (event.type === "request.opened") {
+          await expect(session.interrupt()).rejects.toMatchObject({
+            failure: {
+              class: "transport_error",
+              message: "Claude control request timed out: interrupt",
+            },
+          });
+        }
+      },
+      true,
+    );
+    expect(events.filter((event) => event.type === "request.resolved")).toEqual([
+      { type: "request.resolved", requestId: "pending-approval-1", outcome: "cancelled" },
+    ]);
+    expect(items(events)).toContainEqual(
+      expect.objectContaining({ id: "tool_pending", status: "interrupted" }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.terminal",
+      status: "interrupted",
+      sessionReusable: false,
+    });
+    await expect(scenario.send(session)).rejects.toMatchObject({ code: "conflict" });
+    await session.close();
+  });
+
   it("skips malformed stdout and future frame types without logging their contents", async () => {
     const scenario = replay("malformed-line");
     const session = await scenario.open();

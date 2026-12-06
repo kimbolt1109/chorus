@@ -6,19 +6,50 @@ import { wireString, type WireObject } from "./claudeWire.js";
 const REDACTED = "[redacted]";
 const AUTH_HEADER =
   /^([ \t]*(?:authorization|proxy-authorization|x-api-key|cookie|set-cookie)[ \t]*:[ \t]*)[^\r\n]+/gim;
-const JSON_SECRET =
-  /("(?:[\w-]*(?:token|secret|password|credential|api[_ -]?key)s?|authorization|proxy-authorization|cookie|set-cookie)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|[-+]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/gi;
-const SECRET_ASSIGNMENT =
-  /(\b(?:[\w-]*(?:token|secret|password|credential|api[_ -]?key)s?|authorization|proxy-authorization|cookie|set-cookie)\b[ \t]*=[ \t]*)(?:\[redacted\]|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|(?:Bearer|Basic)[ \t]+[^\s,;"'&}\]]+|[^\s,;"'&}\]]+)/gi;
+const JSON_FIELD = /("([\w. -]+)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|[-+]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/gi;
+const ASSIGNMENT_KEY = /\b([\w.-]+(?:[ \t]+key)?)[ \t]*=[ \t]*/gi;
+const ASSIGNMENT_VALUE =
+  /(?:\[redacted\]|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|(?:Bearer|Basic)[ \t]+[^\s,;"'&}\]]+|[^\s,;"'&}\]]+)/iy;
+const CREDENTIAL_WORD =
+  /^(?:token|secrets?|passwords?|credentials?|apikeys?|authorization|cookies?)$/;
 const BEARER_TOKEN = /\b(Bearer)[ \t]+[\w./~+=-]+/gi;
 const KNOWN_TOKEN =
   /\b(?:sk-(?:ant-|proj-|svcacct-)[\w-]+|gh[pousr]_[\w-]+|github_pat_[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/gi;
 
+function isCredentialKey(key: string): boolean {
+  const words = key
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[\s_.-]+/);
+  return words.some(
+    (word, index) =>
+      CREDENTIAL_WORD.test(word) || (word === "api" && /^keys?$/.test(words[index + 1] ?? "")),
+  );
+}
+
+function redactAssignments(text: string): string {
+  let output = "";
+  let cursor = 0;
+  for (const match of text.matchAll(ASSIGNMENT_KEY)) {
+    const index = match.index ?? 0;
+    if (index < cursor || !isCredentialKey(match[1] ?? "")) continue;
+    ASSIGNMENT_VALUE.lastIndex = index + match[0].length;
+    const value = ASSIGNMENT_VALUE.exec(text);
+    if (value === null) continue;
+    output += text.slice(cursor, value.index) + REDACTED;
+    cursor = ASSIGNMENT_VALUE.lastIndex;
+  }
+  return output + text.slice(cursor);
+}
+
 export function redactDiagnostic(text: string): string {
-  return text
+  const headersAndJson = text
     .replace(AUTH_HEADER, "$1" + REDACTED)
-    .replace(JSON_SECRET, '$1"' + REDACTED + '"')
-    .replace(SECRET_ASSIGNMENT, "$1" + REDACTED)
+    .replace(JSON_FIELD, (entry: string, prefix: string, key: string) =>
+      isCredentialKey(key) ? prefix + '"' + REDACTED + '"' : entry,
+    );
+  return redactAssignments(headersAndJson)
     .replace(BEARER_TOKEN, "$1 " + REDACTED)
     .replace(KNOWN_TOKEN, REDACTED);
 }

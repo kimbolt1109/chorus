@@ -46,7 +46,10 @@ export class ClaudeConnection {
     }
   }
 
-  request(request: WireObject & { subtype: string }): Promise<unknown> {
+  request(
+    request: WireObject & { subtype: string },
+    timeoutMs: number = CONTROL_TIMEOUT_MS,
+  ): Promise<unknown> {
     const id = this.deps.newId();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -60,7 +63,7 @@ export class ClaudeConnection {
             ),
           ),
         );
-      }, CONTROL_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { timer, resolve, reject });
       try {
         this.send({ type: "control_request", request_id: id, request });

@@ -46,23 +46,23 @@ export class ClaudeTurns {
   interrupt(
     request: () => Promise<unknown>,
     cancelApprovals: () => void,
-    onTimeout: () => void,
+    settleLocally: () => void,
   ): Promise<void> {
     const turn = this.current;
     if (turn === undefined) return Promise.resolve();
-    turn.interrupt ??= request().then(
-      () => {
-        if (this.current !== turn) return;
-        cancelApprovals();
-        turn.resultTimer = setTimeout(() => {
-          if (this.current === turn) onTimeout();
-        }, this.interruptResultTimeoutMs);
-      },
-      (error: unknown) => {
-        turn.interrupt = undefined;
+    turn.interrupt ??= (async () => {
+      try {
+        await request();
+      } catch (error) {
+        if (this.current === turn) settleLocally();
         throw error;
-      },
-    );
+      }
+      if (this.current !== turn) return;
+      cancelApprovals();
+      turn.resultTimer = setTimeout(() => {
+        if (this.current === turn) settleLocally();
+      }, this.interruptResultTimeoutMs);
+    })();
     return turn.interrupt;
   }
 

@@ -91,6 +91,7 @@ export function replay(
     model?: string;
     beforeWrite?: (line: string) => void;
     argsFor?: (args: string[]) => string[];
+    interruptRequestTimeoutMs?: number;
     interruptResultTimeoutMs?: number;
   } = {},
 ) {
@@ -167,6 +168,7 @@ export function replay(
     logger,
   };
   const adapter = createClaudeAdapter(profile(), deps, {
+    interruptRequestTimeoutMs: settings.interruptRequestTimeoutMs,
     interruptResultTimeoutMs: settings.interruptResultTimeoutMs,
   });
 

@@ -170,6 +170,35 @@ describe("Claude turns", () => {
     ]);
   });
 
+  it("reports captured subagent usage in turn totals and main-loop context in both turns", async () => {
+    const scenario = replay("subagent-agent-tool");
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(session, 2);
+    const tokens = [
+      {
+        inputTokens: 11162,
+        outputTokens: 410,
+        cachedInputTokens: 5843,
+        contextTokens: 6289,
+        contextWindow: 1_000_000,
+      },
+      {
+        inputTokens: 585,
+        outputTokens: 8,
+        cachedInputTokens: 6287,
+        contextTokens: 6872,
+        contextWindow: 1_000_000,
+      },
+    ];
+    expect(
+      events.filter((event) => event.type === "tokens.updated").map((event) => event.tokens),
+    ).toEqual(tokens);
+    expect(
+      events.filter((event) => event.type === "turn.terminal").map((event) => event.tokens),
+    ).toEqual(tokens);
+  });
+
   it("uses the captured control requests for mode and model switching", async () => {
     const scenario = replay("switch-model-mode", {
       controlIds: [

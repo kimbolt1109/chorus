@@ -63,19 +63,30 @@ export const CLAUDE_CAPABILITIES: ProviderCapabilities = {
 
 const SCRUBBED = new Set([
   "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_HOST_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_DESKTOP_APP_VERSION",
+  "CLAUDE_CODE_BRIDGE_SESSION_ID",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
   "CLAUDE_EFFORT",
   "CLAUDE_PID",
   "CLAUDE_AGENT_SDK_VERSION",
   "CLAUDE_PLUGIN_DATA",
   "ELECTRON_RUN_AS_NODE",
 ]);
+const ENTRYPOINT = "CLAUDE_CODE_ENTRYPOINT";
 
 export function claudeEnv(env: AdapterDeps["env"]): AdapterDeps["env"] {
   const entries = Object.entries(env).filter(([name]) => {
     const key = name.toUpperCase();
-    return !SCRUBBED.has(key) && !key.startsWith("CLAUDE_CODE_");
+    return !SCRUBBED.has(key) && key !== ENTRYPOINT;
   });
-  return { ...Object.fromEntries(entries), CLAUDE_CODE_ENTRYPOINT: "chorus" };
+  return { ...Object.fromEntries(entries), [ENTRYPOINT]: "chorus" };
 }
 
 export function resolveClaude(

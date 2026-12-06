@@ -33,6 +33,19 @@ describe("Claude diagnostics", () => {
     expect(claudeFailure("transport_error", "x".repeat(5000)).message).toHaveLength(4096);
   });
 
+  it("preserves token counters and redacts whole credential key words", () => {
+    expect(
+      redactDiagnostic(
+        '{"input_tokens":12,"max_tokens":64,"access_token":"x","myAPIKey":"y"} max_tokens=64 access_token=z',
+      ),
+    ).toBe(
+      '{"input_tokens":12,"max_tokens":64,"access_token":"[redacted]","myAPIKey":"[redacted]"} max_tokens=64 access_token=[redacted]',
+    );
+    expect(redactDiagnostic("url=https://example.invalid?access_token=x&max_tokens=64")).toBe(
+      "url=https://example.invalid?access_token=[redacted]&max_tokens=64",
+    );
+  });
+
   it("classifies control errors and uses the API status in successful result envelopes", () => {
     expect(
       controlFailure({ error_code: "bypass_not_launched", error: "Mode unavailable" }),

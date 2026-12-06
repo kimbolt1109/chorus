@@ -27,6 +27,11 @@ import { ClaudeTurns, type ClaudeTerminal } from "./claudeTurns.js";
 import { liveQuota, usageTime } from "./claudeUsage.js";
 import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
+export interface ClaudeSessionTimeouts {
+  interruptRequestTimeoutMs?: number;
+  interruptResultTimeoutMs?: number;
+}
+
 export class ClaudeSession implements ProviderSession {
   readonly capabilities = CLAUDE_CAPABILITIES;
   private readonly queue = new AsyncQueue<AdapterEvent>();
@@ -55,14 +60,17 @@ export class ClaudeSession implements ProviderSession {
     private readonly deps: AdapterDeps,
     process: CliProcess,
     private readonly disposeFiles: () => Promise<void>,
-    interruptResultTimeoutMs?: number,
+    private readonly timeouts: ClaudeSessionTimeouts = {},
   ) {
     this.model = options.model.model;
     this.items = new ClaudeItems(
       (event) => this.queue.push(event),
       () => deps.newId(),
     );
-    this.turns = new ClaudeTurns((event) => this.queue.push(event), interruptResultTimeoutMs);
+    this.turns = new ClaudeTurns(
+      (event) => this.queue.push(event),
+      timeouts.interruptResultTimeoutMs,
+    );
     this.publish("starting");
     this.connection = new ClaudeConnection(process, deps, (frame) => this.receive(frame));
     this.requests = new ClaudeRequests(
@@ -149,11 +157,12 @@ export class ClaudeSession implements ProviderSession {
 
   interrupt(): Promise<void> {
     return this.turns.interrupt(
-      () => this.connection.request({ subtype: "interrupt" }),
+      () =>
+        this.connection.request({ subtype: "interrupt" }, this.timeouts.interruptRequestTimeoutMs),
       () => this.requests.cancelAll(),
       () => {
         void this.close().catch(() => {
-          this.deps.logger.warn("Claude CLI could not be stopped after an interrupt timed out");
+          this.deps.logger.warn("Claude CLI could not be stopped after the interrupt failed");
         });
       },
     );

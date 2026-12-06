@@ -46,6 +46,56 @@ describe("Claude request mapping", () => {
     ]);
   });
 
+  it("describes directory changes alongside the rule being approved", () => {
+    const suggestions = [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "x" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+      { type: "addDirectories", directories: ["D"], destination: "session" },
+      { type: "removeDirectories", directories: ["E", "F"], destination: "session" },
+    ];
+    const request = toolRequest(
+      {
+        tool_name: "Bash",
+        tool_use_id: "bash",
+        input: { command: "x" },
+        permission_suggestions: suggestions,
+      },
+      "request-1",
+      OPENED_AT,
+    );
+    if (request === undefined) throw new Error("Expected a tool request");
+    expect(request.request).toMatchObject({
+      options: expect.arrayContaining([
+        {
+          id: "allow_always",
+          kind: "allow_always",
+          label: "Always allow Bash(x) and add directory D and remove directories E, F",
+        },
+      ]),
+    });
+    expect(toolDecision(request, { type: "option", optionId: "allow_always" })).toMatchObject({
+      updatedPermissions: suggestions,
+    });
+  });
+
+  it("displays the full permission update for unfamiliar suggestions", () => {
+    const suggestion = { type: "futureUpdate", scope: "project", value: "example" };
+    const request = toolRequest({ ...PLAN, permission_suggestions: [suggestion] }, "r", OPENED_AT);
+    expect(request?.request).toMatchObject({
+      options: expect.arrayContaining([
+        {
+          id: "allow_always",
+          kind: "allow_always",
+          label: "Apply permission update " + JSON.stringify(suggestion),
+        },
+      ]),
+    });
+  });
+
   it("preserves the approval title and full command shown to the user", () => {
     const command = "echo 'interface Login { password: string; }'";
     const title = "Show password: string.";
