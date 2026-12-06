@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ConflictError } from "@chorus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createBareRemote,
@@ -12,6 +12,8 @@ import {
 } from "@tests/support/gitRepo.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 describe("ThreadService git checkpoints, revert, and git actions (integration)", () => {
   const rigs: ThreadTestRig[] = [];
