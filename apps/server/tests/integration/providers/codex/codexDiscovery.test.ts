@@ -12,7 +12,7 @@ const defaultWarnings = [
 ];
 
 describe("Codex discovery and startup", () => {
-  it("caches MCP names per cwd, refreshes the probe cwd and warns about unsupported keys", async () => {
+  it("caches MCP names per cwd, clears all cwds on probe and warns about unsupported keys", async () => {
     const defaultLaunch = {
       role: "session" as const,
       fixture: "03-fork",
@@ -39,6 +39,7 @@ describe("Codex discovery and startup", () => {
           ...defaultLaunch,
           mcpOverrides: ["-c", "mcp_servers.refreshed.enabled=false"],
         },
+        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: CWD },
         projectLaunch,
       ],
     });
@@ -58,13 +59,13 @@ describe("Codex discovery and startup", () => {
     await fork(DEFAULT_CWD);
     await fork(CWD);
     expect(run.logger.warn.mock.calls).toEqual(
-      ["review team", "team.dev", "project.tool", "review team"].map((server) => [
+      ["review team", "team.dev", "project.tool", "review team", "project.tool"].map((server) => [
         "Codex lean mode cannot disable this MCP server",
         { server },
       ]),
     );
     expect(JSON.stringify(run.logger.debug.mock.calls)).not.toContain("synthetic-config-value");
-    await run.assertExit([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    await run.assertExit([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("closes malformed passive discovery without opening an unisolated lean session", async () => {

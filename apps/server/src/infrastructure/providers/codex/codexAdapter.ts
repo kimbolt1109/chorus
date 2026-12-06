@@ -113,8 +113,8 @@ class LeanMcpServers {
     private readonly deps: AdapterDeps,
   ) {}
 
-  invalidate(cwd: string): void {
-    this.namesByCwd.delete(cwd);
+  invalidateAll(): void {
+    this.namesByCwd.clear();
   }
 
   async refresh(appServer: CodexProcess, cwd: string): Promise<string[]> {
@@ -181,7 +181,7 @@ async function probe(
   };
   if (binaryPath === null) return status;
   const cwd = dirname(binaryPath);
-  leanServers?.invalidate(cwd);
+  leanServers?.invalidateAll();
 
   try {
     status.version = await readCodexVersion(binaryPath, deps);
