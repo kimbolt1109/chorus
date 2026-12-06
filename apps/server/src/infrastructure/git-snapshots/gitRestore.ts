@@ -1,0 +1,111 @@
+import { lstat, rm, rmdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+import { NotFoundError } from "@chorus/core";
+
+import { GitError } from "@/infrastructure/git-core/gitError.js";
+import { repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+
+import { filesCreatedSince } from "./checkpointIgnore.js";
+import { checkpointRef } from "./gitRefs.js";
+import { snapshotTree, withTemporaryIndex } from "./gitSnapshots.js";
+import { orderRemovals, planRestore } from "./restorePlan.js";
+
+/**
+ * Puts the working tree back to the checkpoint. Everything that can fail is checked before the
+ * first change; files are then written before the leftovers are deleted, so a failure part way
+ * leaves the checkpoint's files in place rather than a half-reverted tree.
+ */
+export async function restoreCheckpoint(
+  git: ToolRunner,
+  cwd: string,
+  refName: string,
+): Promise<void> {
+  const ref = await checkpointRef(git, cwd, refName);
+  const target = await git.run(["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], {
+    cwd,
+    okCodes: "any",
+  });
+  if (target.code !== 0) throw new NotFoundError("Checkpoint", refName);
+  const root = await repositoryRoot(git, cwd);
+  const targetTree = target.stdout.trim();
+  const currentTree = await snapshotTree(git, root);
+  if (currentTree === targetTree) return;
+
+  const changes = await git.run(
+    ["diff-tree", "-r", "-z", "--raw", "--no-renames", currentTree, targetTree],
+    { cwd: root },
+  );
+  const plan = planRestore(changes.stdout);
+  await withTemporaryIndex(async (env) => {
+    await git.run(["read-tree", targetTree], { cwd: root, env });
+    const created = plan.ignoreRulesDiffer ? await filesCreatedSince(git, root, env) : plan.delete;
+    const { beforeWrite, afterWrite } = orderRemovals([...created, ...plan.retype], plan.write);
+    await assertRemovable(root, [...beforeWrite, ...afterWrite]);
+
+    throwIfAny(await removeFiles(root, beforeWrite));
+    if (plan.write.length > 0) {
+      await git.run(["checkout-index", "-f", "-z", "--stdin"], {
+        cwd: root,
+        env,
+        input: `${plan.write.join("\0")}\0`,
+      });
+    }
+    throwIfAny(await removeFiles(root, afterWrite));
+  });
+}
+
+interface RemovalFailure {
+  path: string;
+  error: unknown;
+}
+
+function throwIfAny(failures: readonly RemovalFailure[]): void {
+  const first = failures[0];
+  if (first === undefined) return;
+  const paths = failures.map((failure) => failure.path).join(", ");
+  throw new GitError(`Could not remove ${paths} while restoring the checkpoint`, {
+    cause: first.error,
+  });
+}
+
+async function assertRemovable(root: string, paths: readonly string[]): Promise<void> {
+  for (const path of paths) {
+    const info = await lstat(join(root, path)).catch(() => null);
+    if (info?.isDirectory() === true) {
+      throw new GitError(`${path} is a folder, not a file, so the checkpoint was not restored`);
+    }
+  }
+}
+
+/** Removes each file and the folders it leaves empty; returns the ones that could not be removed. */
+async function removeFiles(root: string, paths: readonly string[]): Promise<RemovalFailure[]> {
+  const failed: RemovalFailure[] = [];
+  for (const path of paths) {
+    const file = join(root, path);
+    try {
+      await rm(file, { force: true });
+      await removeEmptyParents(root, dirname(file));
+    } catch (error) {
+      failed.push({ path, error });
+    }
+  }
+  return failed;
+}
+
+/**
+ * Removes the folders a deleted file leaves empty, up to the root. Git records no empty folders,
+ * so a folder that was already empty at checkpoint time is removed too when a file the run
+ * created in it goes. Accepted, see ADR 007: `git checkout` likewise drops a folder once it
+ * deletes the last file in it.
+ */
+async function removeEmptyParents(root: string, start: string): Promise<void> {
+  for (let dir = start; dir !== root && dir.startsWith(root); dir = dirname(dir)) {
+    try {
+      await rmdir(dir);
+    } catch {
+      return;
+    }
+  }
+}

@@ -1,0 +1,50 @@
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import {
+  headCommit,
+  isRepository,
+  repositoryRoot,
+} from "@/infrastructure/git-core/gitRepository.js";
+import { createToolRunners, type ToolRunnerSetDeps } from "@/infrastructure/git-core/gitTools.js";
+import {
+  createCheckpoint,
+  deleteCheckpoints,
+} from "@/infrastructure/git-snapshots/gitCheckpoints.js";
+import { diffTreeStat, diffTrees } from "@/infrastructure/git-snapshots/gitDiffs.js";
+import { restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
+import { snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
+import { createGithubCli } from "@/infrastructure/github/githubCli.js";
+
+import { listBranches, pushCurrentBranch } from "./gitBranches.js";
+import { abortMerge, commitAll, mergeBranch } from "./gitCommits.js";
+import { readStatus } from "./gitStatus.js";
+import { createWorktree, listWorktrees, removeWorktree } from "./gitWorktrees.js";
+
+export type GitWorkspaceDeps = ToolRunnerSetDeps;
+
+export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
+  const { git, gh } = createToolRunners(deps);
+  const github = createGithubCli({ git, gh });
+
+  return {
+    isRepository: (cwd) => isRepository(git, cwd),
+    repositoryRoot: (cwd) => repositoryRoot(git, cwd),
+    status: (cwd) => readStatus(git, cwd, () => github.canOpenPullRequest(cwd)),
+    headCommit: (cwd) => headCommit(git, cwd),
+    snapshot: (cwd) => snapshotTree(git, cwd),
+    createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),
+    restoreCheckpoint: (cwd, refName) => restoreCheckpoint(git, cwd, refName),
+    deleteCheckpoints: (cwd, prefix) => deleteCheckpoints(git, cwd, prefix),
+    diff: (cwd, from, to, options) => diffTrees(git, cwd, from, to, options),
+    diffStat: (cwd, from, to) => diffTreeStat(git, cwd, from, to),
+    createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
+    removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
+    listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),
+    commitAll: (cwd, message) => commitAll(git, cwd, message),
+    merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),
+    abortMerge: (cwd) => abortMerge(git, cwd),
+    branches: (cwd) => listBranches(git, cwd),
+    push: (cwd) => pushCurrentBranch(git, cwd),
+    canOpenPullRequest: (cwd) => github.canOpenPullRequest(cwd),
+    openPullRequest: (cwd, options) => github.openPullRequest(cwd, options),
+  };
+}
