@@ -33,6 +33,7 @@ const STREAM_ARGS = [
   "--permission-prompt-tool",
   "stdio",
 ];
+const LEAN_ARGS = ["--setting-sources", "project,local", "--strict-mcp-config"];
 
 const PERMISSION_MODES = {
   plan: "plan",
@@ -66,10 +67,7 @@ const SCRUBBED = new Set([
   "CLAUDE_PID",
   "CLAUDE_AGENT_SDK_VERSION",
   "CLAUDE_PLUGIN_DATA",
-  "CLAUDE_CONFIG_DIR",
   "ELECTRON_RUN_AS_NODE",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
 ]);
 
 export function claudeEnv(env: AdapterDeps["env"]): AdapterDeps["env"] {
@@ -80,14 +78,18 @@ export function claudeEnv(env: AdapterDeps["env"]): AdapterDeps["env"] {
   return { ...Object.fromEntries(entries), CLAUDE_CODE_ENTRYPOINT: "chorus" };
 }
 
-export function resolveClaude(profile: ProviderProfile, env: AdapterDeps["env"]): string | null {
-  const windows = process.platform === "win32";
+export function resolveClaude(
+  profile: ProviderProfile,
+  env: AdapterDeps["env"],
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const windows = platform === "win32";
   if (profile.binaryPath !== null) {
     return isAbsolute(profile.binaryPath) && isNative(profile.binaryPath, windows)
       ? profile.binaryPath
       : null;
   }
-  const native = findOnPath(["claude"], { env });
+  const native = findOnPath(["claude"], { env, platform });
   if (native !== null && isNative(native, windows)) return native;
 
   const path = Object.entries(env).find(
@@ -110,7 +112,7 @@ export function resolveClaude(profile: ProviderProfile, env: AdapterDeps["env"])
     const exe = packageBinary(join(directory, "node_modules"));
     if (isFile(exe)) return exe;
   }
-  const npmRoot = npmGlobalRoot(env);
+  const npmRoot = npmGlobalRoot(env, platform);
   if (npmRoot !== null && directories.includes(dirname(npmRoot))) {
     const exe = packageBinary(npmRoot);
     if (isFile(exe)) return exe;
@@ -141,15 +143,18 @@ const NATIVE_HEADERS = new Set([
   0xcafebabf,
   0xbfbafeca, // Universal Mach-O
 ]);
+const SCRIPT_EXTENSIONS = [".bat", ".cmd", ".ps1", ".sh"];
 
 function isNative(path: string, windows: boolean): boolean {
   const extension = extname(path).toLowerCase();
   if (windows) return extension === ".exe" && isFile(path);
-  if ([".cmd", ".bat", ".ps1"].includes(extension) || !isFile(path)) return false;
+  if (SCRIPT_EXTENSIONS.includes(extension) || !isFile(path)) return false;
   try {
     const target = realpathSync(path);
-    if (target.split("/").includes(".claude")) return false;
+    if (SCRIPT_EXTENSIONS.includes(extname(target).toLowerCase())) return false;
     accessSync(target, constants.X_OK);
+    // Trust executable metadata in the CLI's private directory without opening its files.
+    if (target.split(/[\\/]/).includes(".claude")) return true;
     const file = openSync(target, "r");
     try {
       const magic = Buffer.alloc(4);
@@ -169,12 +174,14 @@ export function permissionMode(mode: PermissionMode): string {
   return PERMISSION_MODES[mode];
 }
 
-function leanArgs(lean: boolean): string[] {
-  return lean ? ["--setting-sources", "project,local", "--strict-mcp-config"] : [];
-}
-
-export function passiveArgs(lean: boolean): string[] {
-  return [...STREAM_ARGS, "--no-session-persistence", ...leanArgs(lean)];
+export function passiveArgs(): string[] {
+  return [
+    ...STREAM_ARGS,
+    "--no-session-persistence",
+    ...LEAN_ARGS,
+    "--mcp-config",
+    JSON.stringify(mcpConfig([])),
+  ];
 }
 
 export function sessionArgs(
@@ -190,7 +197,8 @@ export function sessionArgs(
     args.push("--resume", options.resume.nativeSessionId);
     if (options.resume.fork) args.push("--fork-session");
   }
-  args.push("--forward-subagent-text", ...leanArgs(lean));
+  args.push("--forward-subagent-text");
+  if (lean) args.push(...LEAN_ARGS);
   if (files.prompt !== undefined) args.push("--append-system-prompt-file", files.prompt);
   if (files.mcp !== undefined) args.push("--mcp-config", files.mcp);
   return args;

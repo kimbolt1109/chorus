@@ -78,4 +78,27 @@ describe("Claude tool mapping", () => {
       ),
     ).toBe("declined");
   });
+
+  it("preserves source text in a file diff and data in a tool input preview", () => {
+    const code = "interface Login { password: string; }";
+    const write = openTool(
+      { id: "file", name: "Write", input: { file_path: "login.ts" } },
+      undefined,
+    );
+    if (write === undefined) throw new Error("Expected a file item");
+    expect(
+      finishTool(
+        write,
+        {},
+        { type: "create", filePath: "login.ts", content: code + "\n" },
+        "completed",
+      ),
+    ).toMatchObject({
+      changes: [{ diff: "--- /dev/null\n+++ login.ts\n@@ -0,0 +1,1 @@\n+" + code + "\n" }],
+    });
+    const input = { password: "example", code };
+    expect(openTool({ id: "tool", name: "mcp__fixture__preview", input }, undefined)).toMatchObject(
+      { inputPreview: JSON.stringify(input) },
+    );
+  });
 });

@@ -6,14 +6,7 @@ import {
   type RuntimeRequest,
 } from "@chorus/core";
 
-import {
-  safeText,
-  textPreview,
-  wireObject,
-  wireObjects,
-  wireString,
-  type WireObject,
-} from "./claudeWire.js";
+import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow once", kind: "allow_once" };
 const ALLOW_ALWAYS: RequestOption = {
@@ -28,7 +21,7 @@ interface ClaudeToolRequest {
   input: WireObject;
   toolUseId: string;
   suggestions: WireObject[];
-  questionKeys: Map<string, string>;
+  questionIds: Set<string>;
 }
 
 export function toolRequest(
@@ -41,22 +34,20 @@ export function toolRequest(
   const input = wireObject(frame.input);
   if (name === undefined || toolUseId === undefined || input === undefined) return undefined;
   const suggestions = wireObjects(frame.permission_suggestions);
-  const questionKeys = new Map<string, string>();
-  const base = { input, toolUseId, suggestions, questionKeys };
+  const questionIds = new Set<string>();
+  const base = { input, toolUseId, suggestions, questionIds };
   if (name === "AskUserQuestion") {
     const questions = wireObjects(input.questions).flatMap((raw) => {
       const question = wireString(raw.question);
-      if (question === undefined) return [];
-      const prompt = safeText(question);
-      if (questionKeys.has(prompt)) return [];
-      questionKeys.set(prompt, question);
+      if (question === undefined || questionIds.has(question)) return [];
+      questionIds.add(question);
       const choices = wireObjects(raw.options).flatMap((option) =>
-        typeof option.label === "string" ? [safeText(option.label)] : [],
+        typeof option.label === "string" ? [option.label] : [],
       );
       return [
         {
-          id: prompt,
-          prompt,
+          id: question,
+          prompt: question,
           choices,
           multiSelect: raw.multiSelect === true,
           allowFreeText: raw.allowFreeText !== false,
@@ -76,8 +67,10 @@ export function toolRequest(
     };
   }
 
-  const options =
-    suggestions.length > 0 ? [ALLOW_ONCE, ALLOW_ALWAYS, REJECT_ONCE] : [ALLOW_ONCE, REJECT_ONCE];
+  const options = [ALLOW_ONCE];
+  if (suggestions.length > 0)
+    options.push({ ...ALLOW_ALWAYS, label: alwaysAllowLabel(suggestions) });
+  options.push(REJECT_ONCE);
   const file = ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(name);
   const subject =
     name === "Bash"
@@ -95,12 +88,29 @@ export function toolRequest(
       kind: "approval",
       id: requestId,
       subject,
-      title: safeText(wireString(frame.display_name) ?? name),
-      detail: textPreview(detail ?? input).slice(0, 16_384),
+      title: wireString(frame.display_name) ?? name,
+      detail: textPreview(detail ?? input),
       options,
       openedAt,
     },
   };
+}
+
+function alwaysAllowLabel(suggestions: WireObject[]): string {
+  const labels = suggestions.flatMap((suggestion) => {
+    if (suggestion.type === "setMode" && suggestion.mode === "acceptEdits") {
+      return ["Allow edits for this session"];
+    }
+    if (suggestion.type !== "addRules") return [];
+    const rules = wireObjects(suggestion.rules).flatMap((rule) => {
+      const toolName = wireString(rule.toolName);
+      if (toolName === undefined) return [];
+      const pattern = wireString(rule.ruleContent);
+      return [pattern === undefined ? toolName : toolName + "(" + pattern + ")"];
+    });
+    return rules.length === 0 ? [] : ["Always allow " + rules.join(", ")];
+  });
+  return labels.length === 0 ? ALLOW_ALWAYS.label : labels.join(" and ");
 }
 
 export function toolDecision(pending: ClaudeToolRequest, decision: RequestDecision): WireObject {
@@ -118,16 +128,14 @@ export function toolDecision(pending: ClaudeToolRequest, decision: RequestDecisi
     };
   }
   if (decision.type === "answers" && pending.request.kind === "question") {
-    const answers = Object.entries(decision.answers).map(([id, answer]) => {
-      const key = pending.questionKeys.get(id);
-      if (key === undefined) throw new ValidationError("Unknown Claude question id");
-      return [key, answer];
-    });
-    if (answers.length === 0) throw new ValidationError("Claude needs at least one answer");
+    const ids = Object.keys(decision.answers);
+    if (ids.length === 0) throw new ValidationError("Claude needs at least one answer");
+    if (ids.some((id) => !pending.questionIds.has(id)))
+      throw new ValidationError("Unknown Claude question id");
     return {
       behavior: "allow",
       toolUseID,
-      updatedInput: { ...pending.input, answers: Object.fromEntries(answers) },
+      updatedInput: { ...pending.input, answers: decision.answers },
     };
   }
   if (decision.type === "option" && pending.request.kind === "approval") {
@@ -162,7 +170,7 @@ export class ClaudeRequests {
     if (this.seen.has(id)) return true;
     const request = wireObject(frame.request);
     const mapped =
-      duringTurn && safeText(id) === id && request?.subtype === "can_use_tool"
+      duringTurn && request?.subtype === "can_use_tool"
         ? toolRequest(request, id, this.clock())
         : undefined;
     if (mapped === undefined) {

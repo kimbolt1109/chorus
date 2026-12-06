@@ -45,4 +45,20 @@ describe("Claude request mapping", () => {
       "request.resolved",
     ]);
   });
+
+  it("preserves the approval title and full command shown to the user", () => {
+    const command = "echo 'interface Login { password: string; }'";
+    const title = "Show password: string.";
+    const request = toolRequest(
+      {
+        tool_name: "Bash",
+        tool_use_id: "bash",
+        display_name: title,
+        input: { command },
+      },
+      "request-1",
+      OPENED_AT,
+    );
+    expect(request?.request).toMatchObject({ title, detail: command });
+  });
 });

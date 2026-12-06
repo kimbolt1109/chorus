@@ -1,13 +1,6 @@
 import type { QuotaWindow, TokenUsage, UsageSnapshot } from "@chorus/core";
 
-import {
-  safeText,
-  usageTime,
-  wireObject,
-  wireObjects,
-  wireString,
-  type WireObject,
-} from "./claudeWire.js";
+import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const WINDOW_LABELS: Record<string, string> = {
   five_hour: "5-hour",
@@ -16,6 +9,12 @@ const WINDOW_LABELS: Record<string, string> = {
   seven_day_sonnet: "7-day Sonnet",
   seven_day_fable: "7-day Fable",
 };
+
+export function usageTime(value: unknown): string | undefined {
+  const ms =
+    typeof value === "number" ? value * 1_000 : typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : undefined;
+}
 
 function percentage(value: unknown, multiplier: number): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -32,13 +31,14 @@ function window(
   const usedPercent = percentage(source?.utilization, multiplier);
   if (usedPercent === undefined || source === undefined) return undefined;
   return {
-    id: safeText(id),
+    id,
     label:
       (Object.hasOwn(WINDOW_LABELS, id) ? WINDOW_LABELS[id] : undefined) ??
-      safeText(wireString(source.display_name) ?? id),
+      wireString(source.display_name) ??
+      id,
     usedPercent,
     resetsAt: usageTime(source.resets_at ?? source.resetsAt) ?? null,
-    pool: pool === null ? null : safeText(pool),
+    pool,
   };
 }
 
@@ -128,10 +128,26 @@ function modelCounts(raw: WireObject): Counts {
   };
 }
 
+function apiCounts(raw: WireObject): Counts {
+  return {
+    input: count(raw.input_tokens),
+    output: count(raw.output_tokens),
+    cached: count(raw.cache_read_input_tokens),
+    created: count(raw.cache_creation_input_tokens),
+  };
+}
+
+export function assistantContextTokens(usage: unknown): number | undefined {
+  const raw = wireObject(usage);
+  if (raw === undefined) return undefined;
+  const { input, cached, created } = apiCounts(raw);
+  return input + cached + created;
+}
+
 export class ClaudeTokenLedger {
   private readonly cumulative = new Map<string, Counts>();
 
-  read(frame: WireObject, model: string): TokenUsage | undefined {
+  read(frame: WireObject, model: string, contextTokens?: number): TokenUsage | undefined {
     const main = wireObject(frame.usage);
     const totals = wireObject(frame.modelUsage);
     const delta = wireObject(frame.model_usage_since_last_result);
@@ -154,21 +170,15 @@ export class ClaudeTokenLedger {
       }
     }
 
-    const root = {
-      input: count(main?.input_tokens),
-      output: count(main?.output_tokens),
-      cached: count(main?.cache_read_input_tokens),
-      created: count(main?.cache_creation_input_tokens),
-    };
-    const tokens = ids.size === 0 ? root : used;
+    const tokens = main === undefined ? used : apiCounts(main);
     const selected =
       wireObject(totals?.[model]) ?? wireObject(totals?.[model.replace(/\[1m\]$/, "")]);
     const context = count(selected?.contextWindow);
     return {
-      inputTokens: tokens.input,
+      inputTokens: tokens.input + tokens.created,
       outputTokens: tokens.output,
       cachedInputTokens: tokens.cached,
-      ...(main === undefined ? {} : { contextTokens: root.input + root.cached + root.created }),
+      ...(contextTokens === undefined ? {} : { contextTokens }),
       ...(context === 0 ? {} : { contextWindow: context }),
     };
   }

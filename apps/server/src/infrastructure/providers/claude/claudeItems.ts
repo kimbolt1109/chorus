@@ -1,18 +1,13 @@
 import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 
 import { finishTool, openTool, toolResultStatus } from "./claudeTools.js";
-import { safeText, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
+import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" }>;
 type SubagentItem = Extract<TurnItem, { type: "subagent" }>;
 
-interface TextBlock {
-  item: TextItem;
-  text: string;
-}
-
 interface MessageBlocks {
-  blocks: Map<number, TextBlock>;
+  blocks: Map<number, TextItem>;
   active: number | undefined;
 }
 
@@ -31,7 +26,7 @@ export class ClaudeItems {
 
   stream(frame: WireObject): boolean {
     const event = wireObject(frame.event);
-    const parent = this.parent(frame);
+    const parent = wireString(frame.parent_tool_use_id);
     const nativeId = wireString(frame.api_message_id);
     const id = nativeId ?? wireString(wireObject(event?.message)?.id);
     if (event?.type === "message_start") {
@@ -45,13 +40,14 @@ export class ClaudeItems {
     if (event.type === "message_stop") {
       const abandoned = wireObject(frame.abandoned_blocks)?.from_block_index;
       for (const [index, block] of message.blocks) {
-        if (!block.item.streaming) continue;
-        block.item = {
-          ...block.item,
+        if (!block.streaming) continue;
+        const item: TextItem = {
+          ...block,
           status: typeof abandoned === "number" && index >= abandoned ? "interrupted" : "completed",
           streaming: false,
         };
-        this.upsert(block.item);
+        message.blocks.set(index, item);
+        this.upsert(item);
       }
       message.active = undefined;
       return true;
@@ -88,6 +84,7 @@ export class ClaudeItems {
         return delta?.type === "input_json_delta" || delta?.type === "signature_delta";
       const addition = wireString(delta?.[type]) ?? "";
       if (addition !== "") {
+        message.active = index;
         this.text(
           messageId,
           message,
@@ -113,7 +110,7 @@ export class ClaudeItems {
       if (this.seenAssistantFrames.has(frameId)) return true;
       this.seenAssistantFrames.add(frameId);
     }
-    const parent = this.parent(frame);
+    const parent = wireString(frame.parent_tool_use_id);
     const id =
       wireString(nativeMessage.id) ?? this.activeMessages.get(parent) ?? frameId ?? this.newId();
     const message = this.message(id);
@@ -124,14 +121,14 @@ export class ClaudeItems {
         const streamIndex = message.active;
         const previous = streamIndex === undefined ? undefined : message.blocks.get(streamIndex);
         const kind = block.type === "text" ? "assistant_message" : "reasoning";
-        const hasActiveBlock = previous?.item.type === kind && previous.item.streaming;
+        const hasActiveBlock = previous?.type === kind && previous.streaming;
         const completedIndex =
           content.length > 1
             ? index
             : hasActiveBlock
               ? streamIndex
               : [...message.blocks].find(
-                  ([, entry]) => entry.item.type === kind && entry.text === value,
+                  ([, entry]) => entry.type === kind && entry.text === value,
                 )?.[0];
         const blockIndex =
           completedIndex ??
@@ -152,7 +149,7 @@ export class ClaudeItems {
     const results = wireObjects(message.content).filter((entry) => entry.type === "tool_result");
     for (const result of results) {
       const id = wireString(result.tool_use_id);
-      const item = id === undefined ? undefined : this.items.get(safeText(id));
+      const item = id === undefined ? undefined : this.items.get(id);
       if (item === undefined || item.status !== "running") continue;
       const metadata = wireObjects(frame.tool_result_meta).find((entry) => entry.id === id);
       const payload = results.length === 1 ? frame.tool_use_result : undefined;
@@ -166,7 +163,7 @@ export class ClaudeItems {
 
   decline(toolUseId: unknown): void {
     const id = wireString(toolUseId);
-    const item = id === undefined ? undefined : this.items.get(safeText(id));
+    const item = id === undefined ? undefined : this.items.get(id);
     if (item?.status === "running") this.upsert({ ...item, status: "declined" });
   }
 
@@ -174,29 +171,25 @@ export class ClaudeItems {
     const taskId = wireString(frame.task_id);
     if (taskId === undefined) return false;
     const patch = wireObject(frame.patch);
-    const id = safeText(wireString(frame.tool_use_id) ?? this.taskItems.get(taskId) ?? taskId);
+    const id = wireString(frame.tool_use_id) ?? this.taskItems.get(taskId) ?? taskId;
     const previous = this.items.get(id);
     if (previous !== undefined && previous.type !== "subagent") return true;
     if (frame.subtype !== "task_notification") this.taskItems.set(taskId, id);
     if (frame.is_backgrounded === true) this.background.add(id);
     const nativeStatus = patch?.status ?? frame.status;
     const status = this.taskStatus(nativeStatus, previous?.status);
-    const base: SubagentItem =
-      previous?.type === "subagent"
-        ? previous
-        : {
-            id,
-            type: "subagent",
-            name: safeText(wireString(frame.subagent_type) ?? "Claude subagent"),
-            description: "",
-            status,
-          };
-    const summary = wireString(frame.summary);
+    const base: SubagentItem = previous ?? {
+      id,
+      type: "subagent",
+      name: wireString(frame.subagent_type) ?? "Claude subagent",
+      description: "",
+      status,
+    };
     this.upsert({
       ...base,
       status,
-      description: safeText(wireString(frame.description) ?? base.description),
-      summary: summary === undefined ? base.summary : safeText(summary),
+      description: typeof frame.description === "string" ? frame.description : base.description,
+      summary: typeof frame.summary === "string" ? frame.summary : base.summary,
     });
     if (frame.subtype === "task_notification") {
       this.background.delete(id);
@@ -230,7 +223,7 @@ export class ClaudeItems {
   private message(id: string): MessageBlocks {
     const existing = this.messages.get(id);
     if (existing !== undefined) return existing;
-    const message = { blocks: new Map<number, TextBlock>(), active: undefined };
+    const message = { blocks: new Map<number, TextItem>(), active: undefined };
     this.messages.set(id, message);
     return message;
   }
@@ -245,27 +238,22 @@ export class ClaudeItems {
     streaming: boolean,
   ): void {
     const prior = message.blocks.get(index);
-    if (streaming && prior?.item.streaming === false) return;
+    if (streaming && prior?.streaming === false) return;
     const item: TextItem = {
-      id: prior?.item.id ?? safeText(index === 0 ? id : id + ":" + index),
+      id: prior?.id ?? (index === 0 ? id : id + ":" + index),
       type: type === "text" ? "assistant_message" : "reasoning",
-      text: safeText(text),
+      text,
       streaming,
       parentItemId: parent,
       status: streaming ? "running" : "completed",
     };
-    if (prior?.text !== text || prior.item.streaming !== streaming) this.upsert(item);
-    message.blocks.set(index, { item, text });
+    if (prior?.text !== text || prior.streaming !== streaming) this.upsert(item);
+    message.blocks.set(index, item);
   }
 
   private upsert(item: TurnItem): void {
     this.items.set(item.id, item);
     this.emit({ type: "item.updated", item });
-  }
-
-  private parent(frame: WireObject): string | undefined {
-    const id = wireString(frame.parent_tool_use_id);
-    return id === undefined ? undefined : safeText(id);
   }
 
   private taskStatus(status: unknown, previous: ItemStatus | undefined): ItemStatus {

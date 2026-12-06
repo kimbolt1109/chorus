@@ -14,7 +14,9 @@ describe("Claude approvals and questions", () => {
       expect(event.request).toMatchObject({
         kind: "approval",
         subject: "file_change",
-        options: expect.arrayContaining([expect.objectContaining({ id: "allow_always" })]),
+        options: expect.arrayContaining([
+          { id: "allow_always", kind: "allow_always", label: "Allow edits for this session" },
+        ]),
       });
       await expect(session.respond("unknown", { type: "decline" })).rejects.toMatchObject({
         code: "validation",
@@ -36,6 +38,26 @@ describe("Claude approvals and questions", () => {
     expect(events.filter((event) => event.type === "request.resolved")).toMatchObject([
       { outcome: "answered" },
     ]);
+  });
+
+  it("reports the last assistant call's context and the full turn's token totals from the approval capture", async () => {
+    const scenario = replay("approval-allowed", { controlIds: ["init-1"] });
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(session, 1, (event) =>
+      event.type === "request.opened"
+        ? session.respond(event.request.id, { type: "option", optionId: "allow_once" })
+        : undefined,
+    );
+    const tokens = {
+      inputTokens: 3338,
+      outputTokens: 440,
+      cachedInputTokens: 6607,
+      contextTokens: 5242,
+      contextWindow: 1_000_000,
+    };
+    expect(events).toContainEqual({ type: "tokens.updated", tokens });
+    expect(events.at(-1)).toMatchObject({ type: "turn.terminal", tokens });
   });
 
   it("denies a write and marks the requested file change declined", async () => {
@@ -67,8 +89,18 @@ describe("Claude approvals and questions", () => {
     const session = await scenario.open();
     await scenario.send(session);
     const events = await verifyEvents(session, 1, (event) => {
-      if (event.type === "request.opened")
+      if (event.type === "request.opened") {
+        expect(event.request).toMatchObject({
+          options: expect.arrayContaining([
+            {
+              id: "allow_always",
+              kind: "allow_always",
+              label: "Always allow Bash(node --version)",
+            },
+          ]),
+        });
         return session.respond(event.request.id, { type: "option", optionId: "allow_always" });
+      }
       return undefined;
     });
     expect(items(events)).toContainEqual(

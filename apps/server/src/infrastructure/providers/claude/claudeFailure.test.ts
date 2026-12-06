@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+
+import { claudeFailure, controlFailure, redactDiagnostic, resultFailure } from "./claudeFailure.js";
+import { usageTime } from "./claudeUsage.js";
+
+describe("Claude diagnostics", () => {
+  it("redacts authorization headers, token formats, assignments and JSON credential values", () => {
+    const diagnostic = [
+      "Authorization: Bearer demo-auth",
+      "X-Api-Key: api-header",
+      "ANTHROPIC_API_KEY=sk-ant-demo",
+      "Authorization=Bearer inline-auth",
+      "client_secret='hidden secret' password=tiny",
+      'response {"credentials":{"apiKey":"hidden-value"},"refreshToken":"hidden-token","nested":{"password":"hidden-password"}}',
+      "Returned sk-ant-a-secret-value and Bearer other-auth",
+      "interface Login { password: string; }",
+    ].join("\r\n");
+    const redacted = redactDiagnostic(diagnostic);
+    expect(redacted).toBe(
+      [
+        "Authorization: [redacted]",
+        "X-Api-Key: [redacted]",
+        "ANTHROPIC_API_KEY=[redacted]",
+        "Authorization=[redacted]",
+        "client_secret=[redacted] password=[redacted]",
+        'response {"credentials":{"apiKey":"[redacted]"},"refreshToken":"[redacted]","nested":{"password":"[redacted]"}}',
+        "Returned [redacted] and Bearer [redacted]",
+        "interface Login { password: string; }",
+      ].join("\r\n"),
+    );
+    expect(redactDiagnostic(redacted)).toBe(redacted);
+    expect(claudeFailure("transport_error", diagnostic).message).toBe(redacted);
+    expect(claudeFailure("transport_error", "x".repeat(5000)).message).toHaveLength(4096);
+  });
+
+  it("classifies control errors and uses the API status in successful result envelopes", () => {
+    expect(
+      controlFailure({ error_code: "bypass_not_launched", error: "Mode unavailable" }),
+    ).toMatchObject({
+      code: "provider",
+      failure: { class: "permission_error", code: "bypass_not_launched" },
+    });
+    expect(resultFailure({ subtype: "success", is_error: false })).toBeUndefined();
+    expect(resultFailure({ subtype: "success", api_error_status: 529 })).toMatchObject({
+      class: "provider_error",
+      retryable: true,
+    });
+    expect(resultFailure({ subtype: "success", terminal_reason: "prompt_too_long" })).toMatchObject(
+      { class: "provider_error" },
+    );
+    expect(
+      resultFailure({
+        subtype: "success",
+        api_error_status: 429,
+        resets_at: "2026-12-06T08:00:00+09:00",
+      }),
+    ).toMatchObject({
+      class: "usage_limit",
+      resetsAt: "2026-12-05T23:00:00.000Z",
+    });
+    expect(usageTime(0)).toBe("1970-01-01T00:00:00.000Z");
+    expect(usageTime("unparseable")).toBeUndefined();
+  });
+});

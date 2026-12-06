@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
+import { parseWireLine } from "@/infrastructure/providers/claude/claudeWire.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
 
 import { items, NOW, PASSIVE_ARGS, profile, replay, verifyEvents } from "./replaySession.js";
@@ -11,6 +12,36 @@ import { items, NOW, PASSIVE_ARGS, profile, replay, verifyEvents } from "./repla
 vi.setConfig({ testTimeout: 20_000 });
 
 describe("Claude session lifecycle", () => {
+  it("emits no turn events for a rejected start and one terminal for an accepted retry", async () => {
+    let failed = false;
+    const scenario = replay("plain-question", {
+      beforeWrite(line) {
+        if (parseWireLine(line)?.type === "user" && !failed) {
+          failed = true;
+          throw new Error("Stdin write rejected");
+        }
+      },
+    });
+    const session = await scenario.open();
+    await expect(scenario.send(session)).rejects.toMatchObject({ code: "provider" });
+    await scenario.send(session);
+    const events = await verifyEvents(
+      session,
+      1,
+      (event) => (event.type === "turn.terminal" ? session.close() : undefined),
+      true,
+    );
+    const firstStart = events.findIndex((event) => event.type === "turn.started");
+    expect(events.slice(0, firstStart).map((event) => event.type)).toEqual([
+      "session.updated",
+      "session.updated",
+    ]);
+    expect(events.filter((event) => event.type === "turn.started")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "turn.terminal")).toMatchObject([
+      { status: "completed", sessionReusable: true },
+    ]);
+  });
+
   it("interrupts a streaming turn and reuses the same process for another turn", async () => {
     const scenario = replay("interrupt-mid-stream", { controlIds: ["probe-initialize", "int-1"] });
     const session = await scenario.open();
@@ -86,6 +117,34 @@ describe("Claude session lifecycle", () => {
       { type: "request.resolved", requestId: "pending-approval-1", outcome: "cancelled" },
     ]);
     expect(events.at(-1)).toMatchObject({ type: "turn.terminal", status: "interrupted" });
+  });
+
+  it("settles an acknowledged interrupt locally when Claude withholds the result", async () => {
+    const scenario = replay("interrupt-no-result", {
+      controlIds: ["synthetic-initialize", "synthetic-interrupt"],
+      interruptResultTimeoutMs: 50,
+    });
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(
+      session,
+      1,
+      (event) => (event.type === "request.opened" ? session.interrupt() : undefined),
+      true,
+    );
+    expect(events.filter((event) => event.type === "request.resolved")).toEqual([
+      { type: "request.resolved", requestId: "pending-approval-1", outcome: "cancelled" },
+    ]);
+    expect(items(events)).toContainEqual(
+      expect.objectContaining({ id: "tool_pending", status: "interrupted" }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.terminal",
+      status: "interrupted",
+      sessionReusable: false,
+    });
+    await expect(scenario.send(session)).rejects.toMatchObject({ code: "conflict" });
+    await session.close();
   });
 
   it("fails a crashing turn with a redacted stderr tail and ends the event stream", async () => {
@@ -316,4 +375,24 @@ describe("Claude passive probes", () => {
     await expect(adapter.readQuota()).resolves.toBeNull();
     expect(scenario.deps.spawn).not.toHaveBeenCalled();
   });
+
+  it.each(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])(
+    "warns about %s billing without exposing the configured value",
+    async (name) => {
+      const scenario = replay("probe-initialize");
+      const adapter = createClaudeAdapter(
+        profile({ binaryPath: join(scenario.deps.dataDir, "missing.exe") }),
+        {
+          ...scenario.deps,
+          env: { ...scenario.deps.env, [name]: "demo-private-value" },
+        },
+      );
+      const status = await adapter.probe();
+      expect(status.warnings).toEqual([
+        name + " is set: Claude Code will bill that API key instead of your subscription.",
+      ]);
+      expect(JSON.stringify(status)).not.toContain("demo-private-value");
+      expect(scenario.deps.spawn).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -26,7 +26,7 @@ const PROFILE: ProviderProfile = {
 };
 
 describe("Claude launch configuration", () => {
-  it("scrubs Claude host state, authentication overrides, and Electron mode regardless of key casing", () => {
+  it("preserves the auth environment while scrubbing Claude host state and Electron mode", () => {
     expect(
       claudeEnv({
         Path: "working-path",
@@ -43,7 +43,14 @@ describe("Claude launch configuration", () => {
         ANTHROPIC_AUTH_TOKEN: "secret",
         PROJECT: "fixture",
       }),
-    ).toEqual({ Path: "working-path", PROJECT: "fixture", CLAUDE_CODE_ENTRYPOINT: "chorus" });
+    ).toEqual({
+      Path: "working-path",
+      PROJECT: "fixture",
+      CLAUDE_CODE_ENTRYPOINT: "chorus",
+      CLAUDE_CONFIG_DIR: "redirect",
+      ANTHROPIC_API_KEY: "secret",
+      ANTHROPIC_AUTH_TOKEN: "secret",
+    });
   });
 
   it("maps each permission mode and launches a full-access fork with explicit native flags", () => {
@@ -73,11 +80,13 @@ describe("Claude launch configuration", () => {
       "--fork-session",
       "--forward-subagent-text",
     ]);
-    expect(passiveArgs(true).slice(-4)).toEqual([
+    expect(passiveArgs().slice(-6)).toEqual([
       "--no-session-persistence",
       "--setting-sources",
       "project,local",
       "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
     ]);
   });
 
@@ -169,4 +178,22 @@ describe("Claude launch configuration", () => {
       }
     },
   );
+
+  it("resolves a POSIX executable under .claude using its metadata", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chorus-claude-posix-"));
+    try {
+      const local = join(dir, ".claude", "local");
+      await mkdir(local, { recursive: true });
+      const binary = join(local, "claude");
+      await writeFile(binary, "opaque executable contents", { mode: 0o700 });
+      const env = { PATH: local };
+      expect(resolveClaude(PROFILE, env, "linux")).toBe(binary);
+      expect(resolveClaude({ ...PROFILE, binaryPath: binary }, {}, "linux")).toBe(binary);
+      const readable = join(dir, "claude");
+      await writeFile(readable, "opaque executable contents", { mode: 0o700 });
+      expect(resolveClaude({ ...PROFILE, binaryPath: readable }, {}, "linux")).toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

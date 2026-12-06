@@ -9,7 +9,8 @@ import {
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
-import { ClaudeConnection } from "./claudeConnection.js";
+import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
+import { claudeFailure } from "./claudeFailure.js";
 import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
@@ -19,14 +20,21 @@ import {
 } from "./claudeLaunch.js";
 import { ClaudeSession } from "./claudeSession.js";
 import { cliQuota } from "./claudeUsage.js";
-import { claudeFailure, parseWireLine, readInitialization } from "./claudeWire.js";
+import { parseWireLine } from "./claudeWire.js";
 
-export function createClaudeAdapter(profile: ProviderProfile, deps: AdapterDeps): ProviderAdapter {
+interface ClaudeAdapterOptions {
+  interruptResultTimeoutMs?: number;
+}
+
+export function createClaudeAdapter(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  adapterOptions: ClaudeAdapterOptions = {},
+): ProviderAdapter {
   const env = claudeEnv(deps.env);
   const spawn = (command: string, args: string[], cwd: string = deps.dataDir) =>
     deps.spawn({ command, args, cwd, env });
-  const passive = (command: string) =>
-    new ClaudeConnection(spawn(command, passiveArgs(profile.lean)), deps);
+  const passive = (command: string) => new ClaudeConnection(spawn(command, passiveArgs()), deps);
   const resolve = () => resolveClaude(profile, env);
 
   async function commandOutput(command: string, args: string[]) {
@@ -60,6 +68,18 @@ export function createClaudeAdapter(profile: ProviderProfile, deps: AdapterDeps)
       warnings: [],
       checkedAt: deps.clock(),
     };
+    for (const variable of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) {
+      const isSet = Object.entries(env).some(
+        ([name, value]) =>
+          (process.platform === "win32" ? name.toUpperCase() : name) === variable &&
+          value !== undefined &&
+          value !== "",
+      );
+      if (isSet)
+        result.warnings.push(
+          variable + " is set: Claude Code will bill that API key instead of your subscription.",
+        );
+    }
     let command: string | null;
     try {
       command = resolve();
@@ -144,6 +164,7 @@ export function createClaudeAdapter(profile: ProviderProfile, deps: AdapterDeps)
         deps,
         spawn(command, launch.args, options.cwd),
         cleanup,
+        adapterOptions.interruptResultTimeoutMs,
       );
       await session.initialize();
       options.signal?.throwIfAborted();

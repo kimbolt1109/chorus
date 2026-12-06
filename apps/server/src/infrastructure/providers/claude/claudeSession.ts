@@ -11,7 +11,6 @@ import {
   type ProviderSession,
   type RequestDecision,
   type SessionStatus,
-  type TokenUsage,
   type TurnInput,
 } from "@chorus/core";
 
@@ -19,26 +18,14 @@ import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 
-import { ClaudeConnection } from "./claudeConnection.js";
+import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
+import { claudeFailure, redactDiagnostic, resultFailure } from "./claudeFailure.js";
 import { ClaudeItems } from "./claudeItems.js";
 import { CLAUDE_CAPABILITIES, permissionMode } from "./claudeLaunch.js";
 import { ClaudeRequests } from "./claudeRequests.js";
-import { ClaudeTokenLedger, liveQuota } from "./claudeUsage.js";
-import {
-  claudeFailure,
-  readInitialization,
-  resultFailure,
-  safeText,
-  usageTime,
-  wireObject,
-  wireObjects,
-  wireString,
-  type WireObject,
-} from "./claudeWire.js";
-
-interface RunningTurn {
-  interrupt?: Promise<void>;
-}
+import { ClaudeTurns, type ClaudeTerminal } from "./claudeTurns.js";
+import { liveQuota, usageTime } from "./claudeUsage.js";
+import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 export class ClaudeSession implements ProviderSession {
   readonly capabilities = CLAUDE_CAPABILITIES;
@@ -48,13 +35,11 @@ export class ClaudeSession implements ProviderSession {
   private readonly connection: ClaudeConnection;
   private readonly items: ClaudeItems;
   private readonly requests: ClaudeRequests;
-  private readonly tokens = new ClaudeTokenLedger();
+  private readonly turns: ClaudeTurns;
   private status: SessionStatus = "starting";
   private sessionId: string | undefined;
   private model: string;
   private version: string | undefined;
-  private turn: RunningTurn | undefined;
-  private lastResult: { index?: number; id?: string } = {};
   private limitReset: string | undefined;
   private pendingCount = 0;
   private failStartup: ((failure: Failure) => void) | undefined;
@@ -70,12 +55,14 @@ export class ClaudeSession implements ProviderSession {
     private readonly deps: AdapterDeps,
     process: CliProcess,
     private readonly disposeFiles: () => Promise<void>,
+    interruptResultTimeoutMs?: number,
   ) {
     this.model = options.model.model;
     this.items = new ClaudeItems(
       (event) => this.queue.push(event),
       () => deps.newId(),
     );
+    this.turns = new ClaudeTurns((event) => this.queue.push(event), interruptResultTimeoutMs);
     this.publish("starting");
     this.connection = new ClaudeConnection(process, deps, (frame) => this.receive(frame));
     this.requests = new ClaudeRequests(
@@ -110,7 +97,7 @@ export class ClaudeSession implements ProviderSession {
       this.version = init.version;
       if (init.version !== undefined && !/^2\.1(?:\.|$)/.test(init.version)) {
         this.deps.logger.warn("Claude CLI is outside the researched 2.1 version series", {
-          version: safeText(init.version),
+          version: redactDiagnostic(init.version),
         });
       }
       this.sessionId = init.sessionId ?? this.sessionId;
@@ -119,7 +106,7 @@ export class ClaudeSession implements ProviderSession {
       const detail =
         effective === undefined || effective === permissionMode(this.options.mode)
           ? undefined
-          : "Claude reported permission mode " + safeText(effective);
+          : "Claude reported permission mode " + effective;
       this.publish("ready", detail);
     } finally {
       this.failStartup = undefined;
@@ -128,12 +115,12 @@ export class ClaudeSession implements ProviderSession {
   }
 
   nativeSessionId(): string | null {
-    return this.sessionId === undefined ? null : safeText(this.sessionId);
+    return this.sessionId ?? null;
   }
 
   async startTurn(input: TurnInput): Promise<void> {
     this.ensureUsable();
-    if (this.turn !== undefined || this.preparing)
+    if (this.turns.running || this.preparing)
       throw new ConflictError("A Claude turn is already running");
     if (input.attachments.length > 0) throw new UnsupportedError("Attachments", this.profileId);
     this.preparing = true;
@@ -143,7 +130,8 @@ export class ClaudeSession implements ProviderSession {
       if (model !== undefined) await this.switchModel(model);
       else await this.modelChange;
       this.ensureUsable();
-      if (this.turn !== undefined) throw new ConflictError("Claude started a background turn");
+      if (this.turns.running) throw new ConflictError("Claude started a background turn");
+      // A rejected write must not register a turn or emit a turn event.
       this.connection.send({
         type: "user",
         message: { role: "user", content: input.text },
@@ -159,23 +147,20 @@ export class ClaudeSession implements ProviderSession {
     throw new UnsupportedError("Steering", this.profileId);
   }
 
-  async interrupt(): Promise<void> {
-    const turn = this.turn;
-    if (turn === undefined) return;
-    turn.interrupt ??= this.connection.request({ subtype: "interrupt" }).then(
+  interrupt(): Promise<void> {
+    return this.turns.interrupt(
+      () => this.connection.request({ subtype: "interrupt" }),
+      () => this.requests.cancelAll(),
       () => {
-        if (this.turn === turn) this.requests.cancelAll();
-      },
-      (error: unknown) => {
-        turn.interrupt = undefined;
-        throw error;
+        void this.close().catch(() => {
+          this.deps.logger.warn("Claude CLI could not be stopped after an interrupt timed out");
+        });
       },
     );
-    await turn.interrupt;
   }
 
   async respond(requestId: string, decision: RequestDecision): Promise<void> {
-    if (this.turn?.interrupt !== undefined) {
+    if (this.turns.interrupting) {
       throw new ValidationError("The Claude request is no longer answerable");
     }
     const declinedTool = this.requests.respond(requestId, decision);
@@ -184,7 +169,7 @@ export class ClaudeSession implements ProviderSession {
 
   async setModel(model: ModelSelection): Promise<void> {
     this.ensureUsable();
-    if (this.turn !== undefined || this.preparing) {
+    if (this.turns.running || this.preparing) {
       this.deferredModel = model;
       return;
     }
@@ -194,6 +179,9 @@ export class ClaudeSession implements ProviderSession {
 
   async setMode(mode: PermissionMode): Promise<void> {
     this.ensureUsable();
+    if (mode === "full" && this.options.mode !== "full") {
+      throw new ConflictError("full access needs a session started in full access; reopen it");
+    }
     if (!this.capabilities.permissionModes.includes(mode))
       throw new UnsupportedError("Permission mode", this.profileId);
     const response = wireObject(
@@ -212,11 +200,10 @@ export class ClaudeSession implements ProviderSession {
   }
 
   private async stop(): Promise<void> {
-    const wasActive =
-      this.turn !== undefined || this.pendingCount > 0 || this.status === "starting";
+    const wasActive = this.turns.running || this.pendingCount > 0 || this.status === "starting";
     if (!this.queue.ended) {
       this.publish("stopped");
-      this.finishTurn("interrupted", false);
+      this.finishTurn({ type: "turn.terminal", status: "interrupted", sessionReusable: false });
       this.clearBackground();
       this.queue.end();
     }
@@ -266,37 +253,26 @@ export class ClaudeSession implements ProviderSession {
       status,
       detail,
       nativeSessionId: this.nativeSessionId() ?? undefined,
-      model: safeText(this.model),
-      cliVersion: this.version === undefined ? undefined : safeText(this.version),
+      model: this.model,
+      cliVersion: this.version,
     });
   }
 
   private beginTurn(nativeTurnId?: string): void {
-    this.turn = {};
-    this.queue.push({
-      type: "turn.started",
-      nativeTurnId: nativeTurnId === undefined ? undefined : safeText(nativeTurnId),
-    });
+    this.turns.start(nativeTurnId);
     this.publish("running");
   }
 
-  private finishTurn(
-    status: "completed" | "interrupted" | "failed",
-    reusable: boolean,
-    failure?: Failure,
-    tokens?: TokenUsage,
-  ): void {
+  private finishTurn(terminal: ClaudeTerminal): void {
     this.requests.cancelAll();
-    this.items.finish(status, reusable);
-    if (this.turn === undefined) return;
-    this.turn = undefined;
-    this.queue.push({ type: "turn.terminal", status, sessionReusable: reusable, failure, tokens });
+    this.items.finish(terminal.status, terminal.sessionReusable);
+    this.turns.finish(terminal);
   }
 
   private processExited(failure: Failure): void {
     if (!this.queue.ended) {
       if (this.status !== "error") this.publish("error", failure.message);
-      this.finishTurn("failed", false, failure);
+      this.finishTurn({ type: "turn.terminal", status: "failed", sessionReusable: false, failure });
       this.clearBackground();
       this.queue.end();
     }
@@ -333,9 +309,10 @@ export class ClaudeSession implements ProviderSession {
       case "stream_event":
         return this.items.stream(frame);
       case "assistant":
+        this.turns.observeAssistant(frame);
         return this.items.assistant(frame);
       case "user":
-        return this.items.toolResults(frame, this.turn?.interrupt !== undefined);
+        return this.items.toolResults(frame, this.turns.interrupting);
       case "result":
         return this.result(frame);
       case "rate_limit_event": {
@@ -349,7 +326,7 @@ export class ClaudeSession implements ProviderSession {
         return rate !== undefined;
       }
       case "control_request":
-        return this.requests.open(frame, this.turn !== undefined);
+        return this.requests.open(frame, this.turns.running);
       case "control_cancel_request": {
         const id = wireString(frame.request_id);
         if (id !== undefined) this.requests.cancel(id);
@@ -363,8 +340,8 @@ export class ClaudeSession implements ProviderSession {
   private system(frame: WireObject): boolean {
     switch (frame.subtype) {
       case "init":
-        if (this.turn === undefined && this.status === "ready")
-          this.beginTurn(wireString(frame.uuid));
+        // Claude can wake up on a background notification and initialize a turn with no user input.
+        if (!this.turns.running && this.status === "ready") this.beginTurn(wireString(frame.uuid));
         return true;
       case "status":
       case "thinking_tokens":
@@ -390,37 +367,21 @@ export class ClaudeSession implements ProviderSession {
   private result(frame: WireObject): boolean {
     if (wireString(frame.subtype) === undefined) return false;
     const failure = resultFailure(frame, this.limitReset);
-    if (this.turn === undefined) {
+    if (!this.turns.running) {
       if (failure !== undefined) this.failStartup?.(failure);
       return true;
     }
-    const index = typeof frame.result_index === "number" ? frame.result_index : undefined;
-    const id = wireString(frame.uuid);
-    if (
-      (index !== undefined && index === this.lastResult.index) ||
-      (id !== undefined && id === this.lastResult.id)
-    )
-      return true;
-    this.lastResult = { index, id };
-    const interrupted =
-      wireString(frame.terminal_reason)?.startsWith("aborted_") === true ||
-      this.turn.interrupt !== undefined;
-    const tokens = this.tokens.read(frame, this.model);
-    if (tokens !== undefined) this.queue.push({ type: "tokens.updated", tokens });
-    const fatal =
-      !interrupted &&
-      (failure?.class === "auth" ||
-        failure?.code === "model_not_found" ||
-        wireString(frame.startup_failure_reason) !== undefined);
+    const terminal = this.turns.result(frame, this.model, failure);
+    if (terminal === undefined) return true;
+    if (terminal.tokens !== undefined)
+      this.queue.push({ type: "tokens.updated", tokens: terminal.tokens });
     for (const denied of wireObjects(frame.permission_denials))
       this.items.decline(denied.tool_use_id);
-    const terminalStatus = interrupted
-      ? "interrupted"
-      : failure === undefined
-        ? "completed"
-        : "failed";
-    this.finishTurn(terminalStatus, !fatal, interrupted ? undefined : failure, tokens);
-    this.publish(fatal ? "error" : "ready", fatal ? failure?.message : undefined);
+    this.finishTurn(terminal);
+    this.publish(
+      terminal.sessionReusable ? "ready" : "error",
+      terminal.sessionReusable ? undefined : terminal.failure?.message,
+    );
     return true;
   }
 }

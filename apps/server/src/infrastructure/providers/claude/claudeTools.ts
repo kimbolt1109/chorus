@@ -1,13 +1,6 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
-import {
-  safeText,
-  textPreview,
-  wireObject,
-  wireObjects,
-  wireString,
-  type WireObject,
-} from "./claudeWire.js";
+import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const PREVIEW_LIMIT = 16_384;
 
@@ -27,7 +20,7 @@ export function openTool(
   const name = wireString(block.name);
   const input = wireObject(block.input);
   if (id === undefined || name === undefined || input === undefined) return undefined;
-  const base = { id: safeText(id), status: "running" as const, parentItemId };
+  const base = { id, status: "running" as const, parentItemId };
   const description = wireString(input.description);
   switch (name) {
     case "Bash":
@@ -50,7 +43,7 @@ export function openTool(
       return {
         ...base,
         type: "file_change",
-        changes: [...paths].map((entry) => ({ path: safeText(entry), kind: "modify" })),
+        changes: [...paths].map((path) => ({ path, kind: "modify" })),
       };
     }
     case "TodoWrite":
@@ -61,7 +54,7 @@ export function openTool(
           const text = wireString(content);
           return text !== undefined &&
             (status === "pending" || status === "in_progress" || status === "completed")
-            ? [{ text: safeText(text), status }]
+            ? [{ text, status }]
             : [];
         }),
       };
@@ -70,8 +63,8 @@ export function openTool(
       return {
         ...base,
         type: "subagent",
-        name: safeText(wireString(input.subagent_type) ?? name),
-        description: safeText(description ?? wireString(input.prompt) ?? name),
+        name: wireString(input.subagent_type) ?? name,
+        description: description ?? wireString(input.prompt) ?? name,
       };
     case "ExitPlanMode":
       return {
@@ -88,8 +81,8 @@ export function openTool(
           : Object.hasOwn(TOOL_KINDS, name)
             ? (TOOL_KINDS[name] ?? "other")
             : "other",
-        toolName: safeText(name),
-        title: safeText(description ?? name),
+        toolName: name,
+        title: description ?? name,
         inputPreview: textPreview(input).slice(0, PREVIEW_LIMIT),
       };
   }
@@ -104,15 +97,14 @@ export function finishTool(
   const structured = wireObject(payload);
   const text = Array.isArray(result.content)
     ? wireObjects(result.content)
-        .flatMap((block) => wireString(block.text) ?? [])
-        .map(safeText)
+        .flatMap((block) => (typeof block.text === "string" ? [block.text] : []))
         .join("\n")
     : textPreview(result.content);
   if (item.type === "command") {
     const commandOutput = [structured?.stdout, structured?.stderr].filter(
       (entry): entry is string => typeof entry === "string" && entry !== "",
     );
-    const preview = commandOutput.length === 0 ? text : commandOutput.map(safeText).join("\n");
+    const preview = commandOutput.length === 0 ? text : commandOutput.join("\n");
     const exitCode = structured?.exitCode ?? structured?.exit_code;
     const reportedCode =
       typeof exitCode === "number" && Number.isSafeInteger(exitCode)
@@ -132,8 +124,7 @@ export function finishTool(
     };
   }
   if (item.type === "file_change" && status === "completed" && structured !== undefined) {
-    const path = wireString(structured.filePath);
-    const resultPath = path === undefined ? undefined : safeText(path);
+    const resultPath = wireString(structured.filePath);
     return {
       ...item,
       status,
@@ -170,7 +161,7 @@ function unifiedDiff(path: string, result: WireObject): string | undefined {
       ...lines,
     ];
   });
-  if (patch.length > 0) return safeText(["--- " + path, "+++ " + path, ...patch].join("\n") + "\n");
+  if (patch.length > 0) return ["--- " + path, "+++ " + path, ...patch].join("\n") + "\n";
   if (result.type !== "create" || typeof result.content !== "string" || result.content === "")
     return undefined;
   const content = result.content.split("\n");
@@ -183,7 +174,7 @@ function unifiedDiff(path: string, result: WireObject): string | undefined {
     ...content.map((line) => "+" + line),
   ];
   if (!hasNewline) lines.push("\\ No newline at end of file");
-  return safeText(lines.join("\n") + "\n");
+  return lines.join("\n") + "\n";
 }
 
 export function toolResultStatus(

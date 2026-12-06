@@ -34,7 +34,15 @@ export const STREAM_ARGS = [
   "--permission-prompt-tool",
   "stdio",
 ];
-export const PASSIVE_ARGS = [...STREAM_ARGS, "--no-session-persistence"];
+export const PASSIVE_ARGS = [
+  ...STREAM_ARGS,
+  "--no-session-persistence",
+  "--setting-sources",
+  "project,local",
+  "--strict-mcp-config",
+  "--mcp-config",
+  '{"mcpServers":{}}',
+];
 export const NOW = "2026-12-06T01:00:00.000Z";
 
 let directory: string;
@@ -83,6 +91,7 @@ export function replay(
     model?: string;
     beforeWrite?: (line: string) => void;
     argsFor?: (args: string[]) => string[];
+    interruptResultTimeoutMs?: number;
   } = {},
 ) {
   const path = fileURLToPath(
@@ -135,8 +144,8 @@ export function replay(
           yield line === '"{invalid JSON"' ? "{invalid JSON" : line;
       })(),
       write: (line) => {
-        launched.write(line);
         settings.beforeWrite?.(line);
+        launched.write(line);
       },
       closeStdin: () => launched.closeStdin(),
       stderrTail: () => launched.stderrTail(),
@@ -157,7 +166,9 @@ export function replay(
     spawn: vi.fn(newProcess),
     logger,
   };
-  const adapter = createClaudeAdapter(profile(), deps);
+  const adapter = createClaudeAdapter(profile(), deps, {
+    interruptResultTimeoutMs: settings.interruptResultTimeoutMs,
+  });
 
   async function open(options: Partial<OpenSessionOptions> = {}): Promise<ProviderSession> {
     const session = await adapter.open({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ClaudeTokenLedger, cliQuota, liveQuota } from "./claudeUsage.js";
+import { assistantContextTokens, ClaudeTokenLedger, cliQuota, liveQuota } from "./claudeUsage.js";
 
 const NOW = "2026-12-06T00:00:00.000Z";
 
@@ -65,7 +65,7 @@ describe("Claude quota and token reporting", () => {
     });
   });
 
-  it("uses per-result model deltas, cumulative differences, and main-loop context", () => {
+  it("uses turn totals, last-call context and model totals as a fallback", () => {
     const ledger = new ClaudeTokenLedger();
     const modelUsage = { haiku: { inputTokens: 17, outputTokens: 9, contextWindow: 1000 } };
     const usage = {
@@ -75,6 +75,12 @@ describe("Claude quota and token reporting", () => {
       cache_creation_input_tokens: 8,
     };
     expect(ledger.read({}, "haiku")).toBeUndefined();
+    const contextTokens = assistantContextTokens({
+      input_tokens: 2,
+      cache_read_input_tokens: 3,
+      cache_creation_input_tokens: 4,
+      output_tokens: 999,
+    });
     expect(
       ledger.read(
         {
@@ -85,12 +91,13 @@ describe("Claude quota and token reporting", () => {
           },
         },
         "haiku[1m]",
+        contextTokens,
       ),
     ).toEqual({
-      inputTokens: 17,
-      outputTokens: 9,
-      cachedInputTokens: 4,
-      contextTokens: 20,
+      inputTokens: 13,
+      outputTokens: 6,
+      cachedInputTokens: 7,
+      contextTokens: 9,
       contextWindow: 1000,
     });
     expect(
@@ -99,8 +106,18 @@ describe("Claude quota and token reporting", () => {
         "haiku",
       ),
     ).toMatchObject({ inputTokens: 1, outputTokens: 2 });
-    expect(ledger.read({ usage }, "haiku")).toMatchObject({
-      inputTokens: 5,
+    expect(
+      ledger.read(
+        {
+          model_usage_since_last_result: {
+            haiku: { inputTokens: 3, cacheCreationInputTokens: 4, cacheReadInputTokens: 5 },
+          },
+        },
+        "haiku",
+      ),
+    ).toMatchObject({ inputTokens: 7, cachedInputTokens: 5 });
+    expect(ledger.read({ usage }, "haiku")).toEqual({
+      inputTokens: 13,
       outputTokens: 6,
       cachedInputTokens: 7,
     });

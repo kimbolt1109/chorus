@@ -41,6 +41,23 @@ describe("Claude turns", () => {
     ]);
   });
 
+  it("reads the exit code from a failed Bash tool result with no numeric exit metadata", async () => {
+    const scenario = replay("command-exit-code");
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(session, 1);
+    expect(
+      items(events)
+        .filter((item) => item.type === "command")
+        .at(-1),
+    ).toMatchObject({
+      id: "tool_command",
+      status: "failed",
+      exitCode: 17,
+      outputPreview: "Exit code 17\ninterface Login { password: string; }",
+    });
+  });
+
   it("publishes the quota report in the stream as percentages", async () => {
     const scenario = replay("plain-question");
     const session = await scenario.open();
@@ -138,6 +155,21 @@ describe("Claude turns", () => {
     expect(events.filter((event) => event.type === "turn.started")).toHaveLength(2);
   });
 
+  it("starts and completes a distinct run on the captured background init without another prompt", async () => {
+    const scenario = replay("subagent-agent-tool");
+    const session = await scenario.open();
+    await scenario.send(session);
+    const events = await verifyEvents(session, 2);
+    expect(
+      events.filter((event) => event.type === "turn.started" || event.type === "turn.terminal"),
+    ).toMatchObject([
+      { type: "turn.started", nativeTurnId: undefined },
+      { type: "turn.terminal", status: "completed" },
+      { type: "turn.started", nativeTurnId: "c65f9c02-8571-4333-a474-db802b1a3acd" },
+      { type: "turn.terminal", status: "completed" },
+    ]);
+  });
+
   it("uses the captured control requests for mode and model switching", async () => {
     const scenario = replay("switch-model-mode", {
       controlIds: [
@@ -152,6 +184,10 @@ describe("Claude turns", () => {
       supportsModeSwitch: true,
       supportsModelSwitch: true,
       supportsSteer: false,
+    });
+    await expect(session.setMode("full")).rejects.toMatchObject({
+      code: "conflict",
+      message: "full access needs a session started in full access; reopen it",
     });
     await session.setMode("edits");
     await session.setModel({ model: "sonnet", effort: "low" });

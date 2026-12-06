@@ -18,11 +18,11 @@ import {
 import { getLogger } from "@/lib/logger.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
 
-async function settingsSummary(binary: string, lean: boolean, deps: AdapterDeps) {
+async function settingsSummary(binary: string, deps: AdapterDeps) {
   const child = new ClaudeConnection(
     deps.spawn({
       command: binary,
-      args: passiveArgs(lean),
+      args: passiveArgs(),
       cwd: deps.dataDir,
       env: claudeEnv(deps.env),
     }),
@@ -141,15 +141,8 @@ it.skipIf(process.env.APP_LIVE_SMOKE !== "1")(
       }
 
       if (status.binaryPath === null) throw new Error("Claude probe did not return a binary path");
-      const settings = await Promise.allSettled([
-        settingsSummary(status.binaryPath, false, deps),
-        settingsSummary(status.binaryPath, true, deps),
-      ]);
-      const [standard, lean] = settings.map((entry) =>
-        entry.status === "fulfilled" ? entry.value : "unverified",
-      );
+      const lean = await settingsSummary(status.binaryPath, deps).catch(() => "unverified");
       console.info("Claude lean settings", {
-        standard,
         lean,
         loadedPlugins: loadedPlugins ?? "unverified",
       });
