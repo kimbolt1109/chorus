@@ -8,7 +8,6 @@ import { Dialog } from "@/ui/overlays/Dialog";
 
 import {
   filterResults,
-  matchingPositions,
   paletteResults,
   type PaletteAction,
   type PaletteResult,
@@ -19,8 +18,8 @@ const scopes = ["All", "Threads", "Actions"] as const;
 type Scope = (typeof scopes)[number];
 const groups = ["Threads", "Actions"] as const;
 
-function Marked({ text, terms }: { text: string; terms: string[] }) {
-  const matches = new Set(terms.flatMap((term) => matchingPositions(text, term)));
+function Marked({ text, positions }: { text: string; positions: number[] }) {
+  const matches = new Set(positions);
   const spans: { text: string; marked: boolean }[] = [];
   for (let index = 0; index < text.length; index++) {
     const marked = matches.has(index);
@@ -48,7 +47,7 @@ export function CommandPalette({
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const selectedRef = useRef<HTMLDivElement>(null);
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const terms = query.trim().split(/\s+/).filter(Boolean);
   const results = filterResults(paletteResults(shell, actions), terms);
   const grouped = groups.map((group) => ({
     group,
@@ -168,11 +167,11 @@ export function CommandPalette({
                       <Icon name={result.icon} />
                     )}
                     <span className="palette__title truncate">
-                      <Marked text={result.title} terms={terms} />
+                      <Marked text={result.title} positions={result.titleMatches} />
                     </span>
                     {result.meta && (
                       <span className="palette__meta truncate">
-                        <Marked text={result.meta} terms={terms} />
+                        <Marked text={result.meta} positions={result.metaMatches} />
                       </span>
                     )}
                     {(result.shortcut || isSelected) && <Kbd keys={result.shortcut ?? "Enter"} />}

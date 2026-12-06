@@ -4,13 +4,14 @@ import { createPortal } from "react-dom";
 import "./Dialog.css";
 
 const TAB_STOPS = "button, input, select, textarea, a[href], [tabindex], [contenteditable]";
+export const DIALOG_LAYER_CHANGE = "chorus:dialog-layer-change";
 
 function tabStops(dialog: HTMLDialogElement) {
   return [...dialog.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(
     (element) =>
       element.tabIndex >= 0 &&
       !element.matches(":disabled, input[type=hidden]") &&
-      !element.closest("[hidden], [inert]") &&
+      !element.closest("[hidden], [inert], [popover]") &&
       getComputedStyle(element).visibility !== "hidden" &&
       getComputedStyle(element).display !== "none",
   );
@@ -42,10 +43,16 @@ export function Dialog({
     if (dialog === null) return;
     const previous = document.activeElement;
     dialog.showModal();
+    document.dispatchEvent(new Event(DIALOG_LAYER_CHANGE));
     (tabStops(dialog)[0] ?? dialog).focus();
     return () => {
       dialog.close();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      document.dispatchEvent(new Event(DIALOG_LAYER_CHANGE));
+      if (previous instanceof HTMLElement && previous !== document.body && previous.isConnected) {
+        previous.focus();
+        if (document.activeElement === previous) return;
+      }
+      document.querySelector<HTMLElement>("main, [role=main]")?.focus();
     };
   }, []);
 

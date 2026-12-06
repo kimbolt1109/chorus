@@ -22,12 +22,12 @@
     scale var(--dur-instant) var(--ease-out);
 }
 
-.btn:hover {
+.btn:is(:hover, .is-hover) {
   background: var(--surface-3);
   border-color: var(--control-border);
 }
 
-.btn:active {
+.btn:is(:active, .is-active) {
   scale: var(--press-scale);
 }
 
@@ -38,12 +38,12 @@
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--on-accent) 14%, transparent);
 }
 
-.btn--primary:hover {
+.btn--primary:is(:hover, .is-hover) {
   background: var(--accent-hover);
   border-color: transparent;
 }
 
-.btn--primary:active {
+.btn--primary:is(:active, .is-active) {
   background: var(--accent-press);
 }
 
@@ -54,7 +54,7 @@
   color: var(--text-2);
 }
 
-.btn--ghost:hover {
+.btn--ghost:is(:hover, .is-hover) {
   background: var(--surface-3);
   border-color: transparent;
   color: var(--text);
@@ -66,7 +66,7 @@
   color: var(--danger);
 }
 
-.btn--danger:hover {
+.btn--danger:is(:hover, .is-hover) {
   background: var(--danger-subtle);
   border-color: var(--danger);
 }
@@ -77,8 +77,9 @@
   color: var(--on-accent);
 }
 
-.btn--danger-solid:hover {
+.btn--danger-solid:is(:hover, .is-hover) {
   background: var(--danger-solid);
+  border-color: transparent;
   filter: brightness(1.1);
 }
 
@@ -105,6 +106,7 @@
   box-shadow: none;
   color: var(--text-disabled);
   cursor: not-allowed;
+  filter: none;
   scale: 1;
 }
 

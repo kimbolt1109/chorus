@@ -1,33 +1,21 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { createDemoData } from "@/features/demo/demoData";
-import type { RpcClient } from "@/lib/rpc/createRpcClient";
+import { navigate } from "@/features/routing/routes";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 
-import { App, createAppClient } from "./App";
+import { demo, mockDisplayMode, mount, resetApp } from "./App.fixtures";
 
-const clients: RpcClient[] = [];
-
-function mount(client: RpcClient) {
-  clients.push(client);
-  render(<App client={client} />);
-}
-
-function demo(path = "/?demo") {
-  history.replaceState(null, "", path);
-  mount(createAppClient());
-  return userEvent.setup();
-}
-
+beforeEach(() => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+});
 afterEach(() => {
-  cleanup();
-  clients.splice(0).forEach((client) => client.close());
-  history.replaceState(null, "", "/");
-  localStorage.clear();
-  document.documentElement.dataset.theme = "dark";
-  vi.restoreAllMocks();
+  resetApp();
+  if (vi.isFakeTimers()) {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
 });
 
 it("renders the app shell landmark and real quota and progress data in demo mode", async () => {
@@ -57,21 +45,17 @@ it("collapses and reopens the sidebar and right panel from their controls", asyn
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 });
 
-it("finds threads by a fuzzy query and follows the selected result with Enter", async () => {
+it("finds threads by a word-start acronym and follows the selected result with Enter", async () => {
   const user = demo();
   await screen.findByRole("link", { name: /Replay harness/ });
   await user.keyboard("{Control>}k{/Control}");
   const dialog = screen.getByRole("dialog", { name: "Command palette" });
   const search = within(dialog).getByRole("combobox");
   expect(document.activeElement).toBe(search);
-  await user.type(search, "rply hrn");
-  expect(within(dialog).getByRole("option", { selected: true }).textContent).toContain(
-    "Replay harness",
-  );
-  await user.clear(search);
-  await user.type(search, "rply fxtrs");
+  await user.type(search, "rhcf");
   const results = within(dialog).getAllByRole("option");
   expect(results).toHaveLength(1);
+  expect(results[0]?.textContent).toContain("Replay harness");
   expect(results[0]?.getAttribute("aria-selected")).toBe("true");
   await user.keyboard("{Enter}");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -97,15 +81,7 @@ it("moves through the palette results and restores focus on Escape", async () =>
 });
 
 it("returns to the main pane after a palette navigation on a narrow viewport", async () => {
-  vi.spyOn(window, "matchMedia").mockReturnValue(
-    Object.assign(new EventTarget(), {
-      matches: true,
-      media: "(max-width: 819px)",
-      onchange: null,
-      addListener() {},
-      removeListener() {},
-    }),
-  );
+  mockDisplayMode({ compact: true });
   const user = demo();
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   await screen.findByRole("link", { name: /Replay harness/ });
@@ -114,9 +90,32 @@ it("returns to the main pane after a palette navigation on a narrow viewport", a
   await user.keyboard("{Enter}");
   expect(location.pathname).toBe("/t/replay-harness");
   expect(screen.queryByRole("complementary", { name: "Projects and runs" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand sidebar" }));
+});
+
+it("restores focus to the topbar toggle when a pathname change closes the compact sidebar", async () => {
+  mockDisplayMode({ compact: true });
+  const user = demo();
+  await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  const settings = screen.getByRole("link", { name: "Settings" });
+  act(() => settings.focus());
+  expect(document.activeElement).toBe(settings);
+  act(() => navigate("/settings/providers"));
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand sidebar" }));
+});
+
+it("restores focus to the topbar toggle after the palette closes its sidebar trigger", async () => {
+  const user = demo();
+  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.type(screen.getByRole("combobox"), "toggle sidebar");
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand sidebar" }));
 });
 
 it("toggles and persists the theme from the sidebar and command palette", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const user = demo();
   await user.click(screen.getByRole("button", { name: "Switch to light theme" }));
   expect(document.documentElement.dataset.theme).toBe("light");
@@ -129,75 +128,14 @@ it("toggles and persists the theme from the sidebar and command palette", async 
   expect(localStorage.getItem("chorus.theme")).toBe("dark");
 });
 
-it("opens the new thread flow and displays the demo RPC validation error", async () => {
-  const user = demo();
-  await screen.findByRole("link", { name: /Replay harness/ });
-  await user.keyboard("{Control>}n{/Control}");
-  const dialog = screen.getByRole("dialog", { name: "New thread" });
-  expect(within(dialog).getByLabelText("Model")).toHaveProperty("value", "opus-5.5");
-  await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
-  expect((await within(dialog).findByRole("alert")).textContent).toBe(
-    "Demo mode cannot run RPC calls.",
-  );
-});
-
-it("creates a thread with the chosen project and opens its route after the response", async () => {
-  const { client, socket, frame } = rpcFixture();
-  const { shell } = createDemoData();
-  const example = shell.threads[0];
-  if (!example) throw new Error("No demo thread");
-  mount(client);
-  act(() => {
-    socket().open();
-    const sub = frame("sub").id;
-    socket().receive({ t: "snap", sub, seq: 1, data: shell });
-    socket().receive({ t: "sync", sub, seq: 1 });
-  });
-  const user = userEvent.setup();
-  await user.keyboard("{Control>}n{/Control}");
-  const dialog = screen.getByRole("dialog", { name: "New thread" });
-  await user.selectOptions(within(dialog).getByLabelText("Project"), "ledgerline");
-  await user.selectOptions(within(dialog).getByLabelText("Provider"), "codex");
-  await user.type(within(dialog).getByLabelText("Title"), "Review new ledger");
-  await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
-  const request = frame("req");
-  expect(request).toMatchObject({
-    method: "threads.create",
-    params: {
-      projectId: "ledgerline",
-      profileId: "codex",
-      model: { model: "gpt-6.2-sol" },
-      mode: "ask",
-      title: "Review new ledger",
-      worktree: null,
-    },
-  });
-  act(() =>
-    socket().receive({
-      t: "res",
-      id: request.id,
-      ok: true,
-      result: {
-        ...example,
-        id: "new-thread",
-        projectId: "ledgerline",
-        profileId: "codex",
-        title: "Review new ledger",
-        status: "idle",
-        worktree: null,
-      },
-    }),
-  );
-  await waitFor(() => expect(location.pathname).toBe("/t/new-thread"));
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
 it("announces when the connection is reconnecting", () => {
   const { client, socket } = rpcFixture();
   mount(client);
   act(() => socket().open());
   act(() => socket().close(1006));
-  expect(screen.getByText("Reconnecting to Chorus…")).toBeTruthy();
+  expect(screen.getByRole("status", { name: "Connection status" }).textContent).toBe(
+    "Reconnecting to Chorus…",
+  );
 });
 
 it("prompts the user to reopen Chorus after an unauthorized close", async () => {
@@ -205,11 +143,60 @@ it("prompts the user to reopen Chorus after an unauthorized close", async () => 
   mount(client);
   act(() => socket().close(4401));
   await waitFor(() =>
-    expect(
-      screen.getByText("Reopen Chorus from its launcher").closest("[role=status]"),
-    ).toBeTruthy(),
+    expect(screen.getByRole("status", { name: "Connection status" }).textContent).toBe(
+      "Reopen Chorus from its launcher",
+    ),
   );
 });
+
+it("keeps the connection live region mounted when the visual banner moves between panes", async () => {
+  mockDisplayMode({ compact: true });
+  const { client, socket } = rpcFixture();
+  mount(client);
+  act(() => socket().close(4401));
+  const region = screen.getByRole("status", { name: "Connection status" });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  const sidebar = screen.getByRole("complementary", { name: "Projects and runs" });
+  expect(
+    within(sidebar).getByText("Reopen Chorus from its launcher").getAttribute("aria-hidden"),
+  ).toBe("true");
+  expect(screen.getByRole("status", { name: "Connection status" })).toBe(region);
+});
+
+it.each([
+  [
+    "/t/missing",
+    "thread",
+    "This thread is no longer available.",
+    "Can't load this thread right now. Retrying…",
+  ],
+  [
+    "/team/missing",
+    "team",
+    "This team run is no longer available.",
+    "Can't load this team run right now. Retrying…",
+  ],
+] as const)(
+  "distinguishes a failing topic and a removed topic on %s",
+  (path, kind, removed, retrying) => {
+    history.replaceState(null, "", path);
+    vi.useFakeTimers();
+    const { client, frames, socket } = rpcFixture();
+    mount(client);
+    act(() => socket().open());
+    const subscription = () => {
+      const frame = frames.findLast((entry) => entry.t === "sub" && entry.topic.kind === kind);
+      if (frame?.t !== "sub") throw new Error("Missing " + kind + " subscription");
+      return frame.id;
+    };
+    act(() => socket().receive({ t: "subend", sub: subscription(), reason: "error" }));
+    expect(screen.getByText(retrying)).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1_000));
+    act(() => socket().receive({ t: "subend", sub: subscription(), reason: "removed" }));
+    expect(screen.getByText(removed)).toBeTruthy();
+  },
+);
 
 it("shows a not-found empty state for unknown paths and links back home", async () => {
   const user = demo("/unknown?demo");

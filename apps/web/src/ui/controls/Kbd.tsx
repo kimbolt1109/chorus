@@ -1,7 +1,9 @@
+import { platformModifier } from "@/lib/keyboard";
+
 import "./Kbd.css";
 
 export function Kbd({ keys }: { keys: string }) {
-  const modifier = /Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? "Cmd" : "Ctrl";
+  const modifier = platformModifier() === "Meta" ? "Cmd" : "Ctrl";
   return (
     <span className="keys" aria-hidden="true">
       {keys.split("+").map((key, index) => (

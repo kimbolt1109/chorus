@@ -3,6 +3,7 @@ import type { ShellSnapshot } from "@chorus/core";
 
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
+import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Kbd } from "@/ui/controls/Kbd";
@@ -25,6 +26,9 @@ interface SidebarProps {
   onNavigate(): void;
   openPalette(): void;
   newThread(): void;
+  newThreadShortcut: string;
+  addProject(): void;
+  newTeamRun(): void;
   collapseRef: Ref<HTMLButtonElement>;
   connectionNotice?: ReactNode;
 }
@@ -40,6 +44,9 @@ export function Sidebar({
   onNavigate,
   openPalette,
   newThread,
+  newThreadShortcut,
+  addProject,
+  newTeamRun,
   collapseRef,
   connectionNotice,
 }: SidebarProps) {
@@ -47,6 +54,7 @@ export function Sidebar({
   const id = useId();
   if (!visible) return <div id="chorus-sidebar" hidden />;
   const profiles = new Map(shell?.providers.map((entry) => [entry.profile.id, entry]));
+  const modifier = platformModifier();
 
   return (
     <aside
@@ -71,7 +79,7 @@ export function Sidebar({
         <IconButton
           icon="menu"
           label="Collapse sidebar"
-          aria-keyshortcuts="Control+B Meta+B"
+          aria-keyshortcuts={modifier + "+B"}
           aria-expanded="true"
           aria-controls="chorus-sidebar"
           ref={collapseRef}
@@ -84,17 +92,17 @@ export function Sidebar({
           icon="plus"
           block
           className="sidebar__new"
-          aria-keyshortcuts="Control+N Meta+N"
+          aria-keyshortcuts={newThreadShortcut.replace("Mod", modifier)}
           onClick={newThread}
         >
           New thread
           <span className="spacer" />
-          <Kbd keys="Mod+N" />
+          <Kbd keys={newThreadShortcut} />
         </Button>
         <button
           className="jump"
           type="button"
-          aria-keyshortcuts="Control+K Meta+K"
+          aria-keyshortcuts={modifier + "+K"}
           onClick={openPalette}
         >
           <Icon name="search" />
@@ -103,7 +111,10 @@ export function Sidebar({
         </button>
       </div>
       <nav className="sidebar__scroll" aria-label="Threads and team runs">
-        <h2 className="side-label">Projects</h2>
+        <div className="side-label">
+          <h2>Projects</h2>
+          <IconButton icon="plus" label="Add project" onClick={addProject} />
+        </div>
         {shell?.projects.map((project, index) => {
           const threads = shell.threads.filter(
             (thread) => thread.projectId === project.id && !thread.archived,
@@ -156,7 +167,10 @@ export function Sidebar({
           );
         })}
         {shell?.projects.length === 0 && <p className="sidebar__empty">No projects yet</p>}
-        <h2 className="side-label">Team runs</h2>
+        <div className="side-label">
+          <h2>Team runs</h2>
+          <IconButton icon="plus" label="New team run" onClick={newTeamRun} />
+        </div>
         {shell?.teamRuns.map((run) => (
           <TeamRunLink
             key={run.id}
@@ -174,7 +188,7 @@ export function Sidebar({
           className="nav-item"
           href="/settings"
           aria-current={route.name === "settings" ? "page" : undefined}
-          aria-keyshortcuts="Control+, Meta+,"
+          aria-keyshortcuts={modifier + "+,"}
         >
           <Icon name="sliders" />
           <span className="nav-item__main">Settings</span>

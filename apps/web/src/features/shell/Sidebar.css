@@ -113,6 +113,10 @@
   margin-right: -2px;
 }
 
+.side-label h2 {
+  font: inherit;
+}
+
 .nav-children {
   margin: 2px 0 var(--sp-3) 13px;
   padding-left: var(--sp-2);
@@ -186,9 +190,6 @@
 
 .markstack {
   display: inline-flex;
-}
-
-.markstack {
   gap: 3px;
 }
 
@@ -303,6 +304,10 @@
 }
 
 @media (max-width: 819px) {
+  .side-label {
+    height: var(--h-touch);
+  }
+
   .brand,
   .jump,
   .nav-item {

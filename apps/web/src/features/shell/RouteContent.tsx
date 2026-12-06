@@ -2,41 +2,58 @@ import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { useTeamRun } from "@/features/sync/useTeamRun";
 import { useThread } from "@/features/sync/useThread";
+import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { EmptyState } from "@/ui/display/EmptyState";
 
 function ThreadPlaceholder({ threadId }: { threadId: string }) {
-  const { data, status } = useThread(threadId);
+  const { data, endReason } = useThread(threadId);
   return (
     <EmptyState
-      title={status === "ended" ? "Thread unavailable" : data?.thread.title || "Thread"}
+      title={endReason === "removed" ? "Thread unavailable" : data?.thread.title || "Thread"}
       icon="thread"
       description={
-        status === "ended"
+        endReason === "removed"
           ? "This thread is no longer available."
-          : "The conversation will appear here."
+          : endReason === "error"
+            ? "Can't load this thread right now. Retrying…"
+            : endReason === "closed"
+              ? "The thread connection closed."
+              : "The conversation will appear here."
       }
     />
   );
 }
 
 function TeamPlaceholder({ runId }: { runId: string }) {
-  const { data, status } = useTeamRun(runId);
+  const { data, endReason } = useTeamRun(runId);
   return (
     <EmptyState
-      title={status === "ended" ? "Team run unavailable" : data?.run.goal || "Team run"}
+      title={endReason === "removed" ? "Team run unavailable" : data?.run.goal || "Team run"}
       icon="team"
       description={
-        status === "ended"
+        endReason === "removed"
           ? "This team run is no longer available."
-          : "The team workspace will appear here."
+          : endReason === "error"
+            ? "Can't load this team run right now. Retrying…"
+            : endReason === "closed"
+              ? "The team run connection closed."
+              : "The team workspace will appear here."
       }
     />
   );
 }
 
-export function RouteContent({ route, newThread }: { route: Route; newThread(): void }) {
+export function RouteContent({
+  route,
+  newThread,
+  newThreadShortcut,
+}: {
+  route: Route;
+  newThread(): void;
+  newThreadShortcut: string;
+}) {
   switch (route.name) {
     case "home":
       return (
@@ -45,9 +62,14 @@ export function RouteContent({ route, newThread }: { route: Route; newThread(): 
           description="Choose a project and a coding agent."
           icon="thread"
         >
-          <Button variant="primary" icon="plus" onClick={newThread}>
+          <Button
+            variant="primary"
+            icon="plus"
+            aria-keyshortcuts={newThreadShortcut.replace("Mod", platformModifier())}
+            onClick={newThread}
+          >
             New thread
-            <Kbd keys="Mod+N" />
+            <Kbd keys={newThreadShortcut} />
           </Button>
         </EmptyState>
       );

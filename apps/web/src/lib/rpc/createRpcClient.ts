@@ -10,6 +10,8 @@ import {
   type Topic,
 } from "@chorus/core";
 
+import { log } from "@/lib/logger";
+
 export type ConnectionState = "connecting" | "open" | "reconnecting" | "unauthorized" | "closed";
 
 type EndReason = Exclude<Extract<ServerFrame, { t: "subend" }>["reason"], "overflow">;
@@ -91,15 +93,34 @@ function socketUrl(url: string, token: string): string {
 }
 
 function parseFrame(data: unknown): ServerFrame | undefined {
-  if (typeof data === "string") {
-    try {
-      const parsed = ServerFrameSchema.safeParse(JSON.parse(data));
-      if (parsed.success) return parsed.data;
-    } catch {
-      // Invalid JSON and invalid frames have the same effect on the connection.
-    }
+  if (typeof data !== "string") {
+    log("warn", "Ignoring an invalid Chorus WebSocket frame", {
+      type: "unknown",
+      issues: ["Expected a text frame"],
+    });
+    return undefined;
   }
-  console.warn("Ignoring an invalid Chorus WebSocket frame");
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    log("warn", "Ignoring an invalid Chorus WebSocket frame", {
+      type: "unknown",
+      issues: ["Invalid JSON"],
+    });
+    return undefined;
+  }
+  const parsed = ServerFrameSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const type = value && typeof value === "object" && "t" in value ? value.t : undefined;
+  log("warn", "Ignoring an invalid Chorus WebSocket frame", {
+    type: typeof type === "string" ? type : "unknown",
+    issues: parsed.error.issues.map(({ path, code, message }) => ({
+      path: path.join("."),
+      code,
+      message,
+    })),
+  });
   return undefined;
 }
 
@@ -197,6 +218,15 @@ export function createRpcClient(options: Options): RpcClient {
   function receiveSubscription(frame: Extract<ServerFrame, { sub: number }>) {
     const subscription = subscriptions.get(frame.sub);
     if (subscription === undefined) return;
+    const { kind } = subscription.topic;
+    // A durable stream needs a snapshot before a frame can advance its resume cursor.
+    if (
+      subscription.seq === null &&
+      kind !== "output" &&
+      kind !== "terminal" &&
+      (frame.t === "ev" || frame.t === "sync")
+    )
+      return;
     const { handlers } = subscription;
     switch (frame.t) {
       case "snap":
@@ -267,10 +297,10 @@ export function createRpcClient(options: Options): RpcClient {
       return;
     }
     socket = current;
+    let hasValidFrame = false;
     armWatchdog(current);
     current.onopen = () => {
       if (socket !== current) return;
-      failures = 0;
       const active = [...subscriptions.values()];
       armWatchdog(current);
       schedulePing(current);
@@ -282,6 +312,10 @@ export function createRpcClient(options: Options): RpcClient {
       if (socket !== current) return;
       const frame = parseFrame(event.data);
       if (frame === undefined) return;
+      if (!hasValidFrame) {
+        hasValidFrame = true;
+        failures = 0;
+      }
       armWatchdog(current);
       receive(frame);
     };

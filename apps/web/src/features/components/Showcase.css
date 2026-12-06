@@ -70,34 +70,6 @@
   font-size: var(--fs-1);
 }
 
-.btn.is-hover {
-  background: var(--surface-3);
-  border-color: var(--control-border);
-}
-
-.btn--primary.is-hover {
-  background: var(--accent-hover);
-  border-color: transparent;
-}
-
-.btn--ghost.is-hover {
-  background: var(--surface-3);
-  border-color: transparent;
-  color: var(--text);
-}
-
-.btn--danger.is-hover {
-  border-color: var(--danger);
-}
-
-.btn.is-active {
-  scale: var(--press-scale);
-}
-
-.btn--primary.is-active {
-  background: var(--accent-press);
-}
-
 .icon-btn.is-hover {
   background: var(--surface-3);
   color: var(--text);
@@ -144,6 +116,15 @@
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--h-control);
+}
+
+.sheet__bar .sheet__back {
+  color: var(--text-2);
+  text-decoration: none;
+}
+
+.sheet__bar .sheet__back:hover {
+  color: var(--text);
 }
 
 .sheet > h1 {

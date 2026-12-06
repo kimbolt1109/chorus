@@ -1,14 +1,14 @@
-import { useLayoutEffect, useRef } from "react";
+import { useRef, type Ref } from "react";
 import type { ShellSnapshot } from "@chorus/core";
 
 import { useShortcut } from "@/features/palette/useShortcut";
 import type { Route } from "@/features/routing/routes";
-import { useConnectionState } from "@/features/sync/useConnectionState";
+import { platformModifier } from "@/lib/keyboard";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Badge } from "@/ui/display/Badge";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
-import { Icon } from "@/ui/icons/Icon";
 
+import { ConnectionBanner } from "./ConnectionNotice";
 import { RouteContent } from "./RouteContent";
 import { Sidebar } from "./Sidebar";
 import { ThreadState } from "./ThreadState";
@@ -22,9 +22,14 @@ interface ShellProps {
   sidebarOpen: boolean;
   panelOpen: boolean;
   theme: "dark" | "light";
+  sidebarToggleRef: Ref<HTMLButtonElement>;
+  newThreadShortcut: string;
   newThread(): void;
+  addProject(): void;
+  newTeamRun(): void;
   openPalette(): void;
   toggleSidebar(): void;
+  closeSidebar(): void;
   togglePanel(): void;
   toggleTheme(): void;
 }
@@ -36,28 +41,21 @@ export function AppShell({
   sidebarOpen,
   panelOpen,
   theme,
+  sidebarToggleRef,
+  newThreadShortcut,
   newThread,
+  addProject,
+  newTeamRun,
   openPalette,
   toggleSidebar,
+  closeSidebar,
   togglePanel,
   toggleTheme,
 }: ShellProps) {
-  const state = useConnectionState();
   const now = useActivityClock();
-  const sidebarToggle = useRef<HTMLButtonElement>(null);
   const panelToggle = useRef<HTMLButtonElement>(null);
-  const restoreToggleFocus = useRef(false);
-  useLayoutEffect(() => {
-    if (restoreToggleFocus.current) {
-      restoreToggleFocus.current = false;
-      sidebarToggle.current?.focus();
-    }
-  }, [sidebarOpen]);
-  function switchSidebar() {
-    restoreToggleFocus.current = true;
-    toggleSidebar();
-  }
-  useShortcut("Mod+B", switchSidebar);
+  const modifier = platformModifier();
+  useShortcut("Mod+B", toggleSidebar);
   useShortcut("Mod+Shift+D", togglePanel);
 
   const selectedThread =
@@ -78,25 +76,8 @@ export function AppShell({
   const title = selectedThread?.title || selectedTeam?.goal || titles[route.name];
 
   function onNavigate() {
-    if (sidebarOpen && compact) switchSidebar();
+    if (compact) closeSidebar();
   }
-
-  const connectionNotice = (
-    <div className="connection-status" role="status" aria-live="polite">
-      {state === "reconnecting" && (
-        <div className="connection-banner">
-          <Icon name="info" />
-          Reconnecting to Chorus…
-        </div>
-      )}
-      {state === "unauthorized" && (
-        <div className="connection-banner connection-banner--unauthorized">
-          <Icon name="alert-circle" />
-          Reopen Chorus from its launcher
-        </div>
-      )}
-    </div>
-  );
 
   return (
     <div
@@ -111,24 +92,27 @@ export function AppShell({
         now={now}
         theme={theme}
         toggleTheme={toggleTheme}
-        close={switchSidebar}
+        close={closeSidebar}
         onNavigate={onNavigate}
         newThread={newThread}
+        newThreadShortcut={newThreadShortcut}
+        addProject={addProject}
+        newTeamRun={newTeamRun}
         openPalette={openPalette}
-        collapseRef={sidebarToggle}
-        connectionNotice={compact ? connectionNotice : undefined}
+        collapseRef={sidebarToggleRef}
+        connectionNotice={compact ? <ConnectionBanner /> : undefined}
       />
-      <main className="main" aria-label="Chorus">
+      <main className="main" aria-label="Chorus" tabIndex={-1}>
         <header className="topbar">
           {!sidebarOpen && (
             <IconButton
-              ref={sidebarToggle}
+              ref={sidebarToggleRef}
               icon="menu"
               label="Expand sidebar"
               aria-expanded="false"
               aria-controls="chorus-sidebar"
-              aria-keyshortcuts="Control+B Meta+B"
-              onClick={switchSidebar}
+              aria-keyshortcuts={modifier + "+B"}
+              onClick={toggleSidebar}
             />
           )}
           {profile && <ProviderBadge {...badgeForProfile(profile)} markOnly />}
@@ -150,13 +134,13 @@ export function AppShell({
             label="Right panel"
             aria-pressed={panelOpen}
             aria-controls="chorus-panel"
-            aria-keyshortcuts="Control+Shift+D Meta+Shift+D"
+            aria-keyshortcuts={modifier + "+Shift+D"}
             onClick={togglePanel}
           />
         </header>
-        {(!compact || !sidebarOpen) && connectionNotice}
+        {(!compact || !sidebarOpen) && <ConnectionBanner />}
         <div className="outlet">
-          <RouteContent route={route} newThread={newThread} />
+          <RouteContent route={route} newThread={newThread} newThreadShortcut={newThreadShortcut} />
         </div>
       </main>
       <aside className="panel" id="chorus-panel" aria-label="Right panel" hidden={!panelOpen}>

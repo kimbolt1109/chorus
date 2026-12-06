@@ -18,6 +18,26 @@ export interface PaletteResult extends PaletteAction {
   provider?: ReturnType<typeof badgeForProfile>;
 }
 
+interface MatchedResult extends PaletteResult {
+  titleMatches: number[];
+  metaMatches: number[];
+}
+
+const connectingWords = new Set([
+  "a",
+  "an",
+  "and",
+  "at",
+  "for",
+  "in",
+  "of",
+  "on",
+  "or",
+  "the",
+  "to",
+  "with",
+]);
+
 export function paletteResults(
   shell: ShellSnapshot | null,
   actions: PaletteAction[],
@@ -42,35 +62,48 @@ export function paletteResults(
 }
 
 export function matchingPositions(text: string, term: string): number[] {
-  const source = text.toLowerCase();
-  const start = source.indexOf(term);
-  if (start >= 0) return Array.from({ length: term.length }, (_, index) => index + start);
-  const positions: number[] = [];
-  let cursor = 0;
-  for (const character of term) {
-    const found = source.indexOf(character, cursor);
-    if (found < 0) return [];
-    positions.push(found);
-    cursor = found + character.length;
-  }
-  return positions;
+  const literal = term.replace(/[\\.^$*+?()[\]{}|]/g, "\\$&");
+  const match = new RegExp(literal, "iu").exec(text);
+  if (match) return Array.from({ length: match[0].length }, (_, offset) => match.index + offset);
+
+  const initials = Array.from(text.matchAll(/[\p{L}\p{N}]+/gu))
+    .filter(([word]) => !connectingWords.has(word.toLowerCase()))
+    .map((word) => ({ letter: Array.from(word[0])[0] ?? "", index: word.index }));
+  const letters = Array.from(term.toLowerCase());
+  const start = initials.findIndex((_, index) =>
+    letters.every((letter, offset) => initials[index + offset]?.letter.toLowerCase() === letter),
+  );
+  if (start < 0) return [];
+  return initials
+    .slice(start, start + letters.length)
+    .flatMap(({ letter, index }) =>
+      Array.from({ length: letter.length }, (_, offset) => index + offset),
+    );
 }
 
-export function filterResults(results: PaletteResult[], terms: string[]): PaletteResult[] {
+export function filterResults(results: PaletteResult[], terms: string[]): MatchedResult[] {
   return results
-    .map((result) => {
-      let score = 0;
+    .flatMap((result) => {
+      const titleMatches: number[] = [];
+      const metaMatches: number[] = [];
+      let titleHits = 0;
+      let offset = 0;
       for (const term of terms) {
         const title = matchingPositions(result.title, term);
-        const match = title.length > 0 ? title : matchingPositions(result.meta ?? "", term);
+        const inTitle = title.length > 0;
+        const match = inTitle ? title : matchingPositions(result.meta ?? "", term);
         const first = match[0];
-        const last = match.at(-1);
-        if (first === undefined || last === undefined) return { result, score: Infinity };
-        score += first + (last - first + 1 - match.length) * 2 + (title.length > 0 ? 0 : 20);
+        if (first === undefined) return [];
+        if (inTitle) {
+          titleHits++;
+          titleMatches.push(...match);
+        } else {
+          metaMatches.push(...match);
+        }
+        offset += first;
       }
-      return { result, score };
+      return [{ result: { ...result, titleMatches, metaMatches }, titleHits, offset }];
     })
-    .filter(({ score }) => Number.isFinite(score))
-    .sort((a, b) => a.score - b.score)
+    .sort((a, b) => b.titleHits - a.titleHits || a.offset - b.offset)
     .map(({ result }) => result);
 }

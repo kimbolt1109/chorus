@@ -48,6 +48,20 @@
   margin-top: var(--sp-4);
 }
 
+.notification-layer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  pointer-events: none;
+}
+
 .toasts {
   position: fixed;
   z-index: var(--z-toast);
@@ -56,6 +70,7 @@
   display: grid;
   gap: var(--sp-4);
   max-width: calc(100vw - var(--sp-9));
+  pointer-events: auto;
 }
 
 .toast {

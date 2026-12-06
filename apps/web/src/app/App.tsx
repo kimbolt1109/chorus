@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Showcase } from "@/features/components/Showcase";
 import { createDemoSocket } from "@/features/demo/createDemoSocket";
@@ -8,11 +8,16 @@ import { useShortcut } from "@/features/palette/useShortcut";
 import { navigate } from "@/features/routing/routes";
 import { useRoute } from "@/features/routing/useRoute";
 import { AppShell } from "@/features/shell/AppShell";
+import { ConnectionAnnouncement } from "@/features/shell/ConnectionNotice";
+import { AddProjectDialog } from "@/features/shell/creation/AddProjectDialog";
+import { NewTeamRunDialog } from "@/features/shell/creation/NewTeamRunDialog";
 import { NewThreadDialog } from "@/features/shell/NewThreadDialog";
 import { useCompactLayout } from "@/features/shell/useCompactLayout";
+import { useSidebar } from "@/features/shell/useSidebar";
 import { RpcProvider } from "@/features/sync/RpcProvider";
 import { useShell } from "@/features/sync/useShell";
 import { useTheme } from "@/features/theme/useTheme";
+import { newThreadBinding } from "@/lib/keyboard";
 import { createRpcClient, type RpcClient } from "@/lib/rpc/createRpcClient";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
@@ -35,35 +40,46 @@ function Workspace() {
   const { data: shell } = useShell();
   const { theme, toggleTheme } = useTheme();
   const compact = useCompactLayout();
-  const [sidebarOpen, setSidebarOpen] = useState(!compact);
+  const sidebar = useSidebar(compact, pathname);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [overlay, setOverlay] = useState<"palette" | "newThread" | null>(null);
+  const [overlay, setOverlay] = useState<
+    "palette" | "newThread" | "addProject" | "newTeamRun" | null
+  >(null);
+  const newThreadShortcut = newThreadBinding();
   const close = () => setOverlay(null);
   const newThread = () => setOverlay("newThread");
+  const addProject = () => setOverlay("addProject");
+  const newTeamRun = () => setOverlay("newTeamRun");
   const openPalette = () => setOverlay("palette");
-  const toggleSidebar = () => setSidebarOpen((open) => !open);
+  const toggleSidebar = () => sidebar.setOpen((open) => !open);
+  const closeSidebar = () => sidebar.setOpen(false);
   const togglePanel = () => setPanelOpen((open) => !open);
   const settings = () => navigate("/settings");
 
-  useEffect(() => {
-    if (compact) setSidebarOpen(false);
-  }, [compact, pathname]);
-
   useShortcut("Mod+K", () => setOverlay((current) => (current === "palette" ? null : "palette")), {
     global: true,
+    blockWhileBusy: true,
   });
-  useShortcut("Mod+N", newThread, { global: true });
+  useShortcut(newThreadShortcut, newThread, { global: true, blockWhileBusy: true });
   useShortcut(
     "Mod+,",
     () => {
       close();
       settings();
     },
-    { global: true },
+    { global: true, blockWhileBusy: true },
   );
 
   const actions: PaletteAction[] = [
-    { id: "newThread", title: "New thread", icon: "plus", shortcut: "Mod+N", run: newThread },
+    {
+      id: "newThread",
+      title: "New thread",
+      icon: "plus",
+      shortcut: newThreadShortcut,
+      run: newThread,
+    },
+    { id: "addProject", title: "Add project", icon: "folder", run: addProject },
+    { id: "newTeamRun", title: "New team run", icon: "team", run: newTeamRun },
     {
       id: "theme",
       title: "Toggle theme",
@@ -76,7 +92,9 @@ function Workspace() {
   const preferredProjectId =
     route.name === "thread"
       ? shell?.threads.find(({ id }) => id === route.threadId)?.projectId
-      : undefined;
+      : route.name === "team"
+        ? shell?.teamRuns.find(({ id }) => id === route.runId)?.projectId
+        : undefined;
 
   return (
     <>
@@ -87,12 +105,17 @@ function Workspace() {
           shell={shell}
           route={route}
           compact={compact}
-          sidebarOpen={sidebarOpen}
+          sidebarOpen={sidebar.open}
+          sidebarToggleRef={sidebar.toggleRef}
           panelOpen={panelOpen}
           theme={theme}
           newThread={newThread}
+          newThreadShortcut={newThreadShortcut}
+          addProject={addProject}
+          newTeamRun={newTeamRun}
           openPalette={openPalette}
           toggleSidebar={toggleSidebar}
+          closeSidebar={closeSidebar}
           togglePanel={togglePanel}
           toggleTheme={toggleTheme}
         />
@@ -101,6 +124,10 @@ function Workspace() {
       {overlay === "newThread" && (
         <NewThreadDialog shell={shell} preferredProjectId={preferredProjectId} close={close} />
       )}
+      {overlay === "addProject" && <AddProjectDialog close={close} />}
+      {overlay === "newTeamRun" && (
+        <NewTeamRunDialog shell={shell} preferredProjectId={preferredProjectId} close={close} />
+      )}
     </>
   );
 }
@@ -108,7 +135,7 @@ function Workspace() {
 export function App({ client }: { client: RpcClient }) {
   return (
     <RpcProvider client={client}>
-      <ToastProvider>
+      <ToastProvider announcements={<ConnectionAnnouncement />}>
         <Workspace />
       </ToastProvider>
     </RpcProvider>

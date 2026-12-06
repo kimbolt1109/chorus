@@ -1,0 +1,13 @@
+.creation-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.creation-goal {
+  height: auto;
+  min-height: var(--sp-12);
+  padding-block: var(--sp-3);
+  resize: vertical;
+}

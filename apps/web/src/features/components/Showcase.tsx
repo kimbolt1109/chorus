@@ -72,7 +72,7 @@ export function Showcase({ theme, toggleTheme }: { theme: "dark" | "light"; togg
           onClick={toggleTheme}
         />
       </header>
-      <main className="sheet" aria-label="Studio components">
+      <main className="sheet" aria-label="Studio components" tabIndex={-1}>
         <h1>Studio components</h1>
         <section aria-labelledby="components-buttons">
           <h2 id="components-buttons">Buttons and keys</h2>

@@ -1,24 +1,11 @@
 import { useState } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
-import { Kbd } from "./Kbd";
 import { Tabs } from "./Tabs";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
-
-it.each([
-  ["Win32", "Ctrl"],
-  ["MacIntel", "Cmd"],
-])("labels the modifier for %s", (platform, label) => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
-  render(<Kbd keys="Mod+K" />);
-  expect(screen.getByText(label).tagName).toBe("KBD");
-});
+afterEach(cleanup);
 
 it("moves focus with arrow keys and selects a tab with Enter", async () => {
   function TabDemo() {

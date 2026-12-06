@@ -226,9 +226,10 @@ it("sends heartbeats and reconnects after two intervals of silence", () => {
   expect(client.state).toBe("open");
 });
 
-it("doubles the reconnect delay and caps it at fifteen seconds", () => {
+it("backs off to fifteen seconds when sockets open and close before a valid frame", () => {
   const { socket, sockets } = setup();
   [500, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000].forEach((delay, index) => {
+    socket().open();
     socket().close(1006);
     vi.advanceTimersByTime(delay - 1);
     expect(sockets).toHaveLength(index + 1);
@@ -236,6 +237,7 @@ it("doubles the reconnect delay and caps it at fifteen seconds", () => {
     expect(sockets).toHaveLength(index + 2);
   });
   socket().open();
+  socket().receive({ t: "pong" });
   socket().close(1006);
   vi.advanceTimersByTime(500);
   expect(sockets).toHaveLength(9);
@@ -278,9 +280,28 @@ it("logs invalid server frames and continues processing valid ones", async () =>
   const id = frame("req").id;
   socket().receiveText("not JSON");
   socket().receive({ t: "res", id, ok: false });
-  expect(warn).toHaveBeenCalledTimes(2);
   socket().receive({ t: "res", id, ok: true, result: [] });
   await expect(pending).resolves.toEqual([]);
+  expect(warn).toHaveBeenCalledTimes(2);
+  expect(warn).toHaveBeenNthCalledWith(1, "Ignoring an invalid Chorus WebSocket frame", {
+    type: "unknown",
+    issues: ["Invalid JSON"],
+  });
+  expect(warn).toHaveBeenNthCalledWith(2, "Ignoring an invalid Chorus WebSocket frame", {
+    type: "res",
+    issues: [
+      expect.objectContaining({
+        path: "ok",
+        code: expect.any(String),
+        message: expect.any(String),
+      }),
+      expect.objectContaining({
+        path: "result",
+        code: expect.any(String),
+        message: expect.any(String),
+      }),
+    ],
+  });
 });
 
 it("closes explicitly, rejecting calls and ending subscriptions without reconnecting", async () => {

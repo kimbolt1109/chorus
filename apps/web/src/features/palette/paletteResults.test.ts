@@ -1,0 +1,74 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import { createDemoData } from "@/features/demo/demoData";
+
+import {
+  filterResults,
+  matchingPositions,
+  paletteResults,
+  type PaletteResult,
+} from "./paletteResults";
+
+afterEach(() => {
+  history.replaceState(null, "", "/");
+});
+
+function result(id: string, title: string, meta?: string): PaletteResult {
+  return { id, title, meta, icon: "thread", group: "Threads", run() {} };
+}
+
+it("ranks title hits over metadata and prefers matches earlier in the same field", () => {
+  const metadata = result("meta", "Replay harness", "sol · chorus");
+  const late = result("late", "Track progress for sol");
+  const early = result("early", "SOL notes", "sol · chorus");
+  expect(filterResults([metadata, late, early], ["sol"])).toEqual([
+    { ...early, titleMatches: [0, 1, 2], metaMatches: [] },
+    { ...late, titleMatches: [19, 20, 21], metaMatches: [] },
+    { ...metadata, titleMatches: [], metaMatches: [0, 1, 2] },
+  ]);
+});
+
+it("rejects scattered letters in a title and in metadata", () => {
+  const pairing = result(
+    "pairing",
+    "Device tokens for the pairing flow",
+    "chorus · opus-5.5 · Claude",
+  );
+  expect(matchingPositions(pairing.title, "sol")).toEqual([]);
+  expect(matchingPositions(pairing.meta ?? "", "sol")).toEqual([]);
+  expect(filterResults([pairing], ["sol"])).toEqual([]);
+});
+
+it("retains character offsets after Unicode text and matches punctuation literally", () => {
+  expect(matchingPositions("İ C++ notes", "c++")).toEqual([2, 3, 4]);
+  expect(matchingPositions("No results", "[a-z]")).toEqual([]);
+});
+
+it("matches word-start acronyms and highlights the corresponding initials", () => {
+  const title = "Backpressure on the thread event stream";
+  const match = result("backpressure", title, "chorus");
+  expect(filterResults([match], ["BTE"])).toEqual([
+    {
+      ...match,
+      titleMatches: [0, title.indexOf("thread"), title.indexOf("event")],
+      metaMatches: [],
+    },
+  ]);
+  expect(matchingPositions(title, "bac")).toEqual([0, 1, 2]);
+  expect(matchingPositions(title, "bpe")).toEqual([]);
+});
+
+it("prepends shell threads to registered actions and routes a selected thread", () => {
+  const { shell } = createDemoData();
+  const first = shell.threads[0];
+  if (!first) throw new Error("No demo thread");
+  const run = vi.fn();
+  const action = { id: "create", title: "New thread", icon: "plus" as const, run };
+  const results = paletteResults(shell, [action]);
+  expect(results[0]).toMatchObject({ group: "Threads", title: first.title });
+  expect(results.at(-1)).toMatchObject({ ...action, group: "Actions" });
+  results[0]?.run();
+  expect(location.pathname).toBe("/t/" + first.id);
+  results.at(-1)?.run();
+  expect(run).toHaveBeenCalledOnce();
+});

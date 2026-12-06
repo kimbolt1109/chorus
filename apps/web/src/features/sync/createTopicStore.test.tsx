@@ -32,6 +32,7 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.close());
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 it("applies shell snapshot and sparse stream events in order", () => {
@@ -171,7 +172,12 @@ it("ends the thread store and releases its subscription when the thread is remov
     seq: 12,
     event: { type: "thread.removed", threadId: thread.id },
   });
-  expect(store.getSnapshot()).toEqual({ status: "ended", seq: 12, data: null });
+  expect(store.getSnapshot()).toEqual({
+    status: "ended",
+    seq: 12,
+    data: null,
+    endReason: "removed",
+  });
   expect(frame("unsub").id).toBe(sub);
 });
 
@@ -192,4 +198,113 @@ it("reduces team events and keeps the old view until a replacement snapshot foll
   socket().receive({ t: "snap", sub: frame("sub").id, seq: 2, data: team });
   socket().receive({ t: "sync", sub: frame("sub").id, seq: 2 });
   expect(store.getSnapshot()).toEqual({ status: "live", seq: 2, data: team });
+});
+
+it("ignores events before the snapshot without advancing the reconnect cursor", () => {
+  const { stores, frame, socket } = setup();
+  const store = stores.shell;
+  store.subscribe(() => {});
+  const sub = frame("sub").id;
+  socket().receive({
+    t: "ev",
+    sub,
+    seq: 8,
+    event: { type: "project.removed", projectId: project.id },
+  });
+  socket().receive({ t: "sync", sub, seq: 8 });
+  expect(store.getSnapshot()).toEqual({ status: "loading", seq: null, data: null });
+  socket().close(1006);
+  vi.advanceTimersByTime(500);
+  socket().open();
+  expect(frame("sub").afterSeq).toBeNull();
+  socket().receive({ t: "snap", sub, seq: 3, data: shell });
+  socket().receive({ t: "sync", sub, seq: 3 });
+  expect(store.getSnapshot()).toEqual({ status: "live", seq: 3, data: shell });
+});
+
+it("marks a subscription removed and never retries that topic while it is retained", () => {
+  const { stores, frame, frames, socket } = setup();
+  const store = stores.shell;
+  store.subscribe(() => {});
+  socket().receive({ t: "subend", sub: frame("sub").id, reason: "removed" });
+  expect(store.getSnapshot()).toEqual({
+    status: "ended",
+    seq: null,
+    data: null,
+    endReason: "removed",
+  });
+  vi.advanceTimersByTime(15_000);
+  store.subscribe(() => {});
+  expect(frames.filter(({ t }) => t === "sub")).toHaveLength(1);
+});
+
+it.each(["error", "invalid snapshot", "invalid event"] as const)(
+  "keeps the previous snapshot after %s and retries from a fresh snapshot",
+  (fault) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { stores, frame, frames, socket } = setup();
+    const store = stores.shell;
+    store.subscribe(() => {});
+    const sub = frame("sub").id;
+    socket().receive({ t: "snap", sub, seq: 3, data: shell });
+    socket().receive({ t: "sync", sub, seq: 3 });
+    if (fault === "error") socket().receive({ t: "subend", sub, reason: "error" });
+    else if (fault === "invalid snapshot") socket().receive({ t: "snap", sub, seq: 4, data: {} });
+    else socket().receive({ t: "ev", sub, seq: 4, event: { type: "project.upserted" } });
+    expect(warn).toHaveBeenCalledTimes(fault === "error" ? 0 : 1);
+    expect(store.getSnapshot()).toEqual({
+      status: "resyncing",
+      seq: 3,
+      data: shell,
+      endReason: "error",
+    });
+    vi.advanceTimersByTime(999);
+    expect(frames.filter(({ t }) => t === "sub")).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    const fresh = frame("sub");
+    expect(fresh.id).not.toBe(sub);
+    expect(fresh.afterSeq).toBeNull();
+    socket().receive({
+      t: "ev",
+      sub: fresh.id,
+      seq: 9,
+      event: { type: "project.removed", projectId: project.id },
+    });
+    expect(store.getSnapshot().data).toEqual(shell);
+    const replacement = { ...shell, projects: [] };
+    socket().receive({ t: "snap", sub: fresh.id, seq: 2, data: replacement });
+    socket().receive({ t: "sync", sub: fresh.id, seq: 2 });
+    expect(store.getSnapshot()).toEqual({ status: "live", seq: 2, data: replacement });
+  },
+);
+
+it("doubles topic retry delays to fifteen seconds and resets them after syncing", () => {
+  const { stores, frame, frames, socket } = setup();
+  stores.shell.subscribe(() => {});
+  [1_000, 2_000, 4_000, 8_000, 15_000, 15_000].forEach((delay, index) => {
+    socket().receive({ t: "subend", sub: frame("sub").id, reason: "error" });
+    socket().receive({ t: "pong" });
+    vi.advanceTimersByTime(delay - 1);
+    expect(frames.filter(({ t }) => t === "sub")).toHaveLength(index + 1);
+    vi.advanceTimersByTime(1);
+    expect(frame("sub").afterSeq).toBeNull();
+    expect(frames.filter(({ t }) => t === "sub")).toHaveLength(index + 2);
+  });
+  const sub = frame("sub").id;
+  socket().receive({ t: "snap", sub, seq: 1, data: shell });
+  socket().receive({ t: "sync", sub, seq: 1 });
+  socket().receive({ t: "subend", sub, reason: "closed" });
+  vi.advanceTimersByTime(1_000);
+  expect(frames.filter(({ t }) => t === "sub")).toHaveLength(8);
+});
+
+it("cancels a scheduled topic retry when the RPC client closes", () => {
+  const { client, stores, frame, frames, socket } = setup();
+  const store = stores.shell;
+  store.subscribe(() => {});
+  socket().receive({ t: "subend", sub: frame("sub").id, reason: "error" });
+  client.close();
+  vi.advanceTimersByTime(15_000);
+  expect(store.getSnapshot()).toMatchObject({ status: "resyncing", endReason: "closed" });
+  expect(frames.filter(({ t }) => t === "sub")).toHaveLength(1);
 });
