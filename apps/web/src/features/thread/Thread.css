@@ -19,6 +19,7 @@
 
 .thread__col {
   width: 100%;
+  min-width: 0;
   max-width: 784px;
   margin: 0 auto;
   padding: var(--sp-8) var(--sp-8) var(--sp-6);
@@ -99,6 +100,7 @@
 
 .run {
   margin-bottom: var(--sp-8);
+  min-width: 0;
 }
 
 .turn {
@@ -150,6 +152,8 @@
 
 /* Agent prose */
 .prose {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text);
   font-size: var(--fs-3);
   line-height: var(--lh-read);
