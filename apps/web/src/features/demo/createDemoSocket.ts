@@ -40,7 +40,7 @@ export function createDemoSocket() {
             socket.receive({
               t: "err",
               id: frame.id,
-              error: { code: "validation", message: "Demo mode cannot run this action." },
+              error: { code: "validation", message: "Demo mode cannot run RPC calls." },
             });
             break;
           }
