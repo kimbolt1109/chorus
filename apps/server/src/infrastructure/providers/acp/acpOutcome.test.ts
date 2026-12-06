@@ -165,6 +165,16 @@ describe("failureForPromptError", () => {
     expect(failure.message).toBe("bad token=[redacted]");
   });
 
+  it("reports the OpenCode free-tier refusal as an exhausted usage limit", () => {
+    const message =
+      "Internal error: Free usage limit reached. Connect a provider or switch models.";
+    expect(failureForPromptError(new JsonRpcError(-32603, message))).toMatchObject({
+      class: "usage_limit",
+      message,
+      retryable: true,
+    });
+  });
+
   it("describes a plain error as unknown", () => {
     expect(failureForPromptError(new Error("odd"))).toMatchObject({
       class: "unknown",

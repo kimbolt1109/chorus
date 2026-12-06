@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { on, once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -12,8 +12,13 @@ import WebSocket from "ws";
 
 import { createChorusApp } from "../../dist/index.js";
 
-const [profileId, modelId] = process.argv.slice(2);
-if (!profileId) throw new Error("Usage: pnpm run smoke:provider <profile> [model]");
+const [profileId, modelId, option, ...extra] = process.argv.slice(2);
+const withoutQuotaReport = profileId === "opencode" && option === "--without-quota-report";
+if (!profileId || extra.length > 0 || (option !== undefined && !withoutQuotaReport)) {
+  throw new Error(
+    "Usage: pnpm run smoke:provider <profile> [model] [--without-quota-report for OpenCode]",
+  );
+}
 
 const dataDir = await mkdtemp(join(tmpdir(), "chorus-provider-smoke-"));
 const sessionToken = randomBytes(32).toString("base64url");
@@ -64,14 +69,26 @@ async function smokeTurn(entry, quota) {
   const windows = (quota?.windows ?? []).filter(
     ({ pool }) => pool === null || pool === model.quotaPool,
   );
-  assert.ok(windows.length > 0, "The CLI did not report quota for this model");
+  assert.ok(
+    windows.length > 0 || (withoutQuotaReport && !entry.capabilities.reportsQuota),
+    "The CLI did not report quota for this model",
+  );
   assert.ok(
     windows.every(({ usedPercent }) => usedPercent < 100),
     "The CLI reports an exhausted quota window for this model",
   );
   const modes = entry.capabilities.permissionModes;
-  const mode = modes.includes("plan") ? "plan" : "ask";
-  assert.ok(modes.includes(mode), "The provider must support Plan or Ask mode");
+  const mode = modes.includes("plan") ? "plan" : withoutQuotaReport ? "auto" : "ask";
+  assert.ok(modes.includes(mode), "The provider does not support the smoke test's permission mode");
+  if (withoutQuotaReport) {
+    await writeFile(
+      join(dataDir, "opencode.json"),
+      JSON.stringify({
+        model: modelId,
+        permissions: [{ action: "*", resource: "*", effect: "deny" }],
+      }),
+    );
+  }
 
   const project = await rpc("projects.add", { path: dataDir, name: "Chorus provider smoke" });
   const thread = await rpc("threads.create", {
@@ -96,7 +113,8 @@ async function smokeTurn(entry, quota) {
     });
     const run = runs.find(({ id }) => id === runId);
     if (run?.status === "failed" || run?.status === "interrupted") {
-      throw new Error(`Turn ${run.status} (${run.failure?.class ?? "no failure class"})`);
+      const reason = run.failure ? ` (${run.failure.class}): ${run.failure.message}` : "";
+      throw new Error(`Turn ${run.status}${reason}`);
     }
     if (run?.status === "completed") {
       const reply = items

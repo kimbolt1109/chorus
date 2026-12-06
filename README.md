@@ -72,5 +72,6 @@ The implementation plan holds the verification results and remaining acceptance 
 [Implementation plan](docs/superpowers/plans/2026-12-06-chorus.md)
 
 Use `pnpm --filter @chorus/server run smoke:provider codex` to check an installed CLI and its
-quota through the built server. Add a discovered model ID to send one short turn in Plan or Ask mode.
-The smoke uses temporary Chorus data and the CLI's existing sign-in.
+quota through the built server. Add a discovered model ID to send one short turn. The smoke uses
+temporary Chorus data and the CLI's existing sign-in. For OpenCode, add `--without-quota-report`
+after an explicitly chosen model ID. The test workspace denies tool permissions for that turn.

@@ -157,13 +157,38 @@ describe("probe", () => {
     expect(status.warnings).toEqual([expect.stringContaining("--version failed (exit 2)")]);
   });
 
-  it("reads only the version for an opencode profile and never opens a session", async () => {
-    const harness = scriptedAgy({ "--version": `console.log("2.4.5")` });
+  it("reads the OpenCode model catalog without opening an ACP session", async () => {
+    const harness = scriptedAgy({
+      "--version": `console.log("2.4.5")`,
+      "models --standalone": `
+        console.log("Loading model catalog");
+        console.log("opencode/deepseek-v4.1-flash-free");
+        console.log("opencode/deepseek-v4.1-flash-free");
+        console.log("openrouter/anthropic/claude-sonnet");
+      `,
+    });
+    const profile = agyProfile({ flavor: "opencode", ...installed });
+    const status = await createAcpAdapter(profile, harness.deps).probe();
+    expect(status).toMatchObject({ installed: true, version: "2.4.5", warnings: [] });
+    expect(status.models.map(({ id }) => id)).toEqual([
+      "opencode/deepseek-v4.1-flash-free",
+      "openrouter/anthropic/claude-sonnet",
+    ]);
+    expect(harness.spawned.map((spec) => spec.args)).toEqual([
+      ["--version"],
+      ["models", "--standalone"],
+    ]);
+  });
+
+  it("retains the OpenCode version when the installed CLI cannot list models", async () => {
+    const harness = scriptedAgy({
+      "--version": `console.log("2.4.5")`,
+      "models --standalone": `console.error("Unknown option --standalone"); process.exit(2)`,
+    });
     const profile = agyProfile({ flavor: "opencode", ...installed });
     const status = await createAcpAdapter(profile, harness.deps).probe();
     expect(status).toMatchObject({ installed: true, version: "2.4.5", models: [] });
-    expect(status.warnings).toEqual([expect.stringContaining("only inside a session")]);
-    expect(harness.spawned.map((spec) => spec.args)).toEqual([["--version"]]);
+    expect(status.warnings).toEqual([expect.stringContaining("opencode models failed (exit 2)")]);
   });
 });
 

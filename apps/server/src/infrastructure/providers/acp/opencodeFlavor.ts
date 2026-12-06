@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import type { PermissionMode, ProviderCapabilities } from "@chorus/core";
 
@@ -10,7 +11,13 @@ import {
   type ProbeResult,
 } from "@/infrastructure/providers/acp/acpFlavor.js";
 import { genericToolFacts } from "@/infrastructure/providers/acp/acpToolCalls.js";
-import { readCliVersion, type CliContext } from "@/infrastructure/providers/acp/cliCommand.js";
+import {
+  readCliVersion,
+  runCli,
+  shortCommand,
+  type CliContext,
+} from "@/infrastructure/providers/acp/cliCommand.js";
+import { failureText } from "@/infrastructure/providers/acp/redact.js";
 
 const CAPABILITIES: ProviderCapabilities = {
   permissionModes: ["auto"],
@@ -66,12 +73,34 @@ export const opencodeFlavor: AcpFlavor = {
 
 async function probeOpencode(context: CliContext): Promise<ProbeResult> {
   const version = await readCliVersion(context);
+  if (version.version === null) return { ...version, models: [] };
+  const catalog = await runCli(
+    context.deps,
+    shortCommand(context, ["models", "--standalone"]),
+    context.timeoutMs,
+  );
+  if (catalog.timedOut) {
+    return {
+      ...version,
+      models: [],
+      warnings: [`opencode models did not finish within ${context.timeoutMs} ms`],
+    };
+  }
+  if (catalog.exit?.code !== 0) {
+    const detail = failureText(catalog.stderr.trim(), 300);
+    return {
+      ...version,
+      models: [],
+      warnings: [`opencode models failed (exit ${catalog.exit?.code}): ${detail}`],
+    };
+  }
+  const ids = new Set(
+    catalog.lines
+      .map((line) => stripVTControlCharacters(line).trim())
+      .filter((line) => /^[\w.-]+\/\S+$/.test(line)),
+  );
   return {
-    version: version.version,
-    models: [],
-    warnings: [
-      ...version.warnings,
-      "opencode lists its models only inside a session, so the probe cannot name them",
-    ],
+    ...version,
+    models: [...ids].map((id) => ({ id, label: id, efforts: [], quotaPool: null })),
   };
 }

@@ -21,6 +21,7 @@ const AUTH_REQUIRED_CODE = -32000;
 const AUTH_MESSAGE =
   /No browser is available here|sign[ -]?in|log[ -]?in|unauthori[sz]ed|authenticat/i;
 const RESOURCE_EXHAUSTED = /\bRESOURCE_EXHAUSTED\b/i;
+const FREE_USAGE_LIMIT_REACHED = /\bfree usage limit reached\b/i;
 const FAILURE_CODE_MAX = 128;
 const FAILURE_MESSAGE_MAX = 4096;
 
@@ -156,7 +157,11 @@ export function failureForPromptError(error: unknown): Failure {
         retryable: false,
       };
     }
-    if (RESOURCE_EXHAUSTED.test(error.message) || valueHasResourceExhausted(error.data)) {
+    if (
+      RESOURCE_EXHAUSTED.test(error.message) ||
+      FREE_USAGE_LIMIT_REACHED.test(error.message) ||
+      valueHasResourceExhausted(error.data)
+    ) {
       return {
         class: "usage_limit",
         message: failureText(error.message),

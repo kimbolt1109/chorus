@@ -6,12 +6,12 @@
   `pnpm --filter @chorus/server run smoke:provider claude` and confirm the account has headroom.
   Then run `pnpm --filter @chorus/server run smoke:provider claude haiku`. The live Claude Code
   turn is unverified.
-- **OpenCode live turn.** Chorus discovered OpenCode `2.4.5`. Its passive ACP probe reports the
-  version, with the account and model catalog available only through a session. Run
-  `opencode auth login` with an integration covered by your account. Enable OpenCode under
-  **Settings → Providers**, add a disposable project, and start an OpenCode thread with a model
-  from that integration. Send `Reply with exactly CHORUS_SMOKE_OK. Perform no actions.` The
-  OpenCode turn is unverified.
+- **OpenCode live turn.** Chorus discovered OpenCode `2.4.5` and its model catalog. The CLI listed
+  an existing sign-in. Both free-model requests returned `Free usage limit reached`.
+  When a model has available quota, run `opencode models --standalone` to confirm its ID, then
+  run `pnpm --filter @chorus/server run smoke:provider opencode MODEL --without-quota-report`,
+  replacing `MODEL` with the ID of a model covered by your account. A completed reply remains
+  unverified. [OpenCode model catalog and pricing](https://opencode.ai/docs/console/models/)
 - **A separate phone on LAN or Tailscale.** The Chromium smoke checks pairing, token reuse after
   reload, and revocation in a mobile browser context. On the host, open **Settings → Remote
   access**, bind the LAN or Tailscale address, and generate a code. On the phone, open the pairing
