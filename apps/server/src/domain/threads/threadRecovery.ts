@@ -1,0 +1,197 @@
+import {
+  AppError,
+  ProviderError,
+  type Failure,
+  type RequestState,
+  type Run,
+  type RunStatus,
+  type ShellEvent,
+  type Thread,
+  type ThreadEvent,
+  type ThreadStatus,
+  type TurnItem,
+} from "@chorus/core";
+
+import type { Store, StoreReader, StoreWriter, StreamKey } from "@/domain/persistence/store.js";
+import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+
+const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
+  "starting",
+  "running",
+  "waiting",
+]);
+const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(["queued", "running", "waiting"]);
+const RUN_PAGE_SIZE = 200;
+
+const SERVER_RESTART_FAILURE: Failure = {
+  class: "transport_error",
+  message: "Interrupted because the server restarted before the turn finished",
+  code: "server_restarted",
+  retryable: true,
+};
+
+export function threadStreamKey(threadId: string): StreamKey {
+  return `thread:${threadId}`;
+}
+
+export function emitThreadEvent(tx: StoreWriter, threadId: string, event: ThreadEvent): void {
+  tx.appendEvent(threadStreamKey(threadId), event);
+}
+
+export function emitShellEvent(tx: StoreWriter, event: ShellEvent): void {
+  tx.appendEvent("shell", event);
+}
+
+export function emitThreadUpsert(tx: StoreWriter, thread: Thread): void {
+  emitThreadEvent(tx, thread.id, { type: "thread.upserted", thread });
+  if (!thread.archived) {
+    emitShellEvent(tx, { type: "thread.upserted", thread });
+  }
+}
+
+export function isActiveThreadStatus(status: ThreadStatus): boolean {
+  return ACTIVE_THREAD_STATUSES.has(status);
+}
+
+export function classifyRuntimeFailure(error: unknown, fallbackMessage: string): Failure {
+  if (error instanceof ProviderError) return error.failure;
+  if (error instanceof AppError) {
+    const failureClass: Failure["class"] =
+      error.code === "validation" || error.code === "unsupported"
+        ? "validation_error"
+        : "transport_error";
+    return {
+      class: failureClass,
+      message: error.message.slice(0, 4096),
+      code: error.code,
+      retryable: false,
+    };
+  }
+  const detail = error instanceof Error ? error.message : error === undefined ? "" : String(error);
+  const message = detail === "" ? fallbackMessage : `${fallbackMessage}: ${detail}`;
+  return {
+    class: "transport_error",
+    message: message.slice(0, 4096),
+    retryable: true,
+  };
+}
+
+export function listAllRunsAscending(store: StoreReader, threadId: string): Run[] {
+  const collected: Run[] = [];
+  let beforeOrdinal: number | undefined;
+  for (;;) {
+    const page = store.listRuns(
+      threadId,
+      beforeOrdinal === undefined
+        ? { limit: RUN_PAGE_SIZE }
+        : { beforeOrdinal, limit: RUN_PAGE_SIZE },
+    );
+    collected.push(...page);
+    if (page.length < RUN_PAGE_SIZE) break;
+    const oldest = page.at(-1);
+    if (oldest === undefined) break;
+    beforeOrdinal = oldest.ordinal;
+  }
+  return collected.reverse();
+}
+
+export function settleOpenItems(
+  tx: StoreWriter,
+  threadId: string,
+  runId: string,
+  terminalStatus: "interrupted" | "failed",
+): void {
+  const stream = threadStreamKey(threadId);
+  for (const entry of tx.listItems([runId])) {
+    if (entry.item.status !== "running" && entry.item.status !== "pending") continue;
+    const settled = settleItem(entry.item, terminalStatus);
+    tx.putItem(threadId, runId, settled);
+    const event: ThreadEvent = { type: "item.upserted", runId, item: settled };
+    tx.appendEvent(stream, event);
+  }
+}
+
+export function cancelOpenRequests(
+  tx: StoreWriter,
+  threadId: string,
+  now: string,
+  runId?: string,
+): void {
+  const stream = threadStreamKey(threadId);
+  const open = tx.listRequests(
+    threadId,
+    runId === undefined ? { status: "open" } : { status: "open", runIds: [runId] },
+  );
+  for (const request of open) {
+    const cancelled: RequestState = {
+      ...request,
+      status: "cancelled",
+      resolvedAt: request.resolvedAt ?? now,
+    };
+    tx.putRequest(cancelled);
+    const event: ThreadEvent = { type: "request.upserted", request: cancelled };
+    tx.appendEvent(stream, event);
+  }
+}
+
+/** Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. */
+export function recoverThreadsOnStartup(
+  store: Store,
+  unitOfWork: UnitOfWork,
+  clock: () => string,
+): void {
+  const threads = store.listThreads({ includeArchived: true });
+  for (const thread of threads) {
+    const runs = listAllRunsAscending(store, thread.id).filter((run) =>
+      ACTIVE_RUN_STATUSES.has(run.status),
+    );
+    const openRequests = store.listRequests(thread.id, { status: "open" });
+    const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
+    if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;
+
+    const now = clock();
+    unitOfWork.run((tx) => {
+      const latest = tx.getThread(thread.id);
+      if (latest === null) return;
+      const stream = threadStreamKey(latest.id);
+
+      cancelOpenRequests(tx, latest.id, now);
+
+      for (const run of runs) {
+        settleOpenItems(tx, latest.id, run.id, "interrupted");
+        const settledRun: Run = {
+          ...run,
+          status: "interrupted",
+          failure: run.failure ?? SERVER_RESTART_FAILURE,
+          endedAt: run.endedAt ?? now,
+        };
+        tx.putRun(settledRun);
+        const runEvent: ThreadEvent = { type: "run.upserted", run: settledRun };
+        tx.appendEvent(stream, runEvent);
+      }
+
+      const wasActive = isActiveThreadStatus(latest.status);
+      const recoveredThread: Thread = {
+        ...latest,
+        status: wasActive ? "stopped" : latest.status,
+        queuedCount: 0,
+        lastError: wasActive ? SERVER_RESTART_FAILURE : latest.lastError,
+        updatedAt: now,
+      };
+      tx.putThread(recoveredThread);
+      const threadEvent: ThreadEvent = { type: "thread.upserted", thread: recoveredThread };
+      tx.appendEvent(stream, threadEvent);
+      if (!recoveredThread.archived) {
+        const shellEvent: ShellEvent = { type: "thread.upserted", thread: recoveredThread };
+        tx.appendEvent("shell", shellEvent);
+      }
+    });
+  }
+}
+
+function settleItem(item: TurnItem, status: "interrupted" | "failed"): TurnItem {
+  if (item.type === "assistant_message" || item.type === "reasoning") {
+    return { ...item, status, streaming: false };
+  }
+  return { ...item, status };
+}
