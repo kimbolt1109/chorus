@@ -1,6 +1,7 @@
-import { useRef, type Ref } from "react";
+import { useRef, useState, type Ref } from "react";
 import type { ShellSnapshot } from "@chorus/core";
 
+import { Panel, type PanelTab } from "@/features/panel/Panel";
 import { useShortcut } from "@/features/palette/useShortcut";
 import type { Route } from "@/features/routing/routes";
 import { platformModifier } from "@/lib/keyboard";
@@ -54,6 +55,7 @@ export function AppShell({
 }: ShellProps) {
   const now = useActivityClock();
   const panelToggle = useRef<HTMLButtonElement>(null);
+  const [panelTab, setPanelTab] = useState<PanelTab>("diff");
   const modifier = platformModifier();
   useShortcut("Mod+B", toggleSidebar);
   useShortcut("Mod+Shift+D", togglePanel);
@@ -145,6 +147,8 @@ export function AppShell({
       </main>
       <aside className="panel" id="chorus-panel" aria-label="Right panel" hidden={!panelOpen}>
         <div className="panel__head">
+          <span className="faint">Panel</span>
+          <span className="spacer" />
           <IconButton
             icon="x"
             label="Close right panel"
@@ -154,6 +158,12 @@ export function AppShell({
             }}
           />
         </div>
+        <Panel
+          tab={panelTab}
+          onTab={setPanelTab}
+          threadId={selectedThread?.id ?? null}
+          projectId={selectedThread?.projectId ?? shell?.projects[0]?.id ?? null}
+        />
       </aside>
     </div>
   );

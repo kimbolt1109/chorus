@@ -1,0 +1,180 @@
+/*
+  Right panel: diff, files and terminal.
+  Component rules follow docs/design/studio/screens.css; the aside itself stays in AppShell.css.
+*/
+
+.panel__tabs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.panel__tabs > [role="tabpanel"] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-5);
+}
+
+.panel__diff,
+.panel__files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+}
+
+.panel__tools {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-4);
+}
+
+.panel__tools .field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.filelist {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 32px;
+  padding: 0 var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  text-align: left;
+}
+
+.file:last-child {
+  border-bottom: 0;
+}
+
+.file:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.file:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.file[aria-current="true"] {
+  background: var(--accent-subtle);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.file > .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.file__st {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-xs);
+  background: var(--surface-4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+}
+
+.file__st[data-s="A"] {
+  background: var(--success-subtle);
+  color: var(--success);
+}
+
+.file__st[data-s="D"] {
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+.panel__file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.panel__filehead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 32px;
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--text-3);
+  font-size: var(--fs-1);
+}
+
+.panel__file > .snippet,
+.panel__file > .diff {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* Terminal */
+.term {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+  flex: 1;
+}
+
+.term__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 32px;
+  color: var(--text-3);
+  font-size: var(--fs-1);
+}
+
+.term__out {
+  flex: 1;
+  min-height: 240px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--inset);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.term__form {
+  display: flex;
+  gap: var(--sp-3);
+}
+
+.term__form .input {
+  flex: 1;
+}

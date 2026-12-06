@@ -1,4 +1,4 @@
-/*
+﻿/*
   Thread screen: transcript, turn items, approval card and composer.
   Component rules follow docs/design/studio/screens.css; the shell layout stays in AppShell.css.
 */
@@ -448,91 +448,6 @@
   color: var(--text);
   overflow-wrap: anywhere;
 }
-
-.diff {
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: var(--fs-code);
-  line-height: var(--lh-code);
-}
-
-.diff--wrap .diff__code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.diff__body {
-  border-collapse: collapse;
-  width: 100%;
-}
-
-.diff__row td {
-  padding: 0 var(--sp-4);
-  white-space: pre;
-}
-
-.diff__old,
-.diff__new {
-  width: 1%;
-  min-width: 3ch;
-  color: var(--text-disabled);
-  text-align: right;
-  user-select: none;
-}
-
-.diff__sign {
-  width: 1%;
-  min-width: 1ch;
-  user-select: none;
-}
-
-.diff__row.add {
-  background: var(--diff-add-bg);
-}
-
-.diff__row.add .diff__sign,
-.diff__row.add .diff__code {
-  color: var(--diff-add-fg);
-}
-
-.diff__row.del {
-  background: var(--diff-del-bg);
-}
-
-.diff__row.del .diff__sign,
-.diff__row.del .diff__code {
-  color: var(--diff-del-fg);
-}
-
-.diff__row.hunk {
-  background: var(--diff-hunk);
-  color: var(--accent-text);
-}
-
-.diff__row.hunk td {
-  padding-top: var(--sp-2);
-  padding-bottom: var(--sp-2);
-}
-
-.diff__row.meta {
-  color: var(--text-disabled);
-}
-
-.diff__row.ctx .diff__code {
-  color: var(--text-2);
-}
-
-.diffstat .add {
-  color: var(--diff-add-fg);
-}
-
-.diffstat .del {
-  color: var(--diff-del-fg);
-}
-
-/* ---------------------------------------------------------------- */
-/* Todo list and subagents                                          */
-/* ---------------------------------------------------------------- */
 
 .todo {
   overflow: hidden;
