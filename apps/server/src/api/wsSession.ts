@@ -48,6 +48,7 @@ export interface WsSessionDeps {
   heartbeatIntervalMs?: number;
   maxPending?: number;
   maxBufferedBytes?: number;
+  isAuthorized?: () => boolean;
 }
 
 export interface WsSessionHandle {
@@ -121,6 +122,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
   const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
   const maxPending = deps.maxPending ?? SUBSCRIBER_MAX_PENDING;
   const maxBufferedBytes = deps.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
+  const isAuthorized = deps.isAuthorized ?? (() => true);
   const subscriptions = new Map<number, () => void>();
   let disposed = false;
 
@@ -136,9 +138,11 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
   function handleRequest(id: number, method: string, params: unknown): void {
     void deps.rpc.dispatch(method, params).then(
       (result) => {
+        if (!isAuthorized() && method !== "devices.revoke") return;
         sendControl({ t: "res", id, ok: true, result });
       },
       (error: unknown) => {
+        if (!isAuthorized()) return;
         if (!(error instanceof AppError)) {
           logger.error("RPC request failed", { method, error });
         }
@@ -163,7 +167,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
 
     const sink: StreamSink = {
       send(frame: StreamFrame): void {
-        if (!active || disposed || socket.readyState !== WS_READY_STATE_OPEN) {
+        if (!active || disposed || !isAuthorized() || socket.readyState !== WS_READY_STATE_OPEN) {
           cleanup();
           throw OVERFLOW_SIGNAL;
         }
@@ -221,7 +225,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
 
     const sink: LiveOutputSink = {
       write(mode: "replace" | "append", text: string): void {
-        if (!active || disposed || socket.readyState !== WS_READY_STATE_OPEN) {
+        if (!active || disposed || !isAuthorized() || socket.readyState !== WS_READY_STATE_OPEN) {
           cleanup();
           return;
         }
@@ -312,7 +316,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
   }
 
   socket.on("message", (data: RawData, isBinary: boolean) => {
-    if (disposed) return;
+    if (disposed || !isAuthorized()) return;
     if (isBinary) {
       logger.warn("Ignoring binary WebSocket frame");
       return;

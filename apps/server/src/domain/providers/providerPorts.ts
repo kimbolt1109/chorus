@@ -12,5 +12,5 @@ export interface ProviderRegistryPort {
   removeProfile(profileId: string): Promise<{ ok: true }>;
   recordLiveQuota(profileId: string, usage: UsageSnapshot): void;
   startPolling(intervalMs?: number): void;
-  close(): void;
+  close(): Promise<void>;
 }

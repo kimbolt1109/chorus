@@ -1,5 +1,4 @@
 import type { ChildProcess, spawn } from "node:child_process";
-import { createServer as createNetServer } from "node:net";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const HEALTH_REQUEST_TIMEOUT_MS = 1_000;
@@ -52,19 +51,15 @@ export async function terminateChildProcess(
 ): Promise<void> {
   if (proc.exitCode !== null || proc.signalCode !== null) return;
 
-  try {
-    if (proc.connected) proc.disconnect();
-  } catch {
-    // Ignore already disconnected IPC channels.
-  }
-  try {
+  if (proc.connected) {
+    proc.send({ type: "chorus.shutdown" }, () => undefined);
+    if (await waitForProcessExit(proc, graceMs)) return;
+  } else if (platform !== "win32") {
     proc.kill("SIGTERM");
-  } catch {
-    // Process may already have exited.
+    if (await waitForProcessExit(proc, graceMs)) return;
   }
 
-  if (await waitForProcessExit(proc, graceMs)) return;
-
+  // On Windows, killing the root first prevents taskkill from finding its descendants.
   if (platform === "win32" && proc.pid !== undefined) {
     try {
       await killProcessTree(proc.pid);
@@ -92,23 +87,6 @@ export function runWindowsTaskkill(pid: number, spawnProcess: typeof spawn): Pro
     });
     killer.once("error", () => resolveKill());
     killer.once("exit", () => resolveKill());
-  });
-}
-
-export function reserveLoopbackPort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const probe = createNetServer();
-    probe.unref();
-    probe.once("error", reject);
-    probe.listen(0, LOOPBACK_HOST, () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      probe.close((closeError) => {
-        if (closeError !== undefined && closeError !== null) reject(closeError);
-        else if (port > 0) resolvePort(port);
-        else reject(new Error("Failed to reserve an ephemeral loopback port"));
-      });
-    });
   });
 }
 

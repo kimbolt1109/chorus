@@ -162,8 +162,8 @@ const TOOL_DESCRIPTORS: readonly TeamToolDescriptor[] = [
 export class TeamBridge implements TeamBridgePort {
   private readonly sessions = new Map<string, AgentSession>();
   private readonly askHandlers = new Map<string, AskAgentHandler>();
-  private readonly activeAskCallers = new Set<string>();
-  private readonly activeAskTargets = new Set<string>();
+  private readonly activeAskCallers = new Map<string, number>();
+  private readonly activeAskTargets = new Map<string, number>();
   private readonly clock: () => string;
   private readonly idGenerator: () => string;
   private readonly askTimeoutMs: number;
@@ -278,7 +278,10 @@ export class TeamBridge implements TeamBridgePort {
     if (targetThreadId === binding.threadId) {
       return errorResult("Cannot ask yourself a question with ask_agent.");
     }
-    if (this.activeAskCallers.has(targetThreadId) || this.activeAskTargets.has(binding.threadId)) {
+    if (
+      (this.activeAskCallers.get(targetThreadId) ?? 0) > 0 ||
+      (this.activeAskTargets.get(binding.threadId) ?? 0) > 0
+    ) {
       return errorResult("Blocked recursive or cyclic ask_agent call.");
     }
 
@@ -298,8 +301,8 @@ export class TeamBridge implements TeamBridgePort {
     const timer = setTimeout(() => controller.abort(), this.askTimeoutMs);
     timer.unref();
 
-    this.activeAskCallers.add(binding.threadId);
-    this.activeAskTargets.add(targetThreadId);
+    adjustCount(this.activeAskCallers, binding.threadId, 1);
+    adjustCount(this.activeAskTargets, targetThreadId, 1);
     try {
       const answer = await handler({
         runId: binding.runId,
@@ -329,8 +332,8 @@ export class TeamBridge implements TeamBridgePort {
       return errorResult(`ask_agent failed: ${reason}`);
     } finally {
       clearTimeout(timer);
-      this.activeAskCallers.delete(binding.threadId);
-      this.activeAskTargets.delete(targetThreadId);
+      adjustCount(this.activeAskCallers, binding.threadId, -1);
+      adjustCount(this.activeAskTargets, targetThreadId, -1);
     }
   }
 
@@ -386,6 +389,12 @@ function validationError(toolName: string, error: z.ZodError): TeamBridgeCallRes
 
 function truncateMessage(text: string): string {
   return text.length <= MAX_MESSAGE_CHARS ? text : text.slice(0, MAX_MESSAGE_CHARS);
+}
+
+function adjustCount(map: Map<string, number>, key: string, delta: number): void {
+  const next = (map.get(key) ?? 0) + delta;
+  if (next <= 0) map.delete(key);
+  else map.set(key, next);
 }
 
 function describeError(error: unknown): string {

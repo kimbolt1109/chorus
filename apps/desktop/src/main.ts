@@ -96,6 +96,10 @@ export async function startDesktopApp(
       ...config,
       isPackaged: electron.app.isPackaged === true,
       platform,
+      onUnexpectedExit: ({ code, signal, stderr }) => {
+        const reason = signal === null ? `exit code ${code ?? "unknown"}` : `signal ${signal}`;
+        failDesktop(`The local server stopped (${reason}). Reopen Chorus to resume.`, stderr);
+      },
     });
   const watcherFactory = options.createWatcher ?? createNotificationWatcher;
 
@@ -106,6 +110,18 @@ export async function startDesktopApp(
   let boundsTimer: ReturnType<typeof setTimeout> | null = null;
   let shuttingDown = false;
   let shutdownComplete = false;
+  let serverFailed = false;
+
+  function failDesktop(message: string, detail: string): void {
+    if (shuttingDown || serverFailed) return;
+    serverFailed = true;
+    startedServer = null;
+    electron.dialog?.showErrorBox?.(
+      "Chorus server stopped",
+      detail ? `${message}\n\n${detail}` : message,
+    );
+    electron.app.quit();
+  }
 
   const clearBoundsTimer = (): void => {
     if (boundsTimer !== null) clearTimeout(boundsTimer);
@@ -168,7 +184,12 @@ export async function startDesktopApp(
     });
     win.webContents.on("will-attach-webview", (event) => event.preventDefault());
 
-    void win.loadURL(buildLaunchUrl(server.port, config.sessionToken));
+    void win.loadURL(buildLaunchUrl(server.port, config.sessionToken)).catch(() => {
+      failDesktop(
+        "Chorus could not load its workspace. Rebuild the web app and reopen Chorus.",
+        "",
+      );
+    });
     return win;
   }
 
@@ -187,7 +208,9 @@ export async function startDesktopApp(
     const win = focusMainWindow();
     if (win === null || startedServer === null) return;
     win.webContents.send(DESKTOP_NAVIGATE_CHANNEL, route);
-    void win.loadURL(buildRouteUrl(startedServer.port, route, config.sessionToken));
+    void win.loadURL(buildRouteUrl(startedServer.port, route, config.sessionToken)).catch(() => {
+      if (!win.isDestroyed()) process.stderr.write("Chorus navigation was interrupted.\n");
+    });
   }
 
   function triggerNewThread(): void {
@@ -210,14 +233,19 @@ export async function startDesktopApp(
 
   electron.app.on("second-instance", () => void focusMainWindow());
   electron.app.on("window-all-closed", () => {
-    if (platform !== "darwin") electron.app.quit();
+    if (tray === null && platform !== "darwin") electron.app.quit();
   });
   electron.app.on("activate", () => {
     if (startedServer !== null) focusMainWindow();
   });
   electron.app.on("before-quit", (event) => {
     if (shutdownComplete) return;
-    if (!shuttingDown && config.quitMode === "confirm" && electron.dialog?.showMessageBoxSync) {
+    if (
+      !shuttingDown &&
+      !serverFailed &&
+      config.quitMode === "confirm" &&
+      electron.dialog?.showMessageBoxSync
+    ) {
       const choice = electron.dialog.showMessageBoxSync({
         type: "question",
         buttons: ["Quit Chorus", "Cancel"],

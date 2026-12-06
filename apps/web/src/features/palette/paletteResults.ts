@@ -1,8 +1,8 @@
-import type { ShellSnapshot } from "@chorus/core";
+import type { ModelSelection, ShellSnapshot } from "@chorus/core";
 
 import { navigate } from "@/features/routing/routes";
-import type { IconName } from "@/ui/icons/Icon";
 import { badgeForProfile } from "@/ui/display/ProviderBadge";
+import type { IconName } from "@/ui/icons/Icon";
 
 export interface PaletteAction {
   id: string;
@@ -12,8 +12,10 @@ export interface PaletteAction {
   run(): void;
 }
 
+export type PaletteGroup = "Threads" | "Actions" | "Models";
+
 export interface PaletteResult extends PaletteAction {
-  group: "Threads" | "Actions";
+  group: PaletteGroup;
   meta?: string;
   provider?: ReturnType<typeof badgeForProfile>;
 }
@@ -22,6 +24,8 @@ interface MatchedResult extends PaletteResult {
   titleMatches: number[];
   metaMatches: number[];
 }
+
+export type ModelSwitchHandler = (profileId: string, model: ModelSelection) => void;
 
 const connectingWords = new Set([
   "a",
@@ -38,9 +42,49 @@ const connectingWords = new Set([
   "with",
 ]);
 
+export function buildModelResults(
+  shell: ShellSnapshot | null,
+  onSelectModel?: ModelSwitchHandler,
+): PaletteResult[] {
+  if (!shell || !onSelectModel) return [];
+  const results: PaletteResult[] = [];
+  for (const entry of shell.providers) {
+    if (!entry.profile.enabled) continue;
+    const provider = badgeForProfile(entry.profile);
+    const models = entry.status?.models ?? [];
+    for (const info of models) {
+      if (info.efforts.length > 0) {
+        for (const effort of info.efforts) {
+          results.push({
+            id: `model:${entry.profile.id}:${info.id}:${effort}`,
+            group: "Models",
+            title: `Switch this thread to ${info.label || info.id}`,
+            icon: "sliders",
+            meta: `${effort} · ${provider.label}`,
+            provider,
+            run: () => onSelectModel(entry.profile.id, { model: info.id, effort }),
+          });
+        }
+      } else {
+        results.push({
+          id: `model:${entry.profile.id}:${info.id}`,
+          group: "Models",
+          title: `Switch this thread to ${info.label || info.id}`,
+          icon: "sliders",
+          meta: provider.label,
+          provider,
+          run: () => onSelectModel(entry.profile.id, { model: info.id }),
+        });
+      }
+    }
+  }
+  return results;
+}
+
 export function paletteResults(
   shell: ShellSnapshot | null,
   actions: PaletteAction[],
+  onSelectModel?: ModelSwitchHandler,
 ): PaletteResult[] {
   const threads: PaletteResult[] = (shell?.threads ?? []).map((thread) => {
     const profile = shell?.providers.find(
@@ -58,7 +102,12 @@ export function paletteResults(
       run: () => navigate("/t/" + encodeURIComponent(thread.id)),
     };
   });
-  return [...threads, ...actions.map((action): PaletteResult => ({ ...action, group: "Actions" }))];
+  const models = buildModelResults(shell, onSelectModel);
+  return [
+    ...threads,
+    ...actions.map((action): PaletteResult => ({ ...action, group: "Actions" })),
+    ...models,
+  ];
 }
 
 export function matchingPositions(text: string, term: string): number[] {

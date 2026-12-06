@@ -1,0 +1,624 @@
+/*
+  Task board, segmented view switcher, dependency DAG, verdict cards and task dialog.
+*/
+
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--inset);
+}
+
+.seg > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  height: var(--h-control);
+  padding: 0 var(--sp-5);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.seg > button:hover {
+  color: var(--text);
+}
+
+.seg > button[aria-pressed="true"] {
+  background: var(--surface-4);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+/* ---------------------------------------------------------------- */
+/* Board grid (readable minimum column widths, responsive collapse) */
+/* ---------------------------------------------------------------- */
+
+.board-scroll {
+  overflow-x: auto;
+  padding-bottom: var(--sp-2);
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(180px, 1fr));
+  gap: var(--sp-4);
+}
+
+.board--agents {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  min-height: 200px;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.col__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 32px;
+  padding: 0 var(--sp-4);
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-semibold);
+}
+
+.col__icon--done {
+  color: var(--success);
+}
+
+.col__count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+.col__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 48px;
+}
+
+.col__empty {
+  padding: var(--sp-4);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+  font-size: var(--fs-1);
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- */
+/* Task cards and difficulty meter                                  */
+/* ---------------------------------------------------------------- */
+
+.task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-left-width: 2px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: inherit;
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.task:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+}
+
+.task[data-status="pending"] {
+  background: transparent;
+  border-style: dashed;
+}
+
+.task[data-status="running"] {
+  border-left-color: var(--accent);
+}
+
+.task[data-status="review"] {
+  border-left-color: var(--warning);
+}
+
+.task[data-status="merged"] {
+  border-left-color: var(--success);
+}
+
+.task[data-status="merged"] .task__title {
+  color: var(--text-2);
+}
+
+.task[data-status="attention"] {
+  border-color: var(--warning-line);
+  border-left-color: var(--warning);
+}
+
+.task__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-3);
+  font-size: var(--fs-1);
+}
+
+.task__id {
+  color: var(--text-3);
+}
+
+.task__title {
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.task__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+  font-size: var(--fs-1);
+}
+
+.task__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.task__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--text-2);
+}
+
+.task__status--attention {
+  color: var(--warning);
+}
+
+.task__check {
+  color: var(--success);
+}
+
+.task__escalation {
+  color: var(--warning);
+  font-size: var(--fs-1);
+  line-height: 1.4;
+}
+
+.level {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.level__bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.level__bars i {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+
+.level__bars i:nth-child(1) {
+  height: 4px;
+}
+
+.level__bars i:nth-child(2) {
+  height: 7px;
+}
+
+.level__bars i:nth-child(3) {
+  height: 10px;
+}
+
+.level__bars i:nth-child(4) {
+  height: 12px;
+}
+
+.level[data-level="1"] i:nth-child(-n + 1),
+.level[data-level="2"] i:nth-child(-n + 2),
+.level[data-level="3"] i:nth-child(-n + 3),
+.level[data-level="4"] i:nth-child(-n + 4) {
+  background: var(--text-2);
+}
+
+.level[data-level="4"] i:nth-child(-n + 4) {
+  background: var(--accent-text);
+}
+
+.scorechip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 24px;
+  height: 22px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--r-xs);
+  background: var(--danger-subtle);
+  color: var(--danger);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
+}
+
+.scorechip[data-pass="true"] {
+  border-color: var(--success-line);
+  background: var(--success-subtle);
+  color: var(--success);
+}
+
+/* ---------------------------------------------------------------- */
+/* Accessible SVG + node button dependency graph                    */
+/* ---------------------------------------------------------------- */
+
+.dag-wrap {
+  overflow: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.dag-wrap--compact {
+  padding: var(--sp-2);
+  background: var(--inset);
+}
+
+.dag-stage {
+  position: relative;
+}
+
+.dag__svg {
+  display: block;
+  pointer-events: none;
+}
+
+.dag__edge {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+
+.dag__arrow {
+  fill: var(--line-strong);
+}
+
+.dag__node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.dag__node:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-3);
+}
+
+.dag__node[data-status="running"] {
+  border-color: var(--accent);
+}
+
+.dag__node[data-status="merged"] {
+  border-color: var(--success-line);
+}
+
+.dag__node[data-status="escalated"],
+.dag__node[data-status="failed"] {
+  border-color: var(--danger-line);
+}
+
+.dag__node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.dag__node-title {
+  overflow: hidden;
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- */
+/* Reviewer verdict cards                                           */
+/* ---------------------------------------------------------------- */
+
+.reviews-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+}
+
+.reviews-picker__btn[aria-pressed="true"] {
+  background: var(--surface-4);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.verdicts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--sp-5);
+}
+
+.verdicts--stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.verdict {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.verdict[data-decision="fail"] {
+  border-color: var(--danger-line);
+}
+
+.verdict__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 46px;
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.verdict__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+}
+
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+}
+
+.score__num {
+  font-family: var(--font-display);
+  font-size: var(--fs-7);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+
+.score__of {
+  color: var(--text-3);
+  font-size: var(--fs-2);
+}
+
+.scorebar {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 6px;
+  margin-left: var(--sp-3);
+  align-self: center;
+  border-radius: var(--r-pill);
+  background: var(--meter-track);
+}
+
+.scorebar__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--danger);
+}
+
+.scorebar[data-pass="true"] .scorebar__fill {
+  background: var(--success);
+}
+
+.scorebar__threshold {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--text-2);
+}
+
+.verdict__summary {
+  font-size: var(--fs-2);
+  line-height: 1.5;
+}
+
+.issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-3);
+  align-items: start;
+  font-size: var(--fs-2);
+  line-height: 1.45;
+}
+
+.issue__desc {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.issue__loc {
+  grid-column: 2;
+  color: var(--text-3);
+  font-size: var(--fs-1);
+}
+
+.verdict__foot {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-subtle);
+  font-size: var(--fs-1);
+}
+
+/* ---------------------------------------------------------------- */
+/* Task dialog                                                      */
+/* ---------------------------------------------------------------- */
+
+.task-dialog {
+  width: min(600px, calc(100vw - 32px));
+}
+
+.task-dialog__meta,
+.task-dialog__threads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.task__brief {
+  color: var(--text-2);
+  font-size: var(--fs-3);
+  line-height: var(--lh-read);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.task__acceptance {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+}
+
+.task__acceptance li + li {
+  margin-top: var(--sp-2);
+}
+
+.task-dialog__assign {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+
+.task-dialog__assign .field {
+  flex: 1;
+}
+
+.textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font-size: var(--fs-2);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.textarea:focus-visible {
+  border-color: var(--focus-ring);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.textarea:disabled {
+  background: var(--surface-1);
+  border-color: var(--line);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------- */
+/* Responsive breakpoints                                           */
+/* ---------------------------------------------------------------- */
+
+@media (max-width: 960px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 819px) {
+  .seg > button {
+    min-height: var(--h-touch);
+  }
+}
+
+@media (max-width: 639px) {
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .verdicts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .task-dialog__assign {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

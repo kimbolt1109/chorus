@@ -1,0 +1,321 @@
+import {
+  buildConductorPrompt,
+  buildRepairPrompt,
+  buildSummaryPrompt,
+  parseTeamBlock,
+  TeamPlanSchema,
+  validateTeamPlan,
+  type McpServerSpec,
+  type Project,
+  type TeamBlockTag,
+  type TeamPlan,
+  type TeamRun,
+  type TeamTask,
+  type Thread,
+  type ThreadStatus,
+} from "@chorus/core";
+import type { z } from "zod";
+
+import type { Store } from "@/domain/persistence/store.js";
+import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+
+import type { AskAgentRequest } from "./teamBridge.js";
+import type { TeamPersistence } from "./teamPersistence.js";
+import {
+  buildAskAgentPrompt,
+  buildRosterSummary,
+  fallbackSummary,
+  type CheckOutput,
+} from "./teamPrompts.js";
+import type { TeamSessionPool } from "./teamSessionPool.js";
+
+const BUSY_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set(["starting", "running", "waiting"]);
+
+export interface StructuredTurnOptions<T> {
+  threads: ThreadServicePort;
+  threadId: string;
+  prompt: string;
+  tag: TeamBlockTag;
+  schema: z.ZodType<T>;
+  mcpServers?: McpServerSpec[];
+  signal?: AbortSignal;
+  /** Optional hook to accept a value submitted directly via MCP (e.g. `submit_result`). */
+  acceptBridgeResult?: () => T | null;
+  /** Optional hook to clear a previously submitted MCP value before running a repair turn. */
+  clearBridgeResult?: () => void;
+  /** Optional extra semantic validation beyond Zod (e.g. DAG check, valid judge label). */
+  validate?: (value: T) => { ok: true } | { ok: false; reason: string };
+}
+
+export type StructuredTurnResult<T> =
+  { ok: true; value: T; finalText: string } | { ok: false; reason: string };
+
+/**
+ * Runs one structured turn and performs at most one repair turn when the agent's reply misses or
+ * breaks the expected fenced block (or fails extra validation).
+ */
+export async function runStructuredTurn<T>(
+  options: StructuredTurnOptions<T>,
+): Promise<StructuredTurnResult<T>> {
+  if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
+  const turnOptions = { mcpServers: options.mcpServers, signal: options.signal };
+  const first = await options.threads.runTeamTurn(
+    options.threadId,
+    { text: options.prompt, attachments: [] },
+    turnOptions,
+  );
+  if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
+  if (first.status !== "completed") {
+    return {
+      ok: false,
+      reason: first.failure?.message ?? `turn ${first.status}`,
+    };
+  }
+
+  const parsedFirst = extractAndValidate(first.finalText, options);
+  if (parsedFirst.ok) return { ok: true, value: parsedFirst.value, finalText: first.finalText };
+  // Clear any invalid MCP-submitted result from the first turn so it cannot shadow the repair turn.
+  options.clearBridgeResult?.();
+
+  const repair = await options.threads.runTeamTurn(
+    options.threadId,
+    { text: buildRepairPrompt(options.tag, parsedFirst.reason), attachments: [] },
+    turnOptions,
+  );
+  if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
+  if (repair.status !== "completed") {
+    return {
+      ok: false,
+      reason: repair.failure?.message ?? `repair turn ${repair.status}`,
+    };
+  }
+
+  const parsedRepair = extractAndValidate(repair.finalText, options);
+  if (parsedRepair.ok) {
+    return { ok: true, value: parsedRepair.value, finalText: repair.finalText };
+  }
+  return { ok: false, reason: parsedRepair.reason };
+}
+
+/** Runs the conductor planning turn (with at most one repair turn) and returns the parsed plan. */
+export function runConductorPlanningTurn(input: {
+  run: TeamRun;
+  project: Project;
+  store: Store;
+  persistence: TeamPersistence;
+  threads: ThreadServicePort;
+  pool: TeamSessionPool;
+  signal: AbortSignal;
+}): Promise<StructuredTurnResult<TeamPlan>> {
+  const conductorId = ensureConductorThread(
+    input.run,
+    input.project,
+    input.store,
+    input.persistence,
+    input.pool,
+  );
+  const mcp = input.pool.mcpForThread({
+    runId: input.run.id,
+    taskId: null,
+    threadId: conductorId,
+    role: "conductor",
+    label: "Conductor",
+  });
+  return runStructuredTurn({
+    threads: input.threads,
+    threadId: conductorId,
+    prompt: buildConductorPrompt({
+      goal: input.run.goal,
+      projectName: input.project.name,
+      checkCommand: input.run.options.checkCommand ?? input.project.checkCommand,
+      feedback: input.run.feedback,
+      previousPlan: input.run.plan,
+      roster: buildRosterSummary(input.run),
+    }),
+    tag: "chorus-plan",
+    schema: TeamPlanSchema,
+    mcpServers: mcp.mcpServers,
+    signal: input.signal,
+    validate: validateTeamPlan,
+  });
+}
+
+function ensureConductorThread(
+  run: TeamRun,
+  project: Project,
+  store: Store,
+  persistence: TeamPersistence,
+  pool: TeamSessionPool,
+): string {
+  if (run.conductorThreadId !== null && store.getThread(run.conductorThreadId) !== null) {
+    return run.conductorThreadId;
+  }
+  const { thread } = pool.openAgentThread({
+    runId: run.id,
+    projectId: project.id,
+    taskId: null,
+    role: "conductor",
+    title: `Conductor: ${run.goal.slice(0, 48)}`,
+    modelRef: run.options.conductor,
+    mode: pool.conductorMode(run.options.conductor.profileId, project.defaultMode),
+    worktree: null,
+  });
+  persistence.updateRun(run.id, (current) => ({ ...current, conductorThreadId: thread.id }));
+  return thread.id;
+}
+
+/** Generates the conductor's final summary, falling back to a deterministic summary on error. */
+export async function generateConductorSummary(input: {
+  run: TeamRun;
+  project: Project;
+  tasks: readonly TeamTask[];
+  checkOutput: CheckOutput | null;
+  store: Store;
+  persistence: TeamPersistence;
+  threads: ThreadServicePort;
+  pool: TeamSessionPool;
+  signal: AbortSignal;
+}): Promise<string> {
+  const conductorId = ensureConductorThread(
+    input.run,
+    input.project,
+    input.store,
+    input.persistence,
+    input.pool,
+  );
+  const mcp = input.pool.mcpForThread({
+    runId: input.run.id,
+    taskId: null,
+    threadId: conductorId,
+    role: "conductor",
+    label: "Conductor",
+  });
+  const outcome = await input.threads.runTeamTurn(
+    conductorId,
+    {
+      text: buildSummaryPrompt({
+        goal: input.run.goal,
+        tasks: input.tasks.map((t) => ({
+          title: t.planned.title,
+          status: t.status,
+          summary: t.result?.summary ?? t.escalation,
+        })),
+        checkOutput: input.checkOutput,
+      }),
+      attachments: [],
+    },
+    { mcpServers: mcp.mcpServers, signal: input.signal },
+  );
+  return outcome.status === "completed" && outcome.finalText.trim() !== ""
+    ? outcome.finalText.trim()
+    : fallbackSummary(input.run.goal, input.tasks, input.checkOutput);
+}
+
+/**
+ * Runs an `ask_agent` side turn. Preserves the target's existing MCP config when idle so its
+ * provider session is reused, or spawns a read-only helper thread when the target is busy.
+ */
+export async function executeAskAgentTurn(input: {
+  runId: string;
+  request: AskAgentRequest;
+  store: Store;
+  persistence: TeamPersistence;
+  threads: ThreadServicePort;
+  pool: TeamSessionPool;
+  signal: AbortSignal;
+}): Promise<string> {
+  const target = input.store.getThread(input.request.targetThreadId);
+  if (target === null || target.team?.runId !== input.runId) {
+    throw new Error(`Thread "${input.request.targetThreadId}" does not belong to this run`);
+  }
+
+  if (BUSY_THREAD_STATUSES.has(target.status)) {
+    return runBusyAskSideTurn(target, input);
+  }
+
+  const targetMcp = input.pool.mcpForThread({
+    runId: input.runId,
+    taskId: target.team.taskId,
+    threadId: target.id,
+    role: target.team.role,
+    label: target.title,
+  });
+  const outcome = await input.threads.runTeamTurn(
+    target.id,
+    { text: buildAskAgentPrompt(input.request.fromLabel, input.request.question), attachments: [] },
+    { mcpServers: targetMcp.mcpServers, signal: input.signal },
+  );
+  if (outcome.status !== "completed") {
+    throw new Error(outcome.failure?.message ?? `target agent turn ${outcome.status}`);
+  }
+  return outcome.finalText.trim();
+}
+
+async function runBusyAskSideTurn(
+  target: Thread,
+  input: {
+    runId: string;
+    request: AskAgentRequest;
+    persistence: TeamPersistence;
+    threads: ThreadServicePort;
+    signal: AbortSignal;
+  },
+): Promise<string> {
+  const taskSummary =
+    target.team?.taskId !== null && target.team?.taskId !== undefined
+      ? input.persistence.listTasks(input.runId).find((t) => t.id === target.team?.taskId)?.planned
+          .brief
+      : undefined;
+  const helper = input.threads.createTeamThread({
+    projectId: target.projectId,
+    profileId: target.profileId,
+    model: target.model,
+    mode: "plan",
+    title: `Side-turn: ${target.title}`,
+    worktree: target.worktree,
+    team: {
+      runId: input.runId,
+      taskId: target.team?.taskId ?? null,
+      role: target.team?.role ?? "worker",
+    },
+    parentThreadId: target.id,
+  });
+  try {
+    const outcome = await input.threads.runTeamTurn(
+      helper.id,
+      {
+        text: buildAskAgentPrompt(input.request.fromLabel, input.request.question, {
+          targetLabel: target.title,
+          taskSummary,
+        }),
+        attachments: [],
+      },
+      { signal: input.signal },
+    );
+    if (outcome.status !== "completed") {
+      throw new Error(outcome.failure?.message ?? `side-turn agent ${outcome.status}`);
+    }
+    return outcome.finalText.trim();
+  } finally {
+    await input.threads.closeThreadSession(helper.id).catch(() => undefined);
+  }
+}
+
+function isAbortedSignal(signal?: AbortSignal): boolean {
+  return signal?.aborted === true;
+}
+
+function extractAndValidate<T>(
+  finalText: string,
+  options: Pick<StructuredTurnOptions<T>, "tag" | "schema" | "acceptBridgeResult" | "validate">,
+): { ok: true; value: T } | { ok: false; reason: string } {
+  const bridged = options.acceptBridgeResult?.() ?? null;
+  if (bridged !== null) {
+    const check = options.validate?.(bridged) ?? { ok: true as const };
+    return check.ok ? { ok: true, value: bridged } : check;
+  }
+  const parsed = parseTeamBlock(finalText, options.tag, options.schema);
+  if (!parsed.ok) return parsed;
+  const check = options.validate?.(parsed.value) ?? { ok: true as const };
+  return check.ok ? { ok: true, value: parsed.value } : check;
+}

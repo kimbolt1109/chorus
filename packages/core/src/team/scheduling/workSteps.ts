@@ -1,4 +1,5 @@
-import { pickAssignee } from "../routing.js";
+import type { ModelRef } from "../../provider/models.js";
+import { pickAssignee, supportsPlan, workerPreferences } from "../routing.js";
 import type { TeamRun, TeamTask } from "../teamModel.js";
 import { areasOverlap } from "./areas.js";
 import { allPrefsDepleted } from "./depletion.js";
@@ -52,7 +53,17 @@ export function resolvePendingTask(
 
 /** Starts a judge for a task whose variants are all finished. */
 export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget): TeamAction | null {
-  const prefs = run.options.routing.judges;
+  const prefs = run.options.routing.judges.filter((ref) =>
+    supportsPlan(ref.profileId, budget.routing),
+  );
+  if (prefs.length === 0) {
+    return {
+      type: "mark_task",
+      taskId: task.id,
+      status: "escalated",
+      reason: "no read-only judge",
+    };
+  }
   const judge = pickAssignee(prefs, budget.routing);
   if (!judge) {
     return allPrefsDepleted(prefs, budget.routing)
@@ -65,13 +76,16 @@ export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget):
 }
 
 /** Why a ready task can never start as planned, or null when waiting may help. */
-function escalationReason(task: TeamTask, run: TeamRun, budget: SessionBudget): string | null {
+function escalationReason(
+  task: TeamTask,
+  prefs: ModelRef[],
+  ceiling: number,
+  budget: SessionBudget,
+): string | null {
   const { planned } = task;
-  const prefs = run.options.routing[planned.difficulty];
   if (allPrefsDepleted(prefs, budget.routing)) {
     return `no provider with quota for ${planned.difficulty} tasks`;
   }
-  const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
   const minimum = minimumWorkers(planned);
   if (ceiling < minimum) {
     return `${planned.topology} needs at least ${minimum} workers but at most ${ceiling} can run at once for ${planned.difficulty} tasks`;
@@ -96,15 +110,15 @@ export function startReadyTasks(
     const { planned } = task;
     if (budget.heldAreas.some((held) => areasOverlap(planned.area, held))) continue;
 
-    const reason = escalationReason(task, run, budget);
+    const prefs = workerPreferences(run.options.routing, planned, task.assignee);
+    const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
+    const reason = escalationReason(task, prefs, ceiling, budget);
     if (reason !== null) {
       actions.push({ type: "mark_task", taskId: task.id, status: "escalated", reason });
       continue;
     }
     if (stopped) continue;
 
-    const prefs = run.options.routing[planned.difficulty];
-    const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
     const size = Math.min(workerCount(planned), ceiling);
     if (size > budget.freeSlots) {
       stopped = true;

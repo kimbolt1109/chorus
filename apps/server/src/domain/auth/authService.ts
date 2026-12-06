@@ -46,6 +46,7 @@ export class AuthService implements AuthServicePort {
   private readonly codeTtlMs: number;
   private readonly lastSeenThrottleMs: number;
   private readonly pendingCodes = new Map<string, PendingCode>();
+  private readonly revocationListeners = new Set<(deviceId: string) => void>();
 
   constructor(private readonly deps: AuthServiceDeps) {
     this.sessionToken = deps.sessionToken;
@@ -54,9 +55,13 @@ export class AuthService implements AuthServicePort {
   }
 
   verifyToken(token: string): boolean {
-    if (token.length === 0) return false;
+    return this.authenticateToken(token) !== null;
+  }
+
+  authenticateToken(token: string): { deviceId: string | null } | null {
+    if (token.length === 0) return null;
     if (this.sessionToken.length > 0 && constantTimeStringEqual(token, this.sessionToken)) {
-      return true;
+      return { deviceId: null };
     }
 
     const incomingDigest = sha256Digest(token);
@@ -70,9 +75,14 @@ export class AuthService implements AuthServicePort {
       }
     }
 
-    if (matched === null) return false;
+    if (matched === null) return null;
     this.touchLastSeen(matched.id, matched.lastSeenAt);
-    return true;
+    return { deviceId: matched.id };
+  }
+
+  onDeviceRevoked(listener: (deviceId: string) => void): () => void {
+    this.revocationListeners.add(listener);
+    return () => this.revocationListeners.delete(listener);
   }
 
   createPairingCode(): PairingCodeResult {
@@ -145,6 +155,7 @@ export class AuthService implements AuthServicePort {
       }
       tx.setValue(DEVICES_KEY, next);
     });
+    for (const listener of this.revocationListeners) listener(deviceId);
     return { ok: true };
   }
 

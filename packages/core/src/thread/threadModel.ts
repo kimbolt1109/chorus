@@ -31,6 +31,10 @@ export const TeamRoleSchema = z.enum([
 ]);
 export type TeamRole = z.infer<typeof TeamRoleSchema>;
 
+export function isReadOnlyTeamRole(role: TeamRole | undefined): boolean {
+  return role === "reviewer" || role === "judge";
+}
+
 export const ThreadStatusSchema = z.enum([
   "idle",
   "starting",

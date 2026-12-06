@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { ShellSnapshot } from "@chorus/core";
 
+import { platformModifier } from "@/lib/keyboard";
 import { Kbd } from "@/ui/controls/Kbd";
 import { ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
@@ -9,14 +10,15 @@ import { Dialog } from "@/ui/overlays/Dialog";
 import {
   filterResults,
   paletteResults,
+  type ModelSwitchHandler,
   type PaletteAction,
   type PaletteResult,
 } from "./paletteResults";
 import "./Palette.css";
 
-const scopes = ["All", "Threads", "Actions"] as const;
+const scopes = ["All", "Threads", "Actions", "Models"] as const;
 type Scope = (typeof scopes)[number];
-const groups = ["Threads", "Actions"] as const;
+const groups = ["Threads", "Actions", "Models"] as const;
 
 function Marked({ text, positions }: { text: string; positions: number[] }) {
   const matches = new Set(positions);
@@ -35,10 +37,12 @@ function Marked({ text, positions }: { text: string; positions: number[] }) {
 export function CommandPalette({
   shell,
   actions,
+  onSelectModel,
   close,
 }: {
   shell: ShellSnapshot | null;
   actions: PaletteAction[];
+  onSelectModel?: ModelSwitchHandler;
   close(): void;
 }) {
   const [query, setQuery] = useState("");
@@ -48,13 +52,14 @@ export function CommandPalette({
   const input = useRef<HTMLInputElement>(null);
   const selectedRef = useRef<HTMLDivElement>(null);
   const terms = query.trim().split(/\s+/).filter(Boolean);
-  const results = filterResults(paletteResults(shell, actions), terms);
+  const results = filterResults(paletteResults(shell, actions, onSelectModel), terms);
   const grouped = groups.map((group) => ({
     group,
     items: results.filter((result) => result.group === group),
   }));
   const visible = grouped.filter(({ group }) => scope === "All" || scope === group);
   const ordered = visible.flatMap(({ items }) => items);
+  const modelItems = grouped.find(({ group }) => group === "Models")?.items ?? [];
   const selectedIndex = Math.min(active, ordered.length - 1);
   const selected = ordered[selectedIndex];
   const optionId = (index: number) => id + "-option-" + index;
@@ -75,10 +80,21 @@ export function CommandPalette({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.nativeEvent.isComposing || event.altKey) return;
+    const modPressed = platformModifier() === "Meta" ? event.metaKey : event.ctrlKey;
+    if (modPressed && !event.shiftKey && ["1", "2", "3"].includes(event.key)) {
+      const target = modelItems[Number(event.key) - 1];
+      if (target) {
+        event.preventDefault();
+        select(target);
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
     if (event.key === "Tab") {
       event.preventDefault();
-      const next = scopes[(scopes.indexOf(scope) + (event.shiftKey ? 2 : 1)) % scopes.length];
+      const delta = event.shiftKey ? scopes.length - 1 : 1;
+      const next = scopes[(scopes.indexOf(scope) + delta) % scopes.length];
       if (next) changeScope(next);
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -101,11 +117,11 @@ export function CommandPalette({
           className="palette__field"
           role="combobox"
           aria-expanded="true"
-          aria-label="Search threads and actions"
+          aria-label="Search threads, actions, and models"
           aria-autocomplete="list"
           aria-controls={id}
           aria-activedescendant={selected ? optionId(selectedIndex) : undefined}
-          placeholder="Search threads and actions"
+          placeholder="Search threads, actions, and models"
           value={query}
           spellCheck={false}
           onChange={(event) => {
@@ -147,9 +163,12 @@ export function CommandPalette({
               <div className="palette__group" aria-hidden="true">
                 {group}
               </div>
-              {items.map((result) => {
+              {items.map((result, groupIndex) => {
                 const index = ordered.indexOf(result);
                 const isSelected = index === selectedIndex;
+                const modelShortcut =
+                  group === "Models" && groupIndex < 3 ? `Mod+${groupIndex + 1}` : undefined;
+                const shortcut = result.shortcut ?? modelShortcut;
                 return (
                   <div
                     key={result.id}
@@ -174,14 +193,20 @@ export function CommandPalette({
                         <Marked text={result.meta} positions={result.metaMatches} />
                       </span>
                     )}
-                    {(result.shortcut || isSelected) && <Kbd keys={result.shortcut ?? "Enter"} />}
+                    {(shortcut || isSelected) && <Kbd keys={shortcut ?? "Enter"} />}
                   </div>
                 );
               })}
             </div>
           ))}
       </div>
-      {ordered.length === 0 && <p className="palette__empty">No matching results</p>}
+      {ordered.length === 0 && (
+        <p className="palette__empty">
+          {scope === "Models" && !onSelectModel
+            ? "Open a thread to switch models"
+            : "No matching results"}
+        </p>
+      )}
       <footer className="palette__foot" aria-hidden="true">
         <span>
           <Kbd keys="↑+↓" /> move

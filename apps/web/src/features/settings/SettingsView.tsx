@@ -1,656 +1,377 @@
-import type {
-  Device,
-  PermissionMode,
-  Preferences,
-  ProviderEntry,
-  ProviderProfile,
-  TeamOptions,
-} from "@chorus/core";
-import { useEffect, useState } from "react";
+import type { Preferences } from "@chorus/core";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { useRpc } from "@/features/sync/useRpc";
+import { navigate } from "@/features/routing/routes";
+import { usePreferences } from "@/features/sync/usePreferences";
 import { useShell } from "@/features/sync/useShell";
 import { Button } from "@/ui/controls/Button";
-import { Input } from "@/ui/controls/Input";
-import { Select } from "@/ui/controls/Select";
-import { Badge } from "@/ui/display/Badge";
-import { Card } from "@/ui/display/Card";
-import { Meter } from "@/ui/display/Meter";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
-import { useToast } from "@/ui/overlays/useToast";
+import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
+import { useToast } from "@/ui/overlays/useToast";
 
-import {
-  formatReset,
-  offeredModes,
-  preferencesPatch,
-  providerHealth,
-  withProfilePatch,
-} from "./settingsModel";
+import { AddProviderDialog } from "./AddProviderDialog";
+import { PairingSection } from "./PairingSection";
+import { PreferencesSection } from "./PreferencesSection";
+import { ProviderCard } from "./ProviderCard";
+import { RoutingTableEditor } from "./RoutingTableEditor";
+import { preferencesPatch } from "./settingsModel";
+import { TeamDefaults } from "./TeamDefaults";
 import "./Settings.css";
 
-const MODE_LABEL: Record<PermissionMode, string> = {
-  plan: "Plan",
-  ask: "Ask",
-  edits: "Edits",
-  auto: "Auto",
-  full: "Full",
-};
+type SectionId = "providers" | "routing" | "team" | "preferences" | "remote";
+
+const SECTIONS: readonly { id: SectionId; label: string }[] = [
+  { id: "providers", label: "Providers" },
+  { id: "routing", label: "Routing" },
+  { id: "team", label: "Team defaults" },
+  { id: "preferences", label: "Preferences" },
+  { id: "remote", label: "Remote access" },
+];
+
+function isSectionId(value: string | undefined): value is SectionId {
+  return SECTIONS.some((item) => item.id === value);
+}
 
 export function SettingsView({ section }: { section?: string }) {
-  const { client } = useRpc();
+  const {
+    preferences,
+    ready,
+    error: prefsError,
+    reload: loadPreferences,
+    updatePreferences,
+  } = usePreferences();
   const { data: shell } = useShell();
   const toast = useToast();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [preferences, setPreferences] = useState<Preferences | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [addingProvider, setAddingProvider] = useState(false);
+  const [activeSection, setActiveSection] = useState<SectionId>(
+    isSectionId(section) ? section : "providers",
+  );
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef<Partial<Record<SectionId, HTMLElement | null>>>({});
 
   useEffect(() => {
-    client
-      .call("preferences.get", {})
-      .then(setPreferences)
-      .catch((error: unknown) =>
-        toast({
-          kind: "danger",
-          title: "Could not read preferences",
-          message: error instanceof Error ? error.message : undefined,
-        }),
-      );
-  }, [client, toast]);
+    if (!isSectionId(section)) return;
+    setActiveSection(section);
+    const target = sectionRefs.current[section];
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [section]);
 
-  async function save(changes: Partial<Preferences>, failure: string) {
-    if (preferences === null) return;
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (root === null || typeof IntersectionObserver === "undefined") return;
+
+    const visible = new Set<SectionId>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = entry.target.id as SectionId;
+          if (entry.isIntersecting) visible.add(id);
+          else visible.delete(id);
+        }
+        const topmost = SECTIONS.find((item) => visible.has(item.id));
+        if (topmost !== undefined) setActiveSection(topmost.id);
+      },
+      { root, rootMargin: "-10% 0px -65% 0px", threshold: 0 },
+    );
+
+    for (const item of SECTIONS) {
+      const node = sectionRefs.current[item.id];
+      if (node) observer.observe(node);
+    }
+    return () => observer.disconnect();
+  }, []);
+
+  async function save(
+    changes: Partial<Preferences>,
+    failure: string,
+    success?: string,
+  ): Promise<boolean> {
+    if (!ready) return false;
     const patch = preferencesPatch(preferences, changes);
-    setBusy("preferences");
+    setBusy(true);
     try {
-      const next = await client.call("preferences.update", { patch });
-      setPreferences(next);
+      await updatePreferences(patch);
+      if (success) toast({ kind: "success", title: success });
+      return true;
     } catch (error) {
       toast({
         kind: "danger",
         title: failure,
         message: error instanceof Error ? error.message : "Try again.",
       });
+      return false;
     } finally {
-      setBusy(null);
+      setBusy(false);
+    }
+  }
+
+  async function saveRemote(nextRemote: Preferences["remote"]): Promise<string | null> {
+    if (!ready) return "Preferences are still loading.";
+    const patch = preferencesPatch(preferences, { remote: nextRemote });
+    setBusy(true);
+    try {
+      await updatePreferences(patch);
+      return null;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not update remote access.";
+      toast({ kind: "danger", title: "Could not save remote access", message });
+      return message;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function jumpToSection(id: SectionId) {
+    setActiveSection(id);
+    navigate(`/settings/${id}`);
+    const target = sectionRefs.current[id];
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }
 
   const providers = shell?.providers ?? [];
+  const existingIds = useMemo(
+    () => new Set(providers.map((entry) => entry.profile.id)),
+    [providers],
+  );
+
+  function setSectionRef(id: SectionId) {
+    return (el: HTMLElement | null) => {
+      sectionRefs.current[id] = el;
+    };
+  }
 
   return (
     <div className="settings">
       <nav className="settings__nav" aria-label="Settings sections">
-        <a href="#providers" aria-current={when(section, "providers")}>
-          Providers
-        </a>
-        <a href="#team" aria-current={when(section, "team")}>
-          Team defaults
-        </a>
-        <a href="#preferences" aria-current={when(section, "preferences")}>
-          Preferences
-        </a>
-        <a href="#remote" aria-current={when(section, "remote")}>
-          Remote access
-        </a>
+        <h2 className="settings__nav-title">Settings</h2>
+        {SECTIONS.map((item) => (
+          <a
+            key={item.id}
+            className="nav-item"
+            href={`/settings/${item.id}`}
+            aria-current={activeSection === item.id ? "location" : undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              jumpToSection(item.id);
+            }}
+          >
+            <SectionGlyph id={item.id} />
+            <span className="nav-item__main">{item.label}</span>
+          </a>
+        ))}
       </nav>
 
-      <div className="settings__scroll">
-        <section className="set-section" id="providers">
-          <header className="section-head">
-            <h2>Providers</h2>
-            <span className="muted">
-              Sign-in, models and quota windows as each CLI reports them.
-            </span>
-          </header>
-          <div className="set-stack">
-            {providers.map((entry) => (
-              <ProviderCard key={entry.profile.id} entry={entry} />
-            ))}
-          </div>
-        </section>
+      <div className="settings__scroll" ref={scrollRef}>
+        <div className="settings__col">
+          <section
+            className="set-section"
+            id="providers"
+            aria-labelledby="settings-providers-h"
+            ref={setSectionRef("providers")}
+          >
+            <header className="section-head">
+              <div className="section-head__row">
+                <h2 id="settings-providers-h">Providers</h2>
+                <span className="spacer" />
+                <Button icon="plus" onClick={() => setAddingProvider(true)}>
+                  Add ACP provider
+                </Button>
+              </div>
+              <p className="muted">
+                Chorus drives the command line tools you already pay for. It starts the official
+                CLIs and never stores or reads their credentials.
+              </p>
+            </header>
 
-        <section className="set-section" id="team">
-          <header className="section-head">
-            <h2>Team defaults</h2>
-            <span className="muted">Used for every new team run; a run can override them.</span>
-          </header>
-          <TeamDefaults
-            defaults={preferences?.teamDefaults ?? null}
-            providers={providers}
-            busy={busy === "preferences"}
-            save={(teamDefaults) => void save({ teamDefaults }, "Could not save team defaults")}
-          />
-        </section>
+            {providers.length === 0 ? (
+              <EmptyState
+                title="No providers configured"
+                description="Add an Agent Client Protocol CLI or check your installation to start using Chorus."
+                icon="sliders"
+              >
+                <Button variant="primary" icon="plus" onClick={() => setAddingProvider(true)}>
+                  Add ACP provider
+                </Button>
+              </EmptyState>
+            ) : (
+              <div className="set-stack">
+                {providers.map((entry) => (
+                  <ProviderCard key={entry.profile.id} entry={entry} />
+                ))}
+              </div>
+            )}
+          </section>
 
-        <section className="set-section" id="preferences">
-          <header className="section-head">
-            <h2>Preferences</h2>
-            <span className="muted">How the app behaves for you.</span>
-          </header>
-          {preferences === null ? (
-            <p className="faint">Loading…</p>
-          ) : (
-            <div className="set-stack">
-              <Card title="Appearance">
-                <div className="form-grid">
-                  <Select
-                    label="Theme"
-                    value={preferences.theme}
-                    onChange={(event) =>
-                      void save(
-                        { theme: event.target.value as Preferences["theme"] },
-                        "Could not save the theme",
-                      )
-                    }
-                  >
-                    <option value="system">Match the system</option>
-                    <option value="dark">Dark</option>
-                    <option value="light">Light</option>
-                  </Select>
-                  <Select
-                    label="Assistant text"
-                    value={preferences.streaming}
-                    onChange={(event) =>
-                      void save(
-                        { streaming: event.target.value as Preferences["streaming"] },
-                        "Could not save how text streams",
-                      )
-                    }
-                  >
-                    <option value="paragraph">Appear as it is written</option>
-                    <option value="turn">Appear when the turn ends</option>
-                  </Select>
-                  <Select
-                    label="Send with"
-                    value={preferences.sendKey}
-                    onChange={(event) =>
-                      void save(
-                        { sendKey: event.target.value as Preferences["sendKey"] },
-                        "Could not save the send key",
-                      )
-                    }
-                  >
-                    <option value="enter">Enter</option>
-                    <option value="mod-enter">Ctrl+Enter</option>
-                  </Select>
-                  <Select
-                    label="Default permission mode"
-                    value={preferences.defaultMode}
-                    onChange={(event) =>
-                      void save(
-                        { defaultMode: event.target.value as PermissionMode },
-                        "Could not save the default mode",
-                      )
-                    }
-                  >
-                    {(["plan", "ask", "edits", "auto", "full"] as const).map((mode) => (
-                      <option key={mode} value={mode}>
-                        {MODE_LABEL[mode]}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={preferences.notifications}
-                    onChange={(event) =>
-                      void save(
-                        { notifications: event.target.checked },
-                        "Could not save notifications",
-                      )
-                    }
-                  />
-                  <span>Notify me when a turn needs an approval or a team run reaches a gate.</span>
-                </label>
-              </Card>
-            </div>
-          )}
-        </section>
+          <section
+            className="set-section"
+            id="routing"
+            aria-labelledby="settings-routing-h"
+            ref={setSectionRef("routing")}
+          >
+            <header className="section-head">
+              <h2 id="settings-routing-h">Routing</h2>
+              <p className="muted">
+                For each tier, the first model with remaining quota and a free session slot wins.
+                Reviewers use Plan mode on a different provider from the worker.
+              </p>
+            </header>
+            {!ready ? (
+              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+            ) : (
+              <RoutingTableEditor
+                defaults={preferences.teamDefaults}
+                providers={providers}
+                busy={busy}
+                onSave={(teamDefaults) =>
+                  save({ teamDefaults }, "Could not save routing table", "Routing table saved")
+                }
+              />
+            )}
+          </section>
 
-        <section className="set-section" id="remote">
-          <header className="section-head">
-            <h2>Remote access</h2>
-            <span className="muted">
-              Off by default. Turning it on lets a phone or another computer reach this server.
-            </span>
-          </header>
-          {preferences === null ? (
-            <p className="faint">Loading…</p>
-          ) : (
-            <div className="set-stack">
-              <Card title="Server">
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={preferences.remote.enabled}
-                    onChange={(event) =>
-                      void save(
-                        { remote: { ...preferences.remote, enabled: event.target.checked } },
-                        "Could not change remote access",
-                      )
-                    }
-                  />
-                  <span>Listen beyond this computer</span>
-                </label>
-                <div className="form-grid">
-                  <Input
-                    label="Host"
-                    mono
-                    value={preferences.remote.host}
-                    onChange={(event) =>
-                      void save(
-                        { remote: { ...preferences.remote, host: event.target.value } },
-                        "Could not save the host",
-                      )
-                    }
-                  />
-                  <Input
-                    label="Port"
-                    mono
-                    value={String(preferences.remote.port)}
-                    onChange={(event) =>
-                      void save(
-                        {
-                          remote: {
-                            ...preferences.remote,
-                            port: Number(event.target.value) || 4317,
-                          },
-                        },
-                        "Could not save the port",
-                      )
-                    }
-                  />
-                </div>
-              </Card>
-              <Pairing busy={busy === "pair"} />
-            </div>
-          )}
-        </section>
+          <section
+            className="set-section"
+            id="team"
+            aria-labelledby="settings-team-h"
+            ref={setSectionRef("team")}
+          >
+            <header className="section-head">
+              <h2 id="settings-team-h">Team defaults</h2>
+              <p className="muted">
+                Applied to every new team run. Individual runs can still override them at the plan
+                gate.
+              </p>
+            </header>
+            {!ready ? (
+              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+            ) : (
+              <TeamDefaults
+                defaults={preferences.teamDefaults}
+                providers={providers}
+                busy={busy}
+                onSave={(teamDefaults) =>
+                  save({ teamDefaults }, "Could not save team defaults", "Team defaults saved")
+                }
+              />
+            )}
+          </section>
+
+          <section
+            className="set-section"
+            id="preferences"
+            aria-labelledby="settings-preferences-h"
+            ref={setSectionRef("preferences")}
+          >
+            <header className="section-head">
+              <h2 id="settings-preferences-h">Preferences</h2>
+              <p className="muted">How the workspace looks and behaves for you.</p>
+            </header>
+            {!ready ? (
+              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+            ) : (
+              <PreferencesSection
+                preferences={preferences}
+                providers={providers}
+                busy={busy}
+                onSave={save}
+              />
+            )}
+          </section>
+
+          <section
+            className="set-section"
+            id="remote"
+            aria-labelledby="settings-remote-h"
+            ref={setSectionRef("remote")}
+          >
+            <header className="section-head">
+              <h2 id="settings-remote-h">Remote access</h2>
+              <p className="muted">
+                Off by default. Turn it on to reach Chorus from a phone or another device over LAN
+                or Tailscale.
+              </p>
+            </header>
+            {!ready ? (
+              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+            ) : (
+              <PairingSection
+                remote={preferences.remote}
+                savingRemote={busy}
+                onSaveRemote={saveRemote}
+              />
+            )}
+          </section>
+        </div>
       </div>
+
+      {addingProvider && (
+        <AddProviderDialog existingIds={existingIds} onClose={() => setAddingProvider(false)} />
+      )}
     </div>
   );
 }
 
-function when(section: string | undefined, name: string): "page" | undefined {
-  return section === name ? "page" : undefined;
-}
-
-function ProviderCard({ entry }: { entry: ProviderEntry }) {
-  const { client } = useRpc();
-  const toast = useToast();
-  const [busy, setBusy] = useState<string | null>(null);
-  const health = providerHealth(entry.status);
-  const profile = entry.profile;
-
-  async function run(work: () => Promise<unknown>, failure: string) {
-    setBusy(failure);
-    try {
-      await work();
-    } catch (error) {
-      toast({
-        kind: "danger",
-        title: failure,
-        message: error instanceof Error ? error.message : "Try again.",
-      });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function saveProfile(patch: Partial<ProviderProfile>) {
-    await run(
-      () => client.call("providers.saveProfile", { profile: withProfilePatch(profile, patch) }),
-      "Could not save the provider",
-    );
-  }
-
-  return (
-    <Card
-      title={profile.label}
-      actions={
-        <>
-          <Badge variant={health.tone ?? undefined}>{health.label}</Badge>
-          <ProviderBadge provider={badgeForProfile(profile).provider} markOnly />
-        </>
-      }
-    >
-      <div className="pcard">
-        <div className="pcard__head">
-          <ProviderBadge {...badgeForProfile(profile)} model={entry.status?.models[0]?.id} />
-          <span className="spacer" />
-          <Button
-            variant="ghost"
-            icon="refresh"
-            loading={busy === "Probe"}
-            onClick={() =>
-              void run(
-                () => client.call("providers.probe", { profileId: profile.id }),
-                "Probe failed",
-              )
-            }
-          >
-            Check
-          </Button>
-          <Button
-            variant="ghost"
-            icon="clock"
-            loading={busy === "Quota"}
-            onClick={() =>
-              void run(
-                () => client.call("providers.refreshQuota", { profileId: profile.id }),
-                "Could not read quota",
-              )
-            }
-          >
-            Quota
-          </Button>
-        </div>
-
-        <dl className="kv">
-          <dt>Version</dt>
-          <dd className="mono">{entry.status?.version ?? "unknown"}</dd>
-          <dt>Binary</dt>
-          <dd className="mono truncate">
-            {entry.status?.binaryPath ?? profile.binaryPath ?? "auto"}
-          </dd>
-          <dt>Models</dt>
-          <dd>
-            {entry.status?.models.map((model) => model.label || model.id).join(", ") || "none"}
-          </dd>
-        </dl>
-
-        {entry.quota !== null && entry.quota.windows.length > 0 && (
-          <div className="quota">
-            {entry.quota.windows.map((window) => (
-              <Meter
-                key={window.id}
-                label={window.label}
-                value={window.usedPercent}
-                reset={formatReset(window.resetsAt) ?? undefined}
-              />
-            ))}
-          </div>
-        )}
-
-        {entry.status !== null && entry.status.warnings.length > 0 && (
-          <div className="notice" data-level="warning">
-            <Icon name="alert-triangle" />
-            <div>
-              {entry.status.warnings.map((warning) => (
-                <p key={warning}>{warning}</p>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="pcard__foot">
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={profile.enabled}
-              onChange={(event) => void saveProfile({ enabled: event.target.checked })}
-            />
-            <span>Use this provider</span>
-          </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={profile.lean}
-              onChange={(event) => void saveProfile({ lean: event.target.checked })}
-            />
-            <span>Lean profile (no personal hooks or skills)</span>
-          </label>
-          <Select
-            label="Concurrent sessions"
-            value={String(profile.maxConcurrentSessions)}
-            onChange={(event) =>
-              void saveProfile({ maxConcurrentSessions: Number(event.target.value) })
-            }
-          >
-            {[1, 2, 3, 4].map((count) => (
-              <option key={count} value={count}>
-                {count}
-              </option>
-            ))}
-          </Select>
-          <span className="faint">
-            Modes:{" "}
-            {offeredModes(entry)
-              .map((mode) => MODE_LABEL[mode])
-              .join(", ")}
-          </span>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function TeamDefaults({
-  defaults,
-  providers,
-  busy,
-  save,
+function PreferencesPlaceholder({
+  error,
+  onRetry,
 }: {
-  defaults: TeamOptions | null;
-  providers: readonly ProviderEntry[];
-  busy: boolean;
-  save(defaults: TeamOptions | null): void;
+  error: string | null;
+  onRetry(): Promise<void>;
 }) {
-  const options = providers.filter((entry) => entry.profile.enabled);
-  const models = options.flatMap((entry) =>
-    (entry.status?.models ?? []).map((model) => ({
-      profileId: entry.profile.id,
-      model: model.id,
-      label: `${entry.profile.label} · ${model.label || model.id}`,
-    })),
-  );
-  const first = models[0];
-
-  if (defaults === null) {
+  if (error !== null) {
     return (
-      <Card title="No defaults yet">
-        <p className="muted">
-          Pick a conductor and one model for each difficulty. New team runs start from these.
-        </p>
-        <Button
-          variant="primary"
-          disabled={first === undefined || busy}
-          onClick={() => {
-            if (first === undefined) return;
-            const ref = { profileId: first.profileId, model: first.model };
-            save({
-              conductor: ref,
-              routing: {
-                easy: [ref],
-                medium: [ref],
-                hard: [ref],
-                hardest: [ref],
-                reviewers: [ref],
-                judges: [ref],
-              },
-              maxParallel: 3,
-              reviewersPerTask: 1,
-              maxReviewRounds: 3,
-              passScore: 80,
-              requirePlanApproval: true,
-              requireFinalApproval: true,
-              checkCommand: null,
-              usageCutoffPercent: 90,
-            });
-          }}
-        >
-          Use {first?.label ?? "the first model"}
-        </Button>
-      </Card>
+      <div className="notice notice--danger" role="alert">
+        <Icon name="alert-circle" />
+        <div className="device-error">
+          <p>{error}</p>
+          <Button variant="secondary" icon="refresh" onClick={() => void onRetry()}>
+            Retry
+          </Button>
+        </div>
+      </div>
     );
   }
-
-  const conductor = defaults.conductor;
-
-  return (
-    <Card title="Plan and review">
-      <div className="form-grid">
-        <Select
-          label="Conductor"
-          value={conductor.profileId + "|" + conductor.model}
-          onChange={(event) => {
-            const [profileId, model] = event.target.value.split("|");
-            if (profileId === undefined || model === undefined) return;
-            save({ ...defaults, conductor: { profileId, model } });
-          }}
-        >
-          {models.map((model) => (
-            <option key={model.profileId + model.model} value={model.profileId + "|" + model.model}>
-              {model.label}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Parallel tasks"
-          value={String(defaults.maxParallel)}
-          onChange={(event) => save({ ...defaults, maxParallel: Number(event.target.value) })}
-        >
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
-            <option key={count} value={count}>
-              {count}
-            </option>
-          ))}
-        </Select>
-        <Select
-          label="Reviewers per task"
-          value={String(defaults.reviewersPerTask)}
-          onChange={(event) => save({ ...defaults, reviewersPerTask: Number(event.target.value) })}
-        >
-          {[0, 1, 2, 3].map((count) => (
-            <option key={count} value={count}>
-              {count}
-            </option>
-          ))}
-        </Select>
-        <Input
-          label="Pass score"
-          mono
-          value={String(defaults.passScore)}
-          onChange={(event) => save({ ...defaults, passScore: Number(event.target.value) || 80 })}
-        />
-      </div>
-      <label className="check-row">
-        <input
-          type="checkbox"
-          checked={defaults.requirePlanApproval}
-          onChange={(event) => save({ ...defaults, requirePlanApproval: event.target.checked })}
-        />
-        <span>Wait for me to approve the plan before any work starts</span>
-      </label>
-      <label className="check-row">
-        <input
-          type="checkbox"
-          checked={defaults.requireFinalApproval}
-          onChange={(event) => save({ ...defaults, requireFinalApproval: event.target.checked })}
-        />
-        <span>Wait for me to merge or open a pull request at the end</span>
-      </label>
-      <Input
-        label="Integration check command"
-        help="Run after the tasks are merged. Empty means the project's own command."
-        mono
-        value={defaults.checkCommand ?? ""}
-        onChange={(event) =>
-          save({
-            ...defaults,
-            checkCommand: event.target.value.trim() === "" ? null : event.target.value,
-          })
-        }
-      />
-    </Card>
-  );
+  return <p className="faint">Loading preferences…</p>;
 }
 
-function Pairing({ busy }: { busy: boolean }) {
-  const { client } = useRpc();
-  const toast = useToast();
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [code, setCode] = useState<{ code: string; expiresAt: string; urls: string[] } | null>(
-    null,
-  );
-
-  useEffect(() => {
-    client
-      .call("devices.list", {})
-      .then(setDevices)
-      .catch(() => setDevices([]));
-  }, [client]);
-
-  async function pair() {
-    try {
-      const result = await client.call("devices.createPairingCode", {});
-      setCode(result);
-    } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not create a pairing code",
-        message: error instanceof Error ? error.message : undefined,
-      });
-    }
-  }
-
-  async function revoke(deviceId: string) {
-    try {
-      await client.call("devices.revoke", { deviceId });
-      setDevices((current) => current.filter((device) => device.id !== deviceId));
-    } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not revoke the device",
-        message: error instanceof Error ? error.message : undefined,
-      });
-    }
-  }
-
+function SectionGlyph({ id }: { id: SectionId }) {
+  if (id === "team") return <Icon name="team" />;
+  if (id === "preferences") return <Icon name="sliders" />;
+  const paths: Record<"providers" | "routing" | "remote", ReactNode> = {
+    providers: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
+    routing: (
+      <>
+        <path d="m12 3 9 4.5-9 4.5-9-4.5z" />
+        <path d="m3 12 9 4.5 9-4.5" />
+        <path d="m3 16.5 9 4.5 9-4.5" />
+      </>
+    ),
+    remote: (
+      <>
+        <rect x="7" y="3" width="10" height="18" rx="2" />
+        <path d="M11 17.5h2" />
+      </>
+    ),
+  };
   return (
-    <Card title="Paired devices">
-      <p className="muted">
-        Enter a one-time code on the phone, or open the link here, to pair it with this computer.
-      </p>
-      <div className="pair">
-        <span className="pair__code mono">{code?.code ?? "———"}</span>
-        <Button variant="primary" icon="plus" loading={busy} onClick={() => void pair()}>
-          New pairing code
-        </Button>
-      </div>
-      {code !== null && (
-        <ul className="pair__urls">
-          {code.urls.map((url) => (
-            <li key={url}>
-              <a className="mono" href={url}>
-                {url}
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-      {devices.length === 0 ? (
-        <p className="faint">No devices paired yet.</p>
-      ) : (
-        <div className="devices">
-          {devices.map((device) => (
-            <div className="device" key={device.id}>
-              <Icon name="terminal" />
-              <span>{device.name}</span>
-              <span className="faint num">
-                {device.lastSeenAt === null
-                  ? "never used"
-                  : new Date(device.lastSeenAt).toLocaleDateString()}
-              </span>
-              <span className="spacer" />
-              <Button variant="ghost" icon="x" onClick={() => void revoke(device.id)}>
-                Revoke
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-    </Card>
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[id]}
+    </svg>
   );
 }

@@ -1,9 +1,5 @@
 import {
-  buildConductorPrompt,
-  buildSummaryPrompt,
   nextTeamActions,
-  TeamPlanSchema,
-  validateTeamPlan,
   type Project,
   type TeamAction,
   type TeamRun,
@@ -15,19 +11,18 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
 
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
-import {
-  buildAskAgentPrompt,
-  buildRosterSummary,
-  fallbackSummary,
-  runStructuredTurn,
-  type CheckOutput,
-} from "./teamPrompts.js";
 import { TeamReviewMergeRunner } from "./teamReviewMergeRunner.js";
 import { describeError, TeamSessionPool } from "./teamSessionPool.js";
+import {
+  executeAskAgentTurn,
+  generateConductorSummary,
+  runConductorPlanningTurn,
+} from "./teamStructuredTurn.js";
 import { TeamWorkerRunner } from "./teamWorkerRunner.js";
 
 export interface TeamRunDriverDeps {
@@ -43,6 +38,7 @@ export interface TeamRunDriverDeps {
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
   onTerminal?: (runId: string) => void;
+  logger?: Logger;
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
@@ -55,46 +51,25 @@ export class TeamRunDriver {
   private readonly pool: TeamSessionPool;
   private readonly workers: TeamWorkerRunner;
   private readonly reviewMerge: TeamReviewMergeRunner;
+  private readonly logger: Logger;
   private readonly controller = new AbortController();
   private readonly unregisterAsk: () => void;
   private readonly phases = new Set<Promise<void>>();
   private stopped = false;
   private planning = false;
   private planningRequested = false;
-  private planningPreserveMerged = false;
+  private planningPreserveMerged = true;
+  private preparing = false;
+  private prepared = false;
   private scheduling = false;
   private scheduleRequested = false;
   private integrating = false;
 
   constructor(private readonly deps: TeamRunDriverDeps) {
-    this.pool = new TeamSessionPool({
-      store: deps.store,
-      persistence: deps.persistence,
-      threads: deps.threads,
-      git: deps.git,
-      bridge: deps.bridge,
-      integration: deps.integration,
-      worktreesDir: deps.worktreesDir,
-      bridgeBaseUrl: deps.bridgeBaseUrl,
-    });
-    this.workers = new TeamWorkerRunner({
-      persistence: deps.persistence,
-      threads: deps.threads,
-      providers: deps.providers,
-      git: deps.git,
-      bridge: deps.bridge,
-      pool: this.pool,
-      getGlobalActiveSessions: deps.getGlobalActiveSessions,
-    });
-    this.reviewMerge = new TeamReviewMergeRunner({
-      store: deps.store,
-      persistence: deps.persistence,
-      threads: deps.threads,
-      git: deps.git,
-      bridge: deps.bridge,
-      integration: deps.integration,
-      pool: this.pool,
-    });
+    this.logger = deps.logger ?? getLogger("teams.driver");
+    this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
+    this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool });
+    this.reviewMerge = new TeamReviewMergeRunner({ ...deps, pool: this.pool, logger: this.logger });
     this.unregisterAsk = deps.bridge.registerRunAskHandler(deps.runId, (req) =>
       this.handleAskAgent(req),
     );
@@ -104,23 +79,30 @@ export class TeamRunDriver {
     return this.pool.activeSessionsByProfile();
   }
 
+  clearTaskVariant(taskId: string): void {
+    this.workers.clearVariant(taskId);
+  }
+
+  async closeTaskThreads(threadIds: readonly string[]): Promise<void> {
+    await Promise.all(threadIds.map((id) => this.pool.closeThread(id)));
+  }
+
   startPlanning(options: { preserveMerged?: boolean } = {}): void {
     if (this.isAborted()) return;
+    const preserve = options.preserveMerged ?? true;
     if (this.planning) {
-      // A reject/feedback request can land while the finished planning phase is still
-      // unwinding; queue it so the run never gets stuck in `planning`.
       this.planningRequested = true;
-      this.planningPreserveMerged = this.planningPreserveMerged || options.preserveMerged === true;
+      this.planningPreserveMerged = this.planningPreserveMerged || preserve;
       return;
     }
     this.planning = true;
     this.trackPhase(
-      this.runPlanning(options.preserveMerged === true).finally(() => {
+      this.runPlanning(preserve).finally(() => {
         this.planning = false;
         const queued = this.planningRequested && !this.isAborted();
         const preserveMerged = this.planningPreserveMerged;
         this.planningRequested = false;
-        this.planningPreserveMerged = false;
+        this.planningPreserveMerged = true;
         if (queued) this.startPlanning({ preserveMerged });
       }),
     );
@@ -142,7 +124,7 @@ export class TeamRunDriver {
   }
 
   kickScheduler(): void {
-    if (this.isAborted()) return;
+    if (this.isAborted() || this.preparing || !this.prepared) return;
     if (this.scheduling) {
       this.scheduleRequested = true;
       return;
@@ -168,29 +150,17 @@ export class TeamRunDriver {
     const ctx = this.loadActiveContext("planning");
     if (ctx === null) return;
     try {
-      const conductorId = this.ensureConductorThread(ctx.run, ctx.project);
-      const mcp = this.conductorMcp(ctx.run.id, conductorId);
-      const outcome = await runStructuredTurn({
+      const outcome = await runConductorPlanningTurn({
+        ...ctx,
+        store: this.deps.store,
+        persistence: this.deps.persistence,
         threads: this.deps.threads,
-        threadId: conductorId,
-        prompt: buildConductorPrompt({
-          goal: ctx.run.goal,
-          projectName: ctx.project.name,
-          checkCommand: ctx.run.options.checkCommand ?? ctx.project.checkCommand,
-          feedback: ctx.run.feedback,
-          previousPlan: ctx.run.plan,
-          roster: buildRosterSummary(ctx.run),
-        }),
-        tag: "chorus-plan",
-        schema: TeamPlanSchema,
-        mcpServers: mcp.mcpServers,
+        pool: this.pool,
         signal: this.controller.signal,
-        validate: validateTeamPlan,
       });
       if (this.isAborted()) return;
       if (!outcome.ok) {
-        if (!outcome.interrupted)
-          this.failRun(`Conductor failed to produce a valid plan: ${outcome.reason}`);
+        this.failRun(`Conductor failed to produce a valid plan: ${outcome.reason}`);
         return;
       }
       const nextStatus = ctx.run.options.requirePlanApproval ? "awaiting_plan_approval" : "running";
@@ -207,16 +177,23 @@ export class TeamRunDriver {
   }
 
   private async prepareAndKickScheduler(abortDanglingMerge: boolean): Promise<void> {
+    if (this.preparing) return;
     const ctx = this.loadActiveContext("running");
     if (ctx === null) return;
+    this.preparing = true;
     try {
       await this.deps.integration.ensureIntegrationWorktree(ctx.run, ctx.project.path);
-      if (abortDanglingMerge)
+      if (abortDanglingMerge) {
         await this.deps.integration.abortDanglingMerge(ctx.run, ctx.project.path);
+      }
+      this.prepared = true;
     } catch (error) {
-      if (!this.isAborted())
+      if (!this.isAborted()) {
         this.failRun(`Could not prepare integration worktree: ${describeError(error)}`);
+      }
       return;
+    } finally {
+      this.preparing = false;
     }
     this.kickScheduler();
   }
@@ -315,7 +292,28 @@ export class TeamRunDriver {
         this.controller.signal,
       );
       if (this.isAborted()) return;
-      const summary = await this.generateFinalSummary(ctx.run, ctx.project, tasks, checkOutput);
+
+      if (checkOutput !== null && !checkOutput.passed) {
+        if (!ctx.run.options.requireFinalApproval) {
+          this.failRun(`Integration check "${checkOutput.command}" failed after fixer attempts`);
+          return;
+        }
+        this.deps.persistence.postSystem(
+          ctx.run.id,
+          `Warning: integration check \`${checkOutput.command}\` failed after fixer attempts. Review before approving.`,
+        );
+      }
+
+      const summary = await generateConductorSummary({
+        ...ctx,
+        tasks,
+        checkOutput,
+        store: this.deps.store,
+        persistence: this.deps.persistence,
+        threads: this.deps.threads,
+        pool: this.pool,
+        signal: this.controller.signal,
+      });
       if (this.isAborted()) return;
 
       const nextStatus = ctx.run.options.requireFinalApproval
@@ -327,91 +325,32 @@ export class TeamRunDriver {
         status: nextStatus,
         failure: null,
       }));
-      if (nextStatus === "completed") await this.cleanupOnTerminal();
+      if (nextStatus === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
     } catch (error) {
       if (!this.isAborted()) this.failRun(`Integration failed: ${describeError(error)}`);
     }
   }
 
-  private async generateFinalSummary(
-    run: TeamRun,
-    project: Project,
-    tasks: readonly TeamTask[],
-    checkOutput: CheckOutput | null,
-  ): Promise<string> {
-    const conductorId = this.ensureConductorThread(run, project);
-    const mcp = this.conductorMcp(run.id, conductorId);
-    const outcome = await this.deps.threads.runTeamTurn(
-      conductorId,
-      {
-        text: buildSummaryPrompt({
-          goal: run.goal,
-          tasks: tasks.map((t) => ({
-            title: t.planned.title,
-            status: t.status,
-            summary: t.result?.summary ?? t.escalation,
-          })),
-          checkOutput,
-        }),
-        attachments: [],
-      },
-      { mcpServers: mcp.mcpServers, signal: this.controller.signal },
+  private handleAskAgent(request: AskAgentRequest): Promise<string> {
+    const task = (async () => {
+      if (this.isAborted()) throw new Error("Team run is no longer active");
+      return executeAskAgentTurn({
+        runId: this.deps.runId,
+        request,
+        store: this.deps.store,
+        persistence: this.deps.persistence,
+        threads: this.deps.threads,
+        pool: this.pool,
+        signal: AbortSignal.any([this.controller.signal, request.signal]),
+      });
+    })();
+    this.trackPhase(
+      task.then(
+        () => undefined,
+        () => undefined,
+      ),
     );
-    return outcome.status === "completed" && outcome.finalText.trim() !== ""
-      ? outcome.finalText.trim()
-      : fallbackSummary(run.goal, tasks, checkOutput);
-  }
-
-  private async handleAskAgent(request: AskAgentRequest): Promise<string> {
-    if (this.isAborted()) throw new Error("Team run is no longer active");
-    const target = this.deps.store.getThread(request.targetThreadId);
-    if (target === null || target.team?.runId !== this.deps.runId) {
-      throw new Error(`Thread "${request.targetThreadId}" does not belong to this run`);
-    }
-    const signal = AbortSignal.any([this.controller.signal, request.signal]);
-    const outcome = await this.deps.threads.runTeamTurn(
-      request.targetThreadId,
-      { text: buildAskAgentPrompt(request.fromLabel, request.question), attachments: [] },
-      { signal },
-    );
-    if (outcome.status !== "completed") {
-      throw new Error(outcome.failure?.message ?? `target agent turn ${outcome.status}`);
-    }
-    return outcome.finalText.trim();
-  }
-
-  private ensureConductorThread(run: TeamRun, project: Project): string {
-    if (
-      run.conductorThreadId !== null &&
-      this.deps.store.getThread(run.conductorThreadId) !== null
-    ) {
-      return run.conductorThreadId;
-    }
-    const { thread } = this.pool.openAgentThread({
-      runId: run.id,
-      projectId: project.id,
-      taskId: null,
-      role: "conductor",
-      title: `Conductor: ${run.goal.slice(0, 48)}`,
-      modelRef: run.options.conductor,
-      mode: "plan",
-      worktree: null,
-    });
-    this.deps.persistence.updateRun(run.id, (current) => ({
-      ...current,
-      conductorThreadId: thread.id,
-    }));
-    return thread.id;
-  }
-
-  private conductorMcp(runId: string, threadId: string) {
-    return this.pool.mcpForThread({
-      runId,
-      taskId: null,
-      threadId,
-      role: "conductor",
-      label: "Conductor",
-    });
+    return task;
   }
 
   private loadActiveContext(expected: TeamRunStatus): { run: TeamRun; project: Project } | null {
@@ -427,20 +366,33 @@ export class TeamRunDriver {
   }
 
   private failRun(reason: string): void {
+    if (this.controller.signal.aborted) return;
+    this.controller.abort();
     this.deps.persistence.updateRun(this.deps.runId, (current) => ({
       ...current,
       status: "failed",
       failure: { class: "provider_error", message: reason.slice(0, 4096), retryable: true },
     }));
-    void this.cleanupOnTerminal();
+    this.trackPhase(
+      this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {
+        this.logger.warn("team run failure cleanup failed", { runId: this.deps.runId, error });
+      }),
+    );
   }
 
-  private async cleanupOnTerminal(): Promise<void> {
+  private async cleanupOnTerminal(opts: { removeWorktrees: boolean }): Promise<void> {
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
-    await this.pool.closeAllThreads();
     const run = this.deps.persistence.getRun(this.deps.runId);
+    if (opts.removeWorktrees && run !== null) {
+      await this.pool.interruptRunThreads(run.id, run.projectId);
+    }
+    await this.pool.closeAllThreads();
     if (run?.conductorThreadId) await this.pool.closeThread(run.conductorThreadId);
+    if (opts.removeWorktrees && run !== null) {
+      const project = this.deps.store.getProject(run.projectId);
+      if (project !== null) await this.pool.cleanupRunWorktrees(run, project.path);
+    }
     this.deps.onTerminal?.(this.deps.runId);
   }
 

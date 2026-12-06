@@ -53,6 +53,7 @@ export interface RpcClient {
   onStateChange(listener: (state: ConnectionState) => void): () => void;
   call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promise<RpcResult<M>>;
   subscribe(topic: Topic, handlers: SubscriptionHandlers): () => void;
+  setToken(token: string): void;
   close(): void;
 }
 
@@ -125,7 +126,7 @@ function parseFrame(data: unknown): ServerFrame | undefined {
 }
 
 export function createRpcClient(options: Options): RpcClient {
-  const url = socketUrl(options.url, options.token);
+  let activeUrl = socketUrl(options.url, options.token);
   const openSocket = options.createSocket ?? ((address: string) => new WebSocket(address));
   const timers = options.timers ?? defaultTimers;
   const random = options.random ?? Math.random;
@@ -291,7 +292,7 @@ export function createRpcClient(options: Options): RpcClient {
   function connect() {
     let current: WebSocketLike;
     try {
-      current = openSocket(url);
+      current = openSocket(activeUrl);
     } catch {
       scheduleReconnect();
       return;
@@ -359,6 +360,23 @@ export function createRpcClient(options: Options): RpcClient {
     };
   }
 
+  function setToken(token: string) {
+    if (state === "closed") return;
+    activeUrl = socketUrl(options.url, token);
+    clear(reconnect);
+    reconnect = undefined;
+    failures = 0;
+    if (socket !== undefined) {
+      const current = socket;
+      detach(current);
+      current.close();
+    }
+    const error = new RpcError("disconnected", "Reconnecting with updated credentials");
+    for (const id of pending.keys()) takeCall(id)?.reject(error);
+    setState("connecting");
+    connect();
+  }
+
   function close() {
     if (state === "closed") return;
     clear(reconnect);
@@ -386,6 +404,7 @@ export function createRpcClient(options: Options): RpcClient {
     },
     call,
     subscribe,
+    setToken,
     close,
   };
 }

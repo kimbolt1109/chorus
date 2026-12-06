@@ -1,10 +1,40 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+
+import { CodeBlock } from "@/ui/display/CodeBlock";
+
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const SINGLE_COL_SEP_RE = /^\s*\|\s*:?-{3,}:?\s*\|\s*$/;
+
+function isTableDelimiter(headerLine: string, sepLine: string | undefined): boolean {
+  if (sepLine === undefined || !headerLine.includes("|")) return false;
+  return TABLE_SEP_RE.test(sepLine) || SINGLE_COL_SEP_RE.test(sepLine);
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function parseAlignments(sepLine: string): (CSSProperties["textAlign"] | undefined)[] {
+  return splitTableRow(sepLine).map((cell) => {
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    if (left) return "left";
+    return undefined;
+  });
+}
+
+function isClosingFence(line: string, markerChar: string, markerLen: number): boolean {
+  const escaped = markerChar === "`" ? "`" : "~";
+  return new RegExp(`^ {0,3}${escaped}{${markerLen},}\\s*$`).test(line);
+}
 
 /**
  * A small, safe markdown renderer for agent prose. It builds React elements directly, so
- * untrusted text can never become markup. Covers what coding agents emit in practice:
- * paragraphs, headings, ordered and unordered lists, fenced code blocks, blockquotes,
- * and inline code, strong, emphasis and links.
+ * untrusted text can never become markup. Covers paragraphs, headings, ordered and unordered
+ * lists, GFM tables, fenced code blocks (Shiki), blockquotes, and inline formatting.
  */
 export function renderMarkdown(markdown: string): ReactNode[] {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
@@ -19,21 +49,23 @@ export function renderMarkdown(markdown: string): ReactNode[] {
       continue;
     }
 
-    const fence = /^ {0,3}(`{3,}|~{3,})\s*([\w+-]*)\s*$/.exec(line);
+    const fence = /^ {0,3}(`{3,}|~{3,})\s*([\w.+-]*)\s*$/.exec(line);
     if (fence !== null) {
-      const marker = fence[1] ?? "";
+      const marker = fence[1] ?? "```";
+      const markerChar = marker[0] ?? "`";
       const language = fence[2] ?? "";
       const code: string[] = [];
       index += 1;
-      while (index < lines.length && !(lines[index] ?? "").startsWith(marker)) {
+      while (
+        index < lines.length &&
+        !isClosingFence(lines[index] ?? "", markerChar, marker.length)
+      ) {
         code.push(lines[index] ?? "");
         index += 1;
       }
-      index += 1; // the closing fence, or past the end for an unterminated block
+      index += 1;
       blocks.push(
-        <pre className="codeblock__pre" data-lang={language || undefined} key={blocks.length}>
-          <code>{code.join("\n")}</code>
-        </pre>,
+        <CodeBlock code={code.join("\n")} language={language || undefined} key={blocks.length} />,
       );
       continue;
     }
@@ -44,6 +76,55 @@ export function renderMarkdown(markdown: string): ReactNode[] {
       const Heading = `h${Math.min(level + 1, 6)}` as "h3";
       blocks.push(<Heading key={blocks.length}>{inline(heading[2] ?? "")}</Heading>);
       index += 1;
+      continue;
+    }
+
+    if (isTableDelimiter(line, lines[index + 1])) {
+      const headers = splitTableRow(line);
+      const alignments = parseAlignments(lines[index + 1] ?? "");
+      index += 2;
+      const bodyRows: string[][] = [];
+      while (
+        index < lines.length &&
+        (lines[index] ?? "").trim() !== "" &&
+        (lines[index] ?? "").includes("|")
+      ) {
+        bodyRows.push(splitTableRow(lines[index] ?? ""));
+        index += 1;
+      }
+      blocks.push(
+        <div className="md-table-wrap" key={blocks.length}>
+          <table className="md-table">
+            <thead>
+              <tr>
+                {headers.map((cell, col) => (
+                  <th
+                    key={col}
+                    scope="col"
+                    style={alignments[col] ? { textAlign: alignments[col] } : undefined}
+                  >
+                    {inline(cell)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {headers.map((_, col) => (
+                    <td
+                      key={col}
+                      style={alignments[col] ? { textAlign: alignments[col] } : undefined}
+                    >
+                      {inline(row[col] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
 
@@ -64,9 +145,10 @@ export function renderMarkdown(markdown: string): ReactNode[] {
       while (index < lines.length) {
         const current = /^ {0,3}([-*+]|\d+[.)])\s+(.*)$/.exec(lines[index] ?? "");
         if (current === null) break;
+        const itemOrdered = /\d/.test(current[1] ?? "");
+        if (itemOrdered !== ordered) break;
         const body = [current[2] ?? ""];
         index += 1;
-        // Continuation lines are indented under the bullet.
         while (
           index < lines.length &&
           /^\s{2,}\S/.test(lines[index] ?? "") &&
@@ -89,7 +171,8 @@ export function renderMarkdown(markdown: string): ReactNode[] {
       (lines[index] ?? "").trim() !== "" &&
       !/^(#{1,6}\s| {0,3}(`{3,}|~{3,})| {0,3}>\s?| {0,3}([-*+]|\d+[.)])\s+)/.test(
         lines[index] ?? "",
-      )
+      ) &&
+      !isTableDelimiter(lines[index] ?? "", lines[index + 1])
     ) {
       paragraph.push(lines[index] ?? "");
       index += 1;
@@ -104,7 +187,7 @@ export function renderMarkdown(markdown: string): ReactNode[] {
 export function inline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   const pattern =
-    /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\s][^*]*\*)|(_[^_\s][^_]*_)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
+    /(`[^`]+`)|(\*\*[^*\s](?:[^*]*[^*\s])?\*\*)|((?<![\p{L}\p{N}_])__[^_\s](?:[^_]*[^_\s])?__(?![\p{L}\p{N}_]))|(\*[^*\s](?:[^*]*[^*\s])?\*)|((?<![\p{L}\p{N}_])_[^_\s](?:[^_]*[^_\s])?_(?![\p{L}\p{N}_]))|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/gu;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const start = match.index;

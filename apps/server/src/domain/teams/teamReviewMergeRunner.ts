@@ -15,12 +15,13 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
 
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { TeamPersistence } from "./teamPersistence.js";
-import { runStructuredTurn } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
+import { runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface TeamReviewMergeRunnerDeps {
   store: Store;
@@ -30,13 +31,18 @@ export interface TeamReviewMergeRunnerDeps {
   bridge: TeamBridge;
   integration: TeamIntegration;
   pool: TeamSessionPool;
+  logger?: Logger;
 }
 
 type StartReviewsAction = Extract<TeamAction, { type: "start_reviews" }>;
 
 /** Executes review rounds, worker fix turns (`send_back`), and task branch merges. */
 export class TeamReviewMergeRunner {
-  constructor(private readonly deps: TeamReviewMergeRunnerDeps) {}
+  private readonly logger: Logger;
+
+  constructor(private readonly deps: TeamReviewMergeRunnerDeps) {
+    this.logger = deps.logger ?? getLogger("teams.reviewMerge");
+  }
 
   dispatchReviews(
     run: TeamRun,
@@ -123,104 +129,140 @@ export class TeamReviewMergeRunner {
     action: StartReviewsAction,
     signal: AbortSignal,
   ): Promise<void> {
-    const workerThread =
-      task.activeThreadId === null ? null : this.deps.store.getThread(task.activeThreadId);
-    const baseRef = workerThread?.worktree?.baseRef ?? run.baseRef ?? "HEAD";
-    const previousIssues =
-      action.round > 1
-        ? mergeIssues(task.verdicts.filter((verdict) => verdict.round === action.round - 1))
-        : [];
-    const result = task.result;
-    if (result === null) {
-      for (const reviewer of action.reviewers) {
-        this.deps.pool.decrement("reviewers", reviewer.ref.profileId);
-      }
-      this.deps.pool.escalateTask(run.id, task.id, "Cannot review task without a worker result");
-      return;
-    }
+    const slots = action.reviewers.map((reviewer) => ({
+      profileId: reviewer.ref.profileId,
+      released: false,
+    }));
+    const releaseSlot = (index: number): void => {
+      const slot = slots[index];
+      if (slot === undefined || slot.released) return;
+      slot.released = true;
+      this.deps.pool.decrement("reviewers", slot.profileId);
+    };
 
-    const errors: string[] = [];
-    await Promise.all(
-      action.reviewers.map(async (reviewer) => {
-        const thread = this.deps.threads.createTeamThread({
-          projectId: project.id,
-          profileId: reviewer.ref.profileId,
-          model: { model: reviewer.ref.model, effort: reviewer.ref.effort },
-          mode: "plan",
-          title: `Reviewer R${action.round}: ${task.planned.title}`,
-          worktree: workerThread?.worktree ?? null,
-          team: { runId: run.id, taskId: task.id, role: "reviewer" },
-        });
-        const mcp = this.deps.pool.mcpForThread({
+    try {
+      const workerThread =
+        task.activeThreadId === null ? null : this.deps.store.getThread(task.activeThreadId);
+      const baseRef = workerThread?.worktree?.baseRef ?? run.baseRef ?? "HEAD";
+      const previousIssues =
+        action.round > 1
+          ? mergeIssues(task.verdicts.filter((verdict) => verdict.round === action.round - 1))
+          : [];
+      const result = task.result;
+      if (result === null) {
+        this.deps.pool.escalateTask(run.id, task.id, "Cannot review task without a worker result");
+        return;
+      }
+
+      const errors: string[] = [];
+      await Promise.all(
+        action.reviewers.map(async (reviewer, index) => {
+          let threadId: string | null = null;
+          try {
+            const thread = this.deps.threads.createTeamThread({
+              projectId: project.id,
+              profileId: reviewer.ref.profileId,
+              model: { model: reviewer.ref.model, effort: reviewer.ref.effort },
+              mode: "plan",
+              title: `Reviewer R${action.round}: ${task.planned.title}`,
+              worktree: workerThread?.worktree ?? null,
+              team: { runId: run.id, taskId: task.id, role: "reviewer" },
+            });
+            threadId = thread.id;
+            const mcp = this.deps.pool.mcpForThread({
+              runId: run.id,
+              taskId: task.id,
+              threadId: thread.id,
+              role: "reviewer",
+              label: thread.title,
+            });
+            const outcome = await runStructuredTurn({
+              threads: this.deps.threads,
+              threadId: thread.id,
+              prompt: buildReviewerPrompt({
+                task: task.planned,
+                result,
+                baseRef,
+                round: action.round,
+                previousIssues,
+                checkOutput: null,
+              }),
+              tag: "chorus-verdict",
+              schema: VerdictBlockSchema,
+              mcpServers: mcp.mcpServers,
+              signal,
+            });
+            if (!outcome.ok) {
+              if (!signal.aborted) {
+                errors.push(`${reviewer.ref.profileId}: ${outcome.reason}`);
+              }
+              return;
+            }
+            const verdict: ReviewVerdict = {
+              id: this.deps.persistence.idGenerator(),
+              taskId: task.id,
+              round: action.round,
+              reviewer: reviewer.ref,
+              threadId: thread.id,
+              independent: reviewer.independent,
+              at: this.deps.persistence.clock(),
+              ...outcome.value,
+            };
+            this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+              ...current,
+              verdicts: [...current.verdicts, verdict],
+            }));
+          } catch (error) {
+            if (!signal.aborted) {
+              errors.push(`${reviewer.ref.profileId}: ${describeError(error)}`);
+            }
+          } finally {
+            releaseSlot(index);
+            if (threadId !== null) await this.deps.pool.closeThread(threadId);
+          }
+        }),
+      );
+
+      if (signal.aborted) return;
+      const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
+      const roundVerdicts = latest?.verdicts.filter((v) => v.round === action.round) ?? [];
+      if (errors.length > 0 || roundVerdicts.length < action.reviewers.length) {
+        const detail = errors.join("; ") || "incomplete review panel";
+        const reason = `Review round ${action.round} incomplete (${roundVerdicts.length}/${action.reviewers.length} verdicts): ${detail}`;
+        this.logger.warn("review round failed or lost reviewer coverage", {
           runId: run.id,
           taskId: task.id,
-          threadId: thread.id,
-          role: "reviewer",
-          label: thread.title,
+          round: action.round,
+          expected: action.reviewers.length,
+          received: roundVerdicts.length,
+          errors,
         });
+        this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
+        this.deps.pool.escalateTask(run.id, task.id, reason);
+        return;
+      }
 
-        try {
-          const outcome = await runStructuredTurn({
-            threads: this.deps.threads,
-            threadId: thread.id,
-            prompt: buildReviewerPrompt({
-              task: task.planned,
-              result,
-              baseRef,
-              round: action.round,
-              previousIssues,
-              checkOutput: null,
-            }),
-            tag: "chorus-verdict",
-            schema: VerdictBlockSchema,
-            mcpServers: mcp.mcpServers,
-            signal,
-          });
-          if (!outcome.ok) {
-            if (!signal.aborted && !outcome.interrupted) {
-              errors.push(`${reviewer.ref.profileId}: ${outcome.reason}`);
-            }
-            return;
-          }
-          const verdict: ReviewVerdict = {
-            id: this.deps.persistence.idGenerator(),
-            taskId: task.id,
-            round: action.round,
-            reviewer: reviewer.ref,
-            threadId: thread.id,
-            independent: reviewer.independent,
-            at: this.deps.persistence.clock(),
-            ...outcome.value,
-          };
-          this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-            ...current,
-            verdicts: [...current.verdicts, verdict],
-          }));
-        } catch (error) {
-          errors.push(`${reviewer.ref.profileId}: ${describeError(error)}`);
-        } finally {
-          this.deps.pool.decrement("reviewers", reviewer.ref.profileId);
-          await this.deps.pool.closeThread(thread.id);
-        }
-      }),
-    );
-
-    if (signal.aborted) return;
-    const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
-    const roundVerdicts = latest?.verdicts.filter((v) => v.round === action.round) ?? [];
-    if (roundVerdicts.length === 0) {
-      this.deps.pool.escalateTask(
-        run.id,
-        task.id,
-        `Review round ${action.round} failed: ${errors.join("; ") || "no verdicts"}`,
-      );
-      return;
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "reviewed",
+      }));
+    } catch (error) {
+      if (!signal.aborted) {
+        const reason = `Review round ${action.round} failed: ${describeError(error)}`;
+        this.logger.warn("review round threw unexpectedly", {
+          runId: run.id,
+          taskId: task.id,
+          round: action.round,
+          error,
+        });
+        this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
+        this.deps.pool.escalateTask(run.id, task.id, reason);
+      }
+    } finally {
+      for (let i = 0; i < slots.length; i += 1) {
+        releaseSlot(i);
+      }
     }
-
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      status: "reviewed",
-    }));
   }
 
   private async runSendBack(
@@ -254,9 +296,10 @@ export class TeamReviewMergeRunner {
         mcpServers: mcp.mcpServers,
         signal,
         acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(mcp.token),
+        clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(mcp.token),
       });
       if (!outcome.ok) {
-        if (!signal.aborted && !outcome.interrupted) {
+        if (!signal.aborted) {
           this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${outcome.reason}`);
         }
         return;
@@ -269,6 +312,7 @@ export class TeamReviewMergeRunner {
           `team(${run.id}): ${task.planned.id} review round ${task.reviewRound} fixes`,
         );
       }
+      if (signal.aborted) return;
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
@@ -294,6 +338,7 @@ export class TeamReviewMergeRunner {
         await Promise.all(
           task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
         );
+        await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
         this.deps.persistence.updateTask(run.id, task.id, (current) => ({
           ...current,
           status: "merged",

@@ -1,0 +1,140 @@
+import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page, TestInfo } from "@playwright/test";
+
+export interface E2EState {
+  baseURL: string;
+  repoRoot: string;
+}
+
+export function readE2EState(): E2EState {
+  const { CHORUS_E2E_ORIGIN: baseURL, CHORUS_E2E_REPOS: repoRoot } = process.env;
+  if (!baseURL || !repoRoot) throw new Error("Playwright E2E environment is incomplete");
+  return { baseURL, repoRoot };
+}
+
+export function createGitRepo(testInfo: TestInfo): string {
+  const state = readE2EState();
+  const path = join(state.repoRoot, `${testInfo.workerIndex}-${randomBytes(6).toString("hex")}`);
+  mkdirSync(path, { recursive: true });
+  const git = (args: string[]) =>
+    execFileSync("git", args, { cwd: path, stdio: "ignore", windowsHide: true });
+  git(["init", "--initial-branch=main"]);
+  git(["config", "user.name", "Chorus E2E"]);
+  git(["config", "user.email", "chorus-e2e@example.invalid"]);
+  writeFileSync(join(path, "README.md"), "# E2E workspace\n");
+  git(["add", "README.md"]);
+  git(["commit", "-m", "Initial workspace"]);
+  return path;
+}
+
+export async function openApp(page: Page): Promise<E2EState> {
+  const state = readE2EState();
+  const token = process.env.CHORUS_E2E_TOKEN;
+  if (!token) throw new Error("CHORUS_E2E_TOKEN is missing");
+  await page.goto(`${state.baseURL}/#token=${encodeURIComponent(token)}`);
+  await page.getByRole("button", { name: "Add project" }).waitFor({ state: "visible" });
+  return state;
+}
+
+export async function addProject(page: Page, path: string, name: string): Promise<void> {
+  await page.getByRole("button", { name: "Add project" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add project" });
+  await dialog.getByLabel("Project path").fill(path);
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByRole("button", { name: "Add project" }).click();
+  await dialog.waitFor({ state: "detached" });
+}
+
+export async function createReplayThread(
+  page: Page,
+  title: string,
+  isolated = false,
+): Promise<void> {
+  await page.getByRole("main").getByRole("button", { name: "New thread" }).click();
+  const dialog = page.getByRole("dialog", { name: "New thread" });
+  await dialog.getByLabel("Provider").selectOption("replay");
+  await dialog.getByLabel("Title").fill(title);
+  if (isolated) {
+    await dialog.getByRole("switch", { name: /Use a separate worktree/ }).click();
+  }
+  await dialog.getByRole("button", { name: "Create thread" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("log", { name: "Conversation transcript" }).waitFor({ state: "visible" });
+}
+
+export async function configureReplayTeamDefaults(
+  page: Page,
+  reviewersPerTask: number,
+): Promise<void> {
+  const token = process.env.CHORUS_E2E_TOKEN;
+  if (!token) throw new Error("CHORUS_E2E_TOKEN is missing");
+  await page.evaluate(
+    async ({ sessionToken, reviewersPerTask }) => {
+      const model = { profileId: "replay", model: "replay-fast" };
+      const teamDefaults = {
+        conductor: model,
+        routing: {
+          easy: [model],
+          medium: [model],
+          hard: [model],
+          hardest: [model],
+          reviewers: [{ profileId: "replay", model: "replay-slow" }],
+          judges: [model],
+        },
+        maxParallel: 2,
+        reviewersPerTask,
+        maxReviewRounds: 1,
+        passScore: 80,
+        requirePlanApproval: true,
+        requireFinalApproval: true,
+        checkCommand: null,
+        usageCutoffPercent: 100,
+      };
+      await new Promise<void>((resolve, reject) => {
+        const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        const socket = new WebSocket(
+          `${protocol}//${location.host}/ws?token=${encodeURIComponent(sessionToken)}`,
+        );
+        const timeout = window.setTimeout(() => {
+          socket.close();
+          reject(new Error("Preferences setup timed out"));
+        }, 10_000);
+        socket.onopen = () =>
+          socket.send(
+            JSON.stringify({
+              t: "req",
+              id: 1,
+              method: "preferences.update",
+              params: { patch: { teamDefaults } },
+            }),
+          );
+        socket.onerror = () => {
+          window.clearTimeout(timeout);
+          reject(new Error("Preferences setup socket failed"));
+        };
+        socket.onmessage = (event) => {
+          const frame = JSON.parse(String(event.data)) as { t?: string; id?: number; ok?: boolean };
+          if (frame.id !== 1 || (frame.t !== "res" && frame.t !== "err")) return;
+          window.clearTimeout(timeout);
+          socket.close();
+          if (frame.t === "res" && frame.ok) resolve();
+          else reject(new Error("Could not configure replay team defaults"));
+        };
+      });
+    },
+    { sessionToken: token, reviewersPerTask },
+  );
+}
+
+export async function proposeTeamPlan(page: Page, project: string, goal: string) {
+  await page.getByRole("button", { name: "New team run" }).click();
+  const dialog = page.getByRole("dialog", { name: "New team run" });
+  await dialog.getByLabel("Project", { exact: true }).selectOption({ label: project });
+  await dialog.getByLabel("Goal").fill(goal);
+  await dialog.getByRole("button", { name: "Create team run" }).click();
+  await dialog.waitFor({ state: "detached" });
+  return page.getByRole("region", { name: "Plan approval" });
+}

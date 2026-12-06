@@ -1,5 +1,6 @@
 import {
   ConflictError,
+  isReadOnlyTeamRole,
   NotFoundError,
   type ModelSelection,
   type PermissionMode,
@@ -54,6 +55,7 @@ export class ThreadSessionManager {
 
   private readonly runtimes = new Map<string, ThreadRuntime>();
   private shuttingDown = false;
+  private shutdownTask: Promise<void> | null = null;
 
   constructor(deps: ThreadSessionManagerDeps) {
     this.store = deps.store;
@@ -79,6 +81,7 @@ export class ThreadSessionManager {
   }
 
   async send(thread: Thread, input: TurnInput, delivery: DeliveryMode): Promise<{ runId: string }> {
+    if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     const runtime = this.getOrCreateRuntime(thread.id);
 
     if (
@@ -121,6 +124,7 @@ export class ThreadSessionManager {
     input: TurnInput,
     options?: TeamTurnOptions,
   ): Promise<TeamTurnOutcome> {
+    if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     if (options?.signal?.aborted === true) {
       const run = this.queueStore.createInterruptedRun(thread, input);
       return Promise.resolve(interruptedOutcome(run.id));
@@ -188,6 +192,19 @@ export class ThreadSessionManager {
     if (existing.status !== "open") {
       throw new ConflictError(`Request "${requestId}" is already ${existing.status}`);
     }
+    if (
+      existing.request.kind === "approval" &&
+      isReadOnlyTeamRole(this.store.getThread(threadId)?.team?.role) &&
+      decision.type !== "decline"
+    ) {
+      const chosen =
+        decision.type === "option"
+          ? existing.request.options.find(({ id }) => id === decision.optionId)
+          : undefined;
+      if (chosen?.kind !== "reject_once" && chosen?.kind !== "reject_always") {
+        throw new ConflictError("Reviewers and judges cannot accept tool approvals in Plan mode");
+      }
+    }
 
     const runtime = this.runtimes.get(threadId);
     if (runtime?.session === null || runtime?.session === undefined) {
@@ -225,7 +242,7 @@ export class ThreadSessionManager {
     }
   }
 
-  markPendingFork(threadId: string, parentNativeSessionId: string): void {
+  markPendingFork(threadId: string, parentNativeSessionId: string | null): void {
     this.getOrCreateRuntime(threadId).pendingForkNativeSessionId = parentNativeSessionId;
   }
 
@@ -252,18 +269,20 @@ export class ThreadSessionManager {
       runtime.active.openAbort?.abort();
     }
     await this.runner.closeSession(runtime);
+    await runtime.starting;
     if (runtime.active !== null && !runtime.active.settled) {
       this.runner.finishNow(runtime, runtime.active, "interrupted", null, true);
     }
     runtime.paragraphBuffer.clear();
   }
 
-  async shutdown(): Promise<void> {
+  shutdown(): Promise<void> {
+    if (this.shutdownTask !== null) return this.shutdownTask;
     this.shuttingDown = true;
     const all = [...this.runtimes.values()];
     this.runtimes.clear();
 
-    await Promise.allSettled(
+    this.shutdownTask = Promise.allSettled(
       all.map(async (runtime) => {
         this.resolveAndDropQueue(runtime);
         if (runtime.active !== null && !runtime.active.settled) {
@@ -271,9 +290,16 @@ export class ThreadSessionManager {
           runtime.active.openAbort?.abort();
         }
         await this.runner.closeSession(runtime);
+        await runtime.starting;
         runtime.paragraphBuffer.clear();
       }),
-    );
+    ).then((results) => {
+      const errors = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      );
+      if (errors.length > 0) throw new AggregateError(errors, "Could not stop all thread sessions");
+    });
+    return this.shutdownTask;
   }
 
   private getOrCreateRuntime(threadId: string): ThreadRuntime {
@@ -286,6 +312,7 @@ export class ThreadSessionManager {
         sessionCwd: null,
         sessionSystemPrompt: null,
         sessionMcpKey: "",
+        sessionNeedsHistory: false,
         eventsTask: null,
         pendingForkNativeSessionId: null,
         active: null,
@@ -294,7 +321,7 @@ export class ThreadSessionManager {
           getMode: () => this.projects.getPreferences().streaming,
           onFlush: (runId, item) => persistFlushedItem(this.unitOfWork, threadId, runId, item),
         }),
-        draining: false,
+        starting: null,
         deleted: false,
       };
       this.runtimes.set(threadId, runtime);
@@ -303,7 +330,13 @@ export class ThreadSessionManager {
   }
 
   private async drainQueue(runtime: ThreadRuntime): Promise<void> {
-    if (runtime.draining || runtime.active !== null || runtime.deleted || this.shuttingDown) return;
+    if (
+      runtime.starting !== null ||
+      runtime.active !== null ||
+      runtime.deleted ||
+      this.shuttingDown
+    )
+      return;
     const next = runtime.queue.shift();
     if (next === undefined) return;
     next.cleanupQueueAbort?.();
@@ -315,7 +348,6 @@ export class ThreadSessionManager {
       return;
     }
 
-    runtime.draining = true;
     const active = createActiveTurn(
       run.id,
       thread.model,
@@ -325,11 +357,13 @@ export class ThreadSessionManager {
     );
     runtime.active = active;
     this.queueStore.markStarting(thread.id, run.id, runtime.queue.length);
+    const starting = Promise.resolve().then(() => this.runner.startRun(runtime, next, active));
+    runtime.starting = starting;
 
     try {
-      await this.runner.startRun(runtime, next, active);
+      await starting;
     } finally {
-      runtime.draining = false;
+      runtime.starting = null;
       if (
         runtime.active === null &&
         runtime.queue.length > 0 &&

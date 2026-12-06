@@ -67,7 +67,12 @@ describe("nextTeamActions: reviews (rule e)", () => {
       options: { routing: routingTable({ reviewers: [OPUS] }) },
     });
     expect(nextTeamActions(input)).toEqual([
-      { type: "mark_task", taskId: "a", status: "escalated", reason: "no reviewer with quota" },
+      {
+        type: "mark_task",
+        taskId: "a",
+        status: "escalated",
+        reason: "no read-only reviewer on a different provider",
+      },
     ]);
   });
 

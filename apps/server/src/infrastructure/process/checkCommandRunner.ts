@@ -117,7 +117,7 @@ function resolveShell(
   command: string,
 ): { command: string; args: string[]; windowsVerbatimArguments?: boolean } {
   if (platform === "win32") {
-    const comspec = env["ComSpec"] ?? env["COMSPEC"] ?? "cmd.exe";
+    const comspec = findEnvCaseInsensitive(env, "comspec") ?? "cmd.exe";
     return {
       command: comspec,
       args: ["/d", "/s", "/c", `"${command}"`],
@@ -125,6 +125,19 @@ function resolveShell(
     };
   }
   return { command: "/bin/sh", args: ["-c", command] };
+}
+
+function findEnvCaseInsensitive(
+  env: Record<string, string | undefined>,
+  target: string,
+): string | undefined {
+  const lower = target.toLowerCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === lower && value !== undefined && value.trim() !== "") {
+      return value;
+    }
+  }
+  return undefined;
 }
 
 function appendBounded(existing: Buffer, chunk: Buffer, limit: number): Buffer {

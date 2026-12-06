@@ -10,6 +10,7 @@ import { Kbd } from "@/ui/controls/Kbd";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 
+import { ProjectActions } from "./ProjectActions";
 import { TeamRunLink } from "./TeamRunLink";
 import { ThreadState } from "./ThreadState";
 import { UsageMeters } from "./UsageMeters";
@@ -116,27 +117,35 @@ export function Sidebar({
           <IconButton icon="plus" label="Add project" onClick={addProject} />
         </div>
         {shell?.projects.map((project, index) => {
-          const threads = shell.threads.filter(
-            (thread) => thread.projectId === project.id && !thread.archived,
-          );
+          const threads = shell.threads
+            .filter((thread) => thread.projectId === project.id && !thread.archived)
+            .sort((a, b) => Number(b.pinned) - Number(a.pinned));
           const containsCurrent =
             route.name === "thread" && threads.some(({ id }) => id === route.threadId);
           const open = expanded.get(project.id) ?? (index === 0 || containsCurrent);
           const threadListId = id + "-project-" + index;
+          const projectNameId = id + "-project-name-" + index;
           return (
-            <div key={project.id}>
-              <button
-                className="nav-item"
-                type="button"
-                aria-expanded={open}
-                aria-controls={threadListId}
-                onClick={() => setExpanded((previous) => new Map(previous).set(project.id, !open))}
-              >
-                <Icon name="folder" />
-                <span className="nav-item__main">{project.name}</span>
-                <span className="nav-item__meta">{threads.length}</span>
-                <Icon name={open ? "chevron-down" : "chevron-right"} size="sm" />
-              </button>
+            <div key={project.id} className="project-group">
+              <div className="project-head">
+                <button
+                  className="nav-item project-head__toggle"
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={threadListId}
+                  onClick={() =>
+                    setExpanded((previous) => new Map(previous).set(project.id, !open))
+                  }
+                >
+                  <Icon name="folder" />
+                  <span className="nav-item__main" id={projectNameId}>
+                    {project.name}
+                  </span>
+                  <span className="nav-item__meta">{threads.length}</span>
+                  <Icon name={open ? "chevron-down" : "chevron-right"} size="sm" />
+                </button>
+                <ProjectActions project={project} describedBy={projectNameId} />
+              </div>
               <div className="nav-children" id={threadListId} hidden={!open}>
                 {threads.map((thread) => {
                   const profile = profiles.get(thread.profileId)?.profile;
@@ -158,6 +167,7 @@ export function Sidebar({
                       <span className="nav-item__main" title={title}>
                         {title}
                       </span>
+                      {thread.pinned && <Icon name="pin" size="sm" className="nav-item__pin" />}
                       <ThreadState thread={thread} now={now} />
                     </Link>
                   );

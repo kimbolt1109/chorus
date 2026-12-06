@@ -7,6 +7,8 @@ import { ModelRefSchema } from "../provider/models.js";
 export const DifficultySchema = z.enum(["easy", "medium", "hard", "hardest"]);
 export type Difficulty = z.infer<typeof DifficultySchema>;
 
+export const TaskKindSchema = z.enum(["implement", "research", "test", "docs"]);
+
 /**
  * How a task is staffed:
  * - solo:      one worker, then review.
@@ -25,7 +27,7 @@ export const PlannedTaskSchema = z.object({
   dependsOn: z.array(z.string()),
   /** Files or folders the task is expected to touch; used to avoid parallel conflicts. */
   area: z.array(z.string()),
-  kind: z.enum(["implement", "research", "test", "docs"]),
+  kind: TaskKindSchema,
   difficulty: DifficultySchema,
   topology: TopologySchema,
   /** Workers for best_of_n (2-4); ignored otherwise. */
@@ -135,7 +137,7 @@ export const ReviewVerdictSchema = VerdictBlockSchema.extend({
   round: z.number().int().positive(),
   reviewer: ModelRefSchema,
   threadId: z.string().min(1),
-  /** False when no reviewer on a different provider was available. */
+  /** Historical verdicts can have used a fallback on the worker's provider. */
   independent: z.boolean(),
   at: z.string(),
 });

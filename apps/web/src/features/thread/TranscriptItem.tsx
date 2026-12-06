@@ -1,11 +1,20 @@
-﻿import type { TurnItem } from "@chorus/core";
+﻿import type { Attachment, RequestState, ThreadItem, TurnItem } from "@chorus/core";
 import type { ReactNode } from "react";
 
+import type { PanelTab } from "@/features/panel/Panel";
+import { readSessionToken } from "@/lib/rpc/sessionToken";
+import { Button } from "@/ui/controls/Button";
 import { Badge } from "@/ui/display/Badge";
 import { DiffView, diffStat } from "@/ui/display/Diff";
+import { Spinner } from "@/ui/display/Spinner";
 import { Icon, type IconName } from "@/ui/icons/Icon";
 
+import { CommandCard } from "./CommandCard";
+import { formatBytes } from "./composerMenus";
 import { renderMarkdown } from "./markdown";
+import { RequestCard } from "./RequestCard";
+import { childrenOf } from "./transcript";
+import "./TurnItems.css";
 
 /** A collapsible tool row: icon, verb, target, meta, and an expandable preview. */
 export function ToolRow({
@@ -14,6 +23,7 @@ export function ToolRow({
   target,
   meta,
   icon,
+  standalone,
   children,
 }: {
   item: TurnItem;
@@ -21,17 +31,29 @@ export function ToolRow({
   target: string;
   meta?: ReactNode;
   icon: IconName;
+  standalone?: boolean;
   children?: ReactNode;
 }) {
   const failed = item.status === "failed" || item.status === "declined";
   const running = item.status === "running";
   return (
-    <details className="tool" data-status={failed ? "error" : running ? "running" : undefined}>
+    <details
+      className={standalone ? "tool tool--standalone" : "tool"}
+      data-status={failed ? "error" : running ? "running" : undefined}
+    >
       <summary>
         <Icon className="tool__icon" name={failed ? "circle-x" : icon} />
         <span className="tool__verb">{verb}</span>
         <span className="tool__target truncate">{target}</span>
-        {running && <span className="tool__live" aria-label="Running" />}
+        {running && (
+          <span className="tool__live">
+            <span className="eq" role="status" aria-label="Running">
+              <i />
+              <i />
+              <i />
+            </span>
+          </span>
+        )}
         {meta && <span className="tool__meta">{meta}</span>}
         <Icon className="tool__chev" size="sm" name="chevron-right" />
       </summary>
@@ -54,30 +76,32 @@ function toolIcon(kind: "read" | "search" | "fetch" | "web_search" | "mcp" | "ot
   }
 }
 
-function metaFor(item: TurnItem): ReactNode {
-  if (item.type === "file_change") {
-    const stat = item.changes.reduce(
-      (total, change) => {
-        if (change.diff === undefined) return total;
-        const next = diffStat(change.diff);
-        return { added: total.added + next.added, removed: total.removed + next.removed };
-      },
-      { added: 0, removed: 0 },
-    );
-    return (
-      <span className="diffstat num">
-        <span className="add">+{stat.added}</span> <span className="del">-{stat.removed}</span>
-      </span>
-    );
-  }
-  if (item.type === "command" && item.exitCode !== undefined) {
-    return <span className="num">exit {item.exitCode}</span>;
-  }
-  return null;
+function attachmentImageUrl(attachment: Attachment): string | null {
+  if (attachment.kind !== "image") return null;
+  if (attachment.id.startsWith("demo-")) return null;
+  const token = readSessionToken();
+  const base = `/api/attachments/${encodeURIComponent(attachment.id)}`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
-/** Renders one transcript turn item. Pure: no RPC, no global state. */
-export function TranscriptItem({ item }: { item: TurnItem }) {
+/** Renders one transcript turn item. */
+export function TranscriptItem({
+  item,
+  allItems,
+  threadId,
+  standaloneTool,
+  requestsById,
+  onOpenPanel,
+  onStop,
+}: {
+  item: TurnItem;
+  allItems?: readonly ThreadItem[];
+  threadId?: string;
+  standaloneTool?: boolean;
+  requestsById?: ReadonlyMap<string, RequestState>;
+  onOpenPanel?(tab?: PanelTab): void;
+  onStop?(): void;
+}) {
   switch (item.type) {
     case "user_message":
       return (
@@ -86,7 +110,33 @@ export function TranscriptItem({ item }: { item: TurnItem }) {
             <span className="turn__who">You</span>
           </div>
           <div className="turn__body">
-            <div className="user-msg">{item.text}</div>
+            {item.text !== "" && <div className="user-msg">{item.text}</div>}
+            {item.attachments.length > 0 && (
+              <div className="user-attachments" aria-label="Attachments">
+                {item.attachments.map((attachment) => {
+                  const src = attachmentImageUrl(attachment);
+                  return (
+                    <div
+                      key={attachment.id}
+                      className={"user-attachment" + (src ? " user-attachment--image" : "")}
+                    >
+                      {src ? (
+                        <img
+                          className="user-attachment__img"
+                          src={src}
+                          alt={attachment.name}
+                          loading="lazy"
+                        />
+                      ) : (
+                        <Icon name="file" size="sm" />
+                      )}
+                      <span className="truncate">{attachment.name}</span>
+                      <span className="faint num">{formatBytes(attachment.bytes)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
       );
@@ -105,9 +155,9 @@ export function TranscriptItem({ item }: { item: TurnItem }) {
 
     case "reasoning":
       return (
-        <details className="tool tool--reasoning" open={item.streaming}>
+        <details className="tool tool--standalone tool--reasoning" open={item.streaming}>
           <summary>
-            <Icon className="tool__icon" name="team2" />
+            <Icon className="tool__icon" name="sparkles" />
             <span className="tool__verb">Thinking</span>
             <span className="tool__target truncate">{firstLine(item.text)}</span>
             <Icon className="tool__chev" size="sm" name="chevron-right" />
@@ -155,84 +205,98 @@ export function TranscriptItem({ item }: { item: TurnItem }) {
         </section>
       );
 
-    case "command": {
-      const running = item.status === "running";
-      const preview = item.outputPreview ?? "";
-      return (
-        <div
-          className="cmdcard"
-          data-status={item.status === "failed" ? "error" : running ? "running" : undefined}
-        >
-          <div className="cmdcard__head">
-            <Icon name="terminal" />
-            <code className="cmdcard__cmd mono truncate">{item.command}</code>
-            {item.cwd && <span className="path mono truncate">{item.cwd}</span>}
-            {item.exitCode !== undefined && (
-              <Badge variant={item.exitCode === 0 ? "success" : "danger"}>
-                exit {item.exitCode}
-              </Badge>
-            )}
-          </div>
-          {preview !== "" && (
-            <pre className="snippet" aria-label="Command output">
-              {preview}
-              {running && <span className="caret" />}
-            </pre>
-          )}
-        </div>
-      );
-    }
+    case "command":
+      return <CommandCard item={item} threadId={threadId} onStop={onStop} />;
 
     case "file_change":
       return (
         <div className="editcard">
-          {item.changes.map((change, index) => (
-            <div key={change.path + index}>
-              <div className="editcard__head">
-                <Icon name="edit" />
-                <span className="path mono">{change.path}</span>
-                {change.kind !== "modify" && <Badge>{change.kind}</Badge>}
-                {change.movePath && (
-                  <>
-                    <Icon name="chevron-right" size="sm" />
-                    <span className="path mono">{change.movePath}</span>
-                  </>
-                )}
+          {item.changes.map((change, index) => {
+            const stat = change.diff ? diffStat(change.diff) : null;
+            return (
+              <div key={change.path + index}>
+                <div className="editcard__head">
+                  <Icon name="edit" />
+                  <span className="path mono truncate">{change.path}</span>
+                  {change.kind !== "modify" && <Badge mono>{change.kind}</Badge>}
+                  {change.movePath && (
+                    <>
+                      <Icon name="chevron-right" size="sm" />
+                      <span className="path mono truncate">{change.movePath}</span>
+                    </>
+                  )}
+                  {stat && (
+                    <span className="diffstat num">
+                      <span className="add">+{stat.added}</span>
+                      <span className="del">-{stat.removed}</span>
+                    </span>
+                  )}
+                  <span className="spacer" />
+                  {item.status === "completed" && <Badge variant="success">Applied</Badge>}
+                  {onOpenPanel && (
+                    <Button variant="ghost" icon="panel-right" onClick={() => onOpenPanel("diff")}>
+                      Open in panel
+                    </Button>
+                  )}
+                </div>
+                {change.diff && <DiffView diff={change.diff} />}
               </div>
-              {change.diff && <DiffView diff={change.diff} />}
-            </div>
-          ))}
+            );
+          })}
         </div>
       );
 
     case "tool_call": {
       const preview = item.resultPreview ?? item.inputPreview ?? "";
-      const meta = metaFor(item);
       return (
         <ToolRow
           item={item}
           icon={toolIcon(item.kind)}
           verb={item.toolName}
           target={item.title}
-          meta={meta}
+          standalone={standaloneTool}
         >
           {preview !== "" && <pre className="snippet">{preview}</pre>}
         </ToolRow>
       );
     }
 
-    case "subagent":
+    case "subagent": {
+      const nested = allItems ? childrenOf(allItems, item) : [];
       return (
         <details className="subagent" open={item.status === "running"}>
           <summary>
             <Icon name="team" />
             <span className="subagent__name">{item.name}</span>
             <span className="muted truncate">{item.description}</span>
-            {item.status === "running" && <Spinner label="Working" />}
+            <span className="spacer" />
+            {item.status === "running" ? (
+              <Spinner label="Working" />
+            ) : item.status === "completed" ? (
+              <Badge variant="success">Done</Badge>
+            ) : item.status === "failed" ? (
+              <Badge variant="danger">Failed</Badge>
+            ) : null}
+            <Icon className="tool__chev" size="sm" name="chevron-right" />
           </summary>
-          <div className="subagent__body">{item.summary && <p>{item.summary}</p>}</div>
+          <div className="subagent__body">
+            {item.summary && <p>{item.summary}</p>}
+            {nested.map((child) => (
+              <TranscriptItem
+                key={child.item.id}
+                item={child.item}
+                allItems={allItems}
+                threadId={threadId}
+                standaloneTool
+                requestsById={requestsById}
+                onOpenPanel={onOpenPanel}
+                onStop={onStop}
+              />
+            ))}
+          </div>
         </details>
       );
+    }
 
     case "error":
       return (
@@ -267,9 +331,11 @@ export function TranscriptItem({ item }: { item: TurnItem }) {
         </div>
       );
 
-    case "request":
-      // The request card itself renders from the thread's `requests` projection.
-      return null;
+    case "request": {
+      const resolved = requestsById?.get(item.requestId);
+      if (!resolved || resolved.status === "open") return null;
+      return <RequestCard request={resolved} busy={false} onDecide={() => undefined} />;
+    }
   }
 }
 
@@ -297,13 +363,4 @@ const FAILURE_TITLES: Record<string, string> = {
 /** A short human title for a failure class, falling back to the class name. */
 export function failureTitle(kind: string): string {
   return FAILURE_TITLES[kind] ?? kind;
-}
-
-/** A unified diff: old and new line numbers, a sign column, and the code. */
-function Spinner({ label }: { label: string }) {
-  return (
-    <span className="spinner" role="status" aria-label={label}>
-      <Icon name="refresh" size="sm" />
-    </span>
-  );
 }

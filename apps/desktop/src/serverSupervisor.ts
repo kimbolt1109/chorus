@@ -5,7 +5,6 @@ import {
   attachLineReader,
   checkServerHealth,
   delayMs,
-  reserveLoopbackPort,
   runWindowsTaskkill,
   terminateChildProcess,
 } from "./serverProcess.js";
@@ -13,7 +12,7 @@ import {
 const LOOPBACK_HOST = "127.0.0.1";
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
-const DEFAULT_STOP_GRACE_MS = 2_000;
+const DEFAULT_STOP_GRACE_MS = 8_000;
 const MAX_STDERR_CHARS = 16_384;
 
 export interface ServerLaunchSpec {
@@ -52,7 +51,6 @@ export interface ServerSupervisorOptions {
   stopGraceMs?: number;
   spawnProcess?: typeof spawn;
   fetchFn?: typeof fetch;
-  resolveEphemeralPort?: () => Promise<number>;
   killProcessTree?: (pid: number) => Promise<void>;
   onUnexpectedExit?: (info: {
     code: number | null;
@@ -61,19 +59,10 @@ export interface ServerSupervisorOptions {
   }) => void;
 }
 
-export function parseListeningPort(line: string): number | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("{")) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const record = parsed as Record<string, unknown>;
-  if (record.msg !== undefined && record.msg !== "listening") return null;
-  const port = record.port;
+export function parseListeningPort(message: unknown): number | null {
+  if (typeof message !== "object" || message === null || !("type" in message)) return null;
+  if (message.type !== "chorus.ready" || !("port" in message)) return null;
+  const port = message.port;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
     return null;
   }
@@ -126,7 +115,6 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
   const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
-  const resolveEphemeralPort = options.resolveEphemeralPort ?? reserveLoopbackPort;
   const killProcessTree =
     options.killProcessTree ?? ((pid: number) => runWindowsTaskkill(pid, spawnProcess));
 
@@ -135,6 +123,7 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
   let startedServer: StartedServer | null = null;
   let startPromise: Promise<StartedServer> | null = null;
   let stopPromise: Promise<void> | null = null;
+  let termination: Promise<void> | null = null;
   let stopping = false;
   let stderrTail = "";
 
@@ -146,10 +135,9 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
   }
 
   async function launchAndWaitReady(): Promise<StartedServer> {
-    const launchPort = options.port === 0 ? await resolveEphemeralPort() : options.port;
     const spec = buildServerLaunchSpec({
       serverEntry: options.serverEntry,
-      port: launchPort,
+      port: options.port,
       sessionToken: options.sessionToken,
       webDir: options.webDir,
       dataDir: options.dataDir,
@@ -162,27 +150,24 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
 
     const proc = spawnProcess(spec.command, spec.args, {
       env: spec.env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
       shell: false,
       windowsHide: true,
     });
     child = proc;
-    activePort = launchPort > 0 ? launchPort : null;
 
     const status: {
       earlyExit: { code: number | null; signal: NodeJS.Signals | null } | null;
       spawnError: Error | null;
     } = { earlyExit: null, spawnError: null };
 
-    const handleLine = (line: string): void => {
-      const announced = parseListeningPort(line);
-      if (announced !== null) activePort = announced;
-    };
+    proc.on("message", (message: unknown) => {
+      const announced = parseListeningPort(message);
+      if (announced !== null && activePort === null) activePort = announced;
+    });
 
-    attachLineReader(proc.stdout, handleLine);
     attachLineReader(proc.stderr, (line) => {
       appendStderr(`${line}\n`);
-      handleLine(line);
     });
 
     proc.once("error", (error: Error) => {
@@ -206,10 +191,12 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
         if (status.earlyExit !== null) {
           throw formatCrashError(status.earlyExit.code, status.earlyExit.signal, stderrTail);
         }
-        if (activePort !== null && (await checkServerHealth(activePort, fetchFn))) {
+        const port = activePort;
+        if (port !== null && (await checkServerHealth(port, fetchFn))) {
+          if (stopping || status.earlyExit !== null) continue;
           const started: StartedServer = {
-            port: activePort,
-            origin: `http://${LOOPBACK_HOST}:${activePort}`,
+            port,
+            origin: `http://${LOOPBACK_HOST}:${port}`,
             pid: proc.pid,
           };
           startedServer = started;
@@ -219,7 +206,7 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
       }
       throw formatTimeoutError(startupTimeoutMs, activePort, stderrTail);
     } catch (error) {
-      await terminateChildProcess(proc, platform, stopGraceMs, killProcessTree);
+      await terminate(proc);
       if (child === proc) {
         child = null;
         activePort = null;
@@ -230,10 +217,13 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
   }
 
   function start(): Promise<StartedServer> {
-    if (startedServer !== null && isRunning()) return Promise.resolve(startedServer);
+    if (!stopping && startedServer !== null && isRunning()) return Promise.resolve(startedServer);
     if (startPromise !== null) return startPromise;
+    if (stopping && child !== null) return Promise.reject(new Error("Server is stopping"));
     stopping = false;
     stopPromise = null;
+    termination = null;
+    activePort = null;
     stderrTail = "";
     startPromise = launchAndWaitReady().finally(() => {
       startPromise = null;
@@ -245,10 +235,10 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
     if (stopPromise !== null) return stopPromise;
     stopping = true;
     const target = child;
+    const startup = startPromise;
     stopPromise = (async () => {
-      if (target !== null) {
-        await terminateChildProcess(target, platform, stopGraceMs, killProcessTree);
-      }
+      if (target !== null) await terminate(target);
+      await startup?.catch(() => undefined);
       if (child === target) {
         child = null;
         activePort = null;
@@ -256,6 +246,11 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
       }
     })();
     return stopPromise;
+  }
+
+  function terminate(target: ChildProcess): Promise<void> {
+    termination ??= terminateChildProcess(target, platform, stopGraceMs, killProcessTree);
+    return termination;
   }
 
   function isRunning(): boolean {

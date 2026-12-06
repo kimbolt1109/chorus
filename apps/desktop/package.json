@@ -16,6 +16,7 @@
     "dev": "pnpm run build && electron dist/main.js",
     "build": "tsc --noEmit -p tsconfig.build.json && esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --packages=external --sourcemap --outfile=dist/main.js && esbuild src/preload.ts --bundle --platform=node --target=node24 --format=cjs --packages=external --sourcemap --outfile=dist/preload.cjs",
     "test": "vitest run",
+    "test:smoke": "node tests/smoke/desktop.mjs",
     "lint": "eslint . && tsc --noEmit"
   }
 }

@@ -96,4 +96,22 @@ describe("ShellCheckCommandRunner", () => {
     expect(result.exitCode).toBeNull();
     expect(result.tail).toContain("aborted");
   });
+
+  it("matches comspec case-insensitively on win32", async () => {
+    if (process.platform !== "win32") return;
+    const cwd = createTempDir("chorus check ");
+    const realComspec =
+      Object.entries(process.env).find(([k]) => k.toLowerCase() === "comspec")?.[1] ?? "cmd.exe";
+    const envWithoutComspec = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => k.toLowerCase() !== "comspec"),
+    );
+    const runner = createCheckCommandRunner({
+      env: { ...envWithoutComspec, comspec: realComspec },
+      platform: "win32",
+    });
+
+    const result = await runner.run(cwd, "echo case-insensitive-comspec");
+    expect(result.passed).toBe(true);
+    expect(result.tail).toContain("case-insensitive-comspec");
+  });
 });

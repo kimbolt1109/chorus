@@ -1,9 +1,10 @@
 import { afterEach, expect, it } from "vitest";
 
-import { readSessionToken } from "./sessionToken";
+import { clearStoredTokens, readSessionToken, saveDeviceToken } from "./sessionToken";
 
 afterEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   history.replaceState(null, "", "/");
 });
 
@@ -20,4 +21,32 @@ it("keeps a non-token fragment and returns an empty string without a saved sessi
   history.replaceState(null, "", "/settings#providers");
   expect(readSessionToken()).toBe("");
   expect(location.hash).toBe("#providers");
+});
+
+it("reads a persistent device token from localStorage when sessionStorage is empty", () => {
+  saveDeviceToken("dev-token-123");
+  expect(localStorage.getItem("chorus.deviceToken")).toBe("dev-token-123");
+  expect(readSessionToken()).toBe("dev-token-123");
+});
+
+it("prefers a launcher hash or sessionStorage token over a stored device token", () => {
+  saveDeviceToken("dev-token-123");
+  history.replaceState(null, "", "/#token=launcher-456");
+  expect(readSessionToken()).toBe("launcher-456");
+  expect(readSessionToken()).toBe("launcher-456");
+});
+
+it("uses the freshly paired device on reload after a launcher session expires", () => {
+  sessionStorage.setItem("chorus.sessionToken", "expired-launcher");
+  saveDeviceToken("fresh-device");
+  expect(readSessionToken()).toBe("fresh-device");
+});
+
+it("clears both sessionStorage and localStorage tokens on clearStoredTokens", () => {
+  sessionStorage.setItem("chorus.sessionToken", "sess-1");
+  saveDeviceToken("dev-2");
+  clearStoredTokens();
+  expect(readSessionToken()).toBe("");
+  expect(localStorage.getItem("chorus.deviceToken")).toBeNull();
+  expect(sessionStorage.getItem("chorus.sessionToken")).toBeNull();
 });

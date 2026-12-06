@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
@@ -16,5 +16,5 @@ export default defineConfig({
       "/api": { target: "http://127.0.0.1:3001" },
     },
   },
-  test: { environment: "happy-dom" },
+  test: { environment: "happy-dom", exclude: [...configDefaults.exclude, "tests/e2e/**"] },
 });

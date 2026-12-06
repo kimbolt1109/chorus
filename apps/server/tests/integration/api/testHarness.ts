@@ -110,7 +110,7 @@ export async function startApiTestHarness(
       removeProfile: vi.fn(async () => ({ ok: true as const })),
       recordLiveQuota: vi.fn(),
       startPolling: vi.fn(),
-      close: vi.fn(),
+      close: vi.fn(async () => undefined),
     },
     threads: {
       create: vi.fn(async () => thread),

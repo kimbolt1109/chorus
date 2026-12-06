@@ -1,18 +1,28 @@
-import type { ProviderEntry, RequestDecision, Run, ThreadItem } from "@chorus/core";
-import { useEffect, useRef, useState } from "react";
+import {
+  isReadOnlyTeamRole,
+  type RequestDecision,
+  type RequestState,
+  type Run,
+  type ThreadItem,
+} from "@chorus/core";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import type { PanelTab } from "@/features/panel/Panel";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useThread } from "@/features/sync/useThread";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
+import { Button } from "@/ui/controls/Button";
+import { Kbd } from "@/ui/controls/Kbd";
 import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
+import { Dialog } from "@/ui/overlays/Dialog";
+import { useToast } from "@/ui/overlays/useToast";
 
 import { Composer } from "./Composer";
-import "./Thread.css";
 import { RequestCard } from "./RequestCard";
-import { groupByRun, type RunGroup } from "./transcript";
-import { TranscriptItem } from "./TranscriptItem";
+import { RunBlock } from "./RunBlock";
+import { groupByRun } from "./transcript";
+import "./Thread.css";
 
 /** How close to the bottom (px) before the view counts as "following" the stream. */
 const FOLLOW_MARGIN_PX = 80;
@@ -22,36 +32,86 @@ const HISTORY_PAGE_RUNS = 20;
 interface HistoryPage {
   runs: Run[];
   items: ThreadItem[];
+  requests: RequestState[];
   hasOlder: boolean;
 }
 
-export function ThreadView({ threadId }: { threadId: string }) {
+export function ThreadView({
+  threadId,
+  onOpenPanel,
+}: {
+  threadId: string;
+  onOpenPanel?(tab?: PanelTab): void;
+}) {
   const { data, status, endReason } = useThread(threadId);
   const { data: shell } = useShell();
   const { client } = useRpc();
+  const toast = useToast();
   const [deciding, setDeciding] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [older, setOlder] = useState<HistoryPage | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [revertTarget, setRevertTarget] = useState<Run | null>(null);
+  const [reverting, setReverting] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+  const announcedRequests = useRef<Set<string>>(new Set());
 
   const thread = data?.thread ?? shell?.threads.find((entry) => entry.id === threadId) ?? null;
-  const provider = shell?.providers.find((entry) => entry.profile.id === thread?.profileId);
+  const fallbackProvider = shell?.providers.find((entry) => entry.profile.id === thread?.profileId);
+  const busy = thread?.status === "running" || thread?.status === "starting";
 
-  // Follow the stream only while the person is already at the bottom; never yank them back
-  // if they scrolled up to read.
+  // Preserve scroll offset when older history runs are prepended.
+  useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    const element = scroller.current;
+    if (anchor !== null && element !== null) {
+      prependAnchor.current = null;
+      element.scrollTop = element.scrollHeight - anchor.scrollHeight + anchor.scrollTop;
+    }
+  }, [older]);
+
+  // Follow the stream only while already at the bottom.
   useEffect(() => {
     const element = scroller.current;
-    if (element === null || !follow.current) return;
+    if (element === null || !follow.current || prependAnchor.current !== null) return;
     element.scrollTop = element.scrollHeight;
   });
+
+  const openRequests = useMemo(
+    () => (data?.requests ?? []).filter((request) => request.status === "open"),
+    [data?.requests],
+  );
+
+  useEffect(() => {
+    for (const req of openRequests) {
+      if (!announcedRequests.current.has(req.request.id)) {
+        announcedRequests.current.add(req.request.id);
+        const prefix = req.request.kind === "approval" ? "Approval needed" : "Question from agent";
+        setLiveAnnouncement(`${prefix}: ${req.request.title}`);
+      }
+    }
+  }, [openRequests]);
 
   function onScroll() {
     const element = scroller.current;
     if (element === null) return;
-    follow.current =
+    const nearBottom =
       element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_MARGIN_PX;
+    follow.current = nearBottom;
+    setAtBottom(nearBottom);
+  }
+
+  function jumpToLatest() {
+    const element = scroller.current;
+    if (element === null) return;
+    follow.current = true;
+    setAtBottom(true);
+    element.scrollTop = element.scrollHeight;
   }
 
   async function loadOlder() {
@@ -64,6 +124,14 @@ export function ThreadView({ threadId }: { threadId: string }) {
         beforeOrdinal: oldestOrdinal(older, data),
         maxRuns: HISTORY_PAGE_RUNS,
       });
+      const element = scroller.current;
+      if (element !== null) {
+        prependAnchor.current = {
+          scrollHeight: element.scrollHeight,
+          scrollTop: element.scrollTop,
+        };
+        follow.current = false;
+      }
       setOlder((current) => mergePages(current, page));
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not load earlier messages");
@@ -81,6 +149,40 @@ export function ThreadView({ threadId }: { threadId: string }) {
       setActionError(error instanceof Error ? error.message : "Could not send your answer");
     } finally {
       setDeciding(null);
+    }
+  }
+
+  async function interrupt() {
+    try {
+      await client.call("threads.interrupt", { threadId });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not stop",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  async function confirmRevert() {
+    if (revertTarget === null || reverting) return;
+    setReverting(true);
+    try {
+      await client.call("threads.revert", { threadId, runId: revertTarget.id });
+      toast({
+        kind: "success",
+        title: "Workspace reverted",
+        message: `Restored files to before turn ${revertTarget.ordinal}.`,
+      });
+      setRevertTarget(null);
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not revert workspace",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    } finally {
+      setReverting(false);
     }
   }
 
@@ -114,14 +216,25 @@ export function ThreadView({ threadId }: { threadId: string }) {
     );
   }
 
+  const allRequests = [...(older?.requests ?? []), ...data.requests];
+  const requestsById = new Map(allRequests.map((req) => [req.request.id, req]));
   const groups = groupByRun(data);
   const olderGroups = older === null ? [] : groupByRun(older);
-  const openRequests = data.requests.filter((request) => request.status === "open");
-  const showLoadOlder = data.hasOlder || older?.hasOlder === true;
+  const showLoadOlder = older === null ? data.hasOlder : older.hasOlder;
 
   return (
     <div className="thread">
-      <div className="thread__scroll" ref={scroller} onScroll={onScroll}>
+      <div className="sr-only" aria-live="polite" role="status">
+        {liveAnnouncement}
+      </div>
+
+      <div
+        className="thread__scroll"
+        ref={scroller}
+        role="log"
+        aria-label="Conversation transcript"
+        onScroll={onScroll}
+      >
         <div className="thread__col">
           {showLoadOlder && (
             <div className="thread__more">
@@ -136,23 +249,59 @@ export function ThreadView({ threadId }: { threadId: string }) {
             </div>
           )}
           {olderGroups.map((group) => (
-            <RunBlock group={group} provider={provider} key={"older-" + group.run.id} />
+            <RunBlock
+              group={group}
+              threadId={threadId}
+              providers={shell?.providers}
+              fallbackProvider={fallbackProvider}
+              requestsById={requestsById}
+              runRequests={allRequests.filter(
+                (req) => req.runId === group.run.id && req.status !== "open",
+              )}
+              busy={busy}
+              onRevert={setRevertTarget}
+              onOpenPanel={onOpenPanel}
+              onStop={() => void interrupt()}
+              key={"older-" + group.run.id}
+            />
           ))}
           {older === null && groups.length === 0 && (
             <div className="thread__empty">
-              <EmptyState
-                title={thread?.title ?? "New thread"}
-                icon="thread"
-                description="Describe a task below to start."
-              />
+              <EmptyState title="Start the conversation" icon="thread" />
             </div>
           )}
           {groups.map((group) => (
-            <RunBlock group={group} provider={provider} key={group.run.id} />
+            <RunBlock
+              group={group}
+              threadId={threadId}
+              providers={shell?.providers}
+              fallbackProvider={fallbackProvider}
+              requestsById={requestsById}
+              runRequests={allRequests.filter(
+                (req) => req.runId === group.run.id && req.status !== "open",
+              )}
+              busy={busy}
+              onRevert={setRevertTarget}
+              onOpenPanel={onOpenPanel}
+              onStop={() => void interrupt()}
+              key={group.run.id}
+            />
           ))}
           {status === "resyncing" && (
             <div className="notice" role="status">
               <Icon name="refresh" /> Catching up
+            </div>
+          )}
+          {!atBottom && (
+            <div className="thread__jump-wrap">
+              <Button
+                variant="secondary"
+                icon="arrow-down"
+                className="thread__jump"
+                onClick={jumpToLatest}
+              >
+                Jump to latest
+              </Button>
             </div>
           )}
         </div>
@@ -169,11 +318,13 @@ export function ThreadView({ threadId }: { threadId: string }) {
 
       {openRequests.length > 0 && (
         <div className="thread__requests" aria-label="Waiting for your answer">
-          {openRequests.map((request) => (
+          {openRequests.map((request, index) => (
             <RequestCard
               key={request.request.id}
               request={request}
               busy={deciding === request.request.id}
+              allowApproval={!isReadOnlyTeamRole(thread?.team?.role)}
+              enableShortcuts={index === 0}
               onDecide={(decision) => void decide(request.request.id, decision)}
             />
           ))}
@@ -181,59 +332,55 @@ export function ThreadView({ threadId }: { threadId: string }) {
       )}
 
       <div className="thread__foot">
-        {thread && <Composer thread={thread} textareaRef={null} />}
+        {thread && <Composer thread={thread} textareaRef={null} onOpenPanel={onOpenPanel} />}
       </div>
+
+      {revertTarget !== null && (
+        <Dialog
+          title="Revert to before this turn?"
+          description={`Restore workspace files to the checkpoint taken before turn #${revertTarget.ordinal}? Uncommitted changes made during or after this turn will be undone.`}
+          onDismiss={() => setRevertTarget(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setRevertTarget(null)}>
+                Cancel
+                <Kbd keys="Esc" />
+              </Button>
+              <Button
+                variant="danger-solid"
+                icon="rotate-ccw"
+                loading={reverting}
+                loadingLabel="Reverting…"
+                onClick={() => void confirmRevert()}
+              >
+                Revert workspace
+              </Button>
+            </>
+          }
+        />
+      )}
     </div>
-  );
-}
-
-/** One run: the person's message, then what the agent did, in arrival order. */
-function RunBlock({ group, provider }: { group: RunGroup; provider: ProviderEntry | undefined }) {
-  const running = group.run.status === "running" || group.run.status === "queued";
-  const userMessages = group.items.filter((entry) => entry.item.type === "user_message");
-  const agentItems = group.items.filter((entry) => entry.item.type !== "user_message");
-
-  return (
-    <section className="run" aria-label={running ? "Turn in progress" : "Turn"}>
-      {userMessages.map((entry) => (
-        <TranscriptItem item={entry.item} key={entry.item.id} />
-      ))}
-      {agentItems.length > 0 && provider && (
-        <div className="run__agent">
-          <ProviderBadge {...badgeForProfile(provider.profile)} model={group.run.model.model} />
-        </div>
-      )}
-      {agentItems.length === 0 && running && (
-        <div className="thinking" role="status" aria-label="Agent is working">
-          <span />
-          <span />
-          <span />
-        </div>
-      )}
-      {agentItems.map((entry) => (
-        <TranscriptItem item={entry.item} key={entry.item.id} />
-      ))}
-      {group.run.failure && (
-        <div className="notice notice--danger" role="alert">
-          <Icon name="circle-x" />
-          <p>{group.run.failure.message}</p>
-        </div>
-      )}
-    </section>
   );
 }
 
 /** Prepends a history page's runs and items to the pages already loaded. */
 export function mergePages(
   current: HistoryPage | null,
-  page: { runs: Run[]; items: ThreadItem[]; hasOlder: boolean },
+  page: { runs: Run[]; items: ThreadItem[]; requests?: RequestState[]; hasOlder: boolean },
 ): HistoryPage {
+  const incomingRequests = page.requests ?? [];
   if (current === null) {
-    return { runs: page.runs, items: page.items, hasOlder: page.hasOlder };
+    return {
+      runs: page.runs,
+      items: page.items,
+      requests: incomingRequests,
+      hasOlder: page.hasOlder,
+    };
   }
   return {
     runs: [...page.runs, ...current.runs],
     items: [...page.items, ...current.items],
+    requests: [...incomingRequests, ...current.requests],
     hasOlder: page.hasOlder,
   };
 }

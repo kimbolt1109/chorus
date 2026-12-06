@@ -1,7 +1,8 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   ConflictError,
+  UnsupportedError,
   type McpServerSpec,
   type ModelRef,
   type PermissionMode,
@@ -15,7 +16,9 @@ import {
 import { branchNameFor } from "@/domain/git/branchNames.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
+import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
 
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
@@ -24,12 +27,14 @@ import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
 export interface TeamSessionPoolDeps {
   store: Store;
   persistence: TeamPersistence;
+  providers: ProviderRegistryPort;
   threads: ThreadServicePort;
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
+  logger?: Logger;
 }
 
 /**
@@ -40,8 +45,18 @@ export class TeamSessionPool {
   readonly active: ActiveRoleCounts = { workers: {}, reviewers: {}, judges: {}, merging: false };
   private readonly threadTokens = new Map<string, string>();
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly logger: Logger;
 
-  constructor(private readonly deps: TeamSessionPoolDeps) {}
+  constructor(private readonly deps: TeamSessionPoolDeps) {
+    this.logger = deps.logger ?? getLogger("teams.pool");
+  }
+
+  conductorMode(profileId: string, ceiling: PermissionMode): PermissionMode {
+    const modes = this.deps.providers.getEntry(profileId)?.capabilities.permissionModes ?? [];
+    if (modes.includes("plan")) return "plan";
+    if (ceiling !== "plan" && modes.includes("ask")) return "ask";
+    throw new UnsupportedError("Conductor permissions", profileId);
+  }
 
   activeSessionsByProfile(): Record<string, number> {
     const total: Record<string, number> = {};
@@ -171,7 +186,6 @@ export class TeamSessionPool {
       run,
       project.path,
     );
-    const integrationRef = run.integrationBranch ?? run.baseRef ?? "HEAD";
     const head = (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD";
     const uid = this.deps.persistence
       .idGenerator()
@@ -186,9 +200,35 @@ export class TeamSessionPool {
     await this.deps.git.createWorktree(project.path, {
       path: wtPath,
       branch,
-      baseRef: integrationRef,
+      baseRef: head,
     });
     return { path: wtPath, branch, baseRef: head };
+  }
+
+  removeWorktreeSafely(projectPath: string, worktreePath: string): Promise<void> {
+    return removeWorktreeSafely(this.deps.git, projectPath, worktreePath, this.logger);
+  }
+
+  cleanupTaskWorktrees(projectPath: string, threadIds: readonly string[]): Promise<void> {
+    return cleanupThreadWorktrees(
+      this.deps.store,
+      this.deps.git,
+      projectPath,
+      threadIds,
+      this.logger,
+    );
+  }
+
+  cleanupRunWorktrees(run: TeamRun, projectPath: string): Promise<void> {
+    return cleanupAllRunWorktrees({
+      store: this.deps.store,
+      git: this.deps.git,
+      integration: this.deps.integration,
+      run,
+      projectPath,
+      includeIntegration: true,
+      logger: this.logger,
+    });
   }
 
   dependencySummaries(
@@ -220,6 +260,65 @@ export class TeamSessionPool {
   }
 }
 
+export async function removeWorktreeSafely(
+  git: WorkspaceGit,
+  projectPath: string,
+  worktreePath: string,
+  logger: Logger,
+): Promise<void> {
+  try {
+    await git.removeWorktree(projectPath, worktreePath);
+  } catch (error) {
+    logger.warn("failed to remove worktree", { projectPath, worktreePath, error });
+  }
+}
+
+export async function cleanupThreadWorktrees(
+  store: Store,
+  git: WorkspaceGit,
+  projectPath: string,
+  threadIds: readonly string[],
+  logger: Logger,
+): Promise<void> {
+  const paths = new Set<string>();
+  for (const threadId of threadIds) {
+    const wt = store.getThread(threadId)?.worktree?.path;
+    if (wt !== undefined) paths.add(wt);
+  }
+  await Promise.all(
+    [...paths].map((wtPath) => removeWorktreeSafely(git, projectPath, wtPath, logger)),
+  );
+}
+
+export async function cleanupAllRunWorktrees(input: {
+  store: Store;
+  git: WorkspaceGit;
+  integration: TeamIntegration;
+  run: TeamRun;
+  projectPath: string;
+  includeIntegration: boolean;
+  logger: Logger;
+}): Promise<void> {
+  const integrationKey = comparePathKey(input.integration.integrationPath(input.run.id));
+  const workerPaths = new Set<string>();
+  for (const thread of input.store.listThreads({
+    projectId: input.run.projectId,
+    includeArchived: true,
+  })) {
+    if (thread.team?.runId !== input.run.id || thread.worktree === null) continue;
+    if (comparePathKey(thread.worktree.path) === integrationKey) continue;
+    workerPaths.add(thread.worktree.path);
+  }
+  await Promise.all(
+    [...workerPaths].map((wtPath) =>
+      removeWorktreeSafely(input.git, input.projectPath, wtPath, input.logger),
+    ),
+  );
+  if (input.includeIntegration) {
+    await input.integration.removeIntegrationWorktree(input.run, input.projectPath);
+  }
+}
+
 export async function commitIfDirty(
   git: WorkspaceGit,
   cwd: string,
@@ -235,4 +334,9 @@ export async function commitIfDirty(
 
 export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function comparePathKey(filePath: string): string {
+  const normalized = resolve(filePath).replace(/\\/g, "/");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }

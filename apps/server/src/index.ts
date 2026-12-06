@@ -1,16 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { createHttpServer } from "@/api/httpServer.js";
-import { createRpcRouter } from "@/api/rpcRouter.js";
+import { ConflictError, REPLAY_MAX_BYTES, REPLAY_MAX_EVENTS, type Preferences } from "@chorus/core";
+
+import { createHttpServer, type HttpServerDeps } from "@/api/httpServer.js";
+import {
+  buildPairingUrls,
+  getBoundAddress,
+  getBridgeBaseUrl,
+  RemoteListenerManager,
+} from "@/api/remoteListener.js";
+import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
 import { loadConfig, type Config } from "@/config.js";
 import { AuthService } from "@/domain/auth/authService.js";
+import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
-import { ProviderRegistry } from "@/domain/providers/providerRegistry.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
+import { ProviderRegistry } from "@/domain/providers/providerRegistry.js";
 import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
@@ -24,12 +33,12 @@ import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
+import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
+import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
-import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
-import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createNodePtySpawner } from "@/infrastructure/terminals/nodePtySpawner.js";
 import { configureLogging, getLogger, type Logger } from "@/lib/logger.js";
 
@@ -38,7 +47,7 @@ export interface CreateAppOptions {
   config?: Config;
   /** Test seam: replaces the per-kind adapter factory. */
   adapterFactory?: AdapterFactory;
-  /** Starts quota polling and startup recovery unless set to false (tests). */
+  /** Starts quota polling, initial probes and startup recovery unless set to false (tests). */
   startBackgroundWork?: boolean;
 }
 
@@ -67,6 +76,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const store = openSqliteStore({ path: join(config.dataDir, "chorus.sqlite"), clock });
   const liveOutput = new LiveOutputHub();
   const registry = { current: null as ProviderRegistry | null };
+  const teamsRef = { current: null as TeamService | null };
+  const httpRef = { server: null as Server | null };
+  const remoteRef = { manager: null as RemoteListenerManager | null };
+
   const streamHub = new StreamHub({
     store,
     snapshot: (stream) =>
@@ -75,7 +88,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         teamMessages: 20,
         providers: () => registry.current?.listEntries() ?? [],
       }),
-    limits: { maxEvents: 512, maxBytes: 2_097_152 },
+    limits: { maxEvents: REPLAY_MAX_EVENTS, maxBytes: REPLAY_MAX_BYTES },
   });
   const unitOfWork = new UnitOfWork(store, streamHub);
 
@@ -88,6 +101,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       logger,
       options.adapterFactory,
     ),
+    onQuotaUpdated: () => teamsRef.current?.notifyQuotaUpdated(),
     logger,
   });
   registry.current = providers;
@@ -128,13 +142,20 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     worktreesDir,
     clock,
     idGenerator: newId,
-    bridgeBaseUrl: () => `http://127.0.0.1:${config.port}`,
+    bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
   });
+  teamsRef.current = teams;
 
   const auth = new AuthService({
     store,
     sessionToken: config.sessionToken,
-    pairingUrls: () => [`${config.publicUrl}/?token=${config.sessionToken}`],
+    pairingUrls: () =>
+      buildPairingUrls({
+        publicUrl: config.publicUrl,
+        publicUrlExplicit: config.publicUrlExplicit,
+        primaryServer: httpRef.server,
+        remoteAddress: remoteRef.manager?.address() ?? null,
+      }),
     clock,
     newId,
   });
@@ -142,42 +163,143 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const terminals = new TerminalService({
     spawner: createNodePtySpawner({ env: config.env, logger }),
     liveOutput,
-    resolveCwd: projects.resolveCwd,
+    resolveCwd: (projectId, threadId) => projects.resolveCwd(projectId, threadId),
     newId,
     logger,
   });
 
-  const rpc = createRpcRouter({ projects, providers, threads, teams, terminals, auth });
+  let shuttingDown = false;
+  let preferencesQueue: Promise<void> = Promise.resolve();
+  let startupRemoteSync: Promise<void> = Promise.resolve();
+  let closePromise: Promise<void> | null = null;
 
-  const http = createHttpServer({
+  const rpcProjects: ProjectServicePort = {
+    addProject: (params) => projects.addProject(params),
+    updateProject: (params) => projects.updateProject(params),
+    removeProject: (params) => projects.removeProject(params),
+    listProjects: () => projects.listProjects(),
+    resolveCwd: (projectId, threadId) => projects.resolveCwd(projectId, threadId),
+    searchFiles: (params) => projects.searchFiles(params),
+    readFile: (params) => projects.readFile(params),
+    getPreferences: () => projects.getPreferences(),
+    updatePreferences: (params) => {
+      const task = preferencesQueue.then(async () => {
+        if (shuttingDown) throw new ConflictError("Server is shutting down");
+        const { previous, next } = projects.previewPreferencesUpdate(params);
+        const changedRemote = remoteSettingsChanged(previous.remote, next.remote);
+        const manager = remoteRef.manager;
+        if (changedRemote && manager !== null) {
+          await manager.sync(next.remote);
+        }
+        try {
+          return projects.updatePreferences(params);
+        } catch (error) {
+          if (changedRemote && manager !== null) {
+            await manager.sync(previous.remote).catch((rollbackError: unknown) => {
+              logger.warn("failed to roll back remote listener after preferences error", {
+                error: rollbackError,
+              });
+            });
+          }
+          throw error;
+        }
+      });
+      preferencesQueue = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task;
+    },
+  };
+
+  const innerRpc = createRpcRouter({
+    projects: rpcProjects,
+    providers,
+    threads,
+    teams,
+    terminals,
+    auth,
+  });
+  const rpc: RpcRouter = {
+    dispatch(method, params) {
+      if (shuttingDown) return Promise.reject(new ConflictError("Server is shutting down"));
+      return innerRpc.dispatch(method, params);
+    },
+  };
+
+  const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge"> = {
     auth,
     attachments: new FileAttachmentStore({ dataDir: config.dataDir }),
     rpc,
     streamHub,
     liveOutput,
-    teamBridge: bridge,
     serveStatic: config.webDir !== null ? createStaticFileHandler(config.webDir) : undefined,
-  });
+    logger,
+  };
 
-  if (options.startBackgroundWork !== false) {
-    providers.startPolling(QUOTA_POLL_INTERVAL_MS);
-  }
-  threads.recoverOnStartup();
-  teams.recoverOnStartup();
+  const http = createHttpServer({
+    ...sharedHttpDeps,
+    teamBridge: bridge,
+  });
+  httpRef.server = http.server;
+
+  const remoteListener = new RemoteListenerManager({
+    httpDeps: sharedHttpDeps,
+    primaryAddress: () => getBoundAddress(http.server),
+    logger,
+  });
+  remoteRef.manager = remoteListener;
+
+  http.server.once("listening", () => {
+    if (shuttingDown) return;
+
+    const initialRemote = projects.getPreferences().remote;
+    if (initialRemote.enabled) {
+      startupRemoteSync = remoteListener.sync(initialRemote).catch((error: unknown) => {
+        logger.warn("failed to start configured remote listener at startup", {
+          host: initialRemote.host,
+          port: initialRemote.port,
+          error,
+        });
+      });
+    }
+
+    if (options.startBackgroundWork !== false) {
+      threads.recoverOnStartup();
+      teams.recoverOnStartup();
+      providers.startPolling(QUOTA_POLL_INTERVAL_MS);
+      providers.probeEnabledInBackground();
+    }
+  });
 
   return {
     server: http.server,
     sessionToken: config.sessionToken,
-    async close() {
-      providers.close();
-      await teams.shutdown();
-      await threads.shutdown();
-      terminals.shutdown();
-      liveOutput.shutdown();
-      await http.close();
-      store.close();
+    close(): Promise<void> {
+      if (closePromise !== null) return closePromise;
+      shuttingDown = true;
+      closePromise = (async () => {
+        try {
+          await startupRemoteSync.catch(() => undefined);
+          await preferencesQueue.catch(() => undefined);
+          await providers.close();
+          await teams.shutdown();
+          await threads.shutdown();
+          terminals.shutdown();
+          liveOutput.shutdown();
+          await remoteListener.close();
+          await http.close();
+        } finally {
+          store.close();
+        }
+      })();
+      return closePromise;
     },
   };
+}
+
+function remoteSettingsChanged(left: Preferences["remote"], right: Preferences["remote"]): boolean {
+  return left.enabled !== right.enabled || left.host !== right.host || left.port !== right.port;
 }
 
 function createAdapterDepsFactory(
@@ -210,13 +332,80 @@ function createAdapterDepsFactory(
 }
 
 export function createApp(): Server {
-  return createChorusApp().server;
+  const app = createChorusApp();
+  app.server.once("close", () => {
+    void app.close();
+  });
+  return app.server;
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function canonicalPath(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return resolve(filePath);
+  }
+}
+
+function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
+  if (argv1 === undefined) return false;
+  const entryPath = canonicalPath(argv1);
+  const selfPath = canonicalPath(fileURLToPath(metaUrl));
+  return process.platform === "win32"
+    ? entryPath.toLowerCase() === selfPath.toLowerCase()
+    : entryPath === selfPath;
+}
+
+if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   const config = loadConfig();
   const app = createChorusApp({ config });
+  const logger = getLogger("chorus");
+  let exiting = false;
+  const handleShutdown = (signal: string, exitCode = 0): void => {
+    if (exiting) return;
+    exiting = true;
+    logger.info("shutting down", { signal });
+    void app.close().then(
+      () => process.exit(exitCode),
+      (error: unknown) => {
+        logger.error("shutdown failed", { error });
+        process.exit(1);
+      },
+    );
+  };
+  process.once("SIGINT", () => handleShutdown("SIGINT"));
+  process.once("SIGTERM", () => handleShutdown("SIGTERM"));
+  if (process.send !== undefined) {
+    process.on("message", (message: unknown) => {
+      if (
+        typeof message === "object" &&
+        message !== null &&
+        "type" in message &&
+        message.type === "chorus.shutdown"
+      ) {
+        handleShutdown("desktop shutdown");
+      }
+    });
+    process.once("disconnect", () => handleShutdown("desktop disconnected"));
+  }
+  app.server.on("error", (error) => {
+    logger.error("HTTP server error", { host: config.host, port: config.port, error });
+    handleShutdown("HTTP server error", 1);
+  });
   app.server.listen(config.port, config.host, () => {
-    getLogger("chorus").info("listening", { port: config.port, host: config.host });
+    const bound = getBoundAddress(app.server);
+    const port = bound?.port ?? config.port;
+    const host = bound?.host ?? config.host;
+    logger.info("listening", { host, port });
+    if (process.send !== undefined) {
+      process.send({ type: "chorus.ready", port }, (error) => {
+        if (error !== null) handleShutdown("desktop connection failed", 1);
+      });
+    } else {
+      const launchHost = host.includes(":") ? `[${host === "::" ? "::1" : host}]` : host;
+      process.stdout.write(
+        `Chorus listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,
+      );
+    }
   });
 }

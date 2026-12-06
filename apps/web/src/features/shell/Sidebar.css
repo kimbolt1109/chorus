@@ -11,8 +11,8 @@
   flex: none;
   align-items: center;
   gap: var(--sp-4);
-  height: var(--topbar-h);
-  padding: 0 var(--sp-4) 0 var(--sp-6);
+  min-height: var(--topbar-h);
+  padding: env(safe-area-inset-top) var(--sp-4) 0 var(--sp-6);
 }
 
 .brand {
@@ -246,7 +246,40 @@
   flex: none;
   align-items: center;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4) max(var(--sp-4), env(safe-area-inset-bottom));
+}
+
+.project-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.project-head__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.project-actions {
+  position: relative;
+  flex: none;
+}
+
+.project-actions__trigger {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.project-head:hover .project-actions__trigger,
+.project-head:focus-within .project-actions__trigger,
+.project-actions__trigger[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.nav-item__pin {
+  flex: none;
+  color: var(--text-3);
 }
 
 .sidebar__new {
@@ -312,6 +345,10 @@
   .jump,
   .nav-item {
     min-height: var(--h-touch);
+  }
+
+  .project-actions__trigger {
+    opacity: 1;
   }
 }
 .nav-item {

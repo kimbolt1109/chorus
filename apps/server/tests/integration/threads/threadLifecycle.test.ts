@@ -1,8 +1,10 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
+
 import type { ShellEvent, TurnItem } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { outputKey, type LiveOutputEndReason } from "@/domain/streams/liveOutput.js";
-import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import { createTempDir, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
 import { RecordingSink } from "@tests/support/streams.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
@@ -56,6 +58,105 @@ describe("ThreadService lifecycle (integration)", () => {
       expect(assistant.item.status).toBe("completed");
       expect(assistant.item.streaming).toBe(false);
     }
+  });
+
+  it("carries visible history into a new provider without changing the stored user message", async () => {
+    const rig = makeRig();
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const thread = await rig.threads.create({
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "ask",
+      worktree: null,
+      message: { text: "Scope is the release notes.", attachments: [] },
+    });
+    await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "idle");
+    await rig.threads.update({
+      threadId: thread.id,
+      patch: { profileId: "codex", model: { model: "replay-fast" } },
+    });
+
+    const send = async (text: string) => {
+      const { runId } = await rig.threads.send({
+        threadId: thread.id,
+        text,
+        attachments: [],
+        delivery: "queue",
+      });
+      await rig.waitFor(() => rig.store.getRun(runId)?.status === "completed");
+      expect(rig.store.getRun(runId)?.input.text).toBe(text);
+      return rig.store.listItems([runId]).map(({ item }) => item);
+    };
+    const afterSwitch = await send("Continue with the outline.");
+    expect(afterSwitch).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "assistant_message",
+          text: expect.stringContaining("Scope is the release notes."),
+        }),
+      ]),
+    );
+    expect(rig.openCalls.at(-1)?.options.resume).toBeUndefined();
+
+    const sameSession = await send("Finish the outline.");
+    expect(sameSession).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "assistant_message",
+          text: "Replay echo. You wrote:\n\n> Finish the outline.",
+        }),
+      ]),
+    );
+  });
+
+  it("waits for a starting turn to settle before completing shutdown", async () => {
+    let markCheckpointStarted!: () => void;
+    const checkpointStarted = new Promise<void>((resolve) => {
+      markCheckpointStarted = resolve;
+    });
+    let releaseCheckpoint!: (isRepository: boolean) => void;
+    const checkpointResult = new Promise<boolean>((resolve) => {
+      releaseCheckpoint = resolve;
+    });
+    const git = createWorkspaceForTests();
+    const rig = makeRig({
+      git: {
+        ...git,
+        async isRepository() {
+          markCheckpointStarted();
+          return checkpointResult;
+        },
+      },
+    });
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const thread = await rig.threads.create({
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "ask",
+      worktree: null,
+    });
+    const { runId } = await rig.threads.send({
+      threadId: thread.id,
+      text: "This turn is still starting.",
+      attachments: [],
+      delivery: "queue",
+    });
+    await checkpointStarted;
+    let closed = false;
+    const closing = rig.threads.shutdown().then(() => {
+      closed = true;
+    });
+    try {
+      await nextTurn();
+      expect(closed).toBe(false);
+    } finally {
+      releaseCheckpoint(false);
+      await closing;
+    }
+    expect(rig.store.getRun(runId)?.status).toBe("interrupted");
+    expect(rig.openCalls).toHaveLength(0);
   });
 
   it("streams live command output through LiveOutputHub and closes the channel on completion", async () => {

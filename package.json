@@ -9,13 +9,14 @@
   "scripts": {
     "setup": "pnpm install",
     "dev": "pnpm --filter @chorus/server dev",
-    "test": "pnpm -r test",
+    "test": "pnpm --workspace-concurrency=1 -r test --maxWorkers=4",
     "lint": "pnpm -r lint && prettier --check .",
     "format": "prettier --write .",
     "build": "pnpm -r build"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@playwright/test": "^1.65.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.14",

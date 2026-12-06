@@ -1,6 +1,6 @@
 /*
-  Right panel: diff, files and terminal.
-  Component rules follow docs/design/studio/screens.css; the aside itself stays in AppShell.css.
+  Right panel: diff + git actions bar, files with Shiki preview, and xterm terminal.
+  The aside itself stays in AppShell.css.
 */
 
 .panel__tabs {
@@ -11,13 +11,35 @@
 }
 
 .panel__tabs > [role="tabpanel"] {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: var(--sp-5);
 }
 
-.panel__diff,
+.panel__tabs > [role="tabpanel"][hidden] {
+  display: none;
+}
+
+.panel__diff-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--sp-4);
+}
+
+.panel__diff-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--sp-4);
+  overflow: auto;
+}
+
 .panel__files {
   display: flex;
   flex-direction: column;
@@ -27,28 +49,45 @@
 
 .panel__tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
 }
 
 .panel__tools .field {
-  flex: 1 1 180px;
+  flex: 1 1 130px;
   min-width: 0;
+}
+
+.panel__layout-seg > button {
+  padding: 0 var(--sp-4);
+}
+
+.panel__diff-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  color: var(--text-2);
+  font-size: var(--fs-1);
 }
 
 .filelist {
   display: flex;
+  flex: none;
   flex-direction: column;
+  max-height: 200px;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface-2);
-  overflow: hidden;
 }
 
 .file {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
+  width: 100%;
   min-height: 32px;
   padding: 0 var(--sp-4);
   border: 0;
@@ -57,6 +96,7 @@
   color: var(--text-2);
   font-size: var(--fs-2);
   text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 .file:last-child {
@@ -84,17 +124,23 @@
   color: var(--text-3);
 }
 
+.file .path {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .file__st {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--r-xs);
   background: var(--surface-4);
   font-family: var(--font-mono);
   font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
 }
 
 .file__st[data-s="A"] {
@@ -102,9 +148,19 @@
   color: var(--success);
 }
 
+.file__st[data-s="M"] {
+  background: var(--warning-subtle);
+  color: var(--warning);
+}
+
 .file__st[data-s="D"] {
   background: var(--danger-subtle);
   color: var(--danger);
+}
+
+.file__st[data-s="R"] {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
 }
 
 .panel__file {
@@ -117,22 +173,68 @@
   overflow: hidden;
 }
 
-.panel__filehead {
+.panel__notice {
+  margin: var(--sp-3);
+}
+
+.panel__file > .diff {
+  margin: 0;
+  max-height: 55vh;
+  overflow: auto;
+}
+
+.panel__code .codeblock {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.panel__code .codeblock__body pre,
+.panel__code .codeblock__pre {
+  max-height: 55vh;
+}
+
+/* Git Actions Bar */
+.git-bar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-top: var(--sp-4);
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.git-bar__status {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  min-height: 32px;
-  padding: 0 var(--sp-4);
-  border-bottom: 1px solid var(--line-subtle);
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--fs-1);
 }
 
-.panel__file > .snippet,
-.panel__file > .diff {
-  margin: 0;
-  max-height: 60vh;
-  overflow: auto;
+.git-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.git-bar__commit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.git-bar__commit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-3);
 }
 
 /* Terminal */
@@ -153,21 +255,25 @@
   font-size: var(--fs-1);
 }
 
+.term__ended {
+  align-items: center;
+}
+
+.term__xterm {
+  flex: 1;
+  min-height: 260px;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--inset);
+  overflow: hidden;
+}
+
 .term__out {
   flex: 1;
   min-height: 240px;
   margin: 0;
   overflow: auto;
-  padding: var(--sp-4) var(--sp-5);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--inset);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-code);
-  line-height: var(--lh-code);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .term__form {
@@ -177,4 +283,10 @@
 
 .term__form .input {
   flex: 1;
+}
+
+@media (max-width: 819px) {
+  .file {
+    min-height: var(--h-touch);
+  }
 }

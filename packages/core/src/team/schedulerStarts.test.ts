@@ -47,6 +47,29 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
     expect(workerStarts(nextTeamActions(input))[0]?.assignee).toEqual(SOL);
   });
 
+  it("uses the routing list for the task kind and difficulty when configured", () => {
+    const tasks = [
+      ready("a", { kind: "docs", difficulty: "easy", area: ["docs"] }),
+      ready("b", { kind: "implement", difficulty: "easy", area: ["src"] }),
+    ];
+    const input = schedulerInput(tasks, {
+      options: { routing: routingTable({ byKind: { docs: { easy: [OPUS] } } }) },
+    });
+    expect(workerStarts(nextTeamActions(input)).map(({ assignee }) => assignee)).toEqual([
+      OPUS,
+      GEMINI,
+    ]);
+  });
+
+  it("includes a manual assignment when the automatic preferences are out of quota", () => {
+    const task = teamTask("a", "ready", { assignee: OPUS, planned: { difficulty: "easy" } });
+    const input = schedulerInput([task], {
+      options: { routing: routingTable({ easy: [GEMINI] }) },
+      routing: { quota: { [AGY]: usage(AGY, 100) } },
+    });
+    expect(workerStarts(nextTeamActions(input))[0]?.assignee).toEqual(OPUS);
+  });
+
   it("starts ready tasks in plan order while slots remain", () => {
     const tasks = [
       ready("a", { area: ["src/a"] }),

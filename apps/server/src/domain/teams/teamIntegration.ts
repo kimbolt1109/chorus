@@ -1,9 +1,10 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   clampPermissionMode,
   ConflictError,
   pickAssignee,
+  workerPreferences,
   type McpServerSpec,
   type ModelRef,
   type Project,
@@ -15,7 +16,9 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import { buildRoutingContext } from "./teamPersistence.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
 import { buildFixerPrompt, buildResolverPrompt, type CheckOutput } from "./teamPrompts.js";
@@ -36,13 +39,13 @@ export interface TeamIntegrationDeps {
   onNotice?: (runId: string, text: string) => void;
   /** Maximum fixer attempts when integration checks fail. Defaults to 2. */
   maxFixerAttempts?: number;
+  logger?: Logger;
 }
 
 export type MergeTaskOutcome =
   { ok: true; commit: string } | { ok: false; reason: string; conflicts: string[] };
 
 const DEFAULT_MAX_FIXER_ATTEMPTS = 2;
-const CONFLICT_MARKER_LINE = /^\+(?:<{7}(?: |$)|={7}$|>{7}(?: |$))/m;
 
 /**
  * Owns the integration worktree for each team run: merges task branches (with conflict resolution),
@@ -50,9 +53,12 @@ const CONFLICT_MARKER_LINE = /^\+(?:<{7}(?: |$)|={7}$|>{7}(?: |$))/m;
  */
 export class TeamIntegration {
   private readonly maxFixerAttempts: number;
+  private readonly logger: Logger;
+  private readonly pendingWorktrees = new Map<string, Promise<string>>();
 
   constructor(private readonly deps: TeamIntegrationDeps) {
     this.maxFixerAttempts = deps.maxFixerAttempts ?? DEFAULT_MAX_FIXER_ATTEMPTS;
+    this.logger = deps.logger ?? getLogger("teams.integration");
   }
 
   integrationPath(runId: string): string {
@@ -60,20 +66,36 @@ export class TeamIntegration {
   }
 
   async ensureIntegrationWorktree(run: TeamRun, projectPath: string): Promise<string> {
-    if (run.baseRef === null || run.integrationBranch === null) {
-      throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
-    }
-    const existing = await this.deps.git.listWorktrees(projectPath);
-    const match = existing.find((wt) => wt.branch === run.integrationBranch);
-    if (match !== undefined) return match.path;
+    const inFlight = this.pendingWorktrees.get(run.id);
+    if (inFlight !== undefined) return inFlight;
 
-    const target = this.integrationPath(run.id);
-    await this.deps.git.createWorktree(projectPath, {
-      path: target,
-      branch: run.integrationBranch,
-      baseRef: run.baseRef,
+    const task = this.doEnsureIntegrationWorktree(run, projectPath).finally(() => {
+      if (this.pendingWorktrees.get(run.id) === task) {
+        this.pendingWorktrees.delete(run.id);
+      }
     });
-    return target;
+    this.pendingWorktrees.set(run.id, task);
+    return task;
+  }
+
+  async removeIntegrationWorktree(run: TeamRun, projectPath: string): Promise<void> {
+    try {
+      const existing = await this.deps.git.listWorktrees(projectPath);
+      const expected = normalizeComparePath(this.integrationPath(run.id));
+      const match = existing.find(
+        (wt) =>
+          (run.integrationBranch !== null && wt.branch === run.integrationBranch) ||
+          normalizeComparePath(wt.path) === expected,
+      );
+      if (match === undefined) return;
+      await this.deps.git.removeWorktree(projectPath, match.path);
+    } catch (error) {
+      this.logger.warn("failed to remove integration worktree", {
+        runId: run.id,
+        projectPath,
+        error,
+      });
+    }
   }
 
   async abortDanglingMerge(run: TeamRun, projectPath: string): Promise<void> {
@@ -181,13 +203,23 @@ export class TeamIntegration {
     if (run.integrationBranch === null) {
       throw new ConflictError(`Team run "${run.id}" has no integration branch`);
     }
-    const worktreePath = await this.ensureIntegrationWorktree(run, projectPath);
 
     if (action === "keep_branch") {
-      return { commit: await this.deps.git.headCommit(worktreePath), url: null };
+      const worktreePath = await this.ensureIntegrationWorktree(run, projectPath);
+      const commit = await this.deps.git.headCommit(worktreePath);
+      await this.removeIntegrationWorktree(run, projectPath);
+      return { commit, url: null };
     }
 
     if (action === "merge") {
+      if (run.baseBranch !== null) {
+        const { current } = await this.deps.git.branches(projectPath);
+        if (current !== run.baseBranch) {
+          throw new ConflictError(
+            `Cannot merge "${run.integrationBranch}" into "${run.baseBranch}": repository is on "${current ?? "(detached HEAD)"}"`,
+          );
+        }
+      }
       const merged = await this.deps.git.merge(
         projectPath,
         run.integrationBranch,
@@ -199,9 +231,11 @@ export class TeamIntegration {
           `Merging "${run.integrationBranch}" into base branch conflicted on: ${merged.conflicts.join(", ")}`,
         );
       }
+      await this.removeIntegrationWorktree(run, projectPath);
       return { commit: merged.commit, url: null };
     }
 
+    const worktreePath = await this.ensureIntegrationWorktree(run, projectPath);
     await this.deps.git.push(worktreePath);
     const commit = await this.deps.git.headCommit(worktreePath);
     const pr = await this.deps.git.openPullRequest(worktreePath, {
@@ -210,7 +244,24 @@ export class TeamIntegration {
       draft: false,
       base: run.baseBranch ?? undefined,
     });
+    await this.removeIntegrationWorktree(run, projectPath);
     return { commit, url: pr.url };
+  }
+
+  private async doEnsureIntegrationWorktree(run: TeamRun, projectPath: string): Promise<string> {
+    if (run.baseRef === null || run.integrationBranch === null) {
+      throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
+    }
+    const existing = await this.deps.git.listWorktrees(projectPath);
+    const match = existing.find((wt) => wt.branch === run.integrationBranch);
+    if (match !== undefined) return match.path;
+    const target = this.integrationPath(run.id);
+    await this.deps.git.createWorktree(projectPath, {
+      path: target,
+      branch: run.integrationBranch,
+      baseRef: run.baseRef,
+    });
+    return target;
   }
 
   private async resolveConflict(input: {
@@ -228,7 +279,7 @@ export class TeamIntegration {
       run.id,
       `Merge conflict on task "${task.planned.id}" (${conflicts.join(", ")}). Spawning resolver.`,
     );
-    const head = (await this.deps.git.headCommit(worktreePath)) ?? run.baseRef ?? "HEAD";
+    const beforeSnapshots = await snapshotConflictedFiles(worktreePath, conflicts);
     try {
       const outcome = await this.runIntegrationAgent({
         run,
@@ -238,7 +289,7 @@ export class TeamIntegration {
         title: `Resolver: ${task.planned.title}`,
         worktreePath,
         prefs: [
-          ...run.options.routing[task.planned.difficulty],
+          ...workerPreferences(run.options.routing, task.planned),
           ...run.options.routing.hard,
           ...(task.assignee ? [task.assignee] : []),
           run.options.conductor,
@@ -259,8 +310,12 @@ export class TeamIntegration {
           conflicts,
         };
       }
-
-      const remaining = await this.findUnresolvedConflicts(worktreePath, head, conflicts);
+      const remaining = await findUnresolvedConflicts(
+        worktreePath,
+        this.deps.git,
+        conflicts,
+        beforeSnapshots,
+      );
       if (remaining.length > 0) {
         await this.safeAbortMerge(worktreePath);
         return {
@@ -269,7 +324,6 @@ export class TeamIntegration {
           conflicts: remaining,
         };
       }
-
       const commit = await this.deps.git.commitAll(
         worktreePath,
         `team(${run.id}): resolve merge for ${task.planned.id}`,
@@ -340,31 +394,6 @@ export class TeamIntegration {
     return pickAssignee([...prefs], routing) ?? prefs[0] ?? run.options.conductor;
   }
 
-  private async findUnresolvedConflicts(
-    worktreePath: string,
-    headRef: string,
-    conflicts: readonly string[],
-  ): Promise<string[]> {
-    const conflictSet = new Set(conflicts);
-    const [status, diff] = await Promise.all([
-      this.deps.git.status(worktreePath),
-      this.deps.git.diff(worktreePath, headRef, "worktree"),
-    ]);
-    const stillUnmerged = new Set(
-      status.files.filter((file) => file.status === "conflicted").map((file) => file.path),
-    );
-    const unresolved: string[] = [];
-    for (const file of diff.files) {
-      if (!conflictSet.has(file.path) && !stillUnmerged.has(file.path)) continue;
-      if (file.binary && stillUnmerged.has(file.path)) {
-        unresolved.push(file.path);
-        continue;
-      }
-      if (CONFLICT_MARKER_LINE.test(file.patch)) unresolved.push(file.path);
-    }
-    return unresolved;
-  }
-
   private async safeAbortMerge(cwd: string): Promise<void> {
     try {
       await this.deps.git.abortMerge(cwd);
@@ -381,6 +410,11 @@ async function commitIfDirty(git: WorkspaceGit, cwd: string, message: string): P
     if (error instanceof ConflictError) return;
     throw error;
   }
+}
+
+function normalizeComparePath(filePath: string): string {
+  const normalized = resolve(filePath).replace(/\\/g, "/");
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 function oneLine(text: string, maxLength: number): string {

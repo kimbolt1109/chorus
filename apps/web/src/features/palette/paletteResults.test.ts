@@ -72,3 +72,17 @@ it("prepends shell threads to registered actions and routes a selected thread", 
   results.at(-1)?.run();
   expect(run).toHaveBeenCalledOnce();
 });
+
+it("adds model switch entries under the Models group when a model handler is provided", () => {
+  const { shell } = createDemoData();
+  const onSelectModel = vi.fn();
+  const results = paletteResults(shell, [], onSelectModel);
+  const models = results.filter((entry) => entry.group === "Models");
+  expect(models.length).toBeGreaterThan(0);
+  const codexHigh = models.find(
+    (entry) => entry.title.includes("gpt-6.2-sol") && entry.meta?.includes("high"),
+  );
+  expect(codexHigh).toBeTruthy();
+  codexHigh?.run();
+  expect(onSelectModel).toHaveBeenCalledWith("codex", { model: "gpt-6.2-sol", effort: "high" });
+});

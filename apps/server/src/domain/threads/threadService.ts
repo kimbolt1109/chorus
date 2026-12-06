@@ -1,5 +1,8 @@
+import { dirname, resolve } from "node:path";
+
 import {
   ConflictError,
+  isReadOnlyTeamRole,
   NotFoundError,
   ThreadSchema,
   type RpcParams,
@@ -101,7 +104,9 @@ export class ThreadService implements ThreadServicePort {
     const title = params.title ?? "";
     let worktree: Thread["worktree"] = null;
 
-    if (params.worktree !== null) {
+    if (params.worktree?.reuseFromThreadId !== undefined) {
+      worktree = await this.reuseWorktree(project, params.worktree.reuseFromThreadId);
+    } else if (params.worktree !== null) {
       if (!(await this.git.isRepository(project.path))) {
         throw new ConflictError(
           "Cannot create a worktree for a project that is not a git repository",
@@ -196,6 +201,14 @@ export class ThreadService implements ThreadServicePort {
     const { patch } = params;
     const nextProfileId = patch.profileId;
     const profileChanged = nextProfileId !== undefined && nextProfileId !== existing.profileId;
+    if (
+      isReadOnlyTeamRole(existing.team?.role) &&
+      (profileChanged ||
+        patch.model !== undefined ||
+        (patch.mode !== undefined && patch.mode !== "plan"))
+    ) {
+      throw new ConflictError("Reviewers and judges keep their assigned model and Plan mode");
+    }
 
     if (profileChanged) {
       if (this.providers.getEntry(nextProfileId) === null) {
@@ -233,6 +246,7 @@ export class ThreadService implements ThreadServicePort {
     });
 
     if (profileChanged) {
+      this.sessions.markPendingFork(updated.id, null);
       await this.sessions.closeSession(updated.id);
     } else {
       await this.sessions.applyLiveSettings(updated.id, {
@@ -376,8 +390,15 @@ export class ThreadService implements ThreadServicePort {
     if (this.store.getProject(options.projectId) === null) {
       throw new NotFoundError("Project", options.projectId);
     }
-    if (this.providers.getEntry(options.profileId) === null) {
+    const provider = this.providers.getEntry(options.profileId);
+    if (provider === null) {
       throw new NotFoundError("Provider profile", options.profileId);
+    }
+    if (
+      isReadOnlyTeamRole(options.team.role) &&
+      (options.mode !== "plan" || !provider.capabilities.permissionModes.includes("plan"))
+    ) {
+      throw new ConflictError("Reviewers and judges require a provider with read-only Plan mode");
     }
 
     const now = this.clock();
@@ -448,6 +469,40 @@ export class ThreadService implements ThreadServicePort {
     if (thread === null) throw new NotFoundError("Thread", threadId);
     return thread;
   }
+
+  private async reuseWorktree(
+    project: { id: string; path: string },
+    sourceId: string,
+  ): Promise<NonNullable<Thread["worktree"]>> {
+    const source = this.requireThread(sourceId);
+    const worktree = source.worktree;
+    if (
+      source.projectId !== project.id ||
+      source.team !== null ||
+      worktree === null ||
+      worktreePathKey(dirname(worktree.path)) !== worktreePathKey(this.worktreesDir)
+    ) {
+      throw new ConflictError("Choose a standalone worktree in this project");
+    }
+    if (!(await this.git.isRepository(worktree.path))) {
+      throw new ConflictError("The existing worktree is missing. Choose a new worktree instead.");
+    }
+    const expected = worktreePathKey(worktree.path);
+    const registered = (await this.git.listWorktrees(project.path)).find(
+      ({ path }) => worktreePathKey(path) === expected,
+    );
+    if (registered?.branch == null) {
+      throw new ConflictError(
+        "The workspace needs a checked-out worktree branch before it can be reused",
+      );
+    }
+    return { ...worktree, branch: registered.branch };
+  }
+}
+
+function worktreePathKey(path: string): string {
+  const absolute = resolve(path);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 
 function joinChildPath(dir: string, child: string): string {

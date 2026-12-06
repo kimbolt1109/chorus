@@ -19,6 +19,8 @@
         var t = localStorage.getItem("chorus.theme");
         if (t === "light" || t === "dark") {
           document.documentElement.dataset.theme = t;
+        } else if (t !== "system") {
+          document.documentElement.dataset.theme = "dark";
         }
       } catch (e) {}
     </script>

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+test-results/
+playwright-report/
 pnpm-lock.yaml
 # CLAUDE.md must stay a byte-exact copy of the conventions kit; prettier would rewrap it.
 CLAUDE.md

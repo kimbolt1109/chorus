@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -17,25 +19,36 @@ export interface Config {
   sessionToken: string;
   /** Directory served for `/`; null skips static serving. */
   webDir: string | null;
-  /** Base URL used in pairing links. */
+  /** Base URL used in pairing links when configured, or default display origin. */
   publicUrl: string;
+  /** True when `APP_PUBLIC_URL` was explicitly set in the environment. */
+  publicUrlExplicit?: boolean;
   /** The process environment, read once here and handed to git, the pty and provider CLIs. */
   env: NodeJS.ProcessEnv;
+}
+
+export interface LoadConfigDeps {
+  /** Injectable existence check so unit tests stay independent of build outputs on disk. */
+  fileExists?: (path: string) => boolean;
+  /** Candidate directory checked when `APP_WEB_DIR` is unset. */
+  defaultWebDir?: string;
+  /** Override platform for testing default dataDir resolution. */
+  platform?: NodeJS.Platform;
 }
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DEFAULT_PORT = 3001;
 const DEFAULT_HOST = "127.0.0.1";
 const MIN_TOKEN_BYTES = 32;
+const DEFAULT_WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
-export interface LoadConfigOptions {
-  /** Environment to read; tests pass a throwaway one. */
-  env?: NodeJS.ProcessEnv;
-}
-
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: LoadConfigDeps = {},
+): Config {
   const port = parsePort(env.APP_PORT);
-  const host = env.APP_HOST?.trim() || DEFAULT_HOST;
+  const rawHost = env.APP_HOST?.trim() || DEFAULT_HOST;
+  const host = rawHost.replace(/^\[([^\]]+)\]$/, "$1");
   const configuredToken = env.APP_SESSION_TOKEN?.trim() ?? "";
 
   if (isRemoteHost(host) && configuredToken.length < MIN_TOKEN_BYTES) {
@@ -44,24 +57,45 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const configuredPublicUrl = env.APP_PUBLIC_URL?.trim().replace(/\/+$/, "") ?? "";
+  const platform = deps.platform ?? process.platform;
+  const childEnv = { ...env };
+  for (const key of Object.keys(childEnv)) {
+    if (key.toUpperCase() === "APP_SESSION_TOKEN") delete childEnv[key];
+  }
+
   return {
     port,
     host,
-    dataDir: env.APP_DATA_DIR?.trim() || defaultDataDir(env),
+    dataDir: env.APP_DATA_DIR?.trim() || defaultDataDir(env, platform),
     logLevel: parseLogLevel(env.APP_LOG_LEVEL),
     sessionToken:
       configuredToken.length > 0 ? configuredToken : randomBytes(32).toString("base64url"),
-    webDir: env.APP_WEB_DIR?.trim() || null,
-    publicUrl: env.APP_PUBLIC_URL?.trim() || `http://${displayHost(host)}:${port}`,
-    env,
+    webDir: resolveWebDir(env.APP_WEB_DIR, deps),
+    publicUrl:
+      configuredPublicUrl.length > 0 ? configuredPublicUrl : `http://${displayHost(host)}:${port}`,
+    publicUrlExplicit: configuredPublicUrl.length > 0,
+    env: childEnv,
   };
 }
 
+function resolveWebDir(raw: string | undefined, deps: LoadConfigDeps): string | null {
+  const configured = raw?.trim() ?? "";
+  if (configured.length > 0) return configured;
+  const candidate = deps.defaultWebDir ?? DEFAULT_WEB_DIR;
+  const fileExists = deps.fileExists ?? existsSync;
+  return fileExists(join(candidate, "index.html")) ? candidate : null;
+}
+
 function parsePort(raw: string | undefined): number {
-  const text = raw ?? String(DEFAULT_PORT);
-  const port = Number(text);
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed === "") return DEFAULT_PORT;
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`APP_PORT must be an integer between 0 and 65535, got "${raw}"`);
+  }
+  const port = Number(trimmed);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`APP_PORT must be an integer between 0 and 65535, got "${text}"`);
+    throw new Error(`APP_PORT must be an integer between 0 and 65535, got "${raw}"`);
   }
   return port;
 }
@@ -75,14 +109,22 @@ function parseLogLevel(raw: string | undefined): LogLevel {
   return level as LogLevel;
 }
 
-function defaultDataDir(env: NodeJS.ProcessEnv): string {
-  return join(env.APPDATA ?? homedir(), "chorus");
+function defaultDataDir(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  if (platform === "win32") {
+    const appData = env.APPDATA?.trim();
+    return appData !== undefined && appData !== ""
+      ? join(appData, "chorus")
+      : join(homedir(), "chorus");
+  }
+  return join(homedir(), ".chorus");
 }
 
 function displayHost(host: string): string {
-  return host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  if (host === "0.0.0.0" || host === "::") return "127.0.0.1";
+  if (host.includes(":") && !host.startsWith("[")) return `[${host}]`;
+  return host;
 }
 
 function isRemoteHost(host: string): boolean {
-  return host !== "127.0.0.1" && host !== "localhost" && host !== "::1";
+  return host !== "127.0.0.1" && host.toLowerCase() !== "localhost" && host !== "::1";
 }

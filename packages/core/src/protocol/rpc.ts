@@ -7,7 +7,12 @@ import { PermissionModeSchema } from "../provider/permissionModes.js";
 import { ProviderProfileSchema } from "../provider/profiles.js";
 import { AttachmentSchema } from "../provider/turnItems.js";
 import { ProviderEntrySchema, ThreadItemSchema } from "../sync/streams.js";
-import { TeamOptionsSchema, TeamRunSchema } from "../team/teamModel.js";
+import {
+  TeamFinishActionSchema,
+  TeamFinishResultSchema,
+  TeamOptionsSchema,
+  TeamRunSchema,
+} from "../team/teamModel.js";
 import { TeamPlanSchema } from "../team/teamPlan.js";
 import {
   ProjectSchema,
@@ -100,8 +105,17 @@ export const RpcMethods = {
       model: ModelSelectionSchema,
       mode: PermissionModeSchema,
       title: z.string().optional(),
-      /** null = work in the project directory; object = new worktree (branch auto-named if omitted). */
-      worktree: z.object({ branch: z.string().optional() }).nullable(),
+      /** A null workspace uses the project checkout. A new worktree may name its branch. */
+      worktree: z
+        .object({ branch: z.string().optional(), reuseFromThreadId: id.optional() })
+        .refine(
+          ({ branch, reuseFromThreadId }) =>
+            branch === undefined || reuseFromThreadId === undefined,
+          {
+            message: "Choose a new branch or an existing thread worktree",
+          },
+        )
+        .nullable(),
       message: z.object(input).optional(),
     }),
     ThreadSchema,
@@ -212,14 +226,17 @@ export const RpcMethods = {
   /** Optional `plan` replaces the proposed one (user edits) before execution starts. */
   "teams.approvePlan": method(z.object({ runId: id, plan: TeamPlanSchema.optional() }), Ok),
   "teams.rejectPlan": method(z.object({ runId: id, feedback: z.string().min(1) }), Ok),
-  "teams.assign": method(z.object({ runId: id, taskId: id, assignee: ModelRefSchema }), Ok),
+  "teams.assign": method(
+    z.object({ runId: id, taskId: id, assignee: ModelRefSchema.nullable() }),
+    Ok,
+  ),
   "teams.retryTask": method(z.object({ runId: id, taskId: id, note: z.string().optional() }), Ok),
   "teams.skipTask": method(z.object({ runId: id, taskId: id }), Ok),
   /** The user posts to the team board; `to` is "all" or a thread id. */
   "teams.post": method(z.object({ runId: id, to: id, text: z.string().min(1) }), Ok),
   "teams.finish": method(
-    z.object({ runId: id, action: z.enum(["merge", "pull_request", "keep_branch"]) }),
-    z.object({ commit: z.string().nullable(), url: z.string().nullable() }),
+    z.object({ runId: id, action: TeamFinishActionSchema }),
+    TeamFinishResultSchema,
   ),
   /** Sends the run back to the conductor with feedback instead of finishing it. */
   "teams.feedback": method(z.object({ runId: id, text: z.string().min(1) }), Ok),

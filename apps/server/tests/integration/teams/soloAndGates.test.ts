@@ -22,6 +22,25 @@ afterEach(async () => {
 });
 
 describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
+  it("settles an interrupted conductor turn instead of keeping the run in planning", async () => {
+    const harness = createTeamHarness({
+      script: () => ({
+        runId: "interrupted-plan",
+        status: "interrupted",
+        finalText: "",
+        failure: null,
+        tokens: null,
+      }),
+    });
+    const run = await harness.service.create({
+      projectId: harness.project.id,
+      goal: "An interrupted planning turn",
+      options: defaultTeamOptions(),
+    });
+    const failed = await harness.waitForRun(run.id, ({ status }) => status === "failed");
+    expect(failed.failure?.message).toContain("turn interrupted");
+  });
+
   it("runs plan -> approval gate -> parallel workers -> review round 1 fail -> send_back -> round 2 pass -> dependency merge -> check -> summary -> final merge", async () => {
     const workerThreadByTask = new Map<string, string>();
     const fixRoundThreads: string[] = [];
@@ -197,6 +216,14 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     expect(finished.commit).toBeTruthy();
     expect(finished.url).toBeNull();
     expect(harness.rig.store.getTeamRun(created.id)?.status).toBe("completed");
+    expect(harness.rig.store.getTeamRun(created.id)?.finalization).toEqual({
+      action: "merge",
+      ...finished,
+    });
+    expect(await harness.service.finish({ runId: created.id, action: "merge" })).toEqual(finished);
+    await expect(
+      harness.service.finish({ runId: created.id, action: "keep_branch" }),
+    ).rejects.toThrow(/already finished/);
     expect(harness.repo.read("alpha.txt")).toBe("final alpha\n");
     expect(harness.repo.read("beta.txt")).toBe("beta ok\n");
     expect(harness.repo.read("combined.txt")).toBe("alpha + beta\n");

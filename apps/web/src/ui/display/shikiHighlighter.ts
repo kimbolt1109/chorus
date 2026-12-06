@@ -1,12 +1,4 @@
-import { createCssVariablesTheme } from "shiki/core";
 import type { Highlighter } from "shiki/bundle/web";
-
-const STUDIO_THEME = createCssVariablesTheme({
-  name: "chorus-studio",
-  variablePrefix: "--shiki-",
-  variableDefaults: {},
-  fontStyle: true,
-});
 
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
@@ -76,11 +68,19 @@ export function languageForPath(path: string): string | null {
 
 async function getHighlighter(): Promise<Highlighter> {
   if (highlighterPromise === null) {
-    highlighterPromise = import("shiki/bundle/web").then(({ createHighlighter }) =>
-      createHighlighter({
-        themes: [STUDIO_THEME],
-        langs: [],
-      }),
+    highlighterPromise = Promise.all([import("shiki/bundle/web"), import("shiki/core")]).then(
+      ([{ createHighlighter }, { createCssVariablesTheme }]) =>
+        createHighlighter({
+          themes: [
+            createCssVariablesTheme({
+              name: "chorus-studio",
+              variablePrefix: "--shiki-",
+              variableDefaults: {},
+              fontStyle: true,
+            }),
+          ],
+          langs: [],
+        }),
     );
   }
   return highlighterPromise;

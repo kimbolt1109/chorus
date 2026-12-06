@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ConflictError } from "@chorus/core";
@@ -144,6 +144,36 @@ describe("ThreadService git checkpoints, revert, and git actions (integration)",
 
     await rig.threads.interrupt({ threadId: thread.id });
     await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "stopped");
+  });
+
+  it("starts a fresh thread on an existing worktree in the same project", async () => {
+    const repo = createRepo();
+    const rig = makeRig();
+    const project = await rig.projects.addProject({ path: repo.dir });
+    const other = await rig.projects.addProject({ path: createRepo().dir });
+    const options = {
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "ask" as const,
+    };
+    const first = await rig.threads.create({ ...options, title: "First", worktree: {} });
+    const worktree = first.worktree;
+    if (worktree === null) throw new Error("The first thread needs its own worktree");
+    writeFileSync(join(worktree.path, "shared.md"), "Changes from the first thread\n");
+    const reuse = { reuseFromThreadId: first.id };
+    await expect(
+      rig.threads.create({ ...options, projectId: other.id, worktree: reuse }),
+    ).rejects.toThrow(/standalone worktree in this project/);
+
+    const fresh = await rig.threads.create({ ...options, title: "Fresh thread", worktree: reuse });
+    expect(fresh.id).not.toBe(first.id);
+    expect(fresh.parent).toBeNull();
+    expect(fresh.nativeSessionId).toBeNull();
+    expect(fresh.worktree).toEqual(worktree);
+    expect(await rig.git.listWorktrees(repo.dir)).toHaveLength(2);
+    const diff = await rig.threads.gitDiff({ threadId: fresh.id, scope: "thread" });
+    expect(diff.files.map(({ path }) => path)).toEqual(["shared.md"]);
   });
 
   it("creates isolated worktree threads and supports git status, commit (with fallback), branches, and push", async () => {

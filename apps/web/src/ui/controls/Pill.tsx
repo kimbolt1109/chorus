@@ -9,6 +9,7 @@ export function Pill({
   detail,
   chevron,
   plan,
+  tone,
   type = "button",
   className,
   ...props
@@ -16,12 +17,21 @@ export function Pill({
   detail?: ReactNode;
   chevron?: boolean;
   plan?: boolean;
+  tone?: "plan" | "full";
 }) {
+  const activeTone = tone ?? (plan ? "plan" : undefined);
   return (
     <button
       {...props}
       type={type}
-      className={["pill", plan && "pill--plan", className].filter(Boolean).join(" ")}
+      className={[
+        "pill",
+        activeTone === "plan" && "pill--plan",
+        activeTone === "full" && "pill--full",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
       {children}
       {detail !== undefined && <span className="pill__sub">{detail}</span>}

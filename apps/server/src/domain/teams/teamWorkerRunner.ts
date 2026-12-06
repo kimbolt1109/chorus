@@ -1,15 +1,10 @@
 import {
-  buildJudgePrompt,
   buildWorkerPrompt,
   clampPermissionMode,
-  JudgeBlockSchema,
-  pickAssignee,
-  profileHeadroom,
   TaskResultSchema,
-  type JudgeBlock,
   type ModelRef,
   type Project,
-  type TaskResult,
+  type RoutingContext,
   type TeamAction,
   type TeamRun,
   type TeamTask,
@@ -20,9 +15,17 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import type { TeamBridge } from "./teamBridge.js";
+import {
+  resolveSoloAssignee,
+  resolveVariantActions,
+  TeamJudgeRunner,
+  type ImplementerRequest,
+  type VariantTracker,
+} from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
-import { formatDiffStat, runStructuredTurn, validateJudgeBlock } from "./teamPrompts.js";
+import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
+import { runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface TeamWorkerRunnerDeps {
   persistence: TeamPersistence;
@@ -36,29 +39,27 @@ export interface TeamWorkerRunnerDeps {
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 
-interface CandidateRecord {
-  label: string;
-  index: number;
-  threadId: string;
-  branch: string | null;
-  assignee: ModelRef;
-  result: TaskResult;
-  diffStat: string;
-}
-
-interface VariantTracker {
-  mode: "attempt" | "proposal";
-  expectedCount: number;
-  settledCount: number;
-  candidates: CandidateRecord[];
-  errors: string[];
-}
-
-/** Runs solo workers, multi-worker variants (best_of_n/debate), judges, and debate implementers. */
+/** Runs solo workers and multi-worker variants (`best_of_n` / `debate`), delegating judging. */
 export class TeamWorkerRunner {
   private readonly variants = new Map<string, VariantTracker>();
+  private readonly judges: TeamJudgeRunner;
 
-  constructor(private readonly deps: TeamWorkerRunnerDeps) {}
+  constructor(private readonly deps: TeamWorkerRunnerDeps) {
+    this.judges = new TeamJudgeRunner({
+      persistence: deps.persistence,
+      threads: deps.threads,
+      providers: deps.providers,
+      pool: deps.pool,
+      variants: this.variants,
+      getGlobalActiveSessions: deps.getGlobalActiveSessions,
+      runImplementer: (run, project, task, assignee, opts) =>
+        this.runImplementer(run, project, task, assignee, opts),
+    });
+  }
+
+  clearVariant(taskId: string): void {
+    this.variants.delete(taskId);
+  }
 
   dispatchWorkerGroup(
     run: TeamRun,
@@ -72,25 +73,20 @@ export class TeamWorkerRunner {
     if (first === undefined) return;
     const isSolo = first.variant === null;
     const nextAttempts = task.attempts + 1;
-    const soloAssignee = isSolo ? this.pickAvailable(run, task.assignee, first.assignee) : null;
 
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      status: "running",
-      attempts: nextAttempts,
-      assignee: soloAssignee ?? current.assignee,
-      activeThreadId: null,
-      branch: null,
-      result: null,
-      verdicts: [],
-      reviewRound: 0,
-      escalation: null,
-    }));
+    if (isSolo) {
+      const choice = resolveSoloAssignee(run, task, first.assignee, this.routingCtx(run));
+      if (choice.kind === "defer") return;
+      if (choice.kind === "escalate") {
+        this.deps.pool.escalateTask(run.id, task.id, choice.reason);
+        return;
+      }
 
-    if (isSolo && soloAssignee !== null) {
-      this.deps.pool.increment("workers", soloAssignee.profileId);
+      const assignee = choice.assignee;
+      this.markTaskRunning(run.id, task.id, nextAttempts, assignee);
+      this.deps.pool.increment("workers", assignee.profileId);
       this.deps.pool.track(
-        this.runImplementer(run, project, task, soloAssignee, {
+        this.runImplementer(run, project, task, assignee, {
           dirSuffix: `a${nextAttempts}`,
           branchTag: "",
           title: `Worker: ${task.planned.title}`,
@@ -98,22 +94,30 @@ export class TeamWorkerRunner {
           failPrefix: "Worker",
           signal,
         }).finally(() => {
-          this.deps.pool.decrement("workers", soloAssignee.profileId);
+          this.deps.pool.decrement("workers", assignee.profileId);
           onSettled();
         }),
       );
       return;
     }
 
+    const resolvedActions = resolveVariantActions(run, task, actions, this.routingCtx(run));
+    if (resolvedActions.kind === "defer") return;
+    if (resolvedActions.kind === "escalate") {
+      this.deps.pool.escalateTask(run.id, task.id, resolvedActions.reason);
+      return;
+    }
+
+    this.markTaskRunning(run.id, task.id, nextAttempts, null);
     const tracker: VariantTracker = {
       mode: first.variant?.mode ?? "attempt",
-      expectedCount: first.variant?.of ?? actions.length,
+      expectedCount: first.variant?.of ?? resolvedActions.actions.length,
       settledCount: 0,
       candidates: [],
       errors: [],
     };
     this.variants.set(task.id, tracker);
-    for (const action of actions) {
+    for (const action of resolvedActions.actions) {
       this.deps.pool.increment("workers", action.assignee.profileId);
       this.deps.pool.track(
         this.runVariantWorker(run, project, task, action, nextAttempts, tracker, signal).finally(
@@ -135,13 +139,27 @@ export class TeamWorkerRunner {
     signal: AbortSignal,
     onSettled: () => void,
   ): void {
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+    this.judges.dispatchJudge(run, project, task, judge, signal, onSettled);
+  }
+
+  private markTaskRunning(
+    runId: string,
+    taskId: string,
+    attempts: number,
+    assignee: ModelRef | null,
+  ): void {
+    this.deps.persistence.updateTask(runId, taskId, (current) => ({
       ...current,
-      status: "judging",
+      status: "running",
+      attempts,
+      assignee: assignee ?? current.assignee,
+      activeThreadId: null,
+      branch: null,
+      result: null,
+      verdicts: [],
+      reviewRound: 0,
       escalation: null,
     }));
-    this.deps.pool.increment("judges", judge.profileId);
-    this.deps.pool.track(this.runJudgeFlow(run, project, task, judge, signal).finally(onSettled));
   }
 
   private async runImplementer(
@@ -149,14 +167,7 @@ export class TeamWorkerRunner {
     project: Project,
     task: TeamTask,
     assignee: ModelRef,
-    opts: {
-      dirSuffix: string;
-      branchTag: string;
-      title: string;
-      brief: string;
-      failPrefix: string;
-      signal: AbortSignal;
-    },
+    opts: ImplementerRequest,
   ): Promise<void> {
     try {
       const worktree = await this.deps.pool.createWorkerWorktree(
@@ -166,6 +177,10 @@ export class TeamWorkerRunner {
         opts.dirSuffix,
         opts.branchTag,
       );
+      if (opts.signal.aborted) {
+        await this.deps.pool.removeWorktreeSafely(project.path, worktree.path);
+        return;
+      }
       const opened = this.deps.pool.openAgentThread({
         runId: run.id,
         projectId: project.id,
@@ -193,7 +208,7 @@ export class TeamWorkerRunner {
         opts.signal,
       );
       if (!outcome.ok) {
-        if (!opts.signal.aborted && !outcome.interrupted) {
+        if (!opts.signal.aborted) {
           this.deps.pool.escalateTask(
             run.id,
             task.id,
@@ -203,6 +218,7 @@ export class TeamWorkerRunner {
         return;
       }
       await commitIfDirty(this.deps.git, worktree.path, `team(${run.id}): ${task.planned.id}`);
+      if (opts.signal.aborted) return;
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         result: outcome.value,
@@ -234,6 +250,7 @@ export class TeamWorkerRunner {
     const isProposal = variant.mode === "proposal";
     const label = String.fromCharCode(65 + variant.index);
     let threadId: string | null = null;
+    let worktreePath: string | null = null;
     try {
       const worktree = isProposal
         ? null
@@ -244,6 +261,12 @@ export class TeamWorkerRunner {
             `v${variant.index + 1}-a${attempt}`,
             `-v${variant.index + 1}`,
           );
+      worktreePath = worktree?.path ?? null;
+      if (signal.aborted) {
+        if (worktreePath !== null)
+          await this.deps.pool.removeWorktreeSafely(project.path, worktreePath);
+        return;
+      }
       const opened = this.deps.pool.openAgentThread({
         runId: run.id,
         projectId: project.id,
@@ -269,9 +292,13 @@ export class TeamWorkerRunner {
         signal,
       );
       if (!outcome.ok) {
-        if (!signal.aborted && !outcome.interrupted)
+        if (!signal.aborted) {
           tracker.errors.push(`${label}: ${outcome.reason}`);
+        }
         await this.deps.pool.closeThread(opened.thread.id);
+        if (worktreePath !== null) {
+          await this.deps.pool.removeWorktreeSafely(project.path, worktreePath);
+        }
         return;
       }
       let diffStat = "";
@@ -291,6 +318,7 @@ export class TeamWorkerRunner {
         label,
         index: variant.index,
         threadId: opened.thread.id,
+        worktreePath,
         branch: worktree?.branch ?? null,
         assignee: action.assignee,
         result: outcome.value,
@@ -299,6 +327,9 @@ export class TeamWorkerRunner {
     } catch (error) {
       tracker.errors.push(`${label}: ${describeError(error)}`);
       if (threadId !== null) await this.deps.pool.closeThread(threadId);
+      if (worktreePath !== null) {
+        await this.deps.pool.removeWorktreeSafely(project.path, worktreePath);
+      }
     }
   }
 
@@ -310,6 +341,7 @@ export class TeamWorkerRunner {
   ): void {
     tracker.settledCount += 1;
     if (tracker.settledCount < tracker.expectedCount || signal.aborted) return;
+    if (this.variants.get(taskId) !== tracker) return;
     tracker.candidates.sort((a, b) => a.index - b.index);
     if (tracker.candidates.length === 0) {
       this.variants.delete(taskId);
@@ -343,151 +375,6 @@ export class TeamWorkerRunner {
     }));
   }
 
-  private async runJudgeFlow(
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-    judge: ModelRef,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const tracker = this.variants.get(task.id);
-    if (tracker === undefined || tracker.candidates.length === 0) {
-      this.deps.pool.decrement("judges", judge.profileId);
-      this.deps.pool.escalateTask(run.id, task.id, "No candidates available for judge evaluation");
-      return;
-    }
-    const mode = tracker.mode === "proposal" ? "debate" : "best_of_n";
-    const opened = this.deps.pool.openAgentThread({
-      runId: run.id,
-      projectId: project.id,
-      taskId: task.id,
-      role: "judge",
-      title: `Judge: ${task.planned.title}`,
-      modelRef: judge,
-      mode: "plan",
-      worktree: null,
-    });
-
-    const block = await this.evaluateJudge(
-      run,
-      task,
-      tracker,
-      mode,
-      opened,
-      judge.profileId,
-      signal,
-    );
-    if (block === null || signal.aborted) return;
-
-    this.variants.delete(task.id);
-    const winner =
-      tracker.candidates.find((c) => c.label === block.winner) ?? tracker.candidates[0]!;
-    const synthesis = block.synthesis.trim();
-    const note =
-      synthesis === ""
-        ? `Judge selected ${winner.label} for "${task.planned.id}": ${block.reasons}`
-        : `Judge selected ${winner.label} for "${task.planned.id}": ${block.reasons}\n\nSynthesis:\n${synthesis}`;
-    this.deps.persistence.postMessage(
-      run.id,
-      { role: "judge", label: opened.thread.title, threadId: opened.thread.id },
-      "all",
-      note,
-    );
-
-    if (mode === "best_of_n") {
-      await Promise.all(
-        tracker.candidates
-          .filter((c) => c.threadId !== winner.threadId)
-          .map((c) => this.deps.pool.closeThread(c.threadId)),
-      );
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        activeThreadId: winner.threadId,
-        branch: winner.branch,
-        assignee: winner.assignee,
-        result: winner.result,
-        status: "awaiting_review",
-      }));
-      return;
-    }
-
-    const fallback = pickAssignee(
-      run.options.routing[task.planned.difficulty],
-      this.routingCtx(run),
-    );
-    const assignee = this.pickAvailable(run, winner.assignee, fallback ?? winner.assignee);
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      status: "running",
-      assignee,
-    }));
-    this.deps.pool.increment("workers", assignee.profileId);
-    try {
-      await this.runImplementer(run, project, task, assignee, {
-        dirSuffix: `impl-a${task.attempts}`,
-        branchTag: "-impl",
-        title: `Implementer: ${task.planned.title}`,
-        brief: `${task.planned.brief}\n\n## Synthesized Approach (from team debate)\n${synthesis}`,
-        failPrefix: "Debate implementer",
-        signal,
-      });
-    } finally {
-      this.deps.pool.decrement("workers", assignee.profileId);
-    }
-  }
-
-  private async evaluateJudge(
-    run: TeamRun,
-    task: TeamTask,
-    tracker: VariantTracker,
-    mode: "best_of_n" | "debate",
-    opened: ReturnType<TeamSessionPool["openAgentThread"]>,
-    judgeProfileId: string,
-    signal: AbortSignal,
-  ): Promise<JudgeBlock | null> {
-    try {
-      const validLabels = new Set(tracker.candidates.map((c) => c.label));
-      const outcome = await runStructuredTurn({
-        threads: this.deps.threads,
-        threadId: opened.thread.id,
-        prompt: buildJudgePrompt({
-          task: task.planned,
-          mode,
-          candidates: tracker.candidates.map((c) => ({
-            label: c.label,
-            result: c.result,
-            diffStat: c.diffStat,
-          })),
-        }),
-        tag: "chorus-judge",
-        schema: JudgeBlockSchema,
-        mcpServers: opened.mcpServers,
-        signal,
-        validate: (candidate) => validateJudgeBlock(candidate, validLabels, mode),
-      });
-      if (!outcome.ok) {
-        if (!signal.aborted && !outcome.interrupted) {
-          await this.abortCandidates(run.id, task.id, tracker, `Judge failed: ${outcome.reason}`);
-        }
-        return null;
-      }
-      return outcome.value;
-    } catch (error) {
-      if (!signal.aborted) {
-        await this.abortCandidates(
-          run.id,
-          task.id,
-          tracker,
-          `Judge failed: ${describeError(error)}`,
-        );
-      }
-      return null;
-    } finally {
-      this.deps.pool.decrement("judges", judgeProfileId);
-      await this.deps.pool.closeThread(opened.thread.id);
-    }
-  }
-
   private runResultTurn(
     run: TeamRun,
     project: Project,
@@ -513,28 +400,11 @@ export class TeamWorkerRunner {
       mcpServers: opened.mcpServers,
       signal,
       acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(opened.token),
+      clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(opened.token),
     });
   }
 
-  private async abortCandidates(
-    runId: string,
-    taskId: string,
-    tracker: VariantTracker,
-    reason: string,
-  ) {
-    this.variants.delete(taskId);
-    await Promise.all(tracker.candidates.map((c) => this.deps.pool.closeThread(c.threadId)));
-    this.deps.pool.escalateTask(runId, taskId, reason);
-  }
-
-  private pickAvailable(run: TeamRun, preferred: ModelRef | null, fallback: ModelRef): ModelRef {
-    if (preferred === null) return fallback;
-    return profileHeadroom(preferred.profileId, this.routingCtx(run)) === "available"
-      ? preferred
-      : fallback;
-  }
-
-  private routingCtx(run: TeamRun) {
+  private routingCtx(run: TeamRun): RoutingContext {
     return buildRoutingContext(
       this.deps.providers.listEntries(),
       this.deps.getGlobalActiveSessions(),

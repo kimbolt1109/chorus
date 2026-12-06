@@ -1,11 +1,17 @@
 import type { ProviderCapabilities } from "../provider/capabilities.js";
-import type { ModelRef } from "../provider/models.js";
+import type { ModelInfo, ModelRef } from "../provider/models.js";
 import type { ProviderProfile, UsageSnapshot } from "../provider/profiles.js";
 import { isSameModelRef } from "./scheduling/modelRefs.js";
+import type { RoutingTable } from "./teamModel.js";
+import type { PlannedTask } from "./teamPlan.js";
 
 /** Everything the routing decisions read; the server builds it from live state before each call. */
 export interface RoutingContext {
-  profiles: Array<{ profile: ProviderProfile; capabilities: ProviderCapabilities }>;
+  profiles: Array<{
+    profile: ProviderProfile;
+    capabilities: ProviderCapabilities;
+    models?: readonly ModelInfo[];
+  }>;
   /** Latest usage per profile id; null or missing means the CLI reports no quota. */
   quota: Record<string, UsageSnapshot | null>;
   /** Sessions Chorus currently has open per profile id. */
@@ -18,22 +24,32 @@ export type Headroom = "available" | "busy" | "exhausted" | "disabled";
 
 interface PickedReviewer {
   ref: ModelRef;
-  /** False when the reviewer shares the worker's profile, so it is not a second opinion. */
-  independent: boolean;
+  independent: true;
 }
 
 function findProfile(profileId: string, ctx: RoutingContext): ProviderProfile | undefined {
   return ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile;
 }
 
-export function profileHeadroom(profileId: string, ctx: RoutingContext): Headroom {
-  const profile = findProfile(profileId, ctx);
-  if (!profile || !profile.enabled) return "disabled";
+export function profileHeadroom(
+  profileId: string,
+  ctx: RoutingContext,
+  modelId?: string,
+): Headroom {
+  const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
+  if (!entry?.profile.enabled) return "disabled";
+  const pool = entry.models?.find(({ id }) => id === modelId)?.quotaPool;
   const snapshot = ctx.quota[profileId];
-  if (snapshot?.windows.some((window) => window.usedPercent >= ctx.cutoffPercent)) {
+  if (
+    snapshot?.windows.some(
+      (window) =>
+        (pool == null || window.pool === null || window.pool === pool) &&
+        window.usedPercent >= ctx.cutoffPercent,
+    )
+  ) {
     return "exhausted";
   }
-  if ((ctx.activeSessions[profileId] ?? 0) >= profile.maxConcurrentSessions) return "busy";
+  if ((ctx.activeSessions[profileId] ?? 0) >= entry.profile.maxConcurrentSessions) return "busy";
   return "available";
 }
 
@@ -53,47 +69,66 @@ export function pickAssignee(
   ctx: RoutingContext,
   avoidProfileIds: string[] = [],
 ): ModelRef | null {
-  const available = prefs.filter((ref) => profileHeadroom(ref.profileId, ctx) === "available");
+  const available = prefs.filter(
+    (ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "available",
+  );
   return available.find((ref) => !avoidProfileIds.includes(ref.profileId)) ?? available[0] ?? null;
 }
 
-type ReviewerTier = 0 | 1 | 2;
-
-function reviewerTier(
-  ref: ModelRef,
-  worker: ModelRef,
-  workerKind: ProviderProfile["kind"] | undefined,
-  ctx: RoutingContext,
-): ReviewerTier {
-  if (ref.profileId === worker.profileId) return 2;
-  return findProfile(ref.profileId, ctx)?.kind === workerKind ? 1 : 0;
+export function workerPreferences(
+  table: RoutingTable,
+  task: Pick<PlannedTask, "kind" | "difficulty">,
+  preferred: ModelRef | null = null,
+): ModelRef[] {
+  const prefs = table.byKind?.[task.kind]?.[task.difficulty] ?? table[task.difficulty];
+  return preferred === null
+    ? prefs
+    : [preferred, ...prefs.filter((ref) => !isSameModelRef(ref, preferred))];
 }
 
-/**
- * Reviewers in order of independence: another provider kind, then another account of the same
- * kind, then another model on the worker's own account. Capacity is reserved as each is picked.
- */
+function providerIdentity(profile: ProviderProfile): string {
+  return profile.kind === "acp" ? `acp:${profile.flavor ?? "generic"}` : profile.kind;
+}
+
+export function supportsPlan(profileId: string, ctx: RoutingContext): boolean {
+  return ctx.profiles.some(
+    ({ profile, capabilities }) =>
+      profile.id === profileId && capabilities.permissionModes.includes("plan"),
+  );
+}
+
+/** A real review requires another provider and a CLI that enforces read-only work. */
+export function isReviewCandidate(
+  worker: ModelRef,
+  reviewer: ModelRef,
+  ctx: RoutingContext,
+): boolean {
+  const workerProfile = findProfile(worker.profileId, ctx);
+  const reviewerProfile = findProfile(reviewer.profileId, ctx);
+  if (workerProfile === undefined || reviewerProfile === undefined) return false;
+  return (
+    providerIdentity(workerProfile) !== providerIdentity(reviewerProfile) &&
+    reviewerProfile.kind !== "replay" &&
+    supportsPlan(reviewer.profileId, ctx)
+  );
+}
+
+/** Selects independently staffed reviewers in preference order and reserves capacity. */
 export function pickReviewers(
   worker: ModelRef,
   prefs: ModelRef[],
   count: number,
   ctx: RoutingContext,
 ): PickedReviewer[] {
-  const workerKind = findProfile(worker.profileId, ctx)?.kind;
   const picked: PickedReviewer[] = [];
   let current = ctx;
-  while (picked.length < count) {
-    let best: { ref: ModelRef; tier: ReviewerTier } | null = null;
-    for (const ref of prefs) {
-      if (isSameModelRef(ref, worker)) continue;
-      if (picked.some((entry) => isSameModelRef(entry.ref, ref))) continue;
-      if (profileHeadroom(ref.profileId, current) !== "available") continue;
-      const tier = reviewerTier(ref, worker, workerKind, current);
-      if (best === null || tier < best.tier) best = { ref, tier };
-    }
-    if (best === null) break;
-    picked.push({ ref: best.ref, independent: best.tier < 2 });
-    current = withSessionReserved(current, best.ref.profileId);
+  for (const ref of prefs) {
+    if (picked.length >= count) break;
+    if (!isReviewCandidate(worker, ref, current)) continue;
+    if (picked.some((entry) => isSameModelRef(entry.ref, ref))) continue;
+    if (profileHeadroom(ref.profileId, current, ref.model) !== "available") continue;
+    picked.push({ ref, independent: true });
+    current = withSessionReserved(current, ref.profileId);
   }
   return picked;
 }

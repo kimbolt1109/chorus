@@ -317,3 +317,17 @@ it("closes explicitly, rejecting calls and ending subscriptions without reconnec
   expect(sockets).toHaveLength(1);
   expect(client.state).toBe("closed");
 });
+
+it("updates the socket token and reconnects cleanly from unauthorized via setToken", async () => {
+  const { client, socket, sockets } = setup();
+  socket().open();
+  socket().close(4401);
+  expect(client.state).toBe("unauthorized");
+
+  client.setToken("paired-device-token");
+  expect(client.state).toBe("connecting");
+  expect(sockets).toHaveLength(2);
+  expect(socket().url).toBe("wss://example.test/ws?token=paired-device-token");
+  socket().open();
+  expect(client.state).toBe("open");
+});

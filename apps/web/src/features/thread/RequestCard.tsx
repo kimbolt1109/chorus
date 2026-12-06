@@ -1,7 +1,10 @@
 import type { RequestDecision, RequestOption, RequestState, RuntimeRequest } from "@chorus/core";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
+import { useShortcut } from "@/features/palette/useShortcut";
 import { Icon } from "@/ui/icons/Icon";
+
+import "./ApprovalCard.css";
 
 /** Keyboard shortcuts for the three usual decisions, shown on the buttons. */
 const SHORTCUTS: Record<RequestOption["kind"], string | undefined> = {
@@ -37,43 +40,107 @@ function optionKind(request: RuntimeRequest, optionId: string): RequestOption["k
   return request.options.find((option) => option.id === optionId)?.kind ?? "reject_once";
 }
 
+function formatWait(openedAt: string, nowMs: number): string {
+  const opened = Date.parse(openedAt);
+  if (!Number.isFinite(opened)) return "";
+  const totalSeconds = Math.max(0, Math.floor((nowMs - opened) / 1_000));
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `Waiting ${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 export function RequestCard({
   request,
   onDecide,
   busy,
+  allowApproval = true,
+  enableShortcuts = true,
 }: {
   request: RequestState;
   busy: boolean;
   onDecide(decision: RequestDecision): void;
+  allowApproval?: boolean;
+  enableShortcuts?: boolean;
 }) {
   const titleId = useId();
-  const [questionAnswers, setQuestionAnswers] = useState<Record<string, string>>({});
+  const [singleAnswers, setSingleAnswers] = useState<Record<string, string>>({});
+  const [multiAnswers, setMultiAnswers] = useState<Record<string, string[]>>({});
   const [freeText, setFreeText] = useState<Record<string, string>>({});
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  if (request.status !== "open") {
+  const isOpen = request.status === "open";
+  const body = request.request;
+  const approvalOptions =
+    isOpen && body.kind === "approval"
+      ? body.options.filter(({ kind }) => allowApproval || !isAllow(kind))
+      : [];
+  const allowOnce = approvalOptions.find((option) => option.kind === "allow_once");
+  const allowAlways = approvalOptions.find((option) => option.kind === "allow_always");
+  const rejectOnce = approvalOptions.find((option) => option.kind === "reject_once");
+  const shortcutActive = isOpen && body.kind === "approval" && !busy && enableShortcuts;
+
+  useShortcut(
+    "Y",
+    () => {
+      if (allowOnce) onDecide({ type: "option", optionId: allowOnce.id });
+    },
+    { allowInEmptyInput: true, enabled: shortcutActive && allowOnce !== undefined },
+  );
+  useShortcut(
+    "A",
+    () => {
+      if (allowAlways) onDecide({ type: "option", optionId: allowAlways.id });
+    },
+    { allowInEmptyInput: true, enabled: shortcutActive && allowAlways !== undefined },
+  );
+  useShortcut(
+    "N",
+    () => {
+      if (rejectOnce) onDecide({ type: "option", optionId: rejectOnce.id });
+    },
+    { allowInEmptyInput: true, enabled: shortcutActive && rejectOnce !== undefined },
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
+
+  if (!isOpen) {
     return <ResolvedRequest request={request} />;
   }
 
-  const body = request.request;
-
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (body.kind === "question") {
-      const answers: Record<string, string> = {};
-      for (const question of body.questions) {
-        const picked = questionAnswers[question.id];
-        const typed = (freeText[question.id] ?? "").trim();
-        if (question.multiSelect) {
-          answers[question.id] =
-            picked === undefined ? typed : [picked, typed].filter(Boolean).join(", ");
-        } else {
-          answers[question.id] = picked ?? typed;
-        }
+    if (body.kind !== "question") return;
+    const answers: Record<string, string> = {};
+    let missingCount = 0;
+    for (const question of body.questions) {
+      const typed = (freeText[question.id] ?? "").trim();
+      if (question.multiSelect) {
+        const picked = multiAnswers[question.id] ?? [];
+        const parts = [...picked, ...(typed ? [typed] : [])];
+        answers[question.id] = parts.join(", ");
+      } else {
+        answers[question.id] = singleAnswers[question.id] ?? typed;
       }
-      if (Object.values(answers).some((answer) => answer.trim() === "")) return;
-      onDecide({ type: "answers", answers });
+      if ((answers[question.id] ?? "").trim() === "") missingCount += 1;
     }
+    if (missingCount > 0) {
+      setValidationError(
+        missingCount === 1
+          ? "Please answer the question before sending, or choose Skip."
+          : `Please answer all ${missingCount} remaining questions before sending, or choose Skip.`,
+      );
+      return;
+    }
+    setValidationError(null);
+    onDecide({ type: "answers", answers });
   }
+
+  const waitLabel = formatWait(body.openedAt, nowMs);
 
   return (
     <section className="approval" aria-labelledby={titleId} aria-busy={busy}>
@@ -82,6 +149,7 @@ export function RequestCard({
         <h3 className="approval__title" id={titleId}>
           {body.title}
         </h3>
+        {waitLabel && <span className="approval__wait num">{waitLabel}</span>}
       </div>
 
       {body.kind === "approval" ? (
@@ -100,7 +168,7 @@ export function RequestCard({
             {body.diff && <DiffPreview diff={body.diff} />}
           </div>
           <div className="approval__actions">
-            {body.options.map((option) => {
+            {approvalOptions.map((option) => {
               const allow = isAllow(option.kind);
               return (
                 <button
@@ -115,45 +183,64 @@ export function RequestCard({
                   onClick={() => onDecide({ type: "option", optionId: option.id })}
                 >
                   {option.label || VERB[option.kind]}
-                  {SHORTCUTS[option.kind] && <kbd>{SHORTCUTS[option.kind]}</kbd>}
+                  {SHORTCUTS[option.kind] && (
+                    <kbd className="approval__kbd">{SHORTCUTS[option.kind]}</kbd>
+                  )}
                 </button>
               );
             })}
+            {approvalOptions.length === 0 && (
+              <button
+                type="button"
+                className="btn btn--danger"
+                disabled={busy}
+                onClick={() => onDecide({ type: "decline" })}
+              >
+                Deny
+              </button>
+            )}
           </div>
         </>
       ) : (
-        <form className="approval__body" onSubmit={submit}>
+        <form className="approval__body" onSubmit={submit} noValidate>
           {body.questions.map((question) => (
             <fieldset className="approval__question" key={question.id}>
               <legend>{question.prompt}</legend>
               {question.choices.length > 0 && (
                 <div className="opts" id={titleId + "-" + question.id}>
-                  {question.choices.map((choice) => (
-                    <label className="check-row" key={choice}>
-                      <input
-                        type={question.multiSelect ? "checkbox" : "radio"}
-                        name={question.id}
-                        value={choice}
-                        checked={
-                          questionAnswers[question.id] === choice ||
-                          (question.multiSelect &&
-                            (questionAnswers[question.id] ?? "").split(", ").includes(choice))
-                        }
-                        onChange={() =>
-                          setQuestionAnswers((current) => {
-                            if (!question.multiSelect) return { ...current, [question.id]: choice };
-                            const picked = new Set(
-                              (current[question.id] ?? "").split(", ").filter(Boolean),
-                            );
-                            if (picked.has(choice)) picked.delete(choice);
-                            else picked.add(choice);
-                            return { ...current, [question.id]: [...picked].join(", ") };
-                          })
-                        }
-                      />
-                      <span>{choice}</span>
-                    </label>
-                  ))}
+                  {question.choices.map((choice) => {
+                    const checked = question.multiSelect
+                      ? (multiAnswers[question.id] ?? []).includes(choice)
+                      : singleAnswers[question.id] === choice;
+                    return (
+                      <label className="check-row" key={choice}>
+                        <input
+                          type={question.multiSelect ? "checkbox" : "radio"}
+                          name={question.id}
+                          value={choice}
+                          checked={checked}
+                          onChange={() => {
+                            setValidationError(null);
+                            if (!question.multiSelect) {
+                              setSingleAnswers((current) => ({
+                                ...current,
+                                [question.id]: choice,
+                              }));
+                              return;
+                            }
+                            setMultiAnswers((current) => {
+                              const existing = current[question.id] ?? [];
+                              const next = existing.includes(choice)
+                                ? existing.filter((entry) => entry !== choice)
+                                : [...existing, choice];
+                              return { ...current, [question.id]: next };
+                            });
+                          }}
+                        />
+                        <span>{choice}</span>
+                      </label>
+                    );
+                  })}
                 </div>
               )}
               {question.allowFreeText && (
@@ -162,13 +249,20 @@ export function RequestCard({
                   aria-label={"Other: " + question.prompt}
                   placeholder="Or write your own answer"
                   value={freeText[question.id] ?? ""}
-                  onChange={(event) =>
-                    setFreeText((current) => ({ ...current, [question.id]: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    setValidationError(null);
+                    setFreeText((current) => ({ ...current, [question.id]: event.target.value }));
+                  }}
                 />
               )}
             </fieldset>
           ))}
+          {validationError && (
+            <div className="notice notice--danger" role="alert">
+              <Icon name="alert-circle" />
+              <p>{validationError}</p>
+            </div>
+          )}
           <div className="approval__actions">
             <button type="submit" className="btn btn--primary" disabled={busy}>
               Send answer
@@ -190,14 +284,22 @@ export function RequestCard({
 
 function ResolvedRequest({ request }: { request: RequestState }) {
   const denied = isDenied(request);
+  const verdict =
+    request.request.kind === "question"
+      ? denied
+        ? "Skipped"
+        : "Answered"
+      : denied
+        ? "Denied"
+        : "Allowed";
   const detail =
     request.request.kind === "approval"
-      ? request.request.detail
+      ? request.request.detail || request.request.title
       : request.request.questions.map((question) => question.prompt).join("; ");
   return (
     <div className={"resolved" + (denied ? " resolved--deny" : "")}>
       <Icon name={denied ? "circle-x" : "check"} />
-      <span className="resolved__verdict">{denied ? "Denied" : "Allowed"}</span>
+      <span className="resolved__verdict">{verdict}</span>
       <span className="resolved__what mono truncate">{detail}</span>
     </div>
   );

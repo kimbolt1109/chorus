@@ -25,7 +25,7 @@ export const PreferencesSchema = z.object({
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  theme: "system",
+  theme: "dark",
   streaming: "paragraph",
   sendKey: "enter",
   defaultProfileId: null,

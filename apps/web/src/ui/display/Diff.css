@@ -1,10 +1,12 @@
-﻿/* Unified diff rows: old/new line numbers, a sign column, and add/remove tinting. */
+﻿/* Unified and split diff rows: line numbers, signs, add/remove tinting, word diffs. */
 
 .diff {
   overflow-x: auto;
+  background: var(--inset);
   font-family: var(--font-mono);
   font-size: var(--fs-code);
   line-height: var(--lh-code);
+  font-variant-ligatures: none;
 }
 
 .diff--wrap .diff__code {
@@ -24,13 +26,14 @@
 .diff__row td {
   padding: 0 var(--sp-4);
   white-space: pre;
+  vertical-align: top;
 }
 
 .diff__old,
 .diff__new {
   width: 1%;
   min-width: 3ch;
-  color: var(--text-disabled);
+  color: var(--text-3);
   text-align: right;
   user-select: none;
 }
@@ -38,6 +41,7 @@
 .diff__sign {
   width: 1%;
   min-width: 1ch;
+  color: var(--text-3);
   user-select: none;
 }
 
@@ -45,18 +49,30 @@
   background: var(--diff-add-bg);
 }
 
-.diff__row.add .diff__sign,
-.diff__row.add .diff__code {
+.diff__row.add .diff__old,
+.diff__row.add .diff__new,
+.diff__row.add .diff__sign {
+  background: var(--diff-add-gutter);
   color: var(--diff-add-fg);
+}
+
+.diff__row.add .diff__code {
+  color: var(--text);
 }
 
 .diff__row.del {
   background: var(--diff-del-bg);
 }
 
-.diff__row.del .diff__sign,
-.diff__row.del .diff__code {
+.diff__row.del .diff__old,
+.diff__row.del .diff__new,
+.diff__row.del .diff__sign {
+  background: var(--diff-del-gutter);
   color: var(--diff-del-fg);
+}
+
+.diff__row.del .diff__code {
+  color: var(--text);
 }
 
 .diff__row.hunk {
@@ -70,14 +86,70 @@
 }
 
 .diff__row.meta {
-  color: var(--text-disabled);
+  color: var(--text-3);
 }
 
 .diff__row.ctx .diff__code {
   color: var(--text-2);
 }
 
+/* Split diff cells */
+.diff--split .diff__code {
+  width: 50%;
+}
+
+.diff__cell--del.diff__old {
+  background: var(--diff-del-gutter);
+  color: var(--diff-del-fg);
+}
+
+.diff__cell--del.diff__code {
+  background: var(--diff-del-bg);
+  color: var(--text);
+}
+
+.diff__cell--add.diff__new {
+  background: var(--diff-add-gutter);
+  color: var(--diff-add-fg);
+}
+
+.diff__cell--add.diff__code {
+  background: var(--diff-add-bg);
+  color: var(--text);
+}
+
+.diff__cell--ctx.diff__code {
+  color: var(--text-2);
+}
+
+.diff__cell--empty {
+  background: var(--surface-1);
+}
+
+.diff--split .diff__new {
+  border-left: 1px solid var(--line-subtle);
+}
+
+/* Word-level intra-line change highlights */
+.w-add {
+  border-radius: 2px;
+  background: var(--diff-add-word);
+}
+
+.w-del {
+  border-radius: 2px;
+  background: var(--diff-del-word);
+}
+
 /* The +/- summary on a file edit card and in the panel header. */
+.diffstat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+}
+
 .diffstat .add {
   color: var(--diff-add-fg);
 }

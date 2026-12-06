@@ -1,4 +1,6 @@
 import {
+  ConflictError,
+  isReadOnlyTeamRole,
   UnsupportedError,
   ValidationError,
   type McpServerSpec,
@@ -18,6 +20,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
+import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
 import type { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure } from "./threadRecovery.js";
@@ -43,12 +46,13 @@ export interface ThreadRuntime {
   sessionCwd: string | null;
   sessionSystemPrompt: string | null;
   sessionMcpKey: string;
+  sessionNeedsHistory: boolean;
   eventsTask: Promise<void> | null;
   pendingForkNativeSessionId: string | null;
   active: ActiveTurn | null;
   queue: PendingRun[];
   paragraphBuffer: ParagraphBuffer;
-  draining: boolean;
+  starting: Promise<void> | null;
   deleted: boolean;
 }
 
@@ -143,7 +147,7 @@ export class ThreadSessionRunner {
 
       active.session = session;
       try {
-        await session.startTurn(pending.input);
+        await this.sendToSession(runtime, session, thread, run, pending.input);
       } catch (error) {
         if (
           reused &&
@@ -162,7 +166,7 @@ export class ThreadSessionRunner {
             pending.teamOptions,
           );
           active.session = session;
-          await session.startTurn(pending.input);
+          await this.sendToSession(runtime, session, thread, run, pending.input);
         } else {
           throw error;
         }
@@ -246,6 +250,14 @@ export class ThreadSessionRunner {
   ): Promise<ProviderSession> {
     const adapter = this.deps.providers.getAdapter(thread.profileId);
     const capabilities = adapter.capabilities();
+    if (isReadOnlyTeamRole(thread.team?.role)) {
+      if (thread.mode !== "plan") {
+        throw new ConflictError("Reviewers and judges must remain in Plan mode");
+      }
+      if (!capabilities.permissionModes.includes("plan")) {
+        throw new UnsupportedError("Read-only Plan mode", thread.profileId);
+      }
+    }
     const forkSource = runtime.pendingForkNativeSessionId ?? this.inferPendingFork(thread, run);
 
     let resume: OpenSessionOptions["resume"];
@@ -273,6 +285,7 @@ export class ThreadSessionRunner {
     runtime.sessionCwd = cwd;
     runtime.sessionSystemPrompt = teamOptions?.systemPromptAppend ?? null;
     runtime.sessionMcpKey = serializeMcpKey(teamOptions?.mcpServers);
+    runtime.sessionNeedsHistory = resume === undefined && thread.team === null;
     runtime.pendingForkNativeSessionId = null;
     active.session = session;
 
@@ -285,6 +298,20 @@ export class ThreadSessionRunner {
     return session;
   }
 
+  private async sendToSession(
+    runtime: ThreadRuntime,
+    session: ProviderSession,
+    thread: Thread,
+    run: Run,
+    input: TurnInput,
+  ): Promise<void> {
+    const payload = runtime.sessionNeedsHistory
+      ? withThreadHandoff(this.deps.store, thread, run.ordinal, input)
+      : input;
+    await session.startTurn(payload);
+    if (runtime.session === session) runtime.sessionNeedsHistory = false;
+  }
+
   private async consumeEvents(
     runtime: ThreadRuntime,
     session: ProviderSession,
@@ -293,7 +320,7 @@ export class ThreadSessionRunner {
     let streamError: unknown;
     try {
       for await (const event of session.events) {
-        if (runtime.deleted) break;
+        if (runtime.deleted || runtime.session !== session) break;
         const active = runtime.active?.session === session ? runtime.active : null;
         const ctx = this.eventContext(runtime, sessionProfileId);
         const terminal = applyAdapterEvent(ctx, active, event);
@@ -386,7 +413,8 @@ export class ThreadSessionRunner {
     if (thread.nativeSessionId !== null || thread.parent?.kind !== "fork" || run.ordinal !== 1) {
       return null;
     }
-    return this.deps.store.getThread(thread.parent.threadId)?.nativeSessionId ?? null;
+    const parent = this.deps.store.getThread(thread.parent.threadId);
+    return parent?.profileId === thread.profileId ? parent.nativeSessionId : null;
   }
 
   private eventContext(runtime: ThreadRuntime, sessionProfileId: string): TurnEventContext {
@@ -419,6 +447,7 @@ function detachSession(runtime: ThreadRuntime): void {
   runtime.sessionCwd = null;
   runtime.sessionSystemPrompt = null;
   runtime.sessionMcpKey = "";
+  runtime.sessionNeedsHistory = false;
   runtime.eventsTask = null;
 }
 

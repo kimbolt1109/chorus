@@ -22,5 +22,5 @@ export interface ProjectServicePort {
   searchFiles(params: RpcParams<"files.search">): Promise<RpcResult<"files.search">>;
   readFile(params: RpcParams<"files.read">): Promise<RpcResult<"files.read">>;
   getPreferences(): Preferences;
-  updatePreferences(params: RpcParams<"preferences.update">): Preferences;
+  updatePreferences(params: RpcParams<"preferences.update">): Preferences | Promise<Preferences>;
 }

@@ -1,4 +1,6 @@
-﻿import { Link } from "@/features/routing/Link";
+﻿import type { PanelTab } from "@/features/panel/Panel";
+import { PairView } from "@/features/pair/PairView";
+import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { TeamView } from "@/features/team/TeamView";
@@ -12,10 +14,12 @@ export function RouteContent({
   route,
   newThread,
   newThreadShortcut,
+  onOpenPanel,
 }: {
   route: Route;
   newThread(): void;
   newThreadShortcut: string;
+  onOpenPanel?(tab?: PanelTab): void;
 }) {
   switch (route.name) {
     case "home":
@@ -37,11 +41,15 @@ export function RouteContent({
         </EmptyState>
       );
     case "thread":
-      return <ThreadView threadId={route.threadId} />;
+      return (
+        <ThreadView key={route.threadId} threadId={route.threadId} onOpenPanel={onOpenPanel} />
+      );
     case "team":
-      return <TeamView runId={route.runId} />;
+      return <TeamView key={route.runId} runId={route.runId} />;
     case "settings":
       return <SettingsView section={route.section} />;
+    case "pair":
+      return <PairView code={route.code} />;
     case "components":
       return null;
     case "notFound":

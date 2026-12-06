@@ -81,7 +81,8 @@ export class ProjectService implements ProjectServicePort {
         path: normalizedPath,
         checkCommand: null,
         defaultModel: null,
-        defaultMode: "ask",
+        defaultMode: (tx.getValue(PREFERENCES_KEY, PreferencesSchema) ?? DEFAULT_PREFERENCES)
+          .defaultMode,
         createdAt: now,
         updatedAt: now,
       });
@@ -185,22 +186,38 @@ export class ProjectService implements ProjectServicePort {
     return this.store.getValue(PREFERENCES_KEY, PreferencesSchema) ?? cloneDefaultPreferences();
   }
 
+  previewPreferencesUpdate(params: RpcParams<"preferences.update">): {
+    previous: Preferences;
+    next: Preferences;
+  } {
+    const previous = this.getPreferences();
+    return { previous, next: mergePreferencesPatch(previous, params.patch) };
+  }
+
   updatePreferences(params: RpcParams<"preferences.update">): Preferences {
     return this.unitOfWork.run((tx) => {
       const current = tx.getValue(PREFERENCES_KEY, PreferencesSchema) ?? cloneDefaultPreferences();
-      const merged: Record<string, unknown> = { ...current };
-      for (const [key, value] of Object.entries(params.patch)) {
-        if (value !== undefined) merged[key] = value;
-      }
-      const parsed = PreferencesSchema.safeParse(merged);
-      if (!parsed.success) {
-        const message = parsed.error.issues.map((issue) => issue.message).join("; ");
-        throw new ValidationError(`Invalid preferences: ${message}`);
-      }
-      tx.setValue(PREFERENCES_KEY, parsed.data);
-      return parsed.data;
+      const next = mergePreferencesPatch(current, params.patch);
+      tx.setValue(PREFERENCES_KEY, next);
+      return next;
     });
   }
+}
+
+function mergePreferencesPatch(
+  current: Preferences,
+  patch: RpcParams<"preferences.update">["patch"],
+): Preferences {
+  const merged: Record<string, unknown> = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  const parsed = PreferencesSchema.safeParse(merged);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new ValidationError(`Invalid preferences: ${message}`);
+  }
+  return parsed.data;
 }
 
 function cloneDefaultPreferences(): Preferences {

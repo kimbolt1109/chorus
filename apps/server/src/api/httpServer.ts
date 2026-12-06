@@ -70,6 +70,8 @@ export interface HttpServerHandle {
 interface ActiveWsSession {
   ws: WebSocket;
   dispose: () => void;
+  deviceId: string | null;
+  revoked: boolean;
 }
 
 interface RateBucket {
@@ -86,10 +88,21 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   const activeSessions = new Set<ActiveWsSession>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   let closePromise: Promise<void> | null = null;
+  const unsubscribeRevocation = deps.auth.onDeviceRevoked((deviceId) => {
+    for (const entry of activeSessions) {
+      if (entry.deviceId !== deviceId) continue;
+      entry.revoked = true;
+      // Allow the revocation RPC to acknowledge a device revoking its own session.
+      setImmediate(() => {
+        entry.dispose();
+        entry.ws.close(4401, "device revoked");
+      });
+    }
+  });
 
   const server = createServer((req, res) => {
     void handleHttpRequest(req, res).catch((error: unknown) => {
-      logger.error("Unhandled HTTP error", { path: req.url, error });
+      logger.error("Unhandled HTTP error", { method: req.method, error });
       sendJson(res, httpStatusForError(error), { error: toWireError(error) });
     });
   });
@@ -112,10 +125,17 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
     const token = extractAuthToken(req, url);
     wss.handleUpgrade(req, socket, head, (ws) => {
-      if (token === null || !deps.auth.verifyToken(token)) {
+      const identity = token === null ? null : deps.auth.authenticateToken(token);
+      if (identity === null) {
         ws.close(4401, "unauthorized");
         return;
       }
+      const entry: ActiveWsSession = {
+        ws,
+        deviceId: identity.deviceId,
+        revoked: false,
+        dispose: () => {},
+      };
       const handle = attachWsSession(ws, {
         rpc: deps.rpc,
         streamHub: deps.streamHub,
@@ -124,8 +144,9 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         heartbeatIntervalMs: deps.heartbeatIntervalMs,
         maxPending: deps.maxWsPending,
         maxBufferedBytes: deps.maxWsBufferedBytes,
+        isAuthorized: () => !entry.revoked,
       });
-      const entry: ActiveWsSession = { ws, dispose: handle.dispose };
+      entry.dispose = handle.dispose;
       activeSessions.add(entry);
       const forget = (): void => {
         activeSessions.delete(entry);
@@ -227,6 +248,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
   function close(): Promise<void> {
     if (closePromise !== null) return closePromise;
+    unsubscribeRevocation();
     closePromise = (async () => {
       for (const entry of [...activeSessions]) {
         entry.dispose();

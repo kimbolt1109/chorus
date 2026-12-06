@@ -1,16 +1,23 @@
-import type { ClientFrame, Thread } from "@chorus/core";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { DEFAULT_PREFERENCES, type ClientFrame, type Preferences, type Thread } from "@chorus/core";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
+import type { PanelTab } from "@/features/panel/Panel";
 import { RpcProvider } from "@/features/sync/RpcProvider";
+import { PreferencesContext } from "@/features/sync/usePreferences";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { Composer } from "./Composer";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
 
 type Request = Extract<ClientFrame, { t: "req" }>;
 
@@ -21,17 +28,32 @@ function idleThread(): Thread {
 }
 
 /** Mounts the composer over a fake socket whose shell snapshot has already arrived. */
-function mount(thread: Thread = idleThread()) {
+function mount(
+  thread: Thread = idleThread(),
+  options?: {
+    preferences?: Partial<Preferences>;
+    onOpenPanel?: (tab?: PanelTab) => void;
+  },
+) {
   const fixture = rpcFixture();
+  const preferences: Preferences = { ...DEFAULT_PREFERENCES, ...options?.preferences };
   render(
     <RpcProvider client={fixture.client}>
-      <ToastProvider>
-        <Composer thread={thread} textareaRef={null} />
-      </ToastProvider>
+      <PreferencesContext
+        value={{
+          preferences,
+          ready: true,
+          error: null,
+          reload: async () => undefined,
+          updatePreferences: async () => preferences,
+        }}
+      >
+        <ToastProvider>
+          <Composer thread={thread} textareaRef={null} onOpenPanel={options?.onOpenPanel} />
+        </ToastProvider>
+      </PreferencesContext>
     </RpcProvider>,
   );
-  // rpcFixture's socket does not auto-open. Opening it makes the client send its
-  // subscriptions from the `open` event, so open first, then answer the sub frame.
   act(() => {
     fixture.socket().open();
     const sub = fixture.frame("sub").id;
@@ -42,9 +64,12 @@ function mount(thread: Thread = idleThread()) {
     fixture.frames.filter(
       (frame): frame is Request => frame.t === "req" && frame.method === method,
     );
-  const succeed = () =>
-    fixture.socket().receive({ t: "res", id: fixture.frame("req").id, ok: true, result: {} });
-  return { ...fixture, requests, succeed };
+  const respondLast = (result: unknown) => {
+    act(() => {
+      fixture.socket().receive({ t: "res", id: fixture.frame("req").id, ok: true, result });
+    });
+  };
+  return { ...fixture, requests, respondLast };
 }
 
 async function type(message: string) {
@@ -52,12 +77,26 @@ async function type(message: string) {
 }
 
 describe("Composer", () => {
+  it("keeps reviewer permissions and model fixed in the composer", async () => {
+    const rig = mount({
+      ...idleThread(),
+      mode: "plan",
+      team: { runId: "team-run-1", taskId: "task-1", role: "reviewer" },
+    });
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: /Permission mode: Plan/ }).disabled,
+    ).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Model:/ }).disabled).toBe(true);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(rig.requests("threads.update")).toHaveLength(0);
+  });
+
   it("sends on Enter and clears the box", async () => {
     const rig = mount();
     await type("fix the flaky test");
 
     await userEvent.keyboard("{Enter}");
-    rig.succeed();
+    rig.respondLast({ runId: "run-1" });
 
     expect(rig.requests("threads.send").at(-1)?.params).toEqual({
       threadId: idleThread().id,
@@ -80,15 +119,30 @@ describe("Composer", () => {
     expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("line one\n");
   });
 
+  it("respects preferences.sendKey = mod-enter", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const rig = mount(idleThread(), { preferences: { sendKey: "mod-enter" } });
+    await type("multiline");
+    await userEvent.keyboard("{Enter}");
+    expect(rig.requests("threads.send")).toHaveLength(0);
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("multiline\n");
+
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    rig.respondLast({ runId: "run-2" });
+    expect(rig.requests("threads.send")).toHaveLength(1);
+  });
+
   it("restores the message and explains when the send fails", async () => {
     const rig = mount();
     await type("keep me");
 
     await userEvent.keyboard("{Enter}");
-    rig.socket().receive({
-      t: "err",
-      id: rig.frame("req").id,
-      error: { code: "internal", message: "provider offline" },
+    act(() => {
+      rig.socket().receive({
+        t: "err",
+        id: rig.frame("req").id,
+        error: { code: "internal", message: "provider offline" },
+      });
     });
 
     await waitFor(() => {
@@ -117,29 +171,135 @@ describe("Composer", () => {
 
     expect(rig.requests("threads.interrupt")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Stop the running turn" })).toBeTruthy();
+    expect(screen.getByText("42k / 200k")).toBeTruthy();
   });
 
-  it("cycles the permission mode with Shift+Tab", async () => {
-    // The demo providers only offer "ask", so this test supplies a provider with several modes.
-    const rig = mount();
-    const sub = rig.frame("sub").id;
-    const shell = createDemoData().shell;
+  it("cycles the permission mode with Shift+Tab and awaits threads.update BEFORE threads.send (B2)", async () => {
     const thread = idleThread();
-    const multi = shell.providers.map((entry) =>
-      entry.profile.id === thread.profileId
-        ? {
-            ...entry,
-            capabilities: { ...entry.capabilities, permissionModes: ["ask", "edits", "full"] },
-          }
-        : entry,
-    );
-    act(() => {
-      rig.socket().receive({ t: "snap", sub, seq: 2, data: { ...shell, providers: multi } });
-    });
+    const rig = mount(thread);
 
     await userEvent.click(screen.getByLabelText("Message"));
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
 
     expect(screen.getByRole("button", { name: /Permission mode/ }).textContent).toContain("Edits");
+    const updateReq = rig.requests("threads.update").at(-1);
+    expect(updateReq?.params).toEqual({ threadId: thread.id, patch: { mode: "edits" } });
+
+    await type("run safely");
+    await userEvent.keyboard("{Enter}");
+
+    // Must NOT dispatch threads.send while threads.update is still pending!
+    expect(rig.requests("threads.send")).toHaveLength(0);
+
+    // Resolve threads.update -> now threads.send proceeds.
+    act(() => {
+      rig.socket().receive({
+        t: "res",
+        id: updateReq!.id,
+        ok: true,
+        result: { ...thread, mode: "edits" },
+      });
+    });
+
+    await waitFor(() => {
+      expect(rig.requests("threads.send")).toHaveLength(1);
+    });
+    const reqMethods = rig.frames
+      .filter((frame): frame is Request => frame.t === "req")
+      .map((req) => req.method);
+    expect(reqMethods.indexOf("threads.update")).toBeLessThan(reqMethods.indexOf("threads.send"));
+  });
+
+  it("rolls back permission mode and aborts send if threads.update fails", async () => {
+    const thread = idleThread();
+    const rig = mount(thread);
+
+    await userEvent.click(screen.getByLabelText("Message"));
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    const updateReq = rig.requests("threads.update").at(-1)!;
+    await type("should not send");
+    await userEvent.keyboard("{Enter}");
+
+    act(() => {
+      rig.socket().receive({
+        t: "err",
+        id: updateReq.id,
+        error: { code: "validation", message: "mode locked" },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Permission mode/ }).textContent).toContain("Ask");
+    });
+    expect(rig.requests("threads.send")).toHaveLength(0);
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("should not send");
+  });
+
+  it("opens @ mention popover, searches project files, and inserts selected file", async () => {
+    const rig = mount();
+    await type("check @ws");
+
+    await waitFor(() => {
+      expect(rig.requests("files.search")).toHaveLength(1);
+    });
+    rig.respondLast([{ path: "apps/server/src/api/wsSession.ts", kind: "file" }]);
+
+    const option = await screen.findByRole("option", { name: /wsSession\.ts/ });
+    await userEvent.click(option);
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe(
+      "check @apps/server/src/api/wsSession.ts ",
+    );
+  });
+
+  it("executes slash commands from the / popover", async () => {
+    const onOpenPanel = vi.fn();
+    const rig = mount(idleThread(), { onOpenPanel });
+    await type("/di");
+
+    const diffOption = await screen.findByRole("option", { name: /\/diff/ });
+    expect(diffOption).toBeTruthy();
+    await userEvent.keyboard("{Enter}");
+
+    expect(onOpenPanel).toHaveBeenCalledWith("diff");
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("");
+    expect(rig.requests("threads.send")).toHaveLength(0);
+  });
+
+  it("uploads attached files to /api/attachments and includes them in threads.send", async () => {
+    sessionStorage.setItem("chorus.sessionToken", "tok-99");
+    const attachment = {
+      id: "att-1",
+      kind: "file" as const,
+      name: "notes.txt",
+      mime: "text/plain",
+      path: "/tmp/att-1",
+      bytes: 12,
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(attachment), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const rig = mount();
+    const fileInput = screen.getByLabelText("Upload attachment") as HTMLInputElement;
+    const file = new File(["hello world!"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await screen.findByText("notes.txt");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/attachments",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ authorization: "Bearer tok-99" }),
+      }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    rig.respondLast({ runId: "run-att" });
+    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({
+      attachments: [attachment],
+    });
   });
 });

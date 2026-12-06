@@ -1,3 +1,4 @@
+import { isReadOnlyTeamRole, type ModelSelection, type Thread } from "@chorus/core";
 import { useState } from "react";
 
 import { Showcase } from "@/features/components/Showcase";
@@ -5,6 +6,7 @@ import { createDemoSocket } from "@/features/demo/createDemoSocket";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import type { PaletteAction } from "@/features/palette/paletteResults";
 import { useShortcut } from "@/features/palette/useShortcut";
+import type { PanelTab } from "@/features/panel/Panel";
 import { navigate } from "@/features/routing/routes";
 import { useRoute } from "@/features/routing/useRoute";
 import { AppShell } from "@/features/shell/AppShell";
@@ -14,13 +16,17 @@ import { NewTeamRunDialog } from "@/features/shell/creation/NewTeamRunDialog";
 import { NewThreadDialog } from "@/features/shell/NewThreadDialog";
 import { useCompactLayout } from "@/features/shell/useCompactLayout";
 import { useSidebar } from "@/features/shell/useSidebar";
+import { PreferencesProvider } from "@/features/sync/PreferencesProvider";
 import { RpcProvider } from "@/features/sync/RpcProvider";
+import { usePreferences } from "@/features/sync/usePreferences";
+import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useTheme } from "@/features/theme/useTheme";
 import { newThreadBinding } from "@/lib/keyboard";
 import { createRpcClient, type RpcClient } from "@/lib/rpc/createRpcClient";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
+import { useToast } from "@/ui/overlays/useToast";
 
 import "@/ui/base.css";
 
@@ -37,23 +43,49 @@ export function createAppClient() {
 function Workspace() {
   const route = useRoute();
   const pathname = location.pathname;
+  const { client } = useRpc();
+  const toast = useToast();
   const { data: shell } = useShell();
-  const { theme, toggleTheme } = useTheme();
+  const { theme } = useTheme();
+  const { updatePreferences } = usePreferences();
   const compact = useCompactLayout();
   const sidebar = useSidebar(compact, pathname);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab>("diff");
   const [overlay, setOverlay] = useState<
     "palette" | "newThread" | "addProject" | "newTeamRun" | null
   >(null);
+  const [worktreeSource, setWorktreeSource] = useState<Thread>();
   const newThreadShortcut = newThreadBinding();
   const close = () => setOverlay(null);
-  const newThread = () => setOverlay("newThread");
+  const newThread = () => {
+    setWorktreeSource(undefined);
+    setOverlay("newThread");
+  };
+  const newThreadInWorktree = (thread: Thread) => {
+    setWorktreeSource(thread);
+    setOverlay("newThread");
+  };
   const addProject = () => setOverlay("addProject");
   const newTeamRun = () => setOverlay("newTeamRun");
   const openPalette = () => setOverlay("palette");
   const toggleSidebar = () => sidebar.setOpen((open) => !open);
   const closeSidebar = () => sidebar.setOpen(false);
   const togglePanel = () => setPanelOpen((open) => !open);
+  const openPanel = (tab?: PanelTab) => {
+    if (tab !== undefined) setPanelTab(tab);
+    setPanelOpen(true);
+  };
+  const toggleTheme = () => {
+    const next = theme === "light" ? "dark" : "light";
+    void updatePreferences({ theme: next }).catch((error: unknown) => {
+      toast({
+        kind: "danger",
+        title: "Could not save the theme",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    });
+  };
   const settings = () => navigate("/settings");
 
   useShortcut("Mod+K", () => setOverlay((current) => (current === "palette" ? null : "palette")), {
@@ -61,6 +93,7 @@ function Workspace() {
     blockWhileBusy: true,
   });
   useShortcut(newThreadShortcut, newThread, { global: true, blockWhileBusy: true });
+  useShortcut("Mod+Shift+N", newTeamRun, { global: true, blockWhileBusy: true });
   useShortcut(
     "Mod+,",
     () => {
@@ -69,6 +102,33 @@ function Workspace() {
     },
     { global: true, blockWhileBusy: true },
   );
+
+  const activeThreadId = route.name === "thread" ? route.threadId : undefined;
+  const activeThread = shell?.threads.find(({ id }) => id === activeThreadId);
+  const onSelectModel =
+    activeThreadId !== undefined && !isReadOnlyTeamRole(activeThread?.team?.role)
+      ? (profileId: string, model: ModelSelection) => {
+          void client
+            .call("threads.update", {
+              threadId: activeThreadId,
+              patch: { profileId, model },
+            })
+            .then(() =>
+              toast({
+                kind: "success",
+                title: "Model updated",
+                message: model.effort ? `${model.model} (${model.effort})` : model.model,
+              }),
+            )
+            .catch((error: unknown) =>
+              toast({
+                kind: "danger",
+                title: "Could not switch model",
+                message: error instanceof Error ? error.message : "Try again.",
+              }),
+            );
+        }
+      : undefined;
 
   const actions: PaletteAction[] = [
     {
@@ -79,7 +139,13 @@ function Workspace() {
       run: newThread,
     },
     { id: "addProject", title: "Add project", icon: "folder", run: addProject },
-    { id: "newTeamRun", title: "New team run", icon: "team", run: newTeamRun },
+    {
+      id: "newTeamRun",
+      title: "New team run",
+      icon: "team",
+      shortcut: "Mod+Shift+N",
+      run: newTeamRun,
+    },
     {
       id: "theme",
       title: "Toggle theme",
@@ -108,8 +174,10 @@ function Workspace() {
           sidebarOpen={sidebar.open}
           sidebarToggleRef={sidebar.toggleRef}
           panelOpen={panelOpen}
+          panelTab={panelTab}
           theme={theme}
           newThread={newThread}
+          newThreadInWorktree={newThreadInWorktree}
           newThreadShortcut={newThreadShortcut}
           addProject={addProject}
           newTeamRun={newTeamRun}
@@ -117,12 +185,26 @@ function Workspace() {
           toggleSidebar={toggleSidebar}
           closeSidebar={closeSidebar}
           togglePanel={togglePanel}
+          onPanelTab={setPanelTab}
+          openPanel={openPanel}
           toggleTheme={toggleTheme}
         />
       )}
-      {overlay === "palette" && <CommandPalette shell={shell} actions={actions} close={close} />}
+      {overlay === "palette" && (
+        <CommandPalette
+          shell={shell}
+          actions={actions}
+          onSelectModel={onSelectModel}
+          close={close}
+        />
+      )}
       {overlay === "newThread" && (
-        <NewThreadDialog shell={shell} preferredProjectId={preferredProjectId} close={close} />
+        <NewThreadDialog
+          shell={shell}
+          preferredProjectId={preferredProjectId}
+          worktreeSource={worktreeSource}
+          close={close}
+        />
       )}
       {overlay === "addProject" && <AddProjectDialog close={close} />}
       {overlay === "newTeamRun" && (
@@ -135,9 +217,11 @@ function Workspace() {
 export function App({ client }: { client: RpcClient }) {
   return (
     <RpcProvider client={client}>
-      <ToastProvider announcements={<ConnectionAnnouncement />}>
-        <Workspace />
-      </ToastProvider>
+      <PreferencesProvider>
+        <ToastProvider announcements={<ConnectionAnnouncement />}>
+          <Workspace />
+        </ToastProvider>
+      </PreferencesProvider>
     </RpcProvider>
   );
 }

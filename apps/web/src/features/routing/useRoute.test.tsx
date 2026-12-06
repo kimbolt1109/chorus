@@ -17,6 +17,7 @@ it.each([
   ["/team/run%201", { name: "team", runId: "run 1" }],
   ["/settings", { name: "settings" }],
   ["/settings/providers/", { name: "settings", section: "providers" }],
+  ["/pair", { name: "pair" }],
   ["/dev/components", { name: "components" }],
   ["/t", { name: "notFound" }],
   ["/team/%E0%A4", { name: "notFound" }],
@@ -49,4 +50,10 @@ it("updates the route when users follow links, go back, or go forward", async ()
   await waitFor(() => expect(screen.getByText("thread")).toBeTruthy());
   act(() => history.forward());
   await waitFor(() => expect(screen.getByText("team")).toBeTruthy());
+});
+
+it("parses the optional ?code= query param on /pair", () => {
+  expect(parseRoute("/pair", "?code=ABC123")).toEqual({ name: "pair", code: "ABC123" });
+  expect(parseRoute("/pair", "")).toEqual({ name: "pair" });
+  expect(parseRoute("/pair/extra", "")).toEqual({ name: "notFound" });
 });

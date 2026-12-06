@@ -14,21 +14,50 @@ describe("renderMarkdown", () => {
     expect(render("line one\nline two")).toMatch(/^<p>line one\s*line two<\/p>$/);
   });
 
-  it("renders fenced code blocks without interpreting their contents", () => {
+  it("renders fenced code blocks via CodeBlock without interpreting HTML inside", () => {
     const html = render("```ts\nconst x = <b>not bold</b> & *raw*;\n```");
 
+    expect(html).toContain('class="codeblock"');
     expect(html).toContain("<pre");
+    expect(html).toContain("Copy");
     expect(html).toContain("&lt;b&gt;not bold&lt;/b&gt;");
     expect(html).not.toContain("<b>");
+  });
+
+  it("closes indented closing fences cleanly", () => {
+    const html = render("  ```js\n  const a = 1;\n  ```\nAfter.");
+
+    expect(html).toContain("const a = 1;");
+    expect(html).toContain("<p>After.</p>");
   });
 
   it("closes an unterminated code block at the end of the text", () => {
     expect(render("```\nstill streaming")).toContain("still streaming");
   });
 
-  it("renders unordered and ordered lists", () => {
+  it("renders unordered and ordered lists and switches cleanly when adjacent", () => {
     expect(render("- a\n- b")).toBe("<ul><li>a</li><li>b</li></ul>");
     expect(render("1. one\n2. two")).toBe("<ol><li>one</li><li>two</li></ol>");
+    expect(render("- bullet\n1. numbered")).toBe(
+      "<ul><li>bullet</li></ul><ol><li>numbered</li></ol>",
+    );
+  });
+
+  it("renders GFM markdown tables with thead, tbody, alignment, and inline formatting", () => {
+    const md = [
+      "| Key | Value |",
+      "| :--- | ---: |",
+      "| `mode` | **ask** |",
+      "| timeout | 15s |",
+    ].join("\n");
+    const html = render(md);
+
+    expect(html).toContain('<table class="md-table">');
+    expect(html).toContain("<thead>");
+    expect(html).toContain("<tbody>");
+    expect(html).toContain("<code>mode</code>");
+    expect(html).toContain("<strong>ask</strong>");
+    expect(html).toContain("text-align:right");
   });
 
   it("demotes headings so the page keeps one h1", () => {
@@ -53,6 +82,18 @@ describe("inline", () => {
 
     expect(html).toBe(
       '<code>a</code> <strong>b</strong> <em>c</em> <a href="https://example.com" target="_blank" rel="noopener noreferrer">d</a>',
+    );
+  });
+
+  it("never italicizes snake_case identifiers while still supporting standalone _emphasis_", () => {
+    expect(renderToStaticMarkup(<>{inline("use snake_case_identifier and foo_bar_baz")}</>)).toBe(
+      "use snake_case_identifier and foo_bar_baz",
+    );
+    expect(renderToStaticMarkup(<>{inline("keep my__var__name literal")}</>)).toBe(
+      "keep my__var__name literal",
+    );
+    expect(renderToStaticMarkup(<>{inline("this is _emphasized_ and (__bold__)")}</>)).toBe(
+      "this is <em>emphasized</em> and (<strong>bold</strong>)",
     );
   });
 

@@ -1,5 +1,5 @@
 import type { RequestDecision, RequestState, RuntimeRequest } from "@chorus/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -84,6 +84,24 @@ describe("RequestCard", () => {
     expect(decisions).toEqual([{ type: "option", optionId: "always" }]);
   });
 
+  it("keeps Deny available when a read-only review receives a tool approval", async () => {
+    const decisions: RequestDecision[] = [];
+    render(
+      <RequestCard
+        request={aState(APPROVAL)}
+        busy={false}
+        allowApproval={false}
+        onDecide={(d) => decisions.push(d)}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: NAME_YES })).toBeNull();
+    expect(screen.queryByRole("button", { name: NAME_ALWAYS })).toBeNull();
+    await userEvent.keyboard("ya");
+    expect(decisions).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: NAME_DENY }));
+    expect(decisions).toEqual([{ type: "option", optionId: "no" }]);
+  });
+
   it("collapses to a one-line verdict after a decision", async () => {
     render(<Harness request={aState(APPROVAL)} onDecide={() => {}} />);
 
@@ -91,6 +109,44 @@ describe("RequestCard", () => {
 
     expect(screen.getByText("Denied")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("wires Y, A, and N shortcuts when open and blocks them inside a non-empty text input", () => {
+    const decisions: RequestDecision[] = [];
+    const { rerender } = render(
+      <>
+        <textarea aria-label="Composer draft" defaultValue="typing something" />
+        <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />
+      </>,
+    );
+
+    const draft = screen.getByLabelText("Composer draft") as HTMLTextAreaElement;
+    draft.focus();
+    fireEvent.keyDown(draft, { key: "y" });
+    expect(decisions).toEqual([]);
+
+    draft.value = "";
+    fireEvent.keyDown(draft, { key: "y" });
+    expect(decisions).toEqual([{ type: "option", optionId: "yes" }]);
+
+    fireEvent.keyDown(document.body, { key: "a" });
+    expect(decisions.at(-1)).toEqual({ type: "option", optionId: "always" });
+
+    fireEvent.keyDown(document.body, { key: "n" });
+    expect(decisions.at(-1)).toEqual({ type: "option", optionId: "no" });
+
+    rerender(
+      <RequestCard
+        request={aState(APPROVAL, {
+          status: "answered",
+          decision: { type: "option", optionId: "yes" },
+        })}
+        busy={false}
+        onDecide={(d) => decisions.push(d)}
+      />,
+    );
+    fireEvent.keyDown(document.body, { key: "n" });
+    expect(decisions).toHaveLength(3);
   });
 
   it("submits answers for a multi-select question joined with commas", async () => {
@@ -121,7 +177,41 @@ describe("RequestCard", () => {
     expect(decisions).toEqual([{ type: "answers", answers: { pick: "lint, test, e2e" } }]);
   });
 
-  it("does not submit a question until it has an answer", async () => {
+  it("keeps multi-select choices containing commas intact when toggling", async () => {
+    const question: RuntimeRequest = {
+      kind: "question",
+      id: "q-comma",
+      title: "Pick environments",
+      questions: [
+        {
+          id: "env",
+          prompt: "Targets",
+          choices: ["Staging, QA", "Prod, EU"],
+          multiSelect: true,
+          allowFreeText: false,
+        },
+      ],
+      openedAt: "2026-12-06T10:00:00.000Z",
+    };
+    const decisions: RequestDecision[] = [];
+    render(<Harness request={aState(question)} onDecide={(d) => decisions.push(d)} />);
+    const user = userEvent.setup();
+
+    const first = screen.getByLabelText("Staging, QA") as HTMLInputElement;
+    const second = screen.getByLabelText("Prod, EU") as HTMLInputElement;
+    await user.click(first);
+    await user.click(second);
+    expect(first.checked).toBe(true);
+    expect(second.checked).toBe(true);
+    await user.click(first);
+    expect(first.checked).toBe(false);
+    expect(second.checked).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(decisions).toEqual([{ type: "answers", answers: { env: "Prod, EU" } }]);
+  });
+
+  it("shows an inline validation alert when submitting unanswered questions", async () => {
     const question: RuntimeRequest = {
       kind: "question",
       id: "q1",
@@ -143,6 +233,7 @@ describe("RequestCard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send answer" }));
 
     expect(decisions).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toContain("Please answer");
   });
 });
 

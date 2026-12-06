@@ -1,0 +1,113 @@
+import type { ClientFrame } from "@chorus/core";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { demo, mount, mountWithShell, resetApp } from "@/app/App.fixtures";
+import { navigate } from "@/features/routing/routes";
+import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+
+beforeEach(() => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+});
+
+afterEach(() => {
+  cleanup();
+  resetApp();
+});
+
+type Request = Extract<ClientFrame, { t: "req" }>;
+
+it("provides a skip link, updates document.title per route, and auto-hides the right panel on team/settings/pair", async () => {
+  const user = demo();
+  expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe(
+    "#main-content",
+  );
+  expect(document.getElementById("main-content")?.tagName).toBe("MAIN");
+  expect(document.title).toBe("Chorus");
+
+  // Open right panel on workspace home
+  await user.click(screen.getByRole("button", { name: "Right panel" }));
+  expect(screen.getByRole("complementary", { name: "Right panel" })).toBeTruthy();
+
+  // Navigate to a team run -> right panel must auto-hide and document.title updates
+  act(() => navigate("/team/ws-backpressure"));
+  await waitFor(() => {
+    expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
+  });
+  expect(document.title).toContain("— Chorus");
+
+  act(() => navigate("/settings"));
+  expect(document.title).toBe("Settings — Chorus");
+  expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
+
+  act(() => navigate("/pair"));
+  expect(document.title).toBe("Pair device — Chorus");
+  expect(screen.getByRole("heading", { name: "Pair this device" })).toBeTruthy();
+  expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
+});
+
+it("opens New team run with Ctrl+Shift+N and resizes the sidebar via keyboard separator", async () => {
+  const user = demo();
+  await user.keyboard("{Control>}{Shift>}N{/Shift}{/Control}");
+  expect(screen.getByRole("dialog", { name: "New team run" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+
+  const sep = screen.getByRole("separator", { name: "Resize sidebar" });
+  expect(sep.getAttribute("aria-valuenow")).toBe("280");
+  fireEvent.keyDown(sep, { key: "ArrowRight" });
+  expect(sep.getAttribute("aria-valuenow")).toBe("296");
+  fireEvent.keyDown(sep, { key: "ArrowLeft" });
+  expect(sep.getAttribute("aria-valuenow")).toBe("280");
+});
+
+it("offers an accessible Pair this device link in ConnectionBanner when unauthorized", async () => {
+  const { client, socket } = rpcFixture();
+  mount(client);
+  act(() => socket().close(4401));
+  const link = await screen.findByRole("link", { name: "Pair this device" });
+  expect(link.getAttribute("href")).toBe("/pair");
+});
+
+it("archives a thread with an Undo toast and confirms Delete thread behind a destructive dialog", async () => {
+  const { user, frames, socket, shell } = mountWithShell();
+  const thread = shell.threads[0]!;
+  act(() => navigate("/t/" + thread.id));
+
+  const requests = (method: string): Request[] =>
+    frames.filter((frame): frame is Request => frame.t === "req" && frame.method === method);
+
+  await user.click(screen.getByRole("button", { name: "Thread actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+  const archiveReq = requests("threads.update").at(-1)!;
+  expect(archiveReq.params).toEqual({ threadId: thread.id, patch: { archived: true } });
+  act(() => {
+    socket().receive({
+      t: "res",
+      id: archiveReq.id,
+      ok: true,
+      result: { ...thread, archived: true },
+    });
+  });
+
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  await user.click(undo);
+  const restoreReq = requests("threads.update").at(-1)!;
+  expect(restoreReq.params).toEqual({ threadId: thread.id, patch: { archived: false } });
+  act(() => {
+    socket().receive({
+      t: "res",
+      id: restoreReq.id,
+      ok: true,
+      result: { ...thread, archived: false },
+    });
+  });
+
+  await waitFor(() => expect(location.pathname).toBe("/t/" + thread.id));
+  await user.click(screen.getByRole("button", { name: "Thread actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete thread" }));
+
+  const dialog = screen.getByRole("dialog", { name: "Delete thread" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete thread" }));
+  const deleteReq = requests("threads.delete").at(-1)!;
+  expect(deleteReq.params).toEqual({ threadId: thread.id });
+});

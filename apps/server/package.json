@@ -13,6 +13,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc --noEmit -p tsconfig.build.json && esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --packages=external --sourcemap --outfile=dist/index.js",
     "test": "vitest run",
+    "smoke:provider": "node tests/smoke/provider.mjs",
     "lint": "eslint . && tsc --noEmit"
   },
   "devDependencies": {

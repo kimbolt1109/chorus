@@ -3,10 +3,11 @@ export type Route =
   | { name: "thread"; threadId: string }
   | { name: "team"; runId: string }
   | { name: "settings"; section?: string }
+  | { name: "pair"; code?: string }
   | { name: "components" }
   | { name: "notFound" };
 
-export function parseRoute(pathname: string): Route {
+export function parseRoute(pathname: string, search = ""): Route {
   if (pathname === "/") return { name: "home" };
   const parts = pathname.replace(/\/$/, "").split("/").slice(1);
   const [page, rawId] = parts;
@@ -20,6 +21,10 @@ export function parseRoute(pathname: string): Route {
   if (page === "t" && id) return { name: "thread", threadId: id };
   if (page === "team" && id) return { name: "team", runId: id };
   if (page === "settings" && id !== "") return { name: "settings", section: id };
+  if (page === "pair" && rawId === undefined) {
+    const code = new URLSearchParams(search).get("code")?.trim() || undefined;
+    return code === undefined ? { name: "pair" } : { name: "pair", code };
+  }
   if (page === "dev" && id === "components") return { name: "components" };
   return { name: "notFound" };
 }

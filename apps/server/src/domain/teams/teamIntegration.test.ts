@@ -41,7 +41,7 @@ function createFakeProviders(): ProviderRegistryPort {
     removeProfile: async () => ({ ok: true }),
     recordLiveQuota: () => undefined,
     startPolling: () => undefined,
-    close: () => undefined,
+    close: async () => undefined,
   };
 }
 

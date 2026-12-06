@@ -1,9 +1,9 @@
 // Offline shell service worker for Chorus PWA.
 // API, WebSocket, and MCP routes bypass the cache; navigation falls back to cached "/".
 
-const CACHE_NAME = "chorus-shell-v2";
+const CACHE_PREFIX = "chorus-shell-";
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const SHELL_ASSETS = [
-  "/",
   "/manifest.webmanifest",
   "/chorus.svg",
   "/chorus-maskable.svg",
@@ -13,13 +13,22 @@ const SHELL_ASSETS = [
   "/apple-touch-icon-180.png",
 ];
 
+async function cacheShell() {
+  const shell = await fetch("/", { cache: "reload" });
+  if (!shell.ok) throw new Error(`Could not load the Chorus shell (${shell.status})`);
+
+  const html = await shell.clone().text();
+  const entryAssets = new Set();
+  for (const [, asset] of html.matchAll(/\b(?:src|href)=["'](\/assets\/[^"']+)["']/g)) {
+    entryAssets.add(asset);
+  }
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll([...SHELL_ASSETS, ...entryAssets]);
+  await cache.put("/", shell);
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(cacheShell().then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -27,7 +36,11 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+            .map((key) => caches.delete(key)),
+        ),
       )
       .then(() => self.clients.claim()),
   );

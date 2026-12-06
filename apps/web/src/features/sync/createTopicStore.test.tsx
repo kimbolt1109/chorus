@@ -308,3 +308,22 @@ it("cancels a scheduled topic retry when the RPC client closes", () => {
   expect(store.getSnapshot()).toMatchObject({ status: "resyncing", endReason: "closed" });
   expect(frames.filter(({ t }) => t === "sub")).toHaveLength(1);
 });
+
+it("resubscribes automatically when setToken recovers an unauthorized client", () => {
+  const fixture = rpcFixture();
+  clients.push(fixture.client);
+  const stores = createTopicStores(fixture.client);
+  fixture.socket().close(4401);
+  expect(fixture.client.state).toBe("unauthorized");
+
+  const store = stores.shell;
+  store.subscribe(() => {});
+  expect(store.getSnapshot()).toMatchObject({ status: "resyncing", endReason: "closed" });
+
+  fixture.client.setToken("fresh-device-token");
+  fixture.socket().open();
+  const sub = fixture.frame("sub").id;
+  fixture.socket().receive({ t: "snap", sub, seq: 1, data: shell });
+  fixture.socket().receive({ t: "sync", sub, seq: 1 });
+  expect(store.getSnapshot()).toEqual({ status: "live", seq: 1, data: shell });
+});

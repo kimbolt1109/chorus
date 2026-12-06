@@ -1,172 +1,248 @@
-import type { TeamPlan, TeamRun } from "@chorus/core";
-import { useState } from "react";
+import type { ProviderEntry, TeamRun, TeamTask } from "@chorus/core";
+import { useState, type ReactNode } from "react";
 
+import { useShortcut } from "@/features/palette/useShortcut";
+import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
+import { Kbd } from "@/ui/controls/Kbd";
+import { Badge } from "@/ui/display/Badge";
+import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 
-/** The plan gate: approve, or reject with feedback that returns to the conductor. */
-export function PlanGate({
-  plan,
-  busy,
-  onApprove,
-  onReject,
-}: {
-  plan: TeamPlan | null;
-  busy: boolean;
-  onApprove(): void;
-  onReject(feedback: string): void;
-}) {
-  const [rejecting, setRejecting] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  const trimmed = feedback.trim();
+import { latestReview, progress } from "./board";
 
-  return (
-    <div className="gate" role="region" aria-label="Plan approval">
-      <div className="gate__main">
-        <span className="gate__label">
-          <Icon name="alert-triangle" />
-          <strong>Plan needs your approval</strong>
-          <span className="muted">
-            {plan ? `${plan.tasks.length} tasks. Nothing runs until you approve.` : ""}
-          </span>
-        </span>
-      </div>
-      {rejecting ? (
-        <form
-          className="gate__feedback"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (trimmed === "") return;
-            onReject(trimmed);
-          }}
-        >
-          <label className="sr-only" htmlFor="plan-feedback">
-            What should change?
-          </label>
-          <input
-            id="plan-feedback"
-            className="input"
-            placeholder="What should change in the plan?"
-            value={feedback}
-            autoFocus
-            onChange={(event) => setFeedback(event.target.value)}
-          />
-          <Button type="submit" disabled={trimmed === "" || busy}>
-            Send feedback
-          </Button>
-          <Button variant="ghost" onClick={() => setRejecting(false)}>
-            Back
-          </Button>
-        </form>
-      ) : (
-        <div className="gate__actions">
-          <Button variant="ghost" disabled={busy} onClick={() => setRejecting(true)}>
-            Request changes
-          </Button>
-          <Button
-            variant="primary"
-            icon="check"
-            disabled={busy || plan === null}
-            aria-keyshortcuts="Control+Enter"
-            onClick={onApprove}
-          >
-            Approve plan
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The final gate: the summary and checks are in, so merge, open a PR, or keep the branch. */
+/** Final approval gate: conductor summary, task verdict summary, Mod+Enter merge, PR, keep, feedback. */
 export function FinalGate({
   run,
+  tasks,
+  providers,
   busy,
-  outcome,
   onFinish,
   onFeedback,
 }: {
   run: TeamRun;
+  tasks: readonly TeamTask[];
+  providers: readonly ProviderEntry[];
   busy: boolean;
-  outcome: { commit: string | null; url: string | null } | null;
-  onFinish(action: "merge" | "pull_request" | "keep_branch"): void;
-  onFeedback(text: string): void;
+  onFinish(action: "merge" | "pull_request" | "keep_branch"): Promise<boolean>;
+  onFeedback(text: string): Promise<boolean>;
 }) {
   const [draft, setDraft] = useState("");
-  const [feedbacking, setFeedbacking] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const trimmed = draft.trim();
+  const stats = progress(tasks);
+
+  useShortcut("Mod+Enter", () => {
+    if (!busy && !feedbackOpen) void onFinish("merge");
+  });
+
+  async function submitFeedback() {
+    if (busy || trimmed === "") return;
+    const ok = await onFeedback(trimmed);
+    if (ok) {
+      setDraft("");
+      setFeedbackOpen(false);
+    }
+  }
 
   return (
-    <div className="gate" role="region" aria-label="Final approval">
-      {outcome?.url && (
-        <div className="notice" role="status">
-          <Icon name="circle-check" />
-          <p>
-            Pull request opened.{" "}
-            <a href={outcome.url} target="_blank" rel="noopener noreferrer">
-              View it
-            </a>
-          </p>
-        </div>
-      )}
-      {outcome && outcome.url === null && outcome.commit && (
-        <div className="notice" role="status">
-          <Icon name="circle-check" />
-          <p>
-            Merged as <code>{outcome.commit.slice(0, 12)}</code>.
-          </p>
-        </div>
-      )}
-      <div className="gate__main">
-        <span className="gate__label">
-          <Icon name="circle-check" />
-          <strong>Work is ready</strong>
-          <span className="muted">Integration checks passed. Choose how to finish.</span>
-        </span>
+    <section className="gate-stage" aria-label="Final approval">
+      <div className="gate-stage__main gate-stage__main--final">
+        <section className="final-block" aria-labelledby="conductor-summary-heading">
+          <div className="section-head">
+            <h3 id="conductor-summary-heading">Summary from the conductor</h3>
+            <span className="spacer" />
+            <span className="faint num">
+              {stats.merged} of {stats.total} tasks merged
+            </span>
+          </div>
+          <div className="card card--pad final-prose">
+            {run.summary ? (
+              renderSummary(run.summary)
+            ) : (
+              <p className="muted">Choose how to finish this run.</p>
+            )}
+          </div>
+        </section>
+
+        {tasks.length > 0 && (
+          <section className="final-block" aria-labelledby="final-verdicts-heading">
+            <div className="section-head">
+              <h3 id="final-verdicts-heading">Tasks and verdicts</h3>
+            </div>
+            <div className="tasklist">
+              {tasks.map((task) => {
+                const review = latestReview(task);
+                const workerProvider = providers.find(
+                  (entry) => entry.profile.id === task.assignee?.profileId,
+                );
+                return (
+                  <div className="tasklist__row" key={task.id}>
+                    <span className="plan__n">{task.planned.id}</span>
+                    <span className="tasklist__title">{task.planned.title}</span>
+                    {workerProvider && (
+                      <ProviderBadge
+                        provider={badgeForProfile(workerProvider.profile).provider}
+                        label={workerProvider.profile.label}
+                        markOnly
+                      />
+                    )}
+                    <span className="scores">
+                      {review.verdicts.map((verdict) => {
+                        const revProvider = providers.find(
+                          (entry) => entry.profile.id === verdict.reviewer.profileId,
+                        );
+                        return (
+                          <span
+                            key={verdict.id}
+                            className="scorechip"
+                            data-pass={verdict.score >= run.options.passScore}
+                          >
+                            {revProvider ? revProvider.profile.label : verdict.reviewer.profileId}{" "}
+                            <span className="num">{verdict.score}</span>
+                          </span>
+                        );
+                      })}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
-      {feedbacking ? (
-        <form
-          className="gate__feedback"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (trimmed === "") return;
-            onFeedback(trimmed);
-          }}
-        >
-          <label className="sr-only" htmlFor="final-feedback">
-            What still needs work?
-          </label>
-          <input
-            id="final-feedback"
-            className="input"
-            placeholder="What still needs work?"
-            value={draft}
-            autoFocus
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <Button type="submit" disabled={trimmed === "" || busy}>
-            Send back to the team
-          </Button>
-          <Button variant="ghost" onClick={() => setFeedbacking(false)}>
-            Back
-          </Button>
-        </form>
-      ) : (
-        <div className="gate__actions">
-          <Button variant="ghost" disabled={busy} onClick={() => setFeedbacking(true)}>
-            Request changes
-          </Button>
-          <Button variant="primary" icon="branch" disabled={busy} onClick={() => onFinish("merge")}>
-            Merge into {run.baseBranch ?? "main"}
-          </Button>
-          <Button disabled={busy} onClick={() => onFinish("pull_request")}>
-            Open pull request
-          </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => onFinish("keep_branch")}>
-            Keep branch
-          </Button>
-        </div>
-      )}
-    </div>
+
+      <div className="gate gate--final" role="region" aria-label="Finish actions">
+        {feedbackOpen ? (
+          <form
+            className="gate__feedback-row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitFeedback();
+            }}
+          >
+            <div className="gate__feedback">
+              <label className="gate__label" htmlFor="final-feedback">
+                Feedback for the conductor
+              </label>
+              <textarea
+                id="final-feedback"
+                className="textarea"
+                rows={2}
+                placeholder="What still needs work?"
+                value={draft}
+                autoFocus
+                onChange={(event) => setDraft(event.target.value)}
+              />
+            </div>
+            <div className="gate__actions">
+              <Button variant="ghost" disabled={busy} onClick={() => setFeedbackOpen(false)}>
+                Back
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy || trimmed === ""}>
+                Send feedback
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="branchflow">
+              {run.integrationBranch && (
+                <Badge mono>
+                  <Icon name="branch" size="sm" />
+                  {run.integrationBranch}
+                </Badge>
+              )}
+              {run.integrationBranch && run.baseBranch && (
+                <Icon name="corner-down-right" size="sm" />
+              )}
+              {run.baseBranch && <Badge mono>{run.baseBranch}</Badge>}
+            </div>
+            <span className="spacer" />
+            <div className="gate__actions">
+              <Button variant="ghost" disabled={busy} onClick={() => setFeedbackOpen(true)}>
+                Send feedback
+              </Button>
+              <Button disabled={busy} onClick={() => void onFinish("keep_branch")}>
+                Keep branch
+              </Button>
+              <Button disabled={busy} onClick={() => void onFinish("pull_request")}>
+                Open PR
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                icon="branch"
+                aria-keyshortcuts={`${platformModifier()}+Enter`}
+                disabled={busy}
+                onClick={() => void onFinish("merge")}
+              >
+                Merge into {run.baseBranch ?? "main"}
+                <Kbd keys="Mod+Enter" />
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Renders conductor markdown summary cleanly into paragraphs, headings, lists and inline code. */
+function renderSummary(text: string): ReactNode[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    if (line.trim() === "") {
+      i += 1;
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading !== null) {
+      blocks.push(<h4 key={blocks.length}>{renderInlineCode(heading[2] ?? "")}</h4>);
+      i += 1;
+      continue;
+    }
+    const listMatch = /^\s*([-*]|\d+[.)])\s+(.*)$/.exec(line);
+    if (listMatch !== null) {
+      const ordered = /\d/.test(listMatch[1] ?? "");
+      const items: ReactNode[] = [];
+      while (i < lines.length) {
+        const next = /^\s*([-*]|\d+[.)])\s+(.*)$/.exec(lines[i] ?? "");
+        if (next === null) break;
+        items.push(<li key={items.length}>{renderInlineCode(next[2] ?? "")}</li>);
+        i += 1;
+      }
+      const Tag = ordered ? "ol" : "ul";
+      blocks.push(<Tag key={blocks.length}>{items}</Tag>);
+      continue;
+    }
+    const para: string[] = [line];
+    i += 1;
+    while (
+      i < lines.length &&
+      (lines[i] ?? "").trim() !== "" &&
+      !/^(#{1,4}\s|\s*([-*]|\d+[.)])\s)/.test(lines[i] ?? "")
+    ) {
+      para.push(lines[i] ?? "");
+      i += 1;
+    }
+    blocks.push(<p key={blocks.length}>{renderInlineCode(para.join(" "))}</p>);
+  }
+  return blocks;
+}
+
+function renderInlineCode(text: string): ReactNode[] {
+  return text.split(/(`[^`]+`)/g).map((part, index) =>
+    part.startsWith("`") && part.endsWith("`") ? (
+      <code className="mono" key={index}>
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    ),
   );
 }

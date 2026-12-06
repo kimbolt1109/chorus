@@ -192,7 +192,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     removeProfile: async () => ({ ok: true }),
     recordLiveQuota: () => undefined,
     startPolling: () => undefined,
-    close: () => undefined,
+    close: async () => undefined,
   };
 
   const turns: RecordedTurn[] = [];

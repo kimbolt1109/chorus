@@ -229,4 +229,78 @@ describe("TeamBridge", () => {
     const unknown = await bridge.handleToolCall(tokenA, "does_not_exist", {});
     expect(unknown.isError).toBe(true);
   });
+
+  it("ref-counts concurrent ask_agent callers and targets so finishing one call does not drop cycle guards", async () => {
+    const rig = seedRunWithThreads();
+    rig.unitOfWork.run((tx) => {
+      tx.putThread(
+        aThread({
+          id: "thread-c",
+          title: "Worker C",
+          team: { runId: "run-1", taskId: "task-3", role: "worker" },
+        }),
+      );
+    });
+    const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+    const tokenA = bridge.mintToken(BINDING_A);
+    const tokenB = bridge.mintToken(BINDING_B);
+    const tokenC = bridge.mintToken({
+      runId: "run-1",
+      taskId: "task-3",
+      threadId: "thread-c",
+      role: "worker",
+      label: "Worker C",
+    });
+
+    let releaseFirst: (() => void) | null = null;
+    let releaseSecond: (() => void) | null = null;
+    let firstStarted: (() => void) | null = null;
+    let secondStarted: (() => void) | null = null;
+    const waitFirstStarted = new Promise<void>((r) => {
+      firstStarted = r;
+    });
+    const waitSecondStarted = new Promise<void>((r) => {
+      secondStarted = r;
+    });
+
+    bridge.registerRunAskHandler("run-1", async (req) => {
+      if (req.fromThreadId === "thread-a") {
+        firstStarted?.();
+        await new Promise<void>((r) => {
+          releaseFirst = r;
+        });
+        return "answer for A";
+      }
+      secondStarted?.();
+      await new Promise<void>((r) => {
+        releaseSecond = r;
+      });
+      return "answer for C";
+    });
+
+    const callA = bridge.handleToolCall(tokenA, "ask_agent", {
+      targetThreadId: "thread-b",
+      question: "from A",
+    });
+    const callC = bridge.handleToolCall(tokenC, "ask_agent", {
+      targetThreadId: "thread-b",
+      question: "from C",
+    });
+    await Promise.all([waitFirstStarted, waitSecondStarted]);
+
+    // Finish A->B while C->B is still active; B must STILL be blocked from asking C.
+    (releaseFirst as (() => void) | null)?.();
+    expect((await callA).isError).toBeUndefined();
+
+    const cyclicFromB = await bridge.handleToolCall(tokenB, "ask_agent", {
+      targetThreadId: "thread-c",
+      question: "cyclic back to C",
+    });
+    expect(cyclicFromB.isError).toBe(true);
+    expect(cyclicFromB.content[0]?.text).toContain("recursive or cyclic");
+
+    (releaseSecond as (() => void) | null)?.();
+    expect((await callC).isError).toBeUndefined();
+    rig.store.close();
+  });
 });

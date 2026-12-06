@@ -149,7 +149,7 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
         .map((frame) => frame.event as ThreadEvent),
     close: async () => {
       await threads.shutdown();
-      providers.close();
+      await providers.close();
       liveOutput.shutdown();
       store.close();
     },

@@ -1,47 +1,34 @@
-# TREE.md — annotated file tree
+# Chorus repository
 
-Verify order: `setup` → `build` → `lint` → `test` (`apps/server` needs `packages/core/dist`).
-Generated artifacts are omitted: `node_modules/` and per-package `dist/` (created by `build`).
-`pnpm-lock.yaml` is a generated lockfile, committed per the conventions, listed but not annotated
-line-by-line.
+Build the workspace before lint and tests so the apps can resolve the compiled shared schemas.
 
-```
-monorepo/
-├── .env.example                                  # every env var the code reads (APP_PORT), one comment per var
-├── .gitignore                                    # ignores .env, node_modules/, dist/, tsbuildinfo, coverage
-├── .prettierignore                               # keeps prettier off generated files and the exact-copy CLAUDE.md
-├── .prettierrc.json                              # the only prettier config; packages discover it upward
-├── CLAUDE.md                                     # exact copy of the kit conventions + monorepo template addendum
-├── README.md                                     # purpose, quickstart, six-command table, verify order
-├── TREE.md                                       # this annotated tree
-├── eslint.config.js                              # the only ESLint flat config; packages discover it upward
-├── package.json                                  # root: private, all devDependencies, the six standard scripts
-├── pnpm-lock.yaml                                # pnpm lockfile (generated, committed)
-├── pnpm-workspace.yaml                           # workspace globs (apps/*, packages/*) + allowed build scripts
-├── tsconfig.base.json                            # shared strict compiler flags every package tsconfig extends
+```text
+chorus/
+├── README.md               Run, pair a device, and verify the workspace
+├── HUMAN_WORK_LIST.md      Checks that need a signed-in account or a separate phone
+├── CLAUDE.md               Repository structure, dependency, and test conventions
+├── .env.example            Standalone server and desktop settings
 ├── apps/
-│   └── api/
-│       ├── package.json                          # @chorus/server (private); depends on @chorus/core via workspace:*
-│       ├── tsconfig.build.json                   # emit config: outDir dist, rootDir src, excludes *.test.ts
-│       ├── tsconfig.json                         # type-check config: extends base, @/ -> src/ paths, includes tests/
-│       ├── vitest.config.ts                      # resolves the @/ alias for vitest (matches tsconfig paths)
-│       ├── src/
-│       │   ├── config.test.ts                    # colocated unit tests for loadConfig (env passed as an argument)
-│       │   ├── config.ts                         # loadConfig(): the only module that reads process.env (APP_PORT)
-│       │   └── index.ts                          # entrypoint: createApp() node:http factory; listens when run directly
-│       └── tests/
-│           └── integration/
-│               └── api.test.ts                   # boots createApp() on port 0; asserts 200, 400, and 404 paths
-├── docs/
-│   └── adr/
-│       └── 001-record-architecture-decisions.md  # ADR 001: decisions are recorded as ADRs in docs/adr/
-└── packages/
-    └── core/
-        ├── package.json                          # @chorus/core v0.1.0; main/types point at dist/
-        ├── tsconfig.build.json                   # emit config: outDir dist, rootDir src, declaration, no tests
-        ├── tsconfig.json                         # type-check config extending ../../tsconfig.base.json
-        └── src/
-            ├── greeting.test.ts                  # colocated unit tests for buildGreeting
-            ├── greeting.ts                       # buildGreeting() + InvalidNameError (local Error subclass)
-            └── index.ts                          # the package's ONLY barrel — the whole public API surface
+│   ├── server/
+│   │   ├── src/index.ts    HTTP, WebSocket, and desktop IPC composition root
+│   │   ├── src/api/        HTTP routes, pairing listener, RPC, and team MCP bridge
+│   │   ├── src/domain/     Projects, threads, teams, Git ports, auth, and streams
+│   │   ├── src/infrastructure/
+│   │   │                   CLI adapters, process supervision, Git, SQLite, and PTY
+│   │   └── tests/          Integration, architecture, and provider smoke checks
+│   ├── web/
+│   │   ├── src/features/   Shell, thread composer, team gates, settings, and panels
+│   │   ├── src/ui/         Studio design tokens and reusable controls
+│   │   ├── public/         PWA manifest, service worker, and icons
+│   │   └── tests/e2e/      Chromium checks against the built server
+│   └── desktop/
+│       ├── src/            Electron window, tray, preload, and server supervisor
+│       └── tests/smoke/    Native launch and shutdown check
+├── packages/core/
+│   └── src/                Shared schemas, event reducers, team prompts, and scheduler
+└── docs/
+    ├── adr/                Accepted architecture decisions
+    ├── design/studio/      Approved tokens, components, and screen references
+    ├── research/           CLI protocol captures and T3 feature inventory
+    └── superpowers/        Approved design, implementation waves, and open acceptance work
 ```

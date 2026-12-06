@@ -1,42 +1,56 @@
 import { useId, useState } from "react";
-import type { ShellSnapshot } from "@chorus/core";
+import type { ShellSnapshot, Thread } from "@chorus/core";
 
 import { navigate } from "@/features/routing/routes";
+import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { Input } from "@/ui/controls/Input";
 import { Select } from "@/ui/controls/Select";
+import { Switch } from "@/ui/controls/Switch";
 
 import { CreationDialog } from "@/features/shell/creation/CreationDialog";
 
 export function NewThreadDialog({
   shell,
   preferredProjectId,
+  worktreeSource,
   close,
 }: {
   shell: ShellSnapshot | null;
   preferredProjectId?: string;
+  worktreeSource?: Thread;
   close(): void;
 }) {
   const { client } = useRpc();
+  const { preferences } = usePreferences();
   const [projectId, setProjectId] = useState(preferredProjectId);
   const [profileId, setProfileId] = useState<string>();
   const [model, setModel] = useState<string>();
   const [title, setTitle] = useState("");
+  const [isolated, setIsolated] = useState(false);
   const modelsId = useId();
 
   const projects = shell?.projects ?? [];
-  const project = projects.find(({ id }) => id === projectId) ?? projects[0];
+  const project =
+    worktreeSource === undefined
+      ? (projects.find(({ id }) => id === projectId) ?? projects[0])
+      : projects.find(({ id }) => id === worktreeSource.projectId);
   const providers = shell?.providers.filter(({ profile }) => profile.enabled) ?? [];
   const provider =
-    providers.find(
-      ({ profile }) => profile.id === (profileId ?? project?.defaultModel?.profileId),
-    ) ?? providers[0];
+    [profileId, project?.defaultModel?.profileId, preferences.defaultProfileId].flatMap((id) =>
+      providers.filter(({ profile }) => profile.id === id),
+    )[0] ??
+    providers.find(({ status }) => status?.installed && status.signedIn !== "no") ??
+    providers[0];
   const defaultModel =
     project?.defaultModel?.profileId === provider?.profile.id ? project?.defaultModel : null;
   const selection = defaultModel?.model ?? provider?.status?.models[0]?.id ?? "";
   const modelName = model ?? selection;
   const modes = provider?.capabilities.permissionModes;
-  const mode = project && modes?.includes(project.defaultMode) ? project.defaultMode : modes?.[0];
+  const mode =
+    [project?.defaultMode, preferences.defaultMode, "ask" as const].find(
+      (candidate) => candidate !== undefined && modes?.includes(candidate),
+    ) ?? modes?.[0];
 
   return (
     <CreationDialog
@@ -63,7 +77,12 @@ export function NewThreadDialog({
           },
           mode,
           title: title.trim() || undefined,
-          worktree: null,
+          worktree:
+            worktreeSource === undefined
+              ? isolated
+                ? {}
+                : null
+              : { reuseFromThreadId: worktreeSource.id },
         });
       }}
       onCreated={(thread) => navigate("/t/" + encodeURIComponent(thread.id))}
@@ -74,6 +93,7 @@ export function NewThreadDialog({
           <Select
             label="Project"
             value={project?.id ?? ""}
+            disabled={worktreeSource !== undefined}
             onChange={(event) => {
               setProjectId(event.target.value);
               setProfileId(undefined);
@@ -121,6 +141,21 @@ export function NewThreadDialog({
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
+          {worktreeSource === undefined ? (
+            <Switch
+              label="Use a separate worktree"
+              description="Start from the current commit on a new Git branch."
+              checked={isolated}
+              onChange={setIsolated}
+            />
+          ) : (
+            <Input
+              label="Shared worktree"
+              value={worktreeSource.worktree?.branch ?? ""}
+              readOnly
+              mono
+            />
+          )}
         </>
       )}
     </CreationDialog>

@@ -4,9 +4,11 @@ import { ModelRefSchema } from "../provider/models.js";
 import { FailureSchema } from "../provider/turnItems.js";
 import { TeamRoleSchema } from "../thread/threadModel.js";
 import {
+  DifficultySchema,
   PlannedTaskSchema,
   ReviewVerdictSchema,
   TaskResultSchema,
+  TaskKindSchema,
   TeamPlanSchema,
 } from "./teamPlan.js";
 
@@ -20,6 +22,13 @@ export const RoutingTableSchema = z.object({
   hardest: z.array(ModelRefSchema).min(1),
   reviewers: z.array(ModelRefSchema).min(1),
   judges: z.array(ModelRefSchema).min(1),
+  /** Omitted rows use the default list for that difficulty. */
+  byKind: z
+    .partialRecord(
+      TaskKindSchema,
+      z.partialRecord(DifficultySchema, z.array(ModelRefSchema).min(1)),
+    )
+    .optional(),
 });
 export type RoutingTable = z.infer<typeof RoutingTableSchema>;
 
@@ -112,6 +121,12 @@ export const TeamRunStatusSchema = z.enum([
 ]);
 export type TeamRunStatus = z.infer<typeof TeamRunStatusSchema>;
 
+export const TeamFinishActionSchema = z.enum(["merge", "pull_request", "keep_branch"]);
+export const TeamFinishResultSchema = z.object({
+  commit: z.string().nullable(),
+  url: z.string().nullable(),
+});
+
 export const TeamRunSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
@@ -128,6 +143,8 @@ export const TeamRunSchema = z.object({
   integrationBranch: z.string().nullable(),
   /** Conductor's final summary for the approval gate. */
   summary: z.string().nullable(),
+  /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */
+  finalization: TeamFinishResultSchema.extend({ action: TeamFinishActionSchema }).optional(),
   failure: FailureSchema.nullable(),
   createdAt: isoTime,
   updatedAt: isoTime,

@@ -33,11 +33,14 @@ export function staffingCeiling(
   ctx: RoutingContext,
   maxParallel: number,
 ): number {
-  const profileIds = new Set(prefs.map((ref) => ref.profileId));
+  const profileIds = new Set(
+    prefs.flatMap((ref) => {
+      const headroom = profileHeadroom(ref.profileId, ctx, ref.model);
+      return headroom === "available" || headroom === "busy" ? [ref.profileId] : [];
+    }),
+  );
   let capacity = 0;
   for (const profileId of profileIds) {
-    const headroom = profileHeadroom(profileId, ctx);
-    if (headroom === "exhausted" || headroom === "disabled") continue;
     capacity +=
       ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile.maxConcurrentSessions ??
       0;

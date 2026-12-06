@@ -69,6 +69,48 @@ export function withProfilePatch(
   return { ...profile, ...patch };
 }
 
+/** Validates an integer text draft against an inclusive [min, max] range on blur/submit. */
+export function validateIntInRange(
+  raw: string,
+  min: number,
+  max: number,
+  label: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "" || !/^-?\d+$/.test(trimmed)) {
+    return { ok: false, error: `${label} must be a whole number between ${min} and ${max}.` };
+  }
+  const value = Number.parseInt(trimmed, 10);
+  if (value < min || value > max) {
+    return { ok: false, error: `${label} must be between ${min} and ${max}.` };
+  }
+  return { ok: true, value };
+}
+
+/** Live quota notices for providers approaching or past the team usage cutoff. */
+export function routingQuotaWarnings(
+  providers: readonly ProviderEntry[],
+  cutoffPercent: number,
+): string[] {
+  const notices: string[] = [];
+  const nearThreshold = Math.max(1, cutoffPercent - 5);
+  for (const entry of providers) {
+    if (!entry.profile.enabled || entry.quota === null) continue;
+    for (const window of entry.quota.windows) {
+      if (window.usedPercent >= cutoffPercent) {
+        notices.push(
+          `${entry.profile.label} is at ${Math.round(window.usedPercent)}% of its ${window.label} window (cutoff ${cutoffPercent}%). The router will skip it until reset.`,
+        );
+      } else if (window.usedPercent >= nearThreshold) {
+        notices.push(
+          `${entry.profile.label} is at ${Math.round(window.usedPercent)}% of its ${window.label} window, close to the ${cutoffPercent}% cutoff.`,
+        );
+      }
+    }
+  }
+  return notices;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

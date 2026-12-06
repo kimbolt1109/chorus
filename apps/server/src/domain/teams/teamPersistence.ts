@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  isReviewCandidate,
   PreferencesSchema,
   TeamOptionsSchema,
   ValidationError,
@@ -42,7 +43,11 @@ export function buildRoutingContext(
   const quota: RoutingContext["quota"] = {};
   const profiles: RoutingContext["profiles"] = [];
   for (const entry of entries) {
-    profiles.push({ profile: entry.profile, capabilities: entry.capabilities });
+    profiles.push({
+      profile: entry.profile,
+      capabilities: entry.capabilities,
+      models: entry.status?.models,
+    });
     quota[entry.profile.id] = entry.quota;
   }
   return { profiles, quota, activeSessions: { ...activeSessions }, cutoffPercent };
@@ -126,7 +131,7 @@ export class TeamPersistence {
   /**
    * Synchronizes the store's tasks with `plan` in one transaction along with `runUpdate`:
    * creates/updates planned tasks and cancels removed non-terminal tasks so stale rows never block
-   * the scheduler.
+   * the scheduler. Preserves already-merged unchanged tasks by default whenever prior tasks exist.
    */
   applyPlan(
     runId: string,
@@ -140,6 +145,7 @@ export class TeamPersistence {
       if (currentRun === null) return null;
 
       const existing = tx.listTeamTasks(runId);
+      const preserveMerged = options.preserveMerged ?? existing.length > 0;
       const byId = new Map(existing.map((task) => [task.id, task]));
       const plannedIds = new Set(plan.tasks.map((task) => task.id));
       const updatedTasks: TeamTask[] = [];
@@ -154,7 +160,7 @@ export class TeamPersistence {
       for (const planned of plan.tasks) {
         const prior = byId.get(planned.id);
         const keepMerged =
-          options.preserveMerged === true &&
+          preserveMerged &&
           prior !== undefined &&
           prior.status === "merged" &&
           authoredBrief(prior.planned.brief) === planned.brief &&
@@ -171,7 +177,7 @@ export class TeamPersistence {
               workerThreadIds: prior?.workerThreadIds ?? [],
               activeThreadId: null,
               branch: null,
-              attempts: prior?.attempts ?? 0,
+              attempts: 0,
               reviewRound: 0,
               result: null,
               verdicts: [],
@@ -199,13 +205,16 @@ export class TeamPersistence {
   }
 
   /** Resets in-flight tasks after an unexpected server restart; returns true if a merge was in progress. */
-  resetInterruptedTasks(runId: string, maxRecoveryAttempts = 2): boolean {
+  resetInterruptedTasks(run: TeamRun, routing: RoutingContext, maxRecoveryAttempts = 2): boolean {
     let hadMerging = false;
     const now = this.clock();
     this.unitOfWork.run((tx) => {
-      for (const task of tx.listTeamTasks(runId)) {
+      for (const task of tx.listTeamTasks(run.id)) {
         let next: TeamTask | null = null;
-        if (
+        if (task.status === "merging") hadMerging = true;
+        if (run.options.reviewersPerTask > 0 && needsFreshReview(task, routing)) {
+          next = { ...task, status: "awaiting_review", updatedAt: now };
+        } else if (
           task.status === "running" ||
           task.status === "awaiting_judge" ||
           task.status === "judging"
@@ -239,7 +248,6 @@ export class TeamPersistence {
             updatedAt: now,
           };
         } else if (task.status === "merging") {
-          hadMerging = true;
           next = { ...task, status: "passed", updatedAt: now };
         }
         if (next !== null) {
@@ -249,6 +257,55 @@ export class TeamPersistence {
       }
     });
     return hadMerging;
+  }
+
+  resetTaskForRetry(runId: string, taskId: string, note: string): boolean {
+    const byPlanned = new Map(this.listTasks(runId).map((t) => [t.planned.id, t]));
+    const task = this.listTasks(runId).find((entry) => entry.id === taskId);
+    if (task === undefined) return false;
+    const depsSettled = task.planned.dependsOn.every((depId) => {
+      const st = byPlanned.get(depId)?.status;
+      return st === "merged" || st === "skipped";
+    });
+    const trimmedNote = note.trim();
+    this.updateTask(runId, taskId, (current) => ({
+      ...current,
+      planned:
+        trimmedNote === ""
+          ? current.planned
+          : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
+      status: depsSettled ? "ready" : "pending",
+      activeThreadId: null,
+      branch: null,
+      result: null,
+      verdicts: [],
+      reviewRound: 0,
+      escalation: null,
+    }));
+    return true;
+  }
+
+  cancelRunAndTasks(runId: string): void {
+    const now = this.clock();
+    this.unitOfWork.run((tx) => {
+      for (const task of tx.listTeamTasks(runId)) {
+        if (TERMINAL_TASK_STATUSES.has(task.status)) continue;
+        const cancelled: TeamTask = {
+          ...task,
+          status: "cancelled",
+          activeThreadId: null,
+          updatedAt: now,
+        };
+        tx.putTeamTask(cancelled);
+        emitTaskUpsert(tx, cancelled);
+      }
+      const latest = tx.getTeamRun(runId);
+      if (latest !== null) {
+        const cancelledRun: TeamRun = { ...latest, status: "cancelled", updatedAt: now };
+        tx.putTeamRun(cancelledRun);
+        emitRunUpsert(tx, cancelledRun);
+      }
+    });
   }
 
   resolveTeamOptions(
@@ -272,13 +329,33 @@ export class TeamPersistence {
   }
 }
 
-function deriveDefaultOptions(entries: readonly ProviderEntry[]): TeamOptions | null {
-  const refs: ModelRef[] = entries
-    .filter((entry) => entry.profile.enabled)
-    .map((entry) => ({
-      profileId: entry.profile.id,
-      model: entry.status?.models[0]?.id ?? defaultModelForKind(entry.profile.kind),
-    }));
+function needsFreshReview(task: TeamTask, routing: RoutingContext): boolean {
+  if (task.status !== "reviewed" && task.status !== "passed" && task.status !== "merging") {
+    return false;
+  }
+  const worker = task.assignee;
+  const verdicts = task.verdicts.filter(({ round }) => round === task.reviewRound);
+  return (
+    worker === null ||
+    verdicts.length === 0 ||
+    verdicts.some(
+      ({ independent, reviewer }) => !independent || !isReviewCandidate(worker, reviewer, routing),
+    )
+  );
+}
+
+export function deriveDefaultOptions(entries: readonly ProviderEntry[]): TeamOptions | null {
+  const enabled = entries.filter((entry) => entry.profile.enabled);
+  const realEnabled = enabled.filter((entry) => entry.profile.kind !== "replay");
+  const pool = realEnabled.length > 0 ? realEnabled : enabled;
+  const ordered = [
+    ...pool.filter((entry) => entry.profile.kind === "claude"),
+    ...pool.filter((entry) => entry.profile.kind !== "claude"),
+  ];
+  const refs: ModelRef[] = ordered.map((entry) => ({
+    profileId: entry.profile.id,
+    model: entry.status?.models[0]?.id ?? defaultModelForKind(entry.profile.kind),
+  }));
   const primary = refs[0];
   if (primary === undefined) return null;
   return {
@@ -333,6 +410,6 @@ function defaultModelForKind(kind: ProviderEntry["profile"]["kind"]): string {
     case "acp":
       return "default";
     case "replay":
-      return "replay";
+      return "replay-fast";
   }
 }

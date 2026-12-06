@@ -6,6 +6,7 @@ interface Shortcut {
   combo: string;
   global: boolean;
   blockWhileBusy: boolean;
+  allowInEmptyInput: boolean;
   run(): void;
 }
 
@@ -16,6 +17,11 @@ const codeKeys = new Map([
   ["Comma", ","],
   ["KeyB", "b"],
   ["KeyD", "d"],
+  ["KeyY", "y"],
+  ["KeyA", "a"],
+  ["KeyJ", "j"],
+  ["BracketLeft", "["],
+  ["BracketRight", "]"],
 ]);
 
 function matches(event: KeyboardEvent, combo: string) {
@@ -34,6 +40,16 @@ function matches(event: KeyboardEvent, combo: string) {
   );
 }
 
+function isEmptyTextControl(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return target.value.trim() === "";
+  if (target instanceof HTMLInputElement) {
+    const type = target.type.toLowerCase();
+    if (["button", "checkbox", "radio", "submit", "reset", "file"].includes(type)) return true;
+    return target.value.trim() === "";
+  }
+  return false;
+}
+
 function dispatchShortcut(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.repeat) return;
   const target = event.target;
@@ -44,9 +60,13 @@ function dispatchShortcut(event: KeyboardEvent) {
   const modal =
     (target instanceof Element && target.closest("dialog[open]")) ||
     document.querySelector("dialog[open]");
-  const shortcut = [...registry]
-    .reverse()
-    .find((entry) => (entry.global || (!editing && modal === null)) && matches(event, entry.combo));
+  const shortcut = [...registry].reverse().find((entry) => {
+    if (!matches(event, entry.combo)) return false;
+    if (entry.global) return true;
+    if (modal !== null) return false;
+    if (!editing) return true;
+    return entry.allowInEmptyInput && isEmptyTextControl(target);
+  });
   if (shortcut === undefined) return;
   event.preventDefault();
   if (shortcut.blockWhileBusy && modal?.querySelector("form[aria-busy=true]")) return;
@@ -56,16 +76,17 @@ function dispatchShortcut(event: KeyboardEvent) {
 export function useShortcut(
   combo: string,
   handler: () => void,
-  { global = false, blockWhileBusy = false } = {},
+  { global = false, blockWhileBusy = false, allowInEmptyInput = false, enabled = true } = {},
 ) {
   const run = useEffectEvent(handler);
   useEffect(() => {
-    const shortcut = { combo, global, blockWhileBusy, run: () => run() };
+    if (!enabled) return;
+    const shortcut = { combo, global, blockWhileBusy, allowInEmptyInput, run: () => run() };
     if (registry.size === 0) window.addEventListener("keydown", dispatchShortcut);
     registry.add(shortcut);
     return () => {
       registry.delete(shortcut);
       if (registry.size === 0) window.removeEventListener("keydown", dispatchShortcut);
     };
-  }, [combo, global, blockWhileBusy]);
+  }, [combo, global, blockWhileBusy, allowInEmptyInput, enabled]);
 }

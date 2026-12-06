@@ -1,0 +1,387 @@
+/* Turn items: tool rows, running command cards, file edits, todos, subagents, attachments. */
+
+.user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.user-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 280px;
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+}
+
+.user-attachment--image {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--sp-2);
+}
+
+.user-attachment__img {
+  max-width: 240px;
+  max-height: 160px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--image-outline);
+  object-fit: cover;
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.tool {
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: var(--fs-2);
+}
+
+.tool:last-child {
+  border-bottom: 0;
+}
+
+.tool--standalone {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.tool > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 32px;
+  padding: var(--sp-2) var(--sp-5);
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.tool > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool > summary:hover {
+  background: var(--surface-3);
+}
+
+.tool__icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.tool__verb {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.tool__target {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+}
+
+.tool__live {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: auto;
+}
+
+.tool__meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool__live + .tool__meta {
+  margin-left: 0;
+}
+
+.tool__chev {
+  flex: none;
+  color: var(--text-3);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.tool[open] > summary .tool__chev {
+  transform: rotate(90deg);
+}
+
+.tool__body {
+  padding: 0 var(--sp-5) var(--sp-5);
+}
+
+.tool[data-status="error"] > summary {
+  color: var(--danger);
+}
+
+.tool[data-status="error"] .tool__icon {
+  color: var(--danger);
+}
+
+.tool--reasoning > summary .tool__target {
+  color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: var(--fs-1);
+}
+
+.snippet--reasoning {
+  color: var(--text-3);
+}
+
+/* Command card with live output */
+.cmdcard {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--inset);
+}
+
+.cmdcard[data-status="running"] {
+  border-color: var(--accent-line);
+}
+
+.cmdcard[data-status="error"] {
+  border-color: var(--danger-line);
+}
+
+.cmdcard__progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  background: var(--accent-subtle);
+}
+
+.cmdcard__progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: var(--accent);
+  animation: cmd-progress-slide 1.6s var(--ease-in-out) infinite;
+}
+
+@keyframes cmd-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(290%);
+  }
+}
+
+.cmdcard__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 44px;
+  padding: 0 var(--sp-4) 0 var(--sp-5);
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.cmdcard__cmd {
+  min-width: 0;
+  color: var(--text);
+}
+
+.cmdcard__prompt {
+  color: var(--text-3);
+  margin-right: var(--sp-2);
+  user-select: none;
+}
+
+.cmdcard__timer {
+  flex: none;
+  color: var(--accent-text);
+  font-size: var(--fs-1);
+}
+
+.cmdcard__out {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--inset);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* File edit card */
+.editcard {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--inset);
+}
+
+.editcard__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-5);
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.path {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Todo list */
+.todo {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.todo__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 36px;
+  padding: 0 var(--sp-5);
+  border-bottom: 1px solid var(--line-subtle);
+  font-weight: var(--fw-medium);
+}
+
+.todo__head .muted {
+  margin-left: auto;
+}
+
+.todo__item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: var(--fs-3);
+}
+
+.todo__item:last-child {
+  border-bottom: 0;
+}
+
+.todo__item[data-state="in_progress"] {
+  background: var(--accent-subtle);
+}
+
+.todo__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+}
+
+.todo__item[data-state="in_progress"] .todo__check {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--accent-subtle);
+}
+
+.todo__item[data-state="done"] .todo__check {
+  border-color: var(--success);
+  background: var(--success-subtle);
+  color: var(--success);
+}
+
+.todo__item[data-state="done"] .todo__text {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+/* Subagent card */
+.subagent {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.subagent > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 44px;
+  padding: 0 var(--sp-5);
+  cursor: pointer;
+  list-style: none;
+}
+
+.subagent > summary::-webkit-details-marker {
+  display: none;
+}
+
+.subagent > summary:hover {
+  background: var(--surface-3);
+}
+
+.subagent[open] > summary .tool__chev {
+  transform: rotate(90deg);
+}
+
+.subagent__name {
+  flex: none;
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+
+.subagent__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0 var(--sp-5) var(--sp-5) var(--sp-8);
+  padding-left: var(--sp-5);
+  border-left: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmdcard__progress::after {
+    animation: none;
+    width: 40%;
+  }
+}
+
+@media (max-width: 819px) {
+  .tool > summary,
+  .subagent > summary {
+    min-height: var(--h-touch);
+  }
+}

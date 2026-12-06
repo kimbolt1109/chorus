@@ -26,10 +26,10 @@ export function createDemoData(now = Date.now()) {
         maxConcurrentSessions: 2,
       },
       capabilities: {
-        permissionModes: ["ask"],
+        permissionModes: ["plan", "ask", "edits", "full"],
         supportsInterrupt: true,
         supportsResume: true,
-        supportsFork: false,
+        supportsFork: true,
         supportsSteer: id === "codex",
         supportsModelSwitch: true,
         supportsModeSwitch: true,
@@ -49,7 +49,14 @@ export function createDemoData(now = Date.now()) {
         signedIn: "yes",
         binaryPath: null,
         models: [
-          { id: model, label: model, efforts: [], quotaPool: id === "agy" ? "gemini" : null },
+          {
+            id: model,
+            label: model,
+            efforts: id === "agy" ? [] : ["low", "medium", "high", "max"],
+            defaultEffort: id === "agy" ? undefined : "high",
+            quotaPool: id === "agy" ? "gemini" : null,
+            contextWindow: 200_000,
+          },
         ],
         warnings: [],
         checkedAt: at(-14_000),
@@ -156,7 +163,15 @@ export function createDemoData(now = Date.now()) {
     archived: false,
     pinned: false,
     queuedCount: 0,
-    tokens: null,
+    tokens:
+      id === "backpressure"
+        ? {
+            inputTokens: 31_200,
+            outputTokens: 4_110,
+            contextTokens: 42_000,
+            contextWindow: 200_000,
+          }
+        : null,
     lastError: null,
     lastRunId: null,
     createdAt,

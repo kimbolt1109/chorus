@@ -132,7 +132,7 @@ describe("ProviderRegistry", () => {
     });
 
     await registry.removeProfile("opencode");
-    registry.close();
+    await registry.close();
 
     // Re-open against the same store: removed default stays removed.
     const reloaded = new ProviderRegistry({
@@ -147,7 +147,7 @@ describe("ProviderRegistry", () => {
         .map((entry) => entry.profile.id)
         .sort(),
     ).toEqual(["agy", "claude", "codex", "replay"]);
-    reloaded.close();
+    await reloaded.close();
   });
 
   it("probes a profile, caches status, and emits provider.upserted on shell", async () => {
@@ -170,7 +170,7 @@ describe("ProviderRegistry", () => {
     expect(events).toEqual([{ type: "provider.upserted", entry }]);
 
     await expect(registry.probe("missing")).rejects.toThrow(NotFoundError);
-    registry.close();
+    await registry.close();
   });
 
   it("refreshes quota when non-null and preserves cached quota when adapter returns null", async () => {
@@ -195,7 +195,7 @@ describe("ProviderRegistry", () => {
       .map((frame) => frame.event as ShellEvent);
     expect(events).toHaveLength(2);
     expect(events[0]?.type).toBe("provider.upserted");
-    registry.close();
+    await registry.close();
   });
 
   it("validates and saves profiles, replaces stale adapter instances, and removes profiles", async () => {
@@ -247,10 +247,10 @@ describe("ProviderRegistry", () => {
         .getValue(PROVIDER_PROFILES_KEY, z.array(ProviderProfileSchema))
         ?.some((item) => item.id === "claude"),
     ).toBe(false);
-    registry.close();
+    await registry.close();
   });
 
-  it("records live quota events and emits provider.upserted", () => {
+  it("records live quota events and emits provider.upserted", async () => {
     const registry = new ProviderRegistry({
       store: rig.store,
       unitOfWork: rig.unitOfWork,
@@ -274,7 +274,7 @@ describe("ProviderRegistry", () => {
       type: "provider.upserted",
       entry: registry.getEntry("agy"),
     });
-    registry.close();
+    await registry.close();
   });
 
   it("polls enabled non-replay profiles without overlapping, logs errors, and stops on close", async () => {
@@ -327,9 +327,84 @@ describe("ProviderRegistry", () => {
     ).toBe(true);
     expect(registry.getEntry("agy")?.quota?.windows[0]?.usedPercent).toBe(10);
 
-    registry.close();
+    await registry.close();
     calls.length = 0;
     await vi.advanceTimersByTimeAsync(5000);
     expect(calls).toEqual([]);
+  });
+
+  it("invokes onQuotaUpdated on refreshQuota (when non-null) and recordLiveQuota", async () => {
+    const onQuotaUpdated = vi.fn();
+    let nextQuota: UsageSnapshot | null = makeQuota("claude", 45);
+    const registry = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      onQuotaUpdated,
+      adapterFactory: (profile) => createFakeAdapter(profile, { readQuota: async () => nextQuota }),
+    });
+
+    await registry.refreshQuota("claude");
+    expect(onQuotaUpdated).toHaveBeenCalledTimes(1);
+
+    nextQuota = null;
+    await registry.refreshQuota("claude");
+    expect(onQuotaUpdated).toHaveBeenCalledTimes(1);
+
+    registry.recordLiveQuota("claude", makeQuota("claude", 55, "live-event"));
+    expect(onQuotaUpdated).toHaveBeenCalledTimes(2);
+
+    await registry.close();
+  });
+
+  it("probes enabled profiles in background, logs errors, and awaits in-flight work during close without touching SQLite after close", async () => {
+    const { logger, entries: logs } = recordingLogger();
+    const probed: string[] = [];
+    let releaseClaude: (() => void) | null = null;
+
+    const registry = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      logger,
+      adapterFactory: (profile) =>
+        createFakeAdapter(profile, {
+          probe: async () => {
+            probed.push(profile.id);
+            if (profile.id === "claude") {
+              await new Promise<void>((resolve) => {
+                releaseClaude = resolve;
+              });
+              return makeStatus(profile.id, "2.0.0");
+            }
+            if (profile.id === "codex") {
+              throw new Error("codex missing");
+            }
+            return makeStatus(profile.id, "1.0.0");
+          },
+        }),
+    });
+
+    registry.probeEnabledInBackground();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Enabled profiles were probed; disabled opencode was not.
+    expect(probed.sort()).toEqual(["agy", "claude", "codex", "replay"]);
+    expect(registry.getEntry("replay")?.status?.version).toBe("1.0.0");
+    expect(
+      logs.some((entry) => entry.level === "warn" && entry.fields?.profileId === "codex"),
+    ).toBe(true);
+
+    // close() must wait for claude's in-flight probe and skip writing to SQLite once closed.
+    let closeSettled = false;
+    const closing = registry.close().then(() => {
+      closeSettled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(closeSettled).toBe(false);
+
+    const release = releaseClaude as (() => void) | null;
+    release?.();
+    await closing;
+    expect(closeSettled).toBe(true);
+    expect(registry.getEntry("claude")?.status).toBeNull();
   });
 });

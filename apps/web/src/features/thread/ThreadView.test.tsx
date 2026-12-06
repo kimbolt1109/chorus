@@ -1,0 +1,233 @@
+import type { ClientFrame, ThreadSnapshot } from "@chorus/core";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createDemoData } from "@/features/demo/demoData";
+import { demoThreadSnapshot } from "@/features/demo/demoThread";
+import { RpcProvider } from "@/features/sync/RpcProvider";
+import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+import { ToastProvider } from "@/ui/overlays/ToastProvider";
+
+import { ThreadView } from "./ThreadView";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+type Request = Extract<ClientFrame, { t: "req" }>;
+
+function mountThread(
+  customize?: (snapshot: ThreadSnapshot) => ThreadSnapshot,
+  onOpenPanel = vi.fn(),
+) {
+  const fixture = rpcFixture();
+  const { shell } = createDemoData();
+  const baseThread = shell.threads.find((entry) => entry.id === "backpressure")!;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  const baseSnapshot = demoThreadSnapshot(baseThread, at);
+  const snapshot = customize ? customize(baseSnapshot) : baseSnapshot;
+
+  render(
+    <RpcProvider client={fixture.client}>
+      <ToastProvider>
+        <ThreadView threadId={snapshot.thread.id} onOpenPanel={onOpenPanel} />
+      </ToastProvider>
+    </RpcProvider>,
+  );
+
+  act(() => {
+    fixture.socket().open();
+    const shellSub = fixture.frames.find(
+      (frame) => frame.t === "sub" && frame.topic.kind === "shell",
+    );
+    const threadSub = fixture.frames.find(
+      (frame) => frame.t === "sub" && frame.topic.kind === "thread",
+    );
+    if (shellSub?.t === "sub") {
+      fixture.socket().receive({ t: "snap", sub: shellSub.id, seq: 1, data: shell });
+      fixture.socket().receive({ t: "sync", sub: shellSub.id, seq: 1 });
+    }
+    if (threadSub?.t === "sub") {
+      fixture.socket().receive({ t: "snap", sub: threadSub.id, seq: 1, data: snapshot });
+      fixture.socket().receive({ t: "sync", sub: threadSub.id, seq: 1 });
+    }
+  });
+
+  const requests = (method: string): Request[] =>
+    fixture.frames.filter(
+      (frame): frame is Request => frame.t === "req" && frame.method === method,
+    );
+
+  return { ...fixture, snapshot, onOpenPanel, requests };
+}
+
+describe("ThreadView", () => {
+  it("renders role=log transcript, live command output stream, inline resolved requests, and unsubscribes on unmount", async () => {
+    const rig = mountThread();
+
+    expect(screen.getByRole("log", { name: "Conversation transcript" })).toBeTruthy();
+    // Resolved request from demoThread renders inline audit verdict.
+    expect(screen.getByText("Allowed")).toBeTruthy();
+
+    // Live output subscription for running command c2
+    const outSub = rig.frames.find(
+      (frame) => frame.t === "sub" && frame.topic.kind === "output" && frame.topic.itemId === "c2",
+    );
+    expect(outSub?.t).toBe("sub");
+    if (outSub?.t === "sub") {
+      act(() => {
+        rig.socket().receive({ t: "out", sub: outSub.id, mode: "replace", text: "running..." });
+        rig.socket().receive({ t: "out", sub: outSub.id, mode: "append", text: "\n2 passed" });
+      });
+      expect(await screen.findByText(/running\.\.\./)).toBeTruthy();
+      expect(screen.getByText(/2 passed/)).toBeTruthy();
+    }
+
+    cleanup();
+    if (outSub?.t === "sub") {
+      expect(rig.frames).toContainEqual({ t: "unsub", id: outSub.id });
+    }
+  });
+
+  it("hides Load earlier messages once threads.history returns hasOlder: false", async () => {
+    const rig = mountThread((snap) => ({ ...snap, hasOlder: true }));
+    const user = userEvent.setup();
+
+    const loadButton = screen.getByRole("button", { name: "Load earlier messages" });
+    await user.click(loadButton);
+
+    const req = rig.requests("threads.history").at(-1)!;
+    expect(req.params).toMatchObject({ threadId: rig.snapshot.thread.id, beforeOrdinal: 1 });
+    act(() => {
+      rig.socket().receive({
+        t: "res",
+        id: req.id,
+        ok: true,
+        result: { runs: [], items: [], requests: [], hasOlder: false },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+    });
+  });
+
+  it("disables revert while running, and confirms threads.revert when idle", async () => {
+    mountThread();
+    const disabledRevertButtons = screen.getAllByRole("button", {
+      name: "Revert to before this turn",
+    });
+    expect(disabledRevertButtons[0]?.hasAttribute("disabled")).toBe(true);
+    cleanup();
+
+    const idleRig = mountThread((snap) => ({
+      ...snap,
+      thread: { ...snap.thread, status: "idle" },
+      runs: snap.runs.map((run) => ({ ...run, status: "completed" as const })),
+      requests: [],
+    }));
+    const user = userEvent.setup();
+
+    const revertButtons = screen.getAllByRole("button", { name: "Revert to before this turn" });
+    expect(revertButtons[0]?.hasAttribute("disabled")).toBe(false);
+    await user.click(revertButtons[0]!);
+
+    const dialog = screen.getByRole("dialog", { name: "Revert to before this turn?" });
+    await user.click(within(dialog).getByRole("button", { name: "Revert workspace" }));
+
+    const req = idleRig.requests("threads.revert").at(-1)!;
+    expect(req.params).toEqual({ threadId: idleRig.snapshot.thread.id, runId: "run-1" });
+    act(() => {
+      idleRig.socket().receive({ t: "res", id: req.id, ok: true, result: { ok: true } });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(await screen.findByText("Workspace reverted")).toBeTruthy();
+  });
+
+  it("nests subagent children inside .subagent__body and groups consecutive quiet tools", () => {
+    mountThread((snap) => ({
+      ...snap,
+      items: [
+        {
+          runId: "run-1",
+          item: {
+            id: "tool-1",
+            type: "tool_call",
+            status: "completed",
+            toolName: "Read",
+            kind: "read",
+            title: "a.ts",
+          },
+        },
+        {
+          runId: "run-1",
+          item: {
+            id: "tool-2",
+            type: "tool_call",
+            status: "completed",
+            toolName: "Search",
+            kind: "search",
+            title: "b.ts",
+          },
+        },
+        {
+          runId: "run-1",
+          item: {
+            id: "sub-1",
+            type: "subagent",
+            status: "completed",
+            name: "explorer",
+            description: "Scan event callers",
+            summary: "Found 3 callers",
+          },
+        },
+        {
+          runId: "run-1",
+          item: {
+            id: "sub-child-1",
+            type: "tool_call",
+            status: "completed",
+            parentItemId: "sub-1",
+            toolName: "Read",
+            kind: "read",
+            title: "nested-only.ts",
+          },
+        },
+      ],
+    }));
+
+    const toolGroups = document.querySelectorAll(".tools");
+    expect(toolGroups).toHaveLength(1);
+    expect(toolGroups[0]?.querySelectorAll(".tool")).toHaveLength(2);
+
+    const subagentBody = document.querySelector(".subagent__body");
+    expect(subagentBody?.textContent).toContain("Found 3 callers");
+    expect(subagentBody?.textContent).toContain("nested-only.ts");
+    // Child item should NOT appear twice (only inside subagent body)
+    expect(screen.getAllByText("nested-only.ts")).toHaveLength(1);
+  });
+
+  it("shows Jump to latest when scrolled away from bottom and opens diff panel from file_change card", async () => {
+    const onOpenPanel = vi.fn();
+    mountThread(undefined, onOpenPanel);
+    const user = userEvent.setup();
+
+    const log = screen.getByRole("log", { name: "Conversation transcript" });
+    Object.defineProperty(log, "scrollHeight", { value: 1200, configurable: true });
+    Object.defineProperty(log, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(log, "scrollTop", { value: 100, writable: true, configurable: true });
+    fireEvent.scroll(log);
+
+    const jump = await screen.findByRole("button", { name: "Jump to latest" });
+    await user.click(jump);
+    expect(log.scrollTop).toBe(1200);
+
+    await user.click(screen.getByRole("button", { name: "Open in panel" }));
+    expect(onOpenPanel).toHaveBeenCalledWith("diff");
+  });
+});

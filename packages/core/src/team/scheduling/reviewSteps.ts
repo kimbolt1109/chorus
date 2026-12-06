@@ -1,8 +1,7 @@
 import { decideReview } from "../review.js";
-import { pickReviewers } from "../routing.js";
+import { isReviewCandidate, pickReviewers } from "../routing.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
 import { allPrefsDepleted } from "./depletion.js";
-import { isSameModelRef } from "./modelRefs.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { SchedulerInput, TeamAction } from "./teamActions.js";
 
@@ -59,7 +58,17 @@ export function startReviewRound(
 
   const reviewers = pickReviewers(worker, routing.reviewers, reviewersPerTask, budget.routing);
   if (reviewers.length === 0) {
-    const candidates = routing.reviewers.filter((ref) => !isSameModelRef(ref, worker));
+    const candidates = routing.reviewers.filter((ref) =>
+      isReviewCandidate(worker, ref, budget.routing),
+    );
+    if (candidates.length === 0) {
+      return {
+        type: "mark_task",
+        taskId: task.id,
+        status: "escalated",
+        reason: "no read-only reviewer on a different provider",
+      };
+    }
     return allPrefsDepleted(candidates, budget.routing)
       ? {
           type: "mark_task",

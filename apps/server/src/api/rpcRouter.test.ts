@@ -49,7 +49,7 @@ function createStubDeps(): RpcRouterDeps {
     removeProfile: vi.fn(async () => ({ ok: true as const })),
     recordLiveQuota: vi.fn(),
     startPolling: vi.fn(),
-    close: vi.fn(),
+    close: vi.fn(async () => undefined),
   };
 
   const threads: ThreadServicePort = {
@@ -116,6 +116,8 @@ function createStubDeps(): RpcRouterDeps {
   const auth: AuthServicePort = {
     sessionToken: "sess-token",
     verifyToken: vi.fn(() => true),
+    authenticateToken: vi.fn(() => ({ deviceId: null })),
+    onDeviceRevoked: vi.fn(() => () => {}),
     createPairingCode: vi.fn(() => ({
       code: "ABC-DEF",
       expiresAt: "2026-12-06T12:10:00.000Z",

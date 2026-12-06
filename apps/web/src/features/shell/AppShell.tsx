@@ -1,5 +1,5 @@
-import { useRef, useState, type Ref } from "react";
-import type { ShellSnapshot } from "@chorus/core";
+import { useEffect, useRef, type CSSProperties, type Ref } from "react";
+import type { ShellSnapshot, Thread } from "@chorus/core";
 
 import { Panel, type PanelTab } from "@/features/panel/Panel";
 import { useShortcut } from "@/features/palette/useShortcut";
@@ -10,8 +10,10 @@ import { Badge } from "@/ui/display/Badge";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 
 import { ConnectionBanner } from "./ConnectionNotice";
+import { PANEL_BOUNDS, PaneResizer, SIDEBAR_BOUNDS, usePaneSizes } from "./PaneResizer";
 import { fillsOutlet, RouteContent } from "./RouteContent";
 import { Sidebar } from "./Sidebar";
+import { ThreadActionsMenu } from "./ThreadActionsMenu";
 import { ThreadState } from "./ThreadState";
 import { useActivityClock } from "./useActivityClock";
 import "./AppShell.css";
@@ -22,18 +24,32 @@ interface ShellProps {
   compact: boolean;
   sidebarOpen: boolean;
   panelOpen: boolean;
+  panelTab: PanelTab;
   theme: "dark" | "light";
   sidebarToggleRef: Ref<HTMLButtonElement>;
   newThreadShortcut: string;
   newThread(): void;
+  newThreadInWorktree(thread: Thread): void;
   addProject(): void;
   newTeamRun(): void;
   openPalette(): void;
   toggleSidebar(): void;
   closeSidebar(): void;
   togglePanel(): void;
+  onPanelTab(tab: PanelTab): void;
+  openPanel(tab?: PanelTab): void;
   toggleTheme(): void;
 }
+
+const ROUTE_TITLES: Record<Route["name"], string> = {
+  home: "Workspace",
+  thread: "Thread",
+  team: "Team run",
+  settings: "Settings",
+  pair: "Pair device",
+  components: "Components",
+  notFound: "Page not found",
+};
 
 export function AppShell({
   shell,
@@ -41,24 +57,32 @@ export function AppShell({
   compact,
   sidebarOpen,
   panelOpen,
+  panelTab,
   theme,
   sidebarToggleRef,
   newThreadShortcut,
   newThread,
+  newThreadInWorktree,
   addProject,
   newTeamRun,
   openPalette,
   toggleSidebar,
   closeSidebar,
   togglePanel,
+  onPanelTab,
+  openPanel,
   toggleTheme,
 }: ShellProps) {
   const now = useActivityClock();
   const panelToggle = useRef<HTMLButtonElement>(null);
-  const [panelTab, setPanelTab] = useState<PanelTab>("diff");
+  const { sidebarWidth, setSidebarWidth, panelWidth, setPanelWidth } = usePaneSizes();
   const modifier = platformModifier();
+  const panelAllowed = route.name === "home" || route.name === "thread";
+  const showPanel = panelOpen && panelAllowed;
+  const showConnectionBanner = route.name !== "pair";
+
   useShortcut("Mod+B", toggleSidebar);
-  useShortcut("Mod+Shift+D", togglePanel);
+  useShortcut("Mod+Shift+D", togglePanel, { enabled: panelAllowed });
 
   const selectedThread =
     route.name === "thread" ? shell?.threads.find(({ id }) => id === route.threadId) : undefined;
@@ -67,26 +91,56 @@ export function AppShell({
   const profile = shell?.providers.find(
     (entry) => entry.profile.id === selectedThread?.profileId,
   )?.profile;
-  const titles = {
-    home: "Workspace",
-    thread: "Thread",
-    team: "Team run",
-    settings: "Settings",
-    components: "Components",
-    notFound: "Page not found",
-  };
-  const title = selectedThread?.title || selectedTeam?.goal || titles[route.name];
+
+  const title = selectedThread?.title || selectedTeam?.goal || ROUTE_TITLES[route.name];
+  const projectId =
+    selectedThread?.projectId ?? selectedTeam?.projectId ?? shell?.projects[0]?.id ?? null;
+
+  useEffect(() => {
+    switch (route.name) {
+      case "home":
+        document.title = "Chorus";
+        break;
+      case "thread":
+        document.title = selectedThread?.title ? `${selectedThread.title} — Chorus` : "Chorus";
+        break;
+      case "team":
+        document.title = selectedTeam?.goal ? `${selectedTeam.goal} — Chorus` : "Team run — Chorus";
+        break;
+      case "settings":
+        document.title = "Settings — Chorus";
+        break;
+      case "pair":
+        document.title = "Pair device — Chorus";
+        break;
+      case "components":
+        document.title = "Components — Chorus";
+        break;
+      case "notFound":
+        document.title = "Page not found — Chorus";
+        break;
+    }
+  }, [route.name, selectedThread?.title, selectedTeam?.goal]);
 
   function onNavigate() {
     if (compact) closeSidebar();
   }
 
+  const paneStyle = {
+    "--sidebar-w": `${sidebarWidth}px`,
+    "--panel-w": `${panelWidth}px`,
+  } as CSSProperties;
+
   return (
     <div
       className="app"
+      style={paneStyle}
       data-sidebar={sidebarOpen ? "open" : "closed"}
-      data-panel={panelOpen ? "open" : "closed"}
+      data-panel={showPanel ? "open" : "closed"}
     >
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
       <Sidebar
         visible={sidebarOpen}
         shell={shell}
@@ -102,9 +156,20 @@ export function AppShell({
         newTeamRun={newTeamRun}
         openPalette={openPalette}
         collapseRef={sidebarToggleRef}
-        connectionNotice={compact ? <ConnectionBanner /> : undefined}
+        connectionNotice={showConnectionBanner && compact ? <ConnectionBanner /> : undefined}
       />
-      <main className="main" aria-label="Chorus" tabIndex={-1}>
+      {sidebarOpen && !compact && (
+        <PaneResizer
+          side="left"
+          label="Resize sidebar"
+          value={sidebarWidth}
+          min={SIDEBAR_BOUNDS.min}
+          max={SIDEBAR_BOUNDS.max}
+          defaultValue={SIDEBAR_BOUNDS.initial}
+          onChange={setSidebarWidth}
+        />
+      )}
+      <main id="main-content" className="main" aria-label="Chorus" tabIndex={-1}>
         <header className="topbar">
           {!sidebarOpen && (
             <IconButton
@@ -130,22 +195,46 @@ export function AppShell({
               <ThreadState thread={selectedThread} now={now} verbose />
             </span>
           )}
-          <IconButton
-            ref={panelToggle}
-            icon="panel-right"
-            label="Right panel"
-            aria-pressed={panelOpen}
-            aria-controls="chorus-panel"
-            aria-keyshortcuts={modifier + "+Shift+D"}
-            onClick={togglePanel}
-          />
+          {panelAllowed && (
+            <IconButton
+              ref={panelToggle}
+              icon="panel-right"
+              label="Right panel"
+              aria-pressed={showPanel}
+              aria-controls="chorus-panel"
+              aria-keyshortcuts={modifier + "+Shift+D"}
+              onClick={togglePanel}
+            />
+          )}
+          {selectedThread && (
+            <ThreadActionsMenu
+              thread={selectedThread}
+              onReuseWorktree={() => newThreadInWorktree(selectedThread)}
+            />
+          )}
         </header>
-        {(!compact || !sidebarOpen) && <ConnectionBanner />}
+        {showConnectionBanner && (!compact || !sidebarOpen) && <ConnectionBanner />}
         <div className={fillsOutlet(route) ? "outlet outlet--fill" : "outlet"}>
-          <RouteContent route={route} newThread={newThread} newThreadShortcut={newThreadShortcut} />
+          <RouteContent
+            route={route}
+            newThread={newThread}
+            newThreadShortcut={newThreadShortcut}
+            onOpenPanel={openPanel}
+          />
         </div>
       </main>
-      <aside className="panel" id="chorus-panel" aria-label="Right panel" hidden={!panelOpen}>
+      {showPanel && !compact && (
+        <PaneResizer
+          side="right"
+          label="Resize right panel"
+          value={panelWidth}
+          min={PANEL_BOUNDS.min}
+          max={PANEL_BOUNDS.max}
+          defaultValue={PANEL_BOUNDS.initial}
+          onChange={setPanelWidth}
+        />
+      )}
+      <aside className="panel" id="chorus-panel" aria-label="Right panel" hidden={!showPanel}>
         <div className="panel__head">
           <span className="faint">Panel</span>
           <span className="spacer" />
@@ -159,10 +248,18 @@ export function AppShell({
           />
         </div>
         <Panel
+          open={showPanel}
           tab={panelTab}
-          onTab={setPanelTab}
+          onTab={onPanelTab}
           threadId={selectedThread?.id ?? null}
-          projectId={selectedThread?.projectId ?? shell?.projects[0]?.id ?? null}
+          projectId={projectId}
+          settledRunId={
+            selectedThread?.status === "idle" ||
+            selectedThread?.status === "error" ||
+            selectedThread?.status === "stopped"
+              ? selectedThread.lastRunId
+              : null
+          }
         />
       </aside>
     </div>

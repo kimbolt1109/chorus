@@ -58,6 +58,7 @@ describe("HTTP API, pairing, attachments, and static web serving", () => {
       params: { deviceId: paired.device.id },
     });
     expect(await client.nextFrame()).toEqual({ t: "res", id: 2, ok: true, result: { ok: true } });
+    expect((await client.waitForClose()).code).toBe(4401);
     await client.close();
 
     // Reconnecting with the revoked device token closes with 4401.

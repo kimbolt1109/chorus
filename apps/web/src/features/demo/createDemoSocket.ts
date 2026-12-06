@@ -1,4 +1,4 @@
-﻿import type { ThreadSnapshot, Topic } from "@chorus/core";
+﻿import type { Preferences, Thread, ThreadSnapshot, Topic } from "@chorus/core";
 import { DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
@@ -9,9 +9,11 @@ import { demoThreadSnapshot } from "./demoThread";
 export function createDemoSocket() {
   const { shell, teams } = createDemoData();
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  let preferences: Preferences = { ...DEFAULT_PREFERENCES };
+  let terminalCounter = 0;
+  let commitCounter = 1;
   const threads = new Map<string, ThreadSnapshot>();
   for (const thread of shell.threads) {
-    // Only the backpressure thread has a written transcript; others open empty.
     if (thread.id === "backpressure") {
       threads.set(thread.id, demoThreadSnapshot(thread, at));
     } else {
@@ -36,7 +38,16 @@ export function createDemoSocket() {
     queueMicrotask(() => {
       switch (frame.t) {
         case "req": {
-          const result = demoCall(frame.method, frame.params);
+          const result = demoCall(frame.method, frame.params, {
+            shell,
+            threads,
+            getPreferences: () => preferences,
+            setPreferences: (next) => {
+              preferences = next;
+            },
+            nextTerminalId: () => `demo-term-${++terminalCounter}`,
+            nextCommitHash: () => `7a4c9f${String(commitCounter++).padStart(2, "0")}`,
+          });
           if (result === undefined) {
             socket.receive({
               t: "err",
@@ -49,6 +60,27 @@ export function createDemoSocket() {
           break;
         }
         case "sub": {
+          if (frame.topic.kind === "output") {
+            socket.receive({
+              t: "out",
+              sub: frame.id,
+              mode: "replace",
+              text:
+                "RUN  v3.2.7 C:/work/chorus/apps/server\n" +
+                " ✓ src/api/wsSession.test.ts (2 of 3) 41ms\n" +
+                " > verifies drain timeout closes with 1013...\n",
+            });
+            break;
+          }
+          if (frame.topic.kind === "terminal") {
+            socket.receive({
+              t: "out",
+              sub: frame.id,
+              mode: "replace",
+              text: "Chorus demo shell (read-only)\r\nC:\\work\\chorus> ",
+            });
+            break;
+          }
           const data = snapshot(frame.topic);
           if (data === undefined) {
             socket.receive({ t: "subend", sub: frame.id, reason: "removed" });
@@ -69,42 +101,130 @@ export function createDemoSocket() {
   });
 }
 
-const DEMO_FILES = [
-  "apps/server/src/api/wsSession.ts",
-  "apps/server/src/api/wsSession.test.ts",
-  "apps/server/src/domain/streams/streamHub.ts",
-  "apps/server/src/infrastructure/process/cliProcess.ts",
-  "packages/core/src/sync/streams.ts",
-  "packages/core/src/protocol/rpc.ts",
-  "docs/adr/009-team-bridge-over-http-mcp.md",
-  "package.json",
+const DEMO_ENTRIES: readonly { path: string; kind: "file" | "dir" }[] = [
+  { path: "apps/server/src/api", kind: "dir" },
+  { path: "apps/server/src/api/wsSession.ts", kind: "file" },
+  { path: "apps/server/src/api/wsSession.test.ts", kind: "file" },
+  { path: "apps/server/src/domain/streams/streamHub.ts", kind: "file" },
+  { path: "apps/server/src/infrastructure/process/cliProcess.ts", kind: "file" },
+  { path: "packages/core/src/sync/streams.ts", kind: "file" },
+  { path: "packages/core/src/protocol/rpc.ts", kind: "file" },
+  { path: "docs/adr/009-team-bridge-over-http-mcp.md", kind: "file" },
+  { path: "package.json", kind: "file" },
 ];
 
-/** Read-only answers the demo UI needs; every action that would run work is refused. */
-function demoCall(method: string, params: unknown): unknown | undefined {
-  const args = typeof params === "object" && params !== null ? params : {};
+interface DemoState {
+  shell: ReturnType<typeof createDemoData>["shell"];
+  threads: Map<string, ThreadSnapshot>;
+  getPreferences(): Preferences;
+  setPreferences(next: Preferences): void;
+  nextTerminalId(): string;
+  nextCommitHash(): string;
+}
+
+/** Interactive demo answers for workspace UI features; creation RPCs remain blocked. */
+function demoCall(method: string, params: unknown, state: DemoState): unknown | undefined {
+  const args =
+    typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
   switch (method) {
     case "preferences.get":
-      return DEFAULT_PREFERENCES;
+      return state.getPreferences();
+    case "preferences.update": {
+      const patch =
+        typeof args.patch === "object" && args.patch !== null
+          ? (args.patch as Partial<Preferences>)
+          : {};
+      const next = { ...state.getPreferences(), ...patch };
+      state.setPreferences(next);
+      return next;
+    }
     case "devices.list":
       return [];
+    case "git.status":
+      return {
+        isRepo: true,
+        branch: "chorus/ws-backpressure",
+        upstream: "origin/chorus/ws-backpressure",
+        ahead: 1,
+        behind: 0,
+        files: [
+          { path: "apps/server/src/api/wsSession.ts", status: "modified", staged: false },
+          { path: "apps/server/src/api/wsSession.test.ts", status: "added", staged: false },
+        ],
+        canOpenPullRequest: true,
+      };
     case "git.diff":
       return shareBackpressurePatch();
+    case "git.commit": {
+      const raw =
+        typeof args.message === "string" && args.message.trim() !== ""
+          ? args.message.trim()
+          : "feat(server): add backpressure drain guard on ws pump";
+      return { commit: state.nextCommitHash(), message: raw };
+    }
+    case "git.push":
+      return { ok: true };
+    case "git.openPullRequest":
+      return { url: "https://github.com/chorus-demo/chorus/pull/42" };
+    case "threads.revert":
+      return { ok: true };
+    case "threads.interrupt":
+      return { ok: true };
+    case "threads.update": {
+      const threadId = String(args.threadId ?? "");
+      const existing = state.shell.threads.find((thread) => thread.id === threadId);
+      if (!existing) return undefined;
+      const patch =
+        typeof args.patch === "object" && args.patch !== null
+          ? (args.patch as Partial<Thread>)
+          : {};
+      const updated: Thread = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+      return updated;
+    }
+    case "threads.fork": {
+      const threadId = String(args.threadId ?? "");
+      const existing = state.shell.threads.find((thread) => thread.id === threadId);
+      if (!existing) return undefined;
+      const id = `${existing.id}-fork`;
+      const title =
+        typeof args.title === "string" && args.title.trim() !== ""
+          ? args.title.trim()
+          : `${existing.title} (fork)`;
+      const forked: Thread = {
+        ...existing,
+        id,
+        title,
+        status: "idle",
+        parent: { threadId: existing.id, kind: "fork" },
+        updatedAt: new Date().toISOString(),
+      };
+      state.threads.set(id, {
+        thread: forked,
+        runs: [],
+        items: [],
+        requests: [],
+        hasOlder: false,
+      });
+      return forked;
+    }
     case "files.search": {
-      const query = String((args as { query?: unknown }).query ?? "").toLowerCase();
-      return DEMO_FILES.filter((path) => path.toLowerCase().includes(query)).map((path) => ({
-        path,
-        kind: "file",
-      }));
+      const query = String(args.query ?? "").toLowerCase();
+      return DEMO_ENTRIES.filter((entry) => entry.path.toLowerCase().includes(query));
     }
     case "files.read": {
-      const path = String((args as { path?: unknown }).path ?? "");
+      const path = String(args.path ?? "");
       return {
-        text: "// " + path + "\n// Demo mode shows a placeholder here.\nexport const ok = true;\n",
+        text: `// ${path}\nexport function waitForDrain(socket: WebSocket, lowWater: number) {\n  return socket.bufferedAmount <= lowWater;\n}\n`,
         truncated: false,
         binary: false,
       };
     }
+    case "terminals.open":
+      return { terminalId: state.nextTerminalId() };
+    case "terminals.input":
+    case "terminals.resize":
+    case "terminals.close":
+      return { ok: true };
     default:
       return undefined;
   }
@@ -143,11 +263,9 @@ function shareBackpressurePatch(): { baseRef: string | null; files: DemoDiffFile
     "   }",
   ].join("\n");
   const test = [
-    "--- a/apps/server/src/api/wsSession.test.ts",
+    "--- /dev/null",
     "+++ b/apps/server/src/api/wsSession.test.ts",
-    "@@ -40,3 +40,9 @@",
-    "   });",
-    "+",
+    "@@ -0,0 +1,6 @@",
     '+  it("pauses while the buffer is full and resumes from the same seq", async () => {',
     "+    const socket = fakeSocket({ bufferAbove: HIGH_WATER });",
     "+    await pump(subscription, socket);",
@@ -159,18 +277,18 @@ function shareBackpressurePatch(): { baseRef: string | null; files: DemoDiffFile
   return {
     baseRef: "main",
     files: [
-      diffFile("apps/server/src/api/wsSession.ts", session),
-      diffFile("apps/server/src/api/wsSession.test.ts", test),
+      diffFile("apps/server/src/api/wsSession.ts", "modify", session),
+      diffFile("apps/server/src/api/wsSession.test.ts", "add", test),
     ],
   };
 }
 
-function diffFile(path: string, patch: string): DemoDiffFile {
+function diffFile(path: string, kind: DemoDiffFile["kind"], patch: string): DemoDiffFile {
   let additions = 0;
   let deletions = 0;
   for (const line of patch.split("\n")) {
     if (line.startsWith("+") && !line.startsWith("+++")) additions += 1;
     else if (line.startsWith("-") && !line.startsWith("---")) deletions += 1;
   }
-  return { path, kind: "modify", additions, deletions, binary: false, truncated: false, patch };
+  return { path, kind, additions, deletions, binary: false, truncated: false, patch };
 }

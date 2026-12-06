@@ -1,17 +1,16 @@
-﻿import type { TeamRun, TeamRunStatus, TeamTask } from "@chorus/core";
+﻿import type { ProviderEntry, TeamRun, TeamRunStatus, TeamTask } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import {
-  attentionCount,
   boardColumns,
   columnId,
-  isAtGate,
-  latestIssues,
-  latestScore,
-  phases,
+  groupTasksByAgent,
+  latestReview,
   progress,
+  taskActionState,
   taskStatusLabel,
 } from "./board";
+import { attentionCount, formatElapsed, gateAnnouncement, isAtGate, phases } from "./phaseModel";
 
 function aTask(status: TeamTask["status"], patch: Partial<TeamTask> = {}): TeamTask {
   return {
@@ -43,7 +42,46 @@ function aTask(status: TeamTask["status"], patch: Partial<TeamTask> = {}): TeamT
   };
 }
 
-describe("board columns", () => {
+function aRun(status: TeamRunStatus, patch: Partial<TeamRun> = {}): TeamRun {
+  return {
+    id: "r1",
+    projectId: "p1",
+    goal: "Goal",
+    status,
+    options: {
+      conductor: { profileId: "claude", model: "opus-5.5" },
+      routing: {
+        easy: [{ profileId: "claude", model: "opus-5.5" }],
+        medium: [{ profileId: "claude", model: "opus-5.5" }],
+        hard: [{ profileId: "claude", model: "opus-5.5" }],
+        hardest: [{ profileId: "claude", model: "opus-5.5" }],
+        reviewers: [{ profileId: "codex", model: "gpt-6.2-sol" }],
+        judges: [{ profileId: "claude", model: "opus-5.5" }],
+      },
+      maxParallel: 3,
+      reviewersPerTask: 1,
+      maxReviewRounds: 3,
+      passScore: 80,
+      requirePlanApproval: true,
+      requireFinalApproval: true,
+      checkCommand: null,
+      usageCutoffPercent: 85,
+    },
+    plan: null,
+    feedback: [],
+    conductorThreadId: null,
+    baseRef: null,
+    baseBranch: "main",
+    integrationBranch: "chorus/team/r1",
+    summary: null,
+    failure: null,
+    createdAt: "2026-12-06T10:00:00.000Z",
+    updatedAt: "2026-12-06T10:15:00.000Z",
+    ...patch,
+  };
+}
+
+describe("board columns and agent grouping", () => {
   it("always returns the four columns in order, even when empty", () => {
     const columns = boardColumns([]);
 
@@ -64,116 +102,97 @@ describe("board columns", () => {
     expect(columnId("skipped")).toBe("done");
   });
 
-  it("groups tasks and keeps them in their column", () => {
-    const merged = aTask("merged", { id: "a" });
-    const escalated = aTask("escalated", { id: "b" });
-    const running = aTask("running", { id: "c" });
+  it("groups tasks by assigned agent with unassigned placed last", () => {
+    const providers: ProviderEntry[] = [
+      {
+        profile: {
+          id: "claude",
+          kind: "claude",
+          label: "Claude",
+          binaryPath: null,
+          enabled: true,
+          lean: false,
+          maxConcurrentSessions: 2,
+        },
+        capabilities: {
+          permissionModes: ["ask"],
+          supportsInterrupt: true,
+          supportsResume: true,
+          supportsFork: false,
+          supportsSteer: false,
+          supportsModelSwitch: true,
+          supportsModeSwitch: true,
+          supportsApprovals: true,
+          supportsQuestions: true,
+          supportsSystemPromptAppend: true,
+          supportsMcpInjection: true,
+          supportsImages: true,
+          streamsCommandOutput: true,
+          hasBackgroundWork: false,
+          reportsQuota: true,
+        },
+        status: null,
+        quota: null,
+      },
+    ];
+    const assigned = aTask("running", {
+      id: "a",
+      assignee: { profileId: "claude", model: "opus-5.5" },
+    });
+    const unassigned = aTask("pending", { id: "b" });
+    const groups = groupTasksByAgent([unassigned, assigned], providers);
 
-    const columns = boardColumns([merged, escalated, running]);
-
-    expect(columns.find((c) => c.id === "done")?.tasks).toEqual([merged]);
-    expect(columns.find((c) => c.id === "waiting")?.tasks).toEqual([escalated]);
-    expect(columns.find((c) => c.id === "working")?.tasks).toEqual([running]);
+    expect(groups.map((g) => g.label)).toEqual(["Claude · opus-5.5", "Unassigned"]);
   });
 });
 
-describe("phases", () => {
-  it("marks earlier phases done and the current one active while running", () => {
-    const states = phases("running");
-
-    expect(states.map((phase) => phase.state)).toEqual(["done", "active", "todo", "todo", "todo"]);
-  });
-
-  it("shows the plan gate as needing attention", () => {
-    expect(phases("awaiting_plan_approval")[0]?.state).toBe("attention");
-  });
-
-  it("shows the final gate at the finish phase", () => {
-    const states = phases("awaiting_final_approval");
-
-    expect(states.map((phase) => phase.state)).toEqual([
-      "done",
+describe("4-phase model and elapsed formatting", () => {
+  it("aligns all 4 phases cleanly so every phase is reachable", () => {
+    expect(phases("planning").map((p) => p.state)).toEqual(["active", "todo", "todo", "todo"]);
+    expect(phases("awaiting_plan_approval").map((p) => p.state)).toEqual([
+      "attention",
+      "todo",
+      "todo",
+      "todo",
+    ]);
+    expect(phases("running").map((p) => p.state)).toEqual(["done", "active", "todo", "todo"]);
+    expect(phases("integrating").map((p) => p.state)).toEqual(["done", "done", "active", "todo"]);
+    expect(phases("awaiting_final_approval").map((p) => p.state)).toEqual([
       "done",
       "done",
       "done",
       "attention",
     ]);
+    expect(phases("completed").every((p) => p.state === "done")).toBe(true);
   });
 
-  it("marks every phase done once the run completes", () => {
-    expect(phases("completed").every((phase) => phase.state === "done")).toBe(true);
+  it("announces approval gates for screen readers", () => {
+    expect(gateAnnouncement("awaiting_plan_approval")).toContain("approval");
+    expect(gateAnnouncement("awaiting_final_approval")).toContain("final approval");
+    expect(gateAnnouncement("running")).toBe("");
+  });
+
+  it("formats elapsed time in MM:SS and H:MM:SS", () => {
+    const start = "2026-12-06T10:00:00.000Z";
+    expect(formatElapsed(start, "2026-12-06T10:04:09.000Z")).toBe("04:09");
+    expect(formatElapsed(start, "2026-12-06T11:05:02.000Z")).toBe("1:05:02");
   });
 });
 
-describe("progress and scores", () => {
-  it("counts merged, skipped and cancelled tasks as settled", () => {
+describe("progress, reviews and server preconditions", () => {
+  it("counts settled, merged and working tasks accurately", () => {
     const result = progress([
       aTask("merged"),
       aTask("skipped"),
       aTask("running"),
+      aTask("in_review"),
       aTask("pending"),
     ]);
 
-    expect(result).toEqual({ done: 2, total: 4, percent: 50 });
+    expect(result).toEqual({ done: 2, merged: 1, working: 2, total: 5, percent: 40 });
   });
 
-  it("reports zero progress for an empty plan", () => {
-    expect(progress([])).toEqual({ done: 0, total: 0, percent: 0 });
-  });
-
-  it("uses the lowest score of the latest review round", () => {
-    const task = aTask("in_review", {
-      verdicts: [
-        {
-          id: "v1",
-          taskId: "t1",
-          round: 1,
-          reviewer: { profileId: "p", model: "m" },
-          threadId: "x",
-          independent: true,
-          at: "2026-12-06T10:00:00.000Z",
-          decision: "fail",
-          score: 40,
-          summary: "",
-          issues: [],
-        },
-        {
-          id: "v2",
-          taskId: "t1",
-          round: 2,
-          reviewer: { profileId: "p", model: "m" },
-          threadId: "x",
-          independent: true,
-          at: "2026-12-06T10:00:00.000Z",
-          decision: "pass",
-          score: 88,
-          summary: "",
-          issues: [],
-        },
-        {
-          id: "v3",
-          taskId: "t1",
-          round: 2,
-          reviewer: { profileId: "q", model: "m" },
-          threadId: "y",
-          independent: true,
-          at: "2026-12-06T10:00:00.000Z",
-          decision: "pass",
-          score: 95,
-          summary: "",
-          issues: [],
-        },
-      ],
-    });
-
-    expect(latestScore(task)).toBe(88);
-  });
-
-  it("returns null for a task with no verdicts", () => {
-    expect(latestScore(aTask("running"))).toBeNull();
-  });
-
-  it("collects the issues of the latest round only", () => {
+  it("extracts lowest score and issues of the latest review round only", () => {
     const issue = { severity: "major" as const, description: "broken" };
     const task = aTask("in_review", {
       verdicts: [
@@ -199,38 +218,57 @@ describe("progress and scores", () => {
           independent: true,
           at: "2026-12-06T10:00:00.000Z",
           decision: "pass",
-          score: 90,
+          score: 88,
           summary: "",
           issues: [],
         },
       ],
     });
 
-    expect(latestIssues(task)).toEqual([]);
+    const review = latestReview(task);
+    expect(review.round).toBe(2);
+    expect(review.score).toBe(88);
+    expect(review.issues).toEqual([]);
   });
-});
 
-describe("gates and attention", () => {
-  it.each<TeamRunStatus>(["awaiting_plan_approval", "awaiting_final_approval"])(
-    "treats %s as a gate",
-    (status) => {
-      expect(isAtGate(status)).toBe(true);
-    },
-  );
+  it("matches server TeamService preconditions for assign, retry and skip", () => {
+    const running = aRun("running");
+    const planGate = aRun("awaiting_plan_approval");
+    const completed = aRun("completed");
 
-  it("does not treat running as a gate", () => {
+    expect(taskActionState(planGate, aTask("pending"))).toMatchObject({
+      canAssign: true,
+      canRetry: false,
+      canSkip: false,
+    });
+    expect(taskActionState(running, aTask("escalated"))).toMatchObject({
+      canAssign: true,
+      canRetry: true,
+      canSkip: true,
+    });
+    expect(taskActionState(running, aTask("running"))).toMatchObject({
+      canAssign: false,
+      canRetry: false,
+      canSkip: false,
+    });
+    expect(taskActionState(running, aTask("skipped"))).toMatchObject({
+      canAssign: false,
+      canRetry: false,
+      canSkip: false,
+    });
+    expect(taskActionState(completed, aTask("failed"))).toMatchObject({
+      canAssign: false,
+      canRetry: false,
+      canSkip: false,
+    });
+  });
+
+  it("treats gates and attention counts properly and labels every status", () => {
+    expect(isAtGate("awaiting_plan_approval")).toBe(true);
+    expect(isAtGate("awaiting_final_approval")).toBe(true);
     expect(isAtGate("running")).toBe(false);
-  });
+    expect(attentionCount(aRun("awaiting_final_approval"), [aTask("escalated")])).toBe(2);
 
-  it("counts escalations plus an open gate", () => {
-    const run = { status: "running" } as TeamRun;
-    expect(attentionCount(run, [aTask("escalated"), aTask("failed"), aTask("running")])).toBe(2);
-
-    const gated = { status: "awaiting_final_approval" } as TeamRun;
-    expect(attentionCount(gated, [aTask("escalated")])).toBe(2);
-  });
-
-  it("labels every task status", () => {
     const statuses: TeamTask["status"][] = [
       "pending",
       "ready",

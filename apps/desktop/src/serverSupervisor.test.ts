@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -32,16 +32,16 @@ afterEach(() => {
 });
 
 describe("parseListeningPort", () => {
-  it("parses valid listening port from JSON log lines", () => {
-    expect(parseListeningPort('{"t":"2026-01-01","msg":"listening","port":45123}')).toBe(45123);
-    expect(parseListeningPort('{"port":8080}')).toBe(8080);
+  it("parses the valid listening port announced over IPC", () => {
+    expect(parseListeningPort({ type: "chorus.ready", port: 45123 })).toBe(45123);
   });
 
-  it("ignores non-JSON lines, non-listening messages, and out-of-range ports", () => {
+  it("ignores logs, unrelated messages, and out-of-range ports", () => {
     expect(parseListeningPort("Server starting...")).toBeNull();
-    expect(parseListeningPort('{"msg":"listening","port":0}')).toBeNull();
-    expect(parseListeningPort('{"msg":"listening","port":70000}')).toBeNull();
-    expect(parseListeningPort('{"msg":"request","port":8080}')).toBeNull();
+    expect(parseListeningPort({ port: 8080 })).toBeNull();
+    expect(parseListeningPort({ type: "chorus.ready", port: 0 })).toBeNull();
+    expect(parseListeningPort({ type: "chorus.ready", port: 70000 })).toBeNull();
+    expect(parseListeningPort({ type: "request", port: 8080 })).toBeNull();
   });
 });
 
@@ -84,7 +84,7 @@ describe("buildServerLaunchSpec", () => {
 });
 
 describe("createServerSupervisor", () => {
-  it("discovers an OS-assigned ephemeral port from stdout JSON and polls /api/health", async () => {
+  it("discovers an OS-assigned ephemeral port from the child and checks /api/health", async () => {
     const script = makeTempScript(
       "stub-server.mjs",
       `
@@ -101,9 +101,11 @@ const server = createServer((req, res) => {
 });
 server.listen(port, "127.0.0.1", () => {
   const addr = server.address();
-  console.log(JSON.stringify({ msg: "listening", port: addr.port }));
+  process.send({ type: "chorus.ready", port: addr.port });
 });
-process.on("SIGTERM", () => server.close(() => process.exit(0)));
+process.on("message", ({ type }) => {
+  if (type === "chorus.shutdown") server.close(() => process.exit(0));
+});
 `,
     );
 
@@ -115,7 +117,6 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
       dataDir: join(tmpdir(), "data"),
       logLevel: "info",
       env: { PATH: process.env.PATH },
-      resolveEphemeralPort: async () => 0,
       pollIntervalMs: 25,
       startupTimeoutMs: 5_000,
     });
@@ -132,12 +133,14 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
     expect(supervisor.isRunning()).toBe(false);
   });
 
-  it("reserves an ephemeral port automatically when APP_PORT=0 and stops cleanly", async () => {
+  it("passes APP_PORT=0 through to Node and lets the child clean up before it exits", async () => {
     const script = makeTempScript(
       "quiet-server.mjs",
       `
 import { createServer } from "node:http";
+import { writeFileSync } from "node:fs";
 const port = Number(process.env.APP_PORT);
+if (port !== 0) process.exit(2);
 const server = createServer((req, res) => {
   if (req.url === "/api/health") {
     res.writeHead(200, { "content-type": "application/json" });
@@ -147,8 +150,15 @@ const server = createServer((req, res) => {
   res.writeHead(404);
   res.end();
 });
-server.listen(port, "127.0.0.1");
-process.on("SIGTERM", () => server.close(() => process.exit(0)));
+server.listen(port, "127.0.0.1", () => {
+  process.send({ type: "chorus.ready", port: server.address().port });
+});
+process.on("message", ({ type }) => {
+  if (type === "chorus.shutdown") server.close(() => {
+    writeFileSync(import.meta.filename + ".stopped", "clean shutdown");
+    process.exit(0);
+  });
+});
 `,
     );
 
@@ -172,6 +182,7 @@ process.on("SIGTERM", () => server.close(() => process.exit(0)));
       await supervisor.stop();
     }
     expect(supervisor.isRunning()).toBe(false);
+    expect(readFileSync(`${script}.stopped`, "utf8")).toBe("clean shutdown");
   });
 
   it("captures stderr when the server crashes before becoming healthy", async () => {
@@ -199,14 +210,14 @@ process.exit(42);
     expect(supervisor.isRunning()).toBe(false);
   });
 
-  it("invokes Windows process-tree kill when child ignores SIGTERM past grace period", async () => {
+  it("invokes Windows process-tree kill when a child ignores graceful shutdown", async () => {
     const fakeChild = new EventEmitter() as ChildProcess;
     let exitCode: number | null = null;
     Object.defineProperties(fakeChild, {
       pid: { value: 98765, configurable: true },
       stdout: { value: null, configurable: true },
       stderr: { value: null, configurable: true },
-      connected: { value: false, configurable: true },
+      connected: { value: true, configurable: true },
       exitCode: { get: () => exitCode, configurable: true },
       signalCode: { get: () => null, configurable: true },
     });
@@ -218,6 +229,8 @@ process.exit(42);
       return true;
     });
     fakeChild.kill = killSpy as unknown as ChildProcess["kill"];
+    const sendSpy = vi.fn(() => true);
+    fakeChild.send = sendSpy as ChildProcess["send"];
 
     const treeKillSpy = vi.fn(async () => {
       exitCode = 1;
@@ -235,7 +248,10 @@ process.exit(42);
       platform: "win32",
       stopGraceMs: 30,
       pollIntervalMs: 10,
-      spawnProcess: (() => fakeChild) as unknown as typeof import("node:child_process").spawn,
+      spawnProcess: (() => {
+        queueMicrotask(() => fakeChild.emit("message", { type: "chorus.ready", port: 43210 }));
+        return fakeChild;
+      }) as unknown as typeof import("node:child_process").spawn,
       fetchFn: (async () =>
         new Response(JSON.stringify({ ok: true }), { status: 200 })) as unknown as typeof fetch,
       killProcessTree: treeKillSpy,
@@ -244,7 +260,28 @@ process.exit(42);
     await supervisor.start();
     await supervisor.stop();
 
-    expect(killSpy).toHaveBeenCalledWith("SIGTERM");
+    expect(sendSpy).toHaveBeenCalledWith({ type: "chorus.shutdown" }, expect.any(Function));
     expect(treeKillSpy).toHaveBeenCalledWith(98765);
+    expect(killSpy).not.toHaveBeenCalled();
+  });
+
+  it("never probes a requested port before the spawned server binds it", async () => {
+    const script = makeTempScript("unbound.mjs", "process.exit(42);");
+    const fetchFn = vi.fn<typeof fetch>();
+    const supervisor = createServerSupervisor({
+      serverEntry: script,
+      port: 43210,
+      sessionToken: "secret-token",
+      webDir: "web",
+      dataDir: "data",
+      logLevel: "info",
+      env: { PATH: process.env.PATH },
+      pollIntervalMs: 10,
+      fetchFn,
+    });
+
+    await expect(supervisor.start()).rejects.toThrow(/code 42/);
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(supervisor.port()).toBeNull();
   });
 });

@@ -10,6 +10,8 @@ dist/
 
 # test output
 coverage/
+test-results/
+playwright-report/
 
 # local tool state and runtime data
 .claude-flow/

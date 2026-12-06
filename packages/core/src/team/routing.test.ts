@@ -96,6 +96,34 @@ describe("pickAssignee", () => {
     expect(pickAssignee([OPUS, SOL], routingContext())).toEqual(OPUS);
   });
 
+  it("uses a model's quota pool when another pool on the same provider is depleted", () => {
+    const sonnet = modelRef(AGY, "sonnet");
+    const snapshot = usage(AGY, 100, 40);
+    const ctx = routingContext({
+      profiles: [
+        {
+          profile: profile(AGY, "acp"),
+          capabilities: CAPABILITIES,
+          models: [
+            { id: GEMINI.model, label: "Gemini", efforts: [], quotaPool: "gemini" },
+            { id: sonnet.model, label: "Sonnet", efforts: [], quotaPool: "3p" },
+          ],
+        },
+      ],
+      quota: {
+        [AGY]: {
+          ...snapshot,
+          windows: [
+            { ...snapshot.windows[0]!, pool: "gemini" },
+            { ...snapshot.windows[1]!, pool: "3p" },
+          ],
+        },
+      },
+    });
+    expect(pickAssignee([GEMINI, sonnet], ctx)).toEqual(sonnet);
+    expect(pickAssignee([GEMINI], ctx)).toBeNull();
+  });
+
   it("skips prefs that are busy, exhausted or disabled", () => {
     const ctx = routingContext({
       profiles: [
@@ -134,7 +162,7 @@ describe("pickAssignee", () => {
 describe("pickReviewers", () => {
   const prefs = [OPUS, SOL, GEMINI];
 
-  it("puts a different provider kind before everything else", () => {
+  it("chooses reviewers from different providers", () => {
     const reviewers = pickReviewers(OPUS, prefs, 2, routingContext());
     expect(reviewers).toEqual([
       { ref: SOL, independent: true },
@@ -142,7 +170,7 @@ describe("pickReviewers", () => {
     ]);
   });
 
-  it("puts another account of the same kind before another model on the worker's account", () => {
+  it("excludes other accounts and models from the worker's provider", () => {
     const sameKind = modelRef("claude-b", "opus");
     const sameProfile = modelRef(CLAUDE, "sonnet");
     const ctx = routingContext({
@@ -154,16 +182,25 @@ describe("pickReviewers", () => {
     });
     expect(pickReviewers(OPUS, [sameProfile, sameKind, SOL], 3, ctx)).toEqual([
       { ref: SOL, independent: true },
-      { ref: sameKind, independent: true },
-      { ref: sameProfile, independent: false },
     ]);
   });
 
-  it("marks a reviewer on the worker's own profile as not independent", () => {
+  it("returns no reviewer when the only options share the worker's profile", () => {
     const sibling = modelRef(CLAUDE, "sonnet");
-    expect(pickReviewers(OPUS, [OPUS, sibling], 1, routingContext())).toEqual([
-      { ref: sibling, independent: false },
-    ]);
+    expect(pickReviewers(OPUS, [OPUS, sibling], 1, routingContext())).toEqual([]);
+  });
+
+  it("requires a CLI with native read-only support", () => {
+    const ctx = routingContext({
+      profiles: [
+        { profile: profile(CLAUDE, "claude"), capabilities: CAPABILITIES },
+        {
+          profile: profile(AGY, "acp"),
+          capabilities: { ...CAPABILITIES, permissionModes: ["ask", "full"] },
+        },
+      ],
+    });
+    expect(pickReviewers(OPUS, [GEMINI], 1, ctx)).toEqual([]);
   });
 
   it("never picks the worker's exact ref, whatever its effort", () => {
@@ -209,8 +246,8 @@ describe("pickReviewers", () => {
     expect(pickReviewers(OPUS, prefs, 3, ctx)).toEqual([]);
   });
 
-  it("treats every other profile as independent when the worker's profile is unknown", () => {
+  it("requires a known worker provider to establish reviewer independence", () => {
     const reviewers = pickReviewers(modelRef("ghost", "x"), [OPUS, SOL], 2, routingContext());
-    expect(reviewers.every((reviewer) => reviewer.independent)).toBe(true);
+    expect(reviewers).toEqual([]);
   });
 });

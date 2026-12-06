@@ -1,104 +1,8 @@
-import {
-  buildRepairPrompt,
-  parseTeamBlock,
-  type JudgeBlock,
-  type McpServerSpec,
-  type ModelRef,
-  type PlannedTask,
-  type SummaryPromptInput,
-  type TeamBlockTag,
-  type TeamRun,
-  type TeamTask,
-} from "@chorus/core";
-
-export type CheckOutput = NonNullable<SummaryPromptInput["checkOutput"]>;
-import type { z } from "zod";
+import type { ModelRef, PlannedTask, SummaryPromptInput, TeamRun, TeamTask } from "@chorus/core";
 
 import type { DiffStat } from "@/domain/git/workspaceGit.js";
-import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-export interface StructuredTurnOptions<T> {
-  threads: ThreadServicePort;
-  threadId: string;
-  prompt: string;
-  tag: TeamBlockTag;
-  schema: z.ZodType<T>;
-  mcpServers?: McpServerSpec[];
-  signal?: AbortSignal;
-  /** Optional hook to accept a value submitted directly via MCP (e.g. `submit_result`). */
-  acceptBridgeResult?: () => T | null;
-  /** Optional extra semantic validation beyond Zod (e.g. DAG check, valid judge label). */
-  validate?: (value: T) => { ok: true } | { ok: false; reason: string };
-}
-
-export type StructuredTurnResult<T> =
-  { ok: true; value: T; finalText: string } | { ok: false; reason: string; interrupted: boolean };
-
-/**
- * Runs one structured turn and performs at most one repair turn when the agent's reply misses or
- * breaks the expected fenced block (or fails extra validation).
- */
-export async function runStructuredTurn<T>(
-  options: StructuredTurnOptions<T>,
-): Promise<StructuredTurnResult<T>> {
-  const turnOptions = { mcpServers: options.mcpServers, signal: options.signal };
-  const first = await options.threads.runTeamTurn(
-    options.threadId,
-    { text: options.prompt, attachments: [] },
-    turnOptions,
-  );
-  if (first.status !== "completed") {
-    return {
-      ok: false,
-      reason: first.failure?.message ?? `turn ${first.status}`,
-      interrupted: first.status === "interrupted" || options.signal?.aborted === true,
-    };
-  }
-
-  const parsedFirst = extractAndValidate(first.finalText, options);
-  if (parsedFirst.ok) return { ok: true, value: parsedFirst.value, finalText: first.finalText };
-  if (isAbortedSignal(options.signal)) {
-    return { ok: false, reason: "aborted", interrupted: true };
-  }
-
-  const repair = await options.threads.runTeamTurn(
-    options.threadId,
-    { text: buildRepairPrompt(options.tag, parsedFirst.reason), attachments: [] },
-    turnOptions,
-  );
-  if (repair.status !== "completed") {
-    return {
-      ok: false,
-      reason: repair.failure?.message ?? `repair turn ${repair.status}`,
-      interrupted: repair.status === "interrupted" || isAbortedSignal(options.signal),
-    };
-  }
-
-  const parsedRepair = extractAndValidate(repair.finalText, options);
-  if (parsedRepair.ok) {
-    return { ok: true, value: parsedRepair.value, finalText: repair.finalText };
-  }
-  return { ok: false, reason: parsedRepair.reason, interrupted: false };
-}
-
-function isAbortedSignal(signal?: AbortSignal): boolean {
-  return signal?.aborted === true;
-}
-
-function extractAndValidate<T>(
-  finalText: string,
-  options: Pick<StructuredTurnOptions<T>, "tag" | "schema" | "acceptBridgeResult" | "validate">,
-): { ok: true; value: T } | { ok: false; reason: string } {
-  const bridged = options.acceptBridgeResult?.() ?? null;
-  if (bridged !== null) {
-    const check = options.validate?.(bridged) ?? { ok: true as const };
-    return check.ok ? { ok: true, value: bridged } : check;
-  }
-  const parsed = parseTeamBlock(finalText, options.tag, options.schema);
-  if (!parsed.ok) return parsed;
-  const check = options.validate?.(parsed.value) ?? { ok: true as const };
-  return check.ok ? { ok: true, value: parsed.value } : check;
-}
+export type CheckOutput = NonNullable<SummaryPromptInput["checkOutput"]>;
 
 export function buildResolverPrompt(input: {
   task: PlannedTask;
@@ -143,6 +47,7 @@ export function buildFixerPrompt(input: {
     .join("\n");
   const tail =
     input.checkOutput.tail.trim() === "" ? "(no output)" : input.checkOutput.tail.trimEnd();
+  const fence = codeFenceFor(tail);
   return [
     `You are fixing an integration check failure (attempt ${input.attempt} of ${input.maxAttempts}).`,
     "",
@@ -152,9 +57,9 @@ export function buildFixerPrompt(input: {
     "",
     `Failing command: \`${input.checkOutput.command}\` (exit code: ${input.exitCode ?? "unknown"})`,
     "Last output:",
-    "```text",
+    `${fence}text`,
     tail,
-    "```",
+    fence,
     "",
     "Instructions:",
     "1. Diagnose the root cause in the current integration worktree and fix it cleanly.",
@@ -163,14 +68,29 @@ export function buildFixerPrompt(input: {
   ].join("\n");
 }
 
-export function buildAskAgentPrompt(fromLabel: string, question: string): string {
-  return [
+export function buildAskAgentPrompt(
+  fromLabel: string,
+  question: string,
+  sideTurnContext?: { targetLabel: string; taskSummary?: string },
+): string {
+  const lines: string[] = [];
+  if (sideTurnContext !== undefined) {
+    lines.push(
+      `You are answering a read-only side question on behalf of busy teammate ${sideTurnContext.targetLabel}.`,
+    );
+    if (sideTurnContext.taskSummary !== undefined && sideTurnContext.taskSummary.trim() !== "") {
+      lines.push(`Their current task context: ${sideTurnContext.taskSummary}`);
+    }
+    lines.push("");
+  }
+  lines.push(
     `Direct question from teammate ${fromLabel}:`,
     "",
     question,
     "",
     "Reply concisely with the direct answer only. Do not call ask_agent back and do not modify files.",
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 export function formatDiffStat(stat: DiffStat): string {
@@ -215,19 +135,10 @@ export function fallbackSummary(
   return `## What changed\nGoal: ${goal}\n${changed}\n\n## What was verified\n${verified}\n\n## Open risks\nNone recorded.`;
 }
 
-export function validateJudgeBlock(
-  block: JudgeBlock,
-  validLabels: ReadonlySet<string>,
-  mode: "best_of_n" | "debate",
-): { ok: true } | { ok: false; reason: string } {
-  if (!validLabels.has(block.winner)) {
-    return {
-      ok: false,
-      reason: `winner "${block.winner}" is not one of the valid labels: ${[...validLabels].join(", ")}`,
-    };
+function codeFenceFor(content: string): string {
+  let maxRun = 2;
+  for (const match of content.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) maxRun = match[0].length;
   }
-  if (mode === "debate" && block.synthesis.trim() === "") {
-    return { ok: false, reason: 'debate judge must provide a non-empty "synthesis"' };
-  }
-  return { ok: true };
+  return "`".repeat(maxRun + 1);
 }

@@ -361,4 +361,40 @@ describe("ThreadService crash settlement, recovery, and team primitives (integra
     await rig.threads.closeThreadSession(teamThread.id);
     expect(rig.store.getThread(teamThread.id)?.status).toBe("stopped");
   });
+
+  it("keeps a reviewer on its assigned model in read-only Plan mode", async () => {
+    const rig = makeRig();
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const options = {
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      title: "Reviewer for task-1",
+      worktree: null,
+      team: { runId: "team-run-1", taskId: "task-1", role: "reviewer" as const },
+    };
+    expect(() => rig.threads.createTeamThread({ ...options, mode: "ask" })).toThrow(/Plan mode/);
+    const thread = rig.threads.createTeamThread({ ...options, mode: "plan" });
+    for (const patch of [{ mode: "full" as const }, { model: { model: "replay-slow" } }]) {
+      await expect(rig.threads.update({ threadId: thread.id, patch })).rejects.toThrow(/Plan mode/);
+    }
+
+    const turn = await rig.threads.runTeamTurn(thread.id, {
+      text: "Inspect the diff",
+      attachments: [],
+    });
+    expect(turn.status).toBe("completed");
+    expect(rig.openCalls.at(-1)?.options).toMatchObject({ mode: "plan", model: options.model });
+
+    const approval = aRequest({ threadId: thread.id, runId: turn.runId });
+    rig.unitOfWork.run((tx) => tx.putRequest(approval));
+    await expect(
+      rig.threads.respond({
+        threadId: thread.id,
+        requestId: approval.request.id,
+        decision: { type: "option", optionId: "allow" },
+      }),
+    ).rejects.toThrow(/cannot accept tool approvals/);
+    expect(rig.store.getRequest(thread.id, approval.request.id)?.status).toBe("open");
+  });
 });

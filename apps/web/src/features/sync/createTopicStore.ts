@@ -108,14 +108,33 @@ export function createTopicStore<Data, Event>(
     recover("error");
   }
 
-  function start() {
+  function ensureStateListener() {
     unlisten ??= client.onStateChange((connection) => {
       if (connection === "reconnecting") resync();
       if ((connection === "closed" || connection === "unauthorized") && attempt === undefined) {
         cancelRetry();
         publish({ ...state, status: "resyncing", endReason: "closed" });
       }
+      if (
+        (connection === "connecting" || connection === "open") &&
+        listeners.size > 0 &&
+        attempt === undefined &&
+        retry === undefined &&
+        state.status !== "ended"
+      ) {
+        retryDelay = FIRST_RETRY_MS;
+        publish({
+          status: state.data === null ? "loading" : "resyncing",
+          seq: state.seq,
+          data: state.data,
+        });
+        start();
+      }
     });
+  }
+
+  function start() {
+    ensureStateListener();
     const current: Attempt = { hasSnapshot: false };
     attempt = current;
     const release = client.subscribe(topic, {
@@ -163,6 +182,7 @@ export function createTopicStore<Data, Event>(
       listeners.add(notify);
       clearTimeout(eviction);
       if (attempt === undefined && retry === undefined && state.status !== "ended") {
+        ensureStateListener();
         if (canSubscribe()) start();
         else if (state.endReason !== "closed") {
           publish({ ...state, status: "resyncing", endReason: "closed" });

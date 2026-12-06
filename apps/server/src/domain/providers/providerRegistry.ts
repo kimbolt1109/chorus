@@ -26,6 +26,7 @@ export interface ProviderRegistryDeps {
   store: Store;
   unitOfWork: UnitOfWork;
   adapterFactory: AdapterFactory;
+  onQuotaUpdated?: () => void;
   logger?: Logger;
 }
 
@@ -34,12 +35,14 @@ export class ProviderRegistry implements ProviderRegistryPort {
   private readonly store: Store;
   private readonly unitOfWork: UnitOfWork;
   private readonly adapterFactory: AdapterFactory;
+  private readonly onQuotaUpdated: (() => void) | undefined;
   private readonly logger: Logger;
 
   private readonly profiles = new Map<string, ProviderProfile>();
   private readonly adapters = new Map<string, ProviderAdapter>();
   private readonly statuses = new Map<string, ProviderStatus>();
   private readonly quotas = new Map<string, UsageSnapshot>();
+  private readonly inFlight = new Set<Promise<unknown>>();
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private pollingInFlight = false;
@@ -49,6 +52,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.store = deps.store;
     this.unitOfWork = deps.unitOfWork;
     this.adapterFactory = deps.adapterFactory;
+    this.onQuotaUpdated = deps.onQuotaUpdated;
     this.logger = deps.logger ?? getLogger("providers.registry");
 
     const stored = this.store.getValue(PROVIDER_PROFILES_KEY, PROFILES_SCHEMA);
@@ -80,28 +84,36 @@ export class ProviderRegistry implements ProviderRegistryPort {
     return this.getOrCreateAdapter(profile);
   }
 
-  async probe(profileId: string): Promise<ProviderEntry> {
-    const adapter = this.getAdapter(profileId);
-    const status = await adapter.probe();
-    const profile = this.profiles.get(profileId);
-    if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
-    this.statuses.set(profileId, status);
-    const entry = this.buildEntry(profile);
-    this.emitUpserted(entry);
-    return entry;
+  probe(profileId: string): Promise<ProviderEntry> {
+    return this.trackInFlight(this.runProbe(profileId));
   }
 
-  async refreshQuota(profileId: string): Promise<ProviderEntry> {
-    const adapter = this.getAdapter(profileId);
-    const quota = await adapter.readQuota();
-    const profile = this.profiles.get(profileId);
-    if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
-    if (quota !== null) {
-      this.quotas.set(profileId, quota);
-    }
-    const entry = this.buildEntry(profile);
-    this.emitUpserted(entry);
-    return entry;
+  refreshQuota(profileId: string): Promise<ProviderEntry> {
+    return this.trackInFlight(this.runRefreshQuota(profileId));
+  }
+
+  /** Triggers non-blocking probes of all enabled profiles (used after server listen). */
+  probeEnabledInBackground(): void {
+    if (this.closed) return;
+    const targets = [...this.profiles.values()]
+      .filter((profile) => profile.enabled)
+      .map((profile) => profile.id);
+    if (targets.length === 0) return;
+
+    void this.trackInFlight(
+      Promise.all(
+        targets.map(async (profileId) => {
+          if (this.closed) return;
+          try {
+            await this.probe(profileId);
+          } catch (error) {
+            if (!this.closed) {
+              this.logger.warn("initial provider probe failed", { profileId, error });
+            }
+          }
+        }),
+      ),
+    );
   }
 
   async saveProfile(profile: ProviderProfile): Promise<ProviderEntry> {
@@ -163,10 +175,12 @@ export class ProviderRegistry implements ProviderRegistryPort {
   }
 
   recordLiveQuota(profileId: string, usage: UsageSnapshot): void {
+    if (this.closed) return;
     const profile = this.profiles.get(profileId);
     if (profile === undefined) return;
     this.quotas.set(profileId, usage);
     this.emitUpserted(this.buildEntry(profile));
+    this.notifyQuotaUpdated();
   }
 
   startPolling(intervalMs: number = DEFAULT_POLL_INTERVAL_MS): void {
@@ -176,18 +190,58 @@ export class ProviderRegistry implements ProviderRegistryPort {
       this.pollTimer = null;
     }
     const timer = setInterval(() => {
-      void this.pollOnce();
+      void this.trackInFlight(this.pollOnce());
     }, intervalMs);
     timer.unref();
     this.pollTimer = timer;
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.closed = true;
     if (this.pollTimer !== null) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    while (this.inFlight.size > 0) {
+      await Promise.allSettled([...this.inFlight]);
+    }
+  }
+
+  private async runProbe(profileId: string): Promise<ProviderEntry> {
+    const adapter = this.getAdapter(profileId);
+    const initial = this.profiles.get(profileId);
+    if (initial === undefined) throw new NotFoundError("Provider profile", profileId);
+    if (this.closed) return this.buildEntry(initial);
+
+    const status = await adapter.probe();
+    if (this.closed) return this.buildEntry(initial);
+
+    const profile = this.profiles.get(profileId);
+    if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
+    this.statuses.set(profileId, status);
+    const entry = this.buildEntry(profile);
+    this.emitUpserted(entry);
+    return entry;
+  }
+
+  private async runRefreshQuota(profileId: string): Promise<ProviderEntry> {
+    const adapter = this.getAdapter(profileId);
+    const initial = this.profiles.get(profileId);
+    if (initial === undefined) throw new NotFoundError("Provider profile", profileId);
+    if (this.closed) return this.buildEntry(initial);
+
+    const quota = await adapter.readQuota();
+    if (this.closed) return this.buildEntry(initial);
+
+    const profile = this.profiles.get(profileId);
+    if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
+    if (quota !== null) {
+      this.quotas.set(profileId, quota);
+    }
+    const entry = this.buildEntry(profile);
+    this.emitUpserted(entry);
+    if (quota !== null) this.notifyQuotaUpdated();
+    return entry;
   }
 
   private async pollOnce(): Promise<void> {
@@ -202,11 +256,31 @@ export class ProviderRegistry implements ProviderRegistryPort {
         try {
           await this.refreshQuota(profileId);
         } catch (error) {
-          this.logger.warn("provider quota refresh failed during polling", { profileId, error });
+          if (!this.closed) {
+            this.logger.warn("provider quota refresh failed during polling", { profileId, error });
+          }
         }
       }
     } finally {
       this.pollingInFlight = false;
+    }
+  }
+
+  private trackInFlight<T>(promise: Promise<T>): Promise<T> {
+    this.inFlight.add(promise);
+    const cleanup = (): void => {
+      this.inFlight.delete(promise);
+    };
+    promise.then(cleanup, cleanup);
+    return promise;
+  }
+
+  private notifyQuotaUpdated(): void {
+    if (this.closed || this.onQuotaUpdated === undefined) return;
+    try {
+      this.onQuotaUpdated();
+    } catch (error) {
+      this.logger.warn("onQuotaUpdated callback failed", { error });
     }
   }
 
@@ -230,6 +304,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
   }
 
   private emitUpserted(entry: ProviderEntry): void {
+    if (this.closed) return;
     const event: ShellEvent = { type: "provider.upserted", entry };
     this.unitOfWork.run((tx) => {
       tx.appendEvent("shell", event);

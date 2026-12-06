@@ -1,4 +1,4 @@
-import type { TeamRun, TeamRunStatus, TeamTask, TeamTaskStatus } from "@chorus/core";
+import type { ProviderEntry, ReviewVerdict, TeamRun, TeamTask, TeamTaskStatus } from "@chorus/core";
 
 /** The four board columns, in the order a task moves through them. */
 export type ColumnId = "waiting" | "working" | "review" | "done";
@@ -9,10 +9,26 @@ export interface Column {
   tasks: TeamTask[];
 }
 
+export interface AgentTaskGroup {
+  key: string;
+  profileId: string | null;
+  model: string | null;
+  label: string;
+  tasks: TeamTask[];
+}
+
+export interface TaskActionPreconditions {
+  canAssign: boolean;
+  assignReason: string | null;
+  canRetry: boolean;
+  retryReason: string | null;
+  canSkip: boolean;
+  skipReason: string | null;
+}
+
 const COLUMN_OF: Record<TeamTaskStatus, ColumnId> = {
   pending: "waiting",
   ready: "waiting",
-  // A task that needs a person is still waiting on that person, not running.
   escalated: "waiting",
   failed: "waiting",
   running: "working",
@@ -35,29 +51,6 @@ const COLUMN_TITLES: Record<ColumnId, string> = {
   done: "Merged",
 };
 
-export function columnId(status: TeamTaskStatus): ColumnId {
-  return COLUMN_OF[status];
-}
-
-/**
- * Groups tasks into board columns. Empty columns are kept so the board's shape stays
- * stable while tasks move, which keeps a card's position meaningful.
- */
-export function boardColumns(tasks: readonly TeamTask[]): Column[] {
-  const byColumn = new Map<ColumnId, TeamTask[]>();
-  for (const task of tasks) {
-    const id = columnId(task.status);
-    const list = byColumn.get(id);
-    if (list === undefined) byColumn.set(id, [task]);
-    else list.push(task);
-  }
-  return (Object.keys(COLUMN_TITLES) as ColumnId[]).map((id) => ({
-    id,
-    title: COLUMN_TITLES[id],
-    tasks: byColumn.get(id) ?? [],
-  }));
-}
-
 const STATUS_LABELS: Record<TeamTaskStatus, string> = {
   pending: "Waiting",
   ready: "Ready",
@@ -76,94 +69,145 @@ const STATUS_LABELS: Record<TeamTaskStatus, string> = {
   cancelled: "Cancelled",
 };
 
+const ASSIGNABLE_STATUSES = new Set<TeamTaskStatus>(["pending", "ready", "escalated", "failed"]);
+const NON_SKIPPABLE_STATUSES = new Set<TeamTaskStatus>([
+  "merged",
+  "skipped",
+  "cancelled",
+  "running",
+  "judging",
+  "in_review",
+  "merging",
+]);
+
+export function columnId(status: TeamTaskStatus): ColumnId {
+  return COLUMN_OF[status];
+}
+
+/**
+ * Groups tasks into the four board columns, preserving empty columns so card positions
+ * stay stable as tasks move.
+ */
+export function boardColumns(tasks: readonly TeamTask[]): Column[] {
+  const byColumn = new Map<ColumnId, TeamTask[]>();
+  for (const task of tasks) {
+    const id = columnId(task.status);
+    const list = byColumn.get(id);
+    if (list === undefined) byColumn.set(id, [task]);
+    else list.push(task);
+  }
+  return (Object.keys(COLUMN_TITLES) as ColumnId[]).map((id) => ({
+    id,
+    title: COLUMN_TITLES[id],
+    tasks: byColumn.get(id) ?? [],
+  }));
+}
+
+/** Groups tasks by assigned provider profile and model for the "By agent" board view. */
+export function groupTasksByAgent(
+  tasks: readonly TeamTask[],
+  providers: readonly ProviderEntry[],
+): AgentTaskGroup[] {
+  const groups = new Map<string, AgentTaskGroup>();
+  for (const task of tasks) {
+    const profileId = task.assignee?.profileId ?? null;
+    const model = task.assignee?.model ?? null;
+    const key = profileId !== null && model !== null ? `${profileId}|${model}` : "__unassigned__";
+    const existing = groups.get(key);
+    if (existing !== undefined) {
+      existing.tasks.push(task);
+      continue;
+    }
+    const provider =
+      profileId === null ? undefined : providers.find((entry) => entry.profile.id === profileId);
+    const label =
+      profileId === null
+        ? "Unassigned"
+        : `${provider?.profile.label ?? profileId}${model ? ` · ${model}` : ""}`;
+    groups.set(key, { key, profileId, model, label, tasks: [task] });
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.profileId === null && b.profileId !== null) return 1;
+    if (a.profileId !== null && b.profileId === null) return -1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
 /** A short human label for a task status. */
 export function taskStatusLabel(status: TeamTaskStatus): string {
   return STATUS_LABELS[status];
 }
 
-/** The five phases a run moves through; gates sit between them. */
-export type Phase = "plan" | "work" | "integrate" | "review" | "finish";
-
-export interface PhaseState {
-  phase: Phase;
-  label: string;
-  state: "done" | "active" | "attention" | "todo";
-}
-
-export function phases(status: TeamRunStatus): PhaseState[] {
-  const order: Phase[] = ["plan", "work", "integrate", "review", "finish"];
-  const labels: Record<Phase, string> = {
-    plan: "Plan",
-    work: "Build",
-    integrate: "Integrate",
-    review: "Verify",
-    finish: "Finish",
-  };
-  const position = PHASE_OF_STATUS[status];
-  // A finished run has no active phase; a failed one stops where it stopped.
-  const finished = status === "completed";
-  const failed = status === "failed" || status === "cancelled";
-  return order.map((phase, index) => {
-    let state: PhaseState["state"] = "todo";
-    if (finished || index < position) state = "done";
-    else if (index === position) {
-      if (status === "awaiting_plan_approval" || status === "awaiting_final_approval")
-        state = "attention";
-      else state = failed ? "attention" : "active";
-    }
-    return { phase, label: labels[phase], state };
-  });
-}
-
-/** Which phase each run status sits in. Gates are at the start (plan) and end (finish). */
-const PHASE_OF_STATUS: Record<TeamRunStatus, number> = {
-  planning: 0,
-  awaiting_plan_approval: 0,
-  running: 1,
-  integrating: 2,
-  awaiting_final_approval: 4,
-  completed: 4,
-  failed: 1,
-  cancelled: 1,
-};
-
 export function progress(tasks: readonly TeamTask[]): {
   done: number;
+  merged: number;
+  working: number;
   total: number;
   percent: number;
 } {
   const settled = (task: TeamTask): boolean =>
     task.status === "merged" || task.status === "skipped" || task.status === "cancelled";
+  const active = (task: TeamTask): boolean =>
+    task.status === "running" ||
+    task.status === "in_review" ||
+    task.status === "judging" ||
+    task.status === "merging";
   const done = tasks.filter(settled).length;
+  const merged = tasks.filter((task) => task.status === "merged").length;
+  const working = tasks.filter(active).length;
   const total = tasks.length;
-  return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) };
+  return {
+    done,
+    merged,
+    working,
+    total,
+    percent: total === 0 ? 0 : Math.round((done / total) * 100),
+  };
 }
 
-/** Lowest verdict score of the latest review round, or null when a task has no verdicts. */
-export function latestScore(task: TeamTask): number | null {
-  if (task.verdicts.length === 0) return null;
+/** Latest review round verdicts, lowest score, and issues for a task. */
+export function latestReview(task: TeamTask): {
+  round: number | null;
+  verdicts: ReviewVerdict[];
+  score: number | null;
+  issues: ReviewVerdict["issues"];
+} {
+  if (task.verdicts.length === 0) {
+    return { round: null, verdicts: [], score: null, issues: [] };
+  }
   const round = Math.max(...task.verdicts.map((verdict) => verdict.round));
-  const latest = task.verdicts.filter((verdict) => verdict.round === round);
-  return Math.min(...latest.map((verdict) => verdict.score));
+  const verdicts = task.verdicts.filter((verdict) => verdict.round === round);
+  const score = Math.min(...verdicts.map((verdict) => verdict.score));
+  const issues = verdicts.flatMap((verdict) => verdict.issues);
+  return { round, verdicts, score, issues };
 }
 
-export function latestIssues(task: TeamTask): TeamTask["verdicts"][number]["issues"] {
-  if (task.verdicts.length === 0) return [];
-  const round = Math.max(...task.verdicts.map((verdict) => verdict.round));
-  return task.verdicts
-    .filter((verdict) => verdict.round === round)
-    .flatMap((verdict) => verdict.issues);
-}
+/** Matches server TeamService preconditions for assigning, retrying, and skipping a task. */
+export function taskActionState(run: TeamRun, task: TeamTask): TaskActionPreconditions {
+  const runAllowsAssign = run.status === "awaiting_plan_approval" || run.status === "running";
+  const canAssign = runAllowsAssign && ASSIGNABLE_STATUSES.has(task.status);
+  const assignReason = canAssign
+    ? null
+    : !runAllowsAssign
+      ? `Reassignment is only available while planning approval is pending or the run is active.`
+      : `Cannot reassign a task while its status is "${taskStatusLabel(task.status)}".`;
 
-/** True when the run is stopped at a gate where the person must decide. */
-export function isAtGate(status: TeamRunStatus): boolean {
-  return status === "awaiting_plan_approval" || status === "awaiting_final_approval";
-}
+  const canRetry =
+    run.status === "running" && (task.status === "escalated" || task.status === "failed");
+  const retryReason = canRetry
+    ? null
+    : run.status !== "running"
+      ? "Retrying is only available while the team run is running."
+      : "Only failed or escalated tasks can be retried.";
 
-/** The count shown on the "Needs you" indicator: escalations plus an open gate. */
-export function attentionCount(run: TeamRun, tasks: readonly TeamTask[]): number {
-  const escalated = tasks.filter(
-    (task) => task.status === "escalated" || task.status === "failed",
-  ).length;
-  return escalated + (isAtGate(run.status) ? 1 : 0);
+  const canSkip = run.status === "running" && !NON_SKIPPABLE_STATUSES.has(task.status);
+  const skipReason = canSkip
+    ? null
+    : run.status !== "running"
+      ? "Skipping is only available while the team run is running."
+      : task.status === "merged" || task.status === "skipped" || task.status === "cancelled"
+        ? `This task is already ${taskStatusLabel(task.status).toLowerCase()}.`
+        : "Wait for active work or review to finish before skipping this task.";
+
+  return { canAssign, assignReason, canRetry, retryReason, canSkip, skipReason };
 }
