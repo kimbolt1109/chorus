@@ -1,19 +1,32 @@
 import type {
+  HumanQuestion,
   Project,
   RequestState,
   Run,
+  ScheduleDelivery,
+  ScheduledTask,
   Thread,
   ThreadItem,
   TeamMessage,
   TeamRun,
   TeamTask,
   TurnItem,
+  WorkflowDefinition,
+  WorkflowRun,
 } from "@chorus/core";
 import type { z } from "zod";
 
-import type { EventLimits, RequestFilter, TeamRunFilter, ThreadFilter } from "./storeQueries.js";
+import type {
+  EventLimits,
+  HumanQuestionFilter,
+  RequestFilter,
+  ScheduleDeliveryFilter,
+  TeamRunFilter,
+  ThreadFilter,
+  WorkflowRunFilter,
+} from "./storeQueries.js";
 
-export type StreamKey = "shell" | `thread:${string}` | `team:${string}`;
+export type StreamKey = "shell" | `thread:${string}` | `team:${string}` | "automation";
 
 /** One row of the change feed. `payload` is the whole event object (e.g. a ThreadEvent). */
 export interface StoredEvent {
@@ -53,6 +66,22 @@ export interface StoreReader {
 
   getValue<T>(key: string, schema: z.ZodType<T>): T | null;
 
+  getWorkflow(id: string): WorkflowDefinition | null;
+  listWorkflows(): WorkflowDefinition[];
+
+  getWorkflowRun(id: string): WorkflowRun | null;
+  /** Newest first. */
+  listWorkflowRuns(filter: WorkflowRunFilter): WorkflowRun[];
+
+  getHumanQuestion(id: string): HumanQuestion | null;
+  /** Open questions first, then newest first. */
+  listHumanQuestions(filter: HumanQuestionFilter): HumanQuestion[];
+
+  getScheduledTask(id: string): ScheduledTask | null;
+  listScheduledTasks(): ScheduledTask[];
+  /** Newest first; `limit` keeps the newest deliveries. */
+  listScheduleDeliveries(filter: ScheduleDeliveryFilter): ScheduleDelivery[];
+
   /** Highest seq of the stream, or 0 when it never had an event. */
   headSeq(stream: StreamKey): number;
   /** Highest seq of the stream that pruning removed, or 0. */
@@ -81,6 +110,17 @@ export interface StoreWriter extends StoreReader {
   putTeamRun(run: TeamRun): void;
   putTeamTask(task: TeamTask): void;
   putTeamMessage(message: TeamMessage): void;
+
+  putWorkflow(workflow: WorkflowDefinition): void;
+  /** Also deletes the workflow's runs and human questions. */
+  deleteWorkflow(id: string): void;
+  putWorkflowRun(run: WorkflowRun): void;
+  putHumanQuestion(question: HumanQuestion): void;
+
+  putScheduledTask(task: ScheduledTask): void;
+  /** Also deletes the task's deliveries. */
+  deleteScheduledTask(id: string): void;
+  putScheduleDelivery(delivery: ScheduleDelivery): void;
 
   setValue(key: string, value: unknown): void;
 

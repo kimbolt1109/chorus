@@ -9,13 +9,27 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type {
+  ScheduleServicePort,
+  WorkflowServicePort,
+} from "@/domain/automation/automationPorts.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { aProject, aProviderEntry, aTeamRun, aThread } from "@tests/support/entities.js";
+import {
+  aHumanQuestion,
+  aProject,
+  aProviderEntry,
+  aScheduleDelivery,
+  aScheduledTask,
+  aTeamRun,
+  aThread,
+  aWorkflow,
+  aWorkflowRun,
+} from "@tests/support/entities.js";
 
 import { createRpcRouter, toWireError, type RpcRouterDeps } from "./rpcRouter.js";
 
@@ -130,17 +144,45 @@ function createStubDeps(): RpcRouterDeps {
     revokeDevice: vi.fn(() => ({ ok: true as const })),
   };
 
-  return { projects, providers, threads, teams, terminals, auth };
+  const workflows: WorkflowServicePort = {
+    list: vi.fn(() => []),
+    save: vi.fn(async (params) => aWorkflow(params.workflow)),
+    remove: vi.fn(async () => ({ ok: true as const })),
+    start: vi.fn(async () => aWorkflowRun()),
+    resume: vi.fn(async () => aWorkflowRun()),
+    cancel: vi.fn(async () => ({ ok: true as const })),
+    answerQuestion: vi.fn(async () => aHumanQuestion()),
+    findWebhookTarget: vi.fn(() => null),
+    triggerByWebhook: vi.fn(async () => ({ status: "started" as const, id: "run-1" })),
+    recoverOnStartup: vi.fn(),
+    startTimers: vi.fn(),
+    shutdown: vi.fn(async () => undefined),
+  };
+
+  const schedules: ScheduleServicePort = {
+    list: vi.fn(() => []),
+    save: vi.fn(async (params) => aScheduledTask(params.task)),
+    remove: vi.fn(async () => ({ ok: true as const })),
+    runNow: vi.fn(async () => aScheduleDelivery()),
+    deliveries: vi.fn(() => []),
+    findWebhookTarget: vi.fn(() => null),
+    triggerByWebhook: vi.fn(async () => ({ status: "started" as const, id: "delivery-1" })),
+    recoverOnStartup: vi.fn(),
+    startTimers: vi.fn(),
+    shutdown: vi.fn(async () => undefined),
+  };
+
+  return { projects, providers, threads, teams, terminals, auth, workflows, schedules };
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 44 methods defined in RpcMethods", async () => {
+  it("covers all 56 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(44);
+    expect(methods).toHaveLength(56);
 
-    // Dispatch representative methods across all 6 domain services.
+    // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
     expect(deps.projects.addProject).toHaveBeenCalledWith({ path: "C:/work/demo" });
 
@@ -195,6 +237,21 @@ describe("createRpcRouter", () => {
 
     await router.dispatch("devices.revoke", { deviceId: "dev-1" });
     expect(deps.auth.revokeDevice).toHaveBeenCalledWith("dev-1");
+
+    await router.dispatch("workflows.start", { workflowId: "workflow-1" });
+    expect(deps.workflows.start).toHaveBeenCalledWith({ workflowId: "workflow-1" });
+
+    await router.dispatch("humanQueue.answer", { questionId: "question-1", answer: "Approve" });
+    expect(deps.workflows.answerQuestion).toHaveBeenCalledWith({
+      questionId: "question-1",
+      answer: "Approve",
+    });
+
+    await router.dispatch("schedules.deliveries", {});
+    expect(deps.schedules.deliveries).toHaveBeenCalledWith({ limit: 50 });
+
+    await router.dispatch("schedules.runNow", { taskId: "task-1" });
+    expect(deps.schedules.runNow).toHaveBeenCalledWith({ taskId: "task-1" });
   });
 
   it("throws NotFoundError for unknown methods and prototype properties", async () => {

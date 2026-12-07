@@ -1,12 +1,17 @@
 import type {
+  HumanQuestion,
   Project,
   RequestState,
   Run,
+  ScheduleDelivery,
+  ScheduledTask,
   TeamMessage,
   TeamRun,
   TeamTask,
   Thread,
   TurnItem,
+  WorkflowDefinition,
+  WorkflowRun,
 } from "@chorus/core";
 
 import type { StoredEvent, StoreWriter, StreamKey } from "@/domain/persistence/store.js";
@@ -99,6 +104,72 @@ export class SqliteWriter extends SqliteReader implements StoreWriter {
       `INSERT INTO team_messages (run_id, message_id, at, payload_json) VALUES (?, ?, ?, ?)
        ON CONFLICT (run_id, message_id) DO UPDATE SET at = excluded.at, payload_json = excluded.payload_json`,
       [message.runId, message.id, message.at, encodePayload(message)],
+    );
+  }
+
+  putWorkflow(workflow: WorkflowDefinition): void {
+    this.statements.run(
+      `INSERT INTO workflows (id, project_id, enabled, updated_at, payload_json) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, enabled = excluded.enabled,
+         updated_at = excluded.updated_at, payload_json = excluded.payload_json`,
+      [
+        workflow.id,
+        workflow.projectId,
+        workflow.enabled ? 1 : 0,
+        workflow.updatedAt,
+        encodePayload(workflow),
+      ],
+    );
+  }
+
+  deleteWorkflow(id: string): void {
+    this.statements.run("DELETE FROM workflows WHERE id = ?", [id]);
+  }
+
+  putWorkflowRun(run: WorkflowRun): void {
+    this.statements.run(
+      `INSERT INTO workflow_runs (id, workflow_id, status, created_at, payload_json) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET workflow_id = excluded.workflow_id, status = excluded.status,
+         created_at = excluded.created_at, payload_json = excluded.payload_json`,
+      [run.id, run.workflowId, run.status, run.createdAt, encodePayload(run)],
+    );
+  }
+
+  putHumanQuestion(question: HumanQuestion): void {
+    this.statements.run(
+      `INSERT INTO human_questions (id, workflow_run_id, status, created_at, payload_json)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET workflow_run_id = excluded.workflow_run_id,
+         status = excluded.status, created_at = excluded.created_at,
+         payload_json = excluded.payload_json`,
+      [
+        question.id,
+        question.workflowRunId,
+        question.status,
+        question.createdAt,
+        encodePayload(question),
+      ],
+    );
+  }
+
+  putScheduledTask(task: ScheduledTask): void {
+    this.statements.run(
+      `INSERT INTO scheduled_tasks (id, project_id, enabled, updated_at, payload_json) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, enabled = excluded.enabled,
+         updated_at = excluded.updated_at, payload_json = excluded.payload_json`,
+      [task.id, task.projectId, task.enabled ? 1 : 0, task.updatedAt, encodePayload(task)],
+    );
+  }
+
+  deleteScheduledTask(id: string): void {
+    this.statements.run("DELETE FROM scheduled_tasks WHERE id = ?", [id]);
+  }
+
+  putScheduleDelivery(delivery: ScheduleDelivery): void {
+    this.statements.run(
+      `INSERT INTO schedule_deliveries (id, task_id, at, payload_json) VALUES (?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET at = excluded.at, payload_json = excluded.payload_json`,
+      [delivery.id, delivery.taskId, delivery.at, encodePayload(delivery)],
     );
   }
 

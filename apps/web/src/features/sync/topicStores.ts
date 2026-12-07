@@ -1,4 +1,7 @@
 import {
+  AutomationEventSchema,
+  AutomationSnapshotSchema,
+  applyAutomationEvent,
   ShellEventSchema,
   ShellSnapshotSchema,
   TeamEventSchema,
@@ -28,9 +31,19 @@ export function createTopicStores(client: RpcClient) {
   );
   const threads = new Map<string, TopicStore<ThreadSnapshot>>();
   const teams = new Map<string, TopicStore<TeamSnapshot>>();
+  const automation = createTopicStore(
+    client,
+    { kind: "automation" },
+    {
+      snapshot: AutomationSnapshotSchema,
+      event: AutomationEventSchema,
+      apply: applyAutomationEvent,
+    },
+  );
 
   return {
     shell,
+    automation,
     thread(threadId: string) {
       let store = threads.get(threadId);
       if (store === undefined) {

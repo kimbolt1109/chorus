@@ -19,7 +19,17 @@ import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
 
-import { aProject, aProviderEntry, aTeamRun, aThread } from "@tests/support/entities.js";
+import {
+  aHumanQuestion,
+  aProject,
+  aProviderEntry,
+  aScheduleDelivery,
+  aScheduledTask,
+  aTeamRun,
+  aThread,
+  aWorkflow,
+  aWorkflowRun,
+} from "@tests/support/entities.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 import { createStreamRig, type StreamRig } from "@tests/support/streams.js";
 
@@ -169,6 +179,32 @@ export async function startApiTestHarness(
       resize: vi.fn(() => ({ ok: true as const })),
       close: vi.fn(() => ({ ok: true as const })),
       shutdown: vi.fn(),
+    },
+    workflows: {
+      list: vi.fn(() => []),
+      save: vi.fn(async (params) => aWorkflow(params.workflow)),
+      remove: vi.fn(async () => ({ ok: true as const })),
+      start: vi.fn(async () => aWorkflowRun()),
+      resume: vi.fn(async () => aWorkflowRun()),
+      cancel: vi.fn(async () => ({ ok: true as const })),
+      answerQuestion: vi.fn(async () => aHumanQuestion()),
+      findWebhookTarget: vi.fn(() => null),
+      triggerByWebhook: vi.fn(async () => ({ status: "started" as const, id: "workflow-run-1" })),
+      recoverOnStartup: vi.fn(),
+      startTimers: vi.fn(),
+      shutdown: vi.fn(async () => undefined),
+    },
+    schedules: {
+      list: vi.fn(() => []),
+      save: vi.fn(async (params) => aScheduledTask(params.task)),
+      remove: vi.fn(async () => ({ ok: true as const })),
+      runNow: vi.fn(async () => aScheduleDelivery()),
+      deliveries: vi.fn(() => []),
+      findWebhookTarget: vi.fn(() => null),
+      triggerByWebhook: vi.fn(async () => ({ status: "started" as const, id: "delivery-1" })),
+      recoverOnStartup: vi.fn(),
+      startTimers: vi.fn(),
+      shutdown: vi.fn(async () => undefined),
     },
     auth,
   };

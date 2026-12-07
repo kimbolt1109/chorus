@@ -3,10 +3,12 @@ import type { ShellSnapshot } from "@chorus/core";
 
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
+import { useAutomation } from "@/features/sync/useAutomation";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Kbd } from "@/ui/controls/Kbd";
+import { Badge } from "@/ui/display/Badge";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 
@@ -53,9 +55,18 @@ export function Sidebar({
 }: SidebarProps) {
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
   const id = useId();
+  const automation = useAutomation();
+  const openQuestions =
+    automation.data?.questions.filter((question) => question.status === "open").length ?? 0;
   if (!visible) return <div id="chorus-sidebar" hidden />;
   const profiles = new Map(shell?.providers.map((entry) => [entry.profile.id, entry]));
   const modifier = platformModifier();
+  const currentProjectId =
+    route.name === "thread"
+      ? shell?.threads.find((thread) => thread.id === route.threadId)?.projectId
+      : route.name === "team"
+        ? shell?.teamRuns.find((run) => run.id === route.runId)?.projectId
+        : undefined;
 
   return (
     <aside
@@ -112,6 +123,15 @@ export function Sidebar({
         </button>
       </div>
       <nav className="sidebar__scroll" aria-label="Threads and team runs">
+        <Link
+          className="nav-item nav-item--workflows"
+          href="/workflows"
+          aria-current={route.name === "workflows" ? "page" : undefined}
+        >
+          <Icon name="play" />
+          <span className="nav-item__main">Workflows</span>
+          {openQuestions > 0 && <Badge variant="accent">{openQuestions}</Badge>}
+        </Link>
         <div className="side-label">
           <h2>Projects</h2>
           <IconButton icon="plus" label="Add project" onClick={addProject} />
@@ -120,8 +140,7 @@ export function Sidebar({
           const threads = shell.threads
             .filter((thread) => thread.projectId === project.id && !thread.archived)
             .sort((a, b) => Number(b.pinned) - Number(a.pinned));
-          const containsCurrent =
-            route.name === "thread" && threads.some(({ id }) => id === route.threadId);
+          const containsCurrent = currentProjectId !== undefined && currentProjectId === project.id;
           const open = expanded.get(project.id) ?? (index === 0 || containsCurrent);
           const threadListId = id + "-project-" + index;
           const projectNameId = id + "-project-name-" + index;

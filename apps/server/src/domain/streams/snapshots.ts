@@ -1,6 +1,8 @@
 import type {
+  AutomationSnapshot,
   ProviderEntry,
   RequestState,
+  ScheduleDelivery,
   ShellSnapshot,
   TeamSnapshot,
   ThreadSnapshot,
@@ -11,6 +13,10 @@ import type { StoreReader, StreamKey } from "@/domain/persistence/store.js";
 import { parseStreamKey } from "./streamKey.js";
 
 const SHELL_TEAM_RUNS = 50;
+/** Newest runs and questions the automation snapshot carries; events keep it current. */
+const AUTOMATION_RUNS = 100;
+/** Deliveries kept newest-first, matching the reducer's 200-delivery cap. */
+const AUTOMATION_DELIVERIES = 200;
 
 export interface SnapshotOptions {
   /** How many of the newest runs a thread snapshot carries. */
@@ -23,7 +29,7 @@ export interface SnapshotOptions {
 export interface StreamSnapshot {
   /** The stream's head seq when the snapshot was read; resume with events after it. */
   seq: number;
-  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot;
+  data: ShellSnapshot | ThreadSnapshot | TeamSnapshot | AutomationSnapshot;
 }
 
 /** Null when the thread or team run behind the stream does not exist. */
@@ -37,6 +43,8 @@ export function readSnapshot(
   switch (key.kind) {
     case "shell":
       return { seq, data: readShell(store, options) };
+    case "automation":
+      return { seq, data: readAutomation(store) };
     case "thread": {
       const data = readThread(store, key.id, options);
       return data === null ? null : { seq, data };
@@ -96,5 +104,22 @@ function readTeam(
     run,
     tasks: store.listTeamTasks(runId),
     messages: store.listTeamMessages(runId, { limit: options.teamMessages }),
+  };
+}
+
+/**
+ * Deliveries are read newest first for the log, then reversed so the snapshot lists them the
+ * way the reducer does: oldest first, capped at the same 200.
+ */
+function readAutomation(store: StoreReader): AutomationSnapshot {
+  const deliveries: ScheduleDelivery[] = store.listScheduleDeliveries({
+    limit: AUTOMATION_DELIVERIES,
+  });
+  return {
+    workflows: store.listWorkflows(),
+    runs: store.listWorkflowRuns({ limit: AUTOMATION_RUNS }),
+    questions: store.listHumanQuestions({}),
+    schedules: store.listScheduledTasks(),
+    deliveries: deliveries.reverse(),
   };
 }

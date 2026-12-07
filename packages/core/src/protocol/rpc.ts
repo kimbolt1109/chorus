@@ -1,6 +1,12 @@
 import { z } from "zod";
 
 import { PreferencesSchema } from "../preferences.js";
+import {
+  HumanQuestionSchema,
+  WorkflowDefinitionSchema,
+  WorkflowRunSchema,
+} from "../automation/workflowModel.js";
+import { ScheduleDeliverySchema, ScheduledTaskSchema } from "../automation/scheduleModel.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
 import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
 import { PermissionModeSchema } from "../provider/permissionModes.js";
@@ -264,6 +270,60 @@ export const RpcMethods = {
   ),
   "devices.list": method(Empty, z.array(DeviceSchema)),
   "devices.revoke": method(z.object({ deviceId: id }), Ok),
+
+  "workflows.list": method(Empty, z.array(WorkflowDefinitionSchema)),
+  "workflows.save": method(
+    z.object({
+      workflow: WorkflowDefinitionSchema.omit({
+        id: true,
+        createdAt: true,
+        updatedAt: true,
+        nextRunAt: true,
+        lastRunAt: true,
+      }).extend({ id: id.optional() }),
+    }),
+    WorkflowDefinitionSchema,
+  ),
+  "workflows.delete": method(z.object({ workflowId: id }), Ok),
+  "workflows.start": method(
+    z.object({
+      workflowId: id,
+      input: z.string().optional(),
+      subject: z.string().optional(),
+    }),
+    WorkflowRunSchema,
+  ),
+  "workflows.resume": method(z.object({ runId: id }), WorkflowRunSchema),
+  "workflows.cancel": method(z.object({ runId: id }), Ok),
+  "humanQueue.answer": method(
+    z.object({
+      questionId: id,
+      answer: z.string().min(1),
+      reason: z.string().optional(),
+    }),
+    HumanQuestionSchema,
+  ),
+
+  "schedules.list": method(Empty, z.array(ScheduledTaskSchema)),
+  "schedules.save": method(
+    z.object({
+      task: ScheduledTaskSchema.omit({
+        id: true,
+        createdAt: true,
+        updatedAt: true,
+        nextRunAt: true,
+        lastRunAt: true,
+        targetThreadId: true,
+      }).extend({ id: id.optional(), targetThreadId: z.string().nullable().optional() }),
+    }),
+    ScheduledTaskSchema,
+  ),
+  "schedules.delete": method(z.object({ taskId: id }), Ok),
+  "schedules.runNow": method(z.object({ taskId: id }), ScheduleDeliverySchema),
+  "schedules.deliveries": method(
+    z.object({ taskId: id.optional(), limit: z.number().int().min(1).max(200).default(50) }),
+    z.array(ScheduleDeliverySchema),
+  ),
 } as const;
 
 export type RpcMethod = keyof typeof RpcMethods;

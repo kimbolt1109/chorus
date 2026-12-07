@@ -275,6 +275,9 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
       case "team":
         subscribeStream(subId, `team:${topic.runId}`, afterSeq);
         return;
+      case "automation":
+        subscribeStream(subId, "automation", afterSeq);
+        return;
       case "output":
         subscribeLive(subId, outputKey(topic.threadId, topic.itemId));
         return;

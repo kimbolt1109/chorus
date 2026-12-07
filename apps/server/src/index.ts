@@ -16,6 +16,9 @@ import {
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
 import { loadConfig, type Config } from "@/config.js";
 import { AuthService } from "@/domain/auth/authService.js";
+import { ScheduleService } from "@/domain/automation/scheduleService.js";
+import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
+import { WorkflowService } from "@/domain/automation/workflowService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
@@ -131,13 +134,14 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
 
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
+  const checkRunner = createCheckCommandRunner({ env: config.env });
   const teams = new TeamService({
     store,
     unitOfWork,
     threads,
     providers,
     git,
-    checkRunner: createCheckCommandRunner({ env: config.env }),
+    checkRunner,
     bridge,
     worktreesDir,
     clock,
@@ -145,6 +149,27 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
   });
   teamsRef.current = teams;
+
+  const webhookPolicy = new WebhookPolicy();
+  const workflows = new WorkflowService({
+    store,
+    unitOfWork,
+    threads,
+    checkRunner,
+    policy: webhookPolicy,
+    clock,
+    newId,
+    logger,
+  });
+  const schedules = new ScheduleService({
+    store,
+    unitOfWork,
+    threads,
+    policy: webhookPolicy,
+    clock,
+    newId,
+    logger,
+  });
 
   const auth = new AuthService({
     store,
@@ -219,6 +244,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     teams,
     terminals,
     auth,
+    workflows,
+    schedules,
   });
   const rpc: RpcRouter = {
     dispatch(method, params) {
@@ -240,6 +267,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const http = createHttpServer({
     ...sharedHttpDeps,
     teamBridge: bridge,
+    workflows,
+    schedules,
+    webhookPolicy,
   });
   httpRef.server = http.server;
 
@@ -267,6 +297,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     if (options.startBackgroundWork !== false) {
       threads.recoverOnStartup();
       teams.recoverOnStartup();
+      workflows.recoverOnStartup();
+      workflows.startTimers();
+      schedules.recoverOnStartup();
+      schedules.startTimers();
       providers.startPolling(QUOTA_POLL_INTERVAL_MS);
       providers.probeEnabledInBackground();
     }
@@ -284,6 +318,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           await preferencesQueue.catch(() => undefined);
           await providers.close();
           await teams.shutdown();
+          await schedules.shutdown();
+          await workflows.shutdown();
           await threads.shutdown();
           terminals.shutdown();
           liveOutput.shutdown();

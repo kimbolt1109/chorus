@@ -45,6 +45,7 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   home: "Workspace",
   thread: "Thread",
   team: "Team run",
+  workflows: "Workflows",
   settings: "Settings",
   pair: "Pair device",
   components: "Components",
@@ -109,6 +110,9 @@ export function AppShell({
         break;
       case "settings":
         document.title = "Settings — Chorus";
+        break;
+      case "workflows":
+        document.title = "Workflows — Chorus";
         break;
       case "pair":
         document.title = "Pair device — Chorus";

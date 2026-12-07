@@ -1,7 +1,10 @@
+export type WorkflowsTab = "queue" | "workflows" | "schedules";
+
 export type Route =
   | { name: "home" }
   | { name: "thread"; threadId: string }
   | { name: "team"; runId: string }
+  | { name: "workflows"; tab?: WorkflowsTab }
   | { name: "settings"; section?: string }
   | { name: "pair"; code?: string }
   | { name: "components" }
@@ -20,6 +23,12 @@ export function parseRoute(pathname: string, search = ""): Route {
   }
   if (page === "t" && id) return { name: "thread", threadId: id };
   if (page === "team" && id) return { name: "team", runId: id };
+  if (page === "workflows") {
+    if (id === undefined) return { name: "workflows" };
+    return id === "queue" || id === "workflows" || id === "schedules"
+      ? { name: "workflows", tab: id }
+      : { name: "notFound" };
+  }
   if (page === "settings" && id !== "") return { name: "settings", section: id };
   if (page === "pair" && rawId === undefined) {
     const code = new URLSearchParams(search).get("code")?.trim() || undefined;

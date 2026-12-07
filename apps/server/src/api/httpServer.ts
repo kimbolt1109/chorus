@@ -7,6 +7,11 @@ import { z } from "zod";
 
 import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type {
+  ScheduleServicePort,
+  WorkflowServicePort,
+} from "@/domain/automation/automationPorts.js";
+import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { StreamHub } from "@/domain/streams/streamHub.js";
 import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
@@ -23,6 +28,7 @@ import {
 } from "./httpCodec.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
 import { handleTeamMcpRequest } from "./teamMcpRoute.js";
+import { handleWebhookRequest } from "./webhookRoute.js";
 import { attachWsSession, validateWsUpgrade } from "./wsSession.js";
 
 const MAX_PAIR_BODY_BYTES = 64 * 1024;
@@ -52,6 +58,10 @@ export interface HttpServerDeps {
   streamHub: StreamHub;
   liveOutput: LiveOutputHub;
   teamBridge?: TeamBridgePort;
+  /** Present on a real app; the API harnesses omit them and the hook route then answers 404. */
+  workflows?: WorkflowServicePort;
+  schedules?: ScheduleServicePort;
+  webhookPolicy?: WebhookPolicy;
   serveStatic?: StaticAssetHandler;
   logger?: Logger;
   heartbeatIntervalMs?: number;
@@ -85,6 +95,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   const pairLimit = deps.pairRateLimit ?? DEFAULT_PAIR_RATE_LIMIT;
   const now = deps.now ?? (() => Date.now());
   const pairBuckets = new Map<string, RateBucket>();
+  const webhookPolicy = deps.webhookPolicy ?? new WebhookPolicy(now);
   const activeSessions = new Set<ActiveWsSession>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   let closePromise: Promise<void> | null = null;
@@ -169,6 +180,14 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
       sendJson(res, 200, { ok: true, protocol: PROTOCOL_VERSION });
       return;
     }
+
+    const hookHandled = await handleWebhookRequest(req, res, url, {
+      workflows: deps.workflows,
+      schedules: deps.schedules,
+      policy: webhookPolicy,
+      logger,
+    });
+    if (hookHandled) return;
 
     if (method === "POST" && url.pathname === "/api/pair") {
       await handlePair(req, res);

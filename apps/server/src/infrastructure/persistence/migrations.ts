@@ -100,6 +100,53 @@ export const MIGRATIONS: readonly string[] = [
     pruned_through INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE workflows (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX workflows_by_project ON workflows (project_id, updated_at);
+
+  CREATE TABLE workflow_runs (
+    id TEXT PRIMARY KEY,
+    workflow_id TEXT NOT NULL REFERENCES workflows (id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX workflow_runs_by_workflow ON workflow_runs (workflow_id, created_at);
+  CREATE INDEX workflow_runs_by_status ON workflow_runs (status, created_at);
+
+  CREATE TABLE human_questions (
+    id TEXT PRIMARY KEY,
+    workflow_run_id TEXT NOT NULL REFERENCES workflow_runs (id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX human_questions_by_status ON human_questions (status, created_at);
+
+  CREATE TABLE scheduled_tasks (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX scheduled_tasks_by_project ON scheduled_tasks (project_id, updated_at);
+
+  CREATE TABLE schedule_deliveries (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks (id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX schedule_deliveries_by_task ON schedule_deliveries (task_id, at);
+  CREATE INDEX schedule_deliveries_by_time ON schedule_deliveries (at);
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {

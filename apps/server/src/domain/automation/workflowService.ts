@@ -1,0 +1,373 @@
+﻿import { randomBytes } from "node:crypto";
+
+import {
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+  WorkflowDefinitionSchema,
+  type HumanQuestion,
+  type RpcParams,
+  type WorkflowDefinition,
+  type WorkflowRun,
+  type WorkflowTrigger,
+} from "@chorus/core";
+
+import type { Store } from "@/domain/persistence/store.js";
+import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
+import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
+
+import { emitQuestion, emitRun, emitWorkflow, emitWorkflowRemoved } from "./automationEvents.js";
+import type {
+  WebhookDispatch,
+  WebhookPayload,
+  WebhookTarget,
+  WorkflowServicePort,
+} from "./automationPorts.js";
+import { isDue } from "./scheduleClock.js";
+import { WebhookPolicy, frameUntrustedPayload } from "./webhookPolicy.js";
+import { WorkflowRunner } from "./workflowRunner.js";
+import {
+  compareText,
+  createWorkflowRun,
+  findTimedTrigger,
+  findWebhookTrigger,
+  isTerminalRun,
+  nextRunAtFor,
+  subjectOf,
+} from "./workflowRuns.js";
+
+export const WORKFLOW_TICK_INTERVAL_MS = 15_000;
+
+export interface WorkflowServiceDeps {
+  store: Store;
+  unitOfWork: UnitOfWork;
+  threads: ThreadServicePort;
+  checkRunner: CheckCommandRunner;
+  policy: WebhookPolicy;
+  clock?: () => string;
+  newId?: () => string;
+  logger?: Logger;
+  /** Timer loop period for due triggers; the integration tests shrink it. */
+  tickIntervalMs?: number;
+}
+
+/** Owns durable multi-step workflows: definitions, runs, the human queue and local webhooks. */
+export class WorkflowService implements WorkflowServicePort {
+  private readonly store: Store;
+  private readonly unitOfWork: UnitOfWork;
+  private readonly policy: WebhookPolicy;
+  private readonly clock: () => string;
+  private readonly newId: () => string;
+  private readonly logger: Logger;
+  private readonly runner: WorkflowRunner;
+  private readonly tickIntervalMs: number;
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private stopping = false;
+
+  constructor(deps: WorkflowServiceDeps) {
+    this.store = deps.store;
+    this.unitOfWork = deps.unitOfWork;
+    this.policy = deps.policy;
+    this.clock = deps.clock ?? (() => new Date().toISOString());
+    this.newId = deps.newId ?? (() => crypto.randomUUID());
+    this.logger = deps.logger ?? getLogger("automation.workflows");
+    this.tickIntervalMs = deps.tickIntervalMs ?? WORKFLOW_TICK_INTERVAL_MS;
+    this.runner = new WorkflowRunner({
+      store: deps.store,
+      unitOfWork: deps.unitOfWork,
+      threads: deps.threads,
+      checkRunner: deps.checkRunner,
+      clock: this.clock,
+      newId: this.newId,
+      logger: this.logger,
+    });
+  }
+
+  list(): WorkflowDefinition[] {
+    return this.store.listWorkflows();
+  }
+
+  async save(params: RpcParams<"workflows.save">): Promise<WorkflowDefinition> {
+    const input = params.workflow;
+    if (this.store.getProject(input.projectId) === null) {
+      throw new NotFoundError("Project", input.projectId);
+    }
+    const stepIds = new Set(input.steps.map((step) => step.id));
+    if (stepIds.size !== input.steps.length) {
+      throw new ValidationError("Step ids must be unique within a workflow");
+    }
+    const existing = input.id === undefined ? null : this.store.getWorkflow(input.id);
+    const now = this.clock();
+    const base = WorkflowDefinitionSchema.parse({
+      id: existing?.id ?? input.id ?? this.newId(),
+      name: input.name,
+      description: input.description,
+      projectId: input.projectId,
+      enabled: input.enabled,
+      steps: input.steps,
+      triggers: input.triggers,
+      concurrencyCap: input.concurrencyCap,
+      tags: input.tags,
+      nextRunAt: null,
+      lastRunAt: existing?.lastRunAt ?? null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    });
+    const filled: WorkflowDefinition = {
+      ...base,
+      triggers: base.triggers.map(fillWebhookToken),
+    };
+    const workflow = WorkflowDefinitionSchema.parse({
+      ...filled,
+      nextRunAt: nextRunAtFor(filled, new Date(now)),
+    });
+    this.unitOfWork.run((tx) => {
+      tx.putWorkflow(workflow);
+      emitWorkflow(tx, workflow);
+    });
+    return workflow;
+  }
+
+  async remove(params: RpcParams<"workflows.delete">): Promise<{ ok: true }> {
+    const workflow = this.requireWorkflow(params.workflowId);
+    for (const run of this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true })) {
+      this.runner.forget(run.id);
+    }
+    this.unitOfWork.run((tx) => {
+      tx.deleteWorkflow(workflow.id);
+      emitWorkflowRemoved(tx, workflow.id);
+    });
+    return { ok: true };
+  }
+
+  async start(params: RpcParams<"workflows.start">): Promise<WorkflowRun> {
+    const workflow = this.requireWorkflow(params.workflowId);
+    const run = this.createRun(workflow, {
+      triggerKind: "manual",
+      input: params.input ?? "",
+      subject: params.subject ?? null,
+    });
+    this.persistRun(run);
+    return this.store.getWorkflowRun(run.id) ?? run;
+  }
+
+  async resume(params: RpcParams<"workflows.resume">): Promise<WorkflowRun> {
+    if (this.stopping) throw new ConflictError("Server is shutting down");
+    const run = this.requireRun(params.runId);
+    const state = run.stepStates[run.stepIndex];
+    const resumable =
+      run.status === "paused" || (run.status === "running" && state?.status === "retrying");
+    if (!resumable) {
+      throw new ConflictError(`Workflow run "${run.id}" is ${run.status}, not paused or retrying`);
+    }
+    this.runner.forget(run.id);
+    this.runner.resume(run.id);
+    return this.store.getWorkflowRun(run.id) ?? run;
+  }
+
+  async cancel(params: RpcParams<"workflows.cancel">): Promise<{ ok: true }> {
+    const run = this.requireRun(params.runId);
+    if (isTerminalRun(run.status)) {
+      throw new ConflictError(`Workflow run "${run.id}" is already ${run.status}`);
+    }
+    this.runner.forget(run.id);
+    const now = this.clock();
+    this.unitOfWork.run((tx) => {
+      const current = tx.getWorkflowRun(run.id);
+      if (current === null) return;
+      const next: WorkflowRun = {
+        ...current,
+        status: "cancelled",
+        updatedAt: now,
+        stepStates: current.stepStates.map((state) =>
+          state.status === "completed" || state.status === "failed" || state.status === "cancelled"
+            ? state
+            : { ...state, status: "cancelled", endedAt: now },
+        ),
+      };
+      tx.putWorkflowRun(next);
+      emitRun(tx, next);
+      for (const question of tx.listHumanQuestions({
+        workflowRunId: run.id,
+        status: "open",
+      })) {
+        const cancelled: HumanQuestion = {
+          ...question,
+          status: "cancelled",
+          resolvedAt: now,
+        };
+        tx.putHumanQuestion(cancelled);
+        emitQuestion(tx, cancelled);
+      }
+    });
+    this.runner.pumpQueued(run.workflowId);
+    return { ok: true };
+  }
+
+  async answerQuestion(params: RpcParams<"humanQueue.answer">): Promise<HumanQuestion> {
+    const question = this.store.getHumanQuestion(params.questionId);
+    if (question === null) throw new NotFoundError("Human question", params.questionId);
+    if (question.status !== "open") {
+      throw new ConflictError(`Human question "${question.id}" is already ${question.status}`);
+    }
+    if (question.requireReason && (params.reason === undefined || params.reason.trim() === "")) {
+      throw new ValidationError("A written reason is required");
+    }
+    const run = this.requireRun(question.workflowRunId);
+    if (run.stepStates[run.stepIndex]?.stepId !== question.stepId) {
+      throw new ConflictError(
+        `Workflow run "${run.id}" is no longer waiting for "${question.stepId}"`,
+      );
+    }
+    const answered: HumanQuestion = {
+      ...question,
+      status: "answered",
+      answer: params.answer,
+      reason: params.reason ?? null,
+      resolvedAt: this.clock(),
+    };
+    const rejected =
+      question.kind === "approval" && params.answer.trim().toLowerCase() === "reject";
+    this.runner.completeHuman(answered, rejected);
+    return answered;
+  }
+
+  findWebhookTarget(token: string): WebhookTarget | null {
+    for (const workflow of this.store.listWorkflows()) {
+      if (!workflow.enabled) continue;
+      const trigger = findWebhookTrigger(workflow, token);
+      if (trigger === undefined) continue;
+      return {
+        kind: "workflow",
+        targetId: workflow.id,
+        token: trigger.token,
+        hmacSecret: trigger.hmacSecret,
+        coalesceSeconds: trigger.coalesceSeconds,
+        duplicateKeyHeader: null,
+      };
+    }
+    return null;
+  }
+
+  async triggerByWebhook(target: WebhookTarget, payload: WebhookPayload): Promise<WebhookDispatch> {
+    const workflow = this.requireWorkflow(target.targetId);
+    if (!workflow.enabled) {
+      throw new ConflictError(`Workflow "${workflow.id}" is disabled`);
+    }
+    if (this.policy.shouldCoalesce(target.token, null, target.coalesceSeconds)) {
+      return { status: "coalesced", id: workflow.id };
+    }
+    const run = this.createRun(workflow, {
+      triggerKind: "webhook",
+      input: frameUntrustedPayload(payload.body),
+      subject: subjectOf(payload.body),
+    });
+    this.persistRun(run);
+    return { status: "started", id: run.id };
+  }
+
+  recoverOnStartup(): void {
+    if (this.stopping) return;
+    const runs = this.store
+      .listWorkflowRuns({ activeOnly: true })
+      .sort((left, right) => compareText(left.createdAt, right.createdAt));
+    for (const run of runs) this.runner.recoverRun(run);
+    this.fireDueWorkflows();
+  }
+
+  startTimers(): void {
+    if (this.stopping || this.tickTimer !== null) return;
+    const timer = setInterval(() => this.fireDueWorkflows(), this.tickIntervalMs);
+    timer.unref?.();
+    this.tickTimer = timer;
+    for (const workflow of this.store.listWorkflows()) this.runner.pumpQueued(workflow.id);
+  }
+
+  async shutdown(): Promise<void> {
+    this.stopping = true;
+    if (this.tickTimer !== null) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+    await this.runner.shutdown();
+  }
+
+  private fireDueWorkflows(): void {
+    if (this.stopping) return;
+    const now = new Date(this.clock());
+    for (const workflow of this.store.listWorkflows()) {
+      if (!workflow.enabled || workflow.nextRunAt === null) continue;
+      if (!isDue(workflow.nextRunAt, now)) continue;
+      this.fireWorkflow(workflow, now);
+    }
+  }
+
+  private fireWorkflow(workflow: WorkflowDefinition, now: Date): void {
+    const trigger = findTimedTrigger(workflow);
+    if (trigger === undefined) return;
+    this.saveRunTimes(workflow, {
+      nextRunAt: nextRunAtFor(workflow, now),
+      lastRunAt: now.toISOString(),
+    });
+    const run = this.createRun(workflow, {
+      triggerKind: trigger.kind,
+      input: "",
+      subject: "Scheduled run",
+    });
+    this.persistRun(run);
+  }
+
+  private saveRunTimes(
+    workflow: WorkflowDefinition,
+    times: { nextRunAt: string | null; lastRunAt: string | null },
+  ): void {
+    this.unitOfWork.run((tx) => {
+      const current = tx.getWorkflow(workflow.id);
+      if (current === null) return;
+      const next: WorkflowDefinition = { ...current, ...times, updatedAt: this.clock() };
+      tx.putWorkflow(next);
+      emitWorkflow(tx, next);
+    });
+  }
+
+  private createRun(
+    workflow: WorkflowDefinition,
+    options: { triggerKind: WorkflowRun["triggerKind"]; input: string; subject: string | null },
+  ): WorkflowRun {
+    const active = this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true });
+    return createWorkflowRun(workflow, {
+      ...options,
+      busy: active.filter((run) => run.status !== "queued").length,
+      id: this.newId(),
+      createdAt: this.clock(),
+    });
+  }
+
+  private persistRun(run: WorkflowRun): void {
+    this.unitOfWork.run((tx) => {
+      tx.putWorkflowRun(run);
+      emitRun(tx, run);
+    });
+    if (run.status === "running") this.runner.start(run.id);
+  }
+
+  private requireWorkflow(id: string): WorkflowDefinition {
+    const workflow = this.store.getWorkflow(id);
+    if (workflow === null) throw new NotFoundError("Workflow", id);
+    return workflow;
+  }
+
+  private requireRun(id: string): WorkflowRun {
+    const run = this.store.getWorkflowRun(id);
+    if (run === null) throw new NotFoundError("Workflow run", id);
+    return run;
+  }
+}
+
+/** A webhook trigger with an empty token gets a fresh 24-byte hex one. */
+function fillWebhookToken(trigger: WorkflowTrigger): WorkflowTrigger {
+  if (trigger.kind !== "webhook" || trigger.token.trim() !== "") return trigger;
+  return { ...trigger, token: randomBytes(24).toString("hex") };
+}

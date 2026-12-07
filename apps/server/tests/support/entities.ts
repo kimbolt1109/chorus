@@ -1,24 +1,34 @@
 import {
+  HumanQuestionSchema,
   ProjectSchema,
   ProviderCapabilitiesSchema,
   ProviderEntrySchema,
   ProviderProfileSchema,
   RequestStateSchema,
   RunSchema,
+  ScheduleDeliverySchema,
+  ScheduledTaskSchema,
   TeamMessageSchema,
   TeamRunSchema,
   TeamTaskSchema,
   ThreadSchema,
   TurnItemSchema,
+  WorkflowDefinitionSchema,
+  WorkflowRunSchema,
+  type HumanQuestion,
   type ProviderEntry,
   type Project,
   type RequestState,
   type Run,
+  type ScheduleDelivery,
+  type ScheduledTask,
   type TeamMessage,
   type TeamRun,
   type TeamTask,
   type Thread,
   type TurnItem,
+  type WorkflowDefinition,
+  type WorkflowRun,
 } from "@chorus/core";
 
 const T0 = "2026-12-06T10:00:00.000Z";
@@ -232,5 +242,119 @@ export function aProviderEntry(profileId = "claude-main"): ProviderEntry {
     }),
     status: null,
     quota: null,
+  });
+}
+
+export function aWorkflow(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
+  return WorkflowDefinitionSchema.parse({
+    id: "workflow-1",
+    name: "Nightly checks",
+    description: "",
+    projectId: "project-1",
+    enabled: true,
+    steps: [
+      {
+        id: "check",
+        title: "Run the checks",
+        kind: "command",
+        command: "exit 0",
+      },
+    ],
+    triggers: [{ kind: "manual" }],
+    concurrencyCap: 1,
+    tags: [],
+    nextRunAt: null,
+    lastRunAt: null,
+    createdAt: T0,
+    updatedAt: T0,
+    ...overrides,
+  });
+}
+
+export function aWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+  return WorkflowRunSchema.parse({
+    id: "workflow-run-1",
+    workflowId: "workflow-1",
+    workflowName: "Nightly checks",
+    projectId: "project-1",
+    status: "running",
+    triggerKind: "manual",
+    stepIndex: 0,
+    stepStates: [
+      {
+        stepId: "check",
+        status: "pending",
+        attempts: 0,
+        threadId: null,
+        questionId: null,
+        output: null,
+        nextRetryAt: null,
+        failure: null,
+        startedAt: null,
+        endedAt: null,
+      },
+    ],
+    subject: null,
+    input: "",
+    tags: [],
+    failure: null,
+    createdAt: T0,
+    updatedAt: T0,
+    ...overrides,
+  });
+}
+
+export function aHumanQuestion(overrides: Partial<HumanQuestion> = {}): HumanQuestion {
+  return HumanQuestionSchema.parse({
+    id: "question-1",
+    workflowRunId: "workflow-run-1",
+    workflowId: "workflow-1",
+    workflowName: "Nightly checks",
+    stepId: "approve",
+    title: "Ship it",
+    prompt: "Approve the release",
+    kind: "approval",
+    choices: ["Approve", "Reject"],
+    requireReason: false,
+    status: "open",
+    answer: null,
+    reason: null,
+    createdAt: T0,
+    resolvedAt: null,
+    ...overrides,
+  });
+}
+
+export function aScheduledTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
+  return ScheduledTaskSchema.parse({
+    id: "task-1",
+    name: "Daily standup",
+    projectId: "project-1",
+    prompt: "Summarise the changes",
+    modelRef: MODEL,
+    mode: "auto",
+    schedule: { kind: "interval", everyMinutes: 60 },
+    destination: "new_thread",
+    targetThreadId: null,
+    enabled: true,
+    nextRunAt: null,
+    lastRunAt: null,
+    createdAt: T0,
+    updatedAt: T0,
+    ...overrides,
+  });
+}
+
+export function aScheduleDelivery(overrides: Partial<ScheduleDelivery> = {}): ScheduleDelivery {
+  return ScheduleDeliverySchema.parse({
+    id: "delivery-1",
+    taskId: "task-1",
+    triggerKind: "timer",
+    status: "started",
+    threadId: "thread-1",
+    runId: "run-1",
+    note: null,
+    at: T0,
+    ...overrides,
   });
 }

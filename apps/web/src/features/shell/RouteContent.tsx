@@ -1,4 +1,5 @@
 ﻿import type { PanelTab } from "@/features/panel/Panel";
+import { AutomationView } from "@/features/automation/AutomationView";
 import { PairView } from "@/features/pair/PairView";
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
@@ -46,6 +47,8 @@ export function RouteContent({
       );
     case "team":
       return <TeamView key={route.runId} runId={route.runId} />;
+    case "workflows":
+      return <AutomationView tab={route.tab} />;
     case "settings":
       return <SettingsView section={route.section} />;
     case "pair":
@@ -65,5 +68,10 @@ export function RouteContent({
 
 /** Routes whose content fills the outlet height instead of centring an empty state. */
 export function fillsOutlet(route: Route): boolean {
-  return route.name === "thread" || route.name === "team" || route.name === "settings";
+  return (
+    route.name === "thread" ||
+    route.name === "team" ||
+    route.name === "workflows" ||
+    route.name === "settings"
+  );
 }

@@ -140,6 +140,12 @@ function Workspace() {
     },
     { id: "addProject", title: "Add project", icon: "folder", run: addProject },
     {
+      id: "workflows",
+      title: "Open workflows",
+      icon: "play",
+      run: () => navigate("/workflows"),
+    },
+    {
       id: "newTeamRun",
       title: "New team run",
       icon: "team",

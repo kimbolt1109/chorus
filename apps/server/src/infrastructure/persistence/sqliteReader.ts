@@ -1,30 +1,43 @@
 import {
+  HumanQuestionSchema,
   ProjectSchema,
   RequestStateSchema,
   RunSchema,
+  ScheduleDeliverySchema,
+  ScheduledTaskSchema,
   TeamMessageSchema,
   TeamRunSchema,
   TeamTaskSchema,
   ThreadSchema,
   TurnItemSchema,
+  WorkflowDefinitionSchema,
+  WorkflowRunSchema,
+  type HumanQuestion,
   type Project,
   type RequestState,
   type Run,
+  type ScheduleDelivery,
+  type ScheduledTask,
   type TeamMessage,
   type TeamRun,
   type TeamRunStatus,
   type TeamTask,
   type Thread,
   type ThreadItem,
+  type WorkflowDefinition,
+  type WorkflowRun,
 } from "@chorus/core";
 import type { z } from "zod";
 
 import type { StoredEvent, StoreReader, StreamKey } from "@/domain/persistence/store.js";
 import type {
   EventLimits,
+  HumanQuestionFilter,
   RequestFilter,
+  ScheduleDeliveryFilter,
   TeamRunFilter,
   ThreadFilter,
+  WorkflowRunFilter,
 } from "@/domain/persistence/storeQueries.js";
 
 import { decodePayload, readString, type Row } from "./rowCodec.js";
@@ -33,6 +46,8 @@ import type { StatementCache } from "./statementCache.js";
 
 const FINISHED_TEAM_STATUSES: readonly TeamRunStatus[] = ["completed", "failed", "cancelled"];
 const FINISHED_TEAM_STATUS_LIST = FINISHED_TEAM_STATUSES.map((status) => `'${status}'`).join(", ");
+/** Run statuses that are still working; a run stops being active once it is terminal. */
+const FINISHED_RUN_STATUS_LIST = "'completed', 'failed', 'cancelled'";
 
 type Param = string | number;
 
@@ -214,6 +229,127 @@ export class SqliteReader implements StoreReader {
       [key],
     );
     return row === undefined ? null : this.decode(schema, "kv", row);
+  }
+
+  getWorkflow(id: string): WorkflowDefinition | null {
+    return this.findOne(
+      WorkflowDefinitionSchema,
+      "workflows",
+      id,
+      "SELECT id, payload_json FROM workflows WHERE id = ?",
+      [id],
+    );
+  }
+
+  listWorkflows(): WorkflowDefinition[] {
+    return this.findMany(
+      WorkflowDefinitionSchema,
+      "workflows",
+      "SELECT id, payload_json FROM workflows ORDER BY updated_at DESC, id",
+      [],
+    );
+  }
+
+  getWorkflowRun(id: string): WorkflowRun | null {
+    return this.findOne(
+      WorkflowRunSchema,
+      "workflow_runs",
+      id,
+      "SELECT id, payload_json FROM workflow_runs WHERE id = ?",
+      [id],
+    );
+  }
+
+  listWorkflowRuns(filter: WorkflowRunFilter): WorkflowRun[] {
+    const where: string[] = [];
+    const params: Param[] = [];
+    if (filter.workflowId !== undefined) {
+      where.push("workflow_id = ?");
+      params.push(filter.workflowId);
+    }
+    if (filter.activeOnly === true) {
+      where.push(`status NOT IN (${FINISHED_RUN_STATUS_LIST})`);
+    }
+    const clause = where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`;
+    let limit = "";
+    if (filter.limit !== undefined) {
+      limit = " LIMIT ?";
+      params.push(filter.limit);
+    }
+    return this.findMany(
+      WorkflowRunSchema,
+      "workflow_runs",
+      `SELECT id, payload_json FROM workflow_runs${clause} ORDER BY created_at DESC, id DESC${limit}`,
+      params,
+    );
+  }
+
+  getHumanQuestion(id: string): HumanQuestion | null {
+    return this.findOne(
+      HumanQuestionSchema,
+      "human_questions",
+      id,
+      "SELECT id, payload_json FROM human_questions WHERE id = ?",
+      [id],
+    );
+  }
+
+  listHumanQuestions(filter: HumanQuestionFilter): HumanQuestion[] {
+    const where: string[] = [];
+    const params: Param[] = [];
+    if (filter.status !== undefined) {
+      where.push("status = ?");
+      params.push(filter.status);
+    }
+    if (filter.workflowRunId !== undefined) {
+      where.push("workflow_run_id = ?");
+      params.push(filter.workflowRunId);
+    }
+    const clause = where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`;
+    return this.findMany(
+      HumanQuestionSchema,
+      "human_questions",
+      // Open questions first so "Needs you" leads the list, then the newest resolved ones.
+      `SELECT id, payload_json FROM human_questions${clause}
+       ORDER BY (status = 'open') DESC, created_at DESC, id`,
+      params,
+    );
+  }
+
+  getScheduledTask(id: string): ScheduledTask | null {
+    return this.findOne(
+      ScheduledTaskSchema,
+      "scheduled_tasks",
+      id,
+      "SELECT id, payload_json FROM scheduled_tasks WHERE id = ?",
+      [id],
+    );
+  }
+
+  listScheduledTasks(): ScheduledTask[] {
+    return this.findMany(
+      ScheduledTaskSchema,
+      "scheduled_tasks",
+      "SELECT id, payload_json FROM scheduled_tasks ORDER BY updated_at DESC, id",
+      [],
+    );
+  }
+
+  listScheduleDeliveries(filter: ScheduleDeliveryFilter): ScheduleDelivery[] {
+    const where: string[] = [];
+    const params: Param[] = [];
+    if (filter.taskId !== undefined) {
+      where.push("task_id = ?");
+      params.push(filter.taskId);
+    }
+    const clause = where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`;
+    params.push(filter.limit);
+    return this.findMany(
+      ScheduleDeliverySchema,
+      "schedule_deliveries",
+      `SELECT id, payload_json FROM schedule_deliveries${clause} ORDER BY at DESC, id DESC LIMIT ?`,
+      params,
+    );
   }
 
   headSeq(stream: StreamKey): number {

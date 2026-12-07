@@ -168,6 +168,7 @@ export class StreamHub {
     const key = parseStreamKey(stream);
     switch (key.kind) {
       case "shell":
+      case "automation":
         return true;
       case "thread":
         return this.deps.store.getThread(key.id) !== null;

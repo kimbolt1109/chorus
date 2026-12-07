@@ -23,3 +23,22 @@ export interface EventLimits {
   maxEvents: number;
   maxBytes: number;
 }
+
+export interface WorkflowRunFilter {
+  workflowId?: string;
+  /** Active means the status is not completed, failed or cancelled. */
+  activeOnly?: boolean;
+  /** Newest runs; no limit means every matching run. */
+  limit?: number;
+}
+
+export interface HumanQuestionFilter {
+  status?: "open" | "answered" | "cancelled";
+  workflowRunId?: string;
+}
+
+export interface ScheduleDeliveryFilter {
+  taskId?: string;
+  /** Keeps the newest deliveries, which is what the log shows first. */
+  limit: number;
+}

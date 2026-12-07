@@ -10,6 +10,10 @@ import {
 import type { z } from "zod";
 
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type {
+  ScheduleServicePort,
+  WorkflowServicePort,
+} from "@/domain/automation/automationPorts.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
@@ -23,6 +27,8 @@ export interface RpcRouterDeps {
   teams: TeamServicePort;
   terminals: TerminalServicePort;
   auth: AuthServicePort;
+  workflows: WorkflowServicePort;
+  schedules: ScheduleServicePort;
 }
 
 export interface RpcRouter {
@@ -89,6 +95,20 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "devices.createPairingCode": () => deps.auth.createPairingCode(),
     "devices.list": () => deps.auth.listDevices(),
     "devices.revoke": (params) => deps.auth.revokeDevice(params.deviceId),
+
+    "workflows.list": () => deps.workflows.list({}),
+    "workflows.save": (params) => deps.workflows.save(params),
+    "workflows.delete": (params) => deps.workflows.remove(params),
+    "workflows.start": (params) => deps.workflows.start(params),
+    "workflows.resume": (params) => deps.workflows.resume(params),
+    "workflows.cancel": (params) => deps.workflows.cancel(params),
+    "humanQueue.answer": (params) => deps.workflows.answerQuestion(params),
+
+    "schedules.list": () => deps.schedules.list({}),
+    "schedules.save": (params) => deps.schedules.save(params),
+    "schedules.delete": (params) => deps.schedules.remove(params),
+    "schedules.runNow": (params) => deps.schedules.runNow(params),
+    "schedules.deliveries": (params) => deps.schedules.deliveries(params),
   };
 
   return {
