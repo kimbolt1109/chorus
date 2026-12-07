@@ -3,6 +3,7 @@ import type { TeamBlockTag, TeamPlan } from "@chorus/core";
 const SUMMARY_MAX = 180;
 const TITLE_MAX = 120;
 const BRIEF_MAX = 20_000;
+const PIPELINE_TASK_ID = "staged-feature";
 
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 3)}...`;
@@ -12,9 +13,52 @@ function subjectOf(goal: string): string {
   return goal.trim() === "" ? "the team goal" : goal.trim();
 }
 
+/**
+ * A goal that asks for a pipeline gets one `pipeline` task with two stages, so the whole stage
+ * machinery runs without a real model. Every other goal keeps the two solo tasks unchanged.
+ */
+function pipelinePlan(subject: string): TeamPlan {
+  return {
+    summary: `Replay pipeline plan for: ${clip(subject, SUMMARY_MAX)}`,
+    tasks: [
+      {
+        id: PIPELINE_TASK_ID,
+        title: clip("Draft and polish the deliverable", TITLE_MAX),
+        brief: clip(`Create draft.txt and polish.txt for: ${subject}`, BRIEF_MAX),
+        dependsOn: [],
+        area: ["draft.txt", "polish.txt"],
+        kind: "implement",
+        difficulty: "medium",
+        topology: "pipeline",
+        stages: [
+          {
+            id: "draft",
+            title: clip("Draft outline", TITLE_MAX),
+            brief: clip(`Create draft.txt for: ${subject}`, BRIEF_MAX),
+            kind: "research",
+            difficulty: "easy",
+            acceptance: ["draft.txt exists in the working directory"],
+          },
+          {
+            id: "polish",
+            title: clip("Polish deliverable", TITLE_MAX),
+            brief: clip(`Update polish.txt building on draft.txt for: ${subject}`, BRIEF_MAX),
+            kind: "implement",
+            difficulty: "medium",
+            acceptance: ["polish.txt builds on draft.txt"],
+          },
+        ],
+        acceptance: ["draft.txt and polish.txt exist in the working directory"],
+      },
+    ],
+    risks: ["Replay output is scripted, so nothing here was checked against a real model."],
+  };
+}
+
 /** Two tasks, the second depending on the first, with non-overlapping areas. Same goal, same plan. */
 export function buildTeamPlan(goal: string): TeamPlan {
   const subject = subjectOf(goal);
+  if (/\bpipeline\b/i.test(goal)) return pipelinePlan(subject);
   return {
     summary: `Replay plan for: ${clip(subject, SUMMARY_MAX)}`,
     tasks: [
@@ -67,19 +111,27 @@ export function planReply(goal: string): string {
   ].join("\n\n");
 }
 
-function workerResultBlock(taskId: string, action: string): string {
+function workerResultBlock(taskId: string, action: string, stageId?: string): string {
+  const file = taskFileFor(taskId, stageId);
+  const what = stageId === undefined ? `task ${taskId}` : `task ${taskId} stage ${stageId}`;
   return fencedBlock("chorus-result", {
-    summary: `${action} ${taskId}.txt as the scripted output of task ${taskId}.`,
-    filesChanged: [`${taskId}.txt`],
+    summary: `${action} ${file} as the scripted output of ${what}.`,
+    filesChanged: [file],
     checks: [],
     openQuestions: [],
   });
 }
 
-export function resultReply(taskId: string): string {
-  return [`Wrote ${taskId}.txt in the working directory.`, workerResultBlock(taskId, "Wrote")].join(
-    "\n\n",
-  );
+/** The replay output file: `<taskId>.txt`, or `<taskId>-<stageId>.txt` for a pipeline stage. */
+export function taskFileFor(taskId: string, stageId?: string): string {
+  return stageId === undefined ? `${taskId}.txt` : `${taskId}-${stageId}.txt`;
+}
+
+export function resultReply(taskId: string, stageId?: string): string {
+  return [
+    `Wrote ${taskFileFor(taskId, stageId)} in the working directory.`,
+    workerResultBlock(taskId, "Wrote", stageId),
+  ].join("\n\n");
 }
 
 /** The reply to a review round: the same task file, rewritten with the fixes applied. */

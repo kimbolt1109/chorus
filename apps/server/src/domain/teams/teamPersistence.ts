@@ -214,6 +214,8 @@ export class TeamPersistence {
         if (task.status === "merging") hadMerging = true;
         if (run.options.reviewersPerTask > 0 && needsFreshReview(task, routing)) {
           next = { ...task, status: "awaiting_review", updatedAt: now };
+        } else if (task.planned.topology === "pipeline" && task.status === "running") {
+          next = resumePipelineTask(task, maxRecoveryAttempts, now);
         } else if (
           task.status === "running" ||
           task.status === "awaiting_judge" ||
@@ -268,6 +270,14 @@ export class TeamPersistence {
       return st === "merged" || st === "skipped";
     });
     const trimmedNote = note.trim();
+    const progress = task.pipeline;
+    // A pipeline that failed at stage k > 0 resumes at that stage in the same worktree, so the
+    // completed stages and the branch holding their commits must survive the retry.
+    const keepStages =
+      task.planned.topology === "pipeline" &&
+      progress !== undefined &&
+      progress.completedStages.length > 0 &&
+      !(progress.worktreePath === null && task.branch === null);
     this.updateTask(runId, taskId, (current) => ({
       ...current,
       planned:
@@ -275,12 +285,24 @@ export class TeamPersistence {
           ? current.planned
           : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
       status: depsSettled ? "ready" : "pending",
-      activeThreadId: null,
-      branch: null,
-      result: null,
-      verdicts: [],
-      reviewRound: 0,
-      escalation: null,
+      ...(keepStages
+        ? {
+            attempts: 0,
+            pipeline: {
+              ...progress,
+              currentStageIndex: progress.completedStages.length,
+            },
+            escalation: null,
+          }
+        : {
+            activeThreadId: null,
+            branch: null,
+            result: null,
+            verdicts: [],
+            reviewRound: 0,
+            escalation: null,
+            pipeline: undefined,
+          }),
     }));
     return true;
   }
@@ -327,6 +349,35 @@ export class TeamPersistence {
     }
     return parsed.data;
   }
+}
+
+/**
+ * A pipeline task interrupted mid-stage either resumes at the stage it was running, or escalates
+ * once its stage has already used up the recovery attempts. Completed stages, the shared worktree,
+ * the branch and the stage threads are all kept so the resume continues where it stopped.
+ */
+function resumePipelineTask(task: TeamTask, maxRecoveryAttempts: number, now: string): TeamTask {
+  const progress = task.pipeline;
+  const stageIndex = progress?.completedStages.length ?? 0;
+  const kept =
+    progress === undefined ? {} : { pipeline: { ...progress, currentStageIndex: stageIndex } };
+  return task.attempts < maxRecoveryAttempts
+    ? {
+        ...task,
+        status: "ready",
+        activeThreadId: null,
+        escalation: null,
+        updatedAt: now,
+        ...kept,
+      }
+    : {
+        ...task,
+        status: "escalated",
+        activeThreadId: null,
+        escalation: `Interrupted mid-pipeline at stage ${stageIndex + 1} after ${task.attempts} attempts`,
+        updatedAt: now,
+        ...kept,
+      };
 }
 
 function needsFreshReview(task: TeamTask, routing: RoutingContext): boolean {

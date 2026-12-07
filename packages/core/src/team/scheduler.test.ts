@@ -6,12 +6,17 @@ import {
   AGY,
   CLAUDE,
   CODEX,
+  GEMINI,
   OPUS,
   reviewVerdict,
+  routingTable,
   schedulerInput,
+  SOL,
   teamTask,
+  usage,
 } from "./team.fixtures.js";
 import type { TeamRunStatus, TeamTaskStatus } from "./teamModel.js";
+import type { PipelineStage } from "./teamPlan.js";
 
 function types(actions: TeamAction[]): string[] {
   return actions.map((action) => action.type);
@@ -289,6 +294,228 @@ describe("nextTeamActions: completion (rule j)", () => {
   });
 });
 
+describe("nextTeamActions: pipeline stages", () => {
+  const draft: PipelineStage = {
+    id: "draft",
+    title: "Draft outline",
+    brief: "Write draft.txt",
+    kind: "research",
+    difficulty: "easy",
+  };
+  const polish: PipelineStage = {
+    id: "polish",
+    title: "Polish deliverable",
+    brief: "Update polish.txt",
+    kind: "implement",
+    difficulty: "easy",
+  };
+  const final: PipelineStage = {
+    id: "final",
+    title: "Final check",
+    brief: "Check final.txt",
+    kind: "test",
+    difficulty: "hardest",
+  };
+
+  it("schedules stage 0 with the stage's own kind and difficulty", () => {
+    const task = teamTask("staged", "ready", {
+      planned: { topology: "pipeline", stages: [draft, polish] },
+    });
+    expect(nextTeamActions(schedulerInput([task]))).toEqual([
+      {
+        type: "start_pipeline_stage",
+        taskId: "staged",
+        stageIndex: 0,
+        stageId: "draft",
+        assignee: GEMINI,
+      },
+    ]);
+  });
+
+  it("schedules the next stage after stage 0 completes, avoiding stage 0's profile", () => {
+    const task = teamTask("staged", "ready", {
+      planned: { topology: "pipeline", stages: [draft, { ...polish, difficulty: "easy" }] },
+      pipeline: {
+        currentStageIndex: 1,
+        completedStages: [
+          {
+            stageId: "draft",
+            title: "Draft outline",
+            threadId: "th-1",
+            assignee: GEMINI,
+            result: {
+              summary: "Wrote draft.txt",
+              filesChanged: ["draft.txt"],
+              checks: [],
+              openQuestions: [],
+            },
+            completedAt: "2026-12-06T00:00:00.000Z",
+          },
+        ],
+        worktreePath: "/work/staged",
+        baseRef: "abc123",
+      },
+    });
+    const input = schedulerInput([task], {
+      options: { routing: routingTable({ easy: [GEMINI, SOL] }) },
+    });
+    expect(nextTeamActions(input)).toEqual([
+      {
+        type: "start_pipeline_stage",
+        taskId: "staged",
+        stageIndex: 1,
+        stageId: "polish",
+        assignee: SOL,
+      },
+    ]);
+  });
+
+  it("moves to review after every stage completed", () => {
+    const task = teamTask("staged", "ready", {
+      planned: { topology: "pipeline", stages: [draft, polish] },
+      pipeline: {
+        currentStageIndex: 2,
+        completedStages: [
+          {
+            stageId: "draft",
+            title: "Draft outline",
+            threadId: "th-1",
+            assignee: GEMINI,
+            result: { summary: "draft", filesChanged: [], checks: [], openQuestions: [] },
+            completedAt: "2026-12-06T00:00:00.000Z",
+          },
+          {
+            stageId: "polish",
+            title: "Polish deliverable",
+            threadId: "th-2",
+            assignee: SOL,
+            result: { summary: "polish", filesChanged: [], checks: [], openQuestions: [] },
+            completedAt: "2026-12-06T00:00:00.000Z",
+          },
+        ],
+        worktreePath: "/work/staged",
+        baseRef: "abc123",
+      },
+    });
+    expect(nextTeamActions(schedulerInput([task]))).toEqual([
+      { type: "mark_task", taskId: "staged", status: "awaiting_review" },
+    ]);
+  });
+
+  it("escalates when the next stage's preferences are all out of quota", () => {
+    const task = teamTask("staged", "ready", {
+      planned: { topology: "pipeline", stages: [draft, final] },
+      pipeline: {
+        currentStageIndex: 1,
+        completedStages: [
+          {
+            stageId: "draft",
+            title: "Draft outline",
+            threadId: "th-1",
+            assignee: GEMINI,
+            result: { summary: "draft", filesChanged: [], checks: [], openQuestions: [] },
+            completedAt: "2026-12-06T00:00:00.000Z",
+          },
+        ],
+        worktreePath: null,
+        baseRef: null,
+      },
+    });
+    const input = schedulerInput([task], {
+      routing: { quota: { [CLAUDE]: usage(CLAUDE, 95) } },
+    });
+    expect(nextTeamActions(input)).toEqual([
+      {
+        type: "mark_task",
+        taskId: "staged",
+        status: "escalated",
+        reason: "no provider with quota for hardest pipeline stage final",
+      },
+    ]);
+  });
+
+  it("escalates a pipeline task without stages instead of waiting forever", () => {
+    const task = teamTask("staged", "ready", {
+      planned: { topology: "solo" },
+    });
+    task.planned = { ...task.planned, topology: "pipeline" };
+    expect(nextTeamActions(schedulerInput([task]))).toEqual([
+      {
+        type: "mark_task",
+        taskId: "staged",
+        status: "escalated",
+        reason: "pipeline task has no stages",
+      },
+    ]);
+  });
+
+  it("reviews a finished pipeline with an independent read-only provider", () => {
+    const task = teamTask("staged", "awaiting_review", {
+      assignee: SOL,
+      planned: { topology: "pipeline", stages: [draft, polish] },
+      pipeline: {
+        currentStageIndex: 2,
+        completedStages: [
+          {
+            stageId: "draft",
+            title: "Draft outline",
+            threadId: "th-1",
+            assignee: SOL,
+            result: { summary: "draft", filesChanged: [], checks: [], openQuestions: [] },
+            completedAt: "2026-12-06T00:00:00.000Z",
+          },
+        ],
+        worktreePath: "/work/staged",
+        baseRef: "abc123",
+      },
+    });
+    const input = schedulerInput([task], { options: { reviewersPerTask: 1 } });
+    expect(nextTeamActions(input)).toEqual([
+      {
+        type: "start_reviews",
+        taskId: "staged",
+        round: 1,
+        reviewers: [{ ref: GEMINI, independent: true }],
+      },
+    ]);
+  });
+
+  it("prefers a reviewer provider that did not author an earlier stage", () => {
+    const task = teamTask("staged", "awaiting_review", {
+      assignee: SOL,
+      planned: { topology: "pipeline", stages: [draft, polish] },
+      pipeline: {
+        currentStageIndex: 2,
+        completedStages: [
+          {
+            stageId: "draft",
+            title: "Draft outline",
+            threadId: "th-1",
+            assignee: GEMINI,
+            result: { summary: "draft", filesChanged: [], checks: [], openQuestions: [] },
+            completedAt: "2026-12-06T00:00:00.000Z",
+          },
+        ],
+        worktreePath: "/work/staged",
+        baseRef: "abc123",
+      },
+    });
+    const input = schedulerInput([task], {
+      options: {
+        reviewersPerTask: 1,
+        routing: routingTable({ reviewers: [GEMINI, OPUS] }),
+      },
+    });
+    expect(nextTeamActions(input)).toEqual([
+      {
+        type: "start_reviews",
+        taskId: "staged",
+        round: 1,
+        reviewers: [{ ref: OPUS, independent: true }],
+      },
+    ]);
+  });
+});
 describe("nextTeamActions: determinism (rule k)", () => {
   it("returns equal actions for equal input and leaves the input untouched", () => {
     const tasks = [

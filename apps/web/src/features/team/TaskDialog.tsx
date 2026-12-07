@@ -5,6 +5,7 @@ import { Link } from "@/features/routing/Link";
 import { Button } from "@/ui/controls/Button";
 import { Select } from "@/ui/controls/Select";
 import { Badge } from "@/ui/display/Badge";
+import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 
@@ -132,6 +133,7 @@ export function TaskDialog({
               ))}
           </div>
         )}
+        <PipelineStages task={task} providers={providers} onOpenThread={onClose} />
 
         <h4>Acceptance</h4>
         <ul className="task__acceptance">
@@ -152,7 +154,6 @@ export function TaskDialog({
             <p>{task.escalation}</p>
           </div>
         )}
-
         {task.result && (
           <div className="stack">
             <h4>Result</h4>
@@ -239,4 +240,79 @@ export function TaskDialog({
 function sameAssignee(a: ModelRef | null, b: ModelRef | null): boolean {
   if (a === null || b === null) return a === b;
   return a.profileId === b.profileId && a.model === b.model;
+}
+
+const EXCERPT_MAX = 140;
+
+function excerpt(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length <= EXCERPT_MAX ? clean : `${clean.slice(0, EXCERPT_MAX - 3)}...`;
+}
+
+/** The `pipeline` task's stages in order, with the status, agent and thread of each one. */
+function PipelineStages({
+  task,
+  providers,
+  onOpenThread,
+}: {
+  task: TeamTask;
+  providers: readonly ProviderEntry[];
+  onOpenThread(): void;
+}) {
+  const stages = task.planned.stages ?? [];
+  if (task.planned.topology !== "pipeline" || stages.length === 0) return null;
+  const completed = task.pipeline?.completedStages ?? [];
+  const currentIndex = task.pipeline?.currentStageIndex ?? completed.length;
+
+  return (
+    <div className="stack">
+      <h4 id="pipeline-stages-heading">Pipeline stages</h4>
+      <ol className="pipeline-stages" aria-labelledby="pipeline-stages-heading">
+        {stages.map((stage, stageIndex) => {
+          const record = completed.find((entry) => entry.stageId === stage.id);
+          const isRunning = record === undefined && currentIndex === stageIndex;
+          const state = record !== undefined ? "Done" : isRunning ? "Running" : "Pending";
+          const assignee = record?.assignee ?? (isRunning ? task.assignee : null);
+          const provider =
+            assignee === null
+              ? undefined
+              : providers.find((entry) => entry.profile.id === assignee.profileId);
+          return (
+            <li className="pipeline-stage" data-state={state.toLowerCase()} key={stage.id}>
+              <div className="pipeline-stage__head">
+                <span className="mono">{stageIndex + 1}</span>
+                <span>{stage.title}</span>
+                <Badge
+                  variant={
+                    state === "Done" ? "success" : state === "Running" ? "accent" : "outline"
+                  }
+                >
+                  {state}
+                </Badge>
+                {provider && (
+                  <ProviderBadge
+                    provider={badgeForProfile(provider.profile).provider}
+                    label={provider.profile.label}
+                    model={assignee?.model}
+                    quiet
+                  />
+                )}
+              </div>
+              {record && <p className="faint">{excerpt(record.result.summary)}</p>}
+              {record && (
+                <Link
+                  className="btn btn--ghost"
+                  href={`/t/${encodeURIComponent(record.threadId)}`}
+                  onClick={onOpenThread}
+                >
+                  <Icon name="thread" size="sm" />
+                  Open stage thread
+                </Link>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
 }

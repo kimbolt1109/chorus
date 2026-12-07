@@ -7,12 +7,31 @@ import {
   DifficultySchema,
   PlannedTaskSchema,
   ReviewVerdictSchema,
-  TaskResultSchema,
   TaskKindSchema,
+  TaskResultSchema,
   TeamPlanSchema,
 } from "./teamPlan.js";
 
 const isoTime = z.string();
+
+export const PipelineStageRecordSchema = z.object({
+  stageId: z.string().min(1),
+  title: z.string().min(1),
+  threadId: z.string().min(1),
+  assignee: ModelRefSchema,
+  result: TaskResultSchema,
+  completedAt: isoTime,
+});
+export type PipelineStageRecord = z.infer<typeof PipelineStageRecordSchema>;
+
+export const PipelineProgressSchema = z.object({
+  currentStageIndex: z.number().int().nonnegative(),
+  completedStages: z.array(PipelineStageRecordSchema),
+  /** Reused across stages and across server restart recovery. */
+  worktreePath: z.string().nullable(),
+  baseRef: z.string().nullable(),
+});
+export type PipelineProgress = z.infer<typeof PipelineProgressSchema>;
 
 /** Preference lists: the first ref whose profile has quota and a free session slot wins. */
 export const RoutingTableSchema = z.object({
@@ -90,6 +109,8 @@ export const TeamTaskSchema = z.object({
   verdicts: z.array(ReviewVerdictSchema),
   /** Why the task needs the user, shown on the gate card. */
   escalation: z.string().nullable(),
+  /** Progress of a `pipeline` task; optional so rows saved by older builds decode cleanly. */
+  pipeline: PipelineProgressSchema.optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

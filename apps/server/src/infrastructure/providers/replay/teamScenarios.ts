@@ -4,9 +4,15 @@ import {
   planReply,
   resultReply,
   summaryReply,
+  taskFileFor,
   verdictReply,
 } from "./teamReplies.js";
-import { extractFirstLabel, extractGoal, extractTaskId } from "./teamPromptReader.js";
+import {
+  extractFirstLabel,
+  extractGoal,
+  extractPipelineStageId,
+  extractTaskId,
+} from "./teamPromptReader.js";
 import type { ReplayStep, ScenarioEntry } from "./scenarios.js";
 
 const RESULT_FALLBACK_TASK = "result";
@@ -18,9 +24,9 @@ function replyWith(text: string): ReplayStep[] {
   return [{ type: "text", text }];
 }
 
-/** A worker writes its task's file under the workspace. */
-function taskFile(taskId: string, content: string): ReplayStep {
-  return { type: "file_change", path: `${taskId}.txt`, content };
+/** A worker writes its task's file under the workspace, suffixed by the stage for a pipeline. */
+function taskFile(path: string, content: string): ReplayStep {
+  return { type: "file_change", path, content };
 }
 
 /**
@@ -51,7 +57,7 @@ export const TEAM_SCENARIOS: readonly ScenarioEntry[] = [
     steps: ({ memory }) => {
       const taskId = memory.lastTaskId ?? RESULT_FALLBACK_TASK;
       return [
-        taskFile(taskId, `Replay output for task ${taskId}, after review.\n`),
+        taskFile(`${taskId}.txt`, `Replay output for task ${taskId}, after review.\n`),
         { type: "text", text: fixReply(taskId) },
       ];
     },
@@ -63,10 +69,12 @@ export const TEAM_SCENARIOS: readonly ScenarioEntry[] = [
     matchesRole: true,
     steps: ({ text, memory }) => {
       const taskId = extractTaskId(text) ?? RESULT_FALLBACK_TASK;
+      const stageId = extractPipelineStageId(text) ?? undefined;
       memory.lastTaskId = taskId;
+      const label = stageId === undefined ? `task ${taskId}` : `task ${taskId} stage ${stageId}`;
       return [
-        taskFile(taskId, `Replay output for task ${taskId}.\n`),
-        { type: "text", text: resultReply(taskId) },
+        taskFile(taskFileFor(taskId, stageId), `Replay output for ${label}.\n`),
+        { type: "text", text: resultReply(taskId, stageId) },
       ];
     },
   },

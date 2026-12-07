@@ -110,6 +110,60 @@ export function startReadyTasks(
     const { planned } = task;
     if (budget.heldAreas.some((held) => areasOverlap(planned.area, held))) continue;
 
+    if (planned.topology === "pipeline") {
+      const stages = planned.stages ?? [];
+      const stageIndex = task.pipeline?.completedStages.length ?? 0;
+      if (stages.length === 0) {
+        actions.push({
+          type: "mark_task",
+          taskId: task.id,
+          status: "escalated",
+          reason: "pipeline task has no stages",
+        });
+        continue;
+      }
+      if (stageIndex >= stages.length) {
+        actions.push({ type: "mark_task", taskId: task.id, status: "awaiting_review" });
+        continue;
+      }
+      const stage = stages[stageIndex]!;
+      const stagePrefs = workerPreferences(
+        run.options.routing,
+        stage,
+        stageIndex === 0 ? task.assignee : null,
+      );
+      if (allPrefsDepleted(stagePrefs, budget.routing)) {
+        actions.push({
+          type: "mark_task",
+          taskId: task.id,
+          status: "escalated",
+          reason: `no provider with quota for ${stage.difficulty} pipeline stage ${stage.id}`,
+        });
+        continue;
+      }
+      if (stopped || budget.freeSlots < 1) {
+        stopped = true;
+        continue;
+      }
+      const prevProfile = task.pipeline?.completedStages.at(-1)?.assignee.profileId;
+      const assignee = pickAssignee(
+        stagePrefs,
+        budget.routing,
+        prevProfile === undefined ? [] : [prevProfile],
+      );
+      if (assignee === null) continue;
+      reserveSessions(budget, [assignee]);
+      budget.heldAreas.push(planned.area);
+      actions.push({
+        type: "start_pipeline_stage",
+        taskId: task.id,
+        stageIndex,
+        stageId: stage.id,
+        assignee,
+      });
+      continue;
+    }
+
     const prefs = workerPreferences(run.options.routing, planned, task.assignee);
     const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
     const reason = escalationReason(task, prefs, ceiling, budget);

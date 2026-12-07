@@ -12,6 +12,8 @@ export function workerCount(planned: PlannedTask): number {
   switch (planned.topology) {
     case "solo":
       return 1;
+    case "pipeline":
+      return 1;
     case "best_of_n":
       return planned.n ?? 2;
     case "debate":
@@ -21,7 +23,7 @@ export function workerCount(planned: PlannedTask): number {
 
 /** Fewest workers that still make the topology meaningful: a comparison needs two sides. */
 export function minimumWorkers(planned: PlannedTask): number {
-  return planned.topology === "solo" ? 1 : 2;
+  return planned.topology === "solo" || planned.topology === "pipeline" ? 1 : 2;
 }
 
 /**
@@ -69,6 +71,8 @@ export function pickWorkers(prefs: ModelRef[], count: number, ctx: RoutingContex
 export function variantFor(planned: PlannedTask, index: number, of: number) {
   switch (planned.topology) {
     case "solo":
+      return null;
+    case "pipeline":
       return null;
     case "best_of_n":
       return { index, of, mode: "attempt" as const };

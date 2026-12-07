@@ -13,6 +13,13 @@ export type TeamAction =
       /** `of` counts the workers staffed now, which can be below the plan's n. */
       variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
     }
+  | {
+      type: "start_pipeline_stage";
+      taskId: string;
+      stageIndex: number;
+      stageId: string;
+      assignee: ModelRef;
+    }
   | { type: "start_judge"; taskId: string; judge: ModelRef }
   | {
       type: "start_reviews";

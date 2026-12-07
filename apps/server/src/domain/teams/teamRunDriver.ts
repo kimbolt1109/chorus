@@ -254,6 +254,11 @@ export class TeamRunDriver {
       } else if (action.type === "start_judge") {
         const task = byId.get(action.taskId);
         if (task) this.workers.dispatchJudge(run, project, task, action.judge, signal, onSettled);
+      } else if (action.type === "start_pipeline_stage") {
+        const task = byId.get(action.taskId);
+        if (task) {
+          this.workers.dispatchPipelineStage(run, project, task, action, signal, onSettled);
+        }
       } else if (action.type === "start_reviews") {
         const task = byId.get(action.taskId);
         if (task) this.reviewMerge.dispatchReviews(run, project, task, action, signal, onSettled);

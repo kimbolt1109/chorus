@@ -217,7 +217,9 @@ export class TeamService implements TeamServicePort {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
 
-    await this.teardownTaskResources(run, task);
+    const keepsStages =
+      task.planned.topology === "pipeline" && (task.pipeline?.completedStages.length ?? 0) > 0;
+    await this.teardownTaskResources(run, task, { keepWorktrees: keepsStages });
     const note = params.note?.trim() ?? "";
     this.persistence.resetTaskForRetry(run.id, task.id, note);
     if (note !== "") this.postUserMessage(run.id, "all", `Retrying "${task.planned.id}": ${note}`);
@@ -363,7 +365,15 @@ export class TeamService implements TeamServicePort {
     this.deps.bridge.revokeAll();
   }
 
-  private async teardownTaskResources(run: TeamRun, task: TeamTask): Promise<void> {
+  /**
+   * Closes the task's threads. A pipeline task retried at a later stage keeps its shared worktree
+   * and branch: the resumed stage continues from the commits the completed stages left there.
+   */
+  private async teardownTaskResources(
+    run: TeamRun,
+    task: TeamTask,
+    options: { keepWorktrees?: boolean } = {},
+  ): Promise<void> {
     const threadIds = [
       ...new Set([...task.workerThreadIds, ...(task.activeThreadId ? [task.activeThreadId] : [])]),
     ];
@@ -376,6 +386,7 @@ export class TeamService implements TeamServicePort {
         threadIds.map((id) => this.deps.threads.closeThreadSession(id).catch(() => undefined)),
       );
     }
+    if (options.keepWorktrees === true) return;
     const project = this.deps.store.getProject(run.projectId);
     if (project !== null) {
       await cleanupThreadWorktrees(

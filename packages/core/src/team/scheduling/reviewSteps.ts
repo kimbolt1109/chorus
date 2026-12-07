@@ -1,9 +1,25 @@
 import { decideReview } from "../review.js";
 import { isReviewCandidate, pickReviewers } from "../routing.js";
+import type { ModelRef } from "../../provider/models.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
 import { allPrefsDepleted } from "./depletion.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { SchedulerInput, TeamAction } from "./teamActions.js";
+
+/**
+ * Pipeline tasks run several stages on different providers; review prefers a provider that did not
+ * author an earlier stage when there are enough eligible providers to choose from.
+ */
+function orderByUnusedProfiles(prefs: ModelRef[], task: TeamTask): ModelRef[] {
+  const used = new Set(
+    (task.pipeline?.completedStages ?? []).map((stage) => stage.assignee.profileId),
+  );
+  if (used.size === 0) return prefs;
+  return [
+    ...prefs.filter((ref) => !used.has(ref.profileId)),
+    ...prefs.filter((ref) => used.has(ref.profileId)),
+  ];
+}
 
 /** A task whose reviewers have all answered: pass it, send it back, or hand it to the user. */
 export function decideReviewedTask(task: TeamTask, options: TeamOptions): TeamAction {
@@ -56,7 +72,12 @@ export function startReviewRound(
     };
   }
 
-  const reviewers = pickReviewers(worker, routing.reviewers, reviewersPerTask, budget.routing);
+  const reviewers = pickReviewers(
+    worker,
+    orderByUnusedProfiles(routing.reviewers, task),
+    reviewersPerTask,
+    budget.routing,
+  );
   if (reviewers.length === 0) {
     const candidates = routing.reviewers.filter((ref) =>
       isReviewCandidate(worker, ref, budget.routing),

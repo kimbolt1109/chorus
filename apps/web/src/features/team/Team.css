@@ -906,3 +906,47 @@
     min-height: var(--h-touch);
   }
 }
+
+/* ---------------------------------------------------------------- */
+/* Pipeline stages: ordered stages of one pipeline task               */
+/* ---------------------------------------------------------------- */
+
+.pipeline-stages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pipeline-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.pipeline-stage__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--text);
+  font-size: var(--fs-2);
+}
+
+.pipeline-stage__head .mono {
+  color: var(--text-3);
+}
+
+.pipeline-stage[data-state="done"] .pipeline-stage__head .mono {
+  color: var(--success);
+}
+
+.pipeline-stage[data-state="running"] .pipeline-stage__head .mono {
+  color: var(--accent);
+}

@@ -23,6 +23,7 @@ import {
   type VariantTracker,
 } from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import { TeamPipelineRunner } from "./teamPipelineRunner.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
@@ -38,11 +39,13 @@ export interface TeamWorkerRunnerDeps {
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
+type StartPipelineStageAction = Extract<TeamAction, { type: "start_pipeline_stage" }>;
 
 /** Runs solo workers and multi-worker variants (`best_of_n` / `debate`), delegating judging. */
 export class TeamWorkerRunner {
   private readonly variants = new Map<string, VariantTracker>();
   private readonly judges: TeamJudgeRunner;
+  private readonly pipeline: TeamPipelineRunner;
 
   constructor(private readonly deps: TeamWorkerRunnerDeps) {
     this.judges = new TeamJudgeRunner({
@@ -54,6 +57,15 @@ export class TeamWorkerRunner {
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
       runImplementer: (run, project, task, assignee, opts) =>
         this.runImplementer(run, project, task, assignee, opts),
+    });
+    this.pipeline = new TeamPipelineRunner({
+      persistence: deps.persistence,
+      threads: deps.threads,
+      providers: deps.providers,
+      git: deps.git,
+      bridge: deps.bridge,
+      pool: deps.pool,
+      getGlobalActiveSessions: deps.getGlobalActiveSessions,
     });
   }
 
@@ -140,6 +152,17 @@ export class TeamWorkerRunner {
     onSettled: () => void,
   ): void {
     this.judges.dispatchJudge(run, project, task, judge, signal, onSettled);
+  }
+
+  dispatchPipelineStage(
+    run: TeamRun,
+    project: Project,
+    task: TeamTask,
+    action: StartPipelineStageAction,
+    signal: AbortSignal,
+    onSettled: () => void,
+  ): void {
+    this.pipeline.dispatchPipelineStage(run, project, task, action, signal, onSettled);
   }
 
   private markTaskRunning(

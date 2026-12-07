@@ -1,0 +1,309 @@
+import {
+  buildWorkerPrompt,
+  clampPermissionMode,
+  pickAssignee,
+  profileHeadroom,
+  TaskResultSchema,
+  workerPreferences,
+  type ModelRef,
+  type PipelineStage,
+  type PipelineProgress,
+  type PipelineStageRecord,
+  type Project,
+  type RoutingContext,
+  type TaskResult,
+  type TeamAction,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
+
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+
+import type { TeamBridge } from "./teamBridge.js";
+import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
+import { runStructuredTurn } from "./teamStructuredTurn.js";
+
+export interface TeamPipelineRunnerDeps {
+  persistence: TeamPersistence;
+  threads: ThreadServicePort;
+  providers: ProviderRegistryPort;
+  git: WorkspaceGit;
+  bridge: TeamBridge;
+  pool: TeamSessionPool;
+  getGlobalActiveSessions: () => Record<string, number>;
+}
+
+type StartPipelineStageAction = Extract<TeamAction, { type: "start_pipeline_stage" }>;
+type StageWorktree = { path: string; branch: string; baseRef: string };
+
+/**
+ * Runs a `pipeline` task one stage at a time in a single shared worktree: every stage commits
+ * before the next one starts, and the task keeps the worktree and its completed stages whenever
+ * a stage fails or the server restarts.
+ */
+export class TeamPipelineRunner {
+  constructor(private readonly deps: TeamPipelineRunnerDeps) {}
+
+  dispatchPipelineStage(
+    run: TeamRun,
+    project: Project,
+    task: TeamTask,
+    action: StartPipelineStageAction,
+    signal: AbortSignal,
+    onSettled: () => void,
+  ): void {
+    const stages = task.planned.stages ?? [];
+    const stage = stages[action.stageIndex];
+    if (stage === undefined || stage.id !== action.stageId) {
+      this.deps.pool.escalateTask(
+        run.id,
+        task.id,
+        `Pipeline stage ${action.stageIndex + 1} (${action.stageId}) is not in the plan`,
+      );
+      onSettled();
+      return;
+    }
+    const choice = resolveStageAssignee(run, stage, action.assignee, this.routingCtx(run));
+    if (choice.kind === "defer") return;
+    if (choice.kind === "escalate") {
+      this.deps.pool.escalateTask(run.id, task.id, choice.reason);
+      onSettled();
+      return;
+    }
+
+    const assignee = choice.assignee;
+    // Marked before the worktree is resolved so a scheduler pass cannot start this stage twice.
+    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      status: "running",
+      attempts: current.attempts + 1,
+      assignee,
+      escalation: null,
+      pipeline: pipelineProgress(current, action.stageIndex),
+    }));
+    this.deps.pool.increment("workers", assignee.profileId);
+    this.deps.pool.track(
+      this.runStage(run, project, task, action, stage, stages, assignee, signal).finally(() => {
+        this.deps.pool.decrement("workers", assignee.profileId);
+        onSettled();
+      }),
+    );
+  }
+
+  private async runStage(
+    run: TeamRun,
+    project: Project,
+    task: TeamTask,
+    action: StartPipelineStageAction,
+    stage: PipelineStage,
+    stages: readonly PipelineStage[],
+    assignee: ModelRef,
+    signal: AbortSignal,
+  ): Promise<void> {
+    try {
+      const worktree = await this.resolveWorktree(run, project, task);
+      if (signal.aborted) return;
+      const previousStages = (task.pipeline?.completedStages ?? []).map((record) => ({
+        stageId: record.stageId,
+        title: record.title,
+        summary: record.result.summary,
+        filesChanged: record.result.filesChanged,
+      }));
+      const opened = this.deps.pool.openAgentThread({
+        runId: run.id,
+        projectId: project.id,
+        taskId: task.id,
+        role: "worker",
+        title: `Stage ${action.stageIndex + 1}/${stages.length} (${stage.title}): ${task.planned.title}`,
+        modelRef: assignee,
+        mode: clampPermissionMode("full", project.defaultMode),
+        worktree,
+      });
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        assignee,
+        activeThreadId: opened.thread.id,
+        workerThreadIds: [...current.workerThreadIds, opened.thread.id],
+        branch: worktree.branch,
+        pipeline: pipelineProgress(current, action.stageIndex, worktree),
+      }));
+
+      const outcome = await runStructuredTurn({
+        threads: this.deps.threads,
+        threadId: opened.thread.id,
+        prompt: buildWorkerPrompt({
+          task: task.planned,
+          goal: run.goal,
+          planSummary: run.plan?.summary ?? run.goal,
+          dependencies: this.deps.pool.dependencySummaries(run.id, task.planned.dependsOn),
+          checkCommand: run.options.checkCommand ?? project.checkCommand,
+          variant: null,
+          pipelineStage: {
+            index: action.stageIndex,
+            total: stages.length,
+            stage,
+            previousStages,
+          },
+        }),
+        tag: "chorus-result",
+        schema: TaskResultSchema,
+        mcpServers: opened.mcpServers,
+        signal,
+        acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(opened.token),
+        clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(opened.token),
+      });
+
+      if (!outcome.ok) {
+        if (!signal.aborted) {
+          this.deps.pool.escalateTask(
+            run.id,
+            task.id,
+            `Pipeline stage "${stage.id}" (${action.stageIndex + 1}/${stages.length}) failed: ${outcome.reason}`,
+          );
+        }
+        return;
+      }
+      await commitIfDirty(
+        this.deps.git,
+        worktree.path,
+        `team(${run.id}): ${task.planned.id} stage ${stage.id}`,
+      );
+      if (signal.aborted) return;
+
+      const record: PipelineStageRecord = {
+        stageId: stage.id,
+        title: stage.title,
+        threadId: opened.thread.id,
+        assignee,
+        result: outcome.value,
+        completedAt: this.deps.persistence.clock(),
+      };
+      const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
+      const completedStages = [...(latest?.pipeline?.completedStages ?? []), record];
+      const final = action.stageIndex + 1 >= stages.length;
+      if (!final) {
+        await this.deps.pool.closeThread(opened.thread.id);
+        this.deps.persistence.postSystem(
+          run.id,
+          `Pipeline stage ${action.stageIndex + 1}/${stages.length} (${stage.title}) finished. The next stage continues in the same worktree.`,
+        );
+      }
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: final ? "awaiting_review" : "ready",
+        attempts: 0,
+        assignee,
+        activeThreadId: opened.thread.id,
+        escalation: null,
+        ...(final ? { result: combineStageResults(completedStages) } : {}),
+        pipeline: pipelineProgress(
+          current,
+          final ? stages.length : action.stageIndex + 1,
+          worktree,
+          completedStages,
+        ),
+      }));
+    } catch (error) {
+      if (!signal.aborted) {
+        this.deps.pool.escalateTask(
+          run.id,
+          task.id,
+          `Pipeline stage "${stage.id}" (${action.stageIndex + 1}/${stages.length}) failed: ${describeError(error)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Reuses the stage worktree from the task's own progress, reattaches it to the task branch when
+   * only the directory is gone, and otherwise creates both for the first stage.
+   */
+  private async resolveWorktree(
+    run: TeamRun,
+    project: Project,
+    task: TeamTask,
+  ): Promise<StageWorktree> {
+    const baseRef = task.pipeline?.baseRef ?? run.baseRef ?? "HEAD";
+    const existingPath = task.pipeline?.worktreePath ?? null;
+    if (
+      existingPath !== null &&
+      task.branch !== null &&
+      (await this.deps.git.isRepository(existingPath))
+    ) {
+      return { path: existingPath, branch: task.branch, baseRef };
+    }
+    if (task.branch !== null) {
+      const { branches } = await this.deps.git.branches(project.path);
+      if (branches.includes(task.branch)) {
+        return this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "", {
+          existingBranch: task.branch,
+        });
+      }
+    }
+    return this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "");
+  }
+
+  private routingCtx(run: TeamRun): RoutingContext {
+    return buildRoutingContext(
+      this.deps.providers.listEntries(),
+      this.deps.getGlobalActiveSessions(),
+      run.options.usageCutoffPercent,
+    );
+  }
+}
+
+/**
+ * Re-verifies the stage's own kind and difficulty against live headroom, mirroring the solo
+ * assignment rule: a busy provider defers the stage, a depleted one hands it to the user.
+ */
+export function resolveStageAssignee(
+  run: TeamRun,
+  stage: PipelineStage,
+  scheduled: ModelRef,
+  ctx: RoutingContext,
+):
+  { kind: "ready"; assignee: ModelRef } | { kind: "defer" } | { kind: "escalate"; reason: string } {
+  const prefs = workerPreferences(run.options.routing, stage);
+  if (profileHeadroom(scheduled.profileId, ctx, scheduled.model) === "available") {
+    return { kind: "ready", assignee: scheduled };
+  }
+  const alternate = pickAssignee(prefs, ctx);
+  if (alternate !== null) return { kind: "ready", assignee: alternate };
+  if (prefs.some((ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "busy")) {
+    return { kind: "defer" };
+  }
+  return {
+    kind: "escalate",
+    reason: `No provider with available quota for ${stage.difficulty} pipeline stage ${stage.id}`,
+  };
+}
+
+/** The task's progress with `currentStageIndex` moved, keeping every completed stage and worktree. */
+function pipelineProgress(
+  task: TeamTask,
+  currentStageIndex: number,
+  worktree?: StageWorktree,
+  completedStages?: PipelineStageRecord[],
+): PipelineProgress {
+  return {
+    currentStageIndex,
+    completedStages: completedStages ?? task.pipeline?.completedStages ?? [],
+    worktreePath: worktree?.path ?? task.pipeline?.worktreePath ?? null,
+    baseRef: worktree?.baseRef ?? task.pipeline?.baseRef ?? null,
+  };
+}
+
+/** The task result a pipeline reports once every stage is done, in stage order. */
+export function combineStageResults(records: readonly PipelineStageRecord[]): TaskResult {
+  return {
+    summary: records
+      .map((record) => `Stage ${record.stageId} (${record.title}): ${record.result.summary}`)
+      .join("\n"),
+    filesChanged: [...new Set(records.flatMap((record) => record.result.filesChanged))],
+    checks: records.flatMap((record) => record.result.checks),
+    openQuestions: records.flatMap((record) => record.result.openQuestions),
+  };
+}

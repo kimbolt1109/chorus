@@ -181,28 +181,46 @@ export class TeamSessionPool {
     task: TeamTask,
     dirSuffix: string,
     branchTag: string,
+    options: { existingBranch?: string } = {},
   ): Promise<{ path: string; branch: string; baseRef: string }> {
     const integrationPath = await this.deps.integration.ensureIntegrationWorktree(
       run,
       project.path,
     );
     const head = (await this.deps.git.headCommit(integrationPath)) ?? run.baseRef ?? "HEAD";
-    const uid = this.deps.persistence
-      .idGenerator()
-      .replace(/[^a-z0-9]/gi, "")
-      .slice(0, 8);
-    const branch = branchNameFor("task", `${task.planned.id}${branchTag}`, uid);
+    const uid = this.worktreeUid();
     const wtPath = join(
       this.deps.worktreesDir,
       `team-${run.id}`,
       `${task.planned.id}-${dirSuffix}-${uid}`,
     );
+    if (options.existingBranch !== undefined) {
+      await this.deps.git.createWorktree(project.path, {
+        path: wtPath,
+        branch: options.existingBranch,
+        baseRef: options.existingBranch,
+        existingBranch: true,
+      });
+      return {
+        path: wtPath,
+        branch: options.existingBranch,
+        baseRef: task.pipeline?.baseRef ?? head,
+      };
+    }
+    const branch = branchNameFor("task", `${task.planned.id}${branchTag}`, uid);
     await this.deps.git.createWorktree(project.path, {
       path: wtPath,
       branch,
       baseRef: head,
     });
     return { path: wtPath, branch, baseRef: head };
+  }
+
+  private worktreeUid(): string {
+    return this.deps.persistence
+      .idGenerator()
+      .replace(/[^a-z0-9]/gi, "")
+      .slice(0, 8);
   }
 
   removeWorktreeSafely(projectPath: string, worktreePath: string): Promise<void> {

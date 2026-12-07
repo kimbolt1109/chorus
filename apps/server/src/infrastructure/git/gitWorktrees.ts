@@ -13,13 +13,18 @@ const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
 /**
  * Adds a worktree on a new branch cut from `baseRef`. The branch tracks nothing, even when the base
  * is a remote branch such as origin/main, so a later push cannot land on the base.
+ * With `existingBranch`, the worktree checks out that branch where it already is, so a resumed
+ * pipeline stage finds the earlier stage commits in the same branch.
  */
 export async function createWorktree(
   git: ToolRunner,
   repoCwd: string,
-  options: { path: string; branch: string; baseRef: string },
+  options: { path: string; branch: string; baseRef: string; existingBranch?: boolean },
 ): Promise<void> {
-  if (options.baseRef === "" || options.baseRef.startsWith("-")) {
+  if (
+    options.existingBranch !== true &&
+    (options.baseRef === "" || options.baseRef.startsWith("-"))
+  ) {
     throw new ValidationError(`"${options.baseRef}" is not a valid base ref`);
   }
   const branch = await git.run(["check-ref-format", "--branch", options.branch], {
@@ -28,6 +33,12 @@ export async function createWorktree(
   });
   if (branch.code !== 0) {
     throw new ValidationError(`"${options.branch}" is not a valid branch name`);
+  }
+  if (options.existingBranch === true) {
+    await git.run(["worktree", "add", "--", resolve(repoCwd, options.path), options.branch], {
+      cwd: repoCwd,
+    });
+    return;
   }
   await git.run(
     [

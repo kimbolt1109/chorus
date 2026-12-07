@@ -40,6 +40,16 @@ function statusTone(
   return undefined;
 }
 
+/** `Stage 2/3` for a pipeline task, counting the stage it is on, or is about to start. */
+export function stageProgressLabel(task: TeamTask): string | null {
+  const stages = task.planned.stages;
+  if (task.planned.topology !== "pipeline" || stages === undefined || stages.length === 0) {
+    return null;
+  }
+  const completed = task.pipeline?.completedStages.length ?? 0;
+  return `Stage ${Math.min(completed + 1, stages.length)}/${stages.length}`;
+}
+
 /** Computes topological layers and SVG bezier edges for the task dependency graph. */
 export function buildDagLayout(
   tasks: readonly TeamTask[],
@@ -190,11 +200,12 @@ export function TaskDag({
 
         {nodes.map(({ task, x, y, width: w, height: h }) => {
           const provider = providers.find((entry) => entry.profile.id === task.assignee?.profileId);
+          const stageProgress = stageProgressLabel(task);
           const depsText =
             task.planned.dependsOn.length > 0
               ? `, depends on ${task.planned.dependsOn.join(", ")}`
               : "";
-          const label = `${task.planned.id}: ${task.planned.title}, ${taskStatusLabel(task.status)}${depsText}`;
+          const label = `${task.planned.id}: ${task.planned.title}, ${taskStatusLabel(task.status)}${stageProgress === null ? "" : `, ${stageProgress.toLowerCase()}`}${depsText}`;
           return (
             <button
               key={task.id}
@@ -207,6 +218,7 @@ export function TaskDag({
             >
               <span className="dag__node-top">
                 <span className="task__id mono">{task.planned.id}</span>
+                {stageProgress !== null && <Badge variant="accent">{stageProgress}</Badge>}
                 {!compact && (
                   <Badge variant={statusTone(task.status)}>{taskStatusLabel(task.status)}</Badge>
                 )}

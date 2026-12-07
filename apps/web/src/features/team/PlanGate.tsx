@@ -236,11 +236,18 @@ export function PlanGate({
 
                         <div className="plan__sub">
                           <Badge variant="outline">{planned.kind}</Badge>
-                          <Badge variant={planned.topology === "solo" ? undefined : "accent"}>
-                            {planned.topology === "best_of_n"
-                              ? `best of ${planned.n ?? 2}`
-                              : planned.topology}
-                          </Badge>
+                          {planned.topology !== "pipeline" && (
+                            <Badge variant={planned.topology === "solo" ? undefined : "accent"}>
+                              {planned.topology === "best_of_n"
+                                ? `best of ${planned.n ?? 2}`
+                                : planned.topology}
+                            </Badge>
+                          )}
+                          {planned.topology === "pipeline" && planned.stages !== undefined && (
+                            <Badge variant="accent">
+                              pipeline · {planned.stages.length} stages
+                            </Badge>
+                          )}
                           {planned.dependsOn.length > 0 && (
                             <span>After {planned.dependsOn.join(", ")}</span>
                           )}
@@ -336,6 +343,23 @@ export function PlanGate({
                               ))}
                             </ul>
                           </div>
+                          {planned.topology === "pipeline" && planned.stages !== undefined && (
+                            <div>
+                              <h4>Stages</h4>
+                              <ol className="pipeline-stages">
+                                {planned.stages.map((stage, stageIndex) => (
+                                  <li className="pipeline-stage" key={stage.id}>
+                                    <span className="pipeline-stage__head">
+                                      <span className="mono">{stageIndex + 1}</span>
+                                      <span>{stage.title}</span>
+                                      <Badge variant="outline">{stage.kind}</Badge>
+                                      <span className="faint">{stage.difficulty}</span>
+                                    </span>
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

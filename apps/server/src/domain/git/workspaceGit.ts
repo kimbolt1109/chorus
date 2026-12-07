@@ -61,10 +61,11 @@ export interface WorkspaceGit {
    * kept whole first (up to 41 characters for `thread` and 43 for `team` and `task`, so a
    * 36-character UUID always fits) and the slug is trimmed to the remaining room (at least 4
    * characters, falling back to "work").
+   * With `existingBranch`, the worktree checks out that branch as it is (no `-b`, no `baseRef`).
    */
   createWorktree(
     repoCwd: string,
-    options: { path: string; branch: string; baseRef: string },
+    options: { path: string; branch: string; baseRef: string; existingBranch?: boolean },
   ): Promise<void>;
   /** Force, then prune. */
   removeWorktree(repoCwd: string, path: string): Promise<void>;

@@ -18,7 +18,7 @@ import {
   renderResult,
   renderTask,
 } from "./promptSections.js";
-import type { PlannedTask, ReviewIssue, TaskResult, TeamPlan } from "./teamPlan.js";
+import type { PipelineStage, PlannedTask, ReviewIssue, TaskResult, TeamPlan } from "./teamPlan.js";
 
 function describeModel(ref: ModelRef): string {
   return ref.effort === undefined ? ref.model : `${ref.model}, ${ref.effort} effort`;
@@ -48,7 +48,7 @@ const PLAN_RULES = [
   'Acceptance items are checkable by a reviewer who reads the diff: concrete, observable statements such as "fetchWithRetry does not retry a 404", never "code is clean". Every task has at least one.',
   '"kind" is one of implement, research, test, docs.',
   "Difficulty guide: easy = mechanical or one file; medium = one feature in a few files; hard = cross-cutting or tricky logic; hardest = a novel algorithm, concurrency or security. Chorus assigns the model from the difficulty, so rate it honestly.",
-  'Topology guide: use "solo" by default. Use "best_of_n" with "n" of 2 or 3 only for hardest or ambiguous tasks: several workers attempt it and a judge picks the best. Use "debate" when the approach is unclear: two workers propose approaches without writing code, a judge combines them, and one worker implements the result.',
+  'Topology guide: use "solo" by default. Use "best_of_n" with "n" of 2 or 3 only for hardest or ambiguous tasks: several workers attempt it and a judge picks the best. Use "debate" when the approach is unclear: two workers propose approaches without writing code, a judge combines them, and one worker implements the result. Use "pipeline" to run 2 to 6 sequential "stages" on a single task worktree, for example research/design, then implement, then test/docs: each stage is routed by its own "kind" and "difficulty", receives the earlier stages\u2019 outputs automatically, and the finished task goes to the usual cross-provider review. A pipeline task must define "stages" with unique ids, and its own "kind", "difficulty" and "brief" describe the task as a whole.',
   '"summary" is a short overview of the plan. "risks" lists what could go wrong or what the user should know; use an empty list when there is nothing.',
 ];
 
@@ -93,6 +93,44 @@ export interface WorkerPromptInput {
   dependencies: Array<{ id: string; title: string; summary: string }>;
   checkCommand: string | null;
   variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
+  pipelineStage?: {
+    index: number;
+    total: number;
+    stage: PipelineStage;
+    previousStages: Array<{
+      stageId: string;
+      title: string;
+      summary: string;
+      filesChanged: string[];
+    }>;
+  };
+}
+
+function renderPipelineStage(
+  pipelineStage: NonNullable<WorkerPromptInput["pipelineStage"]>,
+  task: PlannedTask,
+): string {
+  const { stage, index, total, previousStages } = pipelineStage;
+  const earlier =
+    previousStages.length === 0
+      ? "This is the first stage, so the worktree holds no earlier stage commits."
+      : `Earlier stages committed their work in this same worktree:\n${previousStages
+          .map(
+            (previous) =>
+              `- ${previous.title} (${previous.stageId}): ${previous.summary}\n  Files changed: ${
+                previous.filesChanged.length === 0 ? "(none)" : previous.filesChanged.join(", ")
+              }`,
+          )
+          .join("\n")}`;
+  const acceptance = stage.acceptance ?? task.acceptance;
+  return [
+    `Pipeline stage ${index + 1} of ${total}: ${stage.title} (${stage.id})`,
+    safeUserText(earlier),
+    `This stage's brief:\n${safeUserText(stage.brief)}`,
+    `This stage's acceptance:\n${renderNumbered(acceptance)}`,
+    `The parent task's acceptance still applies:\n${renderNumbered(task.acceptance)}`,
+    "Build on the existing commits in this shared task worktree. Leave your changes uncommitted: Chorus commits them when the stage completes, and the next stage continues from there.",
+  ].join("\n\n");
 }
 
 function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): string {
@@ -140,6 +178,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     `Overall goal (context only; other agents handle the rest):\n${safeUserText(input.goal)}`,
     `Plan summary:\n${safeUserText(input.planSummary)}`,
     renderDependencies(input.dependencies),
+    input.pipelineStage === undefined ? null : renderPipelineStage(input.pipelineStage, input.task),
     renderTask(input.task),
     renderVariant(input.variant),
     `Rules:\n${renderNumbered(workerRules(input))}`,

@@ -195,3 +195,47 @@ test("escalates when the only reviewer shares the worker's provider", async ({ p
   ).toBeVisible();
   await expect(page.getByRole("region", { name: "Final approval" })).toHaveCount(0);
 });
+
+test("runs a multi-stage pipeline task through plan and final gates", async ({ page }, info) => {
+  const repoPath = createGitRepo(info);
+  await openApp(page);
+  await addProject(page, repoPath, "Pipeline workspace");
+  await configureReplayTeamDefaults(page, 0);
+  const planGate = await proposeTeamPlan(
+    page,
+    "Pipeline workspace",
+    "Write and verify the staged pipeline deliverable",
+  );
+
+  await expect(planGate).toBeVisible({ timeout: 45_000 });
+  await expect(planGate.getByText("pipeline · 2 stages")).toBeVisible();
+  await planGate.getByRole("button", { name: "Approve plan" }).click();
+
+  for (const stage of ["Stage 1/2", "Stage 2/2"]) {
+    await page.getByRole("link", { name: new RegExp(`${stage}.*Needs approval`) }).click();
+    await page.getByRole("button", { name: "Allow once" }).click();
+    await page.goBack();
+  }
+
+  const finalGate = page.getByRole("region", { name: "Final approval" });
+  await expect(finalGate).toBeVisible({ timeout: 90_000 });
+  await finalGate.getByRole("button", { name: "Keep branch" }).click();
+  await expect(page.getByRole("main").getByText("Completed", { exact: true })).toBeVisible();
+
+  // The task board only renders outside the gates, so the dialog opens on the finished run and
+  // still shows the two completed stage threads the shared worktree produced.
+  await page
+    .getByRole("button", { name: /staged-feature/ })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Draft and polish the deliverable" });
+  await expect(dialog.getByRole("heading", { name: "Pipeline stages" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Open stage thread" })).toHaveCount(2);
+  await expect(dialog.getByText("Draft outline", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Polish deliverable", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Done", { exact: true })).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await page.reload();
+  await expect(page.getByText(/Integration branch kept/)).toBeVisible();
+});

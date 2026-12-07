@@ -14,9 +14,23 @@ export const TaskKindSchema = z.enum(["implement", "research", "test", "docs"]);
  * - solo:      one worker, then review.
  * - best_of_n: n workers on different providers attempt it; a judge picks the winner, then review.
  * - debate:    two workers propose approaches (no code), a judge synthesizes, one worker implements.
+ * - pipeline:  one worker runs the task's `stages` in order in a single shared worktree, then review.
  */
-export const TopologySchema = z.enum(["solo", "best_of_n", "debate"]);
+export const TopologySchema = z.enum(["solo", "best_of_n", "debate", "pipeline"]);
 export type Topology = z.infer<typeof TopologySchema>;
+
+export const PipelineStageSchema = z.object({
+  /** Short slug, unique within the task's stages. */
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  title: z.string().min(1).max(120),
+  /** Instructions for this stage; receives prior completed stage summaries automatically. */
+  brief: z.string().min(1).max(20_000),
+  kind: TaskKindSchema,
+  difficulty: DifficultySchema,
+  /** Optional stage-specific verification criteria. */
+  acceptance: z.array(z.string().min(1)).optional(),
+});
+export type PipelineStage = z.infer<typeof PipelineStageSchema>;
 
 export const PlannedTaskSchema = z.object({
   /** Short slug, unique in the plan: lowercase letters, digits and dashes. */
@@ -32,6 +46,8 @@ export const PlannedTaskSchema = z.object({
   topology: TopologySchema,
   /** Workers for best_of_n (2-4); ignored otherwise. */
   n: z.number().int().min(2).max(4).optional(),
+  /** Ordered stages for `pipeline` topology (2-6 stages); ignored for other topologies. */
+  stages: z.array(PipelineStageSchema).min(2).max(6).optional(),
   /** Checkable statements a reviewer verifies. */
   acceptance: z.array(z.string().min(1)).min(1),
 });
@@ -57,6 +73,21 @@ export function validateTeamPlan(plan: TeamPlan): TeamPlanValidation {
     byId.set(task.id, task);
   }
   for (const task of plan.tasks) {
+    if (task.topology === "pipeline") {
+      if (task.stages === undefined || task.stages.length < 2) {
+        return { ok: false, reason: `pipeline task "${task.id}" must define at least 2 stages` };
+      }
+      const stageIds = new Set<string>();
+      for (const stage of task.stages) {
+        if (stageIds.has(stage.id)) {
+          return {
+            ok: false,
+            reason: `pipeline task "${task.id}" has duplicate stage id "${stage.id}"`,
+          };
+        }
+        stageIds.add(stage.id);
+      }
+    }
     for (const dep of task.dependsOn) {
       if (dep === task.id) return { ok: false, reason: `task "${task.id}" depends on itself` };
       if (!byId.has(dep)) {
