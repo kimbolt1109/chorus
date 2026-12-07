@@ -63,6 +63,12 @@ const SubagentStepSchema = z.object({
   text: z.string(),
 });
 const DelayStepSchema = z.object({ type: z.literal("delay"), ms: z.number().int().nonnegative() });
+const TokensStepSchema = z.object({
+  type: z.literal("tokens"),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  cachedInputTokens: z.number().int().nonnegative().optional(),
+});
 const FailStepSchema = z.object({ type: z.literal("fail"), failure: FailureSchema });
 const UsageLimitStepSchema = z.object({
   type: z.literal("usage_limit"),
@@ -79,6 +85,7 @@ export const ReplayStepSchema = z.discriminatedUnion("type", [
   QuestionStepSchema,
   SubagentStepSchema,
   DelayStepSchema,
+  TokensStepSchema,
   FailStepSchema,
   UsageLimitStepSchema,
 ]);

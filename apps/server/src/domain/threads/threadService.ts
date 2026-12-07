@@ -25,6 +25,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
 import type {
+  ActiveThreadSession,
   CreateTeamThreadOptions,
   TeamTurnOptions,
   TeamTurnOutcome,
@@ -537,6 +538,18 @@ export class ThreadService implements ThreadServicePort {
 
   closeThreadSession(threadId: string): Promise<void> {
     return this.sessions.closeSession(threadId);
+  }
+
+  listActiveSessions(): ActiveThreadSession[] {
+    return this.sessions.listActiveSessions().map((session) => {
+      const thread = this.store.getThread(session.id);
+      const title = thread?.title ?? "";
+      return {
+        id: session.id,
+        label: title === "" ? session.id : title,
+        profileId: session.profileId ?? thread?.profileId ?? "",
+      };
+    });
   }
 
   recoverOnStartup(): void {

@@ -93,6 +93,8 @@
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --press-scale: 0.96;
+  /* Panel open/close duration; Preferences sets it inline, reduced motion wins */
+  --panel-motion-ms: 160ms;
 }
 
 /* ------------------------------------------------------------------ */
@@ -314,5 +316,7 @@
     --dur-fast: 0.01ms;
     --dur-base: 0.01ms;
     --dur-slow: 0.01ms;
+    /* Preferences sets --panel-motion-ms inline, so this must win outright */
+    --panel-motion-ms: 0.01ms !important;
   }
 }

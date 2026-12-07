@@ -5,6 +5,7 @@ export type Route =
   | { name: "thread"; threadId: string }
   | { name: "team"; runId: string }
   | { name: "workflows"; tab?: WorkflowsTab }
+  | { name: "usage" }
   | { name: "settings"; section?: string }
   | { name: "pair"; code?: string }
   | { name: "components" }
@@ -29,6 +30,7 @@ export function parseRoute(pathname: string, search = ""): Route {
       ? { name: "workflows", tab: id }
       : { name: "notFound" };
   }
+  if (page === "usage" && id === undefined) return { name: "usage" };
   if (page === "settings" && id !== "") return { name: "settings", section: id };
   if (page === "pair" && rawId === undefined) {
     const code = new URLSearchParams(search).get("code")?.trim() || undefined;

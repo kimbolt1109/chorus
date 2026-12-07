@@ -147,6 +147,22 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX schedule_deliveries_by_task ON schedule_deliveries (task_id, at);
   CREATE INDEX schedule_deliveries_by_time ON schedule_deliveries (at);
   `,
+  `
+  CREATE TABLE usage_records (
+    id TEXT PRIMARY KEY,
+    recorded_at TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    provider_kind TEXT NOT NULL,
+    model TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cached_input_tokens INTEGER NOT NULL
+  );
+  CREATE INDEX usage_records_by_time ON usage_records (recorded_at);
+  CREATE INDEX usage_records_by_profile ON usage_records (profile_id, recorded_at);
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {

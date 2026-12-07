@@ -28,6 +28,13 @@ export interface TeamTurnOptions {
   signal?: AbortSignal;
 }
 
+/** One thread holding a live provider session, as the Maintenance panel lists it. */
+export interface ActiveThreadSession {
+  id: string;
+  label: string;
+  profileId: string;
+}
+
 export interface TeamTurnOutcome {
   runId: string;
   status: "completed" | "interrupted" | "failed";
@@ -85,6 +92,8 @@ export interface ThreadServicePort {
     options?: TeamTurnOptions,
   ): Promise<TeamTurnOutcome>;
   closeThreadSession(threadId: string): Promise<void>;
+  /** Threads holding a live provider session right now, for the Maintenance panel. */
+  listActiveSessions(): ActiveThreadSession[];
 
   recoverOnStartup(): void;
   shutdown(): Promise<void>;

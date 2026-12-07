@@ -5,7 +5,7 @@ import { Showcase } from "@/features/components/Showcase";
 import { createDemoSocket } from "@/features/demo/createDemoSocket";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import type { PaletteAction } from "@/features/palette/paletteResults";
-import { useShortcut } from "@/features/palette/useShortcut";
+import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
 import type { PanelTab } from "@/features/panel/Panel";
 import { navigate } from "@/features/routing/routes";
 import { useRoute } from "@/features/routing/useRoute";
@@ -23,7 +23,7 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useTheme } from "@/features/theme/useTheme";
-import { newThreadBinding } from "@/lib/keyboard";
+import { bindingForCommand } from "@/lib/keybindings";
 import { createRpcClient, type RpcClient } from "@/lib/rpc/createRpcClient";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
@@ -48,7 +48,7 @@ function Workspace() {
   const toast = useToast();
   const { data: shell } = useShell();
   const { theme } = useTheme();
-  const { updatePreferences } = usePreferences();
+  const { preferences, updatePreferences } = usePreferences();
   const compact = useCompactLayout();
   const sidebar = useSidebar(compact, pathname);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -58,7 +58,7 @@ function Workspace() {
   >(null);
   const [startScratch, setStartScratch] = useState(false);
   const [worktreeSource, setWorktreeSource] = useState<Thread>();
-  const newThreadShortcut = newThreadBinding();
+  const newThreadShortcut = bindingForCommand("chat.new", preferences.keybindings) ?? "";
   const close = () => setOverlay(null);
   const newThread = () => {
     setWorktreeSource(undefined);
@@ -96,21 +96,25 @@ function Workspace() {
     });
   };
   const settings = () => navigate("/settings");
+  const openUsage = () => navigate("/usage");
 
-  useShortcut("Mod+K", () => setOverlay((current) => (current === "palette" ? null : "palette")), {
-    global: true,
-    blockWhileBusy: true,
-  });
-  useShortcut(newThreadShortcut, newThread, { global: true, blockWhileBusy: true });
-  useShortcut("Mod+Shift+N", newTeamRun, { global: true, blockWhileBusy: true });
-  useShortcut(
-    "Mod+,",
+  useCommandShortcut(
+    "palette.open",
+    () => setOverlay((current) => (current === "palette" ? null : "palette")),
+    { global: true, blockWhileBusy: true },
+  );
+  useCommandShortcut("chat.new", newThread, { global: true, blockWhileBusy: true });
+  useCommandShortcut("team.new", newTeamRun, { global: true, blockWhileBusy: true });
+  useCommandShortcut(
+    "settings.open",
     () => {
       close();
       settings();
     },
     { global: true, blockWhileBusy: true },
   );
+  useCommandShortcut("usage.open", openUsage, { global: true, blockWhileBusy: true });
+  useCommandShortcut("theme.cycle", toggleTheme, { global: true });
 
   const activeThreadId = route.name === "thread" ? route.threadId : undefined;
   const activeThread = shell?.threads.find(({ id }) => id === activeThreadId);
@@ -174,6 +178,13 @@ function Workspace() {
       run: toggleTheme,
     },
     { id: "settings", title: "Open settings", icon: "sliders", shortcut: "Mod+,", run: settings },
+    {
+      id: "usage",
+      title: "Open usage",
+      icon: "clock",
+      shortcut: bindingForCommand("usage.open", preferences.keybindings) ?? undefined,
+      run: openUsage,
+    },
     { id: "sidebar", title: "Toggle sidebar", icon: "menu", shortcut: "Mod+B", run: toggleSidebar },
   ];
   const preferredProjectId =

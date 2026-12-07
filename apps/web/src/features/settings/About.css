@@ -1,0 +1,97 @@
+/* About: version card and the curated open-source attribution list. */
+
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.about__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+.about__head h3 {
+  font-size: var(--fs-5);
+}
+
+.about__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+
+.about__licenses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.about__licenses h3 {
+  font-size: var(--fs-4);
+}
+
+.about__licenses ul {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  list-style: none;
+}
+
+.about__licenses li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 44px;
+  padding: var(--sp-3) var(--sp-6);
+  font-size: var(--fs-2);
+}
+
+.about__licenses li + li {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.about__name {
+  font-weight: var(--fw-medium);
+}
+
+.about__license {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+}
+
+.about__link {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+}
+
+.about__link:hover,
+.about__link:focus-visible {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+@media (max-width: 819px) {
+  .about__link {
+    width: var(--h-touch);
+    height: var(--h-touch);
+  }
+}

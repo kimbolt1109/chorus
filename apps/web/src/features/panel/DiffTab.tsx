@@ -2,6 +2,7 @@ import type { RpcResult } from "@chorus/core";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { addComposerReference } from "@/features/thread/composerDraftBus";
+import { usePreferences } from "@/features/sync/usePreferences";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Button } from "@/ui/controls/Button";
 import { Input } from "@/ui/controls/Input";
@@ -49,9 +50,10 @@ export function DiffTab({
   onFileCount?(count: number | undefined): void;
 }) {
   const toast = useToast();
+  const { preferences } = usePreferences();
   const [scope, setScope] = useState<DiffScope>("thread");
-  const [layout, setLayout] = useState<"unified" | "split">("unified");
-  const [hideWhitespace, setHideWhitespace] = useState(false);
+  const [layout, setLayout] = useState<"unified" | "split">(preferences.diffLayout);
+  const [hideWhitespace, setHideWhitespace] = useState(preferences.diffHideWhitespace);
   const [filter, setFilter] = useState("");
   const [baseRef, setBaseRef] = useState<string | null>(null);
   const [files, setFiles] = useState<DiffFile[] | null>(null);

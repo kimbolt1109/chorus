@@ -12,7 +12,7 @@ import { badgeForProfile } from "@/ui/display/ProviderBadge";
 import type { IconName } from "@/ui/icons/Icon";
 
 export type SlashCommandId =
-  "plan" | "ask" | "edits" | "full" | "fork" | "clear" | "diff" | "terminal";
+  "plan" | "ask" | "edits" | "full" | "fork" | "clear" | "diff" | "terminal" | "usage-limits";
 
 export interface SlashCommand {
   id: SlashCommandId;
@@ -55,6 +55,12 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { id: "clear", name: "/clear", description: "Clear draft text and attachments", icon: "x" },
   { id: "diff", name: "/diff", description: "Open the Diff panel", icon: "branch" },
   { id: "terminal", name: "/terminal", description: "Open the Terminal panel", icon: "terminal" },
+  {
+    id: "usage-limits",
+    name: "/usage-limits",
+    description: "Show this provider's quota windows here",
+    icon: "clock",
+  },
 ];
 
 export interface ComposerTrigger {
@@ -142,6 +148,21 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The inline `/usage-limits` line: this thread's provider windows, never a turn. */
+export function usageLimitsSummary(entry: ProviderEntry | undefined): string {
+  if (entry === undefined) return "No provider is selected for this thread.";
+  const windows = entry.quota?.windows ?? [];
+  if (windows.length === 0) {
+    return `${entry.profile.label} reports no usage windows yet. Refresh its quota in Settings.`;
+  }
+  const parts = windows.map((window) => {
+    const reset =
+      window.resetsAt === null ? "" : ` (resets ${new Date(window.resetsAt).toLocaleTimeString()})`;
+    return `${window.label} ${Math.round(window.usedPercent)}%${reset}`;
+  });
+  return `${entry.profile.label}: ${parts.join(" · ")}`;
 }
 
 export async function uploadAttachment(file: File, token: string): Promise<Attachment> {

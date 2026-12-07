@@ -267,3 +267,17 @@
     min-height: var(--h-touch);
   }
 }
+
+/* Inline /usage-limits status notice above the composer. */
+.composer__notice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-2);
+}
+
+.composer__notice p {
+  flex: 1;
+  min-width: 0;
+}

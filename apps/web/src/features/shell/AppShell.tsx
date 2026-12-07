@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react
 import type { ShellSnapshot, Thread } from "@chorus/core";
 
 import { Panel, type PanelTab } from "@/features/panel/Panel";
-import { useShortcut } from "@/features/palette/useShortcut";
+import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
 import type { Route } from "@/features/routing/routes";
+import { usePreferences } from "@/features/sync/usePreferences";
+import { bindingForCommand } from "@/lib/keybindings";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
@@ -49,11 +51,30 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   thread: "Thread",
   team: "Team run",
   workflows: "Workflows",
+  usage: "Usage",
   settings: "Settings",
   pair: "Pair device",
   components: "Components",
   notFound: "Page not found",
 };
+
+const REGION_IDS = ["chorus-sidebar", "main-content", "chorus-panel"] as const;
+
+/** Cycles focus across the visible landmark regions, sidebar → main → panel. */
+function focusRegion(delta: 1 | -1) {
+  const regions = REGION_IDS.map((id) => document.getElementById(id)).filter(
+    (element): element is HTMLElement => element !== null && !element.hasAttribute("hidden"),
+  );
+  if (regions.length === 0) return;
+  const index = regions.findIndex((region) => region.contains(document.activeElement));
+  const from = index < 0 ? (delta === 1 ? -1 : 0) : index;
+  const next = regions[(from + delta + regions.length) % regions.length];
+  if (next === undefined) return;
+  const focusable = next.querySelector<HTMLElement>(
+    "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
+  );
+  (focusable ?? next).focus();
+}
 
 export function AppShell({
   shell,
@@ -79,6 +100,7 @@ export function AppShell({
   toggleTheme,
 }: ShellProps) {
   const now = useActivityClock();
+  const { preferences } = usePreferences();
   const panelToggle = useRef<HTMLButtonElement>(null);
   const [promoting, setPromoting] = useState(false);
   const { sidebarWidth, setSidebarWidth, panelWidth, setPanelWidth } = usePaneSizes();
@@ -86,9 +108,14 @@ export function AppShell({
   const panelAllowed = route.name === "home" || route.name === "thread";
   const showPanel = panelOpen && panelAllowed;
   const showConnectionBanner = route.name !== "pair";
+  const usageShortcut = bindingForCommand("usage.open", preferences.keybindings) ?? "";
 
-  useShortcut("Mod+B", toggleSidebar);
-  useShortcut("Mod+Shift+D", togglePanel, { enabled: panelAllowed });
+  useCommandShortcut("sidebar.toggle", toggleSidebar);
+  useCommandShortcut("panel.toggle", togglePanel, { enabled: panelAllowed });
+  useCommandShortcut("navigation.back", () => history.back(), { global: true });
+  useCommandShortcut("navigation.forward", () => history.forward(), { global: true });
+  useCommandShortcut("focus.nextRegion", () => focusRegion(1), { global: true });
+  useCommandShortcut("focus.prevRegion", () => focusRegion(-1), { global: true });
 
   const selectedThread =
     route.name === "thread" ? shell?.threads.find(({ id }) => id === route.threadId) : undefined;
@@ -102,35 +129,52 @@ export function AppShell({
   const projectId = selectedThread
     ? selectedThread.projectId
     : (selectedTeam?.projectId ?? shell?.projects[0]?.id ?? null);
+  const needsApproval = shell?.threads.some((thread) => thread.status === "waiting") ?? false;
+  const selectedWorking =
+    selectedThread?.status === "running" ||
+    selectedThread?.status === "starting" ||
+    selectedThread?.status === "waiting";
+  const titleStatus = !preferences.windowTitlePrefix
+    ? ""
+    : needsApproval
+      ? "[Needs approval] "
+      : selectedWorking
+        ? "[Working] "
+        : "";
 
   useEffect(() => {
+    let base = "Chorus";
     switch (route.name) {
       case "home":
-        document.title = "Chorus";
+        base = "Chorus";
         break;
       case "thread":
-        document.title = selectedThread?.title ? `${selectedThread.title} — Chorus` : "Chorus";
+        base = selectedThread?.title ? `${selectedThread.title} — Chorus` : "Chorus";
         break;
       case "team":
-        document.title = selectedTeam?.goal ? `${selectedTeam.goal} — Chorus` : "Team run — Chorus";
+        base = selectedTeam?.goal ? `${selectedTeam.goal} — Chorus` : "Team run — Chorus";
         break;
       case "settings":
-        document.title = "Settings — Chorus";
+        base = "Settings — Chorus";
         break;
       case "workflows":
-        document.title = "Workflows — Chorus";
+        base = "Workflows — Chorus";
+        break;
+      case "usage":
+        base = "Usage — Chorus";
         break;
       case "pair":
-        document.title = "Pair device — Chorus";
+        base = "Pair device — Chorus";
         break;
       case "components":
-        document.title = "Components — Chorus";
+        base = "Components — Chorus";
         break;
       case "notFound":
-        document.title = "Page not found — Chorus";
+        base = "Page not found — Chorus";
         break;
     }
-  }, [route.name, selectedThread?.title, selectedTeam?.goal]);
+    document.title = titleStatus + base;
+  }, [route.name, selectedThread?.title, selectedTeam?.goal, titleStatus]);
 
   function onNavigate() {
     if (compact) closeSidebar();
@@ -164,6 +208,7 @@ export function AppShell({
         newScratchThread={newScratchThread}
         newThreadInWorktree={newThreadInWorktree}
         newThreadShortcut={newThreadShortcut}
+        usageShortcut={usageShortcut}
         addProject={addProject}
         newTeamRun={newTeamRun}
         openPalette={openPalette}

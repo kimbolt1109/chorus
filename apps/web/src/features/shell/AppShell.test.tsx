@@ -17,13 +17,14 @@ afterEach(() => {
 
 type Request = Extract<ClientFrame, { t: "req" }>;
 
-it("provides a skip link, updates document.title per route, and auto-hides the right panel on team/settings/pair", async () => {
+it("provides a skip link, prefixes document.title with needs approval, and auto-hides the right panel on team/settings/pair", async () => {
   const user = demo();
   expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe(
     "#main-content",
   );
   expect(document.getElementById("main-content")?.tagName).toBe("MAIN");
-  expect(document.title).toBe("Chorus");
+  // The demo shell has a thread waiting on an approval, so the prefix applies.
+  await waitFor(() => expect(document.title).toBe("[Needs approval] Chorus"));
 
   // Open right panel on workspace home
   await user.click(screen.getByRole("button", { name: "Right panel" }));
@@ -37,11 +38,11 @@ it("provides a skip link, updates document.title per route, and auto-hides the r
   expect(document.title).toContain("— Chorus");
 
   act(() => navigate("/settings"));
-  expect(document.title).toBe("Settings — Chorus");
+  expect(document.title).toBe("[Needs approval] Settings — Chorus");
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 
   act(() => navigate("/pair"));
-  expect(document.title).toBe("Pair device — Chorus");
+  expect(document.title).toBe("[Needs approval] Pair device — Chorus");
   expect(screen.getByRole("heading", { name: "Pair this device" })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 });

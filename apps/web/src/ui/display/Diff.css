@@ -214,3 +214,46 @@
 .diffstat .del {
   color: var(--diff-del-fg);
 }
+
+/*
+  Colorblind diff palette: added lines read high-contrast blue and removed lines
+  read orange/amber. Dark first, then the light overrides at higher specificity
+  so the order the two stylesheets load in never matters.
+*/
+:root[data-colorblind-diff="true"] {
+  --diff-add-bg: rgb(56 132 255 / 0.14);
+  --diff-add-gutter: rgb(56 132 255 / 0.26);
+  --diff-add-word: rgb(56 132 255 / 0.38);
+  --diff-add-fg: #7fb2ff;
+  --diff-del-bg: rgb(224 145 46 / 0.14);
+  --diff-del-gutter: rgb(224 145 46 / 0.26);
+  --diff-del-word: rgb(224 145 46 / 0.38);
+  --diff-del-fg: #f0b46a;
+  --diff-hunk: rgb(56 132 255 / 0.12);
+}
+
+:root[data-theme="light"][data-colorblind-diff="true"] {
+  --diff-add-bg: rgb(23 92 200 / 0.12);
+  --diff-add-gutter: rgb(23 92 200 / 0.2);
+  --diff-add-word: rgb(23 92 200 / 0.3);
+  --diff-add-fg: #10429b;
+  --diff-del-bg: rgb(163 88 0 / 0.12);
+  --diff-del-gutter: rgb(163 88 0 / 0.2);
+  --diff-del-word: rgb(163 88 0 / 0.3);
+  --diff-del-fg: #7a4300;
+  --diff-hunk: rgb(23 92 200 / 0.1);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme])[data-colorblind-diff="true"] {
+    --diff-add-bg: rgb(23 92 200 / 0.12);
+    --diff-add-gutter: rgb(23 92 200 / 0.2);
+    --diff-add-word: rgb(23 92 200 / 0.3);
+    --diff-add-fg: #10429b;
+    --diff-del-bg: rgb(163 88 0 / 0.12);
+    --diff-del-gutter: rgb(163 88 0 / 0.2);
+    --diff-del-word: rgb(163 88 0 / 0.3);
+    --diff-del-fg: #7a4300;
+    --diff-hunk: rgb(23 92 200 / 0.1);
+  }
+}

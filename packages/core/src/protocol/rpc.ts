@@ -124,6 +124,83 @@ export const DevicePermissionsSchema = z.object({
 });
 export type DevicePermissions = z.infer<typeof DevicePermissionsSchema>;
 
+export const UsageRangeSchema = z.enum(["24h", "7d", "30d", "90d"]);
+export type UsageRange = z.infer<typeof UsageRangeSchema>;
+
+export const UsageBreakdownRowSchema = z.object({
+  profileId: z.string(),
+  providerKind: z.string(),
+  model: z.string(),
+  turns: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  cachedInputTokens: z.number().int().nonnegative(),
+  estimatedCostUsd: z.number().nonnegative(),
+});
+export type UsageBreakdownRow = z.infer<typeof UsageBreakdownRowSchema>;
+
+export const UsageDayBucketSchema = z.object({
+  day: z.string(),
+  turns: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  cachedInputTokens: z.number().int().nonnegative(),
+  estimatedCostUsd: z.number().nonnegative(),
+});
+export type UsageDayBucket = z.infer<typeof UsageDayBucketSchema>;
+
+export const UsageHistorySchema = z.object({
+  range: UsageRangeSchema,
+  totalTurns: z.number().int().nonnegative(),
+  totalInputTokens: z.number().int().nonnegative(),
+  totalOutputTokens: z.number().int().nonnegative(),
+  totalCachedInputTokens: z.number().int().nonnegative(),
+  cacheHitRate: z.number().nonnegative(),
+  estimatedCostUsd: z.number().nonnegative(),
+  byModel: z.array(UsageBreakdownRowSchema),
+  byDay: z.array(UsageDayBucketSchema),
+});
+export type UsageHistory = z.infer<typeof UsageHistorySchema>;
+
+export const ActiveChildProcessSchema = z.object({
+  kind: z.enum(["thread", "terminal"]),
+  id: z.string(),
+  label: z.string(),
+  profileId: z.string().nullable(),
+});
+export type ActiveChildProcess = z.infer<typeof ActiveChildProcessSchema>;
+
+export const LogEntrySchema = z.object({
+  t: z.string(),
+  level: z.string(),
+  name: z.string(),
+  msg: z.string(),
+});
+export type LogEntry = z.infer<typeof LogEntrySchema>;
+
+export const MaintenanceDiagnosticsSchema = z.object({
+  uptimeSeconds: z.number().nonnegative(),
+  memoryRssBytes: z.number().nonnegative(),
+  memoryHeapUsedBytes: z.number().nonnegative(),
+  dbSizeBytes: z.number().nonnegative(),
+  dbReclaimableBytes: z.number().nonnegative(),
+  eventCount: z.number().int().nonnegative(),
+  usageRecordCount: z.number().int().nonnegative(),
+  activeChildren: z.array(ActiveChildProcessSchema),
+  recentLogs: z.array(LogEntrySchema),
+});
+export type MaintenanceDiagnostics = z.infer<typeof MaintenanceDiagnosticsSchema>;
+
+export const ReclaimResultSchema = z.object({
+  dryRun: z.boolean(),
+  prunedEvents: z.number().int().nonnegative(),
+  prunedUsageRecords: z.number().int().nonnegative(),
+  beforeBytes: z.number().nonnegative(),
+  afterBytes: z.number().nonnegative(),
+  reclaimedBytes: z.number().nonnegative(),
+});
+export type ReclaimResult = z.infer<typeof ReclaimResultSchema>;
+
 export const DeviceSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -438,6 +515,17 @@ export const RpcMethods = {
   ),
   "preview.open": method(z.object({ url: z.string().min(1) }), LocalPreviewSessionSchema),
   "preview.close": method(z.object({ sessionId: id }), Ok),
+
+  "usage.history": method(z.object({ range: UsageRangeSchema }), UsageHistorySchema),
+  "maintenance.diagnostics": method(Empty, MaintenanceDiagnosticsSchema),
+  "maintenance.reclaim": method(
+    z.object({
+      dryRun: z.boolean().default(false),
+      pruneEventsOlderThanDays: z.number().int().min(1).max(365).default(30),
+    }),
+    ReclaimResultSchema,
+  ),
+  "maintenance.stopChild": method(z.object({ kind: z.enum(["thread", "terminal"]), id }), Ok),
 
   "providers.probe": method(z.object({ profileId: id }), ProviderEntrySchema),
   "providers.refreshQuota": method(z.object({ profileId: id }), ProviderEntrySchema),

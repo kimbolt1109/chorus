@@ -16,12 +16,14 @@ import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
+import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePort.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import type { UsageHistoryPort } from "@/domain/usage/usagePort.js";
 
 /** Re-exported so api callers get the caller type from the router they dispatch through. */
 export type { RpcCallerContext };
@@ -36,6 +38,8 @@ export interface RpcRouterDeps {
   workflows: WorkflowServicePort;
   schedules: ScheduleServicePort;
   preview: PreviewServicePort;
+  usage: UsageHistoryPort;
+  maintenance: MaintenanceServicePort;
 }
 
 export interface RpcRouter {
@@ -142,6 +146,12 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "schedules.delete": (params) => deps.schedules.remove(params),
     "schedules.runNow": (params) => deps.schedules.runNow(params),
     "schedules.deliveries": (params) => deps.schedules.deliveries(params),
+
+    "usage.history": (params) => deps.usage.getHistory(params),
+
+    "maintenance.diagnostics": () => deps.maintenance.diagnostics(),
+    "maintenance.reclaim": (params) => deps.maintenance.reclaim(params),
+    "maintenance.stopChild": (params) => deps.maintenance.stopChild(params),
   };
 
   return {

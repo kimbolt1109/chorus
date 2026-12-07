@@ -1,4 +1,11 @@
-import type { ModelSelection, ProviderEntry, RequestState, Run, ThreadItem } from "@chorus/core";
+import type {
+  ModelSelection,
+  ProviderEntry,
+  RequestState,
+  Run,
+  ThreadItem,
+  ToolDisplayMode,
+} from "@chorus/core";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { Button } from "@/ui/controls/Button";
@@ -8,6 +15,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { RequestCard } from "./RequestCard";
 import { isQuietTool, topLevel, type RunGroup } from "./transcript";
 import { TranscriptItem } from "./TranscriptItem";
+import { visibleAgentItems } from "./toolDisplay";
 
 function resolveRunProvider(
   providers: readonly ProviderEntry[] | undefined,
@@ -46,6 +54,7 @@ export function RunBlock({
   requestsById,
   runRequests,
   busy,
+  toolDisplay = "all",
   onRevert,
   onOpenPanel,
   onStop,
@@ -57,6 +66,7 @@ export function RunBlock({
   requestsById: ReadonlyMap<string, RequestState>;
   runRequests: readonly RequestState[];
   busy: boolean;
+  toolDisplay?: ToolDisplayMode;
   onRevert(run: Run): void;
   onOpenPanel?(tab?: PanelTab): void;
   onStop(): void;
@@ -64,7 +74,10 @@ export function RunBlock({
   const running = group.run.status === "running" || group.run.status === "queued";
   const visibleItems = topLevel(group.items);
   const userMessages = visibleItems.filter((entry) => entry.item.type === "user_message");
-  const agentItems = visibleItems.filter((entry) => entry.item.type !== "user_message");
+  const agentItems = visibleAgentItems(
+    visibleItems.filter((entry) => entry.item.type !== "user_message"),
+    toolDisplay,
+  );
   const segments = segmentAgentItems(agentItems);
   const runProvider = resolveRunProvider(providers, group.run.model, fallbackProvider);
   const inlineRequestIds = new Set(
@@ -132,6 +145,7 @@ export function RunBlock({
                 item={entry.item}
                 allItems={group.items}
                 threadId={threadId}
+                toolDisplay={toolDisplay}
                 requestsById={requestsById}
                 onOpenPanel={onOpenPanel}
                 onStop={onStop}
@@ -145,6 +159,7 @@ export function RunBlock({
             allItems={group.items}
             threadId={threadId}
             standaloneTool
+            toolDisplay={toolDisplay}
             requestsById={requestsById}
             onOpenPanel={onOpenPanel}
             onStop={onStop}

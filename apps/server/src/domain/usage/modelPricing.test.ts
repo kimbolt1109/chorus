@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+
+import { estimateCostUsd, priceForModel } from "@/domain/usage/modelPricing.js";
+
+const NO_CUSTOM_PRICES = {};
+
+describe("priceForModel", () => {
+  it("prices the Claude, Codex and Gemini families from the default table", () => {
+    expect(priceForModel("opus", "claude", NO_CUSTOM_PRICES).inputPerMillion).toBe(15);
+    expect(priceForModel("sonnet", "claude", NO_CUSTOM_PRICES).outputPerMillion).toBe(15);
+    expect(priceForModel("haiku", "claude", NO_CUSTOM_PRICES).cachedInputPerMillion).toBe(0.08);
+    expect(priceForModel("gpt-6.2-sol", "codex", NO_CUSTOM_PRICES).inputPerMillion).toBe(1.25);
+    expect(priceForModel("gemini-4-neon-high", "acp", NO_CUSTOM_PRICES).outputPerMillion).toBe(10);
+  });
+
+  it("prices replay at zero and leaves an unknown model unpriced", () => {
+    expect(priceForModel("replay-fast", "replay", NO_CUSTOM_PRICES)).toEqual({
+      inputPerMillion: 0,
+      outputPerMillion: 0,
+      cachedInputPerMillion: 0,
+    });
+    expect(priceForModel("mystery", "claude", NO_CUSTOM_PRICES).inputPerMillion).toBe(0);
+  });
+
+  it("lets a custom price per model override the default table", () => {
+    const price = priceForModel("opus", "claude", {
+      opus: { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.5 },
+    });
+
+    expect(price).toEqual({ inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.5 });
+  });
+});
+
+describe("estimateCostUsd", () => {
+  it("bills cached input at the cache rate instead of counting it twice", () => {
+    const cost = estimateCostUsd(
+      { inputTokens: 1_000_000, outputTokens: 0, cachedInputTokens: 400_000 },
+      { inputPerMillion: 3, outputPerMillion: 15, cachedInputPerMillion: 0.3 },
+    );
+
+    expect(cost).toBeCloseTo(0.6 * 3 + 0.4 * 0.3, 10);
+  });
+
+  it("adds the output tokens at the output rate", () => {
+    const cost = estimateCostUsd(
+      { inputTokens: 0, outputTokens: 1_000_000, cachedInputTokens: 0 },
+      { inputPerMillion: 3, outputPerMillion: 15, cachedInputPerMillion: 0.3 },
+    );
+
+    expect(cost).toBeCloseTo(15, 10);
+  });
+
+  it("never bills a negative number of fresh input tokens", () => {
+    const cost = estimateCostUsd(
+      { inputTokens: 100, outputTokens: 0, cachedInputTokens: 500 },
+      { inputPerMillion: 3, outputPerMillion: 15, cachedInputPerMillion: 0.3 },
+    );
+
+    expect(cost).toBeCloseTo(0.00015, 10);
+  });
+});

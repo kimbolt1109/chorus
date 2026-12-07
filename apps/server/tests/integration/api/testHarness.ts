@@ -178,6 +178,7 @@ export async function startApiTestHarness(
         tokens: null,
       })),
       closeThreadSession: vi.fn(async () => undefined),
+      listActiveSessions: vi.fn(() => []),
       recoverOnStartup: vi.fn(),
       shutdown: vi.fn(async () => undefined),
     },
@@ -201,6 +202,7 @@ export async function startApiTestHarness(
       resize: vi.fn(() => ({ ok: true as const })),
       close: vi.fn(() => ({ ok: true as const })),
       closeByThread: vi.fn(() => 0),
+      listOpenTerminals: vi.fn(() => []),
       shutdown: vi.fn(),
     },
     workflows: {
@@ -230,6 +232,42 @@ export async function startApiTestHarness(
       shutdown: vi.fn(async () => undefined),
     },
     auth,
+    usage: {
+      getHistory: vi.fn((params) => ({
+        range: params.range,
+        totalTurns: 0,
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCachedInputTokens: 0,
+        cacheHitRate: 0,
+        estimatedCostUsd: 0,
+        byModel: [],
+        byDay: [],
+      })),
+      pruneExpired: vi.fn(() => 0),
+    },
+    maintenance: {
+      diagnostics: vi.fn(() => ({
+        uptimeSeconds: 0,
+        memoryRssBytes: 0,
+        memoryHeapUsedBytes: 0,
+        dbSizeBytes: 0,
+        dbReclaimableBytes: 0,
+        eventCount: 0,
+        usageRecordCount: 0,
+        activeChildren: [],
+        recentLogs: [],
+      })),
+      reclaim: vi.fn((params) => ({
+        dryRun: params.dryRun,
+        prunedEvents: 0,
+        prunedUsageRecords: 0,
+        beforeBytes: 0,
+        afterBytes: 0,
+        reclaimedBytes: 0,
+      })),
+      stopChild: vi.fn(async () => ({ ok: true as const })),
+    },
     preview: {
       listLocalServers: vi.fn(async () => []),
       open: vi.fn((params) => ({

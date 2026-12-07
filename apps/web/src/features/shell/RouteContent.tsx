@@ -6,6 +6,7 @@ import type { Route } from "@/features/routing/routes";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { TeamView } from "@/features/team/TeamView";
 import { ThreadView } from "@/features/thread/ThreadView";
+import { UsageView } from "@/features/usage/UsageView";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
@@ -49,6 +50,8 @@ export function RouteContent({
       return <TeamView key={route.runId} runId={route.runId} />;
     case "workflows":
       return <AutomationView tab={route.tab} />;
+    case "usage":
+      return <UsageView />;
     case "settings":
       return <SettingsView section={route.section} />;
     case "pair":
@@ -72,6 +75,7 @@ export function fillsOutlet(route: Route): boolean {
     route.name === "thread" ||
     route.name === "team" ||
     route.name === "workflows" ||
+    route.name === "usage" ||
     route.name === "settings"
   );
 }

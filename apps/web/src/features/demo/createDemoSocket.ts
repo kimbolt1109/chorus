@@ -5,6 +5,7 @@ import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
+import { demoUsageHistory } from "./demoUsage";
 
 export function createDemoSocket() {
   const { shell, teams } = createDemoData();
@@ -224,6 +225,33 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
     case "terminals.input":
     case "terminals.resize":
     case "terminals.close":
+      return { ok: true };
+    case "usage.history": {
+      const range = args.range;
+      return demoUsageHistory(range === "24h" || range === "30d" || range === "90d" ? range : "7d");
+    }
+    case "maintenance.diagnostics":
+      return {
+        uptimeSeconds: 0,
+        memoryRssBytes: 0,
+        memoryHeapUsedBytes: 0,
+        dbSizeBytes: 0,
+        dbReclaimableBytes: 0,
+        eventCount: 0,
+        usageRecordCount: 0,
+        activeChildren: [],
+        recentLogs: [],
+      };
+    case "maintenance.reclaim":
+      return {
+        dryRun: args.dryRun === true,
+        prunedEvents: 0,
+        prunedUsageRecords: 0,
+        beforeBytes: 0,
+        afterBytes: 0,
+        reclaimedBytes: 0,
+      };
+    case "maintenance.stopChild":
       return { ok: true };
     default:
       return undefined;

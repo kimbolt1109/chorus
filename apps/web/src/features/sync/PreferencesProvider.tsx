@@ -18,6 +18,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     setPreferences(updated);
     setError(null);
     applyThemePreference(updated.theme);
+    document.documentElement.dataset.colorblindDiff = String(updated.colorblindDiff);
+    document.documentElement.style.setProperty("--panel-motion-ms", `${updated.panelMotionMs}ms`);
   }, []);
 
   const reload = useCallback(async () => {

@@ -9,22 +9,37 @@ import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
+import { AboutSection } from "./AboutSection";
 import { AddProviderDialog } from "./AddProviderDialog";
+import { KeybindingsSection } from "./KeybindingsSection";
+import { MaintenanceSection } from "./MaintenanceSection";
 import { PairingSection } from "./PairingSection";
 import { PreferencesSection } from "./PreferencesSection";
 import { ProviderCard } from "./ProviderCard";
 import { RoutingTableEditor } from "./RoutingTableEditor";
 import { preferencesPatch } from "./settingsModel";
+import { SettingsSection } from "./SettingsSection";
 import { TeamDefaults } from "./TeamDefaults";
 import "./Settings.css";
 
-type SectionId = "providers" | "routing" | "team" | "preferences" | "remote";
+type SectionId =
+  | "providers"
+  | "routing"
+  | "team"
+  | "preferences"
+  | "keybindings"
+  | "maintenance"
+  | "about"
+  | "remote";
 
 const SECTIONS: readonly { id: SectionId; label: string }[] = [
   { id: "providers", label: "Providers" },
   { id: "routing", label: "Routing" },
   { id: "team", label: "Team defaults" },
   { id: "preferences", label: "Preferences" },
+  { id: "keybindings", label: "Keybindings" },
+  { id: "maintenance", label: "Maintenance" },
+  { id: "about", label: "About" },
   { id: "remote", label: "Remote access" },
 ];
 
@@ -93,6 +108,7 @@ export function SettingsView({ section }: { section?: string }) {
   ): Promise<boolean> {
     if (!ready) return false;
     const patch = preferencesPatch(preferences, changes);
+
     setBusy(true);
     try {
       await updatePreferences(patch);
@@ -170,26 +186,17 @@ export function SettingsView({ section }: { section?: string }) {
 
       <div className="settings__scroll" ref={scrollRef}>
         <div className="settings__col">
-          <section
-            className="set-section"
+          <SettingsSection
             id="providers"
-            aria-labelledby="settings-providers-h"
-            ref={setSectionRef("providers")}
+            title="Providers"
+            description="Chorus drives the command line tools you already pay for. It starts the official CLIs and never stores or reads their credentials."
+            action={
+              <Button icon="plus" onClick={() => setAddingProvider(true)}>
+                Add ACP provider
+              </Button>
+            }
+            sectionRef={setSectionRef("providers")}
           >
-            <header className="section-head">
-              <div className="section-head__row">
-                <h2 id="settings-providers-h">Providers</h2>
-                <span className="spacer" />
-                <Button icon="plus" onClick={() => setAddingProvider(true)}>
-                  Add ACP provider
-                </Button>
-              </div>
-              <p className="muted">
-                Chorus drives the command line tools you already pay for. It starts the official
-                CLIs and never stores or reads their credentials.
-              </p>
-            </header>
-
             {providers.length === 0 ? (
               <EmptyState
                 title="No providers configured"
@@ -207,21 +214,14 @@ export function SettingsView({ section }: { section?: string }) {
                 ))}
               </div>
             )}
-          </section>
+          </SettingsSection>
 
-          <section
-            className="set-section"
+          <SettingsSection
             id="routing"
-            aria-labelledby="settings-routing-h"
-            ref={setSectionRef("routing")}
+            title="Routing"
+            description="For each tier, the first model with remaining quota and a free session slot wins. Reviewers use Plan mode on a different provider from the worker."
+            sectionRef={setSectionRef("routing")}
           >
-            <header className="section-head">
-              <h2 id="settings-routing-h">Routing</h2>
-              <p className="muted">
-                For each tier, the first model with remaining quota and a free session slot wins.
-                Reviewers use Plan mode on a different provider from the worker.
-              </p>
-            </header>
             {!ready ? (
               <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
             ) : (
@@ -234,21 +234,14 @@ export function SettingsView({ section }: { section?: string }) {
                 }
               />
             )}
-          </section>
+          </SettingsSection>
 
-          <section
-            className="set-section"
+          <SettingsSection
             id="team"
-            aria-labelledby="settings-team-h"
-            ref={setSectionRef("team")}
+            title="Team defaults"
+            description="Applied to every new team run. Individual runs can still override them at the plan gate."
+            sectionRef={setSectionRef("team")}
           >
-            <header className="section-head">
-              <h2 id="settings-team-h">Team defaults</h2>
-              <p className="muted">
-                Applied to every new team run. Individual runs can still override them at the plan
-                gate.
-              </p>
-            </header>
             {!ready ? (
               <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
             ) : (
@@ -261,18 +254,14 @@ export function SettingsView({ section }: { section?: string }) {
                 }
               />
             )}
-          </section>
+          </SettingsSection>
 
-          <section
-            className="set-section"
+          <SettingsSection
             id="preferences"
-            aria-labelledby="settings-preferences-h"
-            ref={setSectionRef("preferences")}
+            title="Preferences"
+            description="How the workspace looks, behaves, and what the transcript shows. Changes apply immediately."
+            sectionRef={setSectionRef("preferences")}
           >
-            <header className="section-head">
-              <h2 id="settings-preferences-h">Preferences</h2>
-              <p className="muted">How the workspace looks and behaves for you.</p>
-            </header>
             {!ready ? (
               <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
             ) : (
@@ -283,21 +272,49 @@ export function SettingsView({ section }: { section?: string }) {
                 onSave={save}
               />
             )}
-          </section>
+          </SettingsSection>
 
-          <section
-            className="set-section"
-            id="remote"
-            aria-labelledby="settings-remote-h"
-            ref={setSectionRef("remote")}
+          <SettingsSection
+            id="keybindings"
+            title="Keybindings"
+            description="Every command, the context it runs in, and the chord that triggers it. Bindings follow you across devices."
+            sectionRef={setSectionRef("keybindings")}
           >
-            <header className="section-head">
-              <h2 id="settings-remote-h">Remote access</h2>
-              <p className="muted">
-                Off by default. Turn it on to reach Chorus from a phone or another device over LAN
-                or Tailscale.
-              </p>
-            </header>
+            {!ready ? (
+              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+            ) : (
+              <KeybindingsSection preferences={preferences} busy={busy} onSave={save} />
+            )}
+          </SettingsSection>
+
+          <SettingsSection
+            id="maintenance"
+            title="Maintenance"
+            description="Server health, database size, and the threads and terminals still running. Nothing here is automatic: reclaiming is explicit."
+            sectionRef={setSectionRef("maintenance")}
+          >
+            {!ready ? (
+              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+            ) : (
+              <MaintenanceSection preferences={preferences} busy={busy} onSave={save} />
+            )}
+          </SettingsSection>
+
+          <SettingsSection
+            id="about"
+            title="About"
+            description="The version you are running and the open-source projects bundled with it."
+            sectionRef={setSectionRef("about")}
+          >
+            <AboutSection />
+          </SettingsSection>
+
+          <SettingsSection
+            id="remote"
+            title="Remote access"
+            description="Off by default. Turn it on to reach Chorus from a phone or another device over LAN or Tailscale."
+            sectionRef={setSectionRef("remote")}
+          >
             {!ready ? (
               <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
             ) : (
@@ -307,7 +324,7 @@ export function SettingsView({ section }: { section?: string }) {
                 onSaveRemote={saveRemote}
               />
             )}
-          </section>
+          </SettingsSection>
         </div>
       </div>
 
@@ -344,19 +361,17 @@ function PreferencesPlaceholder({
 function SectionGlyph({ id }: { id: SectionId }) {
   if (id === "team") return <Icon name="team" />;
   if (id === "preferences") return <Icon name="sliders" />;
-  const paths: Record<"providers" | "routing" | "remote", ReactNode> = {
+  if (id === "keybindings") return <Icon name="settings" />;
+  if (id === "maintenance") return <Icon name="refresh" />;
+  if (id === "about") return <Icon name="info" />;
+  if (id === "remote") return <Icon name="smartphone" />;
+  const paths: Record<"providers" | "routing", ReactNode> = {
     providers: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
     routing: (
       <>
         <path d="m12 3 9 4.5-9 4.5-9-4.5z" />
         <path d="m3 12 9 4.5 9-4.5" />
         <path d="m3 16.5 9 4.5 9-4.5" />
-      </>
-    ),
-    remote: (
-      <>
-        <rect x="7" y="3" width="10" height="18" rx="2" />
-        <path d="M11 17.5h2" />
       </>
     ),
   };

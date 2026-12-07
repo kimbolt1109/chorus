@@ -30,11 +30,14 @@ watch mode. See [.env.example](.env.example) for configuration and the location 
    for an echo, or send `show me everything` to try tool cards, approvals, a question, and a diff.
 2. Choose **Use a separate worktree** when creating a thread to work on a fresh branch from the
    project's current commit. From **Thread actions**, choose **New thread in this worktree** to
-   start a separate conversation in the same checkout. Open the right panel for diffs, files,
-   and the terminal.
+   start a separate conversation in the same checkout. Open the right panel for diffs, files, the
+   pull request, a local preview, and the terminal.
 3. For a team run, use a Git project with at least one commit. Set the conductor, worker routing,
    and reviewers under Settings. Review the proposed plan, approve it, then choose whether to
    merge, open a pull request, or keep the integration branch at the final gate.
+4. A task that needs several steps can use the `pipeline` topology: two to six ordered stages run
+   in one shared worktree, commit after each stage, and pass their outputs forward before the
+   usual cross-provider review.
 
 The routing table supports role-specific preferences for implementation, research, testing,
 and documentation. A review that the run requires must come from a different provider with
@@ -43,6 +46,52 @@ read-only Plan mode. The task shows a blocker when Chorus cannot staff that revi
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's
 thread.
+
+## Workflows and schedules
+
+Open **Workflows** in the sidebar. A workflow runs its steps in order: a command, an agent turn,
+or an approval that waits for you. Triggers can be manual, an interval, a daily local time, or a
+local webhook (`POST /api/hooks/<token>`, optionally signed with an HMAC header). Disabled
+workflows keep their history but do not start on a schedule.
+
+The **Needs you** tab holds approvals and questions from workflows; answer one to let the run
+continue. **Scheduled tasks** send a prompt to a new thread, an existing thread, or a fresh
+session, and keep a delivery log. A workflow or schedule that was in flight when Chorus stopped
+recovers when it starts again; a missed interval fires one catch-up delivery, not one per slot.
+Webhook tokens and their optional HMAC secrets are stored in the workflow or schedule, so rotating
+one means saving it again.
+
+## Scratch threads and lifecycle
+
+Create a thread without a project from **New scratch thread**. It works in its own folder under
+Chorus's data directory and can **Turn into project** in place, keeping its thread id, transcript,
+and files. **Thread actions** also settles, snoozes, reopens, moves a thread to another project,
+and manages auto-settle. Settling closes the thread's terminals and idle provider session; a new
+message reopens it. A thread whose worktree directory disappeared shows a banner with **Recreate
+worktree** or **Switch to project checkout**. The sidebar groups threads into Working, Pinned,
+Scratch, projects, Snoozed, and Settled; drag a row to reorder it, and use Undo within five
+seconds for unpin, settle, snooze, or archive.
+
+## Right panel
+
+The right panel has five tabs. **Diff** switches between the whole thread, the last turn,
+uncommitted changes, changes against the base, and a chosen commit; it can hide whitespace and
+anchor a comment to a line. **Files** browses, edits, and saves files in the workspace, with an
+inert Markdown/CSV/HTML preview. **Pull request** lists and links GitHub pull requests, shows
+checks, comments, commits, and changed files, and merges through `gh`; without `gh` it explains that
+pull requests are unavailable. **Preview** proxies a local development server on `127.0.0.1` only,
+with viewport presets and annotations. Comments and annotations become removable chips on the
+thread composer and are sent with the next message. A paired device can edit files only while
+**Can edit files** is enabled for it.
+
+## Usage and maintenance
+
+**Usage** shows token and cost history for the last day, week, month, or quarter, with a daily
+chart and per-model costs that you can override. Its **Limits** tab shows every provider quota
+window. **Settings → Keybindings** rebinds or unbinds every command; **Settings → Maintenance**
+shows server diagnostics, a dry-run reclaim, and the active threads and terminals; **Settings →
+About** lists the bundled open-source licenses. The **Preferences** page holds the transcript
+display, announcements, diff, sidebar, auto-settle, and usage-retention controls.
 
 ## Pair a device
 

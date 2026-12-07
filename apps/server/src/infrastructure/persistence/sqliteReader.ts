@@ -29,7 +29,7 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
-import type { StoredEvent, StoreReader, StreamKey } from "@/domain/persistence/store.js";
+import type { StoredEvent, StreamKey } from "@/domain/persistence/store.js";
 import type {
   EventLimits,
   HumanQuestionFilter,
@@ -51,7 +51,7 @@ const FINISHED_RUN_STATUS_LIST = "'completed', 'failed', 'cancelled'";
 
 type Param = string | number;
 
-export class SqliteReader implements StoreReader {
+export class SqliteReader {
   constructor(
     protected readonly statements: StatementCache,
     protected readonly feed: SqliteEventFeed,

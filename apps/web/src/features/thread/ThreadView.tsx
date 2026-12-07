@@ -1,13 +1,9 @@
-import {
-  isReadOnlyTeamRole,
-  type RequestDecision,
-  type RequestState,
-  type Run,
-  type ThreadItem,
-} from "@chorus/core";
+import { isReadOnlyTeamRole, type RequestDecision, type Run } from "@chorus/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
+import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
+import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useThread } from "@/features/sync/useThread";
@@ -19,23 +15,18 @@ import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { Composer } from "./Composer";
+import { oldestOrdinal, mergePages, type HistoryPage } from "./historyPages";
 import { RequestCard } from "./RequestCard";
 import { RunBlock } from "./RunBlock";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { groupByRun } from "./transcript";
+import { collectAnnouncements } from "./transcriptAnnouncements";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
 import "./Thread.css";
 
 /** How close to the bottom (px) before the view counts as "following" the stream. */
 const FOLLOW_MARGIN_PX = 80;
 const HISTORY_PAGE_RUNS = 20;
-
-/** Earlier runs loaded on demand; the thread itself lives in the live snapshot. */
-interface HistoryPage {
-  runs: Run[];
-  items: ThreadItem[];
-  requests: RequestState[];
-  hasOlder: boolean;
-}
 
 export function ThreadView({
   threadId,
@@ -47,6 +38,7 @@ export function ThreadView({
   const { data, status, endReason } = useThread(threadId);
   const { data: shell } = useShell();
   const { client } = useRpc();
+  const { preferences } = usePreferences();
   const toast = useToast();
   const [deciding, setDeciding] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -56,11 +48,13 @@ export function ThreadView({
   const [revertTarget, setRevertTarget] = useState<Run | null>(null);
   const [reverting, setReverting] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [finding, setFinding] = useState(false);
 
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
-  const announcedRequests = useRef<Set<string>>(new Set());
+  const announced = useRef<Set<string>>(new Set());
+  const primed = useRef(false);
 
   const thread = data?.thread ?? shell?.threads.find((entry) => entry.id === threadId) ?? null;
   const fallbackProvider = shell?.providers.find((entry) => entry.profile.id === thread?.profileId);
@@ -88,15 +82,23 @@ export function ThreadView({
     [data?.requests],
   );
 
+  // Announce changes politely: status first, then messages or tools, never reasoning.
   useEffect(() => {
-    for (const req of openRequests) {
-      if (!announcedRequests.current.has(req.request.id)) {
-        announcedRequests.current.add(req.request.id);
-        const prefix = req.request.kind === "approval" ? "Approval needed" : "Question from agent";
-        setLiveAnnouncement(`${prefix}: ${req.request.title}`);
-      }
+    if (data === null) return;
+    const batch = collectAnnouncements(
+      { runs: data.runs, items: data.items, requests: data.requests },
+      preferences.announcements,
+      announced.current,
+    );
+    announced.current = batch.seen;
+    if (!primed.current) {
+      primed.current = true;
+      return;
     }
-  }, [openRequests]);
+    if (batch.messages.length > 0) setLiveAnnouncement(batch.messages.join(" "));
+  }, [data, preferences.announcements]);
+
+  useCommandShortcut("chat.find", () => setFinding(true), { global: true });
 
   function onScroll() {
     const element = scroller.current;
@@ -229,6 +231,8 @@ export function ThreadView({
         {liveAnnouncement}
       </div>
 
+      {finding && <ThreadFindBar scroller={scroller} close={() => setFinding(false)} />}
+
       <WorktreeHealthNotice
         threadId={threadId}
         hasWorktree={thread !== null && thread.worktree !== null}
@@ -265,6 +269,7 @@ export function ThreadView({
                 (req) => req.runId === group.run.id && req.status !== "open",
               )}
               busy={busy}
+              toolDisplay={preferences.toolDisplay}
               onRevert={setRevertTarget}
               onOpenPanel={onOpenPanel}
               onStop={() => void interrupt()}
@@ -287,6 +292,7 @@ export function ThreadView({
                 (req) => req.runId === group.run.id && req.status !== "open",
               )}
               busy={busy}
+              toolDisplay={preferences.toolDisplay}
               onRevert={setRevertTarget}
               onOpenPanel={onOpenPanel}
               onStop={() => void interrupt()}
@@ -367,36 +373,4 @@ export function ThreadView({
       )}
     </div>
   );
-}
-
-/** Prepends a history page's runs and items to the pages already loaded. */
-export function mergePages(
-  current: HistoryPage | null,
-  page: { runs: Run[]; items: ThreadItem[]; requests?: RequestState[]; hasOlder: boolean },
-): HistoryPage {
-  const incomingRequests = page.requests ?? [];
-  if (current === null) {
-    return {
-      runs: page.runs,
-      items: page.items,
-      requests: incomingRequests,
-      hasOlder: page.hasOlder,
-    };
-  }
-  return {
-    runs: [...page.runs, ...current.runs],
-    items: [...page.items, ...current.items],
-    requests: [...incomingRequests, ...current.requests],
-    hasOlder: page.hasOlder,
-  };
-}
-
-/** The ordinal to page from: the oldest run already shown. */
-export function oldestOrdinal(
-  older: HistoryPage | null,
-  data: { runs: { ordinal: number }[] },
-): number {
-  const all = [...(older?.runs ?? []), ...data.runs];
-  if (all.length === 0) return 1;
-  return Math.min(...all.map((run) => run.ordinal));
 }

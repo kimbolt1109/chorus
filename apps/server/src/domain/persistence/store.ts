@@ -39,6 +39,31 @@ export interface StoredEvent {
   payload: unknown;
 }
 
+/** One settled turn's token usage, kept so `/usage` can report history and cost. */
+export interface UsageRecord {
+  /** The run id: one record per settled run. */
+  id: string;
+  /** ISO-8601, taken from the store's clock when the turn settled. */
+  recordedAt: string;
+  profileId: string;
+  providerKind: string;
+  /** The model the CLI names, e.g. "opus" or "gpt-6.2-sol". */
+  model: string;
+  threadId: string;
+  runId: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+}
+
+/** How much room the database file takes and how much it could give back. */
+export interface DbStats {
+  sizeBytes: number;
+  reclaimableBytes: number;
+  eventCount: number;
+  usageRecordCount: number;
+}
+
 /** Persisted projections are the source of truth; the event table is a resumable change feed. */
 export interface StoreReader {
   getProject(id: string): Project | null;
@@ -82,6 +107,16 @@ export interface StoreReader {
   /** Newest first; `limit` keeps the newest deliveries. */
   listScheduleDeliveries(filter: ScheduleDeliveryFilter): ScheduleDelivery[];
 
+  /** Newest first: every record settled at or after `sinceIso`. */
+  listUsageRecords(sinceIso: string): UsageRecord[];
+  /** How many usage records are older than `olderThanIso`, which a reclaim would delete. */
+  countUsageRecords(olderThanIso: string): number;
+
+  /** `sizeBytes` counts used pages, `reclaimableBytes` the free pages a VACUUM gives back. */
+  readDbStats(): DbStats;
+  /** How many events are older than `olderThanIso`, which a prune would delete. */
+  countEvents(olderThanIso: string): number;
+
   /** Highest seq of the stream, or 0 when it never had an event. */
   headSeq(stream: StreamKey): number;
   /** Highest seq of the stream that pruning removed, or 0. */
@@ -122,6 +157,10 @@ export interface StoreWriter extends StoreReader {
   deleteScheduledTask(id: string): void;
   putScheduleDelivery(delivery: ScheduleDelivery): void;
 
+  putUsageRecord(record: UsageRecord): void;
+  /** Deletes usage records recorded before `olderThanIso`, returns the count. */
+  pruneUsageRecords(olderThanIso: string): number;
+
   setValue(key: string, value: unknown): void;
 
   /** Takes the next global seq and stamps the event with the store's clock. */
@@ -133,5 +172,7 @@ export interface Store extends StoreReader {
   transaction<T>(fn: (tx: StoreWriter) => T): T;
   /** Deletes events with `at < olderThan`, records each stream's pruned-through seq, returns the count. */
   pruneEvents(olderThan: string): number;
+  /** Compacts the database file; must run outside a transaction. */
+  vacuum(): void;
   close(): void;
 }

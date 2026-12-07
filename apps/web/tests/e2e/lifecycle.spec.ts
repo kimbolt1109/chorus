@@ -81,7 +81,7 @@ test("moves an idle thread to a second project and keeps it there after a reload
   await openApp(page);
   await addProject(page, first, "First workspace");
   await addProject(page, second, "Second workspace");
-  await createReplayThread(page, "Movable thread");
+  await createReplayThread(page, "Movable thread", false, "First workspace");
   const threadId = currentThreadId(page);
 
   await page.getByRole("button", { name: "Thread actions" }).click();

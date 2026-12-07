@@ -252,6 +252,16 @@ export class ThreadSessionManager {
     return (runtime.active !== null && !runtime.active.settled) || runtime.queue.length > 0;
   }
 
+  /** Threads holding a live provider session, so the Maintenance panel can list and stop them. */
+  listActiveSessions(): Array<{ id: string; profileId: string | null }> {
+    const sessions: Array<{ id: string; profileId: string | null }> = [];
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.deleted || runtime.session === null) continue;
+      sessions.push({ id: runtime.threadId, profileId: runtime.sessionProfileId });
+    }
+    return sessions.sort((left, right) => left.id.localeCompare(right.id));
+  }
+
   async closeSession(threadId: string): Promise<void> {
     const runtime = this.runtimes.get(threadId);
     if (runtime !== undefined) await this.runner.closeSession(runtime);

@@ -6,7 +6,7 @@ import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 
 import { applyMigrations } from "./migrations.js";
 import { SqliteEventFeed } from "./sqliteEventFeed.js";
-import { SqliteReader } from "./sqliteReader.js";
+import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import { SqliteWriter } from "./sqliteWriter.js";
 import { StatementCache } from "./statementCache.js";
 
@@ -40,7 +40,7 @@ function configure(db: DatabaseSync, path: string): void {
   db.exec("PRAGMA temp_store = MEMORY");
 }
 
-class SqliteStore extends SqliteReader implements Store {
+class SqliteStore extends SqliteUsageReader implements Store {
   private readonly writer: SqliteWriter;
 
   constructor(
@@ -64,6 +64,13 @@ class SqliteStore extends SqliteReader implements Store {
 
   pruneEvents(olderThan: string): number {
     return this.atomically(() => this.feed.prune(olderThan));
+  }
+
+  vacuum(): void {
+    if (this.db.isTransaction) {
+      throw new AppError("internal", "VACUUM cannot run inside a store transaction");
+    }
+    this.db.exec("VACUUM");
   }
 
   close(): void {

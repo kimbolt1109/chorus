@@ -119,6 +119,7 @@ function createStubDeps(): RpcRouterDeps {
       tokens: null,
     })),
     closeThreadSession: vi.fn(async () => undefined),
+    listActiveSessions: vi.fn(() => []),
     recoverOnStartup: vi.fn(),
     shutdown: vi.fn(async () => undefined),
   };
@@ -144,6 +145,7 @@ function createStubDeps(): RpcRouterDeps {
     resize: vi.fn(() => ({ ok: true as const })),
     close: vi.fn(() => ({ ok: true as const })),
     closeByThread: vi.fn(() => 0),
+    listOpenTerminals: vi.fn(() => []),
     shutdown: vi.fn(),
   };
 
@@ -216,15 +218,61 @@ function createStubDeps(): RpcRouterDeps {
     proxy: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.alloc(0) })),
   };
 
-  return { projects, providers, threads, teams, terminals, auth, workflows, schedules, preview };
+  return {
+    projects,
+    providers,
+    threads,
+    teams,
+    terminals,
+    auth,
+    workflows,
+    schedules,
+    preview,
+    usage: {
+      getHistory: vi.fn((params) => ({
+        range: params.range,
+        totalTurns: 2,
+        totalInputTokens: 1200,
+        totalOutputTokens: 300,
+        totalCachedInputTokens: 600,
+        cacheHitRate: 0.5,
+        estimatedCostUsd: 0.01,
+        byModel: [],
+        byDay: [],
+      })),
+      pruneExpired: vi.fn(() => 0),
+    },
+    maintenance: {
+      diagnostics: vi.fn(() => ({
+        uptimeSeconds: 12,
+        memoryRssBytes: 1_000_000,
+        memoryHeapUsedBytes: 500_000,
+        dbSizeBytes: 4096,
+        dbReclaimableBytes: 0,
+        eventCount: 3,
+        usageRecordCount: 2,
+        activeChildren: [],
+        recentLogs: [],
+      })),
+      reclaim: vi.fn((params) => ({
+        dryRun: params.dryRun ?? false,
+        prunedEvents: 0,
+        prunedUsageRecords: 0,
+        beforeBytes: 4096,
+        afterBytes: 4096,
+        reclaimedBytes: 0,
+      })),
+      stopChild: vi.fn(async () => ({ ok: true as const })),
+    },
+  };
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 72 methods defined in RpcMethods", async () => {
+  it("covers all 76 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(72);
+    expect(methods).toHaveLength(76);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -361,6 +409,24 @@ describe("createRpcRouter", () => {
       threadId: "thread-1",
       name: "Promoted",
       initGit: false,
+    });
+
+    await router.dispatch("usage.history", { range: "7d" });
+    expect(deps.usage.getHistory).toHaveBeenCalledWith({ range: "7d" });
+
+    await router.dispatch("maintenance.diagnostics", {});
+    expect(deps.maintenance.diagnostics).toHaveBeenCalled();
+
+    await router.dispatch("maintenance.reclaim", {});
+    expect(deps.maintenance.reclaim).toHaveBeenCalledWith({
+      dryRun: false,
+      pruneEventsOlderThanDays: 30,
+    });
+
+    await router.dispatch("maintenance.stopChild", { kind: "terminal", id: "term-1" });
+    expect(deps.maintenance.stopChild).toHaveBeenCalledWith({
+      kind: "terminal",
+      id: "term-1",
     });
   });
 

@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 import {
   ConflictError,
   NotFoundError,
@@ -9,7 +11,12 @@ import {
 import { terminalKey, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { Logger } from "@/lib/logger.js";
 
-import type { PtyHandle, PtySpawner, TerminalServicePort } from "./terminalPort.js";
+import type {
+  OpenTerminalSummary,
+  PtyHandle,
+  PtySpawner,
+  TerminalServicePort,
+} from "./terminalPort.js";
 
 const DEFAULT_MAX_TERMINALS = 32;
 const MIN_COLS = 2;
@@ -31,6 +38,8 @@ interface OpenTerminal {
   readonly id: string;
   /** The thread the terminal was opened for; null when it was opened for a project only. */
   readonly threadId: string | null;
+  /** The folder name the shell runs in, so the Maintenance panel can name it. */
+  readonly label: string;
   readonly pty: PtyHandle;
   markClosed(): void;
   disposeData(): void;
@@ -103,6 +112,7 @@ export class TerminalService implements TerminalServicePort {
       this.sessions.set(terminalId, {
         id: terminalId,
         threadId: params.threadId ?? null,
+        label: terminalLabel(cwd),
         pty,
         markClosed: () => {
           closed = true;
@@ -149,6 +159,14 @@ export class TerminalService implements TerminalServicePort {
     return bound.length;
   }
 
+  /** Open shells, oldest first, so the Maintenance panel can list and stop them. */
+  listOpenTerminals(): OpenTerminalSummary[] {
+    return [...this.sessions.values()].map((session) => ({
+      id: session.id,
+      label: session.label,
+    }));
+  }
+
   shutdown(): void {
     for (const session of [...this.sessions.values()]) {
       this.teardown(session);
@@ -189,6 +207,12 @@ function validateDimensions(cols: number, rows: number): void {
       `Terminal rows must be an integer between ${MIN_ROWS} and ${MAX_ROWS}, got ${rows}`,
     );
   }
+}
+
+/** The folder the shell runs in names the terminal, so two shells are easy to tell apart. */
+function terminalLabel(cwd: string): string {
+  const name = basename(cwd);
+  return name === "" ? "Terminal" : name;
 }
 
 function safeDispose(dispose: (() => void) | undefined): void {

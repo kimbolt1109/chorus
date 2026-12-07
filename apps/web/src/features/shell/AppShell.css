@@ -100,6 +100,20 @@
   overflow: hidden;
   border-left: 1px solid var(--line);
   background: var(--surface-1);
+  /* Duration comes from Preferences; reduced motion pins it to 0.01ms */
+  animation: panel-enter var(--panel-motion-ms) var(--ease-out);
+}
+
+@keyframes panel-enter {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .panel[hidden] {

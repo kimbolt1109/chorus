@@ -1,0 +1,91 @@
+/* Keybindings table: command, when clause, current chord, and capture actions. */
+
+.keys-table {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.keys-table__hint {
+  font-size: var(--fs-2);
+  line-height: 1.5;
+}
+
+.keys {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  border-collapse: collapse;
+  background: var(--surface-2);
+  font-size: var(--fs-2);
+}
+
+.keys thead th {
+  padding: var(--sp-4) var(--sp-6);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
+  text-align: left;
+}
+
+.keys tbody th,
+.keys tbody td {
+  padding: var(--sp-4) var(--sp-5);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.keys tbody tr + tr th,
+.keys tbody tr + tr td {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.keys tbody tr[data-conflict="true"] {
+  background: var(--warning-subtle);
+}
+
+.keys__label {
+  font-weight: var(--fw-medium);
+}
+
+.keys__badge {
+  margin-left: var(--sp-3);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-xs);
+  color: var(--accent-text);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
+}
+
+.keys__when {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+  white-space: nowrap;
+}
+
+.keys__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  justify-content: flex-end;
+}
+
+@media (max-width: 960px) {
+  .keys thead th:nth-child(2),
+  .keys tbody td:nth-child(2) {
+    display: none;
+  }
+}
+
+@media (max-width: 819px) {
+  .keys__actions {
+    justify-content: flex-start;
+  }
+
+  .keys__actions .btn {
+    min-height: var(--h-touch);
+  }
+}

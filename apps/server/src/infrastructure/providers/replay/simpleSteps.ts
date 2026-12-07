@@ -3,6 +3,7 @@ import type { StepContext, StepOutcome } from "./stepContext.js";
 
 type ToolCallStep = Extract<ReplayStep, { type: "tool_call" }>;
 type TodoStep = Extract<ReplayStep, { type: "todo" }>;
+type TokensStep = Extract<ReplayStep, { type: "tokens" }>;
 
 export async function runToolCall(ctx: StepContext, step: ToolCallStep): Promise<StepOutcome> {
   const id = ctx.newId();
@@ -37,4 +38,19 @@ export function runTodo(ctx: StepContext, step: TodoStep): StepOutcome {
 export async function waitDelay(ctx: StepContext, ms: number): Promise<StepOutcome> {
   await ctx.scheduler.delay(ms, ctx.signal);
   return ctx.signal.aborted ? { kind: "stopped" } : { kind: "continue" };
+}
+
+/** Reports token usage the way a real CLI does mid-turn, before the turn settles. */
+export function reportTokens(ctx: StepContext, step: TokensStep): StepOutcome {
+  ctx.emit({
+    type: "tokens.updated",
+    tokens: {
+      inputTokens: step.inputTokens,
+      outputTokens: step.outputTokens,
+      ...(step.cachedInputTokens === undefined
+        ? {}
+        : { cachedInputTokens: step.cachedInputTokens }),
+    },
+  });
+  return { kind: "continue" };
 }

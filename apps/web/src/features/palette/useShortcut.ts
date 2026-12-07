@@ -22,7 +22,23 @@ const codeKeys = new Map([
   ["KeyJ", "j"],
   ["BracketLeft", "["],
   ["BracketRight", "]"],
+  ["Slash", "/"],
+  ["Backslash", "\\"],
+  ["Semicolon", ";"],
+  ["Quote", "'"],
+  ["Space", " "],
+  ["Digit1", "1"],
+  ["Digit2", "2"],
+  ["Digit3", "3"],
+  ["Digit4", "4"],
 ]);
+
+/** A few keys read differently in a recorded chord and on the keyboard. */
+function normalKey(value: string | undefined): string | undefined {
+  if (value === " ") return "space";
+  if (value === "esc") return "escape";
+  return value;
+}
 
 function matches(event: KeyboardEvent, combo: string) {
   const parts = combo.toLowerCase().split("+");
@@ -30,9 +46,14 @@ function matches(event: KeyboardEvent, combo: string) {
   const mod = parts.includes("mod") ? platformModifier() : undefined;
   const interpreted =
     /^[ -~]+$/.test(event.key) && !["Dead", "Unidentified", "Process"].includes(event.key);
-  const physical = interpreted ? undefined : codeKeys.get(event.code);
+  const fromCode = codeKeys.get(event.code);
+  const useKey =
+    interpreted && !(event.shiftKey && event.code.startsWith("Digit") && fromCode !== undefined);
+  const pressed = normalKey(
+    useKey ? event.key.toLowerCase() : (fromCode ?? event.key.toLowerCase()),
+  );
   return (
-    (physical ?? event.key.toLowerCase()) === key &&
+    (pressed === key || pressed === normalKey(key)) &&
     event.shiftKey === parts.includes("shift") &&
     event.altKey === parts.includes("alt") &&
     event.ctrlKey === (mod === "Control" || parts.includes("ctrl")) &&

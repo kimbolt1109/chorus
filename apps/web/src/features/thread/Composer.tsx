@@ -44,6 +44,7 @@ import {
   detectComposerTrigger,
   formatContextUsage,
   SLASH_COMMANDS,
+  usageLimitsSummary,
   type SlashCommand,
 } from "./composerMenus";
 import { ComposerPopover, type PopoverEntry } from "./ComposerPopover";
@@ -89,6 +90,7 @@ export function Composer({
   const [activeOption, setActiveOption] = useState(0);
   const [fileResults, setFileResults] = useState<FileSearchEntry[]>([]);
   const [searchingFiles, setSearchingFiles] = useState(false);
+  const [limitsNotice, setLimitsNotice] = useState<string | null>(null);
 
   const innerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -284,6 +286,7 @@ export function Composer({
     if (command.id === "clear") draftFiles.clearAll();
     else if (command.id === "diff") onOpenPanel?.("diff");
     else if (command.id === "terminal") onOpenPanel?.("terminal");
+    else if (command.id === "usage-limits") setLimitsNotice(usageLimitsSummary(providerEntry));
     else if (command.id === "fork") {
       void client
         .call("threads.fork", { threadId: thread.id })
@@ -496,6 +499,14 @@ export function Composer({
           }
           onHover={setActiveOption}
         />
+      )}
+
+      {limitsNotice !== null && (
+        <div className="notice composer__notice" role="status">
+          <Icon name="info" />
+          <p>{limitsNotice}</p>
+          <IconButton icon="x" label="Dismiss usage limits" onClick={() => setLimitsNotice(null)} />
+        </div>
       )}
 
       {thread.queuedCount > 0 && (

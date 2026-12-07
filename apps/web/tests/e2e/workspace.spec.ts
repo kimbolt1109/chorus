@@ -15,7 +15,7 @@ test("thread replay covers send, approval, question, and a real git diff", async
   const repoPath = createGitRepo(info);
   await openApp(page);
   await addProject(page, repoPath, "Replay workspace");
-  await createReplayThread(page, "Replay smoke thread");
+  await createReplayThread(page, "Replay smoke thread", false, "Replay workspace");
 
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill("hello from the browser");
@@ -58,7 +58,7 @@ test("opens a new conversation in an existing worktree", async ({ page }, info) 
   const repoPath = createGitRepo(info);
   await openApp(page);
   await addProject(page, repoPath, "Shared worktree workspace");
-  await createReplayThread(page, "Original worktree", true);
+  await createReplayThread(page, "Original worktree", true, "Shared worktree workspace");
   const originalUrl = page.url();
   const branch = await page.locator(".topbar__branch").innerText();
   expect(branch).toMatch(/^chorus\/thread\//);

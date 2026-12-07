@@ -230,4 +230,46 @@ describe("ThreadView", () => {
     await user.click(screen.getByRole("button", { name: "Open in panel" }));
     expect(onOpenPanel).toHaveBeenCalledWith("diff");
   });
+
+  it("announces turn status politely and never speaks reasoning", async () => {
+    const rig = mountThread((snap) => {
+      const first = snap.runs[0];
+      if (!first) throw new Error("The demo thread has no runs");
+      return {
+        ...snap,
+        requests: [],
+        runs: [{ ...first, status: "running" }],
+        items: [
+          {
+            runId: first.id,
+            item: {
+              id: "think-1",
+              type: "reasoning",
+              status: "completed",
+              text: "private chain of thought",
+              streaming: false,
+            },
+          },
+        ],
+      };
+    });
+    const live = document.querySelector('.sr-only[aria-live="polite"]');
+    expect(live?.textContent).toBe("");
+
+    const sub = rig.frames.find((frame) => frame.t === "sub" && frame.topic.kind === "thread");
+    const first = rig.snapshot.runs[0];
+    act(() => {
+      if (sub?.t === "sub" && first !== undefined) {
+        rig.socket().receive({
+          t: "snap",
+          sub: sub.id,
+          seq: 2,
+          data: { ...rig.snapshot, runs: [{ ...first, status: "completed" }] },
+        });
+      }
+    });
+
+    await waitFor(() => expect(live?.textContent).toBe(`Turn ${first?.ordinal ?? 1} completed.`));
+    expect(live?.textContent).not.toContain("private chain of thought");
+  });
 });

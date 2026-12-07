@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { useShortcut } from "@/features/palette/useShortcut";
+import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
 import { Button } from "@/ui/controls/Button";
 import { useToast } from "@/ui/overlays/useToast";
 
@@ -67,7 +67,7 @@ export function ThreadUndoProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => forget, [forget]);
-  useShortcut("Mod+Z", undoLast);
+  useCommandShortcut("thread.undo", undoLast);
 
   return createElement(ThreadUndoContext, { value: { record } }, children);
 }

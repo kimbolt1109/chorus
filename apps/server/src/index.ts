@@ -4,7 +4,13 @@ import type { Server } from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ConflictError, REPLAY_MAX_BYTES, REPLAY_MAX_EVENTS, type Preferences } from "@chorus/core";
+import {
+  ConflictError,
+  REPLAY_MAX_BYTES,
+  REPLAY_MAX_EVENTS,
+  type PerformanceProfile,
+  type Preferences,
+} from "@chorus/core";
 
 import { createHttpServer, type HttpServerDeps } from "@/api/httpServer.js";
 import {
@@ -19,6 +25,7 @@ import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import { WorkflowService } from "@/domain/automation/workflowService.js";
+import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
@@ -32,6 +39,7 @@ import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
+import { UsageHistoryService } from "@/domain/usage/usageHistoryService.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
@@ -46,6 +54,7 @@ import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAda
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
 import { createNodePtySpawner } from "@/infrastructure/terminals/nodePtySpawner.js";
+import { logBuffer } from "@/lib/logBuffer.js";
 import { configureLogging, getLogger, type Logger } from "@/lib/logger.js";
 
 export interface CreateAppOptions {
@@ -66,7 +75,11 @@ export interface ChorusApp {
   close(): Promise<void>;
 }
 
-const QUOTA_POLL_INTERVAL_MS = 60_000;
+const QUOTA_POLL_INTERVAL_MS: Record<PerformanceProfile, number> = {
+  performance: 30_000,
+  balanced: 60_000,
+  battery: 180_000,
+};
 
 /**
  * Builds the whole server graph. This is the composition root: the only module that imports
@@ -74,7 +87,13 @@ const QUOTA_POLL_INTERVAL_MS = 60_000;
  */
 export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const config = options.config ?? loadConfig();
-  configureLogging({ level: config.logLevel });
+  configureLogging({
+    level: config.logLevel,
+    sink: (line) => {
+      process.stderr.write(`${line}\n`);
+      logBuffer.record(line);
+    },
+  });
   const logger = getLogger("chorus");
   mkdirSync(config.dataDir, { recursive: true });
 
@@ -213,6 +232,20 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
   terminalsRef.current = terminals;
 
+  const usage = new UsageHistoryService({
+    store,
+    preferences: () => projects.getPreferences(),
+    clock,
+  });
+  const maintenance = new MaintenanceService({
+    store,
+    threads,
+    terminals,
+    preferences: () => projects.getPreferences(),
+    logs: logBuffer,
+    clock,
+  });
+
   let shuttingDown = false;
   let preferencesQueue: Promise<void> = Promise.resolve();
   let startupRemoteSync: Promise<void> = Promise.resolve();
@@ -268,6 +301,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     workflows,
     schedules,
     preview,
+    usage,
+    maintenance,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -325,7 +360,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       workflows.startTimers();
       schedules.recoverOnStartup();
       schedules.startTimers();
-      providers.startPolling(QUOTA_POLL_INTERVAL_MS);
+      usage.pruneExpired();
+      providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
       providers.probeEnabledInBackground();
     }
   });

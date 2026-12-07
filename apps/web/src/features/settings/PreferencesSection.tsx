@@ -1,9 +1,16 @@
-import type { PermissionMode, Preferences, ProviderEntry } from "@chorus/core";
-
+import type {
+  AnnouncementMode,
+  PermissionMode,
+  Preferences,
+  ProviderEntry,
+  ToolDisplayMode,
+} from "@chorus/core";
 import { useTheme, type ThemePreference } from "@/features/theme/useTheme";
 import { platformModifier } from "@/lib/keyboard";
 import { Select } from "@/ui/controls/Select";
 import { Switch } from "@/ui/controls/Switch";
+
+import { NumberSetting } from "./NumberSetting";
 
 const MODES: readonly { value: PermissionMode; label: string }[] = [
   { value: "plan", label: "Plan" },
@@ -19,7 +26,20 @@ const THEMES: readonly { value: ThemePreference; label: string }[] = [
   { value: "light", label: "Light" },
 ];
 
-/** Preferences panel: live theme switcher, streaming mode, send key, default provider/mode, notifications. */
+const TOOL_DISPLAY: readonly { value: ToolDisplayMode; label: string }[] = [
+  { value: "all", label: "Show all" },
+  { value: "hide_successful", label: "Hide successful" },
+  { value: "hide_all", label: "Hide all" },
+  { value: "zen", label: "Zen" },
+];
+
+const ANNOUNCEMENTS: readonly { value: AnnouncementMode; label: string }[] = [
+  { value: "status", label: "Status only" },
+  { value: "status_and_messages", label: "Status and messages" },
+  { value: "everything", label: "Everything" },
+];
+
+/** Preferences panel: theme, streaming, send key, defaults, and the workspace surfaces. */
 export function PreferencesSection({
   preferences,
   providers,
@@ -160,6 +180,168 @@ export function PreferencesSection({
             </option>
           ))}
         </Select>
+      </div>
+
+      <div className="pref pref--select">
+        <Select
+          label="Tool-call display"
+          disabled={busy}
+          value={preferences.toolDisplay}
+          onChange={(event) =>
+            void onSave(
+              { toolDisplay: event.target.value as ToolDisplayMode },
+              "Could not save the tool display mode",
+            )
+          }
+        >
+          {TOOL_DISPLAY.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          label="Screen-reader announcements"
+          disabled={busy}
+          value={preferences.announcements}
+          onChange={(event) =>
+            void onSave(
+              { announcements: event.target.value as AnnouncementMode },
+              "Could not save the announcement mode",
+            )
+          }
+        >
+          {ANNOUNCEMENTS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+      </div>
+
+      <div className="pref pref--select">
+        <Select
+          label="Default diff layout"
+          disabled={busy}
+          value={preferences.diffLayout}
+          onChange={(event) =>
+            void onSave(
+              { diffLayout: event.target.value === "split" ? "split" : "unified" },
+              "Could not save the diff layout",
+            )
+          }
+        >
+          <option value="unified">Unified</option>
+          <option value="split">Split</option>
+        </Select>
+
+        <NumberSetting
+          label="Panel animation (ms)"
+          min={0}
+          max={400}
+          value={preferences.panelMotionMs}
+          busy={busy}
+          onCommit={(panelMotionMs) =>
+            onSave({ panelMotionMs }, "Could not save the panel animation")
+          }
+        />
+      </div>
+
+      <div className="pref pref--select">
+        <NumberSetting
+          label="Auto-settle days"
+          min={0}
+          max={365}
+          value={preferences.autoSettleDays}
+          busy={busy}
+          onCommit={(autoSettleDays) =>
+            onSave({ autoSettleDays }, "Could not save the auto-settle days")
+          }
+        />
+
+        <NumberSetting
+          label="Usage retention days"
+          min={1}
+          max={365}
+          value={preferences.usageRetentionDays}
+          busy={busy}
+          onCommit={(usageRetentionDays) =>
+            onSave({ usageRetentionDays }, "Could not save the usage retention")
+          }
+        />
+      </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Window title status prefix"
+          description="Prefix the window title with [Working] or [Needs approval] while a thread needs attention."
+          checked={preferences.windowTitlePrefix}
+          disabled={busy}
+          onChange={(windowTitlePrefix) =>
+            void onSave({ windowTitlePrefix }, "Could not save the window title prefix")
+          }
+        />
+      </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Hide whitespace changes"
+          description="Collapse whitespace-only lines in diffs by default."
+          checked={preferences.diffHideWhitespace}
+          disabled={busy}
+          onChange={(diffHideWhitespace) =>
+            void onSave({ diffHideWhitespace }, "Could not save the whitespace setting")
+          }
+        />
+      </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Colorblind diff palette"
+          description="Recolour added lines blue and removed lines amber instead of green and red."
+          checked={preferences.colorblindDiff}
+          disabled={busy}
+          onChange={(colorblindDiff) =>
+            void onSave({ colorblindDiff }, "Could not save the diff palette")
+          }
+        />
+      </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Keep threads with a PR"
+          description="Do not auto-settle a thread while its pull request is still open."
+          checked={preferences.keepThreadsWithPr}
+          disabled={busy}
+          onChange={(keepThreadsWithPr) =>
+            void onSave({ keepThreadsWithPr }, "Could not save the pull request setting")
+          }
+        />
+      </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Working section"
+          description="Group running turns under Working at the top of the sidebar."
+          checked={preferences.workingSection}
+          disabled={busy}
+          onChange={(workingSection) =>
+            void onSave({ workingSection }, "Could not save the sidebar section")
+          }
+        />
+      </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Boring sidebar"
+          description="Hide pinned and working sections so the sidebar lists only projects."
+          checked={preferences.boringSidebar}
+          disabled={busy}
+          onChange={(boringSidebar) =>
+            void onSave({ boringSidebar }, "Could not save the sidebar layout")
+          }
+        />
       </div>
 
       <div className="pref pref--single">

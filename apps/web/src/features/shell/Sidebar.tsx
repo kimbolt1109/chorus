@@ -36,6 +36,7 @@ interface SidebarProps {
   newScratchThread(): void;
   newThreadInWorktree(thread: Thread): void;
   newThreadShortcut: string;
+  usageShortcut: string;
   addProject(): void;
   newTeamRun(): void;
   collapseRef: Ref<HTMLButtonElement>;
@@ -56,6 +57,7 @@ export function Sidebar({
   newScratchThread,
   newThreadInWorktree,
   newThreadShortcut,
+  usageShortcut,
   addProject,
   newTeamRun,
   collapseRef,
@@ -213,6 +215,16 @@ export function Sidebar({
           <Icon name="play" />
           <span className="nav-item__main">Workflows</span>
           {openQuestions > 0 && <Badge variant="accent">{openQuestions}</Badge>}
+        </Link>
+        <Link
+          className="nav-item"
+          href="/usage"
+          aria-current={route.name === "usage" ? "page" : undefined}
+          aria-keyshortcuts={usageShortcut.replace("Mod", modifier)}
+        >
+          <Icon name="clock" />
+          <span className="nav-item__main">Usage</span>
+          {usageShortcut !== "" && <Kbd keys={usageShortcut} />}
         </Link>
 
         {sections.working.length > 0 && (

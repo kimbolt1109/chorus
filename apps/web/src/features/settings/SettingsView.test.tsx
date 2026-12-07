@@ -524,7 +524,7 @@ describe("SettingsView", () => {
     }
   });
 
-  it("renders 5-section navigation, updates route on click, and shows EmptyState with zero providers", async () => {
+  it("renders every settings section, updates route on click, and shows EmptyState with zero providers", async () => {
     const { user, client } = await mountSettings({ providers: [], section: "routing" });
     try {
       const nav = screen.getByRole("navigation", { name: "Settings sections" });
@@ -534,6 +534,9 @@ describe("SettingsView", () => {
         "Routing",
         "Team defaults",
         "Preferences",
+        "Keybindings",
+        "Maintenance",
+        "About",
         "Remote access",
       ]);
       expect(within(nav).getByRole("link", { name: "Routing" }).getAttribute("aria-current")).toBe(

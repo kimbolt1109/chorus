@@ -253,6 +253,21 @@ export function settleActiveTurn(
       };
       tx.putThread(settledThread);
       emitThreadUpsert(tx, settledThread);
+
+      if (resolvedTokens !== null) {
+        tx.putUsageRecord({
+          id: active.runId,
+          recordedAt: now,
+          profileId: thread.profileId,
+          providerKind: ctx.providers.getEntry(thread.profileId)?.profile.kind ?? "unknown",
+          model: active.model.model,
+          threadId: thread.id,
+          runId: active.runId,
+          inputTokens: resolvedTokens.inputTokens,
+          outputTokens: resolvedTokens.outputTokens,
+          cachedInputTokens: resolvedTokens.cachedInputTokens ?? 0,
+        });
+      }
     });
   }
 

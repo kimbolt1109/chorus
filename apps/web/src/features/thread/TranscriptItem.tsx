@@ -1,4 +1,4 @@
-﻿import type { Attachment, RequestState, ThreadItem, TurnItem } from "@chorus/core";
+﻿import type { Attachment, RequestState, ThreadItem, ToolDisplayMode, TurnItem } from "@chorus/core";
 import type { ReactNode } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
@@ -14,6 +14,7 @@ import { formatBytes } from "./composerMenus";
 import { renderMarkdown } from "./markdown";
 import { RequestCard } from "./RequestCard";
 import { childrenOf } from "./transcript";
+import { visibleAgentItems } from "./toolDisplay";
 import "./TurnItems.css";
 
 /** A collapsible tool row: icon, verb, target, meta, and an expandable preview. */
@@ -90,6 +91,7 @@ export function TranscriptItem({
   allItems,
   threadId,
   standaloneTool,
+  toolDisplay = "all",
   requestsById,
   onOpenPanel,
   onStop,
@@ -98,6 +100,7 @@ export function TranscriptItem({
   allItems?: readonly ThreadItem[];
   threadId?: string;
   standaloneTool?: boolean;
+  toolDisplay?: ToolDisplayMode;
   requestsById?: ReadonlyMap<string, RequestState>;
   onOpenPanel?(tab?: PanelTab): void;
   onStop?(): void;
@@ -262,7 +265,8 @@ export function TranscriptItem({
     }
 
     case "subagent": {
-      const nested = allItems ? childrenOf(allItems, item) : [];
+      const nested =
+        allItems === undefined ? [] : visibleAgentItems(childrenOf(allItems, item), toolDisplay);
       return (
         <details className="subagent" open={item.status === "running"}>
           <summary>
@@ -288,6 +292,7 @@ export function TranscriptItem({
                 allItems={allItems}
                 threadId={threadId}
                 standaloneTool
+                toolDisplay={toolDisplay}
                 requestsById={requestsById}
                 onOpenPanel={onOpenPanel}
                 onStop={onStop}

@@ -83,4 +83,60 @@ describe.each(BACKENDS)("sqlite store transactions (%s)", (_name, createBackend)
     expect(error.message).toContain("nested");
     expect(store.listProjects()).toEqual([]);
   });
+
+  it("compacts the file with VACUUM outside a transaction and refuses inside one", () => {
+    store.transaction((tx) => {
+      tx.putProject(aProject());
+      tx.appendEvent("shell", { type: "project.upserted" });
+    });
+
+    const error = appErrorFrom(() =>
+      store.transaction(() => {
+        store.vacuum();
+      }),
+    );
+    expect(error.code).toBe("internal");
+    expect(error.message).toContain("VACUUM");
+
+    store.vacuum();
+    expect(store.getProject("project-1")).not.toBeNull();
+    expect(store.headSeq("shell")).toBe(1);
+  });
+
+  it("records, lists, and prunes usage rows older than a cutoff", () => {
+    store.transaction((tx) => {
+      tx.putUsageRecord({
+        id: "run-1",
+        recordedAt: "2026-12-06T12:00:00.000Z",
+        profileId: "claude",
+        providerKind: "claude",
+        model: "opus",
+        threadId: "thread-1",
+        runId: "run-1",
+        inputTokens: 1200,
+        outputTokens: 300,
+        cachedInputTokens: 600,
+      });
+      tx.putUsageRecord({
+        id: "run-2",
+        recordedAt: "2026-12-07T12:00:00.000Z",
+        profileId: "claude",
+        providerKind: "claude",
+        model: "opus",
+        threadId: "thread-1",
+        runId: "run-2",
+        inputTokens: 10,
+        outputTokens: 20,
+        cachedInputTokens: 0,
+      });
+    });
+
+    expect(store.listUsageRecords("2026-12-07T00:00:00.000Z").map((record) => record.id)).toEqual([
+      "run-2",
+    ]);
+    expect(store.listUsageRecords("2026-12-01T00:00:00.000Z").at(0)?.id).toBe("run-2");
+    expect(store.countUsageRecords("2026-12-07T00:00:00.000Z")).toBe(1);
+    expect(store.transaction((tx) => tx.pruneUsageRecords("2026-12-07T00:00:00.000Z"))).toBe(1);
+    expect(store.readDbStats().usageRecordCount).toBe(1);
+  });
 });

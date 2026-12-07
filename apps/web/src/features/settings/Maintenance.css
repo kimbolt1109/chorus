@@ -1,0 +1,130 @@
+/* Maintenance: performance profile, diagnostics card, active children, recent logs. */
+
+.maint {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.maint .pref {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.maint__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-5) var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.maint__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.maint__head h3 {
+  font-size: var(--fs-4);
+}
+
+.maint__head .btn {
+  margin-left: auto;
+}
+
+summary.maint__head {
+  cursor: pointer;
+  list-style: none;
+}
+
+summary.maint__head::-webkit-details-marker {
+  display: none;
+}
+
+summary.maint__head .tool__chev {
+  margin-left: auto;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.maint__card[open] summary.maint__head .tool__chev {
+  transform: rotate(90deg);
+}
+
+.maint__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--sp-5);
+  margin: 0;
+}
+
+.maint__stats dt {
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
+}
+
+.maint__stats dd {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: var(--fw-medium);
+}
+
+.maint__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.maint__children,
+.maint__logs {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.maint__children li,
+.maint__logs li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 36px;
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-2);
+}
+
+.maint__children li + li,
+.maint__logs li + li {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.maint__children .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.maint__logs li {
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+}
+
+.maint__logs time {
+  flex: none;
+}
+
+.maint__log-name {
+  max-width: 30%;
+  color: var(--text-2);
+}
+
+@media (max-width: 819px) {
+  .maint__actions .btn {
+    min-height: var(--h-touch);
+  }
+}

@@ -14,16 +14,21 @@ import type {
   WorkflowRun,
 } from "@chorus/core";
 
-import type { StoredEvent, StoreWriter, StreamKey } from "@/domain/persistence/store.js";
+import type {
+  StoredEvent,
+  StoreWriter,
+  StreamKey,
+  UsageRecord,
+} from "@/domain/persistence/store.js";
 
 import { encodePayload } from "./rowCodec.js";
-import { SqliteReader } from "./sqliteReader.js";
+import { SqliteUsageReader } from "./sqliteUsageReader.js";
 
 /**
  * Every put is an upsert that updates in place. Do not use INSERT OR REPLACE here: replacing a
  * parent row fires its ON DELETE CASCADE and would wipe the children.
  */
-export class SqliteWriter extends SqliteReader implements StoreWriter {
+export class SqliteWriter extends SqliteUsageReader implements StoreWriter {
   putProject(project: Project): void {
     this.statements.run(
       `INSERT INTO projects (id, created_at, payload_json) VALUES (?, ?, ?)
@@ -174,6 +179,38 @@ export class SqliteWriter extends SqliteReader implements StoreWriter {
        ON CONFLICT (id) DO UPDATE SET at = excluded.at, payload_json = excluded.payload_json`,
       [delivery.id, delivery.taskId, delivery.at, encodePayload(delivery)],
     );
+  }
+
+  putUsageRecord(record: UsageRecord): void {
+    this.statements.run(
+      `INSERT INTO usage_records (id, recorded_at, profile_id, provider_kind, model, thread_id,
+         run_id, input_tokens, output_tokens, cached_input_tokens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET recorded_at = excluded.recorded_at,
+         profile_id = excluded.profile_id, provider_kind = excluded.provider_kind,
+         model = excluded.model, thread_id = excluded.thread_id, run_id = excluded.run_id,
+         input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens,
+         cached_input_tokens = excluded.cached_input_tokens`,
+      [
+        record.id,
+        record.recordedAt,
+        record.profileId,
+        record.providerKind,
+        record.model,
+        record.threadId,
+        record.runId,
+        record.inputTokens,
+        record.outputTokens,
+        record.cachedInputTokens,
+      ],
+    );
+  }
+
+  pruneUsageRecords(olderThanIso: string): number {
+    const result = this.statements.run("DELETE FROM usage_records WHERE recorded_at < ?", [
+      olderThanIso,
+    ]);
+    return Number(result.changes);
   }
 
   setValue(key: string, value: unknown): void {

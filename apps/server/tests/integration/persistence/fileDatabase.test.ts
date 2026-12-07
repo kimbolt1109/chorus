@@ -64,6 +64,22 @@ describe("file database", () => {
     expect(withRawDatabase(backend.path, (db) => applyMigrations(db))).toBe(0);
   });
 
+  it("adds the usage table to a baseline database without losing its rows", () => {
+    withRawDatabase(backend.path, (db) => applyMigrations(db, MIGRATIONS.slice(0, 2)));
+    withRawDatabase(backend.path, (db) => {
+      db.exec(
+        `INSERT INTO events (stream, at, type, payload_json)
+         VALUES ('shell', '2026-12-06T12:00:00.000Z', 'project.upserted', '{}')`,
+      );
+    });
+
+    const store = backend.open();
+    expect(store.headSeq("shell")).toBe(1);
+    expect(store.readDbStats().usageRecordCount).toBe(0);
+    expect(withRawDatabase(backend.path, readSchemaVersion)).toBe(MIGRATIONS.length);
+    backend.close(store);
+  });
+
   it("opens the database in write-ahead logging mode", () => {
     const store = backend.open();
     const mode = withRawDatabase(backend.path, (db) => db.prepare("PRAGMA journal_mode").get());
