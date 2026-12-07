@@ -107,6 +107,8 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
     newId,
   });
 
+  const scratchDir = createTempDir("chorus-scratch-");
+
   const threads = new ThreadService({
     store,
     unitOfWork,
@@ -115,6 +117,7 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
     projects,
     git,
     worktreesDir,
+    scratchDir,
     clock,
     newId,
     logger,

@@ -1,20 +1,24 @@
-import { useId, useState, type ReactNode, type Ref } from "react";
-import type { ShellSnapshot } from "@chorus/core";
+import type { ShellSnapshot, Thread } from "@chorus/core";
+import { useId, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { useAutomation } from "@/features/sync/useAutomation";
+import { useRpc } from "@/features/sync/useRpc";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Kbd } from "@/ui/controls/Kbd";
 import { Badge } from "@/ui/display/Badge";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
+import { useToast } from "@/ui/overlays/useToast";
 
 import { ProjectActions } from "./ProjectActions";
+import { sectionThreads } from "./sidebarSections";
+import { SidebarSection } from "./SidebarSection";
+import { SidebarThreads } from "./SidebarThreads";
 import { TeamRunLink } from "./TeamRunLink";
-import { ThreadState } from "./ThreadState";
+import { ThreadRenameDialog } from "./ThreadRenameDialog";
 import { UsageMeters } from "./UsageMeters";
 import "./Sidebar.css";
 
@@ -29,6 +33,8 @@ interface SidebarProps {
   onNavigate(): void;
   openPalette(): void;
   newThread(): void;
+  newScratchThread(): void;
+  newThreadInWorktree(thread: Thread): void;
   newThreadShortcut: string;
   addProject(): void;
   newTeamRun(): void;
@@ -47,26 +53,102 @@ export function Sidebar({
   onNavigate,
   openPalette,
   newThread,
+  newScratchThread,
+  newThreadInWorktree,
   newThreadShortcut,
   addProject,
   newTeamRun,
   collapseRef,
   connectionNotice,
 }: SidebarProps) {
+  const { client } = useRpc();
+  const toast = useToast();
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
+  const [openSections, setOpenSections] = useState(() => new Map<string, boolean>());
+  const [renameTarget, setRenameTarget] = useState<Thread | null>(null);
   const id = useId();
   const automation = useAutomation();
   const openQuestions =
     automation.data?.questions.filter((question) => question.status === "open").length ?? 0;
-  if (!visible) return <div id="chorus-sidebar" hidden />;
-  const profiles = new Map(shell?.providers.map((entry) => [entry.profile.id, entry]));
+
+  const sections = sectionThreads(shell?.threads ?? []);
+  const providers = shell?.providers ?? [];
+  const profiles = new Map(providers.map((entry) => [entry.profile.id, entry]));
   const modifier = platformModifier();
+  const snoozedId = id + "-snoozed";
+  const settledId = id + "-settled";
+  const snoozedOpen = openSections.get("snoozed") ?? true;
+  const settledOpen = openSections.get("settled") ?? false;
   const currentProjectId =
     route.name === "thread"
       ? shell?.threads.find((thread) => thread.id === route.threadId)?.projectId
       : route.name === "team"
         ? shell?.teamRuns.find((run) => run.id === route.runId)?.projectId
         : undefined;
+
+  function toggleSection(key: string, open: boolean) {
+    setOpenSections((previous) => new Map(previous).set(key, !open));
+  }
+
+  async function updateLifecycle(thread: Thread) {
+    try {
+      await client.call("threads.update", {
+        threadId: thread.id,
+        patch: { lifecycle: "active", snoozedUntil: null },
+      });
+      toast({
+        kind: "success",
+        title: thread.lifecycle === "snoozed" ? "Thread woken" : "Thread reopened",
+      });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not update thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  function reorder(threadIds: string[]) {
+    void client.call("threads.reorder", { threadIds }).catch((error: unknown) =>
+      toast({
+        kind: "danger",
+        title: "Could not reorder threads",
+        message: error instanceof Error ? error.message : "Try again.",
+      }),
+    );
+  }
+
+  function onNavKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(".nav-item")];
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (items.length === 0) return;
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const next = index < 0 ? 0 : (index + delta + items.length) % items.length;
+      items[next]?.focus();
+      return;
+    }
+    if (event.key !== "F2" && !(event.shiftKey && event.key === "F10")) return;
+    const row = items[index]?.closest<HTMLElement>(".nav-item-row");
+    const threadId = row?.dataset.threadId;
+    const thread =
+      threadId === undefined ? undefined : shell?.threads.find((entry) => entry.id === threadId);
+    if (event.key === "F2") {
+      if (thread === undefined) return;
+      event.preventDefault();
+      setRenameTarget(thread);
+      return;
+    }
+    const trigger = row?.querySelector<HTMLButtonElement>(".thread-row__actions");
+    if (!trigger) return;
+    event.preventDefault();
+    trigger.click();
+  }
+
+  if (!visible) return <div id="chorus-sidebar" hidden />;
 
   return (
     <aside
@@ -122,7 +204,7 @@ export function Sidebar({
           <Kbd keys="Mod+K" />
         </button>
       </div>
-      <nav className="sidebar__scroll" aria-label="Threads and team runs">
+      <nav className="sidebar__scroll" aria-label="Threads and team runs" onKeyDown={onNavKeyDown}>
         <Link
           className="nav-item nav-item--workflows"
           href="/workflows"
@@ -132,14 +214,63 @@ export function Sidebar({
           <span className="nav-item__main">Workflows</span>
           {openQuestions > 0 && <Badge variant="accent">{openQuestions}</Badge>}
         </Link>
+
+        {sections.working.length > 0 && (
+          <>
+            <div className="side-label">
+              <h2>Working</h2>
+              <span className="side-label__count num">{sections.working.length}</span>
+            </div>
+            <SidebarThreads
+              threads={sections.working}
+              variant="active"
+              route={route}
+              providers={profiles}
+              now={now}
+              onReorder={reorder}
+              onReuseWorktree={newThreadInWorktree}
+            />
+          </>
+        )}
+
+        {sections.pinned.length > 0 && (
+          <>
+            <div className="side-label">
+              <h2>Pinned</h2>
+            </div>
+            <SidebarThreads
+              threads={sections.pinned}
+              variant="active"
+              route={route}
+              providers={profiles}
+              now={now}
+              onReorder={reorder}
+              onReuseWorktree={newThreadInWorktree}
+            />
+          </>
+        )}
+
+        <div className="side-label">
+          <h2>Scratch</h2>
+          <IconButton icon="plus" label="New scratch thread" onClick={newScratchThread} />
+        </div>
+        <SidebarThreads
+          threads={sections.scratch}
+          variant="active"
+          route={route}
+          providers={profiles}
+          now={now}
+          empty="No scratch threads"
+          onReorder={reorder}
+          onReuseWorktree={newThreadInWorktree}
+        />
+
         <div className="side-label">
           <h2>Projects</h2>
           <IconButton icon="plus" label="Add project" onClick={addProject} />
         </div>
         {shell?.projects.map((project, index) => {
-          const threads = shell.threads
-            .filter((thread) => thread.projectId === project.id && !thread.archived)
-            .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+          const threads = sections.projects.get(project.id) ?? [];
           const containsCurrent = currentProjectId !== undefined && currentProjectId === project.id;
           const open = expanded.get(project.id) ?? (index === 0 || containsCurrent);
           const threadListId = id + "-project-" + index;
@@ -166,36 +297,70 @@ export function Sidebar({
                 <ProjectActions project={project} describedBy={projectNameId} />
               </div>
               <div className="nav-children" id={threadListId} hidden={!open}>
-                {threads.map((thread) => {
-                  const profile = profiles.get(thread.profileId)?.profile;
-                  const title = thread.title || "Untitled thread";
-                  return (
-                    <Link
-                      key={thread.id}
-                      href={"/t/" + encodeURIComponent(thread.id)}
-                      className="nav-item"
-                      aria-current={
-                        route.name === "thread" && route.threadId === thread.id ? "page" : undefined
-                      }
-                    >
-                      {profile ? (
-                        <ProviderBadge {...badgeForProfile(profile)} markOnly />
-                      ) : (
-                        <Icon name="thread" />
-                      )}
-                      <span className="nav-item__main" title={title}>
-                        {title}
-                      </span>
-                      {thread.pinned && <Icon name="pin" size="sm" className="nav-item__pin" />}
-                      <ThreadState thread={thread} now={now} />
-                    </Link>
-                  );
-                })}
+                <SidebarThreads
+                  threads={threads}
+                  variant="active"
+                  route={route}
+                  providers={profiles}
+                  now={now}
+                  empty="No active threads"
+                  onReorder={reorder}
+                  onReuseWorktree={newThreadInWorktree}
+                />
               </div>
             </div>
           );
         })}
         {shell?.projects.length === 0 && <p className="sidebar__empty">No projects yet</p>}
+
+        {sections.snoozed.length > 0 && (
+          <SidebarSection
+            label="Snoozed"
+            count={sections.snoozed.length}
+            open={snoozedOpen}
+            controlsId={snoozedId}
+            onToggle={() => toggleSection("snoozed", snoozedOpen)}
+          >
+            <SidebarThreads
+              threads={sections.snoozed}
+              variant="snoozed"
+              route={route}
+              providers={profiles}
+              now={now}
+              onReorder={reorder}
+              onReuseWorktree={newThreadInWorktree}
+              quickAction={(thread) => ({
+                label: "Wake",
+                onSelect: () => void updateLifecycle(thread),
+              })}
+            />
+          </SidebarSection>
+        )}
+
+        {sections.settled.length > 0 && (
+          <SidebarSection
+            label="Settled"
+            count={sections.settled.length}
+            open={settledOpen}
+            controlsId={settledId}
+            onToggle={() => toggleSection("settled", settledOpen)}
+          >
+            <SidebarThreads
+              threads={sections.settled}
+              variant="settled"
+              route={route}
+              providers={profiles}
+              now={now}
+              onReorder={reorder}
+              onReuseWorktree={newThreadInWorktree}
+              quickAction={(thread) => ({
+                label: "Reopen",
+                onSelect: () => void updateLifecycle(thread),
+              })}
+            />
+          </SidebarSection>
+        )}
+
         <div className="side-label">
           <h2>Team runs</h2>
           <IconButton icon="plus" label="New team run" onClick={newTeamRun} />
@@ -229,6 +394,10 @@ export function Sidebar({
           onClick={toggleTheme}
         />
       </div>
+
+      {renameTarget !== null && (
+        <ThreadRenameDialog thread={renameTarget} close={() => setRenameTarget(null)} />
+      )}
     </aside>
   );
 }

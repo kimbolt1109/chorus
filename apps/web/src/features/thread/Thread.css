@@ -1,4 +1,4 @@
-﻿/*
+/*
   Thread screen layout, scroll container, turns, prose and tables.
   Turn items live in TurnItems.css, approval cards in ApprovalCard.css, composer in Composer.css.
 */
@@ -252,5 +252,31 @@
   .thread__requests {
     padding-left: var(--sp-5);
     padding-right: var(--sp-5);
+  }
+}
+
+/* Missing-worktree warning above the transcript */
+.thread__health {
+  flex: none;
+  width: 100%;
+  max-width: 784px;
+  margin: 0 auto;
+  padding: var(--sp-4) var(--sp-8) 0;
+}
+
+.thread__health .notice {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.thread__health .notice p {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 819px) {
+  .thread__health {
+    padding: var(--sp-4) var(--sp-5) 0;
   }
 }

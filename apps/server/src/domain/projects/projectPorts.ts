@@ -18,7 +18,7 @@ export interface ProjectServicePort {
   updateProject(params: RpcParams<"projects.update">): Project;
   removeProject(params: RpcParams<"projects.remove">): { ok: true };
   listProjects(): Project[];
-  resolveCwd(projectId: string, threadId?: string): string;
+  resolveCwd(projectId: string | null, threadId?: string): string;
   searchFiles(params: RpcParams<"files.search">): Promise<RpcResult<"files.search">>;
   readFile(params: RpcParams<"files.read">): Promise<RpcResult<"files.read">>;
   getPreferences(): Preferences;

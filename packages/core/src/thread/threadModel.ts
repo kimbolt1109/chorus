@@ -45,10 +45,22 @@ export const ThreadStatusSchema = z.enum([
 ]);
 export type ThreadStatus = z.infer<typeof ThreadStatusSchema>;
 
+export const ThreadLifecycleSchema = z.enum(["active", "settled", "snoozed"]);
+export type ThreadLifecycle = z.infer<typeof ThreadLifecycleSchema>;
+
+export const LinkedPullRequestSchema = z.object({
+  number: z.number().int().positive(),
+  url: z.string().min(1),
+  title: z.string(),
+  state: z.string(),
+});
+export type LinkedPullRequest = z.infer<typeof LinkedPullRequestSchema>;
+
 /** The durable app thread. It outlives provider processes; `nativeSessionId` is only a reference. */
 export const ThreadSchema = z.object({
   id: z.string().min(1),
-  projectId: z.string().min(1),
+  /** Null only for a scratch thread, which has no project until it is promoted. */
+  projectId: z.string().min(1).nullable(),
   title: z.string(),
   profileId: z.string().min(1),
   model: ModelSelectionSchema,
@@ -62,6 +74,17 @@ export const ThreadSchema = z.object({
     .nullable(),
   archived: z.boolean(),
   pinned: z.boolean(),
+  /** True while the thread lives in its own scratch directory instead of a project. */
+  scratch: z.boolean().default(false),
+  /** Absolute directory path under `<dataDir>/scratch/<threadId>` while `scratch` is true. */
+  scratchDir: z.string().nullable().default(null),
+  lifecycle: ThreadLifecycleSchema.default("active"),
+  /** ISO timestamp when a snoozed thread wakes automatically; null means indefinite snooze. */
+  snoozedUntil: isoTime.nullable().default(null),
+  autoSettle: z.enum(["default", "never"]).default("default"),
+  /** Explicit sidebar order (lower comes first; 0 means fall back to updatedAt DESC). */
+  sortOrder: z.number().int().default(0),
+  linkedPr: LinkedPullRequestSchema.nullable().default(null),
   /** Messages waiting for the running turn to finish. */
   queuedCount: z.number().int().nonnegative(),
   /** Latest context usage reported by the CLI. */

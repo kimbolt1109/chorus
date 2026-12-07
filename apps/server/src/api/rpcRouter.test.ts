@@ -77,6 +77,15 @@ function createStubDeps(): RpcRouterDeps {
     fork: vi.fn(async () => thread),
     revert: vi.fn(async () => ({ ok: true as const })),
     listArchived: vi.fn(() => []),
+    promoteScratch: vi.fn(async () => ({ project, thread })),
+    move: vi.fn(async () => thread),
+    worktreeHealth: vi.fn(async () => ({
+      status: "not_worktree" as const,
+      path: null,
+      branch: null,
+    })),
+    recoverWorktree: vi.fn(async () => thread),
+    reorder: vi.fn(() => ({ ok: true as const })),
     gitStatus: vi.fn(async () => ({
       isRepo: true,
       branch: "main",
@@ -124,6 +133,7 @@ function createStubDeps(): RpcRouterDeps {
     input: vi.fn(() => ({ ok: true as const })),
     resize: vi.fn(() => ({ ok: true as const })),
     close: vi.fn(() => ({ ok: true as const })),
+    closeByThread: vi.fn(() => 0),
     shutdown: vi.fn(),
   };
 
@@ -176,11 +186,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 56 methods defined in RpcMethods", async () => {
+  it("covers all 61 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(56);
+    expect(methods).toHaveLength(61);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -252,6 +262,43 @@ describe("createRpcRouter", () => {
 
     await router.dispatch("schedules.runNow", { taskId: "task-1" });
     expect(deps.schedules.runNow).toHaveBeenCalledWith({ taskId: "task-1" });
+
+    await router.dispatch("threads.reorder", { threadIds: ["thread-1", "thread-2"] });
+    expect(deps.threads.reorder).toHaveBeenCalledWith({ threadIds: ["thread-1", "thread-2"] });
+
+    await router.dispatch("threads.move", {
+      threadId: "thread-1",
+      targetProjectId: "project-2",
+      keepWorktreeBranch: false,
+    });
+    expect(deps.threads.move).toHaveBeenCalledWith({
+      threadId: "thread-1",
+      targetProjectId: "project-2",
+      keepWorktreeBranch: false,
+    });
+
+    await router.dispatch("threads.worktreeHealth", { threadId: "thread-1" });
+    expect(deps.threads.worktreeHealth).toHaveBeenCalledWith({ threadId: "thread-1" });
+
+    await router.dispatch("threads.recoverWorktree", {
+      threadId: "thread-1",
+      strategy: "recreate",
+    });
+    expect(deps.threads.recoverWorktree).toHaveBeenCalledWith({
+      threadId: "thread-1",
+      strategy: "recreate",
+    });
+
+    await router.dispatch("threads.promoteScratch", {
+      threadId: "thread-1",
+      name: "Promoted",
+      initGit: false,
+    });
+    expect(deps.threads.promoteScratch).toHaveBeenCalledWith({
+      threadId: "thread-1",
+      name: "Promoted",
+      initGit: false,
+    });
   });
 
   it("throws NotFoundError for unknown methods and prototype properties", async () => {

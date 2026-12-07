@@ -52,6 +52,8 @@ export interface CreateAppOptions {
   adapterFactory?: AdapterFactory;
   /** Starts quota polling, initial probes and startup recovery unless set to false (tests). */
   startBackgroundWork?: boolean;
+  /** Test seam: shortens the 60-second snooze/auto-settle sweep. */
+  lifecycleSweepMs?: number;
 }
 
 export interface ChorusApp {
@@ -119,6 +121,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const worktreesDir = join(config.dataDir, "worktrees");
   const git = createGitWorkspace({ env: config.env });
+  const terminalsRef = { current: null as TerminalService | null };
 
   const threads = new ThreadService({
     store,
@@ -128,6 +131,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     projects,
     git,
     worktreesDir,
+    scratchDir: join(config.dataDir, "scratch"),
+    onThreadSettled: (threadId) => {
+      terminalsRef.current?.closeByThread(threadId);
+    },
     clock,
     newId,
     logger,
@@ -192,6 +199,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     newId,
     logger,
   });
+  terminalsRef.current = terminals;
 
   let shuttingDown = false;
   let preferencesQueue: Promise<void> = Promise.resolve();
@@ -296,6 +304,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
     if (options.startBackgroundWork !== false) {
       threads.recoverOnStartup();
+      threads.startLifecycleTimers(options.lifecycleSweepMs);
       teams.recoverOnStartup();
       workflows.recoverOnStartup();
       workflows.startTimers();

@@ -65,6 +65,17 @@ export async function createReplayThread(
   await page.getByRole("log", { name: "Conversation transcript" }).waitFor({ state: "visible" });
 }
 
+export async function createScratchThread(page: Page, title: string): Promise<void> {
+  await page.getByRole("button", { name: "New scratch thread" }).click();
+  const dialog = page.getByRole("dialog", { name: "New thread" });
+  await dialog.getByLabel("Project").selectOption({ label: "Scratch (no project)" });
+  await dialog.getByLabel("Provider").selectOption("replay");
+  await dialog.getByLabel("Title").fill(title);
+  await dialog.getByRole("button", { name: "Create thread" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("log", { name: "Conversation transcript" }).waitFor({ state: "visible" });
+}
+
 export async function configureReplayTeamDefaults(
   page: Page,
   reviewersPerTask: number,

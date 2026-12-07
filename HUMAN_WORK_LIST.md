@@ -1,5 +1,13 @@
 # Checks that need the owner's account or device
 
+- **Team live check (two real providers).** `pnpm --filter @chorus/server run smoke:team` ran
+  on 2026-12-07 and refused to start a run, reporting that Codex is installed and signed in with
+  native Plan mode and 32% used, Antigravity is signed in with 63.18% used but reports no Plan
+  mode (Chorus does not claim a read-only guarantee agy does not provide), and Claude Code's
+  shared window is at 100%. A real cross-provider team turn and read-only review is therefore
+  unverified; re-run the command after Claude's window resets, or configure a second provider
+  that natively guarantees Plan mode, and record its real output.
+
 - **Claude Code live turn.** Chorus discovered Claude Code `2.1.337`, its catalog, and the
   signed-in account. At verification the shared seven-day window reported 100% used and a
   reset at 2026-12-08 01:00 KST. After the reset, run

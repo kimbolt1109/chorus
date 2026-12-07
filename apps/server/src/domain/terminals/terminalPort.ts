@@ -25,5 +25,7 @@ export interface TerminalServicePort {
   input(params: RpcParams<"terminals.input">): { ok: true };
   resize(params: RpcParams<"terminals.resize">): { ok: true };
   close(params: RpcParams<"terminals.close">): { ok: true };
+  /** Closes every terminal opened on `threadId` and returns how many were closed. */
+  closeByThread(threadId: string): number;
   shutdown(): void;
 }

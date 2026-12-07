@@ -1,16 +1,18 @@
-import { useEffect, useRef, type CSSProperties, type Ref } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { ShellSnapshot, Thread } from "@chorus/core";
 
 import { Panel, type PanelTab } from "@/features/panel/Panel";
 import { useShortcut } from "@/features/palette/useShortcut";
 import type { Route } from "@/features/routing/routes";
 import { platformModifier } from "@/lib/keyboard";
+import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Badge } from "@/ui/display/Badge";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 
 import { ConnectionBanner } from "./ConnectionNotice";
 import { PANEL_BOUNDS, PaneResizer, SIDEBAR_BOUNDS, usePaneSizes } from "./PaneResizer";
+import { PromoteScratchDialog } from "./PromoteScratchDialog";
 import { fillsOutlet, RouteContent } from "./RouteContent";
 import { Sidebar } from "./Sidebar";
 import { ThreadActionsMenu } from "./ThreadActionsMenu";
@@ -29,6 +31,7 @@ interface ShellProps {
   sidebarToggleRef: Ref<HTMLButtonElement>;
   newThreadShortcut: string;
   newThread(): void;
+  newScratchThread(): void;
   newThreadInWorktree(thread: Thread): void;
   addProject(): void;
   newTeamRun(): void;
@@ -63,6 +66,7 @@ export function AppShell({
   sidebarToggleRef,
   newThreadShortcut,
   newThread,
+  newScratchThread,
   newThreadInWorktree,
   addProject,
   newTeamRun,
@@ -76,6 +80,7 @@ export function AppShell({
 }: ShellProps) {
   const now = useActivityClock();
   const panelToggle = useRef<HTMLButtonElement>(null);
+  const [promoting, setPromoting] = useState(false);
   const { sidebarWidth, setSidebarWidth, panelWidth, setPanelWidth } = usePaneSizes();
   const modifier = platformModifier();
   const panelAllowed = route.name === "home" || route.name === "thread";
@@ -94,8 +99,9 @@ export function AppShell({
   )?.profile;
 
   const title = selectedThread?.title || selectedTeam?.goal || ROUTE_TITLES[route.name];
-  const projectId =
-    selectedThread?.projectId ?? selectedTeam?.projectId ?? shell?.projects[0]?.id ?? null;
+  const projectId = selectedThread
+    ? selectedThread.projectId
+    : (selectedTeam?.projectId ?? shell?.projects[0]?.id ?? null);
 
   useEffect(() => {
     switch (route.name) {
@@ -155,6 +161,8 @@ export function AppShell({
         close={closeSidebar}
         onNavigate={onNavigate}
         newThread={newThread}
+        newScratchThread={newScratchThread}
+        newThreadInWorktree={newThreadInWorktree}
         newThreadShortcut={newThreadShortcut}
         addProject={addProject}
         newTeamRun={newTeamRun}
@@ -188,6 +196,14 @@ export function AppShell({
           )}
           {profile && <ProviderBadge {...badgeForProfile(profile)} markOnly />}
           <h1 className="topbar__title truncate">{title}</h1>
+          {selectedThread?.scratch === true && (
+            <>
+              <Badge>Scratch</Badge>
+              <Button variant="ghost" onClick={() => setPromoting(true)}>
+                Turn into project
+              </Button>
+            </>
+          )}
           {selectedThread?.worktree && (
             <span className="topbar__branch">
               <Badge mono>{selectedThread.worktree.branch}</Badge>
@@ -266,6 +282,9 @@ export function AppShell({
           }
         />
       </aside>
+      {promoting && selectedThread !== undefined && (
+        <PromoteScratchDialog thread={selectedThread} close={() => setPromoting(false)} />
+      )}
     </div>
   );
 }

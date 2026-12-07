@@ -99,7 +99,7 @@ function createHarness(options: { defaultShell?: string; maxTerminals?: number }
   const spawner = new FakePtySpawner();
   const liveOutput = new LiveOutputHub();
   const { logger, entries } = recordingLogger();
-  const cwdCalls: Array<{ projectId: string; threadId?: string }> = [];
+  const cwdCalls: Array<{ projectId: string | null; threadId?: string }> = [];
   let seq = 0;
   const service = new TerminalService({
     spawner,

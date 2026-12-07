@@ -162,6 +162,13 @@ export function createDemoData(now = Date.now()) {
     team: null,
     archived: false,
     pinned: false,
+    scratch: false,
+    scratchDir: null,
+    lifecycle: "active",
+    snoozedUntil: null,
+    autoSettle: "default",
+    sortOrder: 0,
+    linkedPr: null,
     queuedCount: 0,
     tokens:
       id === "backpressure"

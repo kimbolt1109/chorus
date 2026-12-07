@@ -123,7 +123,11 @@ export class ProjectService implements ProjectServicePort {
       const existing = tx.getProject(params.projectId);
       if (existing === null) throw new NotFoundError("Project", params.projectId);
 
-      const threads = tx.listThreads({ projectId: params.projectId, includeArchived: true });
+      // Scratch threads store "" in the project index column, so they can never be listed here;
+      // the filter states that a project removal must not delete them.
+      const threads = tx
+        .listThreads({ projectId: params.projectId, includeArchived: true })
+        .filter((thread) => !thread.scratch);
       const activeThread = threads.find((thread) => ACTIVE_THREAD_STATUSES.has(thread.status));
       if (activeThread !== undefined) {
         throw new ConflictError(
@@ -159,17 +163,37 @@ export class ProjectService implements ProjectServicePort {
     return this.store.listProjects();
   }
 
-  resolveCwd(projectId: string, threadId?: string): string {
+  /**
+   * The directory a workspace command runs in: a scratch thread's own directory, a thread's worktree,
+   * or the project checkout. `projectId` may be null when the caller only knows the thread.
+   */
+  resolveCwd(projectId: string | null, threadId?: string): string {
+    if (threadId !== undefined) {
+      const thread = this.store.getThread(threadId);
+      if (thread === null) throw new NotFoundError("Thread", threadId);
+      if (thread.scratch) {
+        if (thread.scratchDir === null) {
+          throw new ConflictError("The scratch thread has no directory");
+        }
+        return thread.scratchDir;
+      }
+      if (projectId !== null && thread.projectId !== projectId) {
+        throw new ConflictError("Thread does not belong to the requested project");
+      }
+      if (thread.projectId === null) {
+        throw new ConflictError("Thread does not belong to a project");
+      }
+      const project = this.store.getProject(thread.projectId);
+      if (project === null) throw new NotFoundError("Project", thread.projectId);
+      return thread.worktree !== null ? thread.worktree.path : project.path;
+    }
+
+    if (projectId === null) {
+      throw new ValidationError("Provide a project or a thread");
+    }
     const project = this.store.getProject(projectId);
     if (project === null) throw new NotFoundError("Project", projectId);
-    if (threadId === undefined) return project.path;
-
-    const thread = this.store.getThread(threadId);
-    if (thread === null) throw new NotFoundError("Thread", threadId);
-    if (thread.projectId !== projectId) {
-      throw new ValidationError(`Thread "${threadId}" does not belong to project "${projectId}"`);
-    }
-    return thread.worktree !== null ? thread.worktree.path : project.path;
+    return project.path;
   }
 
   async searchFiles(params: RpcParams<"files.search">): Promise<RpcResult<"files.search">> {

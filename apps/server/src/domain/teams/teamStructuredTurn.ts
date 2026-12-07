@@ -266,6 +266,9 @@ async function runBusyAskSideTurn(
       ? input.persistence.listTasks(input.runId).find((t) => t.id === target.team?.taskId)?.planned
           .brief
       : undefined;
+  if (target.projectId === null) {
+    throw new Error(`Thread "${target.id}" has no project to run a side turn in`);
+  }
   const helper = input.threads.createTeamThread({
     projectId: target.projectId,
     profileId: target.profileId,

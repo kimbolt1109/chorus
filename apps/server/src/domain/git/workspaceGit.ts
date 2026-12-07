@@ -32,6 +32,8 @@ export interface PullRequestOptions {
 /** Git as Chorus uses it: status, diffs, checkpoints, worktrees, merging and GitHub pull requests. */
 export interface WorkspaceGit {
   isRepository(cwd: string): Promise<boolean>;
+  /** Creates a repository in `cwd` so a promoted scratch thread can track its work. */
+  initRepository(cwd: string): Promise<void>;
   repositoryRoot(cwd: string): Promise<string>;
   status(cwd: string): Promise<GitStatus>;
   headCommit(cwd: string): Promise<string | null>;

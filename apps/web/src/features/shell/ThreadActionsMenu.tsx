@@ -1,34 +1,49 @@
 import type { Thread } from "@chorus/core";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { navigate } from "@/features/routing/routes";
 import { useRpc } from "@/features/sync/useRpc";
-import { Button } from "@/ui/controls/Button";
+import { useShell } from "@/features/sync/useShell";
 import { IconButton } from "@/ui/controls/IconButton";
-import { Input } from "@/ui/controls/Input";
-import { Kbd } from "@/ui/controls/Kbd";
 import { Icon } from "@/ui/icons/Icon";
-import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
+
+import { MoveThreadDialog } from "./MoveThreadDialog";
+import { PromoteScratchDialog } from "./PromoteScratchDialog";
+import { ThreadDeleteDialog } from "./ThreadDeleteDialog";
+import { ThreadRenameDialog } from "./ThreadRenameDialog";
+import { ThreadSnoozeDialog } from "./ThreadSnoozeDialog";
+import { useThreadUndo } from "./useThreadUndo";
+
+type Modal = "rename" | "delete" | "snooze" | "promote" | "move";
 
 export function ThreadActionsMenu({
   thread,
   onReuseWorktree,
+  label = "Thread actions",
+  menuLabel = "Thread actions",
+  triggerClassName,
 }: {
   thread: Thread;
   onReuseWorktree(): void;
+  label?: string;
+  menuLabel?: string;
+  triggerClassName?: string;
 }) {
   const { client } = useRpc();
+  const { data: shell } = useShell();
   const toast = useToast();
+  const undo = useThreadUndo();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [modal, setModal] = useState<"rename" | "delete" | null>(null);
-  const [titleDraft, setTitleDraft] = useState(thread.title);
-  const [busy, setBusy] = useState(false);
+  const [modal, setModal] = useState<Modal | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const renameFormId = useId();
+  const title = thread.title || "Untitled thread";
+  const scratch = thread.scratch === true;
+  const snoozed = thread.lifecycle === "snoozed";
+  const settled = thread.lifecycle === "settled";
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -54,7 +69,7 @@ export function ThreadActionsMenu({
 
   function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const items = [
-      ...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? []),
+      ...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]") ?? []),
     ];
     const current = items.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === "ArrowDown") {
@@ -66,19 +81,101 @@ export function ThreadActionsMenu({
     }
   }
 
-  async function togglePin() {
+  async function unpin() {
     setMenuOpen(false);
-    const nextPinned = !thread.pinned;
     try {
-      await client.call("threads.update", {
-        threadId: thread.id,
-        patch: { pinned: nextPinned },
+      await client.call("threads.update", { threadId: thread.id, patch: { pinned: false } });
+      undo.record({
+        title: "Thread unpinned",
+        message: title,
+        undo: () => client.call("threads.update", { threadId: thread.id, patch: { pinned: true } }),
       });
-      toast({ kind: "success", title: nextPinned ? "Thread pinned" : "Thread unpinned" });
     } catch (error) {
       toast({
         kind: "danger",
         title: "Could not update thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  async function pin() {
+    setMenuOpen(false);
+    try {
+      await client.call("threads.update", { threadId: thread.id, patch: { pinned: true } });
+      toast({ kind: "success", title: "Thread pinned" });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not update thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  async function settle() {
+    setMenuOpen(false);
+    try {
+      await client.call("threads.update", { threadId: thread.id, patch: { lifecycle: "settled" } });
+      undo.record({
+        title: "Thread settled",
+        message: title,
+        undo: () =>
+          client.call("threads.update", { threadId: thread.id, patch: { lifecycle: "active" } }),
+      });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not settle thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  async function reopen() {
+    setMenuOpen(false);
+    try {
+      await client.call("threads.update", { threadId: thread.id, patch: { lifecycle: "active" } });
+      toast({ kind: "success", title: "Thread reopened" });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not reopen thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  async function wake() {
+    setMenuOpen(false);
+    try {
+      await client.call("threads.update", {
+        threadId: thread.id,
+        patch: { lifecycle: "active", snoozedUntil: null },
+      });
+      toast({ kind: "success", title: "Thread woken" });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not wake thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    }
+  }
+
+  async function toggleAutoSettle() {
+    setMenuOpen(false);
+    const next = thread.autoSettle === "never" ? "default" : "never";
+    try {
+      await client.call("threads.update", { threadId: thread.id, patch: { autoSettle: next } });
+      toast({
+        kind: "success",
+        title: next === "never" ? "Auto-settle disabled" : "Auto-settle enabled",
+      });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not update auto-settle",
         message: error instanceof Error ? error.message : "Try again.",
       });
     }
@@ -106,37 +203,16 @@ export function ThreadActionsMenu({
   async function archiveThread() {
     setMenuOpen(false);
     try {
-      await client.call("threads.update", {
-        threadId: thread.id,
-        patch: { archived: true },
-      });
+      await client.call("threads.update", { threadId: thread.id, patch: { archived: true } });
       navigate("/");
-      toast({
-        kind: "info",
+      undo.record({
         title: "Thread archived",
-        message: thread.title || "Untitled thread",
-        actions: (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              void client
-                .call("threads.update", { threadId: thread.id, patch: { archived: false } })
-                .then(() => {
-                  toast({ kind: "success", title: "Thread restored" });
-                  navigate("/t/" + encodeURIComponent(thread.id));
-                })
-                .catch((error: unknown) =>
-                  toast({
-                    kind: "danger",
-                    title: "Could not restore thread",
-                    message: error instanceof Error ? error.message : "Try again.",
-                  }),
-                );
-            }}
-          >
-            Undo
-          </Button>
-        ),
+        message: title,
+        undo: async () => {
+          await client.call("threads.update", { threadId: thread.id, patch: { archived: false } });
+          toast({ kind: "success", title: "Thread restored" });
+          navigate("/t/" + encodeURIComponent(thread.id));
+        },
       });
     } catch (error) {
       toast({
@@ -147,51 +223,13 @@ export function ThreadActionsMenu({
     }
   }
 
-  async function saveRename(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const next = titleDraft.trim();
-    if (!next || busy) return;
-    setBusy(true);
-    try {
-      await client.call("threads.update", { threadId: thread.id, patch: { title: next } });
-      toast({ kind: "success", title: "Thread renamed" });
-      setModal(null);
-    } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not rename thread",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmDelete() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await client.call("threads.delete", { threadId: thread.id });
-      setModal(null);
-      navigate("/");
-      toast({ kind: "success", title: "Thread deleted" });
-    } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not delete thread",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="action-menu" ref={wrapRef}>
       <IconButton
         ref={triggerRef}
         icon="more-horizontal"
-        label="Thread actions"
+        label={label}
+        className={triggerClassName}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         aria-controls={menuOpen ? menuId : undefined}
@@ -203,7 +241,7 @@ export function ThreadActionsMenu({
           ref={menuRef}
           className="menu action-menu__pop"
           role="menu"
-          aria-label="Thread actions"
+          aria-label={menuLabel}
           onKeyDown={onMenuKeyDown}
         >
           <button
@@ -211,7 +249,6 @@ export function ThreadActionsMenu({
             className="menu__item"
             role="menuitem"
             onClick={() => {
-              setTitleDraft(thread.title);
               setMenuOpen(false);
               setModal("rename");
             }}
@@ -223,7 +260,7 @@ export function ThreadActionsMenu({
             type="button"
             className="menu__item"
             role="menuitem"
-            onClick={() => void togglePin()}
+            onClick={() => void (thread.pinned ? unpin() : pin())}
           >
             <Icon name="pin" size="sm" />
             <span>{thread.pinned ? "Unpin" : "Pin"}</span>
@@ -232,11 +269,63 @@ export function ThreadActionsMenu({
             type="button"
             className="menu__item"
             role="menuitem"
-            onClick={() => void forkThread()}
+            onClick={() => void (settled ? reopen() : settle())}
           >
-            <Icon name="git-fork" size="sm" />
-            <span>Fork thread</span>
+            <Icon name={settled ? "rotate-ccw" : "archive"} size="sm" />
+            <span>{settled ? "Reopen" : "Settle"}</span>
           </button>
+          <button
+            type="button"
+            className="menu__item"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              if (snoozed) void wake();
+              else setModal("snooze");
+            }}
+          >
+            <Icon name="clock" size="sm" />
+            <span>{snoozed ? "Wake now" : "Snooze…"}</span>
+          </button>
+          <button
+            type="button"
+            className="menu__item"
+            role="menuitemcheckbox"
+            aria-checked={thread.autoSettle === "never"}
+            onClick={() => void toggleAutoSettle()}
+          >
+            <Icon name="check" size="sm" />
+            <span>Auto-settle: Never</span>
+          </button>
+          <div className="menu__sep" role="separator" />
+          {scratch && (
+            <button
+              type="button"
+              className="menu__item"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                setModal("promote");
+              }}
+            >
+              <Icon name="folder" size="sm" />
+              <span>Turn into project…</span>
+            </button>
+          )}
+          {thread.team === null && (
+            <button
+              type="button"
+              className="menu__item"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                setModal("move");
+              }}
+            >
+              <Icon name="corner-down-right" size="sm" />
+              <span>Move to project…</span>
+            </button>
+          )}
           {thread.worktree !== null && thread.team === null && (
             <button
               type="button"
@@ -251,6 +340,15 @@ export function ThreadActionsMenu({
               <span>New thread in this worktree</span>
             </button>
           )}
+          <button
+            type="button"
+            className="menu__item"
+            role="menuitem"
+            onClick={() => void forkThread()}
+          >
+            <Icon name="git-fork" size="sm" />
+            <span>Fork thread</span>
+          </button>
           <button
             type="button"
             className="menu__item"
@@ -276,65 +374,17 @@ export function ThreadActionsMenu({
         </div>
       )}
 
-      {modal === "rename" && (
-        <Dialog
-          title="Rename thread"
-          onDismiss={() => setModal(null)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setModal(null)}>
-                Cancel
-                <Kbd keys="Esc" />
-              </Button>
-              <Button
-                form={renameFormId}
-                type="submit"
-                variant="primary"
-                loading={busy}
-                loadingLabel="Saving…"
-                disabled={titleDraft.trim() === ""}
-              >
-                Save title
-              </Button>
-            </>
-          }
-        >
-          <form id={renameFormId} className="stack" onSubmit={(event) => void saveRename(event)}>
-            <Input
-              label="Title"
-              required
-              value={titleDraft}
-              disabled={busy}
-              onChange={(event) => setTitleDraft(event.target.value)}
-            />
-          </form>
-        </Dialog>
-      )}
-
-      {modal === "delete" && (
-        <Dialog
-          title="Delete thread"
-          description={`Permanently delete "${thread.title || "Untitled thread"}" and its transcript? This cannot be undone.`}
-          onDismiss={() => setModal(null)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setModal(null)}>
-                Cancel
-                <Kbd keys="Esc" />
-              </Button>
-              <Button
-                variant="danger-solid"
-                icon="trash"
-                loading={busy}
-                loadingLabel="Deleting…"
-                onClick={() => void confirmDelete()}
-              >
-                Delete thread
-              </Button>
-            </>
-          }
+      {modal === "rename" && <ThreadRenameDialog thread={thread} close={() => setModal(null)} />}
+      {modal === "snooze" && <ThreadSnoozeDialog thread={thread} close={() => setModal(null)} />}
+      {modal === "promote" && <PromoteScratchDialog thread={thread} close={() => setModal(null)} />}
+      {modal === "move" && (
+        <MoveThreadDialog
+          thread={thread}
+          projects={shell?.projects ?? []}
+          close={() => setModal(null)}
         />
       )}
+      {modal === "delete" && <ThreadDeleteDialog thread={thread} close={() => setModal(null)} />}
     </div>
   );
 }

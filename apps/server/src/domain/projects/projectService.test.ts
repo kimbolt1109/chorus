@@ -143,7 +143,7 @@ describe("ProjectService", () => {
     expect(service.resolveCwd(alpha.id)).toBe("C:/work/alpha");
     expect(service.resolveCwd(alpha.id, "t-plain")).toBe("C:/work/alpha");
     expect(service.resolveCwd(alpha.id, "t-wt")).toBe("C:/worktrees/t-wt");
-    expect(() => service.resolveCwd(beta.id, "t-wt")).toThrow(ValidationError);
+    expect(() => service.resolveCwd(beta.id, "t-wt")).toThrow(ConflictError);
     expect(() => service.resolveCwd("missing")).toThrow(NotFoundError);
     expect(() => service.resolveCwd(alpha.id, "missing-thread")).toThrow(NotFoundError);
 

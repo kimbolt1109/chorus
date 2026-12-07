@@ -1,6 +1,7 @@
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import {
   headCommit,
+  initRepository,
   isRepository,
   repositoryRoot,
 } from "@/infrastructure/git-core/gitRepository.js";
@@ -27,6 +28,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
 
   return {
     isRepository: (cwd) => isRepository(git, cwd),
+    initRepository: (cwd) => initRepository(git, cwd),
     repositoryRoot: (cwd) => repositoryRoot(git, cwd),
     status: (cwd) => readStatus(git, cwd, () => github.canOpenPullRequest(cwd)),
     headCommit: (cwd) => headCommit(git, cwd),

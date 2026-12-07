@@ -22,6 +22,7 @@ import { Composer } from "./Composer";
 import { RequestCard } from "./RequestCard";
 import { RunBlock } from "./RunBlock";
 import { groupByRun } from "./transcript";
+import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
 import "./Thread.css";
 
 /** How close to the bottom (px) before the view counts as "following" the stream. */
@@ -227,6 +228,11 @@ export function ThreadView({
       <div className="sr-only" aria-live="polite" role="status">
         {liveAnnouncement}
       </div>
+
+      <WorktreeHealthNotice
+        threadId={threadId}
+        hasWorktree={thread !== null && thread.worktree !== null}
+      />
 
       <div
         className="thread__scroll"

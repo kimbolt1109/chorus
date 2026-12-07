@@ -71,10 +71,10 @@ export function Panel({
             id: "files",
             label: "Files",
             panel:
-              projectId === null ? (
+              projectId === null && threadId === null ? (
                 <EmptyState
                   title="No project selected"
-                  description="Open a project to browse its files."
+                  description="Open a project or a thread to browse its files."
                   icon="folder"
                 />
               ) : (

@@ -57,6 +57,11 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "threads.fork": (params) => deps.threads.fork(params),
     "threads.revert": (params) => deps.threads.revert(params),
     "threads.listArchived": (params) => deps.threads.listArchived(params),
+    "threads.promoteScratch": (params) => deps.threads.promoteScratch(params),
+    "threads.move": (params) => deps.threads.move(params),
+    "threads.worktreeHealth": (params) => deps.threads.worktreeHealth(params),
+    "threads.recoverWorktree": (params) => deps.threads.recoverWorktree(params),
+    "threads.reorder": (params) => deps.threads.reorder(params),
 
     "git.status": (params) => deps.threads.gitStatus(params),
     "git.diff": (params) => deps.threads.gitDiff(params),

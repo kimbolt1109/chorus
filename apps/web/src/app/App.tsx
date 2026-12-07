@@ -14,6 +14,7 @@ import { ConnectionAnnouncement } from "@/features/shell/ConnectionNotice";
 import { AddProjectDialog } from "@/features/shell/creation/AddProjectDialog";
 import { NewTeamRunDialog } from "@/features/shell/creation/NewTeamRunDialog";
 import { NewThreadDialog } from "@/features/shell/NewThreadDialog";
+import { ThreadUndoProvider } from "@/features/shell/useThreadUndo";
 import { useCompactLayout } from "@/features/shell/useCompactLayout";
 import { useSidebar } from "@/features/shell/useSidebar";
 import { PreferencesProvider } from "@/features/sync/PreferencesProvider";
@@ -55,15 +56,23 @@ function Workspace() {
   const [overlay, setOverlay] = useState<
     "palette" | "newThread" | "addProject" | "newTeamRun" | null
   >(null);
+  const [startScratch, setStartScratch] = useState(false);
   const [worktreeSource, setWorktreeSource] = useState<Thread>();
   const newThreadShortcut = newThreadBinding();
   const close = () => setOverlay(null);
   const newThread = () => {
     setWorktreeSource(undefined);
+    setStartScratch(false);
+    setOverlay("newThread");
+  };
+  const newScratchThread = () => {
+    setWorktreeSource(undefined);
+    setStartScratch(true);
     setOverlay("newThread");
   };
   const newThreadInWorktree = (thread: Thread) => {
     setWorktreeSource(thread);
+    setStartScratch(false);
     setOverlay("newThread");
   };
   const addProject = () => setOverlay("addProject");
@@ -138,6 +147,12 @@ function Workspace() {
       shortcut: newThreadShortcut,
       run: newThread,
     },
+    {
+      id: "newScratchThread",
+      title: "New scratch thread",
+      icon: "thread",
+      run: newScratchThread,
+    },
     { id: "addProject", title: "Add project", icon: "folder", run: addProject },
     {
       id: "workflows",
@@ -183,6 +198,7 @@ function Workspace() {
           panelTab={panelTab}
           theme={theme}
           newThread={newThread}
+          newScratchThread={newScratchThread}
           newThreadInWorktree={newThreadInWorktree}
           newThreadShortcut={newThreadShortcut}
           addProject={addProject}
@@ -207,14 +223,19 @@ function Workspace() {
       {overlay === "newThread" && (
         <NewThreadDialog
           shell={shell}
-          preferredProjectId={preferredProjectId}
+          preferredProjectId={preferredProjectId ?? undefined}
           worktreeSource={worktreeSource}
+          startScratch={startScratch}
           close={close}
         />
       )}
       {overlay === "addProject" && <AddProjectDialog close={close} />}
       {overlay === "newTeamRun" && (
-        <NewTeamRunDialog shell={shell} preferredProjectId={preferredProjectId} close={close} />
+        <NewTeamRunDialog
+          shell={shell}
+          preferredProjectId={preferredProjectId ?? undefined}
+          close={close}
+        />
       )}
     </>
   );
@@ -225,7 +246,9 @@ export function App({ client }: { client: RpcClient }) {
     <RpcProvider client={client}>
       <PreferencesProvider>
         <ToastProvider announcements={<ConnectionAnnouncement />}>
-          <Workspace />
+          <ThreadUndoProvider>
+            <Workspace />
+          </ThreadUndoProvider>
         </ToastProvider>
       </PreferencesProvider>
     </RpcProvider>

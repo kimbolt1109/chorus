@@ -20,7 +20,7 @@ const MAX_ROWS = 200;
 export interface TerminalServiceDeps {
   spawner: PtySpawner;
   liveOutput: LiveOutputHub;
-  resolveCwd: (projectId: string, threadId?: string) => string;
+  resolveCwd: (projectId: string | null, threadId?: string) => string;
   newId: () => string;
   logger: Logger;
   defaultShell?: string;
@@ -29,6 +29,8 @@ export interface TerminalServiceDeps {
 
 interface OpenTerminal {
   readonly id: string;
+  /** The thread the terminal was opened for; null when it was opened for a project only. */
+  readonly threadId: string | null;
   readonly pty: PtyHandle;
   markClosed(): void;
   disposeData(): void;
@@ -100,6 +102,7 @@ export class TerminalService implements TerminalServicePort {
     } else {
       this.sessions.set(terminalId, {
         id: terminalId,
+        threadId: params.threadId ?? null,
         pty,
         markClosed: () => {
           closed = true;
@@ -137,6 +140,13 @@ export class TerminalService implements TerminalServicePort {
     if (session === undefined) return { ok: true };
     this.teardown(session);
     return { ok: true };
+  }
+
+  /** A settling thread drops the shells it no longer shows, so no idle process is left behind. */
+  closeByThread(threadId: string): number {
+    const bound = [...this.sessions.values()].filter((session) => session.threadId === threadId);
+    for (const session of bound) this.teardown(session);
+    return bound.length;
   }
 
   shutdown(): void {

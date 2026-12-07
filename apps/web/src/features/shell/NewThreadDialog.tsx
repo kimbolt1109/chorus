@@ -14,16 +14,20 @@ export function NewThreadDialog({
   shell,
   preferredProjectId,
   worktreeSource,
+  startScratch,
   close,
 }: {
   shell: ShellSnapshot | null;
   preferredProjectId?: string;
   worktreeSource?: Thread;
+  startScratch?: boolean;
   close(): void;
 }) {
   const { client } = useRpc();
   const { preferences } = usePreferences();
-  const [projectId, setProjectId] = useState(preferredProjectId);
+  const [projectId, setProjectId] = useState<string | null | undefined>(
+    startScratch === true ? null : preferredProjectId,
+  );
   const [profileId, setProfileId] = useState<string>();
   const [model, setModel] = useState<string>();
   const [title, setTitle] = useState("");
@@ -31,8 +35,10 @@ export function NewThreadDialog({
   const modelsId = useId();
 
   const projects = shell?.projects ?? [];
-  const project =
-    worktreeSource === undefined
+  const scratch = worktreeSource === undefined && (projectId === null || projects.length === 0);
+  const project = scratch
+    ? undefined
+    : worktreeSource === undefined
       ? (projects.find(({ id }) => id === projectId) ?? projects[0])
       : projects.find(({ id }) => id === worktreeSource.projectId);
   const providers = shell?.providers.filter(({ profile }) => profile.enabled) ?? [];
@@ -55,21 +61,15 @@ export function NewThreadDialog({
   return (
     <CreationDialog
       title="New thread"
-      description={
-        projects.length === 0
-          ? "Add a project to start a thread."
-          : providers.length === 0
-            ? "Enable a provider to start a thread."
-            : undefined
-      }
+      description={providers.length === 0 ? "Enable a provider to start a thread." : undefined}
       submitLabel="Create thread"
       pendingLabel="Creating thread…"
-      canSubmit={Boolean(project && provider && modelName.trim() && mode)}
+      canSubmit={Boolean((scratch || project) && provider && modelName.trim() && mode)}
       create={() => {
-        if (!project || !provider || !mode)
-          return Promise.reject(new Error("Choose a project and provider."));
-        return client.call("threads.create", {
-          projectId: project.id,
+        if (!provider || !mode) {
+          return Promise.reject(new Error("Choose a provider and a permission mode."));
+        }
+        const thread = {
           profileId: provider.profile.id,
           model: {
             model: modelName.trim(),
@@ -77,6 +77,16 @@ export function NewThreadDialog({
           },
           mode,
           title: title.trim() || undefined,
+        };
+        if (scratch) {
+          return client.call("threads.create", { ...thread, projectId: null, worktree: null });
+        }
+        if (project === undefined) {
+          return Promise.reject(new Error("Choose a project."));
+        }
+        return client.call("threads.create", {
+          ...thread,
+          projectId: project.id,
           worktree:
             worktreeSource === undefined
               ? isolated
@@ -85,21 +95,22 @@ export function NewThreadDialog({
               : { reuseFromThreadId: worktreeSource.id },
         });
       }}
-      onCreated={(thread) => navigate("/t/" + encodeURIComponent(thread.id))}
+      onCreated={(created) => navigate("/t/" + encodeURIComponent(created.id))}
       close={close}
     >
-      {projects.length > 0 && providers.length > 0 && (
+      {providers.length > 0 && (
         <>
           <Select
             label="Project"
-            value={project?.id ?? ""}
+            value={scratch ? "" : (project?.id ?? "")}
             disabled={worktreeSource !== undefined}
             onChange={(event) => {
-              setProjectId(event.target.value);
+              setProjectId(event.target.value === "" ? null : event.target.value);
               setProfileId(undefined);
               setModel(undefined);
             }}
           >
+            <option value="">Scratch (no project)</option>
             {projects.map(({ id, name }) => (
               <option key={id} value={id}>
                 {name}
@@ -141,19 +152,19 @@ export function NewThreadDialog({
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
-          {worktreeSource === undefined ? (
-            <Switch
-              label="Use a separate worktree"
-              description="Start from the current commit on a new Git branch."
-              checked={isolated}
-              onChange={setIsolated}
-            />
-          ) : (
+          {worktreeSource !== undefined ? (
             <Input
               label="Shared worktree"
               value={worktreeSource.worktree?.branch ?? ""}
               readOnly
               mono
+            />
+          ) : scratch ? null : (
+            <Switch
+              label="Use a separate worktree"
+              description="Start from the current commit on a new Git branch."
+              checked={isolated}
+              onChange={setIsolated}
             />
           )}
         </>

@@ -15,6 +15,11 @@ export async function repositoryRoot(git: ToolRunner, cwd: string): Promise<stri
   return normalize(result.stdout.trim());
 }
 
+/** Creates a repository in `cwd` (an initial branch is left to git's default). */
+export async function initRepository(git: ToolRunner, cwd: string): Promise<void> {
+  await git.run(["init", "--quiet"], { cwd });
+}
+
 export async function headCommit(git: ToolRunner, cwd: string): Promise<string | null> {
   const result = await git.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
     cwd,

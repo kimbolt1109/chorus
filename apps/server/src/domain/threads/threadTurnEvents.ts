@@ -18,6 +18,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
+import { awakeThread, needsWake } from "./threadLifecycle.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
 import {
   cancelOpenRequests,
@@ -239,8 +240,11 @@ export function settleActiveTurn(
           : outcome.status === "interrupted"
             ? "stopped"
             : "error";
+      // A failed turn wakes the thread, exactly like an approval or question waiting for input.
+      const woken =
+        outcome.status === "failed" && needsWake(thread) ? awakeThread(thread, now) : thread;
       const settledThread: Thread = {
-        ...thread,
+        ...woken,
         status: nextStatus,
         lastError: outcome.status === "failed" ? failure : null,
         tokens: resolvedTokens ?? thread.tokens,
@@ -346,7 +350,10 @@ function handleRequestOpened(
       emitThreadEvent(tx, thread.id, { type: "run.upserted", run: waitingRun });
     }
     if (thread.status !== "waiting") {
-      persistThreadUpdate(tx, { ...thread, status: "waiting", updatedAt: now });
+      const waiting: Thread = { ...thread, status: "waiting", updatedAt: now };
+      persistThreadUpdate(tx, needsWake(thread) ? awakeThread(waiting, now) : waiting);
+    } else if (needsWake(thread)) {
+      persistThreadUpdate(tx, awakeThread(thread, now));
     }
   });
 }

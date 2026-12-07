@@ -37,13 +37,16 @@ export class SqliteWriter extends SqliteReader implements StoreWriter {
   }
 
   putThread(thread: Thread): void {
+    // `threads.project_id` is NOT NULL, so a scratch thread stores "" in the index column while
+    // `payload_json` keeps the real `projectId: null`. A real project id is never empty, so a
+    // project-scoped listing can never pick up a scratch thread.
     this.statements.run(
       `INSERT INTO threads (id, project_id, archived, updated_at, payload_json) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, archived = excluded.archived,
          updated_at = excluded.updated_at, payload_json = excluded.payload_json`,
       [
         thread.id,
-        thread.projectId,
+        thread.projectId ?? "",
         thread.archived ? 1 : 0,
         thread.updatedAt,
         encodePayload(thread),

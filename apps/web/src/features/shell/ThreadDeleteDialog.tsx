@@ -1,0 +1,60 @@
+import type { Thread } from "@chorus/core";
+import { useState } from "react";
+
+import { navigate } from "@/features/routing/routes";
+import { useRpc } from "@/features/sync/useRpc";
+import { Button } from "@/ui/controls/Button";
+import { Kbd } from "@/ui/controls/Kbd";
+import { Dialog } from "@/ui/overlays/Dialog";
+import { useToast } from "@/ui/overlays/useToast";
+
+export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close(): void }) {
+  const { client } = useRpc();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const title = thread.title || "Untitled thread";
+
+  async function confirmDelete() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await client.call("threads.delete", { threadId: thread.id });
+      close();
+      navigate("/");
+      toast({ kind: "success", title: "Thread deleted" });
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not delete thread",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title="Delete thread"
+      description={`Permanently delete "${title}" and its transcript? This cannot be undone.`}
+      onDismiss={close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+            <Kbd keys="Esc" />
+          </Button>
+          <Button
+            variant="danger-solid"
+            icon="trash"
+            loading={busy}
+            loadingLabel="Deleting…"
+            onClick={() => void confirmDelete()}
+          >
+            Delete thread
+          </Button>
+        </>
+      }
+    />
+  );
+}

@@ -133,6 +133,15 @@ export async function startApiTestHarness(
       fork: vi.fn(async () => thread),
       revert: vi.fn(async () => ({ ok: true as const })),
       listArchived: vi.fn(() => []),
+      promoteScratch: vi.fn(async () => ({ project, thread })),
+      move: vi.fn(async () => thread),
+      worktreeHealth: vi.fn(async () => ({
+        status: "not_worktree" as const,
+        path: null,
+        branch: null,
+      })),
+      recoverWorktree: vi.fn(async () => thread),
+      reorder: vi.fn(() => ({ ok: true as const })),
       gitStatus: vi.fn(async () => ({
         isRepo: true,
         branch: "main",
@@ -178,6 +187,7 @@ export async function startApiTestHarness(
       input: vi.fn(() => ({ ok: true as const })),
       resize: vi.fn(() => ({ ok: true as const })),
       close: vi.fn(() => ({ ok: true as const })),
+      closeByThread: vi.fn(() => 0),
       shutdown: vi.fn(),
     },
     workflows: {

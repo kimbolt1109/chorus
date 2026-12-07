@@ -60,6 +60,38 @@ describe("applyShellEvent", () => {
     expect(state.threads.map((entry) => entry.id)).toEqual(["pinned", "a-tie", "new", "old"]);
   });
 
+  it("orders explicit sortOrder values ascending, after pinned threads and before the default", () => {
+    let state = emptyShell();
+    const events = [
+      thread("default-new", { updatedAt: "2026-12-05T00:00:00.000Z" }),
+      thread("ordered-2", { sortOrder: 2, updatedAt: "2026-12-01T00:00:00.000Z" }),
+      thread("ordered-1", { sortOrder: 1, updatedAt: "2026-12-02T00:00:00.000Z" }),
+      thread("pinned", { pinned: true, updatedAt: "2026-11-01T00:00:00.000Z" }),
+    ];
+    for (const entry of events) {
+      state = applyShellEvent(state, { type: "thread.upserted", thread: entry });
+    }
+    expect(state.threads.map((entry) => entry.id)).toEqual([
+      "pinned",
+      "ordered-1",
+      "ordered-2",
+      "default-new",
+    ]);
+  });
+
+  it("falls back to newest update for threads whose sortOrder is 0", () => {
+    let state = emptyShell();
+    state = applyShellEvent(state, {
+      type: "thread.upserted",
+      thread: thread("older", { sortOrder: 0, updatedAt: "2026-12-01T00:00:00.000Z" }),
+    });
+    state = applyShellEvent(state, {
+      type: "thread.upserted",
+      thread: thread("newer", { sortOrder: 0, updatedAt: "2026-12-02T00:00:00.000Z" }),
+    });
+    expect(state.threads.map((entry) => entry.id)).toEqual(["newer", "older"]);
+  });
+
   it("removes a thread from the shell when it is upserted as archived", () => {
     const state = applyShellEvent(emptyShell(), {
       type: "thread.upserted",

@@ -20,6 +20,18 @@ function compareFolded(a: string, b: string): number {
   return compareText(a.toLowerCase(), b.toLowerCase());
 }
 
+/**
+ * Explicit sidebar order: threads with a custom order (positive `sortOrder`) come first, in
+ * ascending order, and the rest keep the default `updatedAt` order. Two custom orders compare
+ * directly; a custom order always beats the default order.
+ */
+function compareSortOrder(a: number, b: number): number {
+  if (a > 0 && b > 0) return a - b;
+  if (a > 0) return -1;
+  if (b > 0) return 1;
+  return 0;
+}
+
 function upsertById<T extends { id: string }>(list: readonly T[], next: T): T[] {
   const index = list.findIndex((entry) => entry.id === next.id);
   if (index === -1) return [...list, next];
@@ -51,6 +63,7 @@ export function applyShellEvent(state: ShellSnapshot, event: ShellEvent): ShellS
         threads: upsertById(state.threads, event.thread).sort(
           (a, b) =>
             Number(b.pinned) - Number(a.pinned) ||
+            compareSortOrder(a.sortOrder, b.sortOrder) ||
             compareText(b.updatedAt, a.updatedAt) ||
             compareText(a.id, b.id),
         ),

@@ -249,7 +249,7 @@ export function TerminalTab({
   }, [client, createTerminal, terminalId]);
 
   async function openSession() {
-    if (projectId === null || opening) return;
+    if ((projectId === null && threadId === null) || opening) return;
     const previous = activeIdRef.current;
     activeIdRef.current = null;
     if (previous !== null && !endedRef.current) closeRemote(previous);
@@ -293,11 +293,11 @@ export function TerminalTab({
     setFallbackOutput(null);
   }
 
-  if (projectId === null) {
+  if (projectId === null && threadId === null) {
     return (
       <EmptyState
         title="No project selected"
-        description="Open a project to start a terminal."
+        description="Open a project or a thread to start a terminal."
         icon="terminal"
       />
     );

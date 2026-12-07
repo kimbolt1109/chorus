@@ -23,7 +23,7 @@ export function FilesTab({
   threadId,
   client,
 }: {
-  projectId: string;
+  projectId: string | null;
   threadId: string | null;
   client: RpcClient;
 }) {
@@ -44,7 +44,7 @@ export function FilesTab({
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed === "") {
+    if (trimmed === "" || (projectId === null && threadId === null)) {
       setResults([]);
       setError(null);
       setSearching(false);
@@ -82,6 +82,7 @@ export function FilesTab({
 
   async function selectEntry(entry: FileEntry) {
     setError(null);
+    if (projectId === null && threadId === null) return;
     if (entry.kind === "dir") {
       setOpen(null);
       const normalized = entry.path.replace(/\/+$/, "");

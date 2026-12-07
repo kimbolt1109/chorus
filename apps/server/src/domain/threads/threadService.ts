@@ -1,17 +1,19 @@
-import { dirname, resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   ConflictError,
   isReadOnlyTeamRole,
   NotFoundError,
+  ProjectSchema,
   ThreadSchema,
+  ValidationError,
   type RpcParams,
   type RpcResult,
   type Thread,
   type TurnInput,
 } from "@chorus/core";
 
-import { branchNameFor } from "@/domain/git/branchNames.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -21,6 +23,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { ThreadGitActions } from "./threadGitActions.js";
+import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
 import type {
   CreateTeamThreadOptions,
   TeamTurnOptions,
@@ -35,6 +38,7 @@ import {
   recoverThreadsOnStartup,
 } from "./threadRecovery.js";
 import { ThreadSessionManager } from "./threadSessionManager.js";
+import { ThreadWorkspace } from "./threadWorkspace.js";
 
 const CHECKPOINT_PREFIX = "refs/chorus/checkpoints/";
 
@@ -46,6 +50,10 @@ export interface ThreadServiceDeps {
   projects: ProjectServicePort;
   git: WorkspaceGit;
   worktreesDir: string;
+  /** Parent directory of every scratch thread directory, `<dataDir>/scratch`. */
+  scratchDir: string;
+  /** Called when a thread settles so its open terminals can be closed. */
+  onThreadSettled?: (threadId: string) => void;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -59,10 +67,13 @@ export class ThreadService implements ThreadServicePort {
   private readonly projects: ProjectServicePort;
   private readonly git: WorkspaceGit;
   private readonly worktreesDir: string;
+  private readonly scratchDir: string;
   private readonly clock: () => string;
   private readonly newId: () => string;
   private readonly sessions: ThreadSessionManager;
   private readonly gitActions: ThreadGitActions;
+  private readonly workspace: ThreadWorkspace;
+  private readonly lifecycle: ThreadLifecycleSweep;
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -71,6 +82,7 @@ export class ThreadService implements ThreadServicePort {
     this.projects = deps.projects;
     this.git = deps.git;
     this.worktreesDir = deps.worktreesDir;
+    this.scratchDir = deps.scratchDir;
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
@@ -91,11 +103,29 @@ export class ThreadService implements ThreadServicePort {
       projects: deps.projects,
       git: deps.git,
     });
+    this.workspace = new ThreadWorkspace({
+      store: deps.store,
+      unitOfWork: deps.unitOfWork,
+      git: deps.git,
+      worktreesDir: deps.worktreesDir,
+      isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
+      closeSession: (threadId) => this.sessions.closeSession(threadId),
+      clock: this.clock,
+      logger,
+    });
+    this.lifecycle = new ThreadLifecycleSweep({
+      store: deps.store,
+      unitOfWork: deps.unitOfWork,
+      preferences: () => deps.projects.getPreferences(),
+      isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
+      closeSession: (threadId) => this.sessions.closeSession(threadId),
+      ...(deps.onThreadSettled === undefined ? {} : { onThreadSettled: deps.onThreadSettled }),
+      clock: this.clock,
+      logger,
+    });
   }
 
   async create(params: RpcParams<"threads.create">): Promise<Thread> {
-    const project = this.store.getProject(params.projectId);
-    if (project === null) throw new NotFoundError("Project", params.projectId);
     if (this.providers.getEntry(params.profileId) === null) {
       throw new NotFoundError("Provider profile", params.profileId);
     }
@@ -103,25 +133,29 @@ export class ThreadService implements ThreadServicePort {
     const threadId = this.newId();
     const title = params.title ?? "";
     let worktree: Thread["worktree"] = null;
+    let scratchDir: string | null = null;
 
-    if (params.worktree?.reuseFromThreadId !== undefined) {
-      worktree = await this.reuseWorktree(project, params.worktree.reuseFromThreadId);
-    } else if (params.worktree !== null) {
-      if (!(await this.git.isRepository(project.path))) {
-        throw new ConflictError(
-          "Cannot create a worktree for a project that is not a git repository",
+    if (params.projectId === null) {
+      if (params.worktree !== null) {
+        throw new ValidationError(
+          "Scratch threads cannot use a git worktree until promoted to a project",
         );
       }
-      const baseRef = await this.git.headCommit(project.path);
-      if (baseRef === null) {
-        throw new ConflictError("Cannot create a worktree in a repository with no commits");
+      scratchDir = join(this.scratchDir, threadId);
+      mkdirSync(scratchDir, { recursive: true });
+    } else {
+      const project = this.store.getProject(params.projectId);
+      if (project === null) throw new NotFoundError("Project", params.projectId);
+
+      if (params.worktree?.reuseFromThreadId !== undefined) {
+        worktree = await this.workspace.reuse(project, params.worktree.reuseFromThreadId);
+      } else if (params.worktree !== null) {
+        worktree = await this.workspace.createForThread(project, {
+          threadId,
+          title,
+          ...(params.worktree.branch === undefined ? {} : { branch: params.worktree.branch }),
+        });
       }
-      const customBranch = params.worktree.branch?.trim() ?? "";
-      const branch =
-        customBranch !== "" ? customBranch : branchNameFor("thread", title || "thread", threadId);
-      const path = joinChildPath(this.worktreesDir, threadId);
-      await this.git.createWorktree(project.path, { path, branch, baseRef });
-      worktree = { path, branch, baseRef };
     }
 
     const now = this.clock();
@@ -139,6 +173,9 @@ export class ThreadService implements ThreadServicePort {
       team: null,
       archived: false,
       pinned: false,
+      scratch: params.projectId === null,
+      scratchDir,
+      lifecycle: "active",
       queuedCount: 0,
       tokens: null,
       lastError: null,
@@ -170,15 +207,17 @@ export class ThreadService implements ThreadServicePort {
     if (thread.archived) {
       throw new ConflictError("Cannot send messages to an archived thread");
     }
-    if (this.store.getProject(thread.projectId) === null) {
+    if (thread.projectId !== null && this.store.getProject(thread.projectId) === null) {
       throw new NotFoundError("Project", thread.projectId);
     }
     if (this.providers.getEntry(thread.profileId) === null) {
       throw new NotFoundError("Provider profile", thread.profileId);
     }
 
+    // A message wakes a snoozed thread, or reopens a settled one, before the turn starts.
+    this.wakeThread(thread.id);
     return this.sessions.send(
-      thread,
+      this.store.getThread(thread.id) ?? thread,
       { text: params.text, attachments: params.attachments },
       params.delivery,
     );
@@ -219,6 +258,9 @@ export class ThreadService implements ThreadServicePort {
       }
     }
 
+    const settling = patch.lifecycle === "settled" && existing.lifecycle !== "settled";
+    const snooze = snoozePatch(patch);
+
     const updated = this.unitOfWork.run((tx) => {
       const current = tx.getThread(params.threadId);
       if (current === null) throw new NotFoundError("Thread", params.threadId);
@@ -230,6 +272,11 @@ export class ThreadService implements ThreadServicePort {
         ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
         ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
         ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+        ...(patch.lifecycle !== undefined ? { lifecycle: patch.lifecycle } : {}),
+        ...(patch.autoSettle !== undefined ? { autoSettle: patch.autoSettle } : {}),
+        ...(patch.sortOrder !== undefined ? { sortOrder: patch.sortOrder } : {}),
+        ...(patch.linkedPr !== undefined ? { linkedPr: patch.linkedPr } : {}),
+        ...(snooze === undefined ? {} : snooze),
         ...(profileChanged ? { nativeSessionId: null } : {}),
         updatedAt: this.clock(),
       });
@@ -245,7 +292,9 @@ export class ThreadService implements ThreadServicePort {
       return next;
     });
 
-    if (profileChanged) {
+    if (settling) {
+      await this.closeIdleRuntime(updated.id);
+    } else if (profileChanged) {
       this.sessions.markPendingFork(updated.id, null);
       await this.sessions.closeSession(updated.id);
     } else {
@@ -294,10 +343,15 @@ export class ThreadService implements ThreadServicePort {
     const parent = this.requireThread(params.threadId);
     const now = this.clock();
     const title = params.title ?? (parent.title === "" ? "Fork" : `${parent.title} (fork)`);
+    const childId = this.newId();
+    const scratchDir = parent.scratch ? join(this.scratchDir, childId) : null;
+    if (scratchDir !== null) mkdirSync(scratchDir, { recursive: true });
     const child = ThreadSchema.parse({
-      id: this.newId(),
+      id: childId,
       projectId: parent.projectId,
       title,
+      scratch: parent.scratch,
+      scratchDir,
       profileId: parent.profileId,
       model: parent.model,
       mode: parent.mode,
@@ -443,7 +497,7 @@ export class ThreadService implements ThreadServicePort {
     if (thread.archived) {
       throw new ConflictError("Cannot run a turn on an archived thread");
     }
-    if (this.store.getProject(thread.projectId) === null) {
+    if (thread.projectId !== null && this.store.getProject(thread.projectId) === null) {
       throw new NotFoundError("Project", thread.projectId);
     }
     if (this.providers.getEntry(thread.profileId) === null) {
@@ -461,6 +515,7 @@ export class ThreadService implements ThreadServicePort {
   }
 
   shutdown(): Promise<void> {
+    this.lifecycle.stopTimers();
     return this.sessions.shutdown();
   }
 
@@ -470,43 +525,125 @@ export class ThreadService implements ThreadServicePort {
     return thread;
   }
 
-  private async reuseWorktree(
-    project: { id: string; path: string },
-    sourceId: string,
-  ): Promise<NonNullable<Thread["worktree"]>> {
-    const source = this.requireThread(sourceId);
-    const worktree = source.worktree;
-    if (
-      source.projectId !== project.id ||
-      source.team !== null ||
-      worktree === null ||
-      worktreePathKey(dirname(worktree.path)) !== worktreePathKey(this.worktreesDir)
-    ) {
-      throw new ConflictError("Choose a standalone worktree in this project");
+  /**
+   * Turns a scratch thread into a project in place: the same thread keeps its id, runs, items and
+   * requests, and its scratch directory becomes the project checkout.
+   */
+  async promoteScratch(
+    params: RpcParams<"threads.promoteScratch">,
+  ): Promise<RpcResult<"threads.promoteScratch">> {
+    const thread = this.requireThread(params.threadId);
+    const scratchDir = requireScratchDir(thread);
+    if (isActiveThreadStatus(thread.status) || this.sessions.isBusy(thread.id)) {
+      throw new ConflictError("Stop the running turn before turning this thread into a project");
     }
-    if (!(await this.git.isRepository(worktree.path))) {
-      throw new ConflictError("The existing worktree is missing. Choose a new worktree instead.");
+
+    mkdirSync(scratchDir, { recursive: true });
+    if (params.initGit !== false && !(await this.git.isRepository(scratchDir))) {
+      await this.git.initRepository(scratchDir);
     }
-    const expected = worktreePathKey(worktree.path);
-    const registered = (await this.git.listWorktrees(project.path)).find(
-      ({ path }) => worktreePathKey(path) === expected,
-    );
-    if (registered?.branch == null) {
-      throw new ConflictError(
-        "The workspace needs a checked-out worktree branch before it can be reused",
-      );
-    }
-    return { ...worktree, branch: registered.branch };
+
+    const now = this.clock();
+    const name = params.name?.trim() || thread.title.trim() || `Scratch ${thread.id.slice(0, 8)}`;
+    const defaultMode = this.projects.getPreferences().defaultMode;
+
+    return this.unitOfWork.run((tx) => {
+      const current = tx.getThread(thread.id);
+      if (current === null) throw new NotFoundError("Thread", thread.id);
+      const projectPath = requireScratchDir(current);
+
+      const project = ProjectSchema.parse({
+        id: this.newId(),
+        name,
+        path: projectPath,
+        checkCommand: null,
+        defaultModel: null,
+        defaultMode,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const updated = ThreadSchema.parse({
+        ...current,
+        projectId: project.id,
+        scratch: false,
+        scratchDir: null,
+        updatedAt: now,
+      });
+
+      tx.putProject(project);
+      emitShellEvent(tx, { type: "project.upserted", project });
+      tx.putThread(updated);
+      emitThreadUpsert(tx, updated);
+      return { project, thread: updated };
+    });
+  }
+
+  /** Moves an idle thread into another project, refusing to throw away uncommitted work. */
+  async move(params: RpcParams<"threads.move">): Promise<Thread> {
+    return this.workspace.move(this.requireThread(params.threadId), params);
+  }
+
+  worktreeHealth(
+    params: RpcParams<"threads.worktreeHealth">,
+  ): Promise<RpcResult<"threads.worktreeHealth">> {
+    return this.workspace.health(this.requireThread(params.threadId));
+  }
+
+  /** Recreates a missing worktree, or detaches the thread onto its project checkout. */
+  async recoverWorktree(params: RpcParams<"threads.recoverWorktree">): Promise<Thread> {
+    return this.workspace.recover(this.requireThread(params.threadId), params.strategy);
+  }
+
+  /** Stores a new sidebar order; `1` is the first thread of its section. */
+  reorder(params: RpcParams<"threads.reorder">): { ok: true } {
+    this.unitOfWork.run((tx) => {
+      params.threadIds.forEach((threadId, index) => {
+        const thread = tx.getThread(threadId);
+        if (thread === null) return;
+        const sortOrder = index + 1;
+        if (thread.sortOrder === sortOrder) return;
+        const reordered = ThreadSchema.parse({ ...thread, sortOrder });
+        tx.putThread(reordered);
+        emitShellEvent(tx, { type: "thread.upserted", thread: reordered });
+      });
+    });
+    return { ok: true };
+  }
+
+  /** Wakes due snoozes and settles idle threads older than the configured number of days. */
+  sweepLifecycle(): Promise<void> {
+    return this.lifecycle.sweep();
+  }
+
+  startLifecycleTimers(intervalMs?: number): void {
+    this.lifecycle.startTimers(intervalMs);
+  }
+
+  private wakeThread(threadId: string): void {
+    this.lifecycle.wake(threadId);
+  }
+
+  private closeIdleRuntime(threadId: string): Promise<void> {
+    return this.lifecycle.closeIdleRuntime(threadId);
   }
 }
 
-function worktreePathKey(path: string): string {
-  const absolute = resolve(path);
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+/** The scratch thread's directory, or a conflict when the thread is not a scratch thread. */
+function requireScratchDir(thread: Thread): string {
+  if (!thread.scratch || thread.scratchDir === null) {
+    throw new ConflictError("Only a scratch thread can be turned into a project");
+  }
+  return thread.scratchDir;
 }
 
-function joinChildPath(dir: string, child: string): string {
-  const separator = dir.includes("\\") ? "\\" : "/";
-  const trimmed = dir.replace(/[\\/]+$/, "");
-  return `${trimmed}${separator}${child}`;
+/** Snooze bookkeeping for one update: settling or waking clears it, snoozing stores the wake time. */
+function snoozePatch(
+  patch: RpcParams<"threads.update">["patch"],
+): { snoozedUntil: string | null } | undefined {
+  if (patch.lifecycle === "settled" || patch.lifecycle === "active") {
+    return { snoozedUntil: null };
+  }
+  if (patch.lifecycle === "snoozed") return { snoozedUntil: patch.snoozedUntil ?? null };
+  if (patch.snoozedUntil !== undefined) return { snoozedUntil: patch.snoozedUntil };
+  return undefined;
 }

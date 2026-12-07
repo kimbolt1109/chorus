@@ -55,7 +55,7 @@ export function GitActionsBar({
   }, [commitTrigger, status?.isRepo]);
 
   useEffect(() => {
-    if (!active || projectId === null || connectionState !== "open") {
+    if (!active || (projectId === null && threadId === null) || connectionState !== "open") {
       setStatus(null);
       return;
     }
@@ -85,11 +85,11 @@ export function GitActionsBar({
     settledRunId,
   ]);
 
-  if (projectId === null || status === null || !status.isRepo) return null;
+  if ((projectId === null && threadId === null) || status === null || !status.isRepo) return null;
 
   async function submitCommit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (projectId === null || committing) return;
+    if ((projectId === null && threadId === null) || committing) return;
     setCommitting(true);
     try {
       const result = await client.call("git.commit", {
@@ -118,7 +118,7 @@ export function GitActionsBar({
   }
 
   async function push() {
-    if (projectId === null || pushing) return;
+    if ((projectId === null && threadId === null) || pushing) return;
     setPushing(true);
     try {
       await client.call("git.push", {
@@ -144,7 +144,7 @@ export function GitActionsBar({
 
   async function submitPr(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (projectId === null || openingPr) return;
+    if ((projectId === null && threadId === null) || openingPr) return;
     setOpeningPr(true);
     try {
       const result = await client.call("git.openPullRequest", {

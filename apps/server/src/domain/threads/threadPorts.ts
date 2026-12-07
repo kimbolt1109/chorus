@@ -47,6 +47,16 @@ export interface ThreadServicePort {
   fork(params: RpcParams<"threads.fork">): Promise<Thread>;
   revert(params: RpcParams<"threads.revert">): Promise<{ ok: true }>;
   listArchived(params: RpcParams<"threads.listArchived">): Thread[];
+  /** Turns a scratch thread into a project without changing the thread's identity. */
+  promoteScratch(
+    params: RpcParams<"threads.promoteScratch">,
+  ): Promise<RpcResult<"threads.promoteScratch">>;
+  move(params: RpcParams<"threads.move">): Promise<Thread>;
+  worktreeHealth(
+    params: RpcParams<"threads.worktreeHealth">,
+  ): Promise<RpcResult<"threads.worktreeHealth">>;
+  recoverWorktree(params: RpcParams<"threads.recoverWorktree">): Promise<Thread>;
+  reorder(params: RpcParams<"threads.reorder">): RpcResult<"threads.reorder">;
 
   gitStatus(params: RpcParams<"git.status">): Promise<RpcResult<"git.status">>;
   gitDiff(params: RpcParams<"git.diff">): Promise<RpcResult<"git.diff">>;
