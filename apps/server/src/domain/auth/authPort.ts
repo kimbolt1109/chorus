@@ -1,4 +1,4 @@
-import type { Device } from "@chorus/core";
+import type { Device, DevicePermissions } from "@chorus/core";
 
 export interface PairingCodeResult {
   code: string;
@@ -11,10 +11,25 @@ export interface PairedDeviceToken {
   token: string;
 }
 
+/** Who is calling: the host (`deviceId` null) or a paired device with the permissions it holds. */
+export interface RpcCallerContext {
+  deviceId: string | null;
+  permissions: DevicePermissions;
+}
+
+/** A request made with the session token or from the host itself; it may always write files. */
+export const HOST_CALLER: RpcCallerContext = {
+  deviceId: null,
+  permissions: { filesystemWrite: true },
+};
+
 export interface AuthServicePort {
   readonly sessionToken: string;
   verifyToken(token: string): boolean;
-  authenticateToken(token: string): { deviceId: string | null } | null;
+  authenticateToken(token: string): RpcCallerContext | null;
+  /** The device's permissions right now, read from the store rather than a session snapshot. */
+  getDevicePermissions(deviceId: string | null): DevicePermissions;
+  updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device;
   onDeviceRevoked(listener: (deviceId: string) => void): () => void;
   createPairingCode(): PairingCodeResult;
   redeemPairingCode(code: string, deviceName: string): PairedDeviceToken;

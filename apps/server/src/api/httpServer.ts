@@ -12,6 +12,7 @@ import type {
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
+import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { StreamHub } from "@/domain/streams/streamHub.js";
 import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
@@ -26,6 +27,7 @@ import {
   readBody,
   sendJson,
 } from "./httpCodec.js";
+import { handlePreviewRequest } from "./previewRoutes.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
 import { handleTeamMcpRequest } from "./teamMcpRoute.js";
 import { handleWebhookRequest } from "./webhookRoute.js";
@@ -61,6 +63,8 @@ export interface HttpServerDeps {
   /** Present on a real app; the API harnesses omit them and the hook route then answers 404. */
   workflows?: WorkflowServicePort;
   schedules?: ScheduleServicePort;
+  /** Present on a real app; the preview route answers 404 when it is missing. */
+  preview?: PreviewServicePort;
   webhookPolicy?: WebhookPolicy;
   serveStatic?: StaticAssetHandler;
   logger?: Logger;
@@ -151,6 +155,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         rpc: deps.rpc,
         streamHub: deps.streamHub,
         liveOutput: deps.liveOutput,
+        caller: identity,
         logger,
         heartbeatIntervalMs: deps.heartbeatIntervalMs,
         maxPending: deps.maxWsPending,
@@ -200,6 +205,15 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
       maxAttachmentBytes,
     });
     if (attachmentHandled) return;
+
+    if (deps.preview !== undefined) {
+      const previewHandled = await handlePreviewRequest(req, res, url, {
+        auth: deps.auth,
+        preview: deps.preview,
+        logger,
+      });
+      if (previewHandled) return;
+    }
 
     const mcpHandled = await handleTeamMcpRequest(req, res, url, deps.teamBridge, logger);
     if (mcpHandled) return;

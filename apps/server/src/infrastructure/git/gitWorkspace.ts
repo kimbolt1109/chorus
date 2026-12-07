@@ -16,7 +16,7 @@ import { snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
 
 import { listBranches, pushCurrentBranch } from "./gitBranches.js";
-import { abortMerge, commitAll, mergeBranch } from "./gitCommits.js";
+import { abortMerge, baseBranchRef, commitAll, listCommits, mergeBranch } from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
 import { createWorktree, listWorktrees, removeWorktree } from "./gitWorktrees.js";
 
@@ -37,6 +37,8 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     restoreCheckpoint: (cwd, refName) => restoreCheckpoint(git, cwd, refName),
     deleteCheckpoints: (cwd, prefix) => deleteCheckpoints(git, cwd, prefix),
     diff: (cwd, from, to, options) => diffTrees(git, cwd, from, to, options),
+    listCommits: (cwd, limit) => listCommits(git, cwd, limit),
+    baseBranchRef: (cwd) => baseBranchRef(git, cwd),
     diffStat: (cwd, from, to) => diffTreeStat(git, cwd, from, to),
     createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
     removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
@@ -48,5 +50,9 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     push: (cwd) => pushCurrentBranch(git, cwd),
     canOpenPullRequest: (cwd) => github.canOpenPullRequest(cwd),
     openPullRequest: (cwd, options) => github.openPullRequest(cwd, options),
+    listPullRequests: (cwd, state) => github.listPullRequests(cwd, state),
+    getPullRequest: (cwd, number) => github.getPullRequest(cwd, number),
+    commentPullRequest: (cwd, number, body) => github.commentPullRequest(cwd, number, body),
+    mergePullRequest: (cwd, number, method) => github.mergePullRequest(cwd, number, method),
   };
 }

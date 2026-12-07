@@ -1,11 +1,91 @@
 import { ConflictError, ValidationError } from "@chorus/core";
 
-import type { MergeResult } from "@/domain/git/workspaceGit.js";
+import type { CommitSummary, MergeResult } from "@/domain/git/workspaceGit.js";
 
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { stageWorkingTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
+
+/** `\x1f` cannot appear in a subject or an author name, so it separates the log fields. */
+const LOG_FIELDS = "%H%x1f%h%x1f%s%x1f%an%x1f%aI";
+const BASE_BRANCHES = ["main", "master"];
+
+/** Newest first; an empty repository (or any failure) lists nothing. */
+export async function listCommits(
+  git: ToolRunner,
+  cwd: string,
+  limit: number,
+): Promise<CommitSummary[]> {
+  const result = await git.run(["log", "-n", String(limit), `--format=${LOG_FIELDS}`], {
+    cwd,
+    okCodes: "any",
+  });
+  if (result.code !== 0) return [];
+  const commits: CommitSummary[] = [];
+  for (const line of result.stdout.split("\n")) {
+    if (line === "") continue;
+    const [sha, shortSha, subject, author, at] = line.split("\x1f");
+    if (
+      sha === undefined ||
+      shortSha === undefined ||
+      subject === undefined ||
+      author === undefined ||
+      at === undefined
+    ) {
+      continue;
+    }
+    commits.push({ sha, shortSha, subject, author, at });
+  }
+  return commits;
+}
+
+/** The commit `changes` are measured from: the merge base with the branch it diverged from. */
+export async function baseBranchRef(git: ToolRunner, cwd: string): Promise<string | null> {
+  if ((await headCommit(git, cwd)) === null) return null;
+  for (const candidate of await baseCandidates(git, cwd)) {
+    const base = await mergeBase(git, cwd, candidate);
+    if (base !== null) return base;
+  }
+  return null;
+}
+
+async function baseCandidates(git: ToolRunner, cwd: string): Promise<string[]> {
+  const candidates: string[] = [];
+  const upstream = await git.run(
+    ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+    { cwd, okCodes: "any" },
+  );
+  const upstreamRef = upstream.code === 0 ? upstream.stdout.trim() : "";
+  if (upstreamRef !== "") candidates.push(upstreamRef);
+
+  const originHead = await git.run(
+    ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+    { cwd, okCodes: "any" },
+  );
+  const originHeadRef = originHead.code === 0 ? originHead.stdout.trim() : "";
+  if (originHeadRef !== "") candidates.push(originHeadRef);
+
+  for (const name of BASE_BRANCHES) {
+    if (await refExists(git, cwd, `refs/heads/${name}`)) candidates.push(name);
+    else if (await refExists(git, cwd, `refs/remotes/origin/${name}`)) {
+      candidates.push(`origin/${name}`);
+    }
+  }
+  return candidates;
+}
+
+async function refExists(git: ToolRunner, cwd: string, ref: string): Promise<boolean> {
+  const result = await git.run(["show-ref", "--verify", "--quiet", ref], { cwd, okCodes: "any" });
+  return result.code === 0;
+}
+
+async function mergeBase(git: ToolRunner, cwd: string, ref: string): Promise<string | null> {
+  if (ref === "" || ref.startsWith("-")) return null;
+  const result = await git.run(["merge-base", "HEAD", ref], { cwd, okCodes: "any" });
+  const sha = result.stdout.trim();
+  return result.code === 0 && sha !== "" ? sha : null;
+}
 
 /**
  * Stages everything the snapshot and diff show and commits it; a nested repository is left out, so

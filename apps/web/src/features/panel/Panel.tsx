@@ -6,6 +6,8 @@ import { EmptyState } from "@/ui/display/EmptyState";
 
 import { DiffTab } from "./DiffTab";
 import { FilesTab } from "./FilesTab";
+import { PullRequestTab } from "./PullRequestTab";
+import { PreviewTab } from "./PreviewTab";
 import "./Panel.css";
 
 const TerminalTab = lazy(() =>
@@ -13,7 +15,7 @@ const TerminalTab = lazy(() =>
 );
 
 /** What the right panel is showing. */
-export type PanelTab = "diff" | "files" | "terminal";
+export type PanelTab = "diff" | "files" | "pr" | "preview" | "terminal";
 
 export function Panel({
   open,
@@ -37,6 +39,11 @@ export function Panel({
   useEffect(() => {
     if (showTerminal) setHasOpenedTerminal(true);
   }, [showTerminal]);
+  const showPreview = open && tab === "preview";
+  const [hasOpenedPreview, setHasOpenedPreview] = useState(false);
+  useEffect(() => {
+    if (showPreview) setHasOpenedPreview(true);
+  }, [showPreview]);
 
   return (
     <div className="panel__tabs">
@@ -80,6 +87,32 @@ export function Panel({
               ) : (
                 <FilesTab projectId={projectId} threadId={threadId} client={client} />
               ),
+          },
+          {
+            id: "pr",
+            label: "Pull request",
+            panel:
+              projectId === null && threadId === null ? (
+                <EmptyState
+                  title="No project selected"
+                  description="Open a project or a thread to see its pull requests."
+                  icon="git-pull-request"
+                />
+              ) : (
+                <PullRequestTab
+                  projectId={projectId}
+                  threadId={threadId}
+                  client={client}
+                  active={open && tab === "pr"}
+                />
+              ),
+          },
+          {
+            id: "preview",
+            label: "Preview",
+            panel: hasOpenedPreview ? (
+              <PreviewTab threadId={threadId} client={client} active={showPreview} />
+            ) : null,
           },
           {
             id: "terminal",

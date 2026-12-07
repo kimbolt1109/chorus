@@ -1,8 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { NotFoundError, ValidationError } from "@chorus/core";
+import { ConflictError, NotFoundError, ValidationError } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createWorkspaceFiles } from "./workspaceFiles.js";
@@ -94,7 +102,13 @@ describe("WorkspaceFiles", () => {
 
   it("reads UTF-8 text, detects binary files via null bytes in first 8 KiB, and truncates at 512 KiB", async () => {
     const readme = await files.readFile(root, "README.md");
-    expect(readme).toEqual({ text: "# Chorus\n", truncated: false, binary: false });
+    expect(readme).toEqual({
+      text: "# Chorus\n",
+      truncated: false,
+      binary: false,
+      mtimeMs: expect.any(Number),
+    });
+    expect(readme.mtimeMs).toBeGreaterThan(0);
 
     const binaryBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]);
     writeFileSync(join(root, "image.png"), binaryBuf);
@@ -102,6 +116,7 @@ describe("WorkspaceFiles", () => {
       text: "",
       truncated: false,
       binary: true,
+      mtimeMs: expect.any(Number),
     });
 
     const large = "a".repeat(600 * 1024);
@@ -110,5 +125,83 @@ describe("WorkspaceFiles", () => {
     expect(readLarge.binary).toBe(false);
     expect(readLarge.truncated).toBe(true);
     expect(Buffer.byteLength(readLarge.text, "utf8")).toBe(512 * 1024);
+  });
+
+  it("writes a valid relative file atomically and reports a fresh mtime", async () => {
+    const result = await files.writeFile(root, "src/components/New.tsx", "export const y = 2;\n");
+
+    expect(readFileSync(join(root, "src", "components", "New.tsx"), "utf8")).toBe(
+      "export const y = 2;\n",
+    );
+    expect(result.mtimeMs).toBeGreaterThan(0);
+    expect((await files.readFile(root, "src/components/New.tsx")).text).toBe(
+      "export const y = 2;\n",
+    );
+
+    // A file in the root itself, and a write through an inside symlink, both stay sandboxed.
+    const rootFile = await files.writeFile(root, "CHANGELOG.md", "one\n");
+    expect(rootFile.mtimeMs).toBeGreaterThan(0);
+    mkdirSync(join(root, "real-dir"), { recursive: true });
+    symlinkSync(
+      join(root, "real-dir"),
+      join(root, "inside-link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await files.writeFile(root, "inside-link/file.md", "through link\n");
+    expect(readFileSync(join(root, "real-dir", "file.md"), "utf8")).toBe("through link\n");
+  });
+
+  it("rejects traversal, absolute paths, null bytes, directories, and symlinks escaping root", async () => {
+    await expect(files.writeFile(root, "../outside.txt", "x")).rejects.toThrow(ValidationError);
+    await expect(files.writeFile(root, "src/../../outside.txt", "x")).rejects.toThrow(
+      ValidationError,
+    );
+    await expect(files.writeFile(root, join(root, "README.md"), "x")).rejects.toThrow(
+      ValidationError,
+    );
+    await expect(files.writeFile(root, "/etc/passwd", "x")).rejects.toThrow(ValidationError);
+    await expect(files.writeFile(root, "nul\0byte.txt", "x")).rejects.toThrow(ValidationError);
+    await expect(files.writeFile(root, "src", "x")).rejects.toThrow(ValidationError);
+
+    const outside = makeTemp("chorus-write-outside-");
+    writeFileSync(join(outside, "secret.txt"), "top secret");
+    symlinkSync(
+      outside,
+      join(root, "escape-dir"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await expect(files.writeFile(root, "escape-dir/secret.txt", "hacked")).rejects.toThrow(
+      ValidationError,
+    );
+    await expect(files.writeFile(root, "escape-dir/created.txt", "hacked")).rejects.toThrow(
+      ValidationError,
+    );
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("top secret");
+    expect(existsSync(join(outside, "created.txt"))).toBe(false);
+  });
+
+  it("refuses a save when the file changed on disk since it was opened", async () => {
+    const opened = await files.readFile(root, "README.md");
+    await files.writeFile(root, "README.md", "# Chorus v2\n", {
+      expectedMtimeMs: opened.mtimeMs,
+    });
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# Chorus v2\n");
+    expect((await files.readFile(root, "README.md")).mtimeMs).not.toBe(opened.mtimeMs);
+
+    await expect(
+      files.writeFile(root, "README.md", "# stale\n", { expectedMtimeMs: opened.mtimeMs }),
+    ).rejects.toThrow(ConflictError);
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# Chorus v2\n");
+
+    // A permissive timestamp is still accepted for a file that does not exist yet.
+    await expect(
+      files.writeFile(root, "fresh.md", "new\n", { expectedMtimeMs: 1 }),
+    ).resolves.toEqual({ mtimeMs: expect.any(Number) });
+  });
+
+  it("rejects writes larger than 2 MiB without touching the file", async () => {
+    const tooLarge = "a".repeat(2 * 1024 * 1024 + 1);
+    await expect(files.writeFile(root, "README.md", tooLarge)).rejects.toThrow(ValidationError);
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("# Chorus\n");
   });
 });

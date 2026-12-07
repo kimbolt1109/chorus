@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import "./Diff.css";
+import { DiffCommentButton, DiffCommentRow } from "./DiffComment";
 
 export interface DiffRow {
   kind: "add" | "del" | "hunk" | "ctx" | "meta";
@@ -224,12 +225,55 @@ export function DiffView({
   diff,
   wrap,
   mode = "unified",
+  onAddComment,
 }: {
   diff: string;
   wrap?: boolean;
   mode?: "unified" | "split";
+  /** When set, every diff line offers a `+` that anchors a comment to that line. */
+  onAddComment?(info: { line: number; side: "old" | "new"; text: string }): void;
 }) {
   const rows = parseUnifiedDiff(diff);
+  const [target, setTarget] = useState<{ key: string; line: number; side: "old" | "new" } | null>(
+    null,
+  );
+  const [comment, setComment] = useState("");
+
+  function open(key: string, line: number, side: "old" | "new") {
+    setTarget({ key, line, side });
+    setComment("");
+  }
+
+  function close() {
+    setTarget(null);
+    setComment("");
+  }
+
+  function submit() {
+    if (target === null || onAddComment === undefined || comment.trim() === "") return;
+    onAddComment({ line: target.line, side: target.side, text: comment.trim() });
+    close();
+  }
+
+  function lineAction(key: string, line: number | null, side: "old" | "new") {
+    if (onAddComment === undefined || line === null) return null;
+    return <DiffCommentButton line={line} side={side} onOpen={() => open(key, line, side)} />;
+  }
+
+  function commentEditor(key: string) {
+    if (onAddComment === undefined || target?.key !== key) return null;
+    return (
+      <DiffCommentRow
+        line={target.line}
+        side={target.side}
+        comment={comment}
+        onComment={setComment}
+        onCancel={close}
+        onSubmit={submit}
+      />
+    );
+  }
+
   if (rows.length === 0) return <p className="faint diff__none">No changes</p>;
 
   if (mode === "split") {
@@ -246,34 +290,42 @@ export function DiffView({
             </tr>
           </thead>
           <tbody>
-            {splitRows.map((row, index) =>
-              row.kind !== "pair" ? (
-                <tr
-                  className={"diff__row " + row.kind}
-                  data-diff-hunk={row.kind === "hunk" ? "true" : undefined}
-                  key={index}
-                >
-                  <td colSpan={4} className="diff__code">
-                    {row.text}
-                  </td>
-                </tr>
+            {splitRows.map((row, index) => {
+              const key = `split-${index}`;
+              return row.kind !== "pair" ? (
+                <Fragment key={key}>
+                  <tr
+                    className={"diff__row " + row.kind}
+                    data-diff-hunk={row.kind === "hunk" ? "true" : undefined}
+                  >
+                    <td colSpan={4} className="diff__code">
+                      {row.text}
+                    </td>
+                  </tr>
+                  {commentEditor(key)}
+                </Fragment>
               ) : (
-                <tr className="diff__row diff__row--split" key={index}>
-                  <td className={"num diff__old diff__cell--" + row.left.kind}>
-                    {row.left.num ?? ""}
-                  </td>
-                  <td className={"diff__code diff__cell--" + row.left.kind}>
-                    {renderSpans(row.left.text, row.left.spans, "w-del")}
-                  </td>
-                  <td className={"num diff__new diff__cell--" + row.right.kind}>
-                    {row.right.num ?? ""}
-                  </td>
-                  <td className={"diff__code diff__cell--" + row.right.kind}>
-                    {renderSpans(row.right.text, row.right.spans, "w-add")}
-                  </td>
-                </tr>
-              ),
-            )}
+                <Fragment key={key}>
+                  <tr className="diff__row diff__row--split">
+                    <td className={"num diff__old diff__cell--" + row.left.kind}>
+                      {lineAction(key, row.left.num, "old")}
+                      {row.left.num ?? ""}
+                    </td>
+                    <td className={"diff__code diff__cell--" + row.left.kind}>
+                      {renderSpans(row.left.text, row.left.spans, "w-del")}
+                    </td>
+                    <td className={"num diff__new diff__cell--" + row.right.kind}>
+                      {lineAction(key, row.right.num, "new")}
+                      {row.right.num ?? ""}
+                    </td>
+                    <td className={"diff__code diff__cell--" + row.right.kind}>
+                      {renderSpans(row.right.text, row.right.spans, "w-add")}
+                    </td>
+                  </tr>
+                  {commentEditor(key)}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -293,24 +345,33 @@ export function DiffView({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, index) => (
-            <tr
-              className={"diff__row " + row.kind}
-              data-diff-hunk={row.kind === "hunk" ? "true" : undefined}
-              key={index}
-            >
-              <td className="num diff__old">{row.old ?? ""}</td>
-              <td className="num diff__new">{row.new ?? ""}</td>
-              <td className="diff__sign">{row.sign}</td>
-              <td className="diff__code">
-                {row.kind === "add"
-                  ? renderSpans(row.text, wordMap.get(index), "w-add")
-                  : row.kind === "del"
-                    ? renderSpans(row.text, wordMap.get(index), "w-del")
-                    : row.text}
-              </td>
-            </tr>
-          ))}
+          {rows.map((row, index) => {
+            const key = `unified-${index}`;
+            const side: "old" | "new" = row.kind === "del" ? "old" : "new";
+            return (
+              <Fragment key={key}>
+                <tr
+                  className={"diff__row " + row.kind}
+                  data-diff-hunk={row.kind === "hunk" ? "true" : undefined}
+                >
+                  <td className="num diff__old">{row.old ?? ""}</td>
+                  <td className="num diff__new">{row.new ?? ""}</td>
+                  <td className="diff__sign">
+                    {lineAction(key, row.kind === "del" ? row.old : row.new, side)}
+                    {row.sign}
+                  </td>
+                  <td className="diff__code">
+                    {row.kind === "add"
+                      ? renderSpans(row.text, wordMap.get(index), "w-add")
+                      : row.kind === "del"
+                        ? renderSpans(row.text, wordMap.get(index), "w-del")
+                        : row.text}
+                  </td>
+                </tr>
+                {commentEditor(key)}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>

@@ -33,6 +33,13 @@ import { useToast } from "@/ui/overlays/useToast";
 
 import { AttachmentChips, useComposerAttachments } from "./ComposerAttachments";
 import {
+  clearComposerReferences,
+  formatReferencesForMessage,
+  removeComposerReference,
+  useComposerReferences,
+} from "./composerDraftBus";
+import { ComposerReferences } from "./ComposerReferences";
+import {
   buildModelOptions,
   detectComposerTrigger,
   formatContextUsage,
@@ -68,6 +75,7 @@ export function Composer({
   const compact = useCompactLayout();
   const popoverId = useId();
   const draftFiles = useComposerAttachments();
+  const references = useComposerReferences(thread.id);
 
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
@@ -91,7 +99,8 @@ export function Composer({
   const reviewSettingsLocked = isReadOnlyTeamRole(thread.team?.role);
   const cycleEnabled = !reviewSettingsLocked && canCycleModes(capabilities);
   const busy = thread.status === "running" || thread.status === "starting";
-  const empty = text.trim() === "" && draftFiles.attachments.length === 0;
+  const empty =
+    text.trim() === "" && draftFiles.attachments.length === 0 && references.length === 0;
   const modelOptions = useMemo(() => buildModelOptions(shell?.providers), [shell?.providers]);
   const trigger = useMemo(() => detectComposerTrigger(text, caret), [text, caret]);
   const contextUsage = formatContextUsage(thread.tokens);
@@ -294,7 +303,7 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const body = text;
+    const body = formatReferencesForMessage(references, text);
     const snapshot = draftFiles.attachments;
     setSending(true);
     try {
@@ -310,6 +319,7 @@ export function Composer({
         attachments: snapshot.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
       });
+      clearComposerReferences(thread.id);
       for (const item of snapshot) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
@@ -499,6 +509,10 @@ export function Composer({
 
       <div className={"composer" + (busy ? " composer--busy" : "")}>
         <AttachmentChips attachments={draftFiles.attachments} onRemove={draftFiles.remove} />
+        <ComposerReferences
+          references={references}
+          onRemove={(id) => removeComposerReference(thread.id, id)}
+        />
         <textarea
           ref={(element) => {
             innerRef.current = element;

@@ -1,10 +1,12 @@
-import type { Diff, GitStatus } from "@chorus/core";
+import type { Diff, GitStatus, RpcResult } from "@chorus/core";
 
 export interface DiffOptions {
   /** A file's patch longer than this is cut and marked truncated. Default 256 KiB. */
   maxFileBytes?: number;
   /** Patches beyond this many bytes in total are dropped and marked truncated. Default 4 MiB. */
   maxTotalBytes?: number;
+  /** Ignores whitespace-only changes, so a reformat does not hide the review. */
+  hideWhitespace?: boolean;
 }
 
 export interface DiffStat {
@@ -12,6 +14,20 @@ export interface DiffStat {
   additions: number;
   deletions: number;
 }
+
+/** One line of `git log`: the commit, its short id, subject, author and ISO date. */
+export interface CommitSummary {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  author: string;
+  at: string;
+}
+
+export type PullRequestState = "open" | "closed" | "all";
+export type PullRequestMergeMethod = "merge" | "squash" | "rebase";
+export type PullRequestList = RpcResult<"git.listPullRequests">;
+export type PullRequestDetailResult = RpcResult<"git.getPullRequest">;
 
 export interface WorktreeInfo {
   path: string;
@@ -56,6 +72,10 @@ export interface WorkspaceGit {
   deleteCheckpoints(cwd: string, prefix: string): Promise<number>;
   /** from/to: commits, trees or checkpoint refs; "worktree" is a fresh snapshot. */
   diff(cwd: string, from: string, to: string | "worktree", options?: DiffOptions): Promise<Diff>;
+  /** Newest first, at most `limit` commits; an empty repository lists nothing. */
+  listCommits(cwd: string, limit: number): Promise<CommitSummary[]>;
+  /** Merge base with the upstream, `origin/HEAD`, or `main`/`master`; null when none is found. */
+  baseBranchRef(cwd: string): Promise<string | null>;
   diffStat(cwd: string, from: string, to: string | "worktree"): Promise<DiffStat>;
   /**
    * The new branch is cut from baseRef and tracks nothing, even when baseRef is a remote branch.
@@ -87,4 +107,17 @@ export interface WorkspaceGit {
   /** gh installed, gh auth status ok, origin is a GitHub remote. */
   canOpenPullRequest(cwd: string): Promise<boolean>;
   openPullRequest(cwd: string, options: PullRequestOptions): Promise<{ url: string }>;
+  /**
+   * Pull requests for the repository. When `gh` is missing, signed out, or `origin` is not GitHub,
+   * answers `{ available: false, reason, items: [] }` instead of failing.
+   */
+  listPullRequests(cwd: string, state: PullRequestState): Promise<PullRequestList>;
+  /** The full detail, with the patch parsed into diff files; a provider error when unavailable. */
+  getPullRequest(cwd: string, number: number): Promise<PullRequestDetailResult>;
+  commentPullRequest(cwd: string, number: number, body: string): Promise<{ ok: true }>;
+  mergePullRequest(
+    cwd: string,
+    number: number,
+    method: PullRequestMergeMethod,
+  ): Promise<{ ok: true }>;
 }

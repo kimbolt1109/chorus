@@ -52,9 +52,13 @@ export async function createReplayThread(
   page: Page,
   title: string,
   isolated = false,
+  project?: string,
 ): Promise<void> {
   await page.getByRole("main").getByRole("button", { name: "New thread" }).click();
   const dialog = page.getByRole("dialog", { name: "New thread" });
+  if (project !== undefined) {
+    await dialog.getByLabel("Project", { exact: true }).selectOption({ label: project });
+  }
   await dialog.getByLabel("Provider").selectOption("replay");
   await dialog.getByLabel("Title").fill(title);
   if (isolated) {

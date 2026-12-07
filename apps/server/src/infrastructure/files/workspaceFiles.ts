@@ -1,13 +1,16 @@
-import { open, readdir, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { randomBytes } from "node:crypto";
+import type { Stats } from "node:fs";
+import { lstat, open, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { NotFoundError, ValidationError } from "@chorus/core";
+import { ConflictError, NotFoundError, ValidationError } from "@chorus/core";
 
 import type { WorkspaceFilesPort } from "@/domain/projects/projectPorts.js";
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", ".worktrees"]);
 const BINARY_PROBE_BYTES = 8 * 1024;
 const MAX_TEXT_BYTES = 512 * 1024;
+const MAX_WRITE_BYTES = 2 * 1024 * 1024;
 const MAX_WALK_ENTRIES = 50_000;
 
 export interface WorkspaceFileMatch {
@@ -98,7 +101,7 @@ export class WorkspaceFiles implements WorkspaceFilesPort {
   async readFile(
     rootDir: string,
     relativePath: string,
-  ): Promise<{ text: string; truncated: boolean; binary: boolean }> {
+  ): Promise<{ text: string; truncated: boolean; binary: boolean; mtimeMs: number }> {
     const resolvedTarget = await resolveSafeFilePath(rootDir, relativePath);
     const info = await stat(resolvedTarget);
     if (!info.isFile()) {
@@ -108,20 +111,62 @@ export class WorkspaceFiles implements WorkspaceFilesPort {
     const toRead = Math.min(info.size, MAX_TEXT_BYTES + 1);
     const buffer = await readLeadingBytes(resolvedTarget, toRead);
     const probeLen = Math.min(buffer.length, BINARY_PROBE_BYTES);
+    const mtimeMs = Math.floor(info.mtimeMs);
     if (buffer.subarray(0, probeLen).includes(0)) {
-      return { text: "", truncated: false, binary: true };
+      return { text: "", truncated: false, binary: true, mtimeMs };
     }
 
     const truncated = info.size > MAX_TEXT_BYTES || buffer.length > MAX_TEXT_BYTES;
     const textBytes = truncated
       ? trimIncompleteUtf8Tail(buffer.subarray(0, MAX_TEXT_BYTES))
       : buffer;
-    return { text: textBytes.toString("utf8"), truncated, binary: false };
+    return { text: textBytes.toString("utf8"), truncated, binary: false, mtimeMs };
+  }
+
+  async writeFile(
+    rootDir: string,
+    relativePath: string,
+    text: string,
+    options: { expectedMtimeMs?: number } = {},
+  ): Promise<{ mtimeMs: number }> {
+    if (text.includes("\0")) {
+      throw new ValidationError("File contents must be UTF-8 text without null bytes");
+    }
+    const size = Buffer.byteLength(text, "utf8");
+    if (size > MAX_WRITE_BYTES) {
+      throw new ValidationError(
+        `File contents are ${size} bytes, over the ${MAX_WRITE_BYTES} byte write limit`,
+      );
+    }
+
+    const target = await resolveWritablePath(rootDir, relativePath);
+
+    if (options.expectedMtimeMs !== undefined) {
+      const current = await statFileOrNull(target.path);
+      if (current !== null && Math.floor(current.mtimeMs) !== Math.floor(options.expectedMtimeMs)) {
+        throw new ConflictError("File changed on disk since it was opened. Reload before saving.");
+      }
+    }
+
+    await writeAtomically(target.directory, target.path, text);
+
+    const info = await stat(target.path);
+    return { mtimeMs: Math.floor(info.mtimeMs) };
   }
 }
 
 export function createWorkspaceFiles(): WorkspaceFilesPort {
   return new WorkspaceFiles();
+}
+
+async function writeAtomically(directory: string, target: string, text: string): Promise<void> {
+  const temp = join(directory, `.chorus-${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    await writeFile(temp, text, { encoding: "utf8", mode: 0o644 });
+    await rename(temp, target);
+  } finally {
+    await unlink(temp).catch(() => undefined);
+  }
 }
 
 async function resolveSafeFilePath(rootDir: string, relativePath: string): Promise<string> {
@@ -157,6 +202,68 @@ async function resolveSafeFilePath(rootDir: string, relativePath: string): Promi
     throw new ValidationError(`Path "${relativePath}" escapes the project root`);
   }
   return realTarget;
+}
+
+/**
+ * The real directory a write lands in and the real file it replaces. The parent and any existing
+ * target are resolved through symlinks and must stay inside the root; a dangling symlink is refused
+ * because its target cannot be proven to be inside the root.
+ */
+async function resolveWritablePath(
+  rootDir: string,
+  relativePath: string,
+): Promise<{ directory: string; path: string }> {
+  if (relativePath.includes("\0")) {
+    throw new ValidationError(`Path "${relativePath}" must not contain null bytes`);
+  }
+  if (relativePath.trim() === "") {
+    throw new ValidationError("File path must not be empty");
+  }
+  if (isAbsolute(relativePath) || relativePath.startsWith("/") || relativePath.startsWith("\\")) {
+    throw new ValidationError(`Path "${relativePath}" must be relative to the project root`);
+  }
+  const resolvedRoot = resolve(rootDir);
+  const candidate = resolve(resolvedRoot, relativePath);
+  const rel = relative(resolvedRoot, candidate);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+  }
+
+  const realRoot = await safeRealpath(resolvedRoot);
+  if (realRoot === null) {
+    throw new NotFoundError("Directory", rootDir);
+  }
+
+  const name = basename(candidate);
+  if (name === "" || name === "." || name === "..") {
+    throw new ValidationError(`Path "${relativePath}" is not a file`);
+  }
+
+  const realDirectory = await safeRealpath(dirname(candidate));
+  if (realDirectory === null) {
+    throw new NotFoundError("Directory", dirname(relativePath));
+  }
+  if (!isWithin(realRoot, realDirectory)) {
+    throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+  }
+
+  const target = join(realDirectory, name);
+  const existing = await safeRealpath(target);
+  if (existing !== null) {
+    if (!isWithin(realRoot, existing)) {
+      throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+    }
+    const info = await statFileOrNull(existing);
+    if (info !== null && !info.isFile()) {
+      throw new ValidationError(`Path "${relativePath}" is not a file`);
+    }
+    return { directory: realDirectory, path: existing };
+  }
+
+  if (await isSymbolicLink(target)) {
+    throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+  }
+  return { directory: realDirectory, path: target };
 }
 
 async function resolveSymlinkInside(
@@ -248,6 +355,22 @@ function isWithin(root: string, target: string): boolean {
 
 function canonicalKey(filePath: string): string {
   return process.platform === "win32" ? filePath.toLowerCase() : filePath;
+}
+
+async function statFileOrNull(target: string): Promise<Stats | null> {
+  try {
+    return await stat(target);
+  } catch {
+    return null;
+  }
+}
+
+async function isSymbolicLink(target: string): Promise<boolean> {
+  try {
+    return (await lstat(target)).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 async function safeRealpath(target: string): Promise<string | null> {

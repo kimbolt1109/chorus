@@ -13,6 +13,7 @@ import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
+import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
@@ -47,6 +48,7 @@ function createStubDeps(): RpcRouterDeps {
     resolveCwd: vi.fn(() => project.path),
     searchFiles: vi.fn(async () => [{ path: "README.md", kind: "file" as const }]),
     readFile: vi.fn(async () => ({ text: "hi", truncated: false, binary: false })),
+    writeFile: vi.fn(async () => ({ ok: true as const, mtimeMs: 1 })),
     getPreferences: vi.fn(() => DEFAULT_PREFERENCES),
     updatePreferences: vi.fn(() => DEFAULT_PREFERENCES),
   };
@@ -96,9 +98,17 @@ function createStubDeps(): RpcRouterDeps {
       canOpenPullRequest: false,
     })),
     gitDiff: vi.fn(async () => ({ baseRef: "HEAD", files: [] })),
+    gitCommits: vi.fn(async () => []),
     gitCommit: vi.fn(async () => ({ commit: "abc123", message: "init" })),
     gitPush: vi.fn(async () => ({ ok: true as const })),
     gitOpenPullRequest: vi.fn(async () => ({ url: "https://example.test/pr/1" })),
+    gitListPullRequests: vi.fn(async () => ({ available: false, reason: "unused", items: [] })),
+    gitGetPullRequest: vi.fn(async () => {
+      throw new Error("unused");
+    }),
+    gitCommentPullRequest: vi.fn(async () => ({ ok: true as const })),
+    gitMergePullRequest: vi.fn(async () => ({ ok: true as const })),
+    gitLinkPullRequest: vi.fn(async () => thread),
     gitBranches: vi.fn(async () => ({ current: "main", branches: ["main"] })),
     createTeamThread: vi.fn(() => thread),
     runTeamTurn: vi.fn(async () => ({
@@ -140,7 +150,15 @@ function createStubDeps(): RpcRouterDeps {
   const auth: AuthServicePort = {
     sessionToken: "sess-token",
     verifyToken: vi.fn(() => true),
-    authenticateToken: vi.fn(() => ({ deviceId: null })),
+    authenticateToken: vi.fn(() => ({ deviceId: null, permissions: { filesystemWrite: true } })),
+    getDevicePermissions: vi.fn(() => ({ filesystemWrite: true })),
+    updateDevicePermissions: vi.fn(() => ({
+      id: "device-1",
+      name: "Phone",
+      createdAt: "2026-12-06T12:00:00.000Z",
+      lastSeenAt: null,
+      permissions: { filesystemWrite: false },
+    })),
     onDeviceRevoked: vi.fn(() => () => {}),
     createPairingCode: vi.fn(() => ({
       code: "ABC-DEF",
@@ -182,15 +200,31 @@ function createStubDeps(): RpcRouterDeps {
     shutdown: vi.fn(async () => undefined),
   };
 
-  return { projects, providers, threads, teams, terminals, auth, workflows, schedules };
+  const preview: PreviewServicePort = {
+    listLocalServers: vi.fn(async () => [
+      { port: 5173, url: "http://127.0.0.1:5173", label: "Port 5173" },
+    ]),
+    open: vi.fn((params) => ({
+      id: "preview-1",
+      targetOrigin: params.url,
+      initialPath: "/",
+      proxyBaseUrl: "/api/preview/preview-1",
+      createdAt: "2026-12-06T12:00:00.000Z",
+    })),
+    close: vi.fn(() => ({ ok: true as const })),
+    getSession: vi.fn(() => null),
+    proxy: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.alloc(0) })),
+  };
+
+  return { projects, providers, threads, teams, terminals, auth, workflows, schedules, preview };
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 61 methods defined in RpcMethods", async () => {
+  it("covers all 72 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(61);
+    expect(methods).toHaveLength(72);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -248,6 +282,35 @@ describe("createRpcRouter", () => {
     await router.dispatch("devices.revoke", { deviceId: "dev-1" });
     expect(deps.auth.revokeDevice).toHaveBeenCalledWith("dev-1");
 
+    await router.dispatch("devices.updatePermissions", {
+      deviceId: "dev-1",
+      permissions: { filesystemWrite: false },
+    });
+    expect(deps.auth.updateDevicePermissions).toHaveBeenCalledWith("dev-1", {
+      filesystemWrite: false,
+    });
+
+    await router.dispatch("git.commits", { projectId: "p1" });
+    expect(deps.threads.gitCommits).toHaveBeenCalledWith({ projectId: "p1", limit: 100 });
+
+    await router.dispatch("git.listPullRequests", { projectId: "p1" });
+    expect(deps.threads.gitListPullRequests).toHaveBeenCalledWith({
+      projectId: "p1",
+      state: "open",
+    });
+
+    await router.dispatch("files.write", { projectId: "p1", path: "a.txt", text: "x" });
+    expect(deps.projects.writeFile).toHaveBeenCalledWith(
+      { projectId: "p1", path: "a.txt", text: "x" },
+      expect.objectContaining({ deviceId: null, permissions: { filesystemWrite: true } }),
+    );
+
+    await router.dispatch("preview.open", { url: "http://127.0.0.1:5173" });
+    expect(deps.preview.open).toHaveBeenCalledWith({ url: "http://127.0.0.1:5173" });
+
+    await router.dispatch("preview.listLocalServers", {});
+    expect(deps.preview.listLocalServers).toHaveBeenCalled();
+
     await router.dispatch("workflows.start", { workflowId: "workflow-1" });
     expect(deps.workflows.start).toHaveBeenCalledWith({ workflowId: "workflow-1" });
 
@@ -299,6 +362,21 @@ describe("createRpcRouter", () => {
       name: "Promoted",
       initGit: false,
     });
+  });
+
+  it("refuses files.write when the device permission was revoked after connecting", async () => {
+    const deps = createStubDeps();
+    vi.mocked(deps.auth.getDevicePermissions).mockReturnValue({ filesystemWrite: false });
+    const router = createRpcRouter(deps);
+
+    await expect(
+      router.dispatch(
+        "files.write",
+        { projectId: "p1", path: "a.txt", text: "x" },
+        { deviceId: "device-1", permissions: { filesystemWrite: true } },
+      ),
+    ).rejects.toThrow(ConflictError);
+    expect(deps.projects.writeFile).not.toHaveBeenCalled();
   });
 
   it("throws NotFoundError for unknown methods and prototype properties", async () => {

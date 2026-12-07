@@ -141,6 +141,63 @@
   background: var(--diff-del-word);
 }
 
+/* Inline review comments, anchored to one line */
+.diff__comment-add {
+  display: inline-block;
+  margin-right: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  line-height: 1.4;
+  opacity: 0.55;
+}
+
+.diff__row:hover .diff__comment-add,
+.diff__comment-add:focus-visible {
+  opacity: 1;
+}
+
+.diff__row--comment td {
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-2);
+}
+
+.diff__comment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.diff__comment-input {
+  width: 100%;
+  min-height: 48px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-2);
+  resize: vertical;
+}
+
+.diff__comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+}
+
+@media (max-width: 819px) {
+  .diff__comment-add {
+    min-width: var(--h-touch);
+    min-height: var(--h-touch);
+    opacity: 1;
+  }
+}
+
 /* The +/- summary on a file edit card and in the panel header. */
 .diffstat {
   display: inline-flex;

@@ -513,12 +513,16 @@
 
 .device {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: var(--sp-4);
   align-items: center;
   min-height: 56px;
   padding: var(--sp-3) var(--sp-6);
   border-top: 1px solid var(--line-subtle);
+}
+
+.device > .switch-row {
+  min-height: 0;
 }
 
 .device__icon {
@@ -691,6 +695,16 @@
 
   .stepper-input {
     height: var(--h-touch);
+  }
+
+  .device {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .device > .switch-row,
+  .device > .btn {
+    grid-column: 1 / -1;
+    justify-self: start;
   }
 
   .stepper-input button,

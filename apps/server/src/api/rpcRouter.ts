@@ -1,5 +1,6 @@
 import {
   AppError,
+  ConflictError,
   NotFoundError,
   RpcMethods,
   ValidationError,
@@ -9,16 +10,21 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
-import type { AuthServicePort } from "@/domain/auth/authPort.js";
+import type { AuthServicePort, RpcCallerContext } from "@/domain/auth/authPort.js";
+import { HOST_CALLER } from "@/domain/auth/authPort.js";
 import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
+import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+
+/** Re-exported so api callers get the caller type from the router they dispatch through. */
+export type { RpcCallerContext };
 
 export interface RpcRouterDeps {
   projects: ProjectServicePort;
@@ -29,15 +35,18 @@ export interface RpcRouterDeps {
   auth: AuthServicePort;
   workflows: WorkflowServicePort;
   schedules: ScheduleServicePort;
+  preview: PreviewServicePort;
 }
 
 export interface RpcRouter {
-  dispatch(method: string, params: unknown): Promise<unknown>;
+  /** The third argument defaults to the host caller, so internal calls keep working. */
+  dispatch(method: string, params: unknown, caller?: RpcCallerContext): Promise<unknown>;
 }
 
 type RpcHandlerMap = {
   [M in RpcMethod]: (
     params: z.output<(typeof RpcMethods)[M]["params"]>,
+    caller: RpcCallerContext,
   ) => Promise<RpcResult<M>> | RpcResult<M>;
 };
 
@@ -65,13 +74,30 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
 
     "git.status": (params) => deps.threads.gitStatus(params),
     "git.diff": (params) => deps.threads.gitDiff(params),
+    "git.commits": (params) => deps.threads.gitCommits(params),
     "git.commit": (params) => deps.threads.gitCommit(params),
     "git.push": (params) => deps.threads.gitPush(params),
     "git.openPullRequest": (params) => deps.threads.gitOpenPullRequest(params),
+    "git.listPullRequests": (params) => deps.threads.gitListPullRequests(params),
+    "git.getPullRequest": (params) => deps.threads.gitGetPullRequest(params),
+    "git.commentPullRequest": (params) => deps.threads.gitCommentPullRequest(params),
+    "git.mergePullRequest": (params) => deps.threads.gitMergePullRequest(params),
+    "git.linkPullRequest": (params) => deps.threads.gitLinkPullRequest(params),
     "git.branches": (params) => deps.threads.gitBranches(params),
 
     "files.search": (params) => deps.projects.searchFiles(params),
     "files.read": (params) => deps.projects.readFile(params),
+    "files.write": (params, caller) => {
+      // Read on every call: disabling the permission applies without a reconnect.
+      if (!deps.auth.getDevicePermissions(caller.deviceId).filesystemWrite) {
+        throw new ConflictError("This paired device does not have filesystem:write permission");
+      }
+      return deps.projects.writeFile(params, caller);
+    },
+
+    "preview.listLocalServers": () => deps.preview.listLocalServers(),
+    "preview.open": (params) => deps.preview.open(params),
+    "preview.close": (params) => deps.preview.close(params),
 
     "providers.probe": (params) => deps.providers.probe(params.profileId),
     "providers.refreshQuota": (params) => deps.providers.refreshQuota(params.profileId),
@@ -100,6 +126,8 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "devices.createPairingCode": () => deps.auth.createPairingCode(),
     "devices.list": () => deps.auth.listDevices(),
     "devices.revoke": (params) => deps.auth.revokeDevice(params.deviceId),
+    "devices.updatePermissions": (params) =>
+      deps.auth.updateDevicePermissions(params.deviceId, params.permissions),
 
     "workflows.list": () => deps.workflows.list({}),
     "workflows.save": (params) => deps.workflows.save(params),
@@ -117,7 +145,11 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
   };
 
   return {
-    async dispatch(method: string, params: unknown): Promise<unknown> {
+    async dispatch(
+      method: string,
+      params: unknown,
+      caller: RpcCallerContext = HOST_CALLER,
+    ): Promise<unknown> {
       if (!isRpcMethod(method)) {
         throw new NotFoundError("RPC method", method);
       }
@@ -125,8 +157,11 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       if (!parsed.success) {
         throw new ValidationError(formatZodError(parsed.error), { cause: parsed.error });
       }
-      const handler = handlers[method] as (input: unknown) => Promise<unknown> | unknown;
-      return await handler(parsed.data);
+      const handler = handlers[method] as (
+        input: unknown,
+        context: RpcCallerContext,
+      ) => Promise<unknown> | unknown;
+      return await handler(parsed.data, caller);
     },
   };
 }

@@ -1,17 +1,23 @@
-import {
+﻿import {
   ConflictError,
   NotFoundError,
+  ValidationError,
   type Diff,
   type GitStatus,
   type RpcParams,
   type RpcResult,
 } from "@chorus/core";
 
-import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { DiffOptions, WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { StoreReader } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 
 import { listAllRunsAscending } from "./threadRecovery.js";
+
+/** The empty tree git uses as the parent of a root commit. */
+export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+const COMMIT_SHA = /^[0-9a-f]{4,64}$/i;
 
 export interface ThreadGitActionsDeps {
   store: StoreReader;
@@ -45,37 +51,58 @@ export class ThreadGitActions {
       return { baseRef: null, files: [] };
     }
 
+    const options: DiffOptions = params.hideWhitespace === true ? { hideWhitespace: true } : {};
     const runs = listAllRunsAscending(this.store, thread.id);
 
-    if (params.scope === "run") {
-      const index =
-        params.runId !== undefined
-          ? runs.findIndex((run) => run.id === params.runId)
-          : runs.length - 1;
-      if (index === -1) {
-        if (params.runId !== undefined) throw new NotFoundError("Run", params.runId);
-        return { baseRef: null, files: [] };
+    switch (params.scope) {
+      case "uncommitted":
+        return this.git.diff(cwd, "HEAD", "worktree", options);
+      case "changes": {
+        const base =
+          thread.worktree?.baseRef ??
+          (await this.git.baseBranchRef(cwd)) ??
+          (await this.git.headCommit(cwd));
+        if (base === null || base === "") return { baseRef: null, files: [] };
+        return this.git.diff(cwd, base, "worktree", options);
       }
-      const targetRun = runs[index];
-      if (targetRun === undefined || targetRun.checkpointRef === null) {
-        return { baseRef: null, files: [] };
+      case "commit":
+        return this.diffCommit(cwd, commitShaOf(params), options);
+      case "run": {
+        const index =
+          params.runId !== undefined
+            ? runs.findIndex((run) => run.id === params.runId)
+            : runs.length - 1;
+        if (index === -1) {
+          if (params.runId !== undefined) throw new NotFoundError("Run", params.runId);
+          return { baseRef: null, files: [] };
+        }
+        const targetRun = runs[index];
+        if (targetRun === undefined || targetRun.checkpointRef === null) {
+          return { baseRef: null, files: [] };
+        }
+        const nextCheckpoint = runs.slice(index + 1).find((run) => run.checkpointRef !== null);
+        const to = nextCheckpoint?.checkpointRef ?? "worktree";
+        return this.git.diff(cwd, targetRun.checkpointRef, to, options);
       }
-      const nextCheckpoint = runs.slice(index + 1).find((run) => run.checkpointRef !== null);
-      const to = nextCheckpoint?.checkpointRef ?? "worktree";
-      return this.git.diff(cwd, targetRun.checkpointRef, to);
+      case "thread": {
+        let from: string | null = thread.worktree?.baseRef ?? null;
+        if (from === null) {
+          from = runs.find((run) => run.checkpointRef !== null)?.checkpointRef ?? null;
+        }
+        if (from === null) {
+          from = await this.git.headCommit(cwd);
+        }
+        if (from === null) {
+          return { baseRef: null, files: [] };
+        }
+        return this.git.diff(cwd, from, "worktree", options);
+      }
     }
+  }
 
-    let from: string | null = thread.worktree?.baseRef ?? null;
-    if (from === null) {
-      from = runs.find((run) => run.checkpointRef !== null)?.checkpointRef ?? null;
-    }
-    if (from === null) {
-      from = await this.git.headCommit(cwd);
-    }
-    if (from === null) {
-      return { baseRef: null, files: [] };
-    }
-    return this.git.diff(cwd, from, "worktree");
+  async gitCommits(params: RpcParams<"git.commits">): Promise<RpcResult<"git.commits">> {
+    const cwd = this.projects.resolveCwd(params.projectId, params.threadId);
+    return this.git.listCommits(cwd, params.limit ?? 100);
   }
 
   async gitCommit(params: RpcParams<"git.commit">): Promise<RpcResult<"git.commit">> {
@@ -118,10 +145,52 @@ export class ThreadGitActions {
     });
   }
 
+  async gitListPullRequests(
+    params: RpcParams<"git.listPullRequests">,
+  ): Promise<RpcResult<"git.listPullRequests">> {
+    const cwd = this.projects.resolveCwd(params.projectId, params.threadId);
+    return this.git.listPullRequests(cwd, params.state ?? "open");
+  }
+
+  async gitGetPullRequest(
+    params: RpcParams<"git.getPullRequest">,
+  ): Promise<RpcResult<"git.getPullRequest">> {
+    const cwd = this.projects.resolveCwd(params.projectId, params.threadId);
+    return this.git.getPullRequest(cwd, params.number);
+  }
+
+  async gitCommentPullRequest(params: RpcParams<"git.commentPullRequest">): Promise<{ ok: true }> {
+    const cwd = this.projects.resolveCwd(params.projectId, params.threadId);
+    return this.git.commentPullRequest(cwd, params.number, params.body);
+  }
+
+  async gitMergePullRequest(params: RpcParams<"git.mergePullRequest">): Promise<{ ok: true }> {
+    const cwd = this.projects.resolveCwd(params.projectId, params.threadId);
+    return this.git.mergePullRequest(cwd, params.number, params.method ?? "squash");
+  }
+
   async gitBranches(params: RpcParams<"git.branches">): Promise<RpcResult<"git.branches">> {
     const cwd = this.projects.resolveCwd(params.projectId);
     return this.git.branches(cwd);
   }
+
+  /** A root commit has no parent, so its whole tree is compared against the empty tree. */
+  private async diffCommit(cwd: string, sha: string, options: DiffOptions): Promise<Diff> {
+    try {
+      return await this.git.diff(cwd, `${sha}^`, sha, options);
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+      return this.git.diff(cwd, EMPTY_TREE, sha, options);
+    }
+  }
+}
+
+function commitShaOf(params: RpcParams<"git.diff">): string {
+  const sha = (params.commitSha ?? "").trim().toLowerCase();
+  if (sha === "" || sha.startsWith("-") || !COMMIT_SHA.test(sha)) {
+    throw new ValidationError(`"${sha}" is not a commit id`);
+  }
+  return sha;
 }
 
 function buildFallbackCommitMessage(

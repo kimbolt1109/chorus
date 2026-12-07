@@ -76,6 +76,7 @@ describe("AuthService", () => {
       name: "Pixel 9",
       createdAt: new Date(nowMs).toISOString(),
       lastSeenAt: null,
+      permissions: { filesystemWrite: true },
     });
     expect(redeemed.token.length).toBeGreaterThanOrEqual(32);
 
@@ -140,5 +141,55 @@ describe("AuthService", () => {
     expect(auth.listDevices()).toEqual([]);
 
     expect(() => auth.revokeDevice("missing-id")).toThrow(NotFoundError);
+  });
+
+  it("persists file permissions per device and reads them on every call", () => {
+    const auth = makeService();
+    const { code } = auth.createPairingCode();
+    const { device, token } = auth.redeemPairingCode(code, "Laptop");
+
+    expect(auth.authenticateToken(token)).toEqual({
+      deviceId: device.id,
+      permissions: { filesystemWrite: true },
+    });
+
+    const updated = auth.updateDevicePermissions(device.id, { filesystemWrite: false });
+    expect(updated.permissions).toEqual({ filesystemWrite: false });
+    expect(auth.getDevicePermissions(device.id)).toEqual({ filesystemWrite: false });
+    expect(auth.authenticateToken(token)?.permissions).toEqual({ filesystemWrite: false });
+    expect(auth.listDevices()[0]?.permissions).toEqual({ filesystemWrite: false });
+
+    // The host session always keeps the write permission.
+    expect(auth.getDevicePermissions(null)).toEqual({ filesystemWrite: true });
+    expect(() => auth.updateDevicePermissions("missing-id", { filesystemWrite: false })).toThrow(
+      NotFoundError,
+    );
+  });
+
+  it("loads devices persisted before permissions existed with the write permission on", () => {
+    const auth = makeService();
+    store.transaction((tx) =>
+      tx.setValue("auth.devices", [
+        {
+          id: "legacy-1",
+          name: "Old Phone",
+          tokenHash: "a".repeat(64),
+          createdAt: new Date(nowMs).toISOString(),
+          lastSeenAt: null,
+        },
+      ]),
+    );
+
+    expect(auth.listDevices()).toEqual([
+      {
+        id: "legacy-1",
+        name: "Old Phone",
+        createdAt: new Date(nowMs).toISOString(),
+        lastSeenAt: null,
+        permissions: { filesystemWrite: true },
+      },
+    ]);
+    expect(auth.getDevicePermissions("legacy-1")).toEqual({ filesystemWrite: true });
+    expect(auth.getDevicePermissions("missing")).toEqual({ filesystemWrite: true });
   });
 });

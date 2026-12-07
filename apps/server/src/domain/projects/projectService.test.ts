@@ -19,7 +19,13 @@ function fakeFiles(existingDirs: Iterable<string>): WorkspaceFilesPort {
   return {
     directoryExists: vi.fn(async (dir) => dirs.has(norm(dir))),
     searchFiles: vi.fn(async () => [{ path: "src/app.ts", kind: "file" as const }]),
-    readFile: vi.fn(async () => ({ text: "hello", truncated: false, binary: false })),
+    readFile: vi.fn(async () => ({
+      text: "hello",
+      truncated: false,
+      binary: false,
+      mtimeMs: 1,
+    })),
+    writeFile: vi.fn(async () => ({ mtimeMs: 2 })),
   };
 }
 
@@ -152,6 +158,58 @@ describe("ProjectService", () => {
 
     await service.readFile({ projectId: alpha.id, threadId: "t-wt", path: "src/app.ts" });
     expect(files.readFile).toHaveBeenCalledWith("C:/worktrees/t-wt", "src/app.ts");
+  });
+
+  it("writes files only for callers that may write and for threads that may edit", async () => {
+    const files = fakeFiles(["C:/work/demo"]);
+    const service = new ProjectService({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      files,
+      newId: () => "proj-1",
+    });
+    const project = await service.addProject({ path: "C:/work/demo" });
+    rig.store.transaction((tx) => {
+      tx.putThread(aThread({ id: "t-plain", projectId: project.id, worktree: null }));
+      tx.putThread(
+        aThread({
+          id: "t-reviewer",
+          projectId: project.id,
+          worktree: null,
+          team: { runId: "run-1", taskId: "task-1", role: "reviewer" },
+        }),
+      );
+    });
+
+    const caller = { deviceId: null, permissions: { filesystemWrite: true } };
+    const result = await service.writeFile(
+      { projectId: project.id, threadId: "t-plain", path: "src/app.ts", text: "hi" },
+      caller,
+    );
+    expect(result).toEqual({ ok: true, mtimeMs: 2 });
+    expect(files.writeFile).toHaveBeenCalledWith("C:/work/demo", "src/app.ts", "hi", undefined);
+
+    await service.writeFile(
+      { projectId: project.id, path: "src/app.ts", text: "hi", expectedMtimeMs: 1 },
+      caller,
+    );
+    expect(files.writeFile).toHaveBeenLastCalledWith("C:/work/demo", "src/app.ts", "hi", {
+      expectedMtimeMs: 1,
+    });
+
+    await expect(
+      service.writeFile(
+        { projectId: project.id, path: "src/app.ts", text: "hi" },
+        { deviceId: "device-1", permissions: { filesystemWrite: false } },
+      ),
+    ).rejects.toThrow("This paired device does not have filesystem:write permission");
+
+    await expect(
+      service.writeFile(
+        { projectId: project.id, threadId: "t-reviewer", path: "src/app.ts", text: "hi" },
+        caller,
+      ),
+    ).rejects.toThrow("Read-only reviewer and judge threads cannot edit workspace files");
   });
 
   it("returns default preferences and persists partial preference updates", () => {

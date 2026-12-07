@@ -5,6 +5,7 @@ import {
   PreferencesSchema,
   ProjectSchema,
   ValidationError,
+  isReadOnlyTeamRole,
   type Preferences,
   type Project,
   type RpcParams,
@@ -14,6 +15,7 @@ import {
   type ThreadStatus,
 } from "@chorus/core";
 
+import type { RpcCallerContext } from "@/domain/auth/authPort.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
@@ -204,6 +206,31 @@ export class ProjectService implements ProjectServicePort {
   async readFile(params: RpcParams<"files.read">): Promise<RpcResult<"files.read">> {
     const cwd = this.resolveCwd(params.projectId, params.threadId);
     return this.files.readFile(cwd, params.path);
+  }
+
+  async writeFile(
+    params: RpcParams<"files.write">,
+    caller: RpcCallerContext,
+  ): Promise<RpcResult<"files.write">> {
+    if (!caller.permissions.filesystemWrite) {
+      throw new ConflictError("This paired device does not have filesystem:write permission");
+    }
+    if (params.threadId !== undefined) {
+      const thread = this.store.getThread(params.threadId);
+      if (thread !== null && isReadOnlyTeamRole(thread.team?.role)) {
+        throw new ConflictError("Read-only reviewer and judge threads cannot edit workspace files");
+      }
+    }
+    const cwd = this.resolveCwd(params.projectId, params.threadId);
+    const { mtimeMs } = await this.files.writeFile(
+      cwd,
+      params.path,
+      params.text,
+      params.expectedMtimeMs === undefined
+        ? undefined
+        : { expectedMtimeMs: params.expectedMtimeMs },
+    );
+    return { ok: true, mtimeMs };
   }
 
   getPreferences(): Preferences {

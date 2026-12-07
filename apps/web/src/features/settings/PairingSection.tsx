@@ -47,6 +47,7 @@ export function PairingSection({
   const [devicesError, setDevicesError] = useState<string | null>(null);
   const [confirmDevice, setConfirmDevice] = useState<Device | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [savingPermissionsId, setSavingPermissionsId] = useState<string | null>(null);
 
   useEffect(() => {
     setHostDraft(remote.host);
@@ -147,6 +148,25 @@ export function PairingSection({
       });
     } finally {
       setRevokingId(null);
+    }
+  }
+
+  async function handlePermissions(device: Device, filesystemWrite: boolean) {
+    setSavingPermissionsId(device.id);
+    try {
+      const updated = await client.call("devices.updatePermissions", {
+        deviceId: device.id,
+        permissions: { ...device.permissions, filesystemWrite },
+      });
+      setDevices((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+    } catch (error) {
+      toast({
+        kind: "danger",
+        title: "Could not change device permissions",
+        message: error instanceof Error ? error.message : "Try again.",
+      });
+    } finally {
+      setSavingPermissionsId(null);
     }
   }
 
@@ -315,6 +335,14 @@ export function PairingSection({
                     : `Last seen ${new Date(device.lastSeenAt).toLocaleDateString()}`}
                 </div>
               </div>
+              <Switch
+                id={device.id + "-filesystem-write"}
+                label="Can edit files"
+                description="Workspace file writes from this device."
+                checked={device.permissions.filesystemWrite}
+                disabled={savingPermissionsId === device.id}
+                onChange={(filesystemWrite) => void handlePermissions(device, filesystemWrite)}
+              />
               <Button
                 variant="ghost"
                 icon="x"

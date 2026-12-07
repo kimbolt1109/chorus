@@ -74,6 +74,12 @@
   height: 24px;
 }
 
+.reference-chip .attachment-chip__name {
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  font-variant-ligatures: none;
+}
+
 .composer__text {
   display: block;
   width: 100%;

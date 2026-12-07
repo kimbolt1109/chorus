@@ -1,11 +1,22 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { NotFoundError, ValidationError, type Device } from "@chorus/core";
+import {
+  DevicePermissionsSchema,
+  NotFoundError,
+  ValidationError,
+  type Device,
+  type DevicePermissions,
+} from "@chorus/core";
 import { z } from "zod";
 
 import type { Store } from "@/domain/persistence/store.js";
 
-import type { AuthServicePort, PairedDeviceToken, PairingCodeResult } from "./authPort.js";
+import type {
+  AuthServicePort,
+  PairedDeviceToken,
+  PairingCodeResult,
+  RpcCallerContext,
+} from "./authPort.js";
 
 const DEVICES_KEY = "auth.devices";
 const DEFAULT_CODE_TTL_MS = 10 * 60 * 1000;
@@ -22,6 +33,8 @@ const StoredDeviceSchema = z.object({
   tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
   createdAt: z.string(),
   lastSeenAt: z.string().nullable(),
+  /** Rows written before file permissions existed load with the write permission on. */
+  permissions: DevicePermissionsSchema.default({ filesystemWrite: true }),
 });
 type StoredDevice = z.infer<typeof StoredDeviceSchema>;
 
@@ -58,10 +71,10 @@ export class AuthService implements AuthServicePort {
     return this.authenticateToken(token) !== null;
   }
 
-  authenticateToken(token: string): { deviceId: string | null } | null {
+  authenticateToken(token: string): RpcCallerContext | null {
     if (token.length === 0) return null;
     if (this.sessionToken.length > 0 && constantTimeStringEqual(token, this.sessionToken)) {
-      return { deviceId: null };
+      return { deviceId: null, permissions: { filesystemWrite: true } };
     }
 
     const incomingDigest = sha256Digest(token);
@@ -77,7 +90,31 @@ export class AuthService implements AuthServicePort {
 
     if (matched === null) return null;
     this.touchLastSeen(matched.id, matched.lastSeenAt);
-    return { deviceId: matched.id };
+    return { deviceId: matched.id, permissions: matched.permissions };
+  }
+
+  /** Read on every RPC so toggling a device's permission applies without a reconnect. */
+  getDevicePermissions(deviceId: string | null): DevicePermissions {
+    if (deviceId === null) return { filesystemWrite: true };
+    const device = this.loadDevices().find((entry) => entry.id === deviceId);
+    return device?.permissions ?? { filesystemWrite: true };
+  }
+
+  updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device {
+    const parsed = DevicePermissionsSchema.parse(permissions);
+    const updated = this.deps.store.transaction((tx) => {
+      const existing = tx.getValue(DEVICES_KEY, StoredDevicesSchema) ?? [];
+      const index = existing.findIndex((device) => device.id === deviceId);
+      const target = existing[index];
+      if (target === undefined) throw new NotFoundError("Device", deviceId);
+      const stored: StoredDevice = { ...target, permissions: parsed };
+      tx.setValue(
+        DEVICES_KEY,
+        existing.map((device) => (device.id === deviceId ? stored : device)),
+      );
+      return stored;
+    });
+    return toPublicDevice(updated);
   }
 
   onDeviceRevoked(listener: (deviceId: string) => void): () => void {
@@ -132,6 +169,7 @@ export class AuthService implements AuthServicePort {
       tokenHash: sha256Hex(token),
       createdAt: now,
       lastSeenAt: null,
+      permissions: { filesystemWrite: true },
     };
 
     this.deps.store.transaction((tx) => {
@@ -234,5 +272,6 @@ function toPublicDevice(device: StoredDevice): Device {
     name: device.name,
     createdAt: device.createdAt,
     lastSeenAt: device.lastSeenAt,
+    permissions: { ...device.permissions },
   };
 }

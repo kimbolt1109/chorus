@@ -3,20 +3,12 @@ import { useEffect, useState } from "react";
 
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Input } from "@/ui/controls/Input";
-import { Badge } from "@/ui/display/Badge";
-import { CodeBlock } from "@/ui/display/CodeBlock";
 import { EmptyState } from "@/ui/display/EmptyState";
-import { languageForPath } from "@/ui/display/shikiHighlighter";
 import { Icon } from "@/ui/icons/Icon";
 
-type FileEntry = RpcResult<"files.search">[number];
+import { FileEditor, type OpenedFile } from "./FileEditor";
 
-interface OpenedFile {
-  path: string;
-  text: string;
-  truncated: boolean;
-  binary: boolean;
-}
+type FileEntry = RpcResult<"files.search">[number];
 
 export function FilesTab({
   projectId,
@@ -142,35 +134,19 @@ export function FilesTab({
         </div>
       )}
       {open !== null && (
-        <div className="panel__file">
-          <div className="panel__filehead">
-            <span className="path mono truncate">{open.path}</span>
-            <span className="spacer" />
-            {open.truncated && <Badge variant="warning">truncated</Badge>}
-          </div>
-          {open.truncated && (
-            <div className="notice notice--warning panel__notice">
-              <Icon name="alert-triangle" size="sm" />
-              <p>File preview truncated — open locally for the full contents.</p>
-            </div>
-          )}
-          {open.binary ? (
-            <div className="notice panel__notice">
-              <Icon name="file" size="sm" />
-              <p>Binary file — preview not shown.</p>
-            </div>
-          ) : (
-            <div className="panel__code">
-              <CodeBlock
-                code={open.text}
-                language={languageForPath(open.path) ?? undefined}
-                label={open.path}
-              />
-            </div>
-          )}
-        </div>
+        <FileEditor
+          key={open.path}
+          projectId={projectId}
+          threadId={threadId}
+          client={client}
+          file={open}
+          onSaved={(text, mtimeMs) =>
+            setOpen((current) => (current === null ? current : { ...current, text, mtimeMs }))
+          }
+          onReload={() => void selectEntry({ path: open.path, kind: "file" })}
+        />
       )}
-      {query.trim() === "" && (
+      {open === null && query.trim() === "" && (
         <EmptyState
           title="Browse the project"
           description="Search for part of a path or file name, then open it here."

@@ -1,0 +1,96 @@
+/*
+  File editor: edit, save, preview, and line comments inside the Files tab.
+  The panel shell, file list, and CodeBlock styles stay in Panel.css.
+*/
+
+.panel__filehead {
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.file-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+
+.file-editor__input {
+  width: 100%;
+  min-height: 220px;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-code);
+  line-height: var(--lh-code);
+  font-variant-ligatures: none;
+  tab-size: 2;
+  resize: vertical;
+}
+
+.file-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-1);
+}
+
+.file-editor__error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  flex: 1;
+}
+
+.file-editor__preview {
+  max-height: 55vh;
+  overflow: auto;
+  padding: var(--sp-3) var(--sp-5) var(--sp-5);
+}
+
+.file-editor__html {
+  width: 100%;
+  height: 55vh;
+  border: 0;
+  background: var(--surface-1);
+}
+
+.file-editor__table {
+  max-height: 55vh;
+  overflow: auto;
+  padding: var(--sp-3);
+}
+
+.file-editor__table .md-table {
+  font-size: var(--fs-2);
+}
+
+.file-editor__comment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+
+.file-editor__note {
+  width: 100%;
+  min-height: 72px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-2);
+  resize: vertical;
+}
+
+@media (max-width: 819px) {
+  .file-editor__actions > .btn {
+    min-height: var(--h-touch);
+  }
+}

@@ -1,4 +1,4 @@
-import { ValidationError } from "@chorus/core";
+﻿import { ProviderError, ValidationError } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { fakeToolRunner } from "@tests/support/fakeToolRunner.js";
@@ -184,5 +184,269 @@ describe("openPullRequest", () => {
       cli.openPullRequest("/repo", { title: "  ", body: "", draft: false }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(gh.calls).toEqual([]);
+  });
+});
+
+const GITHUB_ORIGIN_REMOTE = { stdout: GITHUB_ORIGIN };
+
+const LIST_JSON = JSON.stringify([
+  {
+    number: 7,
+    title: "Add widgets",
+    state: "OPEN",
+    isDraft: false,
+    url: "https://github.com/acme/widgets/pull/7",
+    headRefName: "feature",
+    baseRefName: "main",
+    author: { login: "octocat" },
+    updatedAt: "2026-12-07T10:00:00Z",
+  },
+]);
+
+const VIEW_JSON = JSON.stringify({
+  number: 7,
+  title: "Add widgets",
+  body: "Adds widgets.",
+  state: "OPEN",
+  isDraft: true,
+  url: "https://github.com/acme/widgets/pull/7",
+  headRefName: "feature",
+  baseRefName: "main",
+  author: { login: "octocat" },
+  updatedAt: "2026-12-07T10:00:00Z",
+  mergeable: "MERGEABLE",
+  additions: 12,
+  deletions: 3,
+  changedFiles: 1,
+  statusCheckRollup: [
+    { name: "build", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://ci/1" },
+    { context: "lint", state: "FAILURE", targetUrl: "https://ci/2" },
+  ],
+  comments: [
+    {
+      id: 42,
+      author: { login: "reviewer" },
+      body: "Looks good",
+      createdAt: "2026-12-07T11:00:00Z",
+      path: "src/app.ts",
+      line: 4,
+    },
+  ],
+  commits: [{ oid: "abc1234", messageHeadline: "Add widgets", authors: [{ login: "octocat" }] }],
+});
+
+const PR_DIFF = [
+  "diff --git a/src/app.ts b/src/app.ts",
+  "index 1111111..2222222 100644",
+  "--- a/src/app.ts",
+  "+++ b/src/app.ts",
+  "@@ -1,2 +1,3 @@",
+  " const a = 1;",
+  "+const b = 2;",
+  "diff --git a/src/new.ts b/src/new.ts",
+  "new file mode 100644",
+  "index 0000000..3333333",
+  "--- /dev/null",
+  "+++ b/src/new.ts",
+  "@@ -0,0 +1 @@",
+  "+export const c = 3;",
+  "",
+].join("\n");
+
+function ghWithPrCommands(overrides: Record<string, string> = {}) {
+  return fakeToolRunner("gh", (args) => {
+    const command = args.slice(0, 2).join(" ");
+    if (command === "auth status") return { code: 0 };
+    if (command === "pr list") return { stdout: overrides["pr list"] ?? LIST_JSON };
+    if (command === "pr view") return { stdout: overrides["pr view"] ?? VIEW_JSON };
+    if (command === "pr diff") return { stdout: overrides["pr diff"] ?? PR_DIFF };
+    return {};
+  });
+}
+
+function signedInCli(gh: ReturnType<typeof ghWithPrCommands>) {
+  return createGithubCli({ git: fakeToolRunner("git", () => GITHUB_ORIGIN_REMOTE), gh });
+}
+
+describe("listPullRequests", () => {
+  it("lists open pull requests through gh and maps them to summaries", async () => {
+    const gh = ghWithPrCommands();
+    const cli = signedInCli(gh);
+
+    expect(await cli.listPullRequests("/repo", "open")).toEqual({
+      available: true,
+      reason: null,
+      items: [
+        {
+          number: 7,
+          title: "Add widgets",
+          state: "OPEN",
+          draft: false,
+          url: "https://github.com/acme/widgets/pull/7",
+          headRefName: "feature",
+          baseRefName: "main",
+          author: "octocat",
+          updatedAt: "2026-12-07T10:00:00Z",
+        },
+      ],
+    });
+
+    const list = gh.calls.find((call) => call.args[1] === "list");
+    expect(list?.args).toEqual([
+      "pr",
+      "list",
+      "--state=open",
+      "--limit=30",
+      "--json=number,title,state,isDraft,url,headRefName,baseRefName,author,updatedAt",
+    ]);
+    expect(list?.options.cwd).toBe("/repo");
+  });
+
+  it("degrades instead of throwing when gh is missing, signed out, or origin is not GitHub", async () => {
+    const missingGh = fakeToolRunner("gh", () => ({}), false);
+    const missing = await createGithubCli({
+      git: fakeToolRunner("git", () => GITHUB_ORIGIN_REMOTE),
+      gh: missingGh,
+    });
+    expect(await missing.listPullRequests("/repo", "open")).toEqual({
+      available: false,
+      reason: "gh is not installed",
+      items: [],
+    });
+    expect(missingGh.calls).toEqual([]);
+
+    const notGithub = await createGithubCli({
+      git: fakeToolRunner("git", () => ({ stdout: "/srv/git/origin.git" })),
+      gh: ghWithPrCommands(),
+    });
+    expect(await notGithub.listPullRequests("/repo", "all")).toEqual({
+      available: false,
+      reason: "The repository has no GitHub origin",
+      items: [],
+    });
+
+    const signedOut = await createGithubCli({
+      git: fakeToolRunner("git", () => GITHUB_ORIGIN_REMOTE),
+      gh: fakeToolRunner("gh", () => ({ code: 1, stderr: "You are not logged in" })),
+    });
+    expect(await signedOut.listPullRequests("/repo", "open")).toEqual({
+      available: false,
+      reason: "gh is not signed in",
+      items: [],
+    });
+  });
+
+  it("degrades when gh prints invalid JSON", async () => {
+    const cli = await signedInCli(ghWithPrCommands({ "pr list": "not json\n" }));
+    expect(await cli.listPullRequests("/repo", "open")).toEqual({
+      available: false,
+      reason: "gh list printed invalid pull request list JSON",
+      items: [],
+    });
+  });
+});
+
+describe("getPullRequest", () => {
+  it("reads the pull request, its checks, comments, commits, and parsed diff files", async () => {
+    const gh = ghWithPrCommands();
+    const cli = signedInCli(gh);
+
+    const detail = await cli.getPullRequest("/repo", 7);
+
+    expect(detail).toMatchObject({
+      number: 7,
+      title: "Add widgets",
+      state: "OPEN",
+      draft: true,
+      body: "Adds widgets.",
+      mergeable: "MERGEABLE",
+      additions: 12,
+      deletions: 3,
+      changedFiles: 1,
+      author: "octocat",
+      checks: [
+        {
+          name: "build",
+          status: "COMPLETED",
+          conclusion: "SUCCESS",
+          url: "https://ci/1",
+        },
+        { name: "lint", status: "completed", conclusion: "FAILURE", url: "https://ci/2" },
+      ],
+      comments: [
+        {
+          id: "42",
+          author: "reviewer",
+          body: "Looks good",
+          createdAt: "2026-12-07T11:00:00Z",
+          path: "src/app.ts",
+          line: 4,
+        },
+      ],
+      commits: [{ sha: "abc1234", message: "Add widgets", author: "octocat" }],
+    });
+    expect(detail.files).toHaveLength(2);
+    expect(detail.files[0]).toMatchObject({
+      path: "src/app.ts",
+      kind: "modify",
+      additions: 1,
+      deletions: 0,
+      binary: false,
+      truncated: false,
+    });
+    expect(detail.files[1]).toMatchObject({
+      path: "src/new.ts",
+      kind: "add",
+      additions: 1,
+    });
+  });
+
+  it("fails with a provider error when gh is not installed", async () => {
+    const cli = createGithubCli({
+      git: fakeToolRunner("git", () => GITHUB_ORIGIN_REMOTE),
+      gh: fakeToolRunner("gh", () => ({}), false),
+    });
+    await expect(cli.getPullRequest("/repo", 7)).rejects.toBeInstanceOf(ProviderError);
+  });
+
+  it("rejects JSON that is not a pull request", async () => {
+    const cli = await signedInCli(ghWithPrCommands({ "pr view": '{"number":"seven"}' }));
+    await expect(cli.getPullRequest("/repo", 7)).rejects.toThrow(
+      "gh view printed unexpected pull request JSON",
+    );
+  });
+});
+
+describe("commentPullRequest and mergePullRequest", () => {
+  it("posts a comment with --body= and merges with --squash", async () => {
+    const gh = ghWithPrCommands();
+    const cli = signedInCli(gh);
+
+    expect(await cli.commentPullRequest("/repo", 7, "Looks good")).toEqual({ ok: true });
+    expect(await cli.mergePullRequest("/repo", 7, "squash")).toEqual({ ok: true });
+
+    expect(gh.calls.map((call) => call.args)).toEqual(
+      expect.arrayContaining([
+        ["pr", "comment", "7", "--body=Looks good"],
+        ["pr", "merge", "7", "--squash"],
+      ]),
+    );
+  });
+
+  it("refuses an empty comment and refuses both commands when gh is missing", async () => {
+    const gh = ghWithPrCommands();
+    const cli = signedInCli(gh);
+    await expect(cli.commentPullRequest("/repo", 7, "   ")).rejects.toBeInstanceOf(ValidationError);
+
+    const missing = createGithubCli({
+      git: fakeToolRunner("git", () => GITHUB_ORIGIN_REMOTE),
+      gh: fakeToolRunner("gh", () => ({}), false),
+    });
+    await expect(missing.commentPullRequest("/repo", 7, "hi")).rejects.toBeInstanceOf(
+      ProviderError,
+    );
+    await expect(missing.mergePullRequest("/repo", 7, "merge")).rejects.toBeInstanceOf(
+      ProviderError,
+    );
   });
 });

@@ -1,26 +1,37 @@
 import type { RpcResult } from "@chorus/core";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
+import { addComposerReference } from "@/features/thread/composerDraftBus";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Button } from "@/ui/controls/Button";
-import { IconButton } from "@/ui/controls/IconButton";
 import { Input } from "@/ui/controls/Input";
-import { Select } from "@/ui/controls/Select";
-import { DiffView } from "@/ui/display/Diff";
+import { DiffView, parseUnifiedDiff } from "@/ui/display/Diff";
 import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
+import { DiffFileList } from "./DiffFileList";
+import { DiffScopeBar, type DiffScope } from "./DiffScopeBar";
 import { GitActionsBar } from "./GitActionsBar";
 
 type DiffFile = RpcResult<"git.diff">["files"][number];
+type Commit = RpcResult<"git.commits">[number];
 
-const STATUS_BADGE: Record<DiffFile["kind"], "A" | "M" | "D" | "R"> = {
-  add: "A",
-  modify: "M",
-  delete: "D",
-  rename: "R",
+const EMPTY_TEXT: Record<DiffScope, string> = {
+  thread: "This thread hasn't changed any files yet.",
+  run: "The last turn hasn't changed any files.",
+  uncommitted: "The worktree has no uncommitted changes.",
+  changes: "Nothing has changed against the base branch.",
+  commit: "This commit changed no files.",
 };
+
+/** The changed line's source text, so a diff comment carries its anchor. */
+function snippetFor(patch: string, line: number, side: "old" | "new"): string {
+  const row = parseUnifiedDiff(patch).find((entry) =>
+    side === "old" ? entry.old === line : entry.new === line,
+  );
+  return row?.text ?? "";
+}
 
 export function DiffTab({
   threadId,
@@ -38,11 +49,15 @@ export function DiffTab({
   onFileCount?(count: number | undefined): void;
 }) {
   const toast = useToast();
-  const [scope, setScope] = useState<"thread" | "run">("thread");
+  const [scope, setScope] = useState<DiffScope>("thread");
   const [layout, setLayout] = useState<"unified" | "split">("unified");
+  const [hideWhitespace, setHideWhitespace] = useState(false);
   const [filter, setFilter] = useState("");
   const [baseRef, setBaseRef] = useState<string | null>(null);
   const [files, setFiles] = useState<DiffFile[] | null>(null);
+  const [commits, setCommits] = useState<Commit[] | null>(null);
+  const [commitsLoading, setCommitsLoading] = useState(false);
+  const [commitSha, setCommitSha] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -54,12 +69,48 @@ export function DiffTab({
   useEffect(() => client.onStateChange(setConnectionState), [client]);
 
   useEffect(() => {
+    if (scope !== "commit" || !active || connectionState !== "open") return;
+    let cancelled = false;
+    setCommitsLoading(true);
+    client
+      .call("git.commits", {
+        projectId,
+        threadId,
+        limit: 50,
+      })
+      .then((list) => {
+        if (cancelled) return;
+        setCommits(list);
+        setCommitSha((current) =>
+          list.some((commit) => commit.sha === current) ? current : (list[0]?.sha ?? null),
+        );
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        setCommits([]);
+        setError(reason instanceof Error ? reason.message : "Could not read the commits");
+      })
+      .finally(() => {
+        if (!cancelled) setCommitsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, client, connectionState, projectId, scope, threadId]);
+
+  useEffect(() => {
     if (!active || connectionState !== "open") return;
+    if (scope === "commit" && commitSha === null) return;
     let cancelled = false;
     setFiles(null);
     setError(null);
     client
-      .call("git.diff", { threadId, scope })
+      .call("git.diff", {
+        threadId,
+        scope,
+        ...(scope === "commit" && commitSha !== null ? { commitSha } : {}),
+        ...(hideWhitespace ? { hideWhitespace: true } : {}),
+      })
       .then((result) => {
         if (cancelled) return;
         setBaseRef(result.baseRef);
@@ -81,7 +132,18 @@ export function DiffTab({
     return () => {
       cancelled = true;
     };
-  }, [active, client, connectionState, threadId, scope, attempt, onFileCount, settledRunId]);
+  }, [
+    active,
+    client,
+    connectionState,
+    threadId,
+    scope,
+    commitSha,
+    hideWhitespace,
+    attempt,
+    onFileCount,
+    settledRunId,
+  ]);
 
   const visibleFiles = useMemo(() => {
     if (!files) return [];
@@ -99,7 +161,7 @@ export function DiffTab({
 
   useEffect(() => {
     hunkIndexRef.current = -1;
-  }, [current?.path, layout]);
+  }, [current?.path, layout, hideWhitespace, scope]);
 
   const totals = useMemo(
     () =>
@@ -134,6 +196,19 @@ export function DiffTab({
           message: reason instanceof Error ? reason.message : "Clipboard permission denied.",
         }),
       );
+  }
+
+  function commentOnLine(info: { line: number; side: "old" | "new"; text: string }) {
+    if (current === null) return;
+    addComposerReference(threadId, {
+      kind: "diff_comment",
+      file: current.path,
+      line: info.line,
+      side: info.side,
+      snippet: snippetFor(current.patch, info.line, info.side),
+      comment: info.text,
+    });
+    toast({ kind: "success", title: "Comment added to composer" });
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -185,45 +260,25 @@ export function DiffTab({
   return (
     <div className="panel__diff-shell" onKeyDown={onKeyDown}>
       <div className="panel__diff-body">
-        <div className="panel__tools">
-          <Select
-            label="Diff scope"
-            value={scope}
-            onChange={(event) => setScope(event.target.value === "run" ? "run" : "thread")}
-          >
-            <option value="thread">Whole thread</option>
-            <option value="run">Last turn</option>
-          </Select>
-          <div className="seg panel__layout-seg" role="group" aria-label="Diff view mode">
-            <button
-              type="button"
-              aria-pressed={layout === "unified"}
-              onClick={() => setLayout("unified")}
-            >
-              Unified
-            </button>
-            <button
-              type="button"
-              aria-pressed={layout === "split"}
-              onClick={() => setLayout("split")}
-            >
-              Split
-            </button>
-          </div>
-          <IconButton
-            icon="refresh"
-            label="Refresh diff"
-            onClick={() => setAttempt((n) => n + 1)}
-          />
-          <Button
-            variant="ghost"
-            icon="copy"
-            disabled={!files || files.length === 0}
-            onClick={copyAll}
-          >
-            Copy
-          </Button>
-        </div>
+        <DiffScopeBar
+          scope={scope}
+          onScope={(next) => {
+            setScope(next);
+            setError(null);
+            setFiles(null);
+          }}
+          commits={commits}
+          commitSha={commitSha}
+          onCommit={setCommitSha}
+          commitsLoading={commitsLoading}
+          hideWhitespace={hideWhitespace}
+          onHideWhitespace={setHideWhitespace}
+          layout={layout}
+          onLayout={setLayout}
+          onRefresh={() => setAttempt((n) => n + 1)}
+          onCopy={copyAll}
+          copyDisabled={!files || files.length === 0}
+        />
 
         <Input
           label="Find in diff"
@@ -245,15 +300,7 @@ export function DiffTab({
             aria-label="Loading diff"
           />
         ) : files.length === 0 ? (
-          <EmptyState
-            title="No changes"
-            description={
-              scope === "thread"
-                ? "This thread hasn't changed any files yet."
-                : "The last turn hasn't changed any files."
-            }
-            icon="branch"
-          />
+          <EmptyState title="No changes" description={EMPTY_TEXT[scope]} icon="branch" />
         ) : (
           <>
             <div className="panel__diff-summary">
@@ -277,35 +324,11 @@ export function DiffTab({
               <p className="faint">No files match &ldquo;{filter}&rdquo;.</p>
             ) : (
               <>
-                <div className="filelist" role="list" aria-label="Changed files">
-                  {visibleFiles.map((file) => {
-                    const st = STATUS_BADGE[file.kind];
-                    const label =
-                      file.kind === "rename" && file.oldPath
-                        ? `${file.oldPath} → ${file.path}`
-                        : file.path;
-                    return (
-                      <button
-                        type="button"
-                        className="file"
-                        key={file.path}
-                        aria-current={file.path === current?.path}
-                        onClick={() => setSelected(file.path)}
-                      >
-                        <span className="file__st" data-s={st} aria-label={file.kind}>
-                          {st}
-                        </span>
-                        <span className="path mono truncate" title={label}>
-                          {label}
-                        </span>
-                        <span className="diffstat num">
-                          {file.additions > 0 && <span className="add">+{file.additions}</span>}
-                          {file.deletions > 0 && <span className="del">-{file.deletions}</span>}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <DiffFileList
+                  files={visibleFiles}
+                  selected={current?.path ?? null}
+                  onSelect={setSelected}
+                />
 
                 {current && (
                   <div className="panel__file" ref={diffContainerRef}>
@@ -321,7 +344,12 @@ export function DiffTab({
                         <p>Binary file — line diff is not available.</p>
                       </div>
                     ) : (
-                      <DiffView diff={current.patch} mode={layout} wrap={layout === "unified"} />
+                      <DiffView
+                        diff={current.patch}
+                        mode={layout}
+                        wrap={layout === "unified"}
+                        onAddComment={commentOnLine}
+                      />
                     )}
                   </div>
                 )}

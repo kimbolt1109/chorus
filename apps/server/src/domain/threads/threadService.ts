@@ -422,6 +422,10 @@ export class ThreadService implements ThreadServicePort {
     return this.gitActions.gitDiff(params);
   }
 
+  gitCommits(params: RpcParams<"git.commits">): Promise<RpcResult<"git.commits">> {
+    return this.gitActions.gitCommits(params);
+  }
+
   gitCommit(params: RpcParams<"git.commit">): Promise<RpcResult<"git.commit">> {
     return this.gitActions.gitCommit(params);
   }
@@ -434,6 +438,31 @@ export class ThreadService implements ThreadServicePort {
     params: RpcParams<"git.openPullRequest">,
   ): Promise<RpcResult<"git.openPullRequest">> {
     return this.gitActions.gitOpenPullRequest(params);
+  }
+
+  gitListPullRequests(
+    params: RpcParams<"git.listPullRequests">,
+  ): Promise<RpcResult<"git.listPullRequests">> {
+    return this.gitActions.gitListPullRequests(params);
+  }
+
+  gitGetPullRequest(
+    params: RpcParams<"git.getPullRequest">,
+  ): Promise<RpcResult<"git.getPullRequest">> {
+    return this.gitActions.gitGetPullRequest(params);
+  }
+
+  gitCommentPullRequest(params: RpcParams<"git.commentPullRequest">): Promise<{ ok: true }> {
+    return this.gitActions.gitCommentPullRequest(params);
+  }
+
+  gitMergePullRequest(params: RpcParams<"git.mergePullRequest">): Promise<{ ok: true }> {
+    return this.gitActions.gitMergePullRequest(params);
+  }
+
+  /** Linking a pull request is an ordinary thread patch, so the shell stream stays in sync. */
+  gitLinkPullRequest(params: RpcParams<"git.linkPullRequest">): Promise<Thread> {
+    return this.update({ threadId: params.threadId, patch: { linkedPr: params.pullRequest } });
   }
 
   gitBranches(params: RpcParams<"git.branches">): Promise<RpcResult<"git.branches">> {

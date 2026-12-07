@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { FilesTab } from "./FilesTab";
 
@@ -20,7 +21,11 @@ describe("FilesTab", () => {
         (frame): frame is Request => frame.t === "req" && frame.method === method,
       );
 
-    const view = render(<FilesTab projectId="p1" threadId="t1" client={fixture.client} />);
+    const view = render(
+      <ToastProvider>
+        <FilesTab projectId="p1" threadId="t1" client={fixture.client} />
+      </ToastProvider>,
+    );
     const user = userEvent.setup();
 
     const search = screen.getByLabelText("Search files") as HTMLInputElement;
@@ -73,7 +78,11 @@ describe("FilesTab", () => {
     expect(screen.getByText(/File preview truncated/)).toBeTruthy();
 
     // Switching project resets query, results, and open preview.
-    view.rerender(<FilesTab projectId="p2" threadId="t2" client={fixture.client} />);
+    view.rerender(
+      <ToastProvider>
+        <FilesTab projectId="p2" threadId="t2" client={fixture.client} />
+      </ToastProvider>,
+    );
     expect((screen.getByLabelText("Search files") as HTMLInputElement).value).toBe("");
     expect(screen.queryByText("export const ok = true;")).toBeNull();
   });
@@ -86,7 +95,11 @@ describe("FilesTab", () => {
         (frame): frame is Request => frame.t === "req" && frame.method === method,
       );
 
-    render(<FilesTab projectId="p1" threadId={null} client={fixture.client} />);
+    render(
+      <ToastProvider>
+        <FilesTab projectId="p1" threadId={null} client={fixture.client} />
+      </ToastProvider>,
+    );
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText("Search files"), "img");

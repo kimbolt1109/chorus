@@ -12,6 +12,7 @@ import {
 } from "@chorus/core";
 import type { RawData } from "ws";
 
+import type { RpcCallerContext } from "@/domain/auth/authPort.js";
 import type { StreamKey } from "@/domain/persistence/store.js";
 import {
   outputKey,
@@ -44,6 +45,8 @@ export interface WsSessionDeps {
   rpc: RpcRouter;
   streamHub: StreamHub;
   liveOutput: LiveOutputHub;
+  /** Who opened the socket: a paired device and its permissions, or the host. */
+  caller?: RpcCallerContext;
   logger?: Logger;
   heartbeatIntervalMs?: number;
   maxPending?: number;
@@ -136,7 +139,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
   }
 
   function handleRequest(id: number, method: string, params: unknown): void {
-    void deps.rpc.dispatch(method, params).then(
+    void deps.rpc.dispatch(method, params, deps.caller).then(
       (result) => {
         if (!isAuthorized() && method !== "devices.revoke") return;
         sendControl({ t: "res", id, ok: true, result });

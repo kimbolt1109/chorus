@@ -19,6 +19,7 @@ import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import { WorkflowService } from "@/domain/automation/workflowService.js";
+import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
@@ -34,10 +35,12 @@ import { ThreadService } from "@/domain/threads/threadService.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
+import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
+import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
@@ -192,6 +195,15 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     newId,
   });
 
+  const ownPort = (): number | null => getBoundAddress(httpRef.server)?.port ?? null;
+  const preview = new PreviewService({
+    proxy: createLoopbackProxy(),
+    scanner: createLocalServerScanner({ env: config.env, ownPort }),
+    clock,
+    newId,
+    ownPort,
+  });
+
   const terminals = new TerminalService({
     spawner: createNodePtySpawner({ env: config.env, logger }),
     liveOutput,
@@ -214,6 +226,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     resolveCwd: (projectId, threadId) => projects.resolveCwd(projectId, threadId),
     searchFiles: (params) => projects.searchFiles(params),
     readFile: (params) => projects.readFile(params),
+    writeFile: (params, caller) => projects.writeFile(params, caller),
     getPreferences: () => projects.getPreferences(),
     updatePreferences: (params) => {
       const task = preferencesQueue.then(async () => {
@@ -254,11 +267,12 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     auth,
     workflows,
     schedules,
+    preview,
   });
   const rpc: RpcRouter = {
-    dispatch(method, params) {
+    dispatch(method, params, caller) {
       if (shuttingDown) return Promise.reject(new ConflictError("Server is shutting down"));
-      return innerRpc.dispatch(method, params);
+      return innerRpc.dispatch(method, params, caller);
     },
   };
 
@@ -268,6 +282,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     rpc,
     streamHub,
     liveOutput,
+    preview,
     serveStatic: config.webDir !== null ? createStaticFileHandler(config.webDir) : undefined,
     logger,
   };

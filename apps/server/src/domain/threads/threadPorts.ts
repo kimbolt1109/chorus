@@ -60,11 +60,21 @@ export interface ThreadServicePort {
 
   gitStatus(params: RpcParams<"git.status">): Promise<RpcResult<"git.status">>;
   gitDiff(params: RpcParams<"git.diff">): Promise<RpcResult<"git.diff">>;
+  gitCommits(params: RpcParams<"git.commits">): Promise<RpcResult<"git.commits">>;
   gitCommit(params: RpcParams<"git.commit">): Promise<RpcResult<"git.commit">>;
   gitPush(params: RpcParams<"git.push">): Promise<{ ok: true }>;
   gitOpenPullRequest(
     params: RpcParams<"git.openPullRequest">,
   ): Promise<RpcResult<"git.openPullRequest">>;
+  gitListPullRequests(
+    params: RpcParams<"git.listPullRequests">,
+  ): Promise<RpcResult<"git.listPullRequests">>;
+  gitGetPullRequest(
+    params: RpcParams<"git.getPullRequest">,
+  ): Promise<RpcResult<"git.getPullRequest">>;
+  gitCommentPullRequest(params: RpcParams<"git.commentPullRequest">): Promise<{ ok: true }>;
+  gitMergePullRequest(params: RpcParams<"git.mergePullRequest">): Promise<{ ok: true }>;
+  gitLinkPullRequest(params: RpcParams<"git.linkPullRequest">): Promise<Thread>;
   gitBranches(params: RpcParams<"git.branches">): Promise<RpcResult<"git.branches">>;
 
   /** Internal primitives for the team engine so every team agent runs as a real thread. */

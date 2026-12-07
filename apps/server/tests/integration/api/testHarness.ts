@@ -105,6 +105,7 @@ export async function startApiTestHarness(
       resolveCwd: vi.fn(() => project.path),
       searchFiles: vi.fn(async () => []),
       readFile: vi.fn(async () => ({ text: "", truncated: false, binary: false })),
+      writeFile: vi.fn(async () => ({ ok: true as const, mtimeMs: 1 })),
       getPreferences: vi.fn(() => DEFAULT_PREFERENCES),
       updatePreferences: vi.fn(() => DEFAULT_PREFERENCES),
     },
@@ -152,9 +153,21 @@ export async function startApiTestHarness(
         canOpenPullRequest: false,
       })),
       gitDiff: vi.fn(async () => ({ baseRef: "HEAD", files: [] })),
+      gitCommits: vi.fn(async () => []),
       gitCommit: vi.fn(async () => ({ commit: "abc", message: "msg" })),
       gitPush: vi.fn(async () => ({ ok: true as const })),
       gitOpenPullRequest: vi.fn(async () => ({ url: "https://example.test/pr/1" })),
+      gitListPullRequests: vi.fn(async () => ({
+        available: false,
+        reason: "unused",
+        items: [],
+      })),
+      gitGetPullRequest: vi.fn(async () => {
+        throw new Error("unused");
+      }),
+      gitCommentPullRequest: vi.fn(async () => ({ ok: true as const })),
+      gitMergePullRequest: vi.fn(async () => ({ ok: true as const })),
+      gitLinkPullRequest: vi.fn(async () => thread),
       gitBranches: vi.fn(async () => ({ current: "main", branches: ["main"] })),
       createTeamThread: vi.fn(() => thread),
       runTeamTurn: vi.fn(async () => ({
@@ -217,6 +230,19 @@ export async function startApiTestHarness(
       shutdown: vi.fn(async () => undefined),
     },
     auth,
+    preview: {
+      listLocalServers: vi.fn(async () => []),
+      open: vi.fn((params) => ({
+        id: "preview-1",
+        targetOrigin: params.url,
+        initialPath: "/",
+        proxyBaseUrl: "/api/preview/preview-1",
+        createdAt: "2026-12-06T12:00:00.000Z",
+      })),
+      close: vi.fn(() => ({ ok: true as const })),
+      getSession: vi.fn(() => null),
+      proxy: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.alloc(0) })),
+    },
   };
 
   const teamBridge: TeamBridgePort = options.teamBridge ?? {

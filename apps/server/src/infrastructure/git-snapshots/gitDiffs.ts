@@ -18,6 +18,10 @@ const WORKTREE = "worktree";
 /** `--submodule=short` pins the gitlink format; `diff.submodule=log` would drop the `diff --git` header the patch split relies on. */
 const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "-M"];
 
+function diffFlags(options: DiffOptions): string[] {
+  return options.hideWhitespace === true ? [...DIFF_FLAGS, "-w"] : [...DIFF_FLAGS];
+}
+
 export async function diffTrees(
   git: ToolRunner,
   cwd: string,
@@ -27,9 +31,9 @@ export async function diffTrees(
 ): Promise<Diff> {
   const trees = await resolveEnds(git, cwd, from, to);
   if (trees.from === trees.to) return { baseRef: from, files: [] };
-  const entries = await readSummary(git, cwd, trees);
+  const entries = await readSummary(git, cwd, trees, options);
   if (entries.length === 0) return { baseRef: from, files: [] };
-  const patches = await readPatches(git, cwd, trees);
+  const patches = await readPatches(git, cwd, trees, options);
   return buildDiff(from, entries, patches, options);
 }
 
@@ -38,9 +42,10 @@ export async function diffTreeStat(
   cwd: string,
   from: string,
   to: string,
+  options: DiffOptions = {},
 ): Promise<DiffStat> {
   const trees = await resolveEnds(git, cwd, from, to);
-  const entries = trees.from === trees.to ? [] : await readSummary(git, cwd, trees);
+  const entries = trees.from === trees.to ? [] : await readSummary(git, cwd, trees, options);
   return {
     files: entries.length,
     additions: entries.reduce((total, entry) => total + entry.additions, 0),
@@ -64,9 +69,14 @@ async function resolveEnds(
   return { from: fromTree, to: toTree };
 }
 
-async function readSummary(git: ToolRunner, cwd: string, trees: TreePair): Promise<DiffEntry[]> {
+async function readSummary(
+  git: ToolRunner,
+  cwd: string,
+  trees: TreePair,
+  options: DiffOptions,
+): Promise<DiffEntry[]> {
   const result = await git.run(
-    ["diff", ...DIFF_FLAGS, "--raw", "--numstat", "-z", trees.from, trees.to],
+    ["diff", ...diffFlags(options), "--raw", "--numstat", "-z", trees.from, trees.to],
     { cwd },
   );
   return parseDiffSummary(result.stdout);
@@ -77,9 +87,12 @@ async function readPatches(
   git: ToolRunner,
   cwd: string,
   trees: TreePair,
+  options: DiffOptions,
 ): Promise<string[] | null> {
   try {
-    const result = await git.run(["diff", ...DIFF_FLAGS, "--patch", trees.from, trees.to], { cwd });
+    const result = await git.run(["diff", ...diffFlags(options), "--patch", trees.from, trees.to], {
+      cwd,
+    });
     return splitPatches(result.stdout);
   } catch (error) {
     if (error instanceof GitOutputTooLargeError) return null;

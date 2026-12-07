@@ -1,0 +1,86 @@
+/*
+  Local preview: a loopback dev server rendered in a sandboxed iframe,
+  with viewport presets, zoom, rotation, and annotations for the thread.
+*/
+
+.panel__preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+}
+
+.preview__servers {
+  display: flex;
+  flex-direction: column;
+  max-height: 140px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.preview__viewport-tools {
+  gap: var(--sp-2);
+}
+
+.preview__stage {
+  flex: 1;
+  min-height: 320px;
+  overflow: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--inset);
+}
+
+.preview__frame {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  transform-origin: top center;
+}
+
+.preview__annotate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.preview__annotate-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.preview__annotate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+}
+
+.preview__note {
+  width: 100%;
+  min-height: 72px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-2);
+  resize: vertical;
+}
+
+@media (max-width: 819px) {
+  .preview__stage {
+    min-height: 260px;
+  }
+}
