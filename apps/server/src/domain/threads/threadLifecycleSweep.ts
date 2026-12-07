@@ -30,6 +30,7 @@ export interface ThreadLifecycleSweepDeps {
 /** Wakes snoozed threads, settles stale ones, and drops the runtime a settled thread no longer needs. */
 export class ThreadLifecycleSweep {
   private timer: NodeJS.Timeout | null = null;
+  private sweeping = false;
 
   constructor(private readonly deps: ThreadLifecycleSweepDeps) {}
 
@@ -55,16 +56,22 @@ export class ThreadLifecycleSweep {
 
   /** Wakes every due snooze, then settles the idle threads older than `autoSettleDays`. */
   async sweep(): Promise<void> {
-    const now = this.deps.clock();
-    const nowMs = Date.parse(now);
-    if (!Number.isFinite(nowMs)) return;
-    const preferences = readLifecyclePreferences(this.deps.preferences());
-    for (const thread of this.deps.store.listThreads({ includeArchived: false })) {
-      if (isSnoozeDue(thread, nowMs)) {
-        this.wake(thread.id);
-      } else if (shouldAutoSettle(thread, preferences, nowMs)) {
-        await this.settle(thread.id);
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const now = this.deps.clock();
+      const nowMs = Date.parse(now);
+      if (!Number.isFinite(nowMs)) return;
+      const preferences = readLifecyclePreferences(this.deps.preferences());
+      for (const thread of this.deps.store.listThreads({ includeArchived: false })) {
+        if (isSnoozeDue(thread, nowMs)) {
+          this.wake(thread.id);
+        } else if (shouldAutoSettle(thread, preferences, nowMs)) {
+          await this.settle(thread.id, preferences, nowMs);
+        }
       }
+    } finally {
+      this.sweeping = false;
     }
   }
 
@@ -86,11 +93,18 @@ export class ThreadLifecycleSweep {
     if (timer !== null) clearInterval(timer);
   }
 
-  private async settle(threadId: string): Promise<void> {
+  private async settle(
+    threadId: string,
+    preferences: ReturnType<typeof readLifecyclePreferences>,
+    nowMs: number,
+  ): Promise<void> {
     const now = this.deps.clock();
     const settled = this.deps.unitOfWork.run((tx) => {
       const current = tx.getThread(threadId);
       if (current === null || current.lifecycle === "settled") return null;
+      if (!shouldAutoSettle(current, preferences, nowMs) || this.deps.isSessionBusy(current.id)) {
+        return null;
+      }
       const next: Thread = ThreadSchema.parse({
         ...current,
         lifecycle: "settled",

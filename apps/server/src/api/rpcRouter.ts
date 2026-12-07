@@ -92,15 +92,16 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "files.search": (params) => deps.projects.searchFiles(params),
     "files.read": (params) => deps.projects.readFile(params),
     "files.write": (params, caller) => {
-      // Read on every call: disabling the permission applies without a reconnect.
-      if (!deps.auth.getDevicePermissions(caller.deviceId).filesystemWrite) {
+      // Read on every call: toggling the permission applies immediately without a reconnect.
+      const permissions = deps.auth.getDevicePermissions(caller.deviceId);
+      if (!permissions.filesystemWrite) {
         throw new ConflictError("This paired device does not have filesystem:write permission");
       }
-      return deps.projects.writeFile(params, caller);
+      return deps.projects.writeFile(params, { deviceId: caller.deviceId, permissions });
     },
 
     "preview.listLocalServers": () => deps.preview.listLocalServers(),
-    "preview.open": (params) => deps.preview.open(params),
+    "preview.open": (params, caller) => deps.preview.open(params, caller.deviceId),
     "preview.close": (params) => deps.preview.close(params),
 
     "providers.probe": (params) => deps.providers.probe(params.profileId),
@@ -127,11 +128,25 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "terminals.resize": (params) => deps.terminals.resize(params),
     "terminals.close": (params) => deps.terminals.close(params),
 
-    "devices.createPairingCode": () => deps.auth.createPairingCode(),
+    "devices.createPairingCode": (_params, caller) => {
+      if (caller.deviceId !== null) {
+        throw new ConflictError("Only the host session can create pairing codes");
+      }
+      return deps.auth.createPairingCode();
+    },
     "devices.list": () => deps.auth.listDevices(),
-    "devices.revoke": (params) => deps.auth.revokeDevice(params.deviceId),
-    "devices.updatePermissions": (params) =>
-      deps.auth.updateDevicePermissions(params.deviceId, params.permissions),
+    "devices.revoke": (params, caller) => {
+      if (caller.deviceId !== null && caller.deviceId !== params.deviceId) {
+        throw new ConflictError("A paired device can only revoke itself");
+      }
+      return deps.auth.revokeDevice(params.deviceId);
+    },
+    "devices.updatePermissions": (params, caller) => {
+      if (caller.deviceId !== null) {
+        throw new ConflictError("Only the host session can update device permissions");
+      }
+      return deps.auth.updateDevicePermissions(params.deviceId, params.permissions);
+    },
 
     "workflows.list": () => deps.workflows.list({}),
     "workflows.save": (params) => deps.workflows.save(params),

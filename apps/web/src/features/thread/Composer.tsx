@@ -306,7 +306,8 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const body = formatReferencesForMessage(references, text);
+    const draftText = text;
+    const body = formatReferencesForMessage(references, draftText);
     const snapshot = draftFiles.attachments;
     setSending(true);
     try {
@@ -328,7 +329,7 @@ export function Composer({
       }
       onSent?.();
     } catch (error) {
-      setText(body);
+      setText(draftText);
       draftFiles.setAttachments(snapshot);
       toast({
         kind: "danger",

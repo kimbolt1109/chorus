@@ -1,5 +1,5 @@
 import type { Project, ProviderEntry, WorkflowDefinition, WorkflowStep } from "@chorus/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Button } from "@/ui/controls/Button";
@@ -48,7 +48,13 @@ export function WorkflowEditorDialog({
   const [enabled, setEnabled] = useState(workflow?.enabled ?? true);
   const [concurrencyCap, setConcurrencyCap] = useState(workflow?.concurrencyCap ?? 1);
   const [tagsText, setTagsText] = useState((workflow?.tags ?? []).join(", "));
-  const [steps, setSteps] = useState<WorkflowStep[]>(workflow?.steps ?? [defaultStep()]);
+  const nextStepKey = useRef(0);
+  const [stepEntries, setStepEntries] = useState<Array<{ key: string; step: WorkflowStep }>>(() =>
+    (workflow?.steps ?? [defaultStep()]).map((step) => ({
+      key: `step-key-${nextStepKey.current++}`,
+      step,
+    })),
+  );
   const [triggers, setTriggers] = useState<CustomTrigger[]>(
     (workflow?.triggers ?? []).filter(
       (trigger): trigger is CustomTrigger => trigger.kind !== "manual",
@@ -58,23 +64,27 @@ export function WorkflowEditorDialog({
   const [error, setError] = useState<string | null>(null);
 
   function addStep(): void {
-    const used = new Set(steps.map((step) => step.id));
-    let index = steps.length + 1;
+    const used = new Set(stepEntries.map((entry) => entry.step.id));
+    let index = stepEntries.length + 1;
     while (used.has(`step-${index}`)) index += 1;
-    setSteps([
-      ...steps,
+    setStepEntries([
+      ...stepEntries,
       {
-        id: `step-${index}`,
-        title: `Step ${index}`,
-        kind: "command",
-        command: "",
-        timeoutMs: 300_000,
-        retryDelaysMinutes: [5, 20, 80],
+        key: `step-key-${nextStepKey.current++}`,
+        step: {
+          id: `step-${index}`,
+          title: `Step ${index}`,
+          kind: "command",
+          command: "",
+          timeoutMs: 300_000,
+          retryDelaysMinutes: [5, 20, 80],
+        },
       },
     ]);
   }
 
   async function save(): Promise<void> {
+    const steps = stepEntries.map((entry) => entry.step);
     const trimmed = name.trim();
     if (trimmed === "") {
       setError("Give the workflow a name.");
@@ -121,7 +131,7 @@ export function WorkflowEditorDialog({
     <Dialog
       title={workflow === null ? "New workflow" : "Edit workflow"}
       description="Steps run in order. A step may run a command, start an agent turn, or stop for you."
-      className="automation-editor"
+      className="dialog automation-editor"
       onDismiss={close}
       footer={
         <>
@@ -189,16 +199,22 @@ export function WorkflowEditorDialog({
             Add step
           </Button>
         </div>
-        {steps.map((step, index) => (
+        {stepEntries.map((entry, index) => (
           <WorkflowStepEditor
-            key={`${step.id}-${index}`}
-            step={step}
+            key={entry.key}
+            step={entry.step}
             providers={providers}
-            canRemove={steps.length > 1}
+            canRemove={stepEntries.length > 1}
             onChange={(next) =>
-              setSteps(steps.map((entry, position) => (position === index ? next : entry)))
+              setStepEntries(
+                stepEntries.map((current, position) =>
+                  position === index ? { ...current, step: next } : current,
+                ),
+              )
             }
-            onRemove={() => setSteps(steps.filter((_entry, position) => position !== index))}
+            onRemove={() =>
+              setStepEntries(stepEntries.filter((_current, position) => position !== index))
+            }
           />
         ))}
       </section>

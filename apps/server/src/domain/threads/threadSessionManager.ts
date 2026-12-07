@@ -19,7 +19,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { ParagraphBuffer } from "./paragraphBuffer.js";
-import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
+import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
 import { emitThreadEvent } from "./threadRecovery.js";
 import {
@@ -80,12 +80,18 @@ export class ThreadSessionManager {
     });
   }
 
-  async send(thread: Thread, input: TurnInput, delivery: DeliveryMode): Promise<{ runId: string }> {
+  async send(
+    thread: Thread,
+    input: TurnInput,
+    delivery: DeliveryMode,
+    options?: ThreadSendOptions,
+  ): Promise<{ runId: string }> {
     if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     const runtime = this.getOrCreateRuntime(thread.id);
 
     if (
       delivery === "steer" &&
+      options?.freshSession !== true &&
       runtime.active !== null &&
       runtime.active.started &&
       !runtime.active.settled &&
@@ -101,7 +107,11 @@ export class ThreadSessionManager {
       }
     }
 
-    const pending: PendingRun = { runId: "", input };
+    const pending: PendingRun = {
+      runId: "",
+      input,
+      ...(options?.freshSession === true ? { freshSession: true } : {}),
+    };
     const run = this.queueStore.enqueueRun(thread, input, (runId) => {
       pending.runId = runId;
       if (delivery === "interrupt") runtime.queue.unshift(pending);
@@ -169,6 +179,11 @@ export class ThreadSessionManager {
       return;
     }
 
+    const cancelled = runtime.queue.splice(0);
+    if (cancelled.length > 0) {
+      this.cancelPendingRuns(runtime, cancelled);
+    }
+
     if (runtime.active !== null && !runtime.active.settled) {
       if (runtime.active.started && runtime.session !== null) {
         await interruptLiveSession(runtime.session);
@@ -176,12 +191,10 @@ export class ThreadSessionManager {
       }
       runtime.active.cancellingStartup = true;
       runtime.active.openAbort?.abort();
+      return;
     }
 
-    const cancelled = runtime.queue.splice(0);
-    if (cancelled.length > 0) {
-      this.cancelPendingRuns(runtime, cancelled);
-    } else if (runtime.active === null) {
+    if (cancelled.length === 0) {
       this.queueStore.cancelOrphanedQueuedRuns(threadId);
     }
   }

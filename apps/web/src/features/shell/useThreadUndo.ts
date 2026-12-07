@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 
@@ -21,6 +22,12 @@ export interface ThreadUndoAction {
   undo(): Promise<unknown> | void;
 }
 
+interface PendingUndo {
+  token: number;
+  undo(): Promise<unknown> | void;
+  dismissToast(): void;
+}
+
 interface ThreadUndoValue {
   /** Shows a toast with an Undo button and keeps `undo` available for five seconds. */
   record(action: ThreadUndoAction): void;
@@ -30,44 +37,60 @@ const ThreadUndoContext = createContext<ThreadUndoValue | null>(null);
 
 export function ThreadUndoProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
-  const pending = useRef<(() => Promise<unknown> | void) | null>(null);
+  const nextToken = useRef(0);
+  const pendingRef = useRef<PendingUndo | null>(null);
+  const [hasPending, setHasPending] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const forget = useCallback(() => {
+  const forget = useCallback((dismissPreviousToast = false) => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
-    pending.current = null;
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    setHasPending(false);
+    if (dismissPreviousToast && current !== null) current.dismissToast();
   }, []);
 
-  const undoLast = useCallback(() => {
-    const undo = pending.current;
-    if (undo === null) return;
-    forget();
-    void Promise.resolve(undo()).catch((error: unknown) =>
-      toast({
-        kind: "danger",
-        title: "Could not undo",
-        message: error instanceof Error ? error.message : "Try again.",
-      }),
-    );
-  }, [forget, toast]);
+  const runUndo = useCallback(
+    (expectedToken?: number) => {
+      const current = pendingRef.current;
+      if (current === null) return;
+      if (expectedToken !== undefined && current.token !== expectedToken) return;
+      forget(true);
+      void Promise.resolve(current.undo()).catch((error: unknown) =>
+        toast({
+          kind: "danger",
+          title: "Could not undo",
+          message: error instanceof Error ? error.message : "Try again.",
+        }),
+      );
+    },
+    [forget, toast],
+  );
+
+  const undoLast = useCallback(() => runUndo(), [runUndo]);
 
   const record = useCallback(
     (action: ThreadUndoAction) => {
-      forget();
-      pending.current = action.undo;
-      timer.current = setTimeout(forget, UNDO_WINDOW_MS);
-      toast({
+      forget(true);
+      const token = ++nextToken.current;
+      let dismissToast = (): void => undefined;
+      dismissToast = toast({
         title: action.title,
         message: action.message,
-        actions: createElement(Button, { variant: "ghost", onClick: undoLast }, "Undo"),
+        actions: createElement(Button, { variant: "ghost", onClick: () => runUndo(token) }, "Undo"),
       });
+      pendingRef.current = { token, undo: action.undo, dismissToast };
+      setHasPending(true);
+      timer.current = setTimeout(() => {
+        if (pendingRef.current?.token === token) forget(false);
+      }, UNDO_WINDOW_MS);
     },
-    [forget, toast, undoLast],
+    [forget, runUndo, toast],
   );
 
-  useEffect(() => forget, [forget]);
-  useCommandShortcut("thread.undo", undoLast);
+  useEffect(() => () => forget(false), [forget]);
+  useCommandShortcut("thread.undo", undoLast, { enabled: hasPending });
 
   return createElement(ThreadUndoContext, { value: { record } }, children);
 }

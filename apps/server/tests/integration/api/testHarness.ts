@@ -202,6 +202,7 @@ export async function startApiTestHarness(
       resize: vi.fn(() => ({ ok: true as const })),
       close: vi.fn(() => ({ ok: true as const })),
       closeByThread: vi.fn(() => 0),
+      closeByProject: vi.fn(() => 0),
       listOpenTerminals: vi.fn(() => []),
       shutdown: vi.fn(),
     },
@@ -279,6 +280,7 @@ export async function startApiTestHarness(
       })),
       close: vi.fn(() => ({ ok: true as const })),
       getSession: vi.fn(() => null),
+      consumeGrant: vi.fn(() => null),
       proxy: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.alloc(0) })),
     },
   };

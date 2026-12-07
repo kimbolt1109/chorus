@@ -1,4 +1,8 @@
-import type { CheckCommandRunner, CheckRunResult } from "@/domain/teams/teamPorts.js";
+import type {
+  CheckCommandRunner,
+  CheckRunOptions,
+  CheckRunResult,
+} from "@/domain/teams/teamPorts.js";
 
 import { spawnCli, type CliExit } from "./cliProcess.js";
 
@@ -33,17 +37,30 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     this.platform = deps.platform ?? process.platform;
   }
 
-  async run(cwd: string, command: string, signal?: AbortSignal): Promise<CheckRunResult> {
+  async run(
+    cwd: string,
+    command: string,
+    optionsOrSignal?: AbortSignal | CheckRunOptions,
+  ): Promise<CheckRunResult> {
+    const options: CheckRunOptions =
+      optionsOrSignal === undefined
+        ? {}
+        : optionsOrSignal instanceof AbortSignal
+          ? { signal: optionsOrSignal }
+          : optionsOrSignal;
+    const signal = options.signal;
+    const effectiveTimeoutMs = options.timeoutMs ?? this.timeoutMs;
     if (signal?.aborted === true) {
       return { command, passed: false, exitCode: null, tail: "[check command aborted]" };
     }
 
-    const shell = resolveShell(this.platform, this.env, command);
+    const effectiveEnv = options.env === undefined ? this.env : { ...this.env, ...options.env };
+    const shell = resolveShell(this.platform, effectiveEnv, command);
     const proc = spawnCli({
       command: shell.command,
       args: shell.args,
       cwd,
-      env: this.env,
+      env: effectiveEnv,
       stderrTailBytes: this.maxTailBytes,
       windowsVerbatimArguments: shell.windowsVerbatimArguments,
     });
@@ -67,7 +84,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     const timer = setTimeout(() => {
       timedOut = true;
       kill();
-    }, this.timeoutMs);
+    }, effectiveTimeoutMs);
     timer.unref();
 
     let stdoutTail: Buffer = Buffer.alloc(0);
@@ -97,7 +114,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
       maxBytes: this.maxTailBytes,
       readError,
       timedOut,
-      timeoutMs: this.timeoutMs,
+      timeoutMs: effectiveTimeoutMs,
       aborted,
     });
 

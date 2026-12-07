@@ -34,6 +34,7 @@ import {
 export interface PendingRun {
   runId: string;
   input: TurnInput;
+  freshSession?: boolean;
   teamOptions?: TeamTurnOptions;
   resolveTeam?: (outcome: TeamTurnOutcome) => void;
   cleanupQueueAbort?: () => void;
@@ -116,11 +117,16 @@ export class ThreadSessionRunner {
 
     const systemPrompt = pending.teamOptions?.systemPromptAppend ?? null;
     const mcpKey = serializeMcpKey(pending.teamOptions?.mcpServers);
-    let reused = canReuseSession(runtime, thread.profileId, cwd, systemPrompt, mcpKey);
+    const freshSession = pending.freshSession === true;
+    let reused =
+      !freshSession && canReuseSession(runtime, thread.profileId, cwd, systemPrompt, mcpKey);
 
     try {
       if (!reused && runtime.session !== null) {
         await this.closeSession(runtime);
+      }
+      if (freshSession && thread.nativeSessionId !== null) {
+        this.deps.queueStore.persistNativeSessionId(thread.id, null);
       }
       if (this.shouldCancel(runtime, active)) {
         this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
@@ -131,11 +137,12 @@ export class ThreadSessionRunner {
       if (session === null) {
         session = await this.openFreshSession(
           runtime,
-          thread,
+          freshSession ? { ...thread, nativeSessionId: null } : thread,
           run,
           cwd,
           active,
           pending.teamOptions,
+          freshSession,
         );
         reused = false;
       }
@@ -247,6 +254,7 @@ export class ThreadSessionRunner {
     cwd: string,
     active: ActiveTurn,
     teamOptions?: TeamTurnOptions,
+    freshSession = false,
   ): Promise<ProviderSession> {
     const adapter = this.deps.providers.getAdapter(thread.profileId);
     const capabilities = adapter.capabilities();
@@ -258,12 +266,14 @@ export class ThreadSessionRunner {
         throw new UnsupportedError("Read-only Plan mode", thread.profileId);
       }
     }
-    const forkSource = runtime.pendingForkNativeSessionId ?? this.inferPendingFork(thread, run);
+    const forkSource = freshSession
+      ? null
+      : (runtime.pendingForkNativeSessionId ?? this.inferPendingFork(thread, run));
 
     let resume: OpenSessionOptions["resume"];
-    if (forkSource !== null && capabilities.supportsFork) {
+    if (!freshSession && forkSource !== null && capabilities.supportsFork) {
       resume = { nativeSessionId: forkSource, fork: true };
-    } else if (thread.nativeSessionId !== null && capabilities.supportsResume) {
+    } else if (!freshSession && thread.nativeSessionId !== null && capabilities.supportsResume) {
       resume = { nativeSessionId: thread.nativeSessionId, fork: false };
     }
 
@@ -285,7 +295,7 @@ export class ThreadSessionRunner {
     runtime.sessionCwd = cwd;
     runtime.sessionSystemPrompt = teamOptions?.systemPromptAppend ?? null;
     runtime.sessionMcpKey = serializeMcpKey(teamOptions?.mcpServers);
-    runtime.sessionNeedsHistory = resume === undefined && thread.team === null;
+    runtime.sessionNeedsHistory = !freshSession && resume === undefined && thread.team === null;
     runtime.pendingForkNativeSessionId = null;
     active.session = session;
 
@@ -410,11 +420,17 @@ export class ThreadSessionRunner {
   }
 
   private inferPendingFork(thread: Thread, run: Run): string | null {
-    if (thread.nativeSessionId !== null || thread.parent?.kind !== "fork" || run.ordinal !== 1) {
+    if (
+      thread.scratch ||
+      thread.nativeSessionId !== null ||
+      thread.parent?.kind !== "fork" ||
+      run.ordinal !== 1
+    ) {
       return null;
     }
     const parent = this.deps.store.getThread(thread.parent.threadId);
-    return parent?.profileId === thread.profileId ? parent.nativeSessionId : null;
+    if (parent === null || parent.scratch) return null;
+    return parent.profileId === thread.profileId ? parent.nativeSessionId : null;
   }
 
   private eventContext(runtime: ThreadRuntime, sessionProfileId: string): TurnEventContext {

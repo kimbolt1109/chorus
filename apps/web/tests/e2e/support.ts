@@ -80,34 +80,14 @@ export async function createScratchThread(page: Page, title: string): Promise<vo
   await page.getByRole("log", { name: "Conversation transcript" }).waitFor({ state: "visible" });
 }
 
-export async function configureReplayTeamDefaults(
+export async function updatePreferencesPatch(
   page: Page,
-  reviewersPerTask: number,
+  patch: Record<string, unknown>,
 ): Promise<void> {
   const token = process.env.CHORUS_E2E_TOKEN;
   if (!token) throw new Error("CHORUS_E2E_TOKEN is missing");
   await page.evaluate(
-    async ({ sessionToken, reviewersPerTask }) => {
-      const model = { profileId: "replay", model: "replay-fast" };
-      const teamDefaults = {
-        conductor: model,
-        routing: {
-          easy: [model],
-          medium: [model],
-          hard: [model],
-          hardest: [model],
-          reviewers: [{ profileId: "replay", model: "replay-slow" }],
-          judges: [model],
-        },
-        maxParallel: 2,
-        reviewersPerTask,
-        maxReviewRounds: 1,
-        passScore: 80,
-        requirePlanApproval: true,
-        requireFinalApproval: true,
-        checkCommand: null,
-        usageCutoffPercent: 100,
-      };
+    async ({ sessionToken, patchValue }) => {
       await new Promise<void>((resolve, reject) => {
         const protocol = location.protocol === "https:" ? "wss:" : "ws:";
         const socket = new WebSocket(
@@ -115,7 +95,7 @@ export async function configureReplayTeamDefaults(
         );
         const timeout = window.setTimeout(() => {
           socket.close();
-          reject(new Error("Preferences setup timed out"));
+          reject(new Error("Preferences update timed out"));
         }, 10_000);
         socket.onopen = () =>
           socket.send(
@@ -123,12 +103,12 @@ export async function configureReplayTeamDefaults(
               t: "req",
               id: 1,
               method: "preferences.update",
-              params: { patch: { teamDefaults } },
+              params: { patch: patchValue },
             }),
           );
         socket.onerror = () => {
           window.clearTimeout(timeout);
-          reject(new Error("Preferences setup socket failed"));
+          reject(new Error("Preferences update socket failed"));
         };
         socket.onmessage = (event) => {
           const frame = JSON.parse(String(event.data)) as { t?: string; id?: number; ok?: boolean };
@@ -136,12 +116,40 @@ export async function configureReplayTeamDefaults(
           window.clearTimeout(timeout);
           socket.close();
           if (frame.t === "res" && frame.ok) resolve();
-          else reject(new Error("Could not configure replay team defaults"));
+          else reject(new Error("Could not update preferences"));
         };
       });
     },
-    { sessionToken: token, reviewersPerTask },
+    { sessionToken: token, patchValue: patch },
   );
+}
+
+export async function configureReplayTeamDefaults(
+  page: Page,
+  reviewersPerTask: number,
+): Promise<void> {
+  const model = { profileId: "replay", model: "replay-fast" };
+  await updatePreferencesPatch(page, {
+    teamDefaults: {
+      conductor: model,
+      routing: {
+        easy: [model],
+        medium: [model],
+        hard: [model],
+        hardest: [model],
+        reviewers: [{ profileId: "replay", model: "replay-slow" }],
+        judges: [model],
+      },
+      maxParallel: 2,
+      reviewersPerTask,
+      maxReviewRounds: 1,
+      passScore: 80,
+      requirePlanApproval: true,
+      requireFinalApproval: true,
+      checkCommand: null,
+      usageCutoffPercent: 100,
+    },
+  });
 }
 
 export async function proposeTeamPlan(page: Page, project: string, goal: string) {

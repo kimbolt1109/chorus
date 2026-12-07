@@ -1,9 +1,10 @@
 import type { Thread } from "@chorus/core";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
-import { navigate } from "@/features/routing/routes";
+import { navigate, parseRoute } from "@/features/routing/routes";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
+import { isOwnKeyEvent } from "@/lib/keyboard";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
@@ -68,6 +69,7 @@ export function ThreadActionsMenu({
   }, [menuOpen]);
 
   function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!isOwnKeyEvent(event)) return;
     const items = [
       ...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]") ?? []),
     ];
@@ -115,13 +117,21 @@ export function ThreadActionsMenu({
 
   async function settle() {
     setMenuOpen(false);
+    const previousLifecycle = thread.lifecycle;
+    const previousSnoozedUntil = thread.snoozedUntil;
     try {
       await client.call("threads.update", { threadId: thread.id, patch: { lifecycle: "settled" } });
       undo.record({
         title: "Thread settled",
         message: title,
         undo: () =>
-          client.call("threads.update", { threadId: thread.id, patch: { lifecycle: "active" } }),
+          client.call("threads.update", {
+            threadId: thread.id,
+            patch: {
+              lifecycle: previousLifecycle,
+              ...(previousLifecycle === "snoozed" ? { snoozedUntil: previousSnoozedUntil } : {}),
+            },
+          }),
       });
     } catch (error) {
       toast({
@@ -202,16 +212,20 @@ export function ThreadActionsMenu({
 
   async function archiveThread() {
     setMenuOpen(false);
+    const viewingArchivedThread = (() => {
+      const current = parseRoute(location.pathname, location.search);
+      return current.name === "thread" && current.threadId === thread.id;
+    })();
     try {
       await client.call("threads.update", { threadId: thread.id, patch: { archived: true } });
-      navigate("/");
+      if (viewingArchivedThread) navigate("/");
       undo.record({
         title: "Thread archived",
         message: title,
         undo: async () => {
           await client.call("threads.update", { threadId: thread.id, patch: { archived: false } });
           toast({ kind: "success", title: "Thread restored" });
-          navigate("/t/" + encodeURIComponent(thread.id));
+          if (viewingArchivedThread) navigate("/t/" + encodeURIComponent(thread.id));
         },
       });
     } catch (error) {

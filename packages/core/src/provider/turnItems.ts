@@ -31,6 +31,10 @@ export const FailureSchema = z.object({
 });
 export type Failure = z.infer<typeof FailureSchema>;
 
+/**
+ * Per-turn token accounting normalized across providers: `inputTokens` is total input tokens
+ * (including any `cachedInputTokens` served from prompt cache).
+ */
 export const TokenUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),

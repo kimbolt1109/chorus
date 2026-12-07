@@ -163,6 +163,9 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX usage_records_by_time ON usage_records (recorded_at);
   CREATE INDEX usage_records_by_profile ON usage_records (profile_id, recorded_at);
   `,
+  `
+  CREATE INDEX human_questions_by_run ON human_questions (workflow_run_id, status, created_at);
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {

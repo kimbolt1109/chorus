@@ -12,13 +12,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { ConfirmActionDialog } from "./ConfirmActionDialog";
-import {
-  isRunActive,
-  runStatusTone,
-  stepKindOf,
-  stepStatusLabel,
-  whenLabel,
-} from "./automationModel";
+import { isRunActive, runStatusTone, stepStatusLabel, whenLabel } from "./automationModel";
 import { WorkflowEditorDialog } from "./WorkflowEditorDialog";
 
 type Notify = ReturnType<typeof useToast>;
@@ -212,7 +206,10 @@ export function WorkflowsTab({
         ) : (
           <div className="automation__list">
             {runs.slice(0, 20).map((run) => {
-              const definition = workflows.find((entry) => entry.id === run.workflowId);
+              const currentStep = run.stepStates[run.stepIndex];
+              const canResume =
+                run.status === "paused" ||
+                (run.status === "running" && currentStep?.status === "retrying");
               return (
                 <article className="automation-card automation-card--run" key={run.id}>
                   <div className="automation-card__head">
@@ -237,21 +234,30 @@ export function WorkflowsTab({
                                 ? "danger"
                                 : step.status === "running" || step.status === "awaiting_human"
                                   ? "accent"
-                                  : "outline"
+                                  : step.status === "retrying"
+                                    ? "warning"
+                                    : "outline"
                           }
                         >
                           {stepStatusLabel(step.status)}
                         </Badge>
-                        {step.threadId !== null &&
-                          stepKindOf(definition, step.stepId) === "agent" && (
-                            <Link
-                              className="btn btn--ghost"
-                              href={`/t/${encodeURIComponent(step.threadId)}`}
-                            >
-                              <Icon name="thread" size="sm" />
-                              Open thread
-                            </Link>
-                          )}
+                        {step.status === "retrying" && (
+                          <span className="faint">
+                            {step.nextRetryAt !== null
+                              ? `Next retry ${whenLabel(step.nextRetryAt)}`
+                              : "Retrying"}
+                            {step.failure !== null ? ` · ${step.failure.message}` : ""}
+                          </span>
+                        )}
+                        {step.threadId !== null && (
+                          <Link
+                            className="btn btn--ghost"
+                            href={`/t/${encodeURIComponent(step.threadId)}`}
+                          >
+                            <Icon name="thread" size="sm" />
+                            Open thread
+                          </Link>
+                        )}
                       </li>
                     ))}
                   </ol>
@@ -262,16 +268,16 @@ export function WorkflowsTab({
                     </div>
                   )}
                   <div className="automation-card__actions">
-                    {run.status === "paused" && (
+                    {canResume && (
                       <Button
                         icon="play"
                         onClick={() => void resume(run)}
                         loading={busyId === run.id}
                       >
-                        Resume
+                        {currentStep?.status === "retrying" ? "Retry now" : "Resume"}
                       </Button>
                     )}
-                    {isRunActive(run) && run.status !== "queued" && (
+                    {isRunActive(run) && (
                       <Button
                         icon="stop"
                         variant="ghost"

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { newThreadBinding, platformModifier } from "./keyboard";
+import { isOwnKeyEvent, newThreadBinding, platformModifier } from "./keyboard";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,4 +35,37 @@ it.each([
     }),
   );
   expect(newThreadBinding()).toBe(expected);
+});
+
+it("treats a key event as its own only when the target is inside the handler element", () => {
+  document.body.innerHTML =
+    '<div id="panel"><button id="inside">in</button></div>' +
+    '<dialog id="portaled" open><button id="modal-button">modal</button></dialog>';
+  const panel = document.getElementById("panel") as HTMLElement;
+  const inside = document.getElementById("inside") as HTMLElement;
+  const modalButton = document.getElementById("modal-button") as HTMLElement;
+
+  expect(isOwnKeyEvent({ currentTarget: panel, target: inside })).toBe(true);
+  expect(isOwnKeyEvent({ currentTarget: panel, target: panel })).toBe(true);
+  // React bubbles a portaled dialog's events to its React ancestors, which must ignore them.
+  expect(isOwnKeyEvent({ currentTarget: panel, target: modalButton })).toBe(false);
+  expect(isOwnKeyEvent({ currentTarget: panel, target: document })).toBe(false);
+  document.body.innerHTML = "";
+});
+
+it("accepts a dialog's own events, including a handler that lives inside the dialog", () => {
+  document.body.innerHTML =
+    '<dialog id="outer" open><form id="form"><button id="ok">ok</button></form>' +
+    '<dialog id="nested" open><button id="deep">deep</button></dialog></dialog>';
+  const outer = document.getElementById("outer") as HTMLElement;
+  const form = document.getElementById("form") as HTMLElement;
+  const ok = document.getElementById("ok") as HTMLElement;
+  const deep = document.getElementById("deep") as HTMLElement;
+
+  expect(isOwnKeyEvent({ currentTarget: outer, target: ok })).toBe(true);
+  expect(isOwnKeyEvent({ currentTarget: form, target: ok })).toBe(true);
+  expect(isOwnKeyEvent({ currentTarget: outer, target: outer })).toBe(true);
+  // A nested dialog is another dialog: the outer one does not own its keystrokes.
+  expect(isOwnKeyEvent({ currentTarget: form, target: deep })).toBe(false);
+  document.body.innerHTML = "";
 });

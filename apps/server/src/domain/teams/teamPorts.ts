@@ -25,9 +25,19 @@ export interface CheckRunResult {
   tail: string;
 }
 
+export interface CheckRunOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  env?: Record<string, string>;
+}
+
 /** Runs a project's shell check command in a worktree (implemented in infrastructure). */
 export interface CheckCommandRunner {
-  run(cwd: string, command: string, signal?: AbortSignal): Promise<CheckRunResult>;
+  run(
+    cwd: string,
+    command: string,
+    optionsOrSignal?: AbortSignal | CheckRunOptions,
+  ): Promise<CheckRunResult>;
 }
 
 export interface TeamServicePort {

@@ -93,11 +93,16 @@ export class AuthService implements AuthServicePort {
     return { deviceId: matched.id, permissions: matched.permissions };
   }
 
+  isDeviceActive(deviceId: string | null): boolean {
+    if (deviceId === null) return true;
+    return this.loadDevices().some((entry) => entry.id === deviceId);
+  }
+
   /** Read on every RPC so toggling a device's permission applies without a reconnect. */
   getDevicePermissions(deviceId: string | null): DevicePermissions {
     if (deviceId === null) return { filesystemWrite: true };
     const device = this.loadDevices().find((entry) => entry.id === deviceId);
-    return device?.permissions ?? { filesystemWrite: true };
+    return device?.permissions ?? { filesystemWrite: false };
   }
 
   updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device {

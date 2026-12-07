@@ -16,7 +16,14 @@ import { snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
 
 import { listBranches, pushCurrentBranch } from "./gitBranches.js";
-import { abortMerge, baseBranchRef, commitAll, listCommits, mergeBranch } from "./gitCommits.js";
+import {
+  abortMerge,
+  baseBranchRef,
+  commitAll,
+  listCommits,
+  mergeBranch,
+  resetWorktreeClean,
+} from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
 import { createWorktree, listWorktrees, removeWorktree } from "./gitWorktrees.js";
 
@@ -46,6 +53,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     commitAll: (cwd, message) => commitAll(git, cwd, message),
     merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),
     abortMerge: (cwd) => abortMerge(git, cwd),
+    resetWorktreeClean: (cwd) => resetWorktreeClean(git, cwd),
     branches: (cwd) => listBranches(git, cwd),
     push: (cwd) => pushCurrentBranch(git, cwd),
     canOpenPullRequest: (cwd) => github.canOpenPullRequest(cwd),

@@ -1,4 +1,9 @@
-import type { ClientFrame, ThreadSnapshot } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  type ClientFrame,
+  type Preferences,
+  type ThreadSnapshot,
+} from "@chorus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDemoData } from "@/features/demo/demoData";
 import { demoThreadSnapshot } from "@/features/demo/demoThread";
 import { RpcProvider } from "@/features/sync/RpcProvider";
+import { PreferencesContext } from "@/features/sync/usePreferences";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
@@ -21,6 +27,7 @@ type Request = Extract<ClientFrame, { t: "req" }>;
 function mountThread(
   customize?: (snapshot: ThreadSnapshot) => ThreadSnapshot,
   onOpenPanel = vi.fn(),
+  preferenceOverrides?: Partial<Preferences>,
 ) {
   const fixture = rpcFixture();
   const { shell } = createDemoData();
@@ -29,13 +36,31 @@ function mountThread(
   const baseSnapshot = demoThreadSnapshot(baseThread, at);
   const snapshot = customize ? customize(baseSnapshot) : baseSnapshot;
 
-  render(
-    <RpcProvider client={fixture.client}>
-      <ToastProvider>
-        <ThreadView threadId={snapshot.thread.id} onOpenPanel={onOpenPanel} />
-      </ToastProvider>
-    </RpcProvider>,
-  );
+  const tree = (overrides: Partial<Preferences> | undefined) => {
+    const view = (
+      <RpcProvider client={fixture.client}>
+        <ToastProvider>
+          <ThreadView threadId={snapshot.thread.id} onOpenPanel={onOpenPanel} />
+        </ToastProvider>
+      </RpcProvider>
+    );
+    if (overrides === undefined) return view;
+    return (
+      <PreferencesContext
+        value={{
+          preferences: { ...DEFAULT_PREFERENCES, ...overrides },
+          ready: true,
+          error: null,
+          reload: async () => undefined,
+          updatePreferences: async () => DEFAULT_PREFERENCES,
+        }}
+      >
+        {view}
+      </PreferencesContext>
+    );
+  };
+  const view = render(tree(preferenceOverrides));
+  const setPreferences = (overrides: Partial<Preferences>) => view.rerender(tree(overrides));
 
   act(() => {
     fixture.socket().open();
@@ -60,7 +85,7 @@ function mountThread(
       (frame): frame is Request => frame.t === "req" && frame.method === method,
     );
 
-  return { ...fixture, snapshot, onOpenPanel, requests };
+  return { ...fixture, snapshot, onOpenPanel, requests, setPreferences };
 }
 
 describe("ThreadView", () => {
@@ -271,5 +296,94 @@ describe("ThreadView", () => {
 
     await waitFor(() => expect(live?.textContent).toBe(`Turn ${first?.ordinal ?? 1} completed.`));
     expect(live?.textContent).not.toContain("private chain of thought");
+  });
+
+  it("re-primes silently when the announcement mode changes instead of re-reading the history", async () => {
+    const rig = mountThread(undefined, undefined, { announcements: "status" });
+    const live = document.querySelector('.sr-only[aria-live="polite"]');
+    expect(live?.textContent).toBe("");
+
+    act(() => rig.setPreferences({ announcements: "everything" }));
+    expect(live?.textContent).toBe("");
+
+    const sub = rig.frames.find((frame) => frame.t === "sub" && frame.topic.kind === "thread");
+    const run = rig.snapshot.runs[0];
+    act(() => {
+      if (sub?.t === "sub" && run !== undefined) {
+        rig.socket().receive({
+          t: "snap",
+          sub: sub.id,
+          seq: 2,
+          data: {
+            ...rig.snapshot,
+            items: [
+              ...rig.snapshot.items,
+              {
+                runId: run.id,
+                item: {
+                  id: "cmd-new",
+                  type: "command",
+                  status: "completed",
+                  command: "pnpm lint",
+                  outputTruncated: false,
+                },
+              },
+            ],
+          },
+        });
+      }
+    });
+
+    await waitFor(() => expect(live?.textContent).toBe("Command finished: pnpm lint"));
+  });
+
+  it("stops the running turn with a bound thread.stop chord and ignores it once the thread is idle", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const running = mountThread(undefined, undefined, {
+      keybindings: { "thread.stop": "Mod+Shift+S" },
+    });
+    fireEvent.keyDown(document.body, { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(running.requests("threads.interrupt")).toHaveLength(1));
+    expect(running.requests("threads.interrupt")[0]?.params).toEqual({
+      threadId: running.snapshot.thread.id,
+    });
+    cleanup();
+
+    const idle = mountThread(
+      (snap) => ({
+        ...snap,
+        thread: { ...snap.thread, status: "idle" },
+        runs: snap.runs.map((run) => ({ ...run, status: "completed" as const })),
+        requests: [],
+      }),
+      undefined,
+      { keybindings: { "thread.stop": "Mod+Shift+S" } },
+    );
+    const notCancelled = fireEvent.keyDown(document.body, {
+      key: "S",
+      code: "KeyS",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(notCancelled).toBe(true);
+    expect(idle.requests("threads.interrupt")).toHaveLength(0);
+  });
+
+  it("renders each user message once in the demo thread, whose runs already carry user_message items", () => {
+    const rig = mountThread();
+    const regions = screen.getAllByRole("region", { name: "You" });
+    expect(regions).toHaveLength(rig.snapshot.runs.length);
+    for (const run of rig.snapshot.runs) {
+      expect(screen.getAllByText(run.input.text)).toHaveLength(1);
+    }
+  });
+
+  it("shows the user's own message for a provider that never emits a user_message item", () => {
+    mountThread((snap) => ({
+      ...snap,
+      items: snap.items.filter((entry) => entry.item.type !== "user_message"),
+    }));
+    const first = screen.getAllByRole("region", { name: "You" })[0];
+    expect(first?.textContent).toContain("Find out why slow clients get disconnected.");
   });
 });

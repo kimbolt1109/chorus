@@ -21,7 +21,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
-import { buildRoutingContext, TeamPersistence } from "./teamPersistence.js";
+import { buildRoutingContext, canKeepPipelineStages, TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, TeamServicePort } from "./teamPorts.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees, cleanupThreadWorktrees } from "./teamSessionPool.js";
@@ -217,8 +217,7 @@ export class TeamService implements TeamServicePort {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
 
-    const keepsStages =
-      task.planned.topology === "pipeline" && (task.pipeline?.completedStages.length ?? 0) > 0;
+    const keepsStages = canKeepPipelineStages(task);
     await this.teardownTaskResources(run, task, { keepWorktrees: keepsStages });
     const note = params.note?.trim() ?? "";
     this.persistence.resetTaskForRetry(run.id, task.id, note);

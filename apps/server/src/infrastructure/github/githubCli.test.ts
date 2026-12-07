@@ -280,7 +280,7 @@ describe("listPullRequests", () => {
         {
           number: 7,
           title: "Add widgets",
-          state: "OPEN",
+          state: "open",
           draft: false,
           url: "https://github.com/acme/widgets/pull/7",
           headRefName: "feature",
@@ -356,7 +356,7 @@ describe("getPullRequest", () => {
     expect(detail).toMatchObject({
       number: 7,
       title: "Add widgets",
-      state: "OPEN",
+      state: "open",
       draft: true,
       body: "Adds widgets.",
       mergeable: "MERGEABLE",
@@ -367,11 +367,11 @@ describe("getPullRequest", () => {
       checks: [
         {
           name: "build",
-          status: "COMPLETED",
-          conclusion: "SUCCESS",
+          status: "completed",
+          conclusion: "success",
           url: "https://ci/1",
         },
-        { name: "lint", status: "completed", conclusion: "FAILURE", url: "https://ci/2" },
+        { name: "lint", status: "completed", conclusion: "failure", url: "https://ci/2" },
       ],
       comments: [
         {
@@ -414,6 +414,27 @@ describe("getPullRequest", () => {
     await expect(cli.getPullRequest("/repo", 7)).rejects.toThrow(
       "gh view printed unexpected pull request JSON",
     );
+  });
+
+  it("handles commit authors without a GitHub login and degrades cleanly when pr diff throws GitError", async () => {
+    const customView = JSON.stringify({
+      ...JSON.parse(VIEW_JSON),
+      commits: [
+        { oid: "deadbeef", messageHeadline: "External author", authors: [{ name: "Alice" }] },
+      ],
+    });
+    const gh = fakeToolRunner("gh", (args) => {
+      const command = args.slice(0, 2).join(" ");
+      if (command === "auth status") return { code: 0 };
+      if (command === "pr view") return { stdout: customView };
+      if (command === "pr diff") return new GitError("output exceeded limit");
+      return {};
+    });
+    const detail = await signedInCli(gh).getPullRequest("/repo", 7);
+    expect(detail.commits).toEqual([
+      { sha: "deadbeef", message: "External author", author: "Alice" },
+    ]);
+    expect(detail.files).toEqual([]);
   });
 });
 

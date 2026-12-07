@@ -36,6 +36,8 @@ export interface TerminalServiceDeps {
 
 interface OpenTerminal {
   readonly id: string;
+  /** The project the terminal was opened for, or null for a scratch thread. */
+  readonly projectId: string | null;
   /** The thread the terminal was opened for; null when it was opened for a project only. */
   readonly threadId: string | null;
   /** The folder name the shell runs in, so the Maintenance panel can name it. */
@@ -111,6 +113,7 @@ export class TerminalService implements TerminalServicePort {
     } else {
       this.sessions.set(terminalId, {
         id: terminalId,
+        projectId: params.projectId,
         threadId: params.threadId ?? null,
         label: terminalLabel(cwd),
         pty,
@@ -155,6 +158,13 @@ export class TerminalService implements TerminalServicePort {
   /** A settling thread drops the shells it no longer shows, so no idle process is left behind. */
   closeByThread(threadId: string): number {
     const bound = [...this.sessions.values()].filter((session) => session.threadId === threadId);
+    for (const session of bound) this.teardown(session);
+    return bound.length;
+  }
+
+  /** Closes every terminal opened on `projectId` (project-level or any thread in that project). */
+  closeByProject(projectId: string): number {
+    const bound = [...this.sessions.values()].filter((session) => session.projectId === projectId);
     for (const session of bound) this.teardown(session);
     return bound.length;
   }

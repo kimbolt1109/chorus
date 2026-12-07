@@ -20,6 +20,7 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import type { TeamBridge } from "./teamBridge.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
@@ -66,7 +67,7 @@ export class TeamPipelineRunner {
       onSettled();
       return;
     }
-    const choice = resolveStageAssignee(run, stage, action.assignee, this.routingCtx(run));
+    const choice = resolveStageAssignee(run, task, stage, action.assignee, this.routingCtx(run));
     if (choice.kind === "defer") return;
     if (choice.kind === "escalate") {
       this.deps.pool.escalateTask(run.id, task.id, choice.reason);
@@ -103,9 +104,22 @@ export class TeamPipelineRunner {
     assignee: ModelRef,
     signal: AbortSignal,
   ): Promise<void> {
+    let openedThreadId: string | null = null;
     try {
-      const worktree = await this.resolveWorktree(run, project, task);
-      if (signal.aborted) return;
+      const { worktree, created } = await this.resolveWorktree(run, project, task);
+      if (signal.aborted) {
+        if (created) await this.deps.pool.removeWorktreeSafely(project.path, worktree.path);
+        return;
+      }
+      // Persist the shared branch and worktree before opening the stage thread so recovery and
+      // cleanup always know where stage commits live even if thread creation fails.
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        assignee,
+        branch: worktree.branch,
+        pipeline: pipelineProgress(current, action.stageIndex, worktree),
+      }));
+
       const previousStages = (task.pipeline?.completedStages ?? []).map((record) => ({
         stageId: record.stageId,
         title: record.title,
@@ -122,13 +136,11 @@ export class TeamPipelineRunner {
         mode: clampPermissionMode("full", project.defaultMode),
         worktree,
       });
+      openedThreadId = opened.thread.id;
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
-        assignee,
         activeThreadId: opened.thread.id,
         workerThreadIds: [...current.workerThreadIds, opened.thread.id],
-        branch: worktree.branch,
-        pipeline: pipelineProgress(current, action.stageIndex, worktree),
       }));
 
       const outcome = await runStructuredTurn({
@@ -157,6 +169,8 @@ export class TeamPipelineRunner {
       });
 
       if (!outcome.ok) {
+        await this.deps.pool.closeThread(opened.thread.id);
+        openedThreadId = null;
         if (!signal.aborted) {
           this.deps.pool.escalateTask(
             run.id,
@@ -171,7 +185,11 @@ export class TeamPipelineRunner {
         worktree.path,
         `team(${run.id}): ${task.planned.id} stage ${stage.id}`,
       );
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        await this.deps.pool.closeThread(opened.thread.id);
+        openedThreadId = null;
+        return;
+      }
 
       const record: PipelineStageRecord = {
         stageId: stage.id,
@@ -184,18 +202,11 @@ export class TeamPipelineRunner {
       const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
       const completedStages = [...(latest?.pipeline?.completedStages ?? []), record];
       const final = action.stageIndex + 1 >= stages.length;
-      if (!final) {
-        await this.deps.pool.closeThread(opened.thread.id);
-        this.deps.persistence.postSystem(
-          run.id,
-          `Pipeline stage ${action.stageIndex + 1}/${stages.length} (${stage.title}) finished. The next stage continues in the same worktree.`,
-        );
-      }
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         status: final ? "awaiting_review" : "ready",
         attempts: 0,
-        assignee,
+        assignee: final ? assignee : null,
         activeThreadId: opened.thread.id,
         escalation: null,
         ...(final ? { result: combineStageResults(completedStages) } : {}),
@@ -206,7 +217,19 @@ export class TeamPipelineRunner {
           completedStages,
         ),
       }));
+      if (!final) {
+        this.deps.persistence.postSystem(
+          run.id,
+          `Pipeline stage ${action.stageIndex + 1}/${stages.length} (${stage.title}) finished. The next stage continues in the same worktree.`,
+        );
+        await this.deps.pool.closeThread(opened.thread.id);
+        openedThreadId = null;
+      }
     } catch (error) {
+      if (openedThreadId !== null) {
+        await this.deps.pool.closeThread(openedThreadId);
+        openedThreadId = null;
+      }
       if (!signal.aborted) {
         this.deps.pool.escalateTask(
           run.id,
@@ -218,32 +241,67 @@ export class TeamPipelineRunner {
   }
 
   /**
-   * Reuses the stage worktree from the task's own progress, reattaches it to the task branch when
-   * only the directory is gone, and otherwise creates both for the first stage.
+   * Reuses the stage worktree from the task's own progress (resetting dirty leftovers from an
+   * aborted attempt), reattaches it to the task branch when only the directory is gone, and
+   * otherwise creates both for the first stage. The reset is destructive, so it only runs on a
+   * directory git lists as a worktree of this project on the task branch; any other directory
+   * (even one inside some other work tree) is treated as missing and never touched.
    */
   private async resolveWorktree(
     run: TeamRun,
     project: Project,
     task: TeamTask,
-  ): Promise<StageWorktree> {
+  ): Promise<{ worktree: StageWorktree; created: boolean }> {
     const baseRef = task.pipeline?.baseRef ?? run.baseRef ?? "HEAD";
     const existingPath = task.pipeline?.worktreePath ?? null;
     if (
       existingPath !== null &&
       task.branch !== null &&
-      (await this.deps.git.isRepository(existingPath))
+      (await this.deps.git.isRepository(existingPath)) &&
+      (await this.isTaskWorktree(project.path, existingPath, task.branch))
     ) {
-      return { path: existingPath, branch: task.branch, baseRef };
+      await this.deps.git.resetWorktreeClean?.(existingPath);
+      return { worktree: { path: existingPath, branch: task.branch, baseRef }, created: false };
     }
     if (task.branch !== null) {
       const { branches } = await this.deps.git.branches(project.path);
       if (branches.includes(task.branch)) {
-        return this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "", {
+        await this.pruneBranchWorktree(project.path, task.branch, existingPath);
+        const worktree = await this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "", {
           existingBranch: task.branch,
         });
+        return { worktree, created: true };
       }
     }
-    return this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "");
+    const worktree = await this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "");
+    return { worktree, created: true };
+  }
+
+  private async isTaskWorktree(
+    projectPath: string,
+    worktreePath: string,
+    branch: string,
+  ): Promise<boolean> {
+    const listed = await this.deps.git.listWorktrees(projectPath).catch(() => []);
+    const key = worktreePathKey(worktreePath);
+    return listed.some((info) => info.branch === branch && worktreePathKey(info.path) === key);
+  }
+
+  private async pruneBranchWorktree(
+    projectPath: string,
+    branch: string,
+    existingPath: string | null,
+  ): Promise<void> {
+    if (existingPath !== null) {
+      await this.deps.pool.removeWorktreeSafely(projectPath, existingPath);
+    }
+    const listed = await this.deps.git.listWorktrees(projectPath).catch(() => []);
+    for (const info of listed) {
+      if (info.branch !== branch) continue;
+      if (!(await this.deps.git.isRepository(info.path))) {
+        await this.deps.pool.removeWorktreeSafely(projectPath, info.path);
+      }
+    }
   }
 
   private routingCtx(run: TeamRun): RoutingContext {
@@ -261,18 +319,24 @@ export class TeamPipelineRunner {
  */
 export function resolveStageAssignee(
   run: TeamRun,
+  task: TeamTask,
   stage: PipelineStage,
   scheduled: ModelRef,
   ctx: RoutingContext,
 ):
   { kind: "ready"; assignee: ModelRef } | { kind: "defer" } | { kind: "escalate"; reason: string } {
-  const prefs = workerPreferences(run.options.routing, stage);
-  if (profileHeadroom(scheduled.profileId, ctx, scheduled.model) === "available") {
+  const prefs = workerPreferences(run.options.routing, stage, task.assignee);
+  const scheduledHeadroom = profileHeadroom(scheduled.profileId, ctx, scheduled.model);
+  if (scheduledHeadroom === "available") {
     return { kind: "ready", assignee: scheduled };
   }
-  const alternate = pickAssignee(prefs, ctx);
+  const prevProfile = task.pipeline?.completedStages.at(-1)?.assignee.profileId;
+  const alternate = pickAssignee(prefs, ctx, prevProfile === undefined ? [] : [prevProfile]);
   if (alternate !== null) return { kind: "ready", assignee: alternate };
-  if (prefs.some((ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "busy")) {
+  if (
+    scheduledHeadroom === "busy" ||
+    prefs.some((ref) => profileHeadroom(ref.profileId, ctx, ref.model) === "busy")
+  ) {
     return { kind: "defer" };
   }
   return {

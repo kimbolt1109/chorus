@@ -220,7 +220,8 @@
   read orange/amber. Dark first, then the light overrides at higher specificity
   so the order the two stylesheets load in never matters.
 */
-:root[data-colorblind-diff="true"] {
+:root[data-colorblind-diff="true"],
+:root[data-theme="dark"][data-colorblind-diff="true"] {
   --diff-add-bg: rgb(56 132 255 / 0.14);
   --diff-add-gutter: rgb(56 132 255 / 0.26);
   --diff-add-word: rgb(56 132 255 / 0.38);

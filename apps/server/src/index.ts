@@ -13,6 +13,7 @@ import {
 } from "@chorus/core";
 
 import { createHttpServer, type HttpServerDeps } from "@/api/httpServer.js";
+import { createPreviewHttpServer } from "@/api/previewRoutes.js";
 import {
   buildPairingUrls,
   getBoundAddress,
@@ -185,6 +186,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     unitOfWork,
     threads,
     checkRunner,
+    platform: process.platform,
     policy: webhookPolicy,
     clock,
     newId,
@@ -214,14 +216,31 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     newId,
   });
 
-  const ownPort = (): number | null => getBoundAddress(httpRef.server)?.port ?? null;
+  const previewHttpRef: { server: Server | null } = { server: null };
+  const ownPorts = (): ReadonlySet<number> => {
+    const ports = new Set<number>();
+    const primary = getBoundAddress(httpRef.server)?.port;
+    if (primary !== undefined) ports.add(primary);
+    const remote = remoteRef.manager?.address()?.port;
+    if (remote !== undefined) ports.add(remote);
+    const previewPort = getBoundAddress(previewHttpRef.server)?.port;
+    if (previewPort !== undefined) ports.add(previewPort);
+    return ports;
+  };
+  const previewOrigin = (): string | null => {
+    const port = getBoundAddress(previewHttpRef.server)?.port;
+    return port === undefined ? null : `http://127.0.0.1:${port}`;
+  };
   const preview = new PreviewService({
     proxy: createLoopbackProxy(),
-    scanner: createLocalServerScanner({ env: config.env, ownPort }),
+    scanner: createLocalServerScanner({ env: config.env, ownPorts }),
     clock,
     newId,
-    ownPort,
+    ownPorts,
+    previewOrigin,
   });
+  const previewHttp = createPreviewHttpServer({ auth, preview, audience: "isolated", logger });
+  previewHttpRef.server = previewHttp.server;
 
   const terminals = new TerminalService({
     spawner: createNodePtySpawner({ env: config.env, logger }),
@@ -254,7 +273,17 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const rpcProjects: ProjectServicePort = {
     addProject: (params) => projects.addProject(params),
     updateProject: (params) => projects.updateProject(params),
-    removeProject: (params) => projects.removeProject(params),
+    removeProject: (params) => {
+      const threadsInProject = store
+        .listThreads({ projectId: params.projectId, includeArchived: true })
+        .filter((thread) => !thread.scratch);
+      const result = projects.removeProject(params);
+      terminals.closeByProject(params.projectId);
+      for (const thread of threadsInProject) {
+        terminals.closeByThread(thread.id);
+      }
+      return result;
+    },
     listProjects: () => projects.listProjects(),
     resolveCwd: (projectId, threadId) => projects.resolveCwd(projectId, threadId),
     searchFiles: (params) => projects.searchFiles(params),
@@ -271,7 +300,14 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           await manager.sync(next.remote);
         }
         try {
-          return projects.updatePreferences(params);
+          const updated = projects.updatePreferences(params);
+          if (
+            options.startBackgroundWork !== false &&
+            previous.performanceProfile !== updated.performanceProfile
+          ) {
+            providers.startPolling(QUOTA_POLL_INTERVAL_MS[updated.performanceProfile]);
+          }
+          return updated;
         } catch (error) {
           if (changedRemote && manager !== null) {
             await manager.sync(previous.remote).catch((rollbackError: unknown) => {
@@ -341,6 +377,11 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   http.server.once("listening", () => {
     if (shuttingDown) return;
 
+    previewHttp.server.once("error", (error) => {
+      logger.warn("failed to start isolated preview listener", { error });
+    });
+    previewHttp.listen(0, "127.0.0.1");
+
     const initialRemote = projects.getPreferences().remote;
     if (initialRemote.enabled) {
       startupRemoteSync = remoteListener.sync(initialRemote).catch((error: unknown) => {
@@ -361,6 +402,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       schedules.recoverOnStartup();
       schedules.startTimers();
       usage.pruneExpired();
+      usage.startTimers();
       providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
       providers.probeEnabledInBackground();
     }
@@ -376,6 +418,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         try {
           await startupRemoteSync.catch(() => undefined);
           await preferencesQueue.catch(() => undefined);
+          usage.stopTimers();
           await providers.close();
           await teams.shutdown();
           await schedules.shutdown();
@@ -384,6 +427,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           terminals.shutdown();
           liveOutput.shutdown();
           await remoteListener.close();
+          await previewHttp.close();
           await http.close();
         } finally {
           store.close();

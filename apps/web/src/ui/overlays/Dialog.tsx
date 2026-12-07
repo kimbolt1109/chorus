@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { isOwnKeyEvent } from "@/lib/keyboard";
+
 import "./Dialog.css";
 
 const TAB_STOPS = "button, input, select, textarea, a[href], [tabindex], [contenteditable]";
@@ -57,7 +59,7 @@ export function Dialog({
   }, []);
 
   function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (!isOwnKeyEvent(event) || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onDismiss();

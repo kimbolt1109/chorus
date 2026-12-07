@@ -55,6 +55,7 @@ export function ThreadView({
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const announced = useRef<Set<string>>(new Set());
   const primed = useRef(false);
+  const previousAnnouncementMode = useRef(preferences.announcements);
 
   const thread = data?.thread ?? shell?.threads.find((entry) => entry.id === threadId) ?? null;
   const fallbackProvider = shell?.providers.find((entry) => entry.profile.id === thread?.profileId);
@@ -85,20 +86,29 @@ export function ThreadView({
   // Announce changes politely: status first, then messages or tools, never reasoning.
   useEffect(() => {
     if (data === null) return;
+    const modeChanged = previousAnnouncementMode.current !== preferences.announcements;
+    previousAnnouncementMode.current = preferences.announcements;
     const batch = collectAnnouncements(
       { runs: data.runs, items: data.items, requests: data.requests },
       preferences.announcements,
       announced.current,
     );
     announced.current = batch.seen;
-    if (!primed.current) {
+    if (!primed.current || modeChanged) {
       primed.current = true;
       return;
     }
     if (batch.messages.length > 0) setLiveAnnouncement(batch.messages.join(" "));
   }, [data, preferences.announcements]);
 
-  useCommandShortcut("chat.find", () => setFinding(true), { global: true });
+  useCommandShortcut("chat.find", () => setFinding(true), { global: true, allowInModal: false });
+  useCommandShortcut(
+    "thread.stop",
+    () => {
+      if (busy) void interrupt();
+    },
+    { global: true, allowInModal: false, enabled: busy },
+  );
 
   function onScroll() {
     const element = scroller.current;
@@ -235,7 +245,9 @@ export function ThreadView({
 
       <WorktreeHealthNotice
         threadId={threadId}
-        hasWorktree={thread !== null && thread.worktree !== null}
+        worktreeKey={
+          thread?.worktree ? `${thread.worktree.path}\u0000${thread.worktree.branch}` : null
+        }
       />
 
       <div

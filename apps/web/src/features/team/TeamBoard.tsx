@@ -204,7 +204,9 @@ export function TaskCard({
       ? `best of ${task.planned.n ?? 2}`
       : task.planned.topology === "debate"
         ? "debate"
-        : null;
+        : task.planned.topology === "pipeline"
+          ? `pipeline · ${task.planned.stages?.length ?? 0}`
+          : null;
 
   const footStatus =
     task.status === "pending" && task.planned.dependsOn.length > 0

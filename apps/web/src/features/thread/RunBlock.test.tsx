@@ -42,14 +42,18 @@ const FAILED_TOOL: TurnItem = {
   title: "missing.ts",
 };
 
-function group(items: TurnItem[]): { run: Run; items: ThreadItem[] } {
-  return { run: RUN, items: items.map((item) => ({ runId: RUN.id, item })) };
+function group(items: TurnItem[], run: Run = RUN): { run: Run; items: ThreadItem[] } {
+  return { run, items: items.map((item) => ({ runId: run.id, item })) };
 }
 
-function mount(items: TurnItem[], toolDisplay: "all" | "hide_successful" | "hide_all" | "zen") {
+function mount(
+  items: TurnItem[],
+  toolDisplay: "all" | "hide_successful" | "hide_all" | "zen",
+  run: Run = RUN,
+) {
   render(
     <RunBlock
-      group={group(items)}
+      group={group(items, run)}
       threadId="t1"
       providers={undefined}
       fallbackProvider={undefined}
@@ -112,5 +116,92 @@ describe("RunBlock tool display modes", () => {
     expect(screen.queryByText("readme.ts")).toBeNull();
     expect(screen.getByText("Final answer")).toBeTruthy();
     expect(screen.getByText("Rate limited")).toBeTruthy();
+  });
+
+  it("keeps a proposed plan in zen alongside the final assistant message", () => {
+    mount(
+      [
+        assistant("a1", "First draft"),
+        TOOL,
+        { id: "plan-1", type: "proposed_plan", status: "completed", markdown: "Ship the cache" },
+        assistant("a2", "Final answer"),
+      ],
+      "zen",
+    );
+    expect(screen.getByRole("region", { name: "Proposed plan" })).toBeTruthy();
+    expect(screen.getByText("Ship the cache")).toBeTruthy();
+    expect(screen.getByText("Final answer")).toBeTruthy();
+    expect(screen.queryByText("First draft")).toBeNull();
+    expect(screen.queryByText("readme.ts")).toBeNull();
+  });
+
+  it("renders the run's own input as the user message when the adapter emitted no user item", () => {
+    mount([assistant("a1", "Replay echo.")], "all");
+    const region = screen.getByRole("region", { name: "You" });
+    expect(region.textContent).toContain("do the thing");
+    expect(region.querySelectorAll(".user-msg")).toHaveLength(1);
+    expect(screen.getByText("Replay echo.")).toBeTruthy();
+  });
+
+  it("shows the user message first, before the agent's items", () => {
+    mount([assistant("a1", "Replay echo.")], "all");
+    const sections = [...document.querySelectorAll(".run > section")].map((node) =>
+      node.getAttribute("aria-label"),
+    );
+    expect(sections).toEqual(["You", "Assistant"]);
+  });
+
+  it("renders a user_message item exactly once and never adds a copy from run.input", () => {
+    mount(
+      [
+        {
+          id: "u1",
+          type: "user_message",
+          status: "completed",
+          text: "do the thing",
+          attachments: [],
+        },
+        assistant("a1", "Done."),
+      ],
+      "all",
+    );
+    expect(screen.getAllByRole("region", { name: "You" })).toHaveLength(1);
+    expect(screen.getAllByText("do the thing")).toHaveLength(1);
+  });
+
+  it("renders an attachment-only input", () => {
+    const run: Run = {
+      ...RUN,
+      input: {
+        text: "",
+        attachments: [
+          {
+            id: "att-1",
+            kind: "file",
+            name: "notes.txt",
+            mime: "text/plain",
+            bytes: 2048,
+            path: "C:/uploads/notes.txt",
+          },
+        ],
+      },
+    };
+    mount([assistant("a1", "Read it.")], "all", run);
+    const region = screen.getByRole("region", { name: "You" });
+    expect(region.textContent).toContain("notes.txt");
+    expect(region.querySelector(".user-msg")).toBeNull();
+  });
+
+  it("renders no user message for a run with an empty input and no user item", () => {
+    mount([assistant("a1", "Hello.")], "all", { ...RUN, input: { text: "  ", attachments: [] } });
+    expect(screen.queryByRole("region", { name: "You" })).toBeNull();
+  });
+
+  it("keeps the user message in zen and hide_all modes", () => {
+    mount([assistant("a1", "Final.")], "zen");
+    expect(screen.getByRole("region", { name: "You" })).toBeTruthy();
+    cleanup();
+    mount([assistant("a1", "Final.")], "hide_all");
+    expect(screen.getByRole("region", { name: "You" })).toBeTruthy();
   });
 });

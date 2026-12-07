@@ -8,6 +8,7 @@ import {
 } from "@chorus/core";
 
 import type { Store, UsageRecord } from "@/domain/persistence/store.js";
+import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { estimateCostUsd, priceForModel } from "./modelPricing.js";
 import type { UsageHistoryPort } from "./usagePort.js";
@@ -26,11 +27,17 @@ export interface UsageHistoryServiceDeps {
   store: Store;
   preferences: () => Preferences;
   clock: () => string;
+  logger?: Logger;
 }
 
 /** Reads the settled-turn usage records and reports them as tokens, cache hit rate and cost. */
 export class UsageHistoryService implements UsageHistoryPort {
-  constructor(private readonly deps: UsageHistoryServiceDeps) {}
+  private pruneTimer: NodeJS.Timeout | null = null;
+  private readonly logger: Logger;
+
+  constructor(private readonly deps: UsageHistoryServiceDeps) {
+    this.logger = deps.logger ?? getLogger("usage.history");
+  }
 
   getHistory(params: RpcParams<"usage.history">): UsageHistory {
     const sinceIso = this.sinceIso(params.range);
@@ -44,6 +51,24 @@ export class UsageHistoryService implements UsageHistoryPort {
       Date.parse(clock()) - preferences().usageRetentionDays * DAY_MS,
     ).toISOString();
     return store.transaction((tx) => tx.pruneUsageRecords(cutoff));
+  }
+
+  startTimers(intervalMs = DAY_MS): void {
+    this.stopTimers();
+    this.pruneTimer = setInterval(() => {
+      try {
+        this.pruneExpired();
+      } catch (error: unknown) {
+        this.logger.warn("usage prune failed", { error });
+      }
+    }, intervalMs);
+    this.pruneTimer.unref();
+  }
+
+  stopTimers(): void {
+    if (this.pruneTimer === null) return;
+    clearInterval(this.pruneTimer);
+    this.pruneTimer = null;
   }
 
   private sinceIso(range: UsageRange): string {
@@ -120,7 +145,12 @@ function aggregate(
     totalInputTokens,
     totalOutputTokens,
     totalCachedInputTokens,
-    cacheHitRate: totalInputTokens > 0 ? totalCachedInputTokens / totalInputTokens : 0,
+    cacheHitRate:
+      totalInputTokens > 0
+        ? Math.min(1, totalCachedInputTokens / totalInputTokens)
+        : totalCachedInputTokens > 0
+          ? 1
+          : 0,
     estimatedCostUsd,
     byModel: [...models.values()].sort(
       (left, right) =>

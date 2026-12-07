@@ -129,6 +129,13 @@ export async function abortMerge(git: ToolRunner, cwd: string): Promise<void> {
   await git.run(["merge", "--abort"], { cwd });
 }
 
+export async function resetWorktreeClean(git: ToolRunner, cwd: string): Promise<void> {
+  if ((await headCommit(git, cwd)) !== null) {
+    await git.run(["reset", "--hard", "HEAD"], { cwd });
+  }
+  await git.run(["clean", "-fd"], { cwd });
+}
+
 async function isMergeInProgress(git: ToolRunner, cwd: string): Promise<boolean> {
   const result = await git.run(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], {
     cwd,

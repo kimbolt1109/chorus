@@ -497,7 +497,11 @@ describe("workspace lifecycle (integration)", () => {
     expect(moved.id).toBe(thread.id);
     expect(moved.projectId).toBe(projectB);
     expect(moved.worktree?.branch).toBe(branch);
-    expect(moved.worktree?.path).toBe(worktreePath);
+    expect(moved.nativeSessionId).toBeNull();
+    const movedPath = moved.worktree?.path ?? "";
+    expect(movedPath).not.toBe("");
+    expect(existsSync(movedPath)).toBe(true);
+    expect(existsSync(worktreePath)).toBe(false);
 
     const history = await client.call("threads.history", {
       threadId: thread.id,
@@ -506,28 +510,75 @@ describe("workspace lifecycle (integration)", () => {
     });
     expect(history.runs.map((entry) => entry.id)).toContain(run.runId);
 
-    rmSync(worktreePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    rmSync(movedPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     const missing = await client.waitFor(async () => {
       const healthAfterDelete = await client.call("threads.worktreeHealth", {
         threadId: thread.id,
       });
       return healthAfterDelete.status === "missing_dir" ? healthAfterDelete : null;
     }, "the missing worktree directory");
-    expect(missing.path).toBe(worktreePath);
+    expect(missing.path).toBe(movedPath);
 
     const recovered = await client.call("threads.recoverWorktree", {
       threadId: thread.id,
       strategy: "recreate",
     });
-    expect(recovered.worktree?.path).toBe(worktreePath);
+    expect(recovered.worktree?.path).toBe(movedPath);
     expect(recovered.worktree?.branch).toBe(branch);
-    expect(existsSync(worktreePath)).toBe(true);
+    expect(existsSync(movedPath)).toBe(true);
 
     const git = createWorkspaceForTests();
-    expect(await git.isRepository(worktreePath)).toBe(true);
-    expect((await git.branches(worktreePath)).current).toBe(branch);
+    expect(await git.isRepository(movedPath)).toBe(true);
+    expect((await git.branches(movedPath)).current).toBe(branch);
     const restored = await client.call("threads.worktreeHealth", { threadId: thread.id });
     expect(restored.status).toBe("ok");
+    await harness.close();
+  }, 30_000);
+
+  it("preserves a shared source worktree when moving one sibling thread to another project", async () => {
+    const harness = await startHarness();
+    const { client, projectA, projectB } = harness;
+
+    const first = await client.call("threads.create", {
+      projectId: projectA,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "full",
+      title: "Shared owner",
+      worktree: {},
+    });
+    const sharedPath = first.worktree?.path ?? "";
+    expect(existsSync(sharedPath)).toBe(true);
+
+    const sibling = await client.call("threads.create", {
+      projectId: projectA,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "full",
+      title: "Shared sibling",
+      worktree: { reuseFromThreadId: first.id },
+    });
+    expect(sibling.worktree?.path).toBe(sharedPath);
+
+    const moved = await client.call("threads.move", {
+      threadId: sibling.id,
+      targetProjectId: projectB,
+      keepWorktreeBranch: true,
+    });
+    expect(moved.projectId).toBe(projectB);
+    expect(moved.worktree?.path).not.toBe(sharedPath);
+    expect(existsSync(sharedPath)).toBe(true);
+    expect(existsSync(moved.worktree?.path ?? "")).toBe(true);
+
+    const ownerHealth = await client.call("threads.worktreeHealth", { threadId: first.id });
+    expect(ownerHealth.status).toBe("ok");
+
+    const detached = await client.call("threads.recoverWorktree", {
+      threadId: moved.id,
+      strategy: "detach_to_project",
+    });
+    expect(detached.worktree).toBeNull();
+    expect(detached.nativeSessionId).toBeNull();
     await harness.close();
   }, 30_000);
 });

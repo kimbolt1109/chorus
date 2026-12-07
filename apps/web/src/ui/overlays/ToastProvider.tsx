@@ -47,6 +47,7 @@ export function ToastProvider({
     const id = nextId.current++;
     const dismiss = () => setQueue((entries) => entries.filter((entry) => entry.id !== id));
     setQueue((entries) => [...entries, { id, message, dismiss }]);
+    return dismiss;
   }, []);
   const visible = queue.slice(0, 3);
 

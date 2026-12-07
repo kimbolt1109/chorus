@@ -258,8 +258,8 @@ export function MaintenanceSection({
           <p className="faint">No log lines yet.</p>
         ) : (
           <ul className="maint__logs">
-            {diagnostics.recentLogs.map((entry) => (
-              <li key={entry.t + entry.msg}>
+            {diagnostics.recentLogs.map((entry, index) => (
+              <li key={`${entry.t}-${index}`}>
                 <time className="num faint">{entry.t.slice(11, 19)}</time>
                 <Badge mono>{entry.level}</Badge>
                 <span className="maint__log-name truncate">{entry.name}</span>

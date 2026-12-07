@@ -191,7 +191,12 @@ export function PlanGate({
                   const assigneeValue = assignee ? `${assignee.profileId}|${assignee.model}` : "";
                   const hasAssignee = modelChoices.some((opt) => opt.value === assigneeValue);
                   const suggested = pickAssignee(
-                    workerPreferences(options.routing, planned),
+                    workerPreferences(
+                      options.routing,
+                      planned.topology === "pipeline" && planned.stages?.[0] !== undefined
+                        ? planned.stages[0]
+                        : planned,
+                    ),
                     routing,
                   );
                   const isExpanded = expandedId === planned.id;

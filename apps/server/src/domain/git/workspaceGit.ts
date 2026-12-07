@@ -97,6 +97,8 @@ export interface WorkspaceGit {
   /** --no-ff; on conflict the merge stays in progress for a resolver. */
   merge(cwd: string, branch: string, message: string): Promise<MergeResult>;
   abortMerge(cwd: string): Promise<void>;
+  /** Discards uncommitted tracked edits and untracked files back to HEAD (for stage retries). */
+  resetWorktreeClean?(cwd: string): Promise<void>;
   branches(cwd: string): Promise<{ current: string | null; branches: string[] }>;
   /**
    * Pushes only the current branch, whatever push.default says, and only to a remote branch of the

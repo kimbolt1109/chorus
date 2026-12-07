@@ -54,20 +54,30 @@ export class HumanQueue {
     });
   }
 
-  /** Writes the answer and the run transition; returns false when the run was rejected. */
-  answer(answered: HumanQuestion, rejected: boolean): boolean {
+  /**
+   * Writes the answer and the run transition in one transaction.
+   * Returns `"resume"` when more steps remain, or `"completed"` / `"rejected"` when the run ended.
+   */
+  answer(answered: HumanQuestion, rejected: boolean): "resume" | "completed" | "rejected" {
     const now = this.clock();
     const output = answerOutput(answered.answer ?? "", answered.reason);
+    let outcome: "resume" | "completed" | "rejected" = rejected ? "rejected" : "resume";
     this.unitOfWork.run((tx) => {
       tx.putHumanQuestion(answered);
       emitQuestion(tx, answered);
       const current = tx.getWorkflowRun(answered.workflowRunId);
-      if (current === null) return;
+      if (current === null) {
+        outcome = "completed";
+        return;
+      }
+      const nextIndex = rejected ? current.stepIndex : current.stepIndex + 1;
+      const done = !rejected && nextIndex >= current.stepStates.length;
+      if (done) outcome = "completed";
       const next: WorkflowRun = {
         ...current,
-        status: rejected ? "cancelled" : "running",
+        status: rejected ? "cancelled" : done ? "completed" : "running",
         failure: null,
-        stepIndex: rejected ? current.stepIndex : current.stepIndex + 1,
+        stepIndex: nextIndex,
         updatedAt: now,
         stepStates: current.stepStates.map((state, index) => {
           if (index !== current.stepIndex) return state;
@@ -79,7 +89,7 @@ export class HumanQueue {
       tx.putWorkflowRun(next);
       emitRun(tx, next);
     });
-    return !rejected;
+    return outcome;
   }
 
   /** Every question still open for a run, for cancellation. */

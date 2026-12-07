@@ -124,25 +124,45 @@ export function parsePatchFiles(output: string, limits: DiffOptions = {}): DiffF
 }
 
 function entryOfPatch(patch: string): DiffEntry {
-  const path = pathOfPatch(patch);
-  const additions = countLines(patch, "+");
-  const deletions = countLines(patch, "-");
+  const { header, hunks } = splitHeaderAndHunks(patch);
+  const path = pathOfPatch(header);
+  const kind = kindOfPatch(header);
+  const oldPath = kind === "rename" ? oldPathOfPatch(header) : undefined;
+  const additions = countLines(hunks, "+");
+  const deletions = countLines(hunks, "-");
   return {
     path,
-    kind: kindOfPatch(patch),
+    ...(oldPath !== undefined && oldPath !== "" ? { oldPath } : {}),
+    kind,
     additions,
     deletions,
-    binary: /^Binary files .* differ$/m.test(patch),
+    binary: /^Binary files .* differ$/m.test(header) || /^GIT binary patch$/m.test(header),
   };
 }
 
-function pathOfPatch(patch: string): string {
-  const added = /^\+\+\+ (.+)$/m.exec(patch)?.[1];
+function splitHeaderAndHunks(patch: string): { header: string; hunks: string } {
+  const match = /^@@ /m.exec(patch);
+  if (match === null) return { header: patch, hunks: "" };
+  return { header: patch.slice(0, match.index), hunks: patch.slice(match.index) };
+}
+
+function pathOfPatch(header: string): string {
+  const renameTo = /^rename to (.+)$/m.exec(header)?.[1];
+  if (renameTo !== undefined) return stripPathPrefix(renameTo, "b/");
+  const added = /^\+\+\+ (.+)$/m.exec(header)?.[1];
   if (added !== undefined && added !== "/dev/null") return stripPathPrefix(added, "b/");
-  const removed = /^--- (.+)$/m.exec(patch)?.[1];
+  const removed = /^--- (.+)$/m.exec(header)?.[1];
   if (removed !== undefined && removed !== "/dev/null") return stripPathPrefix(removed, "a/");
-  const header = /^diff --git (.+) (.+)$/m.exec(patch)?.[2];
-  return header === undefined ? "" : stripPathPrefix(header, "b/");
+  const gitHeader = /^diff --git (.+) (.+)$/m.exec(header)?.[2];
+  return gitHeader === undefined ? "" : stripPathPrefix(gitHeader, "b/");
+}
+
+function oldPathOfPatch(header: string): string | undefined {
+  const renameFrom = /^rename from (.+)$/m.exec(header)?.[1];
+  if (renameFrom !== undefined) return stripPathPrefix(renameFrom, "a/");
+  const removed = /^--- (.+)$/m.exec(header)?.[1];
+  if (removed !== undefined && removed !== "/dev/null") return stripPathPrefix(removed, "a/");
+  return undefined;
 }
 
 function stripPathPrefix(value: string, prefix: string): string {
@@ -150,40 +170,60 @@ function stripPathPrefix(value: string, prefix: string): string {
   return unquoted.startsWith(prefix) ? unquoted.slice(prefix.length) : unquoted;
 }
 
-/** git C-quotes a path with spaces or non-ASCII bytes; `\t`, `\n`, `\"` and octal escapes are undone. */
+/** git C-quotes a path with spaces or non-ASCII UTF-8 bytes; octal sequences are decoded as UTF-8 bytes. */
 function unquoteGitPath(value: string): string {
   if (!value.startsWith('"') || !value.endsWith('"') || value.length < 2) return value;
   const inner = value.slice(1, -1);
-  return inner.replace(
-    /\\(?:([0-7]{1,3})|(.))/g,
-    (match, octal: string | undefined, char: string) =>
-      octal !== undefined
-        ? String.fromCharCode(Number.parseInt(octal, 8))
-        : unescapeGitChar(char ?? match),
-  );
+  const bytes: number[] = [];
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i] ?? "";
+    if (ch === "\\" && i + 1 < inner.length) {
+      const octal = /^[0-7]{1,3}/.exec(inner.slice(i + 1))?.[0];
+      if (octal !== undefined) {
+        bytes.push(Number.parseInt(octal, 8) & 0xff);
+        i += octal.length;
+        continue;
+      }
+      const next = inner[i + 1] ?? "";
+      i += 1;
+      for (const byte of Buffer.from(unescapeGitChar(next), "utf8")) bytes.push(byte);
+      continue;
+    }
+    for (const byte of Buffer.from(ch, "utf8")) bytes.push(byte);
+  }
+  return Buffer.from(bytes).toString("utf8");
 }
 
 function unescapeGitChar(char: string): string {
   if (char === "t") return "\t";
   if (char === "n") return "\n";
   if (char === "r") return "\r";
+  if (char === "b") return "\b";
+  if (char === "f") return "\f";
+  if (char === "a") return "\x07";
+  if (char === "v") return "\x0b";
   return char;
 }
 
-function countLines(patch: string, marker: "+" | "-"): number {
+function countLines(hunks: string, marker: "+" | "-"): number {
+  if (hunks === "") return 0;
   let count = 0;
-  for (const line of patch.split("\n")) {
-    if (!line.startsWith(marker)) continue;
-    if (line.startsWith(`${marker}${marker}${marker}`)) continue;
-    count += 1;
+  let inHunk = false;
+  for (const line of hunks.split("\n")) {
+    if (line.startsWith("@@ ")) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith(marker)) count += 1;
   }
   return count;
 }
 
-function kindOfPatch(patch: string): DiffKind {
-  if (/^new file mode /m.test(patch) || /^--- \/dev\/null$/m.test(patch)) return "add";
-  if (/^deleted file mode /m.test(patch) || /^\+\+\+ \/dev\/null$/m.test(patch)) return "delete";
-  if (/^rename from /m.test(patch)) return "rename";
+function kindOfPatch(header: string): DiffKind {
+  if (/^new file mode /m.test(header) || /^--- \/dev\/null$/m.test(header)) return "add";
+  if (/^deleted file mode /m.test(header) || /^\+\+\+ \/dev\/null$/m.test(header)) return "delete";
+  if (/^rename from /m.test(header)) return "rename";
   return "modify";
 }
 

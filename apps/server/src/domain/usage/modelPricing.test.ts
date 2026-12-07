@@ -58,4 +58,18 @@ describe("estimateCostUsd", () => {
 
     expect(cost).toBeCloseTo(0.00015, 10);
   });
+
+  it("bills fresh input for a Claude-shaped turn whose input tokens include the cache reads", () => {
+    // 1211 fresh + 3334 cache writes + 6607 cache reads, as ClaudeTokenLedger reports them.
+    const haiku = priceForModel("claude-haiku-5-5", "claude", NO_CUSTOM_PRICES);
+    const cost = estimateCostUsd(
+      { inputTokens: 11_152, outputTokens: 459, cachedInputTokens: 6_607 },
+      haiku,
+    );
+
+    expect(cost).toBeCloseTo((4_545 * 0.8 + 6_607 * 0.08 + 459 * 4) / 1_000_000, 10);
+    expect(cost).toBeGreaterThan(
+      estimateCostUsd({ inputTokens: 0, outputTokens: 459, cachedInputTokens: 6_607 }, haiku),
+    );
+  });
 });

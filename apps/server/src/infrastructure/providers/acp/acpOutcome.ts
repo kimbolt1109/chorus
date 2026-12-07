@@ -22,6 +22,11 @@ const AUTH_MESSAGE =
   /No browser is available here|sign[ -]?in|log[ -]?in|unauthori[sz]ed|authenticat/i;
 const RESOURCE_EXHAUSTED = /\bRESOURCE_EXHAUSTED\b/i;
 const FREE_USAGE_LIMIT_REACHED = /\bfree usage limit reached\b/i;
+/** "quota has been exhausted" or "exhausted your quota", inside one sentence so plain quota talk never matches. */
+const QUOTA_EXHAUSTED = /\bquota\b[^.\n]{0,60}\bexhausted\b|\bexhausted\b[^.\n]{0,60}\bquota\b/i;
+/** "will reset at 12-21 16:00:00 UTC": month-day and a UTC time, no year. */
+const QUOTA_RESET_AT = /\bwill reset at (\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{2})(?::(\d{2}))? UTC\b/i;
+const RESET_LOOKAHEAD_YEARS = 5;
 const FAILURE_CODE_MAX = 128;
 const FAILURE_MESSAGE_MAX = 4096;
 
@@ -146,7 +151,7 @@ export function outcomeForStopReason(stopReason: string, payload?: PromptResult)
 }
 
 /** Classifies the error response of a session/prompt request. */
-export function failureForPromptError(error: unknown): Failure {
+export function failureForPromptError(error: unknown, now: Date = new Date()): Failure {
   if (error instanceof ProviderError) return error.failure;
   if (error instanceof JsonRpcError) {
     if (error.code === AUTH_REQUIRED_CODE || AUTH_MESSAGE.test(error.message)) {
@@ -160,13 +165,16 @@ export function failureForPromptError(error: unknown): Failure {
     if (
       RESOURCE_EXHAUSTED.test(error.message) ||
       FREE_USAGE_LIMIT_REACHED.test(error.message) ||
+      QUOTA_EXHAUSTED.test(error.message) ||
       valueHasResourceExhausted(error.data)
     ) {
+      const resetsAt = quotaResetTime(error.message, now);
       return {
         class: "usage_limit",
         message: failureText(error.message),
         code: String(error.code),
         retryable: true,
+        ...(resetsAt === undefined ? {} : { resetsAt }),
       };
     }
     return {
@@ -183,18 +191,43 @@ export function failureForPromptError(error: unknown): Failure {
   };
 }
 
+/** The next UTC occurrence of the month-day time a quota message promises, or undefined. */
+function quotaResetTime(message: string, now: Date): string | undefined {
+  const match = QUOTA_RESET_AT.exec(message);
+  if (match === null) return undefined;
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  const hour = Number(match[3]);
+  const minute = Number(match[4]);
+  const second = Number(match[5] ?? 0);
+  for (let offset = 0; offset <= RESET_LOOKAHEAD_YEARS; offset += 1) {
+    const candidate = new Date(
+      Date.UTC(now.getUTCFullYear() + offset, month - 1, day, hour, minute, second),
+    );
+    const valid =
+      candidate.getUTCMonth() === month - 1 &&
+      candidate.getUTCDate() === day &&
+      candidate.getUTCHours() === hour &&
+      candidate.getUTCMinutes() === minute &&
+      candidate.getUTCSeconds() === second;
+    if (valid && candidate.getTime() > now.getTime()) return candidate.toISOString();
+  }
+  return undefined;
+}
+
 export function tokensFromResult(
   result: PromptResult,
   context: { used: number; size: number } | null,
 ): TokenUsage | undefined {
   const usage = result.usage;
   if (usage === undefined) return undefined;
+  const cachedRead =
+    usage.cachedReadTokens === undefined ? undefined : wholeNumber(usage.cachedReadTokens);
   const tokens: TokenUsage = {
-    inputTokens: wholeNumber(usage.inputTokens),
+    inputTokens: wholeNumber(usage.inputTokens) + (cachedRead ?? 0),
     outputTokens: wholeNumber(usage.outputTokens),
   };
-  if (usage.cachedReadTokens !== undefined)
-    tokens.cachedInputTokens = wholeNumber(usage.cachedReadTokens);
+  if (cachedRead !== undefined) tokens.cachedInputTokens = cachedRead;
   if (context !== null) {
     tokens.contextTokens = wholeNumber(context.used);
     if (context.size > 0) tokens.contextWindow = Math.trunc(context.size);

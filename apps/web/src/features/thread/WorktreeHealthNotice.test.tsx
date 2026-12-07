@@ -23,7 +23,7 @@ function mount() {
   render(
     <RpcProvider client={fixture.client}>
       <ToastProvider>
-        <WorktreeHealthNotice threadId="thread-1" hasWorktree />
+        <WorktreeHealthNotice threadId="thread-1" worktreeKey="C:/work/chorus/wt:chorus/wt" />
       </ToastProvider>
     </RpcProvider>,
   );

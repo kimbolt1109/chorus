@@ -1,4 +1,4 @@
-import type { ClientFrame } from "@chorus/core";
+import { DEFAULT_PREFERENCES, type ClientFrame } from "@chorus/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -111,4 +111,102 @@ it("archives a thread with an Undo toast and confirms Delete thread behind a des
   await user.click(within(dialog).getByRole("button", { name: "Delete thread" }));
   const deleteReq = requests("threads.delete").at(-1)!;
   expect(deleteReq.params).toEqual({ threadId: thread.id });
+});
+
+it("cycles focus between the visible regions and skips hidden focusables", async () => {
+  demo();
+  const sidebar = document.getElementById("chorus-sidebar");
+  const main = document.getElementById("main-content");
+  expect(sidebar).not.toBeNull();
+  expect(main).not.toBeNull();
+  expect(sidebar?.getAttribute("tabindex")).toBe("-1");
+  expect(document.getElementById("chorus-panel")?.getAttribute("tabindex")).toBe("-1");
+
+  const ghost = document.createElement("div");
+  ghost.hidden = true;
+  ghost.innerHTML = '<button type="button">Ghost</button>';
+  sidebar?.prepend(ghost);
+
+  fireEvent.keyDown(document.body, { key: "F6", code: "F6", ctrlKey: true });
+  expect(sidebar?.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement?.closest("[hidden]")).toBeNull();
+
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "F6",
+    code: "F6",
+    ctrlKey: true,
+  });
+  expect(main?.contains(document.activeElement)).toBe(true);
+});
+
+function answerPreferences(
+  rig: ReturnType<typeof mountWithShell>,
+  keybindings: Record<string, string | null>,
+) {
+  const request = rig.frames.find(
+    (frame) => frame.t === "req" && frame.method === "preferences.get",
+  );
+  expect(request?.t).toBe("req");
+  act(() => {
+    if (request?.t === "req") {
+      rig.socket().receive({
+        t: "res",
+        id: request.id,
+        ok: true,
+        result: { ...DEFAULT_PREFERENCES, keybindings },
+      });
+    }
+  });
+}
+
+it("shows a rebound shortcut on the sidebar buttons and in their key hints", async () => {
+  const rig = mountWithShell();
+  answerPreferences(rig, { "palette.open": "Mod+Shift+P", "sidebar.toggle": "Mod+Alt+B" });
+
+  const jump = await screen.findByRole("button", { name: /Search or jump to/ });
+  await waitFor(() => expect(jump.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+P"));
+  expect([...jump.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual([
+    "Ctrl",
+    "Shift",
+    "P",
+  ]);
+  expect(
+    screen.getByRole("button", { name: "Collapse sidebar" }).getAttribute("aria-keyshortcuts"),
+  ).toBe("Control+Alt+B");
+});
+
+it("reads a lowercase mod in a saved binding as the platform modifier everywhere", async () => {
+  const rig = mountWithShell();
+  answerPreferences(rig, { "palette.open": "mod+shift+p", "settings.open": "mod+;" });
+
+  const jump = await screen.findByRole("button", { name: /Search or jump to/ });
+  await waitFor(() => expect(jump.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+P"));
+  expect([...jump.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual([
+    "Ctrl",
+    "Shift",
+    "P",
+  ]);
+  const settings = screen.getByRole("link", { name: /Settings/ });
+  expect(settings.getAttribute("aria-keyshortcuts")).toBe("Control+;");
+  expect([...settings.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual([
+    "Ctrl",
+    ";",
+  ]);
+});
+
+it("renders no key hint and no aria-keyshortcuts for an unbound New thread command", async () => {
+  const rig = mountWithShell();
+  answerPreferences(rig, { "chat.new": null, "usage.open": null });
+
+  await waitFor(() => {
+    for (const button of screen.getAllByRole("button", { name: /^New thread/ })) {
+      expect(button.hasAttribute("aria-keyshortcuts")).toBe(false);
+      expect(button.querySelector("kbd")).toBeNull();
+    }
+  });
+  expect(screen.getAllByRole("button", { name: /^New thread/ }).length).toBeGreaterThanOrEqual(2);
+  const usage = document.querySelector<HTMLElement>('a[href="/usage"]');
+  expect(usage).not.toBeNull();
+  expect(usage?.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(usage?.querySelector("kbd")).toBeNull();
 });

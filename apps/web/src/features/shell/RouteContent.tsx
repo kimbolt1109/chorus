@@ -7,7 +7,7 @@ import { SettingsView } from "@/features/settings/SettingsView";
 import { TeamView } from "@/features/team/TeamView";
 import { ThreadView } from "@/features/thread/ThreadView";
 import { UsageView } from "@/features/usage/UsageView";
-import { platformModifier } from "@/lib/keyboard";
+import { ariaKeyShortcuts } from "@/lib/keybindings";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { EmptyState } from "@/ui/display/EmptyState";
@@ -34,11 +34,11 @@ export function RouteContent({
           <Button
             variant="primary"
             icon="plus"
-            aria-keyshortcuts={newThreadShortcut.replace("Mod", platformModifier())}
+            aria-keyshortcuts={ariaKeyShortcuts(newThreadShortcut)}
             onClick={newThread}
           >
             New thread
-            <Kbd keys={newThreadShortcut} />
+            {newThreadShortcut !== "" && <Kbd keys={newThreadShortcut} />}
           </Button>
         </EmptyState>
       );

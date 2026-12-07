@@ -1,6 +1,7 @@
 import type { GitStatus } from "@chorus/core";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { isOwnKeyEvent } from "@/lib/keyboard";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Button } from "@/ui/controls/Button";
 import { Input } from "@/ui/controls/Input";
@@ -187,7 +188,7 @@ export function GitActionsBar({
           className="git-bar__commit-form"
           onSubmit={(event) => void submitCommit(event)}
           onKeyDown={(event) => {
-            if (event.key === "Escape") setCommitOpen(false);
+            if (event.key === "Escape" && isOwnKeyEvent(event)) setCommitOpen(false);
           }}
         >
           <Input

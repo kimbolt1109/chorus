@@ -45,18 +45,57 @@ export function createLoopbackProxy(deps: LoopbackProxyDeps = {}): PreviewProxyP
         headers[name.toLowerCase()] = value;
       });
 
-      let body: Buffer;
-      try {
-        body = Buffer.from(await response.arrayBuffer());
-      } catch (error) {
-        throw transportFailure("The local preview server did not finish its response", error);
+      const contentLengthHeader = headers["content-length"];
+      if (contentLengthHeader !== undefined) {
+        const declared = Number(contentLengthHeader);
+        if (Number.isFinite(declared) && declared > maxResponseBytes) {
+          void response.body?.cancel().catch(() => undefined);
+          throw transportFailure("The local preview server answered with too much data");
+        }
       }
-      if (body.byteLength > maxResponseBytes) {
-        throw transportFailure("The local preview server answered with too much data");
-      }
+
+      const body = await readBoundedBody(response, maxResponseBytes);
       return { status: response.status, headers, body };
     },
   };
+}
+
+async function readBoundedBody(response: Response, maxResponseBytes: number): Promise<Buffer> {
+  if (response.body === null) {
+    let body: Buffer;
+    try {
+      body = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      throw transportFailure("The local preview server did not finish its response", error);
+    }
+    if (body.byteLength > maxResponseBytes) {
+      throw transportFailure("The local preview server answered with too much data");
+    }
+    return body;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > maxResponseBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw transportFailure("The local preview server answered with too much data");
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof ProviderError) throw error;
+    throw transportFailure("The local preview server did not finish its response", error);
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
 }
 
 function hasBody(method: string): boolean {

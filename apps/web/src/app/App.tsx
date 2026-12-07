@@ -113,7 +113,11 @@ function Workspace() {
     },
     { global: true, blockWhileBusy: true },
   );
-  useCommandShortcut("usage.open", openUsage, { global: true, blockWhileBusy: true });
+  useCommandShortcut("usage.open", openUsage, {
+    global: true,
+    allowInModal: false,
+    blockWhileBusy: true,
+  });
   useCommandShortcut("theme.cycle", toggleTheme, { global: true });
 
   const activeThreadId = route.name === "thread" ? route.threadId : undefined;
@@ -168,16 +172,23 @@ function Workspace() {
       id: "newTeamRun",
       title: "New team run",
       icon: "team",
-      shortcut: "Mod+Shift+N",
+      shortcut: bindingForCommand("team.new", preferences.keybindings) ?? undefined,
       run: newTeamRun,
     },
     {
       id: "theme",
       title: "Toggle theme",
       icon: theme === "dark" ? "sun" : "moon",
+      shortcut: bindingForCommand("theme.cycle", preferences.keybindings) ?? undefined,
       run: toggleTheme,
     },
-    { id: "settings", title: "Open settings", icon: "sliders", shortcut: "Mod+,", run: settings },
+    {
+      id: "settings",
+      title: "Open settings",
+      icon: "sliders",
+      shortcut: bindingForCommand("settings.open", preferences.keybindings) ?? undefined,
+      run: settings,
+    },
     {
       id: "usage",
       title: "Open usage",
@@ -185,7 +196,13 @@ function Workspace() {
       shortcut: bindingForCommand("usage.open", preferences.keybindings) ?? undefined,
       run: openUsage,
     },
-    { id: "sidebar", title: "Toggle sidebar", icon: "menu", shortcut: "Mod+B", run: toggleSidebar },
+    {
+      id: "sidebar",
+      title: "Toggle sidebar",
+      icon: "menu",
+      shortcut: bindingForCommand("sidebar.toggle", preferences.keybindings) ?? undefined,
+      run: toggleSidebar,
+    },
   ];
   const preferredProjectId =
     route.name === "thread"

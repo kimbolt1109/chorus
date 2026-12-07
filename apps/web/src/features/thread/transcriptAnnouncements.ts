@@ -61,8 +61,20 @@ export function collectAnnouncements(
       announce(`item:${item.id}:message`, `Agent: ${firstLine(item.text)}`);
       continue;
     }
-    if (mode === "everything" && item.type === "tool_call" && item.status === "completed") {
+    if (mode !== "everything" || item.status !== "completed") continue;
+    if (item.type === "tool_call") {
       announce(`item:${item.id}:tool`, `Tool ${item.toolName} finished: ${item.title}`);
+    } else if (item.type === "command") {
+      announce(`item:${item.id}:command`, `Command finished: ${firstLine(item.command)}`);
+    } else if (item.type === "file_change") {
+      const paths = item.changes.map((change) => change.path);
+      if (paths.length === 0) continue;
+      const shown = paths.slice(0, 3).join(", ");
+      const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
+      announce(
+        `item:${item.id}:file`,
+        `${paths.length === 1 ? "File" : "Files"} changed: ${shown}${more}`,
+      );
     }
   }
 

@@ -210,6 +210,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
       const previewHandled = await handlePreviewRequest(req, res, url, {
         auth: deps.auth,
         preview: deps.preview,
+        audience: "main",
         logger,
       });
       if (previewHandled) return;

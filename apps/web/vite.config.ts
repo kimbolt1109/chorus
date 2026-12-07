@@ -21,8 +21,8 @@ export default defineConfig({
       Vite 8 bundles with Rolldown, so chunking uses `output.codeSplitting`
       instead of Rollup's `manualChunks`. React, the terminal, and the shared
       core+zod layer are the modules that otherwise sit in the eager app chunk.
-      Shiki is loaded lazily per language and theme, so it stays out of these
-      groups and keeps its own on-demand chunks.
+      Shiki uses `shiki/core` + the JavaScript regex engine and loads only the
+      supported language grammars on demand, keeping every chunk under 500 kB.
     */
     rolldownOptions: {
       output: {
@@ -40,14 +40,6 @@ export default defineConfig({
         },
       },
     },
-    /*
-      The only chunk above 500 kB is Shiki's optional C++ grammar (`cpp`, about
-      785 kB minified and 58 kB gzipped), fetched only when a diff actually
-      contains C++ source. Every app, UI, and shared chunk is under 500 kB, so
-      the limit sits just above that one on-demand grammar rather than dropping
-      a supported language.
-    */
-    chunkSizeWarningLimit: 800,
   },
   test: { environment: "happy-dom", exclude: [...configDefaults.exclude, "tests/e2e/**"] },
 });

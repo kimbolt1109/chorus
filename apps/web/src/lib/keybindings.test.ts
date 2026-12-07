@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ariaKeyShortcuts,
   bindingConflicts,
   bindingForCommand,
   chordFromKeyboardEvent,
@@ -89,6 +90,25 @@ describe("evaluateWhen", () => {
     ).toBe(true);
   });
 
+  it.each([
+    "!",
+    "(terminalFocus",
+    "terminalFocus ||",
+    "terminalFocus &&",
+    "()",
+    "!(",
+    "terminalFocus)",
+  ])("rejects the malformed clause %j as false instead of mis-parsing it", (expr) => {
+    const allTrue = context(Object.fromEntries(KEYBINDING_CONTEXT_KEYS.map((key) => [key, true])));
+    expect(evaluateWhen(expr, allTrue)).toBe(false);
+    expect(evaluateWhen(expr, emptyContext)).toBe(false);
+  });
+
+  it("never reads a dangling negation as true", () => {
+    expect(evaluateWhen("!", emptyContext)).toBe(false);
+    expect(evaluateWhen("!!", emptyContext)).toBe(false);
+  });
+
   it("evaluates the shipped usage.open clause", () => {
     expect(evaluateWhen("!terminalFocus && !editableFocus", emptyContext)).toBe(true);
     expect(evaluateWhen("!terminalFocus && !editableFocus", context({ terminalFocus: true }))).toBe(
@@ -112,6 +132,25 @@ describe("binding resolution", () => {
     expect(bindingForCommand("sidebar.toggle", { "sidebar.toggle": null })).toBeNull();
   });
 
+  it("returns an override in canonical case so callers never see a lowercase Mod", () => {
+    expect(bindingForCommand("usage.open", { "usage.open": "mod+shift+u" })).toBe("Mod+Shift+U");
+    expect(bindingForCommand("usage.open", { "usage.open": "MOD+ALT+k" })).toBe("Mod+Alt+K");
+    expect(bindingForCommand("navigation.back", { "navigation.back": "Mod+[" })).toBe("Mod+[");
+    expect(bindingForCommand("focus.nextRegion", { "focus.nextRegion": "f6" })).toBe("f6");
+  });
+
+  it("builds aria-keyshortcuts with the platform modifier and nothing for an unbound command", () => {
+    expect(ariaKeyShortcuts("Mod+Shift+K")).toBe("Control+Shift+K");
+    expect(ariaKeyShortcuts("mod+shift+k")).toBe("Control+Shift+K");
+    expect(ariaKeyShortcuts(null)).toBeUndefined();
+    expect(ariaKeyShortcuts(undefined)).toBeUndefined();
+    expect(ariaKeyShortcuts("")).toBeUndefined();
+    expect(ariaKeyShortcuts("  ")).toBeUndefined();
+    vi.restoreAllMocks();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    expect(ariaKeyShortcuts("Mod+K")).toBe("Meta+K");
+  });
+
   it("keeps thread.stop unbound until the person binds it", () => {
     expect(defaultChord("thread.stop")).toBeNull();
   });
@@ -131,10 +170,16 @@ describe("bindingConflicts", () => {
   });
 
   it("reports both commands sharing one chord, ignoring case", () => {
-    const conflicts = bindingConflicts({ "usage.open": "Mod+K" });
+    const conflicts = bindingConflicts({ "usage.open": "mod+k" });
     expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]?.chord).toBe("mod+k");
     expect(conflicts[0]?.commandIds).toEqual(["palette.open", "usage.open"]);
+  });
+
+  it("labels a conflict with the human-cased chord, not the lowercased lookup key", () => {
+    expect(bindingConflicts({ "usage.open": "Mod+K" })[0]?.chord).toBe("Mod+K");
+    expect(
+      bindingConflicts({ "palette.open": "mod+shift+u", "usage.open": "MOD+SHIFT+U" }),
+    ).toEqual([{ chord: "Mod+Shift+U", commandIds: ["palette.open", "usage.open"] }]);
   });
 
   it("ignores unbound commands when checking duplicates", () => {
@@ -233,6 +278,105 @@ describe("chordFromKeyboardEvent", () => {
     ).toBe("F6");
   });
 
+  it("records the physical digit for Shift+Digit so Mod+Shift+1 is not stored as Mod+Shift+!", () => {
+    expect(
+      chordFromKeyboardEvent({
+        key: "!",
+        code: "Digit1",
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: true,
+        platform: "Win32",
+      }),
+    ).toBe("Mod+Shift+1");
+    expect(
+      chordFromKeyboardEvent({
+        key: "!",
+        code: "Digit1",
+        ctrlKey: false,
+        metaKey: true,
+        altKey: false,
+        shiftKey: true,
+        platform: "MacIntel",
+      }),
+    ).toBe("Mod+Shift+1");
+  });
+
+  it("records the physical letter when Option turns the key into a symbol", () => {
+    expect(
+      chordFromKeyboardEvent({
+        key: "\u02da",
+        code: "KeyK",
+        ctrlKey: false,
+        metaKey: true,
+        altKey: true,
+        shiftKey: false,
+        platform: "MacIntel",
+      }),
+    ).toBe("Mod+Alt+K");
+  });
+
+  it("keeps the printed letter on a non-QWERTY layout so recording matches the shortcut matcher", () => {
+    expect(
+      chordFromKeyboardEvent({
+        key: "O",
+        code: "KeyS",
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: true,
+        platform: "Win32",
+      }),
+    ).toBe("Mod+Shift+O");
+  });
+
+  it("keeps Cmd as a separate modifier beside Mod on Windows and Linux", () => {
+    expect(
+      chordFromKeyboardEvent({
+        key: "k",
+        ctrlKey: true,
+        metaKey: true,
+        altKey: false,
+        shiftKey: false,
+        platform: "Win32",
+      }),
+    ).toBe("Mod+Cmd+K");
+    expect(
+      chordFromKeyboardEvent({
+        key: "k",
+        ctrlKey: false,
+        metaKey: true,
+        altKey: false,
+        shiftKey: false,
+        platform: "Linux x86_64",
+      }),
+    ).toBe("Cmd+K");
+  });
+
+  it("keeps Ctrl as a separate modifier beside Mod on macOS", () => {
+    expect(
+      chordFromKeyboardEvent({
+        key: "k",
+        ctrlKey: true,
+        metaKey: true,
+        altKey: false,
+        shiftKey: false,
+        platform: "MacIntel",
+      }),
+    ).toBe("Mod+Ctrl+K");
+    expect(
+      chordFromKeyboardEvent({
+        key: "k",
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        platform: "MacIntel",
+      }),
+    ).toBe("Ctrl+K");
+  });
+
   it("returns null while only modifiers are held or the key is +", () => {
     expect(
       chordFromKeyboardEvent({
@@ -289,9 +433,50 @@ describe("keybindingContext and labels", () => {
     document.body.innerHTML = "";
   });
 
+  it("only counts a terminal or preview that is not inside a hidden ancestor", () => {
+    document.body.innerHTML =
+      '<aside hidden><div class="term"></div><div class="panel__preview"></div></aside>';
+    expect(keybindingContext()).toMatchObject({ terminalOpen: false, previewOpen: false });
+    document.body.innerHTML =
+      '<aside><div class="term"></div><div class="panel__preview"></div></aside>';
+    expect(keybindingContext()).toMatchObject({ terminalOpen: true, previewOpen: true });
+    document.body.innerHTML = "";
+  });
+
+  it("reads the usage page from .usage-page and ignores a hidden one", () => {
+    document.body.innerHTML = '<div class="usage-page"></div>';
+    expect(keybindingContext().usagePageOpen).toBe(true);
+    document.body.innerHTML = '<div hidden><div class="usage-page"></div></div>';
+    expect(keybindingContext().usagePageOpen).toBe(false);
+    document.body.innerHTML = '<div class="usage"></div>';
+    expect(keybindingContext().usagePageOpen).toBe(false);
+    document.body.innerHTML = "";
+  });
+
+  it("detects composer focus on the field itself and on a field inside the composer text wrapper", () => {
+    document.body.innerHTML = '<textarea class="composer__text"></textarea><textarea></textarea>';
+    document.querySelector<HTMLTextAreaElement>(".composer__text")?.focus();
+    expect(keybindingContext().composerFocus).toBe(true);
+    document.querySelector<HTMLTextAreaElement>("textarea:not(.composer__text)")?.focus();
+    expect(keybindingContext().composerFocus).toBe(false);
+    document.body.innerHTML = '<div class="composer__text"><textarea></textarea></div>';
+    document.querySelector("textarea")?.focus();
+    expect(keybindingContext().composerFocus).toBe(true);
+    document.body.innerHTML = "";
+  });
+
   it("renders the platform modifier name in the chord label", () => {
     vi.restoreAllMocks();
     vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     expect(chordLabel("Mod+Shift+U")).toBe("Cmd+Shift+U");
+  });
+
+  it("treats the Mod name case-insensitively in the chord label", () => {
+    expect(chordLabel("mod+shift+u")).toBe("Ctrl+Shift+U");
+    expect(chordLabel("MOD+k")).toBe("Ctrl+K");
+    vi.restoreAllMocks();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    expect(chordLabel("mod+alt+k")).toBe("Cmd+Alt+K");
+    expect(chordLabel("Mod+Esc")).toBe("Cmd+Esc");
   });
 });

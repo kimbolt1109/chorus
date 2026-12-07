@@ -1,23 +1,35 @@
 import { decideReview } from "../review.js";
-import { isReviewCandidate, pickReviewers } from "../routing.js";
+import { isReviewCandidate, pickReviewers, type RoutingContext } from "../routing.js";
 import type { ModelRef } from "../../provider/models.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
 import { allPrefsDepleted } from "./depletion.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { SchedulerInput, TeamAction } from "./teamActions.js";
 
+function providerIdentityForProfile(profileId: string, ctx: RoutingContext): string {
+  const profile = ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile;
+  if (profile === undefined) return profileId;
+  return profile.kind === "acp" ? `acp:${profile.flavor ?? "generic"}` : profile.kind;
+}
+
 /**
  * Pipeline tasks run several stages on different providers; review prefers a provider that did not
  * author an earlier stage when there are enough eligible providers to choose from.
  */
-function orderByUnusedProfiles(prefs: ModelRef[], task: TeamTask): ModelRef[] {
+function orderByUnusedProviders(
+  prefs: ModelRef[],
+  task: TeamTask,
+  ctx: RoutingContext,
+): ModelRef[] {
   const used = new Set(
-    (task.pipeline?.completedStages ?? []).map((stage) => stage.assignee.profileId),
+    (task.pipeline?.completedStages ?? []).map((stage) =>
+      providerIdentityForProfile(stage.assignee.profileId, ctx),
+    ),
   );
   if (used.size === 0) return prefs;
   return [
-    ...prefs.filter((ref) => !used.has(ref.profileId)),
-    ...prefs.filter((ref) => used.has(ref.profileId)),
+    ...prefs.filter((ref) => !used.has(providerIdentityForProfile(ref.profileId, ctx))),
+    ...prefs.filter((ref) => used.has(providerIdentityForProfile(ref.profileId, ctx))),
   ];
 }
 
@@ -74,7 +86,7 @@ export function startReviewRound(
 
   const reviewers = pickReviewers(
     worker,
-    orderByUnusedProfiles(routing.reviewers, task),
+    orderByUnusedProviders(routing.reviewers, task, budget.routing),
     reviewersPerTask,
     budget.routing,
   );

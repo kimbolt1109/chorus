@@ -180,6 +180,57 @@ describe("PreviewService proxy", () => {
     ).rejects.toThrow("Preview blocked redirect to non-loopback host");
   });
 
+  it.each([
+    ["http://localhost:5173/login?next=%2Fapp", "/api/preview/preview-1/login?next=%2Fapp"],
+    ["http://LOCALHOST:5173/", "/api/preview/preview-1/"],
+    ["http://[::1]:5173/dash", "/api/preview/preview-1/dash"],
+  ])(
+    "follows the redirect %s to another loopback spelling of the same server",
+    async (location, expected) => {
+      const rig = createRig({ ownPort: 4317 });
+      const session = rig.service.open({ url: "http://127.0.0.1:5173/" });
+      rig.answer(302, { location });
+
+      const proxied = await rig.service.proxy(session.id, {
+        method: "GET",
+        path: "/",
+        search: "",
+        headers: {},
+      });
+
+      expect(proxied.status).toBe(302);
+      expect(proxied.headers.location).toBe(expected);
+    },
+  );
+
+  it.each([
+    ["another loopback port", "http://localhost:3000/"],
+    ["a different scheme on the same port", "https://localhost:5173/"],
+    ["a LAN host on the same port", "http://192.168.1.20:5173/"],
+    ["an external host on the same port", "http://example.com:5173/"],
+    ["a lookalike host", "http://localhost.evil.test:5173/"],
+  ])("still blocks a redirect to %s", async (_label, location) => {
+    const rig = createRig({ ownPort: 4317 });
+    const session = rig.service.open({ url: "http://127.0.0.1:5173/" });
+    rig.answer(302, { location });
+
+    await expect(
+      rig.service.proxy(session.id, { method: "GET", path: "/", search: "", headers: {} }),
+    ).rejects.toThrow("Preview blocked redirect to non-loopback host");
+  });
+
+  it("blocks a same-port loopback redirect when that port belongs to Chorus", async () => {
+    const options: { ownPort?: number } = {};
+    const rig = createRig(options);
+    const session = rig.service.open({ url: "http://127.0.0.1:5173/" });
+    options.ownPort = 5173;
+    rig.answer(302, { location: "http://localhost:5173/api/health" });
+
+    await expect(
+      rig.service.proxy(session.id, { method: "GET", path: "/", search: "", headers: {} }),
+    ).rejects.toThrow("Preview blocked redirect to non-loopback host");
+  });
+
   it("rejects an unknown session with NotFoundError", async () => {
     const rig = createRig();
     await expect(
@@ -214,6 +265,9 @@ describe("stripChorusCookies", () => {
       cookie: "theme=dark",
     });
     expect(stripChorusCookies({ cookie: "chorus_preview=abc" })).toEqual({});
+    expect(stripChorusCookies({ cookie: "chorus_preview_iso=abc; theme=dark" })).toEqual({
+      cookie: "theme=dark",
+    });
     expect(stripChorusCookies({ accept: "*/*" })).toEqual({ accept: "*/*" });
   });
 });

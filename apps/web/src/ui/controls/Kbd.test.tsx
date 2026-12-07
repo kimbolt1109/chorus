@@ -16,3 +16,13 @@ it.each([
   render(<Kbd keys="Mod+K" />);
   expect(screen.getByText(label).tagName).toBe("KBD");
 });
+
+it("labels a lowercase mod the same as Mod", () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  render(<Kbd keys="mod+Shift+K" />);
+  expect([...document.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual([
+    "Ctrl",
+    "Shift",
+    "K",
+  ]);
+});

@@ -1,6 +1,7 @@
 import type { PullRequestDetail, RpcResult } from "@chorus/core";
 import { useEffect, useMemo, useState } from "react";
 
+import { useShell } from "@/features/sync/useShell";
 import { renderProse } from "@/features/thread/TranscriptItem";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Button } from "@/ui/controls/Button";
@@ -17,15 +18,26 @@ import "./PullRequest.css";
 type Check = RpcResult<"git.getPullRequest">["checks"][number];
 type MergeMethod = "squash" | "merge" | "rebase";
 
+const FAILED_CONCLUSIONS = new Set([
+  "failure",
+  "cancelled",
+  "error",
+  "timed_out",
+  "action_required",
+  "startup_failure",
+]);
+
 function checkIcon(check: Check): "check" | "x" | "clock" {
-  if (check.conclusion === "success") return "check";
-  if (check.conclusion === "failure" || check.conclusion === "cancelled") return "x";
+  const conclusion = check.conclusion?.toLowerCase() ?? null;
+  if (conclusion === "success") return "check";
+  if (conclusion !== null && FAILED_CONCLUSIONS.has(conclusion)) return "x";
   return "clock";
 }
 
 function stateVariant(state: string): "success" | "accent" | "outline" {
-  if (state === "open") return "success";
-  if (state === "merged") return "accent";
+  const lower = state.toLowerCase();
+  if (lower === "open") return "success";
+  if (lower === "merged") return "accent";
   return "outline";
 }
 
@@ -46,6 +58,7 @@ export function PullRequestDetail({
   onLinkedChanged?(): void;
 }) {
   const toast = useToast();
+  const shell = useShell();
   const [detail, setDetail] = useState<PullRequestDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -124,6 +137,20 @@ export function PullRequestDetail({
         number: detail.number,
         method,
       });
+      const linked = shell.data?.threads.find((entry) => entry.id === threadId)?.linkedPr ?? null;
+      if (threadId !== null && linked?.number === detail.number) {
+        await client
+          .call("git.linkPullRequest", {
+            threadId,
+            pullRequest: {
+              number: detail.number,
+              url: detail.url,
+              title: detail.title,
+              state: "merged",
+            },
+          })
+          .catch(() => undefined);
+      }
       setConfirming(false);
       toast({ kind: "success", title: "Pull request merged" });
       onLinkedChanged?.();
@@ -319,7 +346,7 @@ export function PullRequestDetail({
         <Button
           variant="primary"
           icon="git-pull-request"
-          disabled={detail.state !== "open"}
+          disabled={detail.state.toLowerCase() !== "open"}
           onClick={() => setConfirming(true)}
         >
           Merge PR

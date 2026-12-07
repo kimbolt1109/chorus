@@ -5,6 +5,7 @@ import type {
   Run,
   ThreadItem,
   ToolDisplayMode,
+  TurnItem,
 } from "@chorus/core";
 
 import type { PanelTab } from "@/features/panel/Panel";
@@ -45,6 +46,26 @@ function segmentAgentItems(entries: readonly ThreadItem[]): Segment[] {
   return segments;
 }
 
+/**
+ * The run's user message. Only some adapters emit a `user_message` item; for the
+ * rest the message lives in `run.input`, so it is rendered from there. A run that
+ * has the item never gets a second copy.
+ */
+function userMessageEntries(group: RunGroup, visibleItems: readonly ThreadItem[]): ThreadItem[] {
+  const emitted = visibleItems.filter((entry) => entry.item.type === "user_message");
+  if (emitted.length > 0) return emitted;
+  const { text, attachments } = group.run.input;
+  if (text.trim() === "" && attachments.length === 0) return [];
+  const item: TurnItem = {
+    id: `${group.run.id}:input`,
+    type: "user_message",
+    status: "completed",
+    text,
+    attachments,
+  };
+  return [{ runId: group.run.id, item }];
+}
+
 /** One run: the person's message, then what the agent did, with nested subagents & grouped tools. */
 export function RunBlock({
   group,
@@ -73,7 +94,7 @@ export function RunBlock({
 }) {
   const running = group.run.status === "running" || group.run.status === "queued";
   const visibleItems = topLevel(group.items);
-  const userMessages = visibleItems.filter((entry) => entry.item.type === "user_message");
+  const userMessages = userMessageEntries(group, visibleItems);
   const agentItems = visibleAgentItems(
     visibleItems.filter((entry) => entry.item.type !== "user_message"),
     toolDisplay,

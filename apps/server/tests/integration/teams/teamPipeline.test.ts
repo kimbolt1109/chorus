@@ -1,12 +1,12 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import { resultReply, taskFileFor } from "@/infrastructure/providers/replay/teamReplies.js";
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import type { TeamOptions, TeamPlan } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { removeTempDirs } from "@tests/support/gitRepo.js";
+import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
 
 import { startPipelineHarness, type PipelineHarness } from "./pipelineHarness.js";
 
@@ -359,5 +359,91 @@ describe("Team pipeline: one worktree, sequential stages, and stage recovery", (
     expect(
       harness.repo.git("show", `${run.integrationBranch}:${taskFileFor(TASK_ID, "polish")}`),
     ).toContain(`task ${TASK_ID} stage polish`);
+  });
+
+  it("cleans dirty leftovers and reattaches an existing branch when its worktree dir was deleted before retry", async () => {
+    const harness = await pipelineHarness([RETRIED_SECOND_OF_TWO, FAIL_SECOND_OF_TWO]);
+    const run = await harness.createRun("Run the pipeline draft and polish", teamOptions());
+    await harness.waitForRun(run.id, (current) => current.status === "awaiting_plan_approval");
+    await harness.approvePlan(run.id);
+
+    const escalated = await harness.waitForTask(
+      run.id,
+      TASK_ID,
+      (task) => task.status === "escalated",
+      90_000,
+    );
+    const oldWorktreePath = escalated.pipeline?.worktreePath ?? "";
+    expect(existsSync(oldWorktreePath)).toBe(true);
+
+    // Leave a dirty untracked file and then delete the directory without pruning git metadata.
+    writeFileSync(join(oldWorktreePath, "stray-leftover.tmp"), "dirty\n", "utf8");
+    rmSync(oldWorktreePath, { recursive: true, force: true });
+    expect(existsSync(oldWorktreePath)).toBe(false);
+
+    await harness.retryTask(run.id, TASK_ID, "Recover from missing worktree directory");
+    await harness.waitForRun(
+      run.id,
+      (current) => current.status === "awaiting_final_approval",
+      90_000,
+    );
+
+    const completed = harness.task(run.id, TASK_ID)!;
+    expect(completed.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual([
+      "draft",
+      "polish",
+    ]);
+    expect(
+      harness.repo.git("show", `${run.integrationBranch}:${taskFileFor(TASK_ID, "draft")}`),
+    ).toContain(`task ${TASK_ID} stage draft`);
+    expect(
+      harness.repo.git("show", `${run.integrationBranch}:${taskFileFor(TASK_ID, "polish")}`),
+    ).toContain(`task ${TASK_ID} stage polish`);
+  });
+
+  it("never resets a directory that git does not list as a worktree of the project, even inside another work tree", async () => {
+    const harness = await pipelineHarness([RETRIED_SECOND_OF_TWO, FAIL_SECOND_OF_TWO]);
+    const run = await harness.createRun("Run the pipeline draft and polish", teamOptions());
+    await harness.waitForRun(run.id, (current) => current.status === "awaiting_plan_approval");
+    await harness.approvePlan(run.id);
+    const escalated = await harness.waitForTask(
+      run.id,
+      TASK_ID,
+      (task) => task.status === "escalated",
+      90_000,
+    );
+    const recordedPath = escalated.pipeline?.worktreePath ?? "";
+
+    // The recorded path now names a plain directory inside somebody else's repository, holding
+    // uncommitted work that a hard reset and clean would destroy.
+    rmSync(recordedPath, { recursive: true, force: true });
+    harness.repo.git("worktree", "prune");
+    const outer = repoAt(dirname(recordedPath));
+    outer.git("init", "--quiet", "--initial-branch=main");
+    outer.git("config", "user.name", "Other User");
+    outer.git("config", "user.email", "other@example.com");
+    mkdirSync(recordedPath, { recursive: true });
+    const notes = join(recordedPath, "notes.txt");
+    writeFileSync(notes, "committed\n");
+    outer.git("add", "--", `${basename(recordedPath)}/notes.txt`);
+    outer.git("commit", "--quiet", "--message", "someone else's work");
+    writeFileSync(notes, "uncommitted edit that must survive\n");
+    writeFileSync(join(recordedPath, "scratch.tmp"), "untracked file that must survive\n");
+
+    await harness.retryTask(run.id, TASK_ID, "Resume after the worktree directory was replaced");
+    await harness.waitForRun(
+      run.id,
+      (current) => current.status === "awaiting_final_approval",
+      90_000,
+    );
+
+    expect(readFileSync(notes, "utf8")).toBe("uncommitted edit that must survive\n");
+    expect(existsSync(join(recordedPath, "scratch.tmp"))).toBe(true);
+    const completed = harness.task(run.id, TASK_ID)!;
+    expect(completed.pipeline?.worktreePath).not.toBe(recordedPath);
+    expect(completed.pipeline?.completedStages.map((stage) => stage.stageId)).toEqual([
+      "draft",
+      "polish",
+    ]);
   });
 });

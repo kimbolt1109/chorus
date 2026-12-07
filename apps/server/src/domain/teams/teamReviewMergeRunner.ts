@@ -88,6 +88,7 @@ export class TeamReviewMergeRunner {
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       status: "running",
+      attempts: current.attempts + 1,
       escalation: null,
     }));
     this.deps.pool.increment("workers", assignee.profileId);
@@ -143,7 +144,16 @@ export class TeamReviewMergeRunner {
     try {
       const workerThread =
         task.activeThreadId === null ? null : this.deps.store.getThread(task.activeThreadId);
-      const baseRef = workerThread?.worktree?.baseRef ?? run.baseRef ?? "HEAD";
+      const fallbackWorktree =
+        task.pipeline?.worktreePath != null && task.branch !== null
+          ? {
+              path: task.pipeline.worktreePath,
+              branch: task.branch,
+              baseRef: task.pipeline.baseRef ?? run.baseRef ?? "HEAD",
+            }
+          : null;
+      const reviewWorktree = workerThread?.worktree ?? fallbackWorktree;
+      const baseRef = reviewWorktree?.baseRef ?? run.baseRef ?? "HEAD";
       const previousIssues =
         action.round > 1
           ? mergeIssues(task.verdicts.filter((verdict) => verdict.round === action.round - 1))
@@ -165,7 +175,7 @@ export class TeamReviewMergeRunner {
               model: { model: reviewer.ref.model, effort: reviewer.ref.effort },
               mode: "plan",
               title: `Reviewer R${action.round}: ${task.planned.title}`,
-              worktree: workerThread?.worktree ?? null,
+              worktree: reviewWorktree,
               team: { runId: run.id, taskId: task.id, role: "reviewer" },
             });
             threadId = thread.id;

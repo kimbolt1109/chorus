@@ -12,20 +12,23 @@ import { useToast } from "@/ui/overlays/useToast";
  */
 export function WorktreeHealthNotice({
   threadId,
-  hasWorktree,
+  worktreeKey,
 }: {
   threadId: string;
-  hasWorktree: boolean;
+  worktreeKey: string | null;
 }) {
   const { client } = useRpc();
   const toast = useToast();
+  const [connectionState, setConnectionState] = useState(client.state);
   const [health, setHealth] = useState<RpcResult<"threads.worktreeHealth"> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [recovering, setRecovering] = useState(false);
 
+  useEffect(() => client.onStateChange(setConnectionState), [client]);
+
   useEffect(() => {
-    if (!hasWorktree) {
-      setHealth(null);
+    if (worktreeKey === null || connectionState !== "open") {
+      if (worktreeKey === null) setHealth(null);
       return;
     }
     let cancelled = false;
@@ -45,7 +48,7 @@ export function WorktreeHealthNotice({
       cancelled = true;
       window.removeEventListener("focus", load);
     };
-  }, [attempt, client, hasWorktree, threadId]);
+  }, [attempt, client, connectionState, threadId, worktreeKey]);
 
   async function recover(strategy: "recreate" | "detach_to_project") {
     if (recovering) return;

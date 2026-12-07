@@ -96,6 +96,7 @@ export function AutomationView({ tab }: { tab?: WorkflowsTabId }) {
               panel: (
                 <SchedulesTab
                   schedules={data.schedules}
+                  deliveries={data.deliveries}
                   projects={shell?.projects ?? []}
                   providers={shell?.providers ?? []}
                   client={client}

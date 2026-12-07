@@ -12,6 +12,7 @@ import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
+import { canUseIsolatedPreview, previewFrame, previewSource } from "./previewIsolation";
 import "./PreviewTab.css";
 
 type LocalServer = RpcResult<"preview.listLocalServers">[number];
@@ -29,14 +30,6 @@ const ZOOMS = ["75", "100", "125"] as const;
 type Zoom = (typeof ZOOMS)[number];
 
 const DEFAULT_URL = "http://127.0.0.1:5173/";
-
-function previewSource(session: LocalPreviewSession): string {
-  const base = session.proxyBaseUrl.replace(/\/+$/, "");
-  const path = session.initialPath.startsWith("/")
-    ? session.initialPath
-    : "/" + session.initialPath;
-  return base + path;
-}
 
 /** Hosts one loopback dev server through the proxy, with viewport presets and annotations. */
 export function PreviewTab({
@@ -65,14 +58,28 @@ export function PreviewTab({
   const [selector, setSelector] = useState("");
   const [note, setNote] = useState("");
   const detectedRef = useRef(false);
+  const sessionRef = useRef<LocalPreviewSession | null>(null);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   useEffect(() => client.onStateChange(setConnectionState), [client]);
 
   useEffect(() => {
-    if (!active || detectedRef.current) return;
+    return () => {
+      const current = sessionRef.current;
+      if (current !== null) {
+        void client.call("preview.close", { sessionId: current.id }).catch(() => undefined);
+      }
+    };
+  }, [client]);
+
+  useEffect(() => {
+    if (!active || connectionState !== "open" || detectedRef.current) return;
     detectedRef.current = true;
     void detect();
-  }, [active, client]);
+  }, [active, client, connectionState]);
 
   async function detect() {
     setDetecting(true);
@@ -92,6 +99,8 @@ export function PreviewTab({
     }
   }
 
+  const pageHostname = window.location.hostname;
+
   async function open() {
     const target = url.trim();
     if (target === "") return;
@@ -100,10 +109,12 @@ export function PreviewTab({
     try {
       const next = await client.call("preview.open", { url: target });
       const previous = session;
-      // The cookie has to exist before the iframe loads; the proxy refuses an anonymous load.
-      await primePreviewCookie(next);
+      if (!canUseIsolatedPreview(next, pageHostname)) {
+        // Without a usable dedicated origin, prime the same-host cookie first.
+        await primePreviewCookie(next);
+      }
       setSession(next);
-      setReloadKey((n) => n + 1);
+      setReloadKey(0);
       if (previous !== null) {
         void client.call("preview.close", { sessionId: previous.id }).catch(() => undefined);
       }
@@ -113,6 +124,14 @@ export function PreviewTab({
     } finally {
       setOpening(false);
     }
+  }
+
+  function closePreview() {
+    const current = session;
+    if (current === null) return;
+    setSession(null);
+    setReloadKey(0);
+    void client.call("preview.close", { sessionId: current.id }).catch(() => undefined);
   }
 
   /** An authenticated load sets the proxy's HttpOnly cookie so the iframe can fetch its assets. */
@@ -147,9 +166,9 @@ export function PreviewTab({
   const scale = Number(zoom) / 100;
   const width = presetSpec.width;
   const height = presetSpec.height;
-  const frameWidth = width === null ? "100%" : width;
-  const frameHeight = height === null ? 480 : height;
-  const src = session === null ? null : previewSource(session);
+  const frameWidth = width === null ? "100%" : rotated ? (height ?? width) : width;
+  const frameHeight = height === null ? 480 : rotated ? (width ?? height) : height;
+  const frame = session === null ? null : previewFrame(session, pageHostname, reloadKey === 0);
 
   return (
     <div className="panel__preview">
@@ -229,6 +248,7 @@ export function PreviewTab({
           icon="rotate-ccw"
           label="Rotate"
           aria-pressed={rotated}
+          disabled={preset === "fill"}
           onClick={() => setRotated((value) => !value)}
         />
         <Select label="Zoom" value={zoom} onChange={(event) => setZoom(event.target.value as Zoom)}>
@@ -256,9 +276,15 @@ export function PreviewTab({
           disabled={session === null}
           onClick={() => setReloadKey((n) => n + 1)}
         />
+        <IconButton
+          icon="x"
+          label="Close preview"
+          disabled={session === null}
+          onClick={closePreview}
+        />
       </div>
 
-      {src === null ? (
+      {frame === null ? (
         <EmptyState
           title="No local preview open"
           description="Enter a loopback URL and open it to render the dev server here."
@@ -267,15 +293,15 @@ export function PreviewTab({
       ) : (
         <div className="preview__stage">
           <iframe
-            key={reloadKey}
+            key={`${session?.id ?? ""}:${reloadKey}`}
             className="preview__frame"
             title="Local preview"
-            src={src}
-            sandbox="allow-scripts allow-forms allow-popups allow-modals allow-same-origin"
+            src={frame.src}
+            sandbox={frame.sandbox}
             style={{
               width: frameWidth,
               height: frameHeight,
-              transform: `rotate(${rotated ? 90 : 0}deg) scale(${scale})`,
+              ...(scale === 1 ? {} : { transform: `scale(${scale})` }),
               colorScheme: scheme,
             }}
           />

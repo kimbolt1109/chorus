@@ -6,6 +6,7 @@ import {
   ProjectSchema,
   ValidationError,
   isReadOnlyTeamRole,
+  type AutomationEvent,
   type Preferences,
   type Project,
   type RpcParams,
@@ -142,6 +143,34 @@ export class ProjectService implements ProjectServicePort {
         throw new ConflictError(
           `Cannot remove project "${existing.name}" while a team run is active`,
         );
+      }
+
+      const workflows = tx
+        .listWorkflows()
+        .filter((workflow) => workflow.projectId === params.projectId);
+      for (const workflow of workflows) {
+        const activeRuns = tx.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true });
+        if (activeRuns.length > 0) {
+          throw new ConflictError(
+            `Cannot remove project "${existing.name}" while workflow "${workflow.name}" has an active run`,
+          );
+        }
+      }
+
+      const schedules = tx
+        .listScheduledTasks()
+        .filter((task) => task.projectId === params.projectId);
+
+      for (const workflow of workflows) {
+        tx.deleteWorkflow(workflow.id);
+        const removed: AutomationEvent = { type: "workflow.removed", workflowId: workflow.id };
+        tx.appendEvent("automation", removed);
+      }
+
+      for (const task of schedules) {
+        tx.deleteScheduledTask(task.id);
+        const removed: AutomationEvent = { type: "schedule.removed", taskId: task.id };
+        tx.appendEvent("automation", removed);
       }
 
       for (const thread of threads) {

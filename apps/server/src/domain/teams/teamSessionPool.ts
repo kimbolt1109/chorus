@@ -327,6 +327,11 @@ export async function cleanupAllRunWorktrees(input: {
     if (comparePathKey(thread.worktree.path) === integrationKey) continue;
     workerPaths.add(thread.worktree.path);
   }
+  for (const task of input.store.listTeamTasks(input.run.id)) {
+    const wt = task.pipeline?.worktreePath;
+    if (wt == null || comparePathKey(wt) === integrationKey) continue;
+    workerPaths.add(wt);
+  }
   await Promise.all(
     [...workerPaths].map((wtPath) =>
       removeWorktreeSafely(input.git, input.projectPath, wtPath, input.logger),

@@ -164,6 +164,8 @@ export class TeamPersistence {
           prior !== undefined &&
           prior.status === "merged" &&
           authoredBrief(prior.planned.brief) === planned.brief &&
+          prior.planned.topology === planned.topology &&
+          JSON.stringify(prior.planned.stages ?? null) === JSON.stringify(planned.stages ?? null) &&
           JSON.stringify(prior.planned.acceptance) === JSON.stringify(planned.acceptance);
 
         const nextTask: TeamTask = keepMerged
@@ -271,13 +273,19 @@ export class TeamPersistence {
     });
     const trimmedNote = note.trim();
     const progress = task.pipeline;
-    // A pipeline that failed at stage k > 0 resumes at that stage in the same worktree, so the
-    // completed stages and the branch holding their commits must survive the retry.
-    const keepStages =
-      task.planned.topology === "pipeline" &&
+    const totalStages = task.planned.stages?.length ?? 0;
+    const keepStages = canKeepPipelineStages(task);
+    const retryFinalStage =
+      keepStages &&
       progress !== undefined &&
-      progress.completedStages.length > 0 &&
-      !(progress.worktreePath === null && task.branch === null);
+      totalStages > 0 &&
+      progress.completedStages.length >= totalStages;
+    const keptStages =
+      progress === undefined
+        ? []
+        : retryFinalStage
+          ? progress.completedStages.slice(0, -1)
+          : progress.completedStages;
     this.updateTask(runId, taskId, (current) => ({
       ...current,
       planned:
@@ -285,13 +293,22 @@ export class TeamPersistence {
           ? current.planned
           : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
       status: depsSettled ? "ready" : "pending",
-      ...(keepStages
+      attempts: 0,
+      ...(keepStages && progress !== undefined
         ? {
-            attempts: 0,
             pipeline: {
               ...progress,
-              currentStageIndex: progress.completedStages.length,
+              completedStages: keptStages,
+              currentStageIndex: keptStages.length,
             },
+            ...(retryFinalStage
+              ? {
+                  activeThreadId: null,
+                  result: null,
+                  verdicts: [],
+                  reviewRound: 0,
+                }
+              : {}),
             escalation: null,
           }
         : {
@@ -351,20 +368,54 @@ export class TeamPersistence {
   }
 }
 
+/** True when retrying a pipeline task can preserve earlier stage commits in its shared worktree. */
+export function canKeepPipelineStages(task: TeamTask): boolean {
+  const progress = task.pipeline;
+  return (
+    task.planned.topology === "pipeline" &&
+    progress !== undefined &&
+    progress.completedStages.length > 0 &&
+    !(progress.worktreePath === null && task.branch === null)
+  );
+}
+
 /**
  * A pipeline task interrupted mid-stage either resumes at the stage it was running, or escalates
- * once its stage has already used up the recovery attempts. Completed stages, the shared worktree,
- * the branch and the stage threads are all kept so the resume continues where it stopped.
+ * once its stage has already used up the recovery attempts. When interrupted during a post-stage
+ * review send-back, it preserves the final stage thread and returns to `reviewed` so the scheduler
+ * re-dispatches the fix turn rather than skipping straight back into review.
  */
 function resumePipelineTask(task: TeamTask, maxRecoveryAttempts: number, now: string): TeamTask {
   const progress = task.pipeline;
   const stageIndex = progress?.completedStages.length ?? 0;
+  const totalStages = task.planned.stages?.length ?? 0;
+  const inReviewSendBack = task.reviewRound > 0 || (totalStages > 0 && stageIndex >= totalStages);
+  if (inReviewSendBack) {
+    const activeThreadId =
+      task.activeThreadId ?? progress?.completedStages.at(-1)?.threadId ?? null;
+    return task.attempts < maxRecoveryAttempts
+      ? {
+          ...task,
+          status: "reviewed",
+          activeThreadId,
+          escalation: null,
+          updatedAt: now,
+        }
+      : {
+          ...task,
+          status: "escalated",
+          activeThreadId,
+          escalation: `Interrupted while applying review fixes after ${task.attempts} attempts`,
+          updatedAt: now,
+        };
+  }
   const kept =
     progress === undefined ? {} : { pipeline: { ...progress, currentStageIndex: stageIndex } };
   return task.attempts < maxRecoveryAttempts
     ? {
         ...task,
         status: "ready",
+        assignee: stageIndex === 0 ? task.assignee : null,
         activeThreadId: null,
         escalation: null,
         updatedAt: now,

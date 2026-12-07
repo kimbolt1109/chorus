@@ -39,9 +39,11 @@ export interface PreviewRequestInput {
 
 export interface PreviewServicePort {
   listLocalServers(): Promise<RpcResult<"preview.listLocalServers">>;
-  open(params: RpcParams<"preview.open">): LocalPreviewSession;
+  open(params: RpcParams<"preview.open">, deviceId?: string | null): LocalPreviewSession;
   close(params: RpcParams<"preview.close">): { ok: true };
   getSession(sessionId: string): LocalPreviewSession | null;
+  /** Verifies and consumes a short-lived single-use bootstrap grant for `sessionId`. */
+  consumeGrant(sessionId: string, grant: string): { deviceId: string | null } | null;
   /** One proxied request with framing headers stripped and redirects re-validated. */
   proxy(sessionId: string, request: PreviewRequestInput): Promise<PreviewProxyResponse>;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_PREFERENCES, PreferencesSchema } from "./preferences.js";
+import { DEFAULT_PREFERENCES, PreferencesPatchSchema, PreferencesSchema } from "./preferences.js";
+import { RpcMethods } from "./protocol/rpc.js";
 
 describe("PreferencesSchema", () => {
   it("decodes the eight-field preferences saved by older builds and fills every default", () => {
@@ -57,5 +58,26 @@ describe("PreferencesSchema", () => {
 
   it("keeps DEFAULT_PREFERENCES in sync with every schema default", () => {
     expect(PreferencesSchema.parse(DEFAULT_PREFERENCES)).toEqual(DEFAULT_PREFERENCES);
+  });
+});
+
+describe("PreferencesPatchSchema", () => {
+  it("parses a one-key patch to exactly that key, without filling other defaults", () => {
+    expect(PreferencesPatchSchema.parse({ sendKey: "mod-enter" })).toEqual({
+      sendKey: "mod-enter",
+    });
+    expect(PreferencesPatchSchema.parse({})).toEqual({});
+  });
+
+  it("keeps the preferences.update params to the keys the caller sent", () => {
+    const parsed = RpcMethods["preferences.update"].params.parse({
+      patch: { colorblindDiff: true },
+    });
+    expect(parsed).toEqual({ patch: { colorblindDiff: true } });
+  });
+
+  it("still validates the fields a patch carries", () => {
+    expect(PreferencesPatchSchema.safeParse({ panelMotionMs: 9000 }).success).toBe(false);
+    expect(PreferencesPatchSchema.safeParse({ toolDisplay: "loud" }).success).toBe(false);
   });
 });

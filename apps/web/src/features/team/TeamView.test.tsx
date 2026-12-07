@@ -512,4 +512,78 @@ describe("TeamView", () => {
       client.close();
     }
   });
+
+  it("renders pipeline badge on board and dialog and marks halted current stage as pending", async () => {
+    const base = makeSnapshot("running");
+    const pipelineTask: TeamTask = {
+      ...base.tasks[1]!,
+      id: "task-pipe",
+      status: "escalated",
+      planned: {
+        id: "p1",
+        title: "Staged rollout",
+        brief: "Run stages sequentially",
+        dependsOn: [],
+        area: ["apps/server"],
+        kind: "implement",
+        difficulty: "medium",
+        topology: "pipeline",
+        stages: [
+          {
+            id: "draft",
+            title: "Draft",
+            brief: "Write draft",
+            kind: "implement",
+            difficulty: "easy",
+            acceptance: ["draft"],
+          },
+          {
+            id: "polish",
+            title: "Polish",
+            brief: "Polish draft",
+            kind: "test",
+            difficulty: "easy",
+            acceptance: ["polish"],
+          },
+        ],
+        acceptance: ["shipped"],
+      },
+      pipeline: {
+        worktreePath: "C:/work/wt-pipe",
+        baseRef: "abc123",
+        currentStageIndex: 1,
+        completedStages: [
+          {
+            stageId: "draft",
+            title: "Draft",
+            threadId: "th-draft",
+            assignee: { profileId: "claude", model: "opus-5.5" },
+            result: {
+              summary: "Draft ready",
+              filesChanged: ["draft.txt"],
+              checks: [],
+              openQuestions: [],
+            },
+            completedAt: "2026-12-06T10:11:00.000Z",
+          },
+        ],
+      },
+      escalation: 'Pipeline stage "polish" (2/2) failed',
+    };
+    const { user, client } = mountTeam({ ...base, tasks: [pipelineTask] });
+    try {
+      const board = screen.getByRole("region", { name: "Tasks by status" });
+      expect(within(board).getByText("pipeline · 2")).toBeTruthy();
+
+      await user.click(within(board).getByRole("button", { name: /Staged rollout/ }));
+      const dialog = screen.getByRole("dialog", { name: "Staged rollout" });
+      expect(within(dialog).getByText("pipeline · 2 stages")).toBeTruthy();
+      expect(within(dialog).queryByText("debate")).toBeNull();
+      expect(within(dialog).getByText("Done")).toBeTruthy();
+      expect(within(dialog).getByText("Pending")).toBeTruthy();
+      expect(within(dialog).queryByText("Running")).toBeNull();
+    } finally {
+      client.close();
+    }
+  });
 });

@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import {
   ConflictError,
   NotFoundError,
@@ -5,9 +7,10 @@ import {
   ScheduledTaskSchema,
   type RpcParams,
   type ScheduleDelivery,
+  type ScheduleSpec,
+  type ScheduleSpecInput,
   type ScheduledTask,
   type Thread,
-  type ThreadEvent,
 } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
@@ -23,7 +26,12 @@ import type {
   WebhookTarget,
 } from "./automationPorts.js";
 import { computeNextRunAt, isDue } from "./scheduleClock.js";
-import { WebhookPolicy, frameUntrustedPayload, interpolateTemplate } from "./webhookPolicy.js";
+import {
+  WebhookPolicy,
+  frameUntrustedPayload,
+  interpolateTemplate,
+  sanitizeWebhookHeaders,
+} from "./webhookPolicy.js";
 import { describeError } from "./workflowSteps.js";
 
 export const SCHEDULE_TICK_INTERVAL_MS = 15_000;
@@ -54,6 +62,7 @@ export class ScheduleService implements ScheduleServicePort {
   private readonly newId: () => string;
   private readonly logger: Logger;
   private readonly tickIntervalMs: number;
+  private readonly inFlight = new Set<Promise<unknown>>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
 
@@ -79,6 +88,12 @@ export class ScheduleService implements ScheduleServicePort {
     }
     const existing = input.id === undefined ? null : this.store.getScheduledTask(input.id);
     const now = this.clock();
+    const targetThreadId =
+      input.destination === "new_thread"
+        ? null
+        : input.targetThreadId === undefined
+          ? (existing?.targetThreadId ?? null)
+          : input.targetThreadId;
     const base = ScheduledTaskSchema.parse({
       id: existing?.id ?? input.id ?? this.newId(),
       name: input.name,
@@ -86,16 +101,25 @@ export class ScheduleService implements ScheduleServicePort {
       prompt: input.prompt,
       modelRef: input.modelRef,
       mode: input.mode,
-      schedule: input.schedule,
+      schedule: fillScheduleWebhookToken(input.schedule),
       destination: input.destination,
-      targetThreadId: input.targetThreadId ?? existing?.targetThreadId ?? null,
+      targetThreadId,
       enabled: input.enabled,
       nextRunAt: null,
       lastRunAt: existing?.lastRunAt ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     });
-    const task: ScheduledTask = { ...base, nextRunAt: nextSlot(base, new Date(now)) };
+    const keepNextRunAt =
+      existing !== null &&
+      existing.enabled &&
+      base.enabled &&
+      existing.nextRunAt !== null &&
+      schedulesEqual(existing.schedule, base.schedule);
+    const task: ScheduledTask = {
+      ...base,
+      nextRunAt: keepNextRunAt ? existing.nextRunAt : nextSlot(base, new Date(now)),
+    };
     this.unitOfWork.run((tx) => {
       tx.putScheduledTask(task);
       emitSchedule(tx, task);
@@ -113,9 +137,12 @@ export class ScheduleService implements ScheduleServicePort {
   }
 
   async runNow(params: RpcParams<"schedules.runNow">): Promise<ScheduleDelivery> {
+    if (this.stopping) throw new ConflictError("Server is shutting down");
     const task = this.requireTask(params.taskId);
-    const delivery = await this.deliver(task, "manual", null);
-    this.saveTimes(task, { lastRunAt: this.clock(), nextRunAt: task.nextRunAt });
+    const delivery = await this.trackDelivery(this.deliver(task, "manual", null));
+    if (delivery.status === "started") {
+      this.saveLastRunAt(task.id, this.clock());
+    }
     return delivery;
   }
 
@@ -143,6 +170,7 @@ export class ScheduleService implements ScheduleServicePort {
   }
 
   async triggerByWebhook(target: WebhookTarget, payload: WebhookPayload): Promise<WebhookDispatch> {
+    if (this.stopping) throw new ConflictError("Server is shutting down");
     const task = this.requireTask(target.targetId);
     if (!task.enabled) {
       throw new ConflictError(`Scheduled task "${task.id}" is disabled`);
@@ -162,7 +190,10 @@ export class ScheduleService implements ScheduleServicePort {
       );
       return { status: "coalesced", id: coalesced.id };
     }
-    const delivery = await this.deliver(task, "webhook", payload);
+    const delivery = await this.trackDelivery(this.deliver(task, "webhook", payload));
+    if (delivery.status === "started") {
+      this.saveLastRunAt(task.id, this.clock());
+    }
     return { status: delivery.status, id: delivery.id };
   }
 
@@ -180,9 +211,11 @@ export class ScheduleService implements ScheduleServicePort {
       }
       const slot = nextSlot(task, now);
       this.saveTimes(task, { nextRunAt: slot, lastRunAt: now.toISOString() });
-      void this.deliver(task, "catchup", null).catch((error: unknown) => {
-        this.logger.warn("catch-up delivery failed", { taskId: task.id, error });
-      });
+      void this.trackDelivery(
+        this.deliver(task, "catchup", null).catch((error: unknown) => {
+          this.logger.warn("catch-up delivery failed", { taskId: task.id, error });
+        }),
+      );
     }
     this.fireDueTasks(now);
   }
@@ -200,6 +233,7 @@ export class ScheduleService implements ScheduleServicePort {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
     }
+    await Promise.allSettled([...this.inFlight]);
   }
 
   private fireDueTasks(now: Date): void {
@@ -208,10 +242,18 @@ export class ScheduleService implements ScheduleServicePort {
       if (!task.enabled || task.schedule.kind === "webhook") continue;
       if (!isDue(task.nextRunAt, now)) continue;
       this.saveTimes(task, { nextRunAt: nextSlot(task, now), lastRunAt: now.toISOString() });
-      void this.deliver(task, "timer", null).catch((error: unknown) => {
-        this.logger.warn("scheduled delivery failed", { taskId: task.id, error });
-      });
+      void this.trackDelivery(
+        this.deliver(task, "timer", null).catch((error: unknown) => {
+          this.logger.warn("scheduled delivery failed", { taskId: task.id, error });
+        }),
+      );
     }
+  }
+
+  private trackDelivery<T>(promise: Promise<T>): Promise<T> {
+    this.inFlight.add(promise);
+    void promise.finally(() => this.inFlight.delete(promise));
+    return promise;
   }
 
   /** Runs the task's destination once and records the delivery whatever happens. */
@@ -244,13 +286,15 @@ export class ScheduleService implements ScheduleServicePort {
       if (target.archived) {
         return this.record(task, triggerKind, "skipped", target.id, null, ARCHIVED_TARGET_NOTE);
       }
-      if (task.destination === "fresh_session") await this.resetSession(target.id);
-      const { runId } = await this.threads.send({
-        threadId: target.id,
-        text: prompt,
-        attachments: [],
-        delivery: "queue",
-      });
+      const { runId } = await this.threads.send(
+        {
+          threadId: target.id,
+          text: prompt,
+          attachments: [],
+          delivery: "queue",
+        },
+        task.destination === "fresh_session" ? { freshSession: true } : undefined,
+      );
       return this.record(task, triggerKind, "started", target.id, runId, null);
     } catch (error) {
       return this.record(task, triggerKind, "failed", null, null, describeError(error));
@@ -264,7 +308,7 @@ export class ScheduleService implements ScheduleServicePort {
       input: framed,
       prevOutput: null,
       stepOutputs: {},
-      headers: payload.headers,
+      headers: sanitizeWebhookHeaders(payload.headers),
       body: framed,
     });
   }
@@ -293,19 +337,6 @@ export class ScheduleService implements ScheduleServicePort {
     });
   }
 
-  /** Closes the live session and forgets the provider session so the next turn starts over. */
-  private async resetSession(threadId: string): Promise<void> {
-    await this.threads.closeThreadSession(threadId);
-    this.unitOfWork.run((tx) => {
-      const thread = tx.getThread(threadId);
-      if (thread === null || thread.nativeSessionId === null) return;
-      const next: Thread = { ...thread, nativeSessionId: null, updatedAt: this.clock() };
-      tx.putThread(next);
-      const event: ThreadEvent = { type: "thread.upserted", thread: next };
-      tx.appendEvent(`thread:${threadId}`, event);
-    });
-  }
-
   private createThread(task: ScheduledTask): Promise<Thread> {
     return this.threads.create({
       projectId: task.projectId,
@@ -317,6 +348,20 @@ export class ScheduleService implements ScheduleServicePort {
       mode: task.mode,
       title: task.name,
       worktree: null,
+    });
+  }
+
+  private saveLastRunAt(taskId: string, lastRunAt: string): void {
+    this.unitOfWork.run((tx) => {
+      const current = tx.getScheduledTask(taskId);
+      if (current === null) return;
+      const next: ScheduledTask = {
+        ...current,
+        lastRunAt,
+        updatedAt: this.clock(),
+      };
+      tx.putScheduledTask(next);
+      emitSchedule(tx, next);
     });
   }
 
@@ -375,4 +420,20 @@ function nextSlot(task: ScheduledTask, now: Date): string | null {
   if (!task.enabled) return null;
   if (task.schedule.kind === "webhook") return null;
   return computeNextRunAt(task.schedule, now);
+}
+
+function fillScheduleWebhookToken(schedule: ScheduleSpecInput): ScheduleSpecInput {
+  if (schedule.kind !== "webhook" || (schedule.token ?? "").trim() !== "") return schedule;
+  return { ...schedule, token: randomBytes(24).toString("hex") };
+}
+
+function schedulesEqual(left: ScheduleSpec, right: ScheduleSpec): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === "interval" && right.kind === "interval") {
+    return left.everyMinutes === right.everyMinutes;
+  }
+  if (left.kind === "daily" && right.kind === "daily") {
+    return left.time === right.time;
+  }
+  return left.kind === "webhook";
 }

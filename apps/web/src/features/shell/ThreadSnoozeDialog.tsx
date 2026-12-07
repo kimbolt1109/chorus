@@ -22,6 +22,8 @@ export function ThreadSnoozeDialog({ thread, close }: { thread: Thread; close():
   async function snooze(until: string | null) {
     if (busy) return;
     setBusy(true);
+    const previousLifecycle = thread.lifecycle;
+    const previousSnoozedUntil = thread.snoozedUntil;
     try {
       await client.call("threads.update", {
         threadId: thread.id,
@@ -34,7 +36,10 @@ export function ThreadSnoozeDialog({ thread, close }: { thread: Thread; close():
         undo: () =>
           client.call("threads.update", {
             threadId: thread.id,
-            patch: { lifecycle: "active", snoozedUntil: null },
+            patch: {
+              lifecycle: previousLifecycle,
+              snoozedUntil: previousLifecycle === "snoozed" ? previousSnoozedUntil : null,
+            },
           }),
       });
     } catch (error) {

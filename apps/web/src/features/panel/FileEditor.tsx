@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 
 import { addComposerReference } from "@/features/thread/composerDraftBus";
 import { renderProse } from "@/features/thread/TranscriptItem";
@@ -143,9 +143,13 @@ export function FileEditor({
   const editable = !file.binary && !file.truncated;
   const dirty = draft !== file.text;
 
+  useEffect(() => {
+    if (mode !== "edit") setDraft(file.text);
+  }, [file.path, file.text, file.mtimeMs, mode]);
+
   function switchTo(next: Mode) {
     setError(null);
-    if (next === "edit") setDraft(file.text);
+    if (next === "edit" || next === "view") setDraft(file.text);
     if (next === "comment") {
       setLineNumber("1");
       setNote("");
@@ -182,7 +186,7 @@ export function FileEditor({
   function onEditorKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      void save();
+      if (dirty) void save();
     }
     if (event.key === "Escape" && !saving) {
       event.preventDefault();
@@ -262,6 +266,7 @@ export function FileEditor({
               icon="refresh"
               onClick={() => {
                 setError(null);
+                setDraft(file.text);
                 setMode("view");
                 onReload();
               }}

@@ -29,6 +29,7 @@ import type {
   CreateTeamThreadOptions,
   TeamTurnOptions,
   TeamTurnOutcome,
+  ThreadSendOptions,
   ThreadServicePort,
 } from "./threadPorts.js";
 import {
@@ -39,7 +40,7 @@ import {
   recoverThreadsOnStartup,
 } from "./threadRecovery.js";
 import { ThreadSessionManager } from "./threadSessionManager.js";
-import { ThreadWorkspace } from "./threadWorkspace.js";
+import { ThreadWorkspace, worktreePathKey } from "./threadWorkspace.js";
 
 const CHECKPOINT_PREFIX = "refs/chorus/checkpoints/";
 
@@ -75,6 +76,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly gitActions: ThreadGitActions;
   private readonly workspace: ThreadWorkspace;
   private readonly lifecycle: ThreadLifecycleSweep;
+  private readonly onThreadClosed?: (threadId: string) => void;
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -84,6 +86,7 @@ export class ThreadService implements ThreadServicePort {
     this.git = deps.git;
     this.worktreesDir = deps.worktreesDir;
     this.scratchDir = deps.scratchDir;
+    this.onThreadClosed = deps.onThreadSettled;
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
@@ -111,6 +114,7 @@ export class ThreadService implements ThreadServicePort {
       worktreesDir: deps.worktreesDir,
       isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
       closeSession: (threadId) => this.sessions.closeSession(threadId),
+      ...(deps.onThreadSettled === undefined ? {} : { onThreadClosed: deps.onThreadSettled }),
       clock: this.clock,
       logger,
     });
@@ -203,7 +207,10 @@ export class ThreadService implements ThreadServicePort {
     return thread;
   }
 
-  async send(params: RpcParams<"threads.send">): Promise<RpcResult<"threads.send">> {
+  async send(
+    params: RpcParams<"threads.send">,
+    options?: ThreadSendOptions,
+  ): Promise<RpcResult<"threads.send">> {
     const thread = this.requireThread(params.threadId);
     if (thread.archived) {
       throw new ConflictError("Cannot send messages to an archived thread");
@@ -221,6 +228,7 @@ export class ThreadService implements ThreadServicePort {
       this.store.getThread(thread.id) ?? thread,
       { text: params.text, attachments: params.attachments },
       params.delivery,
+      options,
     );
   }
 
@@ -259,12 +267,15 @@ export class ThreadService implements ThreadServicePort {
       }
     }
 
-    const settling = patch.lifecycle === "settled" && existing.lifecycle !== "settled";
     const snooze = snoozePatch(patch);
+    let settling = false;
+    let archiving = false;
 
     const updated = this.unitOfWork.run((tx) => {
       const current = tx.getThread(params.threadId);
       if (current === null) throw new NotFoundError("Thread", params.threadId);
+      settling = patch.lifecycle === "settled" && current.lifecycle !== "settled";
+      archiving = !current.archived && patch.archived === true;
       const next = ThreadSchema.parse({
         ...current,
         ...(patch.title !== undefined ? { title: patch.title } : {}),
@@ -293,20 +304,25 @@ export class ThreadService implements ThreadServicePort {
       return next;
     });
 
-    if (settling) {
-      await this.closeIdleRuntime(updated.id);
-    } else if (profileChanged) {
+    if (profileChanged) {
       this.sessions.markPendingFork(updated.id, null);
       await this.sessions.closeSession(updated.id);
-    } else {
+    } else if (!settling) {
       await this.sessions.applyLiveSettings(updated.id, {
         ...(patch.model !== undefined ? { model: updated.model } : {}),
         ...(patch.mode !== undefined ? { mode: updated.mode } : {}),
       });
     }
 
-    if (!existing.archived && updated.archived && !this.sessions.isBusy(updated.id)) {
-      await this.sessions.closeSession(updated.id);
+    if (settling) {
+      await this.closeIdleRuntime(updated.id);
+    }
+
+    if (archiving) {
+      this.onThreadClosed?.(updated.id);
+      if (!this.sessions.isBusy(updated.id)) {
+        await this.sessions.closeSession(updated.id);
+      }
     }
 
     return updated;
@@ -314,6 +330,7 @@ export class ThreadService implements ThreadServicePort {
 
   async delete(params: RpcParams<"threads.delete">): Promise<{ ok: true }> {
     this.requireThread(params.threadId);
+    this.onThreadClosed?.(params.threadId);
     await this.sessions.deleteThreadRuntime(params.threadId);
 
     this.unitOfWork.run((tx) => {
@@ -376,7 +393,7 @@ export class ThreadService implements ThreadServicePort {
       emitThreadUpsert(tx, child);
     });
 
-    if (parent.nativeSessionId !== null) {
+    if (!parent.scratch && parent.nativeSessionId !== null) {
       this.sessions.markPendingFork(child.id, parent.nativeSessionId);
     }
 
@@ -575,6 +592,11 @@ export class ThreadService implements ThreadServicePort {
     params: RpcParams<"threads.promoteScratch">,
   ): Promise<RpcResult<"threads.promoteScratch">> {
     const thread = this.requireThread(params.threadId);
+    if (thread.archived) {
+      throw new ConflictError(
+        "Restore an archived scratch thread before turning it into a project",
+      );
+    }
     const scratchDir = requireScratchDir(thread);
     if (isActiveThreadStatus(thread.status) || this.sessions.isBusy(thread.id)) {
       throw new ConflictError("Stop the running turn before turning this thread into a project");
@@ -592,7 +614,19 @@ export class ThreadService implements ThreadServicePort {
     return this.unitOfWork.run((tx) => {
       const current = tx.getThread(thread.id);
       if (current === null) throw new NotFoundError("Thread", thread.id);
+      if (current.archived) {
+        throw new ConflictError(
+          "Restore an archived scratch thread before turning it into a project",
+        );
+      }
       const projectPath = requireScratchDir(current);
+      const canonical = worktreePathKey(projectPath);
+      const duplicate = tx
+        .listProjects()
+        .find((existing) => worktreePathKey(existing.path) === canonical);
+      if (duplicate !== undefined) {
+        throw new ConflictError(`Project "${duplicate.name}" is already registered at that path`);
+      }
 
       const project = ProjectSchema.parse({
         id: this.newId(),

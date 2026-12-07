@@ -145,6 +145,7 @@ function createStubDeps(): RpcRouterDeps {
     resize: vi.fn(() => ({ ok: true as const })),
     close: vi.fn(() => ({ ok: true as const })),
     closeByThread: vi.fn(() => 0),
+    closeByProject: vi.fn(() => 0),
     listOpenTerminals: vi.fn(() => []),
     shutdown: vi.fn(),
   };
@@ -152,6 +153,7 @@ function createStubDeps(): RpcRouterDeps {
   const auth: AuthServicePort = {
     sessionToken: "sess-token",
     verifyToken: vi.fn(() => true),
+    isDeviceActive: vi.fn(() => true),
     authenticateToken: vi.fn(() => ({ deviceId: null, permissions: { filesystemWrite: true } })),
     getDevicePermissions: vi.fn(() => ({ filesystemWrite: true })),
     updateDevicePermissions: vi.fn(() => ({
@@ -215,6 +217,7 @@ function createStubDeps(): RpcRouterDeps {
     })),
     close: vi.fn(() => ({ ok: true as const })),
     getSession: vi.fn(() => null),
+    consumeGrant: vi.fn(() => null),
     proxy: vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.alloc(0) })),
   };
 
@@ -354,7 +357,17 @@ describe("createRpcRouter", () => {
     );
 
     await router.dispatch("preview.open", { url: "http://127.0.0.1:5173" });
-    expect(deps.preview.open).toHaveBeenCalledWith({ url: "http://127.0.0.1:5173" });
+    expect(deps.preview.open).toHaveBeenLastCalledWith({ url: "http://127.0.0.1:5173" }, null);
+
+    await router.dispatch(
+      "preview.open",
+      { url: "http://127.0.0.1:5173" },
+      { deviceId: "device-1", permissions: { filesystemWrite: false } },
+    );
+    expect(deps.preview.open).toHaveBeenLastCalledWith(
+      { url: "http://127.0.0.1:5173" },
+      "device-1",
+    );
 
     await router.dispatch("preview.listLocalServers", {});
     expect(deps.preview.listLocalServers).toHaveBeenCalled();
@@ -428,6 +441,23 @@ describe("createRpcRouter", () => {
       kind: "terminal",
       id: "term-1",
     });
+  });
+
+  it("lets the host revoke any device and a paired device revoke only itself", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const phone = { deviceId: "device-1", permissions: { filesystemWrite: false } };
+
+    await router.dispatch("devices.revoke", { deviceId: "device-2" });
+    await router.dispatch("devices.revoke", { deviceId: "device-1" }, phone);
+    expect(deps.auth.revokeDevice).toHaveBeenCalledTimes(2);
+    expect(deps.auth.revokeDevice).toHaveBeenNthCalledWith(1, "device-2");
+    expect(deps.auth.revokeDevice).toHaveBeenNthCalledWith(2, "device-1");
+
+    await expect(
+      router.dispatch("devices.revoke", { deviceId: "device-2" }, phone),
+    ).rejects.toThrow(ConflictError);
+    expect(deps.auth.revokeDevice).toHaveBeenCalledTimes(2);
   });
 
   it("refuses files.write when the device permission was revoked after connecting", async () => {

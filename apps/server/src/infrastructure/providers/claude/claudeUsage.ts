@@ -165,7 +165,7 @@ export class ClaudeTokenLedger {
       wireObject(totals?.[model]) ?? wireObject(totals?.[model.replace(/\[1m\]$/, "")]);
     const context = count(selected?.contextWindow);
     return {
-      inputTokens: tokens.input + tokens.created,
+      inputTokens: tokens.input + tokens.created + tokens.cached,
       outputTokens: tokens.output,
       cachedInputTokens: tokens.cached,
       ...(contextTokens === undefined ? {} : { contextTokens }),

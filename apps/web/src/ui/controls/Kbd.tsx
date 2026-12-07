@@ -7,7 +7,7 @@ export function Kbd({ keys }: { keys: string }) {
   return (
     <span className="keys" aria-hidden="true">
       {keys.split("+").map((key, index) => (
-        <kbd key={index}>{key === "Mod" ? modifier : key}</kbd>
+        <kbd key={index}>{key.toLowerCase() === "mod" ? modifier : key}</kbd>
       ))}
     </span>
   );

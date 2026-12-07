@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import {
   bindingConflicts,
+  bindingForCommand,
   chordFromKeyboardEvent,
   chordLabel,
   COMMAND_IDS,
@@ -113,7 +114,7 @@ export function KeybindingsSection({
             const custom = Object.prototype.hasOwnProperty.call(preferences.keybindings, commandId);
             const isRecording = recording === commandId;
             const conflict = conflicts.some((entry) => entry.commandIds.includes(commandId));
-            const chord = currentChord(commandId, preferences.keybindings, custom);
+            const chord = bindingForCommand(commandId, preferences.keybindings);
             return (
               <tr key={commandId} data-conflict={conflict ? "true" : undefined}>
                 <th scope="row">
@@ -169,14 +170,4 @@ export function KeybindingsSection({
       </table>
     </div>
   );
-}
-
-function currentChord(
-  commandId: KeybindingCommandId,
-  keybindings: Readonly<Record<string, string | null>>,
-  custom: boolean,
-): string | null {
-  if (custom) return keybindings[commandId] ?? null;
-  const chord = DEFAULT_KEYBINDINGS[commandId].default;
-  return typeof chord === "function" ? chord() : chord;
 }

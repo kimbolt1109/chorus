@@ -33,6 +33,12 @@ import {
 } from "@tests/support/gitRepo.js";
 import { createStreamRig, type StreamRig } from "@tests/support/streams.js";
 
+/**
+ * Real git worktree, commit and merge calls dominate a run, so a full solo DAG measured 5 s on an
+ * idle machine and 22 s with the machine saturated; this leaves ~2x headroom over the worst case.
+ */
+const WAIT_TIMEOUT_MS = 45_000;
+
 export interface RecordedTurn {
   thread: Thread;
   prompt: string;
@@ -286,7 +292,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const waitForRun = (
     runId: string,
     predicate: (run: TeamRun) => boolean,
-    timeoutMs = 15_000,
+    timeoutMs = WAIT_TIMEOUT_MS,
   ): Promise<TeamRun> => {
     const existing = rig.store.getTeamRun(runId);
     if (existing !== null && predicate(existing)) return Promise.resolve(existing);
@@ -322,7 +328,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     runId: string,
     taskId: string,
     predicate: (task: TeamTask) => boolean,
-    timeoutMs = 15_000,
+    timeoutMs = WAIT_TIMEOUT_MS,
   ): Promise<TeamTask> => {
     const existing = rig.store.listTeamTasks(runId).find((t) => t.id === taskId);
     if (existing !== undefined && predicate(existing)) return Promise.resolve(existing);

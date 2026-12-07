@@ -65,6 +65,24 @@ describe("sidebar sections", () => {
     ].map((thread) => thread.id);
     expect(new Set(listed).size).toBe(listed.length);
   });
+
+  it("keeps running threads inside projects when workingSection is false and hides pinned/working when boringSidebar is true", () => {
+    const threads = [
+      aThread({ id: "running", status: "running", projectId: "project" }),
+      aThread({ id: "pinned", pinned: true, projectId: "project" }),
+      aThread({ id: "idle", projectId: "project" }),
+    ];
+
+    const noWorking = sectionThreads(threads, { workingSection: false });
+    expect(noWorking.working).toEqual([]);
+    expect(noWorking.pinned.map((t) => t.id)).toEqual(["pinned"]);
+    expect(noWorking.projects.get("project")?.map((t) => t.id)).toEqual(["idle", "running"]);
+
+    const boring = sectionThreads(threads, { boringSidebar: true });
+    expect(boring.working).toEqual([]);
+    expect(boring.pinned).toEqual([]);
+    expect(boring.projects.get("project")?.map((t) => t.id)).toEqual(["pinned", "idle", "running"]);
+  });
 });
 
 describe("thread order", () => {
@@ -88,9 +106,11 @@ describe("thread order", () => {
 });
 
 describe("reorder", () => {
-  it("moves the dragged thread in front of the target", () => {
+  it("moves dragged thread before target upward and after target downward (including 1-slot and move-to-end)", () => {
     expect(reorderIds(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);
-    expect(reorderIds(["a", "b", "c"], "a", "c")).toEqual(["b", "a", "c"]);
+    expect(reorderIds(["a", "b", "c"], "c", "b")).toEqual(["a", "c", "b"]);
+    expect(reorderIds(["a", "b", "c"], "a", "b")).toEqual(["b", "a", "c"]);
+    expect(reorderIds(["a", "b", "c"], "a", "c")).toEqual(["b", "c", "a"]);
   });
 
   it("leaves the order alone for an unknown id or a drop onto itself", () => {

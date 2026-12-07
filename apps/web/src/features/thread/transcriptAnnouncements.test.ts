@@ -105,6 +105,110 @@ describe("collectAnnouncements", () => {
     expect(batch.messages).toEqual(["Tool Read finished: readme.ts"]);
   });
 
+  it("announces completed commands and file changes in everything, and only there", () => {
+    const command = item({
+      id: "cmd-1",
+      type: "command",
+      status: "completed",
+      command: "pnpm test\n--reporter=dot",
+      outputTruncated: false,
+    });
+    const oneFile = item({
+      id: "edit-1",
+      type: "file_change",
+      status: "completed",
+      changes: [{ path: "src/a.ts", kind: "modify" }],
+    });
+    const input = { runs: [], items: [command, oneFile], requests: [] };
+    expect(collectAnnouncements(input, "everything", new Set()).messages).toEqual([
+      "Command finished: pnpm test",
+      "File changed: src/a.ts",
+    ]);
+    expect(collectAnnouncements(input, "status_and_messages", new Set()).messages).toEqual([]);
+    expect(collectAnnouncements(input, "status", new Set()).messages).toEqual([]);
+  });
+
+  it("lists up to three changed paths and counts the rest", () => {
+    const edit = (paths: string[]) =>
+      item({
+        id: "edit-" + paths.length,
+        type: "file_change",
+        status: "completed",
+        changes: paths.map((path) => ({ path, kind: "modify" as const })),
+      });
+    const batch = collectAnnouncements(
+      {
+        runs: [],
+        items: [edit(["a", "b"]), edit(["a", "b", "c", "d", "e"]), edit([])],
+        requests: [],
+      },
+      "everything",
+      new Set(),
+    );
+    expect(batch.messages).toEqual(["Files changed: a, b", "Files changed: a, b, c and 2 more"]);
+  });
+
+  it("waits for a command or file change to complete before announcing it", () => {
+    const running = [
+      item({
+        id: "cmd-2",
+        type: "command",
+        status: "running",
+        command: "pnpm build",
+        outputTruncated: false,
+      }),
+      item({
+        id: "edit-2",
+        type: "file_change",
+        status: "running",
+        changes: [{ path: "src/b.ts", kind: "add" }],
+      }),
+    ];
+    const first = collectAnnouncements(
+      { runs: [], items: running, requests: [] },
+      "everything",
+      new Set(),
+    );
+    expect(first.messages).toEqual([]);
+    const done = running.map((entry) => ({
+      ...entry,
+      item: { ...entry.item, status: "completed" as const },
+    }));
+    const second = collectAnnouncements(
+      { runs: [], items: done, requests: [] },
+      "everything",
+      first.seen,
+    );
+    expect(second.messages).toEqual(["Command finished: pnpm build", "File changed: src/b.ts"]);
+  });
+
+  it("never announces a completed reasoning item, even in everything", () => {
+    const batch = collectAnnouncements(
+      { runs: [], items: [REASONING], requests: [] },
+      "everything",
+      new Set(),
+    );
+    expect(batch.messages).toEqual([]);
+    expect(batch.seen.size).toBe(0);
+  });
+
+  it("marks items announceable only in a richer mode as seen once that mode runs, so a switch can prime silently", () => {
+    const command = item({
+      id: "cmd-3",
+      type: "command",
+      status: "completed",
+      command: "pnpm lint",
+      outputTruncated: false,
+    });
+    const input = { runs: [], items: [MESSAGE, TOOL, command], requests: [] };
+    const quiet = collectAnnouncements(input, "status", new Set());
+    expect(quiet.messages).toEqual([]);
+    const richer = collectAnnouncements(input, "everything", quiet.seen);
+    expect(richer.messages.length).toBeGreaterThan(0);
+    const settled = collectAnnouncements(input, "everything", richer.seen);
+    expect(settled.messages).toEqual([]);
+  });
+
   it("never announces reasoning in any mode", () => {
     for (const mode of ["status", "status_and_messages", "everything"] as const) {
       const batch = collectAnnouncements(

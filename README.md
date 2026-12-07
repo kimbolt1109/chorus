@@ -50,16 +50,31 @@ thread.
 ## Workflows and schedules
 
 Open **Workflows** in the sidebar. A workflow runs its steps in order: a command, an agent turn,
-or an approval that waits for you. Triggers can be manual, an interval, a daily local time, or a
-local webhook (`POST /api/hooks/<token>`, optionally signed with an HMAC header). Disabled
-workflows keep their history but do not start on a schedule.
+or an approval that waits for you. A command step has a timeout (five minutes by default) and
+retries after 5, 20, and 80 minutes. Triggers can be manual, an interval, a daily local time
+(`HH:MM`, 00:00 to 23:59), or a local webhook (`POST /api/hooks/<token>`, optionally signed with an
+HMAC header). Disabled workflows keep their history but do not start on a schedule. A run keeps
+the steps it started with, so editing a workflow changes only later runs.
+
+Run data never enters a command's shell text. A command reads it from the environment:
+`CHORUS_INPUT`, `CHORUS_PREV_OUTPUT`, `CHORUS_STEP_<ID>_OUTPUT`, and `CHORUS_WORKFLOW_RUN_ID`. A
+command that contains a placeholder such as `{{input}}` fails its step. On Windows, `cmd.exe`
+expands `%VAR%` before it parses the command, so a command that contains `%CHORUS_` is refused when
+you save it; read the value inside the program instead, such as `$env:CHORUS_INPUT` in PowerShell
+or `process.env.CHORUS_INPUT` in Node. Agent and approval prompts still accept `{{input}}`,
+`{{body}}`, `{{prev.output}}`, `{{step.<id>.output}}`, and `{{header.<name>}}`. A webhook body
+reaches a prompt only between untrusted-payload markers, and the request headers a run keeps leave
+out authorization and cookie headers and any header whose name contains token, secret, signature,
+api-key, auth, cookie, password, or session.
 
 The **Needs you** tab holds approvals and questions from workflows; answer one to let the run
 continue. **Scheduled tasks** send a prompt to a new thread, an existing thread, or a fresh
 session, and keep a delivery log. A workflow or schedule that was in flight when Chorus stopped
 recovers when it starts again; a missed interval fires one catch-up delivery, not one per slot.
-Webhook tokens and their optional HMAC secrets are stored in the workflow or schedule, so rotating
-one means saving it again.
+Webhook tokens and their optional HMAC secrets are stored in the workflow or schedule. Leave a
+token empty and Chorus generates one; to rotate a token, save with a new value or an empty one.
+Removing a project is refused while one of its workflows has an active run; otherwise its
+workflows and scheduled tasks are deleted with it.
 
 ## Scratch threads and lifecycle
 
@@ -76,28 +91,51 @@ seconds for unpin, settle, snooze, or archive.
 
 The right panel has five tabs. **Diff** switches between the whole thread, the last turn,
 uncommitted changes, changes against the base, and a chosen commit; it can hide whitespace and
-anchor a comment to a line. **Files** browses, edits, and saves files in the workspace, with an
-inert Markdown/CSV/HTML preview. **Pull request** lists and links GitHub pull requests, shows
-checks, comments, commits, and changed files, and merges through `gh`; without `gh` it explains that
-pull requests are unavailable. **Preview** proxies a local development server on `127.0.0.1` only,
-with viewport presets and annotations. Comments and annotations become removable chips on the
-thread composer and are sent with the next message. A paired device can edit files only while
-**Can edit files** is enabled for it.
+anchor a comment to a line. Its layout and hide-whitespace toggles start from your Preferences and
+follow them when you change them while the panel is open. **Files** browses, edits, and saves files
+in the workspace, keeping the file's permissions and refusing a save over a file that changed on
+disk, with an inert Markdown/CSV/HTML preview. **Pull request** lists and links GitHub pull
+requests, shows checks, comments, commits, and changed files, and merges through `gh`; without `gh`
+it explains that pull requests are unavailable.
+
+**Preview** proxies a local development server whose address is `127.0.0.1`, `localhost`, or
+`[::1]` with an explicit port, never one of Chorus's own ports, with viewport presets and
+annotations. A redirect to another loopback spelling of the same server and port, such as
+`127.0.0.1` to `localhost`, is followed; any other redirect is refused. Chorus lists the loopback
+servers it finds on Windows over IPv4 and IPv6. In a browser opened on `127.0.0.1`, the preview
+loads from a separate loopback port that serves only previews, through a single-use link that
+expires after 60 seconds. Any other browser, such as a paired device or a page opened on
+`localhost`, loads it through the main server in a stricter sandbox whose pages never get Chorus's
+origin, and revoking a device ends its preview on the next request. Comments and annotations become
+removable chips on the thread composer and are sent with the next message. A paired device can edit
+files only while **Can edit files** is enabled for it. That setting covers file writes only: a
+paired device otherwise controls Chorus as the host does, so pair only devices you trust.
 
 ## Usage and maintenance
 
 **Usage** shows token and cost history for the last day, week, month, or quarter, with a daily
-chart and per-model costs that you can override. Its **Limits** tab shows every provider quota
-window. **Settings → Keybindings** rebinds or unbinds every command; **Settings → Maintenance**
-shows server diagnostics, a dry-run reclaim, and the active threads and terminals; **Settings →
-About** lists the bundled open-source licenses. The **Preferences** page holds the transcript
-display, announcements, diff, sidebar, auto-settle, and usage-retention controls.
+chart and per-model costs that you can override. Input tokens include cached reads for every
+provider, so the cache hit rate stays between 0 and 100 percent and only the uncached part of the
+input is billed at the full input price. Its **Limits** tab shows every provider quota window.
+
+**Settings → Keybindings** rebinds or unbinds every command, including **Stop the running turn**,
+which has no default key. A shortcut applies only where its condition holds, so it does not capture
+the key elsewhere, and most shortcuts do not fire behind an open dialog. Hints and the command palette
+show the key you set. **Settings → Maintenance** shows server diagnostics, a dry-run reclaim, and
+the active threads and terminals; **Settings → About** lists the bundled open-source licenses. The
+**Preferences** page holds the transcript display, announcements, diff, sidebar, auto-settle, and
+usage-retention controls. A preference change applies at once and is rolled back, with an error
+message, if the server rejects it. A save sends only the keys you changed, and the server applies
+only those.
 
 ## Pair a device
 
 Open **Settings → Remote access** on the host. Enable a listener on a LAN or Tailscale address,
 create a pairing code, and open a listed pairing URL on the device. The code is single-use and
-expires after ten minutes. Revoke a device in the same settings section to end its access.
+expires after ten minutes. Only the host session can create pairing codes or change a device's
+permissions. A paired device can revoke only itself; the host can revoke any device. Revoke a device
+in the same settings section to end its access. A paired device controls Chorus as the host does,
+apart from those limits and the file-write permission, so pair only devices you trust.
 For PWA installation from another device, use an HTTPS origin supported by that browser and set
 `APP_PUBLIC_URL` to the address if Chorus cannot infer it.
 

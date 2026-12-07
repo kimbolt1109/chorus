@@ -43,12 +43,10 @@ const ANNOUNCEMENTS: readonly { value: AnnouncementMode; label: string }[] = [
 export function PreferencesSection({
   preferences,
   providers,
-  busy,
   onSave,
 }: {
   preferences: Preferences;
   providers: readonly ProviderEntry[];
-  busy: boolean;
   onSave(changes: Partial<Preferences>, failure: string): Promise<boolean>;
 }) {
   const { setThemePreference } = useTheme();
@@ -75,7 +73,6 @@ export function PreferencesSection({
             <button
               key={option.value}
               type="button"
-              disabled={busy}
               aria-pressed={preferences.theme === option.value}
               onClick={() => handleTheme(option.value)}
             >
@@ -97,7 +94,6 @@ export function PreferencesSection({
         <div className="seg" role="group" aria-labelledby="pref-streaming-label">
           <button
             type="button"
-            disabled={busy}
             aria-pressed={preferences.streaming === "paragraph"}
             onClick={() => void onSave({ streaming: "paragraph" }, "Could not save streaming mode")}
           >
@@ -105,7 +101,6 @@ export function PreferencesSection({
           </button>
           <button
             type="button"
-            disabled={busy}
             aria-pressed={preferences.streaming === "turn"}
             onClick={() => void onSave({ streaming: "turn" }, "Could not save streaming mode")}
           >
@@ -126,7 +121,6 @@ export function PreferencesSection({
         <div className="seg" role="group" aria-labelledby="pref-send-label">
           <button
             type="button"
-            disabled={busy}
             aria-pressed={preferences.sendKey === "enter"}
             onClick={() => void onSave({ sendKey: "enter" }, "Could not save send key")}
           >
@@ -134,7 +128,6 @@ export function PreferencesSection({
           </button>
           <button
             type="button"
-            disabled={busy}
             aria-pressed={preferences.sendKey === "mod-enter"}
             onClick={() => void onSave({ sendKey: "mod-enter" }, "Could not save send key")}
           >
@@ -146,7 +139,6 @@ export function PreferencesSection({
       <div className="pref pref--select">
         <Select
           label="Default provider"
-          disabled={busy}
           value={preferences.defaultProfileId ?? ""}
           onChange={(event) =>
             void onSave(
@@ -165,7 +157,6 @@ export function PreferencesSection({
 
         <Select
           label="Default permission mode"
-          disabled={busy}
           value={preferences.defaultMode}
           onChange={(event) =>
             void onSave(
@@ -185,7 +176,6 @@ export function PreferencesSection({
       <div className="pref pref--select">
         <Select
           label="Tool-call display"
-          disabled={busy}
           value={preferences.toolDisplay}
           onChange={(event) =>
             void onSave(
@@ -203,7 +193,6 @@ export function PreferencesSection({
 
         <Select
           label="Screen-reader announcements"
-          disabled={busy}
           value={preferences.announcements}
           onChange={(event) =>
             void onSave(
@@ -223,7 +212,6 @@ export function PreferencesSection({
       <div className="pref pref--select">
         <Select
           label="Default diff layout"
-          disabled={busy}
           value={preferences.diffLayout}
           onChange={(event) =>
             void onSave(
@@ -241,7 +229,6 @@ export function PreferencesSection({
           min={0}
           max={400}
           value={preferences.panelMotionMs}
-          busy={busy}
           onCommit={(panelMotionMs) =>
             onSave({ panelMotionMs }, "Could not save the panel animation")
           }
@@ -254,7 +241,6 @@ export function PreferencesSection({
           min={0}
           max={365}
           value={preferences.autoSettleDays}
-          busy={busy}
           onCommit={(autoSettleDays) =>
             onSave({ autoSettleDays }, "Could not save the auto-settle days")
           }
@@ -265,7 +251,6 @@ export function PreferencesSection({
           min={1}
           max={365}
           value={preferences.usageRetentionDays}
-          busy={busy}
           onCommit={(usageRetentionDays) =>
             onSave({ usageRetentionDays }, "Could not save the usage retention")
           }
@@ -277,7 +262,6 @@ export function PreferencesSection({
           label="Window title status prefix"
           description="Prefix the window title with [Working] or [Needs approval] while a thread needs attention."
           checked={preferences.windowTitlePrefix}
-          disabled={busy}
           onChange={(windowTitlePrefix) =>
             void onSave({ windowTitlePrefix }, "Could not save the window title prefix")
           }
@@ -289,7 +273,6 @@ export function PreferencesSection({
           label="Hide whitespace changes"
           description="Collapse whitespace-only lines in diffs by default."
           checked={preferences.diffHideWhitespace}
-          disabled={busy}
           onChange={(diffHideWhitespace) =>
             void onSave({ diffHideWhitespace }, "Could not save the whitespace setting")
           }
@@ -301,7 +284,6 @@ export function PreferencesSection({
           label="Colorblind diff palette"
           description="Recolour added lines blue and removed lines amber instead of green and red."
           checked={preferences.colorblindDiff}
-          disabled={busy}
           onChange={(colorblindDiff) =>
             void onSave({ colorblindDiff }, "Could not save the diff palette")
           }
@@ -313,7 +295,6 @@ export function PreferencesSection({
           label="Keep threads with a PR"
           description="Do not auto-settle a thread while its pull request is still open."
           checked={preferences.keepThreadsWithPr}
-          disabled={busy}
           onChange={(keepThreadsWithPr) =>
             void onSave({ keepThreadsWithPr }, "Could not save the pull request setting")
           }
@@ -325,7 +306,6 @@ export function PreferencesSection({
           label="Working section"
           description="Group running turns under Working at the top of the sidebar."
           checked={preferences.workingSection}
-          disabled={busy}
           onChange={(workingSection) =>
             void onSave({ workingSection }, "Could not save the sidebar section")
           }
@@ -337,7 +317,6 @@ export function PreferencesSection({
           label="Boring sidebar"
           description="Hide pinned and working sections so the sidebar lists only projects."
           checked={preferences.boringSidebar}
-          disabled={busy}
           onChange={(boringSidebar) =>
             void onSave({ boringSidebar }, "Could not save the sidebar layout")
           }
@@ -349,7 +328,6 @@ export function PreferencesSection({
           label="Notifications"
           description="Notify when a turn needs an approval or a team run reaches a gate."
           checked={preferences.notifications}
-          disabled={busy}
           onChange={(notifications) =>
             void onSave({ notifications }, "Could not save notifications")
           }

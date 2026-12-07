@@ -127,11 +127,7 @@ export function startReadyTasks(
         continue;
       }
       const stage = stages[stageIndex]!;
-      const stagePrefs = workerPreferences(
-        run.options.routing,
-        stage,
-        stageIndex === 0 ? task.assignee : null,
-      );
+      const stagePrefs = workerPreferences(run.options.routing, stage, task.assignee);
       if (allPrefsDepleted(stagePrefs, budget.routing)) {
         actions.push({
           type: "mark_task",

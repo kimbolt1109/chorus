@@ -140,15 +140,16 @@ export class WorkspaceFiles implements WorkspaceFilesPort {
     }
 
     const target = await resolveWritablePath(rootDir, relativePath);
+    const current = await statFileOrNull(target.path);
 
-    if (options.expectedMtimeMs !== undefined) {
-      const current = await statFileOrNull(target.path);
-      if (current !== null && Math.floor(current.mtimeMs) !== Math.floor(options.expectedMtimeMs)) {
+    if (options.expectedMtimeMs !== undefined && current !== null) {
+      if (Math.floor(current.mtimeMs) !== Math.floor(options.expectedMtimeMs)) {
         throw new ConflictError("File changed on disk since it was opened. Reload before saving.");
       }
     }
 
-    await writeAtomically(target.directory, target.path, text);
+    const mode = current !== null ? current.mode & 0o777 : 0o644;
+    await writeAtomically(target.directory, target.path, text, mode);
 
     const info = await stat(target.path);
     return { mtimeMs: Math.floor(info.mtimeMs) };
@@ -159,10 +160,15 @@ export function createWorkspaceFiles(): WorkspaceFilesPort {
   return new WorkspaceFiles();
 }
 
-async function writeAtomically(directory: string, target: string, text: string): Promise<void> {
+async function writeAtomically(
+  directory: string,
+  target: string,
+  text: string,
+  mode: number,
+): Promise<void> {
   const temp = join(directory, `.chorus-${randomBytes(6).toString("hex")}.tmp`);
   try {
-    await writeFile(temp, text, { encoding: "utf8", mode: 0o644 });
+    await writeFile(temp, text, { encoding: "utf8", mode });
     await rename(temp, target);
   } finally {
     await unlink(temp).catch(() => undefined);
@@ -257,7 +263,7 @@ async function resolveWritablePath(
     if (info !== null && !info.isFile()) {
       throw new ValidationError(`Path "${relativePath}" is not a file`);
     }
-    return { directory: realDirectory, path: existing };
+    return { directory: dirname(existing), path: existing };
   }
 
   if (await isSymbolicLink(target)) {

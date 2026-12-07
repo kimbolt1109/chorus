@@ -9,9 +9,16 @@ import type {
 import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { interpolateTemplate, type TemplateContext } from "./webhookPolicy.js";
+import { commandStepProblem, placeholderNote } from "./commandStepPolicy.js";
+import {
+  containsWorkflowPlaceholder,
+  interpolateTemplate,
+  type TemplateContext,
+} from "./webhookPolicy.js";
 
 const FAILURE_MESSAGE_MAX = 4_096;
+const COMMAND_ENV_VALUE_MAX = 16 * 1024;
+const COMMAND_ENV_TOTAL_MAX = 28 * 1024;
 
 /** What running one step left behind; the runner writes each of these to the store. */
 export type StepResult =
@@ -30,6 +37,8 @@ export interface StepInput {
   /** Checkout a command step runs in: the project's own directory. */
   cwd: string;
   signal: AbortSignal;
+  /** The OS the command runs on, which decides how its shell expands variables. */
+  platform: NodeJS.Platform;
   threads: ThreadServicePort;
   checkRunner: CheckCommandRunner;
   newId: () => string;
@@ -53,14 +62,23 @@ export async function executeStep(input: StepInput, index: number): Promise<Step
 async function runCommandStep(input: StepInput): Promise<StepResult> {
   if (input.step.kind !== "command") throw new Error("unreachable");
   const step = input.step;
-  const command = interpolateTemplate(step.command, templateContext(input.run));
-  const result = await input.checkRunner.run(input.cwd, command, input.signal);
-  if (input.signal.aborted)
-    return { kind: "paused", failure: failureNote("Interrupted"), threadId: null };
+  if (containsWorkflowPlaceholder(step.command)) {
+    return { kind: "failed", failure: failureNote(placeholderNote(input.platform)) };
+  }
+  const problem = commandStepProblem(step.command, input.platform);
+  if (problem !== null) return { kind: "failed", failure: failureNote(problem) };
+  const result = await input.checkRunner.run(input.cwd, step.command, {
+    signal: input.signal,
+    timeoutMs: step.timeoutMs,
+    env: commandEnv(input.run),
+  });
+  // A passing result means the command really finished, even if shutdown began a moment later.
   if (result.passed) {
     return { kind: "completed", output: result.tail, threadId: null };
   }
-  const failure = commandFailure(command, result.exitCode);
+  if (input.signal.aborted)
+    return { kind: "paused", failure: failureNote("Interrupted"), threadId: null };
+  const failure = commandFailure(step.command, result.exitCode);
   const delayMinutes = step.retryDelaysMinutes[input.attempts - 1];
   if (delayMinutes === undefined) return { kind: "failed", failure };
   return { kind: "retrying", failure, delayMinutes };
@@ -68,6 +86,9 @@ async function runCommandStep(input: StepInput): Promise<StepResult> {
 
 async function runAgentStep(input: StepInput, index: number): Promise<StepResult> {
   if (input.step.kind !== "agent") throw new Error("unreachable");
+  if (input.signal.aborted) {
+    return { kind: "paused", failure: failureNote("Interrupted"), threadId: null };
+  }
   const step = input.step;
   const prompt = interpolateTemplate(step.prompt, templateContext(input.run));
   let threadId: string | null = null;
@@ -83,6 +104,10 @@ async function runAgentStep(input: StepInput, index: number): Promise<StepResult
       title: `${input.workflow.name} · ${step.title}`,
       worktree: step.useWorktree ? {} : null,
     });
+    if (input.signal.aborted) {
+      await input.threads.delete({ threadId: thread.id }).catch(() => undefined);
+      return { kind: "paused", failure: failureNote("Interrupted"), threadId: null };
+    }
     threadId = thread.id;
     input.onThread(thread.id, index);
     const outcome = await input.threads.runTeamTurn(
@@ -138,14 +163,40 @@ export function templateContext(run: WorkflowRun): TemplateContext {
     if (state.output !== null) outputs[state.stepId] = state.output;
   }
   const previous = run.stepStates[run.stepIndex - 1];
+  const headers = Object.keys(run.headers).length > 0 ? run.headers : null;
   return {
     input: run.input,
     prevOutput: previous?.output ?? null,
     stepOutputs: outputs,
-    headers: null,
+    headers,
     // The run stores the framed payload, so {{body}} is always delimited untrusted data.
     body: run.input,
   };
+}
+
+/** Exposes workflow run data to command steps safely as environment variables rather than shell text. */
+export function commandEnv(run: WorkflowRun): Record<string, string> {
+  const env: Record<string, string> = {
+    CHORUS_WORKFLOW_RUN_ID: run.id,
+  };
+  let remaining = COMMAND_ENV_TOTAL_MAX - run.id.length;
+  const setBounded = (key: string, value: string): void => {
+    if (remaining <= 0) return;
+    const clipped = value.slice(0, Math.min(COMMAND_ENV_VALUE_MAX, remaining));
+    env[key] = clipped;
+    remaining -= key.length + clipped.length;
+  };
+  if (run.input !== "") setBounded("CHORUS_INPUT", run.input);
+  const previous = run.stepStates[run.stepIndex - 1];
+  if (previous?.output !== null && previous?.output !== undefined) {
+    setBounded("CHORUS_PREV_OUTPUT", previous.output);
+  }
+  for (const state of run.stepStates) {
+    if (state.output === null) continue;
+    const safeId = state.stepId.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    if (safeId !== "") setBounded(`CHORUS_STEP_${safeId}_OUTPUT`, state.output);
+  }
+  return env;
 }
 
 /** The answer a human gave, with their written reason when they gave one. */

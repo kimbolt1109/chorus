@@ -16,6 +16,24 @@ export const UNTRUSTED_PAYLOAD_END = "--- END UNTRUSTED WEBHOOK PAYLOAD ---";
 const SIGNATURE = /^(?:sha256=)?([0-9a-f]{64})$/i;
 const PLACEHOLDER = /{{([^{}]+)}}/g;
 const STALE_BUCKET_TARGET = 1_000;
+const MAX_COALESCED_ENTRIES = 2_000;
+const MAX_HEADER_COUNT = 64;
+const MAX_HEADER_VALUE_LENGTH = 1_024;
+const STRIPPED_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+  WEBHOOK_SIGNATURE_HEADER,
+  WEBHOOK_LEGACY_SIGNATURE_HEADER,
+]);
+
+/**
+ * The explicit list above is not enough: senders invent credential headers (`x-gitlab-token`,
+ * `x-api-key`, `x-hub-signature`, `x-slack-signature`). Anything named like a credential is dropped
+ * too, because stored headers are broadcast to every client, including paired phones.
+ */
+const SENSITIVE_HEADER_NAME = /token|secret|signature|api[-_]?key|auth|cookie|password|session/i;
 
 export type WebhookHeaders = Record<string, string | string[] | undefined>;
 
@@ -64,10 +82,17 @@ export class WebhookPolicy {
   shouldCoalesce(token: string, duplicateKey: string | null, coalesceSeconds: number): boolean {
     if (coalesceSeconds <= 0) return false;
     const now = this.now();
+    if (this.coalesced.size > STALE_BUCKET_TARGET) this.pruneCoalesced(now);
     const key = `${token}\u0000${duplicateKey ?? ""}`;
-    const previous = this.coalesced.get(key);
-    if (previous !== undefined && now - previous < coalesceSeconds * 1000) return true;
-    this.coalesced.set(key, now);
+    const expiresAt = this.coalesced.get(key);
+    if (expiresAt !== undefined && now < expiresAt) return true;
+    this.coalesced.delete(key);
+    this.coalesced.set(key, now + coalesceSeconds * 1000);
+    while (this.coalesced.size > MAX_COALESCED_ENTRIES) {
+      const oldest = this.coalesced.keys().next().value;
+      if (oldest === undefined) break;
+      this.coalesced.delete(oldest);
+    }
     return false;
   }
 
@@ -76,6 +101,12 @@ export class WebhookPolicy {
       const recent = times.filter((at) => now - at < WEBHOOK_RATE_WINDOW_MS);
       if (recent.length === 0) this.admitted.delete(token);
       else this.admitted.set(token, recent);
+    }
+  }
+
+  private pruneCoalesced(now: number): void {
+    for (const [key, expiresAt] of this.coalesced) {
+      if (now >= expiresAt) this.coalesced.delete(key);
     }
   }
 }
@@ -106,7 +137,44 @@ export function verifyWebhookSignature(
 
 /** Wraps a raw hook body so it reaches a prompt as data under explicit delimiters. */
 export function frameUntrustedPayload(body: string): string {
-  return `${UNTRUSTED_PAYLOAD_BEGIN}\n${body}\n${UNTRUSTED_PAYLOAD_END}`;
+  const neutralized = body
+    .replaceAll(UNTRUSTED_PAYLOAD_BEGIN, `[escaped] ${UNTRUSTED_PAYLOAD_BEGIN}`)
+    .replaceAll(UNTRUSTED_PAYLOAD_END, `[escaped] ${UNTRUSTED_PAYLOAD_END}`);
+  return `${UNTRUSTED_PAYLOAD_BEGIN}\n${neutralized}\n${UNTRUSTED_PAYLOAD_END}`;
+}
+
+/** Strips sensitive headers, flattens control chars, and bounds count/size before storage or prompting. */
+export function sanitizeWebhookHeaders(headers: Record<string, string>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  let count = 0;
+  for (const [rawName, rawValue] of Object.entries(headers)) {
+    const name = rawName.toLowerCase();
+    if (STRIPPED_HEADERS.has(name) || SENSITIVE_HEADER_NAME.test(name)) continue;
+    if (count >= MAX_HEADER_COUNT) break;
+    clean[name] = rawValue
+      .replace(/\p{Cc}+/gu, " ")
+      .trim()
+      .slice(0, MAX_HEADER_VALUE_LENGTH);
+    count += 1;
+  }
+  return clean;
+}
+
+/** True when a template references a Chorus workflow placeholder (input/body/prev/step/header). */
+export function containsWorkflowPlaceholder(template: string): boolean {
+  for (const match of template.matchAll(PLACEHOLDER)) {
+    const name = (match[1] ?? "").trim();
+    if (
+      name === "input" ||
+      name === "body" ||
+      name === "prev.output" ||
+      name.startsWith("header.") ||
+      /^step\.(.+)\.output$/.test(name)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Lower-cased first value of every header, as the untrusted payload reports them. */

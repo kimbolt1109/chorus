@@ -86,6 +86,7 @@ async function pickProviders(profiles) {
   const usable = probed.filter((entry) => {
     if (entry.error !== undefined) return false;
     if (!entry.installed || !entry.signedIn || !entry.plan) return false;
+    if (entry.models.length === 0) return false;
     if (entry.usedPercent >= MAX_USED_PERCENT) return false;
     const identity = entry.kind === "acp" ? `acp:${entry.flavor ?? "generic"}` : entry.kind;
     if (identities.has(identity)) return false;
@@ -187,6 +188,17 @@ async function waitForFinalApproval(runId) {
         );
         return;
       }
+      const blocked = tasks.find((task) => task.status === "escalated" || task.status === "failed");
+      if (blocked !== undefined) {
+        settle(() =>
+          rejectRun(
+            new Error(
+              `Task "${blocked.planned.id}" ${blocked.status}: ${blocked.escalation ?? "no reason"}`,
+            ),
+          ),
+        );
+        return;
+      }
       if (Date.now() > deadline) {
         settle(() => rejectRun(new Error(`Team run still ${run.status} after the deadline`)));
       }
@@ -266,6 +278,10 @@ try {
   } else {
     const [worker, reviewer] = usable;
     const project = await rpc("projects.add", { path: repoDir, name: "Chorus team smoke" });
+    await rpc("projects.update", {
+      projectId: project.id,
+      patch: { defaultMode: "full" },
+    });
     const run = await rpc("teams.create", {
       projectId: project.id,
       goal: `Create the file team-live-check.txt containing exactly "${MARKER}".
@@ -309,14 +325,14 @@ Then report your result in the chorus-result block.`,
     assert.ok(workerTask.branch !== null, "The worker task recorded no branch");
     assert.ok(finished.integrationBranch !== null, "The run recorded no integration branch");
 
-    // The integration branch holds the worker's file and nothing else: the read-only reviewer
-    // added no file of its own anywhere along the way.
-    const changedByOthers = execFileSync(
-      "git",
-      ["diff", "--name-only", workerTask.branch, finished.integrationBranch],
-      { cwd: repoDir, encoding: "utf8", windowsHide: true },
-    ).trim();
-    assert.equal(changedByOthers, "", `The reviewer changed files: ${changedByOthers}`);
+    const reviewerFileChanges = (thread.items ?? []).filter(
+      ({ item }) => item?.type === "file_change",
+    );
+    assert.equal(
+      reviewerFileChanges.length,
+      0,
+      `The reviewer emitted ${reviewerFileChanges.length} file change(s)`,
+    );
     assert.equal(
       execFileSync("git", ["show", `${finished.integrationBranch}:team-live-check.txt`], {
         cwd: repoDir,
@@ -355,7 +371,7 @@ Then report your result in the chorus-result block.`,
           reviewers: verdicts.map((entry) => entry.reviewer),
           independent: verdict.independent,
           reviewerMode: thread.thread.mode,
-          reviewerModifiedFiles: changedByOthers === "" ? 0 : changedByOthers.split("\n").length,
+          reviewerModifiedFiles: reviewerFileChanges.length,
           candidates: probed,
         },
         null,

@@ -190,6 +190,9 @@ describe("AuthService", () => {
       },
     ]);
     expect(auth.getDevicePermissions("legacy-1")).toEqual({ filesystemWrite: true });
-    expect(auth.getDevicePermissions("missing")).toEqual({ filesystemWrite: true });
+    expect(auth.getDevicePermissions("missing")).toEqual({ filesystemWrite: false });
+    expect(auth.isDeviceActive("legacy-1")).toBe(true);
+    expect(auth.isDeviceActive("missing")).toBe(false);
+    expect(auth.isDeviceActive(null)).toBe(true);
   });
 });

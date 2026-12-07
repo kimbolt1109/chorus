@@ -64,7 +64,7 @@ export function UsageView() {
     return () => {
       cancelled = true;
     };
-  }, [client, range, attempt, connectionState]);
+  }, [client, range, attempt, connectionState, preferences.customPrices]);
 
   useShortcut("C", () => setTab("cost"));
   useShortcut("T", () => setTab("tokens"));
@@ -223,13 +223,19 @@ export function UsageView() {
                           <span className="usage-table__model mono">{row.model}</span>
                           <span className="faint">{row.providerKind}</span>
                         </th>
-                        <td className="num">{row.turns}</td>
-                        <td className="num">
+                        <td className="num" data-label="Turns">
+                          {row.turns}
+                        </td>
+                        <td className="num" data-label="Tokens">
                           {formatTokens(row.inputTokens)} / {formatTokens(row.outputTokens)}
                         </td>
-                        <td className="num">{formatTokens(row.cachedInputTokens)}</td>
-                        <td className="num">{formatCost(row.estimatedCostUsd)}</td>
-                        <td>
+                        <td className="num" data-label="Cache">
+                          {formatTokens(row.cachedInputTokens)}
+                        </td>
+                        <td className="num" data-label="Cost">
+                          {formatCost(row.estimatedCostUsd)}
+                        </td>
+                        <td className="usage-table__action">
                           <Button
                             variant="ghost"
                             aria-label={"Edit price for " + row.model}

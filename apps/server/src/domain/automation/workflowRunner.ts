@@ -15,7 +15,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { emitRun } from "./automationEvents.js";
 import { HumanQueue } from "./humanQueue.js";
 import { executeStep, failureNote } from "./workflowSteps.js";
-import { compareText, isTerminalStep, retryRemainingMs } from "./workflowRuns.js";
+import { compareText, isTerminalRun, isTerminalStep, retryRemainingMs } from "./workflowRuns.js";
 
 /** The note a restart leaves on an agent step it interrupted; the user resumes when ready. */
 export const PAUSED_AFTER_RESTART =
@@ -26,6 +26,7 @@ export interface WorkflowRunnerDeps {
   unitOfWork: UnitOfWork;
   threads: ThreadServicePort;
   checkRunner: CheckCommandRunner;
+  platform: NodeJS.Platform;
   clock: () => string;
   newId: () => string;
   logger?: Logger;
@@ -41,6 +42,7 @@ export class WorkflowRunner {
   readonly store: Store;
   readonly threads: ThreadServicePort;
   readonly checkRunner: CheckCommandRunner;
+  private readonly platform: NodeJS.Platform;
   private readonly unitOfWork: UnitOfWork;
   private readonly clock: () => string;
   private readonly newId: () => string;
@@ -56,6 +58,7 @@ export class WorkflowRunner {
     this.unitOfWork = deps.unitOfWork;
     this.threads = deps.threads;
     this.checkRunner = deps.checkRunner;
+    this.platform = deps.platform;
     this.clock = deps.clock;
     this.newId = deps.newId;
     this.logger = deps.logger ?? getLogger("automation.workflowRunner");
@@ -131,11 +134,21 @@ export class WorkflowRunner {
       if (run.status === "queued") this.pumpQueued(run.workflowId);
       return;
     }
+    if (run.stepIndex >= run.stepStates.length) {
+      this.complete(run);
+      return;
+    }
     const workflow = this.store.getWorkflow(run.workflowId);
-    const step = workflow?.steps[run.stepIndex];
+    const steps = run.steps ?? workflow?.steps;
+    const step = steps?.[run.stepIndex];
     const state = run.stepStates[run.stepIndex];
-    if (workflow === null || step === undefined || state === undefined) {
+    if (step === undefined || state === undefined) {
       this.fail(run.id, failureNote("The workflow definition is missing from this database"));
+      return;
+    }
+    if (state.status === "completed") {
+      this.advance(run);
+      if (run.stepIndex + 1 < run.stepStates.length) this.start(run.id);
       return;
     }
     if (state.status === "retrying") {
@@ -223,7 +236,8 @@ export class WorkflowRunner {
         this.fail(runId, failureNote(`Workflow "${run.workflowId}" was deleted`));
         return;
       }
-      const step = workflow.steps[run.stepIndex];
+      const steps = run.steps ?? workflow.steps;
+      const step = steps[run.stepIndex];
       const state = run.stepStates[run.stepIndex];
       if (step === undefined || state === undefined) {
         this.complete(run);
@@ -235,7 +249,7 @@ export class WorkflowRunner {
         continue;
       }
       if (state.status !== "pending" && state.status !== "running") return;
-      const stop = await this.runOne(workflow, run, signal);
+      const stop = await this.runOne(workflow, run, steps, signal);
       if (stop) return;
     }
   }
@@ -243,9 +257,10 @@ export class WorkflowRunner {
   private async runOne(
     workflow: WorkflowDefinition,
     run: WorkflowRun,
+    steps: WorkflowDefinition["steps"],
     signal: AbortSignal,
   ): Promise<boolean> {
-    const step = workflow.steps[run.stepIndex];
+    const step = steps[run.stepIndex];
     const state = run.stepStates[run.stepIndex];
     if (step === undefined || state === undefined) return true;
     const project = this.store.getProject(run.projectId);
@@ -269,26 +284,67 @@ export class WorkflowRunner {
         attempts,
         cwd: project.path,
         signal,
+        platform: this.platform,
         threads: this.threads,
         checkRunner: this.checkRunner,
         newId: this.newId,
         now: this.clock,
-        onThread: (threadId, index) => this.patchStep(run.id, index, { threadId }),
+        onThread: (threadId, index) => {
+          this.patchRun(run.id, (current) => {
+            if (isTerminalRun(current.status)) return current;
+            return {
+              ...current,
+              stepStates: current.stepStates.map((entry, position) =>
+                position === index ? { ...entry, threadId } : entry,
+              ),
+            };
+          });
+        },
       },
       run.stepIndex,
     );
-    if (signal.aborted || this.stopping) return true;
+    // A step that genuinely finished is still recorded during shutdown, otherwise a restart would
+    // run a non-idempotent command again; nothing else is written and no next step starts.
+    const halted = signal.aborted || this.stopping;
+    if (halted && result.kind !== "completed") return true;
     switch (result.kind) {
-      case "completed":
-        this.patchStep(run.id, run.stepIndex, {
-          status: "completed",
-          output: result.output,
-          threadId: result.threadId ?? state.threadId,
-          endedAt: this.clock(),
-          failure: null,
-          nextRetryAt: null,
+      case "completed": {
+        const now = this.clock();
+        let finishedRun = false;
+        this.patchRun(run.id, (current) => {
+          if (isTerminalRun(current.status)) {
+            finishedRun = true;
+            return current;
+          }
+          const nextIndex = current.stepIndex + 1;
+          const done = nextIndex >= current.stepStates.length;
+          finishedRun = done;
+          return {
+            ...current,
+            status: done ? "completed" : current.status,
+            failure: done ? null : current.failure,
+            stepIndex: nextIndex,
+            stepStates: current.stepStates.map((entry, position) =>
+              position === current.stepIndex
+                ? {
+                    ...entry,
+                    status: "completed",
+                    output: result.output,
+                    threadId: result.threadId ?? entry.threadId,
+                    endedAt: now,
+                    failure: null,
+                    nextRetryAt: null,
+                  }
+                : entry,
+            ),
+          };
         });
-        return false;
+        if (finishedRun) {
+          this.pumpQueued(run.workflowId);
+          return true;
+        }
+        return halted;
+      }
       case "retrying": {
         const now = Date.parse(this.clock());
         const nextRetryAt = new Date(now + result.delayMinutes * 60_000).toISOString();
@@ -312,9 +368,11 @@ export class WorkflowRunner {
     }
   }
 
-  /** Writes a human's answer and the run transition in one transaction, then resumes. */
+  /** Writes a human's answer and the run transition in one transaction, then resumes or pumps queued runs. */
   completeHuman(answered: HumanQuestion, rejected: boolean): void {
-    if (this.human.answer(answered, rejected)) this.start(answered.workflowRunId);
+    const outcome = this.human.answer(answered, rejected);
+    if (outcome === "resume") this.start(answered.workflowRunId);
+    else this.pumpQueued(answered.workflowId);
   }
 
   private complete(run: WorkflowRun): void {

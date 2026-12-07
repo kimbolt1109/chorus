@@ -258,4 +258,263 @@ describe("TeamPersistence.applyPlan", () => {
     expect(replanned?.attempts).toBe(0);
     rig.store.close();
   });
+
+  it("does not preserve a merged task when its topology or stages change", () => {
+    const rig = createStreamRig();
+    try {
+      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+      const run = aTeamRun({ id: "run-1" });
+      rig.unitOfWork.run((tx) => {
+        tx.putProject(aProject());
+        tx.putTeamRun(run);
+        tx.putTeamTask(
+          aTeamTask({
+            runId: "run-1",
+            id: "t-1",
+            status: "merged",
+            planned: {
+              id: "t-1",
+              title: "Feature",
+              brief: "Build it",
+              dependsOn: [],
+              area: ["a.ts"],
+              kind: "implement",
+              difficulty: "medium",
+              topology: "solo",
+              acceptance: ["works"],
+            },
+          }),
+        );
+      });
+
+      const applied = persistence.applyPlan(
+        "run-1",
+        {
+          summary: "Now a pipeline",
+          tasks: [
+            {
+              id: "t-1",
+              title: "Feature",
+              brief: "Build it",
+              dependsOn: [],
+              area: ["a.ts"],
+              kind: "implement",
+              difficulty: "medium",
+              topology: "pipeline",
+              stages: [
+                {
+                  id: "s1",
+                  title: "Research",
+                  brief: "Research",
+                  kind: "research",
+                  difficulty: "easy",
+                  acceptance: ["notes"],
+                },
+                {
+                  id: "s2",
+                  title: "Implement",
+                  brief: "Code",
+                  kind: "implement",
+                  difficulty: "medium",
+                  acceptance: ["works"],
+                },
+              ],
+              acceptance: ["works"],
+            },
+          ],
+          risks: [],
+        },
+        (current) => current,
+      );
+
+      expect(applied?.tasks[0]?.status).toBe("pending");
+      expect(applied?.tasks[0]?.planned.topology).toBe("pipeline");
+    } finally {
+      rig.store.close();
+    }
+  });
+});
+
+describe("TeamPersistence pipeline recovery and retry", () => {
+  const pipelinePlanned = {
+    id: "p-1",
+    title: "Pipeline feature",
+    brief: "Do two stages",
+    dependsOn: [],
+    area: ["a.ts"],
+    kind: "implement" as const,
+    difficulty: "medium" as const,
+    topology: "pipeline" as const,
+    stages: [
+      {
+        id: "draft",
+        title: "Draft",
+        brief: "Draft it",
+        kind: "implement" as const,
+        difficulty: "easy" as const,
+        acceptance: ["draft exists"],
+      },
+      {
+        id: "polish",
+        title: "Polish",
+        brief: "Polish it",
+        kind: "test" as const,
+        difficulty: "easy" as const,
+        acceptance: ["polish exists"],
+      },
+    ],
+    acceptance: ["done"],
+  };
+
+  it("resumes a pipeline interrupted during review send-back at reviewed while preserving the worker thread", () => {
+    const rig = createStreamRig();
+    try {
+      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+      const run = aTeamRun({ id: "run-1" });
+      const routing = buildRoutingContext(
+        [aProviderEntry("claude"), aProviderEntry("codex")],
+        {},
+        90,
+      );
+      const task = aTeamTask({
+        runId: run.id,
+        id: "p-1",
+        planned: pipelinePlanned,
+        status: "running",
+        assignee: { profileId: "claude", model: "m1" },
+        activeThreadId: null,
+        branch: "chorus/p-1",
+        attempts: 1,
+        reviewRound: 1,
+        pipeline: {
+          worktreePath: "/tmp/wt-p1",
+          baseRef: "abc123",
+          currentStageIndex: 2,
+          completedStages: [
+            {
+              stageId: "draft",
+              title: "Draft",
+              threadId: "th-s1",
+              assignee: { profileId: "claude", model: "m1" },
+              result: {
+                summary: "Draft done",
+                filesChanged: ["draft.txt"],
+                checks: [],
+                openQuestions: [],
+              },
+              completedAt: run.updatedAt,
+            },
+            {
+              stageId: "polish",
+              title: "Polish",
+              threadId: "th-s2",
+              assignee: { profileId: "codex", model: "m2" },
+              result: {
+                summary: "Polish done",
+                filesChanged: ["polish.txt"],
+                checks: [],
+                openQuestions: [],
+              },
+              completedAt: run.updatedAt,
+            },
+          ],
+        },
+      });
+      rig.unitOfWork.run((tx) => {
+        tx.putProject(aProject());
+        tx.putTeamRun(run);
+        tx.putTeamTask(task);
+      });
+
+      persistence.resetInterruptedTasks(run, routing, 2);
+      const recovered = persistence.listTasks(run.id)[0]!;
+      expect(recovered.status).toBe("reviewed");
+      expect(recovered.activeThreadId).toBe("th-s2");
+
+      // Once attempts reach maxRecoveryAttempts, escalate instead of looping forever.
+      persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "running",
+        attempts: 2,
+      }));
+      persistence.resetInterruptedTasks(run, routing, 2);
+      const escalated = persistence.listTasks(run.id)[0]!;
+      expect(escalated.status).toBe("escalated");
+      expect(escalated.escalation).toContain("review fixes");
+    } finally {
+      rig.store.close();
+    }
+  });
+
+  it("resets attempts and re-runs the final stage when retrying a post-review escalated pipeline", () => {
+    const rig = createStreamRig();
+    try {
+      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+      const run = aTeamRun({ id: "run-1" });
+      const task = aTeamTask({
+        runId: run.id,
+        id: "p-1",
+        planned: pipelinePlanned,
+        status: "escalated",
+        assignee: { profileId: "codex", model: "m2" },
+        activeThreadId: "th-s2",
+        branch: "chorus/p-1",
+        attempts: 2,
+        reviewRound: 2,
+        result: { summary: "old", filesChanged: ["polish.txt"], checks: [], openQuestions: [] },
+        escalation: "Review failed after max rounds",
+        pipeline: {
+          worktreePath: "/tmp/wt-p1",
+          baseRef: "abc123",
+          currentStageIndex: 2,
+          completedStages: [
+            {
+              stageId: "draft",
+              title: "Draft",
+              threadId: "th-s1",
+              assignee: { profileId: "claude", model: "m1" },
+              result: {
+                summary: "Draft done",
+                filesChanged: ["draft.txt"],
+                checks: [],
+                openQuestions: [],
+              },
+              completedAt: run.updatedAt,
+            },
+            {
+              stageId: "polish",
+              title: "Polish",
+              threadId: "th-s2",
+              assignee: { profileId: "codex", model: "m2" },
+              result: {
+                summary: "Polish done",
+                filesChanged: ["polish.txt"],
+                checks: [],
+                openQuestions: [],
+              },
+              completedAt: run.updatedAt,
+            },
+          ],
+        },
+      });
+      rig.unitOfWork.run((tx) => {
+        tx.putProject(aProject());
+        tx.putTeamRun(run);
+        tx.putTeamTask(task);
+      });
+
+      expect(persistence.resetTaskForRetry(run.id, task.id, "Fix the edge case")).toBe(true);
+      const retried = persistence.listTasks(run.id)[0]!;
+      expect(retried.status).toBe("ready");
+      expect(retried.attempts).toBe(0);
+      expect(retried.reviewRound).toBe(0);
+      expect(retried.activeThreadId).toBeNull();
+      expect(retried.result).toBeNull();
+      expect(retried.verdicts).toEqual([]);
+      expect(retried.pipeline?.completedStages.map((s) => s.stageId)).toEqual(["draft"]);
+      expect(retried.pipeline?.currentStageIndex).toBe(1);
+    } finally {
+      rig.store.close();
+    }
+  });
 });

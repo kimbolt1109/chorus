@@ -84,7 +84,7 @@ export function ScheduleEditorDialog({
           mode,
           schedule,
           destination,
-          targetThreadId: destination === "continue_thread" ? targetThreadId.trim() || null : null,
+          targetThreadId: destination === "new_thread" ? null : targetThreadId.trim() || null,
           enabled,
         },
       });
@@ -105,7 +105,7 @@ export function ScheduleEditorDialog({
     <Dialog
       title={task === null ? "New scheduled task" : "Edit scheduled task"}
       description="The prompt runs in a new thread, in a thread you choose, or in a fresh session."
-      className="automation-editor"
+      className="dialog automation-editor"
       onDismiss={close}
       footer={
         <>
@@ -237,6 +237,48 @@ export function ScheduleEditorDialog({
         )}
       </div>
 
+      {schedule.kind === "webhook" && (
+        <div className="automation-form-row">
+          <Input
+            label="HMAC secret (optional)"
+            type="password"
+            value={schedule.hmacSecret ?? ""}
+            onChange={(event) =>
+              setSchedule({
+                ...schedule,
+                hmacSecret: event.target.value === "" ? null : event.target.value,
+              })
+            }
+          />
+          <Input
+            label="Coalesce window (seconds)"
+            type="number"
+            min={0}
+            max={3600}
+            value={schedule.coalesceSeconds}
+            onChange={(event) =>
+              setSchedule({
+                ...schedule,
+                coalesceSeconds: Math.min(3600, Math.max(0, Number(event.target.value) || 0)),
+              })
+            }
+          />
+          <Input
+            label="Duplicate key header (optional)"
+            value={schedule.duplicateKeyHeader ?? ""}
+            mono
+            placeholder="e.g. x-github-delivery"
+            onChange={(event) =>
+              setSchedule({
+                ...schedule,
+                duplicateKeyHeader:
+                  event.target.value.trim() === "" ? null : event.target.value.trim(),
+              })
+            }
+          />
+        </div>
+      )}
+
       <div className="automation-form-row">
         <Select
           label="Destination"
@@ -247,7 +289,7 @@ export function ScheduleEditorDialog({
           <option value="continue_thread">Continue thread</option>
           <option value="fresh_session">Fresh session</option>
         </Select>
-        {destination === "continue_thread" && (
+        {destination !== "new_thread" && (
           <Input
             label="Thread id"
             value={targetThreadId}

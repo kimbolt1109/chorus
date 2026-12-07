@@ -46,6 +46,10 @@ export function PullRequestTab({
   useEffect(() => client.onStateChange(setConnectionState), [client]);
 
   useEffect(() => {
+    setDetailNumber(null);
+  }, [projectId, threadId]);
+
+  useEffect(() => {
     if (!active || connectionState !== "open") return;
     let cancelled = false;
     setLoading(true);
@@ -184,8 +188,8 @@ export function PullRequestTab({
                   {pr.title}
                 </span>
                 {pr.draft && <Badge variant="outline">draft</Badge>}
-                <Badge variant={pr.state === "open" ? "success" : "outline"} mono>
-                  {pr.state}
+                <Badge variant={pr.state.toLowerCase() === "open" ? "success" : "outline"} mono>
+                  {pr.state.toLowerCase()}
                 </Badge>
               </button>
               {threadId !== null && (

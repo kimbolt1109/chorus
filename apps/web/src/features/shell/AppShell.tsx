@@ -5,8 +5,7 @@ import { Panel, type PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
 import type { Route } from "@/features/routing/routes";
 import { usePreferences } from "@/features/sync/usePreferences";
-import { bindingForCommand } from "@/lib/keybindings";
-import { platformModifier } from "@/lib/keyboard";
+import { ariaKeyShortcuts, bindingForCommand } from "@/lib/keybindings";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Badge } from "@/ui/display/Badge";
@@ -60,6 +59,11 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
 
 const REGION_IDS = ["chorus-sidebar", "main-content", "chorus-panel"] as const;
 
+function isFocusableVisible(element: HTMLElement): boolean {
+  if (element.closest("[hidden]") !== null || element.getClientRects().length === 0) return false;
+  return window.getComputedStyle(element).visibility !== "hidden";
+}
+
 /** Cycles focus across the visible landmark regions, sidebar → main → panel. */
 function focusRegion(delta: 1 | -1) {
   const regions = REGION_IDS.map((id) => document.getElementById(id)).filter(
@@ -70,9 +74,10 @@ function focusRegion(delta: 1 | -1) {
   const from = index < 0 ? (delta === 1 ? -1 : 0) : index;
   const next = regions[(from + delta + regions.length) % regions.length];
   if (next === undefined) return;
-  const focusable = next.querySelector<HTMLElement>(
+  const candidates = next.querySelectorAll<HTMLElement>(
     "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
   );
+  const focusable = [...candidates].find(isFocusableVisible);
   (focusable ?? next).focus();
 }
 
@@ -104,18 +109,31 @@ export function AppShell({
   const panelToggle = useRef<HTMLButtonElement>(null);
   const [promoting, setPromoting] = useState(false);
   const { sidebarWidth, setSidebarWidth, panelWidth, setPanelWidth } = usePaneSizes();
-  const modifier = platformModifier();
   const panelAllowed = route.name === "home" || route.name === "thread";
   const showPanel = panelOpen && panelAllowed;
   const showConnectionBanner = route.name !== "pair";
   const usageShortcut = bindingForCommand("usage.open", preferences.keybindings) ?? "";
+  const sidebarShortcut = bindingForCommand("sidebar.toggle", preferences.keybindings);
+  const panelShortcut = bindingForCommand("panel.toggle", preferences.keybindings);
 
   useCommandShortcut("sidebar.toggle", toggleSidebar);
   useCommandShortcut("panel.toggle", togglePanel, { enabled: panelAllowed });
-  useCommandShortcut("navigation.back", () => history.back(), { global: true });
-  useCommandShortcut("navigation.forward", () => history.forward(), { global: true });
-  useCommandShortcut("focus.nextRegion", () => focusRegion(1), { global: true });
-  useCommandShortcut("focus.prevRegion", () => focusRegion(-1), { global: true });
+  useCommandShortcut("navigation.back", () => history.back(), {
+    global: true,
+    allowInModal: false,
+  });
+  useCommandShortcut("navigation.forward", () => history.forward(), {
+    global: true,
+    allowInModal: false,
+  });
+  useCommandShortcut("focus.nextRegion", () => focusRegion(1), {
+    global: true,
+    allowInModal: false,
+  });
+  useCommandShortcut("focus.prevRegion", () => focusRegion(-1), {
+    global: true,
+    allowInModal: false,
+  });
 
   const selectedThread =
     route.name === "thread" ? shell?.threads.find(({ id }) => id === route.threadId) : undefined;
@@ -235,7 +253,7 @@ export function AppShell({
               label="Expand sidebar"
               aria-expanded="false"
               aria-controls="chorus-sidebar"
-              aria-keyshortcuts={modifier + "+B"}
+              aria-keyshortcuts={ariaKeyShortcuts(sidebarShortcut)}
               onClick={toggleSidebar}
             />
           )}
@@ -267,7 +285,7 @@ export function AppShell({
               label="Right panel"
               aria-pressed={showPanel}
               aria-controls="chorus-panel"
-              aria-keyshortcuts={modifier + "+Shift+D"}
+              aria-keyshortcuts={ariaKeyShortcuts(panelShortcut)}
               onClick={togglePanel}
             />
           )}
@@ -299,7 +317,13 @@ export function AppShell({
           onChange={setPanelWidth}
         />
       )}
-      <aside className="panel" id="chorus-panel" aria-label="Right panel" hidden={!showPanel}>
+      <aside
+        className="panel"
+        id="chorus-panel"
+        aria-label="Right panel"
+        tabIndex={-1}
+        hidden={!showPanel}
+      >
         <div className="panel__head">
           <span className="faint">Panel</span>
           <span className="spacer" />

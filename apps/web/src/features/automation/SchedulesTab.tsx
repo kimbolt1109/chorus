@@ -22,12 +22,14 @@ type Notify = ReturnType<typeof useToast>;
 
 export function SchedulesTab({
   schedules,
+  deliveries,
   projects,
   providers,
   client,
   toast,
 }: {
   schedules: readonly ScheduledTask[];
+  deliveries: readonly ScheduleDelivery[];
   projects: readonly Project[];
   providers: readonly ProviderEntry[];
   client: RpcClient;
@@ -58,7 +60,12 @@ export function SchedulesTab({
     try {
       const delivery = await client.call("schedules.runNow", { taskId: task.id });
       toast({
-        kind: delivery.status === "failed" ? "danger" : "success",
+        kind:
+          delivery.status === "failed"
+            ? "danger"
+            : delivery.status === "skipped" || delivery.status === "coalesced"
+              ? "warning"
+              : "success",
         title: `Run ${delivery.status}`,
         message: delivery.note ?? delivery.threadId ?? undefined,
       });
@@ -70,6 +77,17 @@ export function SchedulesTab({
       });
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function copyWebhook(task: ScheduledTask): Promise<void> {
+    if (task.schedule.kind !== "webhook") return;
+    const url = `${location.origin}/api/hooks/${task.schedule.token}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ kind: "success", title: "Webhook URL copied", message: url });
+    } catch {
+      toast({ kind: "warning", title: "Could not copy the URL", message: url });
     }
   }
 
@@ -135,6 +153,11 @@ export function SchedulesTab({
                   <Button icon="pencil" onClick={() => setEditing(task)}>
                     Edit
                   </Button>
+                  {task.schedule.kind === "webhook" && (
+                    <Button icon="copy" onClick={() => void copyWebhook(task)}>
+                      Copy webhook URL
+                    </Button>
+                  )}
                   <Button
                     icon="list"
                     aria-expanded={isExpanded}
@@ -146,7 +169,14 @@ export function SchedulesTab({
                     Delete
                   </Button>
                 </div>
-                {isExpanded && <DeliveriesLog taskId={task.id} limit={20} client={client} />}
+                {isExpanded && (
+                  <DeliveriesLog
+                    taskId={task.id}
+                    liveDeliveries={deliveries}
+                    limit={20}
+                    client={client}
+                  />
+                )}
               </article>
             );
           })}
@@ -181,10 +211,12 @@ export function SchedulesTab({
 
 function DeliveriesLog({
   taskId,
+  liveDeliveries,
   limit,
   client,
 }: {
   taskId: string;
+  liveDeliveries: readonly ScheduleDelivery[];
   limit: number;
   client: RpcClient;
 }) {
@@ -222,7 +254,15 @@ function DeliveriesLog({
       </p>
     );
   }
-  if (state.rows.length === 0) return <p className="faint">No deliveries yet.</p>;
+  const byId = new Map<string, ScheduleDelivery>();
+  for (const row of state.rows) byId.set(row.id, row);
+  for (const row of liveDeliveries) {
+    if (row.taskId === taskId) byId.set(row.id, row);
+  }
+  const merged = [...byId.values()]
+    .sort((left, right) => (left.at < right.at ? 1 : left.at > right.at ? -1 : 0))
+    .slice(0, limit);
+  if (merged.length === 0) return <p className="faint">No deliveries yet.</p>;
   return (
     <table className="automation-table">
       <caption className="sr-only">Schedule deliveries</caption>
@@ -235,7 +275,7 @@ function DeliveriesLog({
         </tr>
       </thead>
       <tbody>
-        {state.rows.map((delivery) => (
+        {merged.map((delivery) => (
           <tr key={delivery.id}>
             <td>{delivery.triggerKind}</td>
             <td>
@@ -246,7 +286,10 @@ function DeliveriesLog({
               {delivery.threadId === null ? (
                 (delivery.note ?? "—")
               ) : (
-                <Link href={`/t/${encodeURIComponent(delivery.threadId)}`}>Open thread</Link>
+                <>
+                  <Link href={`/t/${encodeURIComponent(delivery.threadId)}`}>Open thread</Link>
+                  {delivery.note !== null && <span className="faint"> · {delivery.note}</span>}
+                </>
               )}
             </td>
           </tr>

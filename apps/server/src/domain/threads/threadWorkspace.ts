@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import {
@@ -27,6 +28,7 @@ export interface ThreadWorkspaceDeps {
   worktreesDir: string;
   isSessionBusy: (threadId: string) => boolean;
   closeSession: (threadId: string) => Promise<void>;
+  onThreadClosed?: (threadId: string) => void;
   clock: () => string;
   logger: Logger;
 }
@@ -63,8 +65,9 @@ export class ThreadWorkspace {
     this.requireIdle(thread, "recovering the worktree");
 
     if (strategy === "detach_to_project") {
+      this.deps.onThreadClosed?.(thread.id);
       await this.deps.closeSession(thread.id);
-      return this.persistWorktree(thread.id, null);
+      return this.persistWorktree(thread.id, null, { clearNativeSession: true });
     }
 
     const project = this.requireProject(thread);
@@ -72,11 +75,35 @@ export class ThreadWorkspace {
       throw new ConflictError("The project checkout is not a git repository");
     }
 
-    if (await this.hasBranch(project.path, worktree.branch)) {
-      // A deleted worktree directory stays registered in the project, so clear it before adding.
-      if (!existsSync(worktree.path)) {
-        await this.deps.git.removeWorktree(project.path, worktree.path);
+    this.deps.onThreadClosed?.(thread.id);
+    await this.deps.closeSession(thread.id);
+
+    const listed = await this.deps.git.listWorktrees(project.path).catch(() => []);
+    const targetKey = worktreePathKey(worktree.path);
+    for (const info of listed) {
+      if (info.branch !== worktree.branch) continue;
+      if (worktreePathKey(info.path) === targetKey) continue;
+      if (await this.deps.git.isRepository(info.path)) {
+        throw new ConflictError(
+          `Branch "${worktree.branch}" is already checked out at "${info.path}"`,
+        );
       }
+      await this.deps.git.removeWorktree(project.path, info.path).catch(() => undefined);
+    }
+
+    if (existsSync(worktree.path) && !(await this.deps.git.isRepository(worktree.path))) {
+      if (readdirSync(worktree.path).length > 0) {
+        throw new ConflictError(
+          `Worktree path "${worktree.path}" already exists and is not a git repository`,
+        );
+      }
+      rmSync(worktree.path, { recursive: true, force: true });
+    }
+    if (!existsSync(worktree.path)) {
+      await this.deps.git.removeWorktree(project.path, worktree.path).catch(() => undefined);
+    }
+
+    if (await this.hasBranch(project.path, worktree.branch)) {
       await this.deps.git.createWorktree(project.path, {
         path: worktree.path,
         branch: worktree.branch,
@@ -90,6 +117,7 @@ export class ThreadWorkspace {
     if (head === null) {
       throw new ConflictError("Cannot recreate a worktree in a repository with no commits");
     }
+    let effectiveBaseRef = worktree.baseRef;
     try {
       await this.deps.git.createWorktree(project.path, {
         path: worktree.path,
@@ -108,8 +136,9 @@ export class ThreadWorkspace {
         branch: worktree.branch,
         baseRef: head,
       });
+      effectiveBaseRef = head;
     }
-    return this.persistWorktree(thread.id, worktree);
+    return this.persistWorktree(thread.id, { ...worktree, baseRef: effectiveBaseRef });
   }
 
   /** Rebinds an idle thread to another project, keeping its transcript and its worktree. */
@@ -125,30 +154,60 @@ export class ThreadWorkspace {
       throw new ConflictError("Thread is already in this project");
     }
 
+    this.deps.onThreadClosed?.(thread.id);
     await this.deps.closeSession(thread.id);
+    const oldWorktree = thread.worktree;
+    const oldSourceProject =
+      thread.projectId === null ? null : this.deps.store.getProject(thread.projectId);
     const worktree =
-      thread.worktree === null
+      oldWorktree === null
         ? null
         : await this.moveWorktree(thread, target, params.keepWorktreeBranch ?? true);
 
     const now = this.deps.clock();
-    return this.deps.unitOfWork.run((tx) => {
-      const current = tx.getThread(thread.id);
-      if (current === null) throw new NotFoundError("Thread", thread.id);
-      const moved = ThreadSchema.parse({
-        ...current,
-        projectId: target.id,
-        scratch: false,
-        scratchDir: null,
-        ...(worktree === null ? {} : { worktree }),
-        // Without a worktree the thread changes cwd, so the old native session cannot carry over.
-        ...(thread.worktree === null ? { nativeSessionId: null } : {}),
-        updatedAt: now,
+    let moved: Thread;
+    try {
+      moved = this.deps.unitOfWork.run((tx) => {
+        const current = tx.getThread(thread.id);
+        if (current === null) throw new NotFoundError("Thread", thread.id);
+        const next = ThreadSchema.parse({
+          ...current,
+          projectId: target.id,
+          scratch: false,
+          scratchDir: null,
+          ...(worktree === null ? {} : { worktree }),
+          // Moving across projects always changes repo/cwd, so the old native session cannot carry over.
+          nativeSessionId: null,
+          updatedAt: now,
+        });
+        tx.putThread(next);
+        emitThreadUpsert(tx, next);
+        return next;
       });
-      tx.putThread(moved);
-      emitThreadUpsert(tx, moved);
-      return moved;
-    });
+    } catch (error) {
+      if (worktree !== null) {
+        await this.deps.git.removeWorktree(target.path, worktree.path).catch(() => undefined);
+      }
+      throw error;
+    }
+
+    if (
+      oldWorktree !== null &&
+      oldSourceProject !== null &&
+      !this.isWorktreeShared(thread.id, oldWorktree.path)
+    ) {
+      await this.deps.git
+        .removeWorktree(oldSourceProject.path, oldWorktree.path)
+        .catch((error: unknown) => {
+          this.deps.logger.warn("failed to remove source worktree after moving thread", {
+            threadId: thread.id,
+            path: oldWorktree.path,
+            error,
+          });
+        });
+    }
+
+    return moved;
   }
 
   /** Cuts a new worktree for a thread in the project's repository. */
@@ -247,13 +306,11 @@ export class ThreadWorkspace {
         ? worktree.branch
         : freeBranchName(thread, branches.branches);
 
-    // The old worktree is registered in the source repository, so it is removed from there; a
-    // directory shared with another thread is left in place.
-    if (!this.isWorktreeShared(thread.id, worktree.path)) {
-      await this.deps.git.removeWorktree(source.path, worktree.path);
-    }
-    await this.deps.git.createWorktree(target.path, { path: worktree.path, branch, baseRef });
-    return { path: worktree.path, branch, baseRef };
+    // Always allocate a fresh target path before touching the source worktree so shared/forked
+    // directories survive and failures never destroy the source worktree.
+    const nextPath = allocateWorktreePath(this.deps.worktreesDir, thread.id);
+    await this.deps.git.createWorktree(target.path, { path: nextPath, branch, baseRef });
+    return { path: nextPath, branch, baseRef };
   }
 
   private isWorktreeShared(threadId: string, path: string): boolean {
@@ -268,12 +325,21 @@ export class ThreadWorkspace {
       );
   }
 
-  private persistWorktree(threadId: string, worktree: Thread["worktree"]): Thread {
+  private persistWorktree(
+    threadId: string,
+    worktree: Thread["worktree"],
+    options: { clearNativeSession?: boolean } = {},
+  ): Thread {
     const now = this.deps.clock();
     return this.deps.unitOfWork.run((tx) => {
       const current = tx.getThread(threadId);
       if (current === null) throw new NotFoundError("Thread", threadId);
-      const updated = ThreadSchema.parse({ ...current, worktree, updatedAt: now });
+      const updated = ThreadSchema.parse({
+        ...current,
+        worktree,
+        ...(options.clearNativeSession === true ? { nativeSessionId: null } : {}),
+        updatedAt: now,
+      });
       tx.putThread(updated);
       emitThreadUpsert(tx, updated);
       return updated;
@@ -317,10 +383,26 @@ function freeBranchName(thread: Thread, taken: readonly string[]): string {
   return base;
 }
 
-/** Absolute comparison key: Windows paths are case-insensitive. */
+/** Absolute comparison key: resolves symlinks when possible and lowercases on Windows. */
 export function worktreePathKey(path: string): string {
   const absolute = resolve(path);
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  let canonical = absolute;
+  try {
+    canonical = realpathSync(absolute);
+  } catch {
+    canonical = absolute;
+  }
+  return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+}
+
+function allocateWorktreePath(worktreesDir: string, threadId: string): string {
+  const primary = joinChildPath(worktreesDir, threadId);
+  if (!existsSync(primary)) return primary;
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const candidate = joinChildPath(worktreesDir, `${threadId}-${randomUUID().slice(0, 8)}`);
+    if (!existsSync(candidate)) return candidate;
+  }
+  return joinChildPath(worktreesDir, `${threadId}-${Date.now()}`);
 }
 
 /** True when `path` sits directly inside the worktrees directory, so it is a standalone worktree. */

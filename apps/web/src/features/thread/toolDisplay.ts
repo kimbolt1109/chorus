@@ -23,13 +23,18 @@ export function visibleAgentItems(
   if (mode === "hide_all") {
     return items.filter((entry) => !isToolItem(entry.item));
   }
-  const lastAssistant = [...items]
-    .reverse()
-    .find((entry) => entry.item.type === "assistant_message");
+  const reversed = [...items].reverse();
+  const lastAssistant =
+    reversed.find(
+      (entry) => entry.item.type === "assistant_message" && entry.item.text.trim() !== "",
+    ) ?? reversed.find((entry) => entry.item.type === "assistant_message");
   return items.filter((entry) => {
     if (entry === lastAssistant) return true;
     return (
-      entry.item.type === "request" || entry.item.type === "error" || entry.item.type === "notice"
+      entry.item.type === "request" ||
+      entry.item.type === "error" ||
+      entry.item.type === "notice" ||
+      entry.item.type === "proposed_plan"
     );
   });
 }

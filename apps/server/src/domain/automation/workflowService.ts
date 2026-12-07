@@ -10,6 +10,7 @@ import {
   type WorkflowDefinition,
   type WorkflowRun,
   type WorkflowTrigger,
+  type WorkflowTriggerInput,
 } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
@@ -18,6 +19,7 @@ import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { commandStepProblem } from "./commandStepPolicy.js";
 import { emitQuestion, emitRun, emitWorkflow, emitWorkflowRemoved } from "./automationEvents.js";
 import type {
   WebhookDispatch,
@@ -26,7 +28,7 @@ import type {
   WorkflowServicePort,
 } from "./automationPorts.js";
 import { isDue } from "./scheduleClock.js";
-import { WebhookPolicy, frameUntrustedPayload } from "./webhookPolicy.js";
+import { WebhookPolicy, frameUntrustedPayload, sanitizeWebhookHeaders } from "./webhookPolicy.js";
 import { WorkflowRunner } from "./workflowRunner.js";
 import {
   compareText,
@@ -45,6 +47,8 @@ export interface WorkflowServiceDeps {
   unitOfWork: UnitOfWork;
   threads: ThreadServicePort;
   checkRunner: CheckCommandRunner;
+  /** The OS command steps run on; a Windows shell cannot take workflow data in `%VAR%` form. */
+  platform: NodeJS.Platform;
   policy: WebhookPolicy;
   clock?: () => string;
   newId?: () => string;
@@ -62,6 +66,7 @@ export class WorkflowService implements WorkflowServicePort {
   private readonly newId: () => string;
   private readonly logger: Logger;
   private readonly runner: WorkflowRunner;
+  private readonly platform: NodeJS.Platform;
   private readonly tickIntervalMs: number;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private stopping = false;
@@ -70,6 +75,7 @@ export class WorkflowService implements WorkflowServicePort {
     this.store = deps.store;
     this.unitOfWork = deps.unitOfWork;
     this.policy = deps.policy;
+    this.platform = deps.platform;
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     this.logger = deps.logger ?? getLogger("automation.workflows");
@@ -79,6 +85,7 @@ export class WorkflowService implements WorkflowServicePort {
       unitOfWork: deps.unitOfWork,
       threads: deps.threads,
       checkRunner: deps.checkRunner,
+      platform: deps.platform,
       clock: this.clock,
       newId: this.newId,
       logger: this.logger,
@@ -98,8 +105,15 @@ export class WorkflowService implements WorkflowServicePort {
     if (stepIds.size !== input.steps.length) {
       throw new ValidationError("Step ids must be unique within a workflow");
     }
+    for (const step of input.steps) {
+      if (step.kind !== "command") continue;
+      const problem = commandStepProblem(step.command, this.platform);
+      if (problem !== null) throw new ValidationError(`Step "${step.title}": ${problem}`);
+    }
     const existing = input.id === undefined ? null : this.store.getWorkflow(input.id);
     const now = this.clock();
+    const rawTriggers: WorkflowTriggerInput[] = input.triggers ?? [{ kind: "manual" }];
+    const filledTriggers = rawTriggers.map(fillWebhookToken);
     const base = WorkflowDefinitionSchema.parse({
       id: existing?.id ?? input.id ?? this.newId(),
       name: input.name,
@@ -107,7 +121,7 @@ export class WorkflowService implements WorkflowServicePort {
       projectId: input.projectId,
       enabled: input.enabled,
       steps: input.steps,
-      triggers: input.triggers,
+      triggers: filledTriggers,
       concurrencyCap: input.concurrencyCap,
       tags: input.tags,
       nextRunAt: null,
@@ -115,13 +129,15 @@ export class WorkflowService implements WorkflowServicePort {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     });
-    const filled: WorkflowDefinition = {
-      ...base,
-      triggers: base.triggers.map(fillWebhookToken),
-    };
+    const keepNextRunAt =
+      existing !== null &&
+      existing.enabled &&
+      base.enabled &&
+      existing.nextRunAt !== null &&
+      timedTriggersEqual(existing.triggers, base.triggers);
     const workflow = WorkflowDefinitionSchema.parse({
-      ...filled,
-      nextRunAt: nextRunAtFor(filled, new Date(now)),
+      ...base,
+      nextRunAt: keepNextRunAt ? existing.nextRunAt : nextRunAtFor(base, new Date(now)),
     });
     this.unitOfWork.run((tx) => {
       tx.putWorkflow(workflow);
@@ -143,13 +159,14 @@ export class WorkflowService implements WorkflowServicePort {
   }
 
   async start(params: RpcParams<"workflows.start">): Promise<WorkflowRun> {
+    if (this.stopping) throw new ConflictError("Server is shutting down");
     const workflow = this.requireWorkflow(params.workflowId);
     const run = this.createRun(workflow, {
       triggerKind: "manual",
       input: params.input ?? "",
       subject: params.subject ?? null,
     });
-    this.persistRun(run);
+    this.persistRun(run, { bumpLastRunAt: true });
     return this.store.getWorkflowRun(run.id) ?? run;
   }
 
@@ -252,6 +269,7 @@ export class WorkflowService implements WorkflowServicePort {
   }
 
   async triggerByWebhook(target: WebhookTarget, payload: WebhookPayload): Promise<WebhookDispatch> {
+    if (this.stopping) throw new ConflictError("Server is shutting down");
     const workflow = this.requireWorkflow(target.targetId);
     if (!workflow.enabled) {
       throw new ConflictError(`Workflow "${workflow.id}" is disabled`);
@@ -262,9 +280,10 @@ export class WorkflowService implements WorkflowServicePort {
     const run = this.createRun(workflow, {
       triggerKind: "webhook",
       input: frameUntrustedPayload(payload.body),
+      headers: sanitizeWebhookHeaders(payload.headers),
       subject: subjectOf(payload.body),
     });
-    this.persistRun(run);
+    this.persistRun(run, { bumpLastRunAt: true });
     return { status: "started", id: run.id };
   }
 
@@ -334,7 +353,12 @@ export class WorkflowService implements WorkflowServicePort {
 
   private createRun(
     workflow: WorkflowDefinition,
-    options: { triggerKind: WorkflowRun["triggerKind"]; input: string; subject: string | null },
+    options: {
+      triggerKind: WorkflowRun["triggerKind"];
+      input: string;
+      headers?: Record<string, string>;
+      subject: string | null;
+    },
   ): WorkflowRun {
     const active = this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true });
     return createWorkflowRun(workflow, {
@@ -345,10 +369,22 @@ export class WorkflowService implements WorkflowServicePort {
     });
   }
 
-  private persistRun(run: WorkflowRun): void {
+  private persistRun(run: WorkflowRun, options: { bumpLastRunAt?: boolean } = {}): void {
     this.unitOfWork.run((tx) => {
       tx.putWorkflowRun(run);
       emitRun(tx, run);
+      if (options.bumpLastRunAt === true) {
+        const current = tx.getWorkflow(run.workflowId);
+        if (current !== null) {
+          const updated: WorkflowDefinition = {
+            ...current,
+            lastRunAt: run.createdAt,
+            updatedAt: run.createdAt,
+          };
+          tx.putWorkflow(updated);
+          emitWorkflow(tx, updated);
+        }
+      }
     });
     if (run.status === "running") this.runner.start(run.id);
   }
@@ -367,7 +403,16 @@ export class WorkflowService implements WorkflowServicePort {
 }
 
 /** A webhook trigger with an empty token gets a fresh 24-byte hex one. */
-function fillWebhookToken(trigger: WorkflowTrigger): WorkflowTrigger {
-  if (trigger.kind !== "webhook" || trigger.token.trim() !== "") return trigger;
+function fillWebhookToken(trigger: WorkflowTriggerInput): WorkflowTriggerInput {
+  if (trigger.kind !== "webhook" || (trigger.token ?? "").trim() !== "") return trigger;
   return { ...trigger, token: randomBytes(24).toString("hex") };
+}
+
+function timedTriggersEqual(
+  left: readonly WorkflowTrigger[],
+  right: readonly WorkflowTrigger[],
+): boolean {
+  const timedLeft = left.filter((entry) => entry.kind === "interval" || entry.kind === "daily");
+  const timedRight = right.filter((entry) => entry.kind === "interval" || entry.kind === "daily");
+  return JSON.stringify(timedLeft) === JSON.stringify(timedRight);
 }

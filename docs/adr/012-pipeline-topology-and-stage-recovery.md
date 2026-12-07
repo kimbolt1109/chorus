@@ -4,6 +4,8 @@ Date 2026-12-07
 
 Status accepted
 
+Amended 2026-12-08 (hardening review; see "Hardening")
+
 ## Context
 
 A deliverable that needs research, implementation and tests could only be split into separate
@@ -42,6 +44,32 @@ each stage to a model of its own difficulty.
 - Review is unchanged: an independent reviewer on a different provider in native Plan mode reviews
   the finished pipeline, and reviewer choice prefers a provider that did not author an earlier
   stage when more than one is eligible.
+
+## Hardening (2026-12-08)
+
+A review of the first implementation changed these points. Where this section and the Decision
+differ, this section is current.
+
+- A pipeline task interrupted while it applies review fixes (its review round is above 0, or every
+  stage is complete) does not return to `ready`. It becomes `reviewed` again with the final stage's
+  thread, so the scheduler sends the fix turn back instead of skipping into another review. Once its
+  attempts reach `maxRecoveryAttempts` it escalates as "Interrupted while applying review fixes
+  after K attempts". A review send-back launch counts as an attempt.
+- `teams.retryTask` resets `attempts` to 0. A pipeline whose stages all completed (it escalated
+  after review) keeps its worktree and branch, drops its last stage record, clears the result,
+  verdicts and review round, and re-runs that final stage.
+- Before a stage reuses an existing worktree, uncommitted leftovers from an aborted attempt are
+  discarded (`git reset --hard HEAD`, then `git clean -fd`), but only when the recorded path is a
+  registered worktree of the project and is checked out on the task's own branch. Any other
+  directory is treated as missing, so a stale or reused path is never reset. When the worktree is
+  missing but the branch exists, stale worktree registrations for that branch are removed before
+  the worktree is reattached.
+- A stage's thread is closed when the stage fails or is aborted, not only when it succeeds. The
+  task's assignee is cleared after every stage except the last.
+- Reviewer preference compares providers by kind (and ACP flavor), not by profile id, so two
+  profiles of one provider count as one author.
+- A merged task survives a re-plan only when its topology and stages are unchanged as well as its
+  brief and acceptance criteria.
 
 ## Consequences
 

@@ -1,12 +1,17 @@
 import { z } from "zod";
 
-import { PreferencesSchema } from "../preferences.js";
+import { PreferencesPatchSchema, PreferencesSchema } from "../preferences.js";
 import {
   HumanQuestionSchema,
   WorkflowDefinitionSchema,
   WorkflowRunSchema,
+  WorkflowTriggerInputSchema,
 } from "../automation/workflowModel.js";
-import { ScheduleDeliverySchema, ScheduledTaskSchema } from "../automation/scheduleModel.js";
+import {
+  ScheduleDeliverySchema,
+  ScheduleSpecInputSchema,
+  ScheduledTaskSchema,
+} from "../automation/scheduleModel.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
 import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
 import { PermissionModeSchema } from "../provider/permissionModes.js";
@@ -115,6 +120,10 @@ export const LocalPreviewSessionSchema = z.object({
   targetOrigin: z.string().min(1),
   initialPath: z.string(),
   proxyBaseUrl: z.string().min(1),
+  /** Dedicated loopback origin for cross-origin iframe isolation when bound. */
+  previewOrigin: z.string().min(1).optional(),
+  /** Short-lived single-use bootstrap grant exchanged at `${previewOrigin}${proxyBaseUrl}/_auth`. */
+  grant: z.string().min(1).optional(),
   createdAt: z.string(),
 });
 export type LocalPreviewSession = z.infer<typeof LocalPreviewSessionSchema>;
@@ -536,7 +545,7 @@ export const RpcMethods = {
   "providers.removeProfile": method(z.object({ profileId: id }), Ok),
 
   "preferences.get": method(Empty, PreferencesSchema),
-  "preferences.update": method(z.object({ patch: PreferencesSchema.partial() }), PreferencesSchema),
+  "preferences.update": method(z.object({ patch: PreferencesPatchSchema }), PreferencesSchema),
 
   "teams.create": method(
     z.object({
@@ -605,7 +614,11 @@ export const RpcMethods = {
         updatedAt: true,
         nextRunAt: true,
         lastRunAt: true,
-      }).extend({ id: id.optional() }),
+        triggers: true,
+      }).extend({
+        id: id.optional(),
+        triggers: z.array(WorkflowTriggerInputSchema).default([{ kind: "manual" }]),
+      }),
     }),
     WorkflowDefinitionSchema,
   ),
@@ -639,7 +652,12 @@ export const RpcMethods = {
         nextRunAt: true,
         lastRunAt: true,
         targetThreadId: true,
-      }).extend({ id: id.optional(), targetThreadId: z.string().nullable().optional() }),
+        schedule: true,
+      }).extend({
+        id: id.optional(),
+        schedule: ScheduleSpecInputSchema,
+        targetThreadId: z.string().nullable().optional(),
+      }),
     }),
     ScheduledTaskSchema,
   ),

@@ -247,9 +247,53 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .usage-table thead th,
-  .usage-table td.num,
-  .usage-table td:last-child {
+  .usage-table thead {
     display: none;
+  }
+
+  .usage-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+
+  .usage-table tbody tr {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    padding: var(--sp-4);
+    border: 1px solid var(--line-subtle);
+    border-radius: var(--r-sm);
+    background: var(--surface-1);
+  }
+
+  .usage-table tbody tr + tr th,
+  .usage-table tbody tr + tr td {
+    border-top: 0;
+  }
+
+  .usage-table tbody th,
+  .usage-table tbody td {
+    padding: 0;
+  }
+
+  .usage-table td.num {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-4);
+  }
+
+  .usage-table td.num::before {
+    content: attr(data-label);
+    color: var(--text-3);
+    font-family: var(--font-sans);
+    font-size: var(--fs-1);
+  }
+
+  .usage-table td.usage-table__action {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: var(--sp-2);
   }
 }

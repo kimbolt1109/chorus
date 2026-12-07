@@ -55,8 +55,10 @@ export class ThreadGitActions {
     const runs = listAllRunsAscending(this.store, thread.id);
 
     switch (params.scope) {
-      case "uncommitted":
-        return this.git.diff(cwd, "HEAD", "worktree", options);
+      case "uncommitted": {
+        const head = (await this.git.headCommit(cwd)) ?? EMPTY_TREE;
+        return this.git.diff(cwd, head, "worktree", options);
+      }
       case "changes": {
         const base =
           thread.worktree?.baseRef ??

@@ -13,21 +13,36 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [error, setError] = useState<string | null>(null);
   const revision = useRef(0);
+  const latestRef = useRef<Preferences | null>(null);
+  const committedRef = useRef<Preferences | null>(null);
+  const pendingCountRef = useRef(0);
+  const inFlightRef = useRef<Promise<void> | null>(null);
 
-  const applyPreferences = useCallback((updated: Preferences) => {
-    setPreferences(updated);
-    setError(null);
-    applyThemePreference(updated.theme);
-    document.documentElement.dataset.colorblindDiff = String(updated.colorblindDiff);
-    document.documentElement.style.setProperty("--panel-motion-ms", `${updated.panelMotionMs}ms`);
+  const applyDocument = useCallback((value: Preferences) => {
+    applyThemePreference(value.theme);
+    document.documentElement.dataset.colorblindDiff = String(value.colorblindDiff);
+    document.documentElement.style.setProperty("--panel-motion-ms", `${value.panelMotionMs}ms`);
   }, []);
+
+  const applyPreferences = useCallback(
+    (updated: Preferences) => {
+      latestRef.current = updated;
+      setPreferences(updated);
+      setError(null);
+      applyDocument(updated);
+    },
+    [applyDocument],
+  );
 
   const reload = useCallback(async () => {
     const requestRevision = ++revision.current;
     setError(null);
     try {
       const loaded = await client.call("preferences.get", {});
-      if (requestRevision === revision.current) applyPreferences(loaded);
+      if (requestRevision === revision.current && pendingCountRef.current === 0) {
+        committedRef.current = loaded;
+        applyPreferences(loaded);
+      }
     } catch (failure) {
       if (requestRevision === revision.current) {
         setError(failure instanceof Error ? failure.message : "Could not load preferences.");
@@ -44,13 +59,55 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, [connection, reload]);
 
   const updatePreferences = useCallback(
-    async (patch: Partial<Preferences>) => {
-      const updated = await client.call("preferences.update", { patch });
+    (patch: Partial<Preferences>) => {
+      const base = latestRef.current ?? DEFAULT_PREFERENCES;
+      const optimistic: Preferences = { ...base, ...patch };
       revision.current += 1;
-      applyPreferences(updated);
-      return updated;
+      pendingCountRef.current += 1;
+      applyPreferences(optimistic);
+
+      const execute = async (): Promise<Preferences> => {
+        try {
+          const updated = await client.call("preferences.update", { patch });
+          committedRef.current = updated;
+          revision.current += 1;
+          pendingCountRef.current -= 1;
+          if (pendingCountRef.current === 0) {
+            applyPreferences(updated);
+          }
+          return updated;
+        } catch (failure) {
+          pendingCountRef.current -= 1;
+          if (pendingCountRef.current === 0) {
+            if (committedRef.current !== null) {
+              applyPreferences(committedRef.current);
+            } else {
+              // Nothing was ever confirmed, so there is no state to roll back to: drop the
+              // optimistic value and read the server's.
+              latestRef.current = null;
+              setPreferences(null);
+              applyDocument(DEFAULT_PREFERENCES);
+              void reload();
+            }
+          }
+          throw failure;
+        }
+      };
+
+      const previous = inFlightRef.current;
+      const run = previous === null ? execute() : previous.then(execute, execute);
+      const marker = run.then(
+        () => {
+          if (inFlightRef.current === marker) inFlightRef.current = null;
+        },
+        () => {
+          if (inFlightRef.current === marker) inFlightRef.current = null;
+        },
+      );
+      inFlightRef.current = marker;
+      return run;
     },
-    [client, applyPreferences],
+    [client, applyPreferences, applyDocument, reload],
   );
 
   const value = useMemo(

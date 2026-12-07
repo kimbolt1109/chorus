@@ -45,20 +45,32 @@ export interface SidebarSections {
   settled: Thread[];
 }
 
+export interface SidebarSectionOptions {
+  /** Group running/waiting threads under Working at the top of the sidebar. Defaults to true. */
+  workingSection?: boolean;
+  /** Hide pinned and working sections so the sidebar lists only projects (and scratch). */
+  boringSidebar?: boolean;
+}
+
 /**
  * Partitions every non-archived active thread into exactly one section, so no title is
  * rendered twice. Snoozed and settled threads only appear in their own section.
  */
-export function sectionThreads(threads: readonly Thread[]): SidebarSections {
+export function sectionThreads(
+  threads: readonly Thread[],
+  options: SidebarSectionOptions = {},
+): SidebarSections {
+  const boring = options.boringSidebar === true;
+  const showWorking = !boring && options.workingSection !== false;
   const ordered = orderThreads(threads);
   const active = ordered.filter(isActiveThread);
-  const pinned = active.filter((thread) => thread.pinned);
-  const unpinned = active.filter((thread) => !thread.pinned);
-  const working = unpinned.filter(isWorkingThread);
-  const idle = unpinned.filter((thread) => !isWorkingThread(thread));
-  const scratch = idle.filter((thread) => thread.scratch || thread.projectId === null);
+  const pinned = boring ? [] : active.filter((thread) => thread.pinned);
+  const unpinned = boring ? active : active.filter((thread) => !thread.pinned);
+  const working = showWorking ? unpinned.filter(isWorkingThread) : [];
+  const rest = showWorking ? unpinned.filter((thread) => !isWorkingThread(thread)) : unpinned;
+  const scratch = rest.filter((thread) => thread.scratch || thread.projectId === null);
   const projects = new Map<string, Thread[]>();
-  for (const thread of idle) {
+  for (const thread of rest) {
     if (thread.scratch || thread.projectId === null) continue;
     const list = projects.get(thread.projectId) ?? [];
     list.push(thread);
@@ -74,11 +86,13 @@ export function sectionThreads(threads: readonly Thread[]): SidebarSections {
   };
 }
 
-/** Moves `draggedId` in front of `targetId`, keeping every other id in place. */
+/** Moves `draggedId` to `targetId`'s slot: before when dragging upward, after when dragging downward. */
 export function reorderIds(ids: readonly string[], draggedId: string, targetId: string): string[] {
-  if (draggedId === targetId || !ids.includes(draggedId)) return [...ids];
+  const fromIndex = ids.indexOf(draggedId);
+  const toIndex = ids.indexOf(targetId);
+  if (draggedId === targetId || fromIndex === -1 || toIndex === -1) return [...ids];
   const remaining = ids.filter((id) => id !== draggedId);
   const targetIndex = remaining.indexOf(targetId);
-  if (targetIndex === -1) return [...ids];
-  return [...remaining.slice(0, targetIndex), draggedId, ...remaining.slice(targetIndex)];
+  const insertAt = fromIndex < toIndex ? targetIndex + 1 : targetIndex;
+  return [...remaining.slice(0, insertAt), draggedId, ...remaining.slice(insertAt)];
 }

@@ -43,9 +43,17 @@ export interface TeamTurnOutcome {
   tokens: TokenUsage | null;
 }
 
+export interface ThreadSendOptions {
+  /** Start a fresh provider session without injecting prior thread history once this turn dequeues. */
+  freshSession?: boolean;
+}
+
 export interface ThreadServicePort {
   create(params: RpcParams<"threads.create">): Promise<Thread>;
-  send(params: RpcParams<"threads.send">): Promise<RpcResult<"threads.send">>;
+  send(
+    params: RpcParams<"threads.send">,
+    options?: ThreadSendOptions,
+  ): Promise<RpcResult<"threads.send">>;
   interrupt(params: RpcParams<"threads.interrupt">): Promise<{ ok: true }>;
   respond(params: RpcParams<"threads.respond">): Promise<{ ok: true }>;
   update(params: RpcParams<"threads.update">): Promise<Thread>;

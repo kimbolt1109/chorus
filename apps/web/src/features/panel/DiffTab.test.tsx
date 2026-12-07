@@ -215,4 +215,123 @@ describe("DiffTab", () => {
     });
     expect(await screen.findByText("Pull request opened")).toBeTruthy();
   });
+
+  it("keeps the commit that was picked while the commit list refreshes", async () => {
+    const rig = mountDiff();
+    const commits = [
+      {
+        sha: "a".repeat(40),
+        shortSha: "aaaaaaa",
+        subject: "First",
+        author: "Dev",
+        at: "2026-12-01",
+      },
+      {
+        sha: "b".repeat(40),
+        shortSha: "bbbbbbb",
+        subject: "Second",
+        author: "Dev",
+        at: "2026-12-02",
+      },
+    ];
+    const answer = (result: unknown) => {
+      const request = rig.requests("git.commits").at(-1);
+      if (request === undefined) throw new Error("git.commits was not requested");
+      act(() => rig.socket().receive({ t: "res", id: request.id, ok: true, result }));
+    };
+
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "commit" } });
+    await waitFor(() => expect(rig.requests("git.commits")).toHaveLength(1));
+    answer(commits);
+    const commitSelect = await screen.findByLabelText<HTMLSelectElement>("Commit");
+    await waitFor(() => expect(commitSelect.value).toBe(commits[0]?.sha));
+
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "thread" } });
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "commit" } });
+    await waitFor(() => expect(rig.requests("git.commits")).toHaveLength(2));
+
+    // The select is disabled while loading, so drive the change event directly.
+    fireEvent.change(screen.getByLabelText("Commit"), { target: { value: commits[1]?.sha } });
+    expect((screen.getByLabelText("Commit") as HTMLSelectElement).value).toBe(commits[1]?.sha);
+    answer(commits);
+
+    await waitFor(() => expect(screen.getByLabelText("Commit")).toHaveProperty("disabled", false));
+    expect((screen.getByLabelText("Commit") as HTMLSelectElement).value).toBe(commits[1]?.sha);
+  });
+
+  it("shows the empty state and a zero file count when a repository has no commits", async () => {
+    const rig = mountDiff();
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "commit" } });
+    await waitFor(() => expect(rig.requests("git.commits")).toHaveLength(1));
+    rig.onFileCount.mockClear();
+    const request = rig.requests("git.commits").at(-1);
+    act(() => {
+      if (request) rig.socket().receive({ t: "res", id: request.id, ok: true, result: [] });
+    });
+
+    expect(await screen.findByText("No changes")).toBeTruthy();
+    expect(screen.getByText("This commit changed no files.")).toBeTruthy();
+    expect(screen.queryByLabelText("Loading diff")).toBeNull();
+    expect(rig.onFileCount).toHaveBeenCalledWith(0);
+  });
+
+  it("falls back to the newest commit when the picked commit left the list", async () => {
+    const rig = mountDiff();
+    const first = {
+      sha: "a".repeat(40),
+      shortSha: "aaaaaaa",
+      subject: "First",
+      author: "Dev",
+      at: "2026-12-01",
+    };
+    const second = {
+      sha: "b".repeat(40),
+      shortSha: "bbbbbbb",
+      subject: "Second",
+      author: "Dev",
+      at: "2026-12-02",
+    };
+    const answer = (result: unknown) => {
+      const request = rig.requests("git.commits").at(-1);
+      if (request === undefined) throw new Error("git.commits was not requested");
+      act(() => rig.socket().receive({ t: "res", id: request.id, ok: true, result }));
+    };
+
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "commit" } });
+    await waitFor(() => expect(rig.requests("git.commits")).toHaveLength(1));
+    answer([first, second]);
+    const select = await screen.findByLabelText<HTMLSelectElement>("Commit");
+    await waitFor(() => expect(select.value).toBe(first.sha));
+    fireEvent.change(select, { target: { value: second.sha } });
+    expect(select.value).toBe(second.sha);
+
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "thread" } });
+    fireEvent.change(screen.getByLabelText("Diff scope"), { target: { value: "commit" } });
+    await waitFor(() => expect(rig.requests("git.commits")).toHaveLength(2));
+    answer([first]);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>("Commit").value).toBe(first.sha),
+    );
+  });
+
+  it("ignores diff navigation keys typed inside the pull request dialog", async () => {
+    mountDiff();
+    const user = userEvent.setup();
+    await screen.findByText("src/added.ts");
+    await screen.findByText("feat/diff-ui");
+
+    await user.click(screen.getByRole("button", { name: "Open PR" }));
+    const dialog = screen.getByRole("dialog", { name: "Open pull request" });
+    const cancel = within(dialog).getByRole("button", { name: /Cancel/ });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: "j" });
+    fireEvent.keyDown(cancel, { key: "]" });
+
+    expect(
+      screen.getByRole("button", { name: /src\/added\.ts/ }).getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: /src\/changed\.ts/ }).getAttribute("aria-current"),
+    ).not.toBe("true");
+  });
 });

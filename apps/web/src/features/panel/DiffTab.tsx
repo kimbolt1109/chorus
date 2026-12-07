@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import { addComposerReference } from "@/features/thread/composerDraftBus";
 import { usePreferences } from "@/features/sync/usePreferences";
+import { isOwnKeyEvent } from "@/lib/keyboard";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Button } from "@/ui/controls/Button";
 import { Input } from "@/ui/controls/Input";
@@ -71,6 +72,19 @@ export function DiffTab({
   useEffect(() => client.onStateChange(setConnectionState), [client]);
 
   useEffect(() => {
+    setLayout(preferences.diffLayout);
+  }, [preferences.diffLayout]);
+
+  useEffect(() => {
+    setHideWhitespace(preferences.diffHideWhitespace);
+  }, [preferences.diffHideWhitespace]);
+
+  useEffect(() => {
+    setCommits(null);
+    setCommitSha(null);
+  }, [threadId]);
+
+  useEffect(() => {
     if (scope !== "commit" || !active || connectionState !== "open") return;
     let cancelled = false;
     setCommitsLoading(true);
@@ -99,6 +113,15 @@ export function DiffTab({
       cancelled = true;
     };
   }, [active, client, connectionState, projectId, scope, threadId]);
+
+  const noCommitToShow = scope === "commit" && commits !== null && commitSha === null;
+
+  useEffect(() => {
+    if (!noCommitToShow) return;
+    setBaseRef(null);
+    setFiles([]);
+    onFileCount?.(0);
+  }, [noCommitToShow, onFileCount]);
 
   useEffect(() => {
     if (!active || connectionState !== "open") return;
@@ -214,6 +237,7 @@ export function DiffTab({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!isOwnKeyEvent(event)) return;
     const target = event.target;
     if (
       target instanceof Element &&
@@ -347,6 +371,7 @@ export function DiffTab({
                       </div>
                     ) : (
                       <DiffView
+                        key={`${current.path}:${layout}`}
                         diff={current.patch}
                         mode={layout}
                         wrap={layout === "unified"}

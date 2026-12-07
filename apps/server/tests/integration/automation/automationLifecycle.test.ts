@@ -369,4 +369,100 @@ describe("schedule deliveries and local webhooks", () => {
       await harness.close();
     }
   }, 60_000);
+
+  it("blocks shell interpolation in command steps, exposes CHORUS_INPUT via env, and pumps queued runs after approval rejection", async () => {
+    const harness = await startAutomationHarness();
+    try {
+      const injected = await harness.call("workflows.save", {
+        workflow: {
+          name: "Unsafe command check",
+          projectId: harness.projectId,
+          enabled: true,
+          steps: [
+            WorkflowStepSchema.parse({
+              id: "bad",
+              title: "Unsafe interpolation",
+              kind: "command",
+              command: "echo {{input}}",
+              retryDelaysMinutes: [],
+            }),
+          ],
+        },
+      });
+      const failedRun = await harness.call("workflows.start", {
+        workflowId: injected.id,
+        input: "safe && echo PWNED",
+      });
+      const failed = await harness.waitForRun(failedRun.id, (entry) => entry.status === "failed");
+      expect(failed.failure?.message).toContain("CHORUS_INPUT");
+
+      const safe = await harness.call("workflows.save", {
+        workflow: {
+          name: "Env command check",
+          projectId: harness.projectId,
+          enabled: true,
+          steps: [
+            WorkflowStepSchema.parse({
+              id: "env",
+              title: "Read env safely",
+              kind: "command",
+              command: `node -e "process.stdout.write(process.env.CHORUS_INPUT || '')"`,
+              retryDelaysMinutes: [],
+            }),
+          ],
+        },
+      });
+      const okRun = await harness.call("workflows.start", {
+        workflowId: safe.id,
+        input: "payload-data-123",
+      });
+      const completed = await harness.waitForRun(okRun.id, (entry) => entry.status === "completed");
+      expect(completed.stepStates[0]?.output).toContain("payload-data-123");
+
+      // Concurrency cap 1: rejecting the first run's approval must start the queued second run.
+      const gated = await harness.call("workflows.save", {
+        workflow: {
+          name: "Gated queue",
+          projectId: harness.projectId,
+          enabled: true,
+          concurrencyCap: 1,
+          steps: [
+            WorkflowStepSchema.parse({
+              id: "gate",
+              title: "Gate",
+              kind: "approval",
+              prompt: "Proceed?",
+            }),
+          ],
+        },
+      });
+      const first = await harness.call("workflows.start", { workflowId: gated.id });
+      await harness.waitForRun(first.id, (entry) => entry.status === "awaiting_human");
+      const second = await harness.call("workflows.start", { workflowId: gated.id });
+      expect(second.status).toBe("queued");
+
+      const firstQuestion = await harness.waitFor(
+        () => harness.state()?.questions.find((q) => q.workflowRunId === first.id) ?? null,
+        "first approval question",
+      );
+      await harness.call("humanQueue.answer", {
+        questionId: firstQuestion.id,
+        answer: "Reject",
+      });
+      await harness.waitForRun(first.id, (entry) => entry.status === "cancelled");
+      await harness.waitForRun(second.id, (entry) => entry.status === "awaiting_human");
+
+      // Active workflow run blocks project removal; cancelling it allows project removal + cleans up automation.
+      await expect(
+        harness.call("projects.remove", { projectId: harness.projectId }),
+      ).rejects.toThrow(/active run/i);
+
+      await harness.call("workflows.cancel", { runId: second.id });
+      await harness.waitForRun(second.id, (entry) => entry.status === "cancelled");
+      await harness.call("projects.remove", { projectId: harness.projectId });
+      expect(await harness.call("workflows.list", {})).toHaveLength(0);
+    } finally {
+      await harness.close();
+    }
+  }, 60_000);
 });

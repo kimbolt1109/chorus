@@ -26,7 +26,9 @@ const VIEW_FIELDS = `${LIST_FIELDS},body,mergeable,additions,deletions,changedFi
 const GH_ENV = { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };
 const REMOTE_HOST = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^/:]+)[:/]/i;
 
-const GhAuthorSchema = z.object({ login: z.string() }).nullish();
+const GhAuthorSchema = z
+  .object({ login: z.string().nullish(), name: z.string().nullish() })
+  .nullish();
 const GhSummarySchema = z.object({
   number: z.number().int().positive(),
   title: z.string(),
@@ -155,15 +157,20 @@ export function createGithubCli(deps: GithubCliDeps): GithubCli {
     if (reason !== null) throw providerFailure(reason);
   }
 
-  /** `gh pr diff` fails for a pull request without changes; the detail then has no files. */
+  /** `gh pr diff` fails for a pull request without changes or over the size cap; degrade to no files. */
   async function readPullRequestFiles(cwd: string, number: number) {
-    const result = await deps.gh.run(["pr", "diff", String(number)], {
-      cwd,
-      env: GH_ENV,
-      okCodes: "any",
-      timeoutMs: DIFF_TIMEOUT_MS,
-    });
-    return result.code === 0 ? parsePatchFiles(result.stdout) : [];
+    try {
+      const result = await deps.gh.run(["pr", "diff", String(number)], {
+        cwd,
+        env: GH_ENV,
+        okCodes: "any",
+        timeoutMs: DIFF_TIMEOUT_MS,
+      });
+      return result.code === 0 ? parsePatchFiles(result.stdout) : [];
+    } catch (error) {
+      if (error instanceof GitError) return [];
+      throw error;
+    }
   }
 
   return {
@@ -225,13 +232,13 @@ export function createGithubCli(deps: GithubCliDeps): GithubCli {
         changedFiles: detail.changedFiles ?? files.length,
         checks: (detail.statusCheckRollup ?? []).map((check) => ({
           name: check.name ?? check.context ?? "check",
-          status: check.status ?? "completed",
-          conclusion: check.conclusion ?? check.state ?? null,
+          status: normalizeLower(check.status) ?? "completed",
+          conclusion: normalizeLower(check.conclusion) ?? normalizeLower(check.state) ?? null,
           url: check.detailsUrl ?? check.targetUrl ?? null,
         })),
         comments: (detail.comments ?? []).map((comment) => ({
           id: String(comment.id),
-          author: comment.author?.login ?? "ghost",
+          author: authorName(comment.author, "ghost"),
           body: comment.body,
           createdAt: comment.createdAt ?? "",
           path: comment.path ?? null,
@@ -240,7 +247,7 @@ export function createGithubCli(deps: GithubCliDeps): GithubCli {
         commits: (detail.commits ?? []).map((commit) => ({
           sha: commit.oid ?? commit.sha ?? "",
           message: commit.messageHeadline ?? commit.message ?? "",
-          author: commit.authors?.[0]?.login ?? commit.author?.login ?? "",
+          author: authorName(commit.authors?.[0] ?? commit.author, ""),
         })),
         files,
       };
@@ -271,14 +278,28 @@ function toSummary(value: z.infer<typeof GhSummarySchema>) {
   return {
     number: value.number,
     title: value.title,
-    state: value.state,
+    state: normalizeLower(value.state) ?? "open",
     draft: value.isDraft ?? false,
     url: value.url,
     headRefName: value.headRefName,
     baseRefName: value.baseRefName,
-    author: value.author?.login ?? "ghost",
+    author: authorName(value.author, "ghost"),
     updatedAt: value.updatedAt,
   };
+}
+
+function normalizeLower(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed === "" ? null : trimmed;
+}
+
+function authorName(author: z.infer<typeof GhAuthorSchema>, fallback: string): string {
+  const login = author?.login?.trim();
+  if (login !== undefined && login !== "") return login;
+  const name = author?.name?.trim();
+  if (name !== undefined && name !== "") return name;
+  return fallback;
 }
 
 function parseGh<T>(schema: z.ZodType<T>, stdout: string, what: string, command: string): T {

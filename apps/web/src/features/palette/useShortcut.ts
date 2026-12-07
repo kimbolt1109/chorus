@@ -5,32 +5,32 @@ import { platformModifier } from "@/lib/keyboard";
 interface Shortcut {
   combo: string;
   global: boolean;
+  allowInModal: boolean | undefined;
   blockWhileBusy: boolean;
   allowInEmptyInput: boolean;
+  when(): boolean;
   run(): void;
 }
 
 const registry = new Set<Shortcut>();
-const codeKeys = new Map([
-  ["KeyK", "k"],
-  ["KeyN", "n"],
+const codeKeys = new Map<string, string>([
+  ...Array.from({ length: 26 }, (_, index): [string, string] => {
+    const letter = String.fromCharCode(65 + index);
+    return [`Key${letter}`, letter.toLowerCase()];
+  }),
+  ...Array.from({ length: 10 }, (_, index): [string, string] => [`Digit${index}`, String(index)]),
   ["Comma", ","],
-  ["KeyB", "b"],
-  ["KeyD", "d"],
-  ["KeyY", "y"],
-  ["KeyA", "a"],
-  ["KeyJ", "j"],
+  ["Period", "."],
   ["BracketLeft", "["],
   ["BracketRight", "]"],
   ["Slash", "/"],
   ["Backslash", "\\"],
   ["Semicolon", ";"],
   ["Quote", "'"],
+  ["Minus", "-"],
+  ["Equal", "="],
+  ["Backquote", "`"],
   ["Space", " "],
-  ["Digit1", "1"],
-  ["Digit2", "2"],
-  ["Digit3", "3"],
-  ["Digit4", "4"],
 ]);
 
 /** A few keys read differently in a recorded chord and on the keyboard. */
@@ -83,10 +83,12 @@ function dispatchShortcut(event: KeyboardEvent) {
     document.querySelector("dialog[open]");
   const shortcut = [...registry].reverse().find((entry) => {
     if (!matches(event, entry.combo)) return false;
-    if (entry.global) return true;
-    if (modal !== null) return false;
-    if (!editing) return true;
-    return entry.allowInEmptyInput && isEmptyTextControl(target);
+    const allowedInModal = entry.allowInModal ?? entry.global;
+    if (modal !== null && !allowedInModal) return false;
+    if (!entry.global && editing && !(entry.allowInEmptyInput && isEmptyTextControl(target))) {
+      return false;
+    }
+    return entry.when();
   });
   if (shortcut === undefined) return;
   event.preventDefault();
@@ -97,17 +99,40 @@ function dispatchShortcut(event: KeyboardEvent) {
 export function useShortcut(
   combo: string,
   handler: () => void,
-  { global = false, blockWhileBusy = false, allowInEmptyInput = false, enabled = true } = {},
+  {
+    global = false,
+    allowInModal,
+    blockWhileBusy = false,
+    allowInEmptyInput = false,
+    enabled = true,
+    when,
+  }: {
+    global?: boolean;
+    allowInModal?: boolean;
+    blockWhileBusy?: boolean;
+    allowInEmptyInput?: boolean;
+    enabled?: boolean;
+    when?: () => boolean;
+  } = {},
 ) {
   const run = useEffectEvent(handler);
+  const checkWhen = useEffectEvent(() => (when === undefined ? true : when()));
   useEffect(() => {
     if (!enabled) return;
-    const shortcut = { combo, global, blockWhileBusy, allowInEmptyInput, run: () => run() };
+    const shortcut: Shortcut = {
+      combo,
+      global,
+      allowInModal,
+      blockWhileBusy,
+      allowInEmptyInput,
+      when: () => checkWhen(),
+      run: () => run(),
+    };
     if (registry.size === 0) window.addEventListener("keydown", dispatchShortcut);
     registry.add(shortcut);
     return () => {
       registry.delete(shortcut);
       if (registry.size === 0) window.removeEventListener("keydown", dispatchShortcut);
     };
-  }, [combo, global, blockWhileBusy, allowInEmptyInput, enabled]);
+  }, [combo, global, allowInModal, blockWhileBusy, allowInEmptyInput, enabled]);
 }

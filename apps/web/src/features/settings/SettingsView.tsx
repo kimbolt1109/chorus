@@ -58,7 +58,8 @@ export function SettingsView({ section }: { section?: string }) {
   const { data: shell } = useShell();
   const toast = useToast();
 
-  const [busy, setBusy] = useState(false);
+  const [busyCount, setBusyCount] = useState(0);
+  const busy = busyCount > 0;
   const [addingProvider, setAddingProvider] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionId>(
     isSectionId(section) ? section : "providers",
@@ -74,7 +75,7 @@ export function SettingsView({ section }: { section?: string }) {
     if (target && typeof target.scrollIntoView === "function") {
       target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  }, [section]);
+  }, [section, ready]);
 
   useEffect(() => {
     const root = scrollRef.current;
@@ -109,7 +110,7 @@ export function SettingsView({ section }: { section?: string }) {
     if (!ready) return false;
     const patch = preferencesPatch(preferences, changes);
 
-    setBusy(true);
+    setBusyCount((count) => count + 1);
     try {
       await updatePreferences(patch);
       if (success) toast({ kind: "success", title: success });
@@ -122,14 +123,14 @@ export function SettingsView({ section }: { section?: string }) {
       });
       return false;
     } finally {
-      setBusy(false);
+      setBusyCount((count) => Math.max(0, count - 1));
     }
   }
 
   async function saveRemote(nextRemote: Preferences["remote"]): Promise<string | null> {
     if (!ready) return "Preferences are still loading.";
     const patch = preferencesPatch(preferences, { remote: nextRemote });
-    setBusy(true);
+    setBusyCount((count) => count + 1);
     try {
       await updatePreferences(patch);
       return null;
@@ -138,7 +139,7 @@ export function SettingsView({ section }: { section?: string }) {
       toast({ kind: "danger", title: "Could not save remote access", message });
       return message;
     } finally {
-      setBusy(false);
+      setBusyCount((count) => Math.max(0, count - 1));
     }
   }
 
@@ -265,12 +266,7 @@ export function SettingsView({ section }: { section?: string }) {
             {!ready ? (
               <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
             ) : (
-              <PreferencesSection
-                preferences={preferences}
-                providers={providers}
-                busy={busy}
-                onSave={save}
-              />
+              <PreferencesSection preferences={preferences} providers={providers} onSave={save} />
             )}
           </SettingsSection>
 

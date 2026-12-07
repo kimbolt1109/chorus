@@ -100,7 +100,7 @@ describe("Claude quota and token reporting", () => {
         contextTokens,
       ),
     ).toEqual({
-      inputTokens: 31,
+      inputTokens: 37,
       outputTokens: 13,
       cachedInputTokens: 6,
       contextTokens: 9,
@@ -121,11 +121,28 @@ describe("Claude quota and token reporting", () => {
         },
         "haiku",
       ),
-    ).toMatchObject({ inputTokens: 7, cachedInputTokens: 5 });
+    ).toMatchObject({ inputTokens: 12, cachedInputTokens: 5 });
     expect(ledger.read({ usage, model_usage_since_last_result: {} }, "haiku")).toEqual({
-      inputTokens: 13,
+      inputTokens: 20,
       outputTokens: 6,
       cachedInputTokens: 7,
     });
+  });
+
+  it("reports input tokens as fresh input plus cache writes plus cache reads", () => {
+    const tokens = new ClaudeTokenLedger().read(
+      {
+        usage: {
+          input_tokens: 4,
+          output_tokens: 8,
+          cache_read_input_tokens: 6287,
+          cache_creation_input_tokens: 581,
+        },
+      },
+      "haiku",
+    );
+
+    expect(tokens).toEqual({ inputTokens: 6872, outputTokens: 8, cachedInputTokens: 6287 });
+    expect(tokens?.inputTokens).toBeGreaterThanOrEqual(tokens?.cachedInputTokens ?? 0);
   });
 });

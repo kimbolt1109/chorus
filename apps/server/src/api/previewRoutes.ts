@@ -1,11 +1,14 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 import { AppError } from "@chorus/core";
 
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
-import { PREVIEW_COOKIE_NAME } from "@/domain/preview/previewService.js";
+import {
+  PREVIEW_COOKIE_NAME,
+  PREVIEW_ISOLATED_COOKIE_NAME,
+} from "@/domain/preview/previewService.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import {
@@ -33,9 +36,29 @@ const FORWARDED_REQUEST_HEADERS = [
   "x-requested-with",
 ];
 
+/**
+ * Which listener serves the request. Cookies are host-scoped, so the main server and the isolated
+ * listener on another loopback port share one cookie jar; each audience therefore has its own
+ * cookie name and only accepts cookies minted for itself.
+ */
+export type PreviewAudience = "main" | "isolated";
+
+const AUDIENCES: Record<PreviewAudience, { cookieName: string; tag: string }> = {
+  main: { cookieName: PREVIEW_COOKIE_NAME, tag: "main" },
+  isolated: { cookieName: PREVIEW_ISOLATED_COOKIE_NAME, tag: "iso" },
+};
+
+/**
+ * A document served by the main listener must never get Chorus's origin: this policy (no
+ * allow-same-origin, no top navigation) gives it an opaque origin even when opened top-level.
+ */
+export const MAIN_PREVIEW_SANDBOX_CSP =
+  "sandbox allow-scripts allow-forms allow-popups allow-modals";
+
 export interface PreviewRouteDeps {
   auth: AuthServicePort;
   preview: PreviewServicePort;
+  audience: PreviewAudience;
   logger?: Logger;
   maxBodyBytes?: number;
 }
@@ -54,14 +77,50 @@ export async function handlePreviewRequest(
   const match = PROXY_ROUTE.exec(url.pathname);
   if (match === null) return false;
 
-  const sessionId = decodeURIComponent(match[1] ?? "");
+  let sessionId: string;
+  try {
+    sessionId = decodeURIComponent(match[1] ?? "");
+  } catch {
+    sendJson(res, 400, { error: { code: "validation", message: "Malformed preview session id" } });
+    return true;
+  }
   const path = match[2] === undefined || match[2] === "" ? "/" : match[2];
   const logger = deps.logger ?? getLogger("api.previewRoutes");
-  const token = extractAuthToken(req, url);
-  const cookieValue = previewCookieValue(deps.auth.sessionToken);
-  const authorizedByToken = token !== null && deps.auth.verifyToken(token);
 
-  if (!authorizedByToken && !hasPreviewCookie(req, cookieValue)) {
+  // Single-use cross-origin bootstrap grant: exchanges ?grant= for a scoped HttpOnly cookie and
+  // redirects to the clean preview URL without credentials in the address bar or upstream query.
+  if (req.method === "GET" && path === "/_auth") {
+    const grant = url.searchParams.get("grant") ?? "";
+    const session = deps.preview.getSession(sessionId);
+    const consumed = grant === "" ? null : deps.preview.consumeGrant(sessionId, grant);
+    if (session === null || consumed === null || !deps.auth.isDeviceActive(consumed.deviceId)) {
+      sendJson(res, 401, { error: { code: "unauthorized", message: "Unauthorized" } });
+      return true;
+    }
+    const cookieValue = previewCookieValue(
+      deps.auth.sessionToken,
+      sessionId,
+      consumed.deviceId,
+      deps.audience,
+    );
+    const initialPath = session.initialPath.startsWith("/")
+      ? session.initialPath
+      : `/${session.initialPath}`;
+    res.writeHead(302, {
+      location: `${session.proxyBaseUrl}${initialPath}`,
+      "set-cookie": previewCookie(sessionId, cookieValue, deps.audience),
+      "cache-control": "no-store",
+    });
+    res.end();
+    return true;
+  }
+
+  const token = extractAuthToken(req, url);
+  const caller = token !== null ? deps.auth.authenticateToken(token) : null;
+  const authorizedByCookie =
+    caller === null && hasValidPreviewCookie(req, deps.auth, sessionId, deps.audience);
+
+  if (caller === null && !authorizedByCookie) {
     sendJson(res, 401, { error: { code: "unauthorized", message: "Unauthorized" } });
     return true;
   }
@@ -75,13 +134,32 @@ export async function handlePreviewRequest(
     const proxied = await deps.preview.proxy(sessionId, {
       method,
       path,
-      search: url.search,
+      search: caller !== null ? stripTokenFromSearch(url.search, token) : url.search,
       headers: upstreamHeaders(req),
       ...(body !== undefined ? { body } : {}),
     });
-    sendProxied(res, proxied, method === "HEAD", {
-      ...(authorizedByToken ? { "set-cookie": previewCookie(sessionId, cookieValue) } : {}),
-    });
+    sendProxied(
+      res,
+      proxied,
+      method === "HEAD",
+      {
+        ...(caller !== null
+          ? {
+              "set-cookie": previewCookie(
+                sessionId,
+                previewCookieValue(
+                  deps.auth.sessionToken,
+                  sessionId,
+                  caller.deviceId,
+                  deps.audience,
+                ),
+                deps.audience,
+              ),
+            }
+          : {}),
+      },
+      deps.audience,
+    );
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
       sendJson(res, 413, { error: { code: "validation", message: error.message } });
@@ -95,31 +173,124 @@ export async function handlePreviewRequest(
   return true;
 }
 
-/** The value of the preview cookie: an HMAC only the session token can produce. */
-export function previewCookieValue(sessionToken: string): string {
-  return createHmac("sha256", sessionToken).update(PREVIEW_COOKIE_NAME).digest("base64url");
+/**
+ * Signed preview cookie value bound to `(sessionId, deviceId, audience, exp)` so cookies cannot
+ * cross preview sessions or listeners and revoked paired devices lose access immediately.
+ */
+export function previewCookieValue(
+  sessionToken: string,
+  sessionId: string,
+  deviceId: string | null,
+  audience: PreviewAudience,
+  nowSec = Math.floor(Date.now() / 1000),
+): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      s: sessionId,
+      d: deviceId ?? "host",
+      a: AUDIENCES[audience].tag,
+      e: nowSec + COOKIE_MAX_AGE_SECONDS,
+    }),
+    "utf8",
+  ).toString("base64url");
+  const sig = signCookiePayload(sessionToken, payload, audience);
+  return `${payload}.${sig}`;
 }
 
-function previewCookie(sessionId: string, value: string): string {
+function signCookiePayload(
+  sessionToken: string,
+  payload: string,
+  audience: PreviewAudience,
+): string {
+  return createHmac("sha256", sessionToken)
+    .update(`${AUDIENCES[audience].cookieName}:${payload}`)
+    .digest("base64url");
+}
+
+function previewCookie(sessionId: string, value: string, audience: PreviewAudience): string {
   return [
-    `${PREVIEW_COOKIE_NAME}=${value}`,
+    `${AUDIENCES[audience].cookieName}=${value}`,
     `Path=/api/preview/${encodeURIComponent(sessionId)}`,
     "HttpOnly",
-    "SameSite=Strict",
+    "SameSite=Lax",
     `Max-Age=${COOKIE_MAX_AGE_SECONDS}`,
   ].join("; ");
 }
 
-function hasPreviewCookie(req: IncomingMessage, expected: string): boolean {
+function hasValidPreviewCookie(
+  req: IncomingMessage,
+  auth: AuthServicePort,
+  sessionId: string,
+  audience: PreviewAudience,
+): boolean {
   const header = req.headers.cookie;
   if (typeof header !== "string") return false;
+  const nowSec = Math.floor(Date.now() / 1000);
   for (const part of header.split(";")) {
     const separator = part.indexOf("=");
     if (separator <= 0) continue;
-    if (part.slice(0, separator).trim() !== PREVIEW_COOKIE_NAME) continue;
-    return constantTimeEqual(part.slice(separator + 1).trim(), expected);
+    if (part.slice(0, separator).trim() !== AUDIENCES[audience].cookieName) continue;
+    const raw = part.slice(separator + 1).trim();
+    if (verifySignedPreviewCookie(raw, auth, sessionId, nowSec, audience)) return true;
   }
   return false;
+}
+
+function verifySignedPreviewCookie(
+  raw: string,
+  auth: AuthServicePort,
+  sessionId: string,
+  nowSec: number,
+  audience: PreviewAudience,
+): boolean {
+  const dot = raw.indexOf(".");
+  if (dot <= 0 || dot === raw.length - 1) return false;
+  const payload = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  const expectedSig = signCookiePayload(auth.sessionToken, payload, audience);
+  if (!constantTimeEqual(sig, expectedSig)) return false;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== "object" || parsed === null) return false;
+  const record = parsed as Record<string, unknown>;
+  if (record.s !== sessionId) return false;
+  if (record.a !== AUDIENCES[audience].tag) return false;
+  if (typeof record.e !== "number" || nowSec >= record.e) return false;
+  if (typeof record.d !== "string" || record.d === "") return false;
+  const deviceId = record.d === "host" ? null : record.d;
+  return auth.isDeviceActive(deviceId);
+}
+
+/**
+ * Removes only the `token=<this request's Chorus token>` pair from the raw query string, leaving
+ * every other byte as the page sent it. A query `token` that did not authenticate the request
+ * belongs to the previewed app (Jupyter, magic links) and is forwarded untouched.
+ */
+function stripTokenFromSearch(search: string, authenticatedToken: string | null): string {
+  if (authenticatedToken === null || search === "") return search;
+  const kept = search
+    .slice(1)
+    .split("&")
+    .filter((pair) => {
+      const separator = pair.indexOf("=");
+      if (separator === -1 || pair.slice(0, separator) !== "token") return true;
+      return decodeQueryValue(pair.slice(separator + 1)) !== authenticatedToken;
+    });
+  const rest = kept.join("&");
+  return rest === "" ? "" : `?${rest}`;
+}
+
+function decodeQueryValue(raw: string): string {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, " "));
+  } catch {
+    return raw;
+  }
 }
 
 function constantTimeEqual(left: string, right: string): boolean {
@@ -147,10 +318,21 @@ function sendProxied(
   },
   headOnly: boolean,
   extraHeaders: Record<string, string>,
+  audience: PreviewAudience,
 ): void {
   const bodyless = headOnly || proxied.status === 204 || proxied.status === 304;
   res.writeHead(proxied.status, {
     ...proxied.headers,
+    ...(audience === "main"
+      ? {
+          "content-security-policy": [
+            proxied.headers["content-security-policy"],
+            MAIN_PREVIEW_SANDBOX_CSP,
+          ]
+            .filter((policy): policy is string => policy !== undefined && policy !== "")
+            .join(", "),
+        }
+      : {}),
     ...(proxied.headers["content-type"] === undefined
       ? { "content-type": "application/octet-stream" }
       : {}),
@@ -159,4 +341,70 @@ function sendProxied(
     ...extraHeaders,
   });
   res.end(bodyless ? undefined : proxied.body);
+}
+
+/**
+ * Dedicated loopback-only HTTP server serving ONLY `/api/preview/:id/*` (no SPA, no WS, no pairing,
+ * no attachments, no webhooks) so sandboxed preview iframes on loopback run on a separate origin
+ * isolated from Chorus's session tokens and localStorage.
+ */
+export function createPreviewHttpServer(deps: PreviewRouteDeps): {
+  server: Server;
+  /** Binds the listener; a no-op while it is already bound or binding. */
+  listen(port: number, host: string): void;
+  /** Stops the listener, waiting for a bind still in flight so it cannot outlive shutdown. */
+  close(): Promise<void>;
+} {
+  const logger = deps.logger ?? getLogger("api.previewServer");
+  const server = createServer((req, res) => {
+    const rawUrl = req.url ?? "/";
+    let url: URL;
+    try {
+      url = new URL(rawUrl, "http://127.0.0.1");
+    } catch {
+      sendJson(res, 400, { error: { code: "validation", message: "Malformed request URL" } });
+      return;
+    }
+    void handlePreviewRequest(req, res, url, deps)
+      .then((handled) => {
+        if (!handled && !res.headersSent) {
+          sendJson(res, 404, { error: { code: "not_found", message: "Not found" } });
+        }
+      })
+      .catch((error: unknown) => {
+        logger.error("preview server request failed", { path: url.pathname, error });
+        if (!res.headersSent) {
+          sendJson(res, 500, { error: { code: "internal", message: "Internal server error" } });
+        }
+      });
+  });
+
+  let binding = false;
+  const stopListening = (): Promise<void> =>
+    new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+
+  return {
+    server,
+    listen(port, host): void {
+      if (server.listening || binding) return;
+      binding = true;
+      const settled = (): void => {
+        binding = false;
+      };
+      server.once("listening", settled);
+      server.once("error", settled);
+      server.listen(port, host);
+    },
+    close(): Promise<void> {
+      if (server.listening) return stopListening();
+      if (!binding) return Promise.resolve();
+      return new Promise((resolve) => {
+        server.once("listening", () => void stopListening().then(resolve));
+        server.once("error", () => resolve());
+      });
+    },
+  };
 }

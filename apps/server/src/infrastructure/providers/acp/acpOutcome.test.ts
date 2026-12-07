@@ -175,6 +175,59 @@ describe("failureForPromptError", () => {
     });
   });
 
+  it("reports an exhausted OpenCode token-plan quota as a retryable usage limit with its reset time", () => {
+    const message =
+      "Internal error: Your token-plan 1-month quota has been exhausted. The quota will reset at 12-21 16:00:00 UTC.";
+    const failure = failureForPromptError(
+      new JsonRpcError(-32603, message),
+      new Date("2026-12-08T12:00:00.000Z"),
+    );
+
+    expect(failure).toMatchObject({
+      class: "usage_limit",
+      code: "-32603",
+      retryable: true,
+      resetsAt: "2026-12-21T16:00:00.000Z",
+    });
+  });
+
+  it("rolls a reset time that already passed this year over to the next year", () => {
+    const failure = failureForPromptError(
+      new JsonRpcError(-32603, "Quota exhausted. It will reset at 03-01 00:00:00 UTC."),
+      new Date("2026-12-08T12:00:00.000Z"),
+    );
+
+    expect(failure).toMatchObject({ class: "usage_limit", resetsAt: "2027-03-01T00:00:00.000Z" });
+  });
+
+  it("classifies an exhausted quota without a parsable reset time as usage_limit with no resetsAt", () => {
+    const failure = failureForPromptError(
+      new JsonRpcError(-32603, "You have exhausted your monthly quota."),
+    );
+
+    expect(failure).toMatchObject({ class: "usage_limit", retryable: true });
+    expect(failure.resetsAt).toBeUndefined();
+  });
+
+  it("ignores an impossible reset date", () => {
+    const failure = failureForPromptError(
+      new JsonRpcError(-32603, "Quota has been exhausted. It will reset at 13-45 16:00:00 UTC."),
+    );
+
+    expect(failure.class).toBe("usage_limit");
+    expect(failure.resetsAt).toBeUndefined();
+  });
+
+  it("does not call ordinary text that only mentions a quota a usage limit", () => {
+    for (const message of [
+      "Internal error: Your quota is 5000 tokens per month.",
+      "Cannot read the quota page. The inode table is exhausted.",
+      "Provider exhausted its retries",
+    ]) {
+      expect(failureForPromptError(new JsonRpcError(-32603, message)).class).toBe("provider_error");
+    }
+  });
+
   it("describes a plain error as unknown", () => {
     expect(failureForPromptError(new Error("odd"))).toMatchObject({
       class: "unknown",
@@ -199,12 +252,34 @@ describe("tokensFromResult", () => {
         { used: 29136, size: 1_000_000 },
       ),
     ).toEqual({
-      inputTokens: 6050,
+      inputTokens: 29015,
       outputTokens: 121,
       cachedInputTokens: 22965,
       contextTokens: 29136,
       contextWindow: 1_000_000,
     });
+  });
+
+  it("reports input tokens that include the cached reads, matching the agent's total", () => {
+    const tokens = tokensFromResult(
+      {
+        stopReason: "end_turn",
+        usage: { inputTokens: 100, outputTokens: 5, cachedReadTokens: 400 },
+      },
+      null,
+    );
+
+    expect(tokens).toEqual({ inputTokens: 500, outputTokens: 5, cachedInputTokens: 400 });
+    expect(tokens?.inputTokens).toBeGreaterThanOrEqual(tokens?.cachedInputTokens ?? 0);
+  });
+
+  it("leaves input tokens alone and omits cached tokens when the agent reports no cache reads", () => {
+    expect(
+      tokensFromResult(
+        { stopReason: "end_turn", usage: { inputTokens: 26612, outputTokens: 3 } },
+        null,
+      ),
+    ).toEqual({ inputTokens: 26612, outputTokens: 3 });
   });
 
   it("clamps missing, negative and fractional numbers to whole non-negative ones", () => {

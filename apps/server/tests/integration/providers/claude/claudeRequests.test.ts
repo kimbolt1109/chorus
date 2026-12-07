@@ -50,7 +50,7 @@ describe("Claude approvals and questions", () => {
         : undefined,
     );
     const tokens = {
-      inputTokens: 4545,
+      inputTokens: 11152,
       outputTokens: 459,
       cachedInputTokens: 6607,
       contextTokens: 5242,

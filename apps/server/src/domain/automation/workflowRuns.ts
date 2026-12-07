@@ -67,6 +67,7 @@ export function compareText(left: string, right: string): number {
 export interface NewRunOptions {
   triggerKind: WorkflowRun["triggerKind"];
   input: string;
+  headers?: Record<string, string>;
   subject: string | null;
   /** A run that would exceed the workflow's cap is queued instead of started. */
   busy: number;
@@ -115,8 +116,10 @@ export function createWorkflowRun(
     triggerKind: options.triggerKind,
     stepIndex: 0,
     stepStates: workflow.steps.map((step): WorkflowStepState => pendingStepState(step.id)),
+    steps: workflow.steps,
     subject: options.subject,
     input: options.input,
+    headers: options.headers ?? {},
     tags: [],
     failure: null,
     createdAt: options.createdAt,

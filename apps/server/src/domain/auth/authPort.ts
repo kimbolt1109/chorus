@@ -27,6 +27,8 @@ export interface AuthServicePort {
   readonly sessionToken: string;
   verifyToken(token: string): boolean;
   authenticateToken(token: string): RpcCallerContext | null;
+  /** True for the host (`deviceId === null`) or a paired device that has not been revoked. */
+  isDeviceActive(deviceId: string | null): boolean;
   /** The device's permissions right now, read from the store rather than a session snapshot. */
   getDevicePermissions(deviceId: string | null): DevicePermissions;
   updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device;

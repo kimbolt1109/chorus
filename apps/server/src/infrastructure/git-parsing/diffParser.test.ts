@@ -5,6 +5,7 @@ import { GitError } from "@/infrastructure/git-core/gitError.js";
 import {
   buildDiff,
   parseDiffSummary,
+  parsePatchFiles,
   splitPatches,
   truncateBytes,
   type DiffEntry,
@@ -195,5 +196,35 @@ describe("buildDiff", () => {
 
   it("throws when patches and entries disagree", () => {
     expect(() => buildDiff(null, [entry()], [], limits)).toThrow(GitError);
+  });
+});
+
+describe("parsePatchFiles", () => {
+  it("decodes multi-byte UTF-8 octal paths, records rename oldPath, and separates header metadata from hunk lines", () => {
+    const patch = [
+      'diff --git "a/caf\\303\\251.txt" "b/docs/caf\\303\\251.txt"',
+      "similarity index 80%",
+      'rename from "caf\\303\\251.txt"',
+      'rename to "docs/caf\\303\\251.txt"',
+      '--- "a/caf\\303\\251.txt"',
+      '+++ "b/docs/caf\\303\\251.txt"',
+      "@@ -1,2 +1,3 @@",
+      "--- a literal line starting with three dashes",
+      "+++ a literal added line starting with three pluses",
+      "+--- /dev/null",
+      " context",
+      "",
+    ].join("\n");
+
+    const files = parsePatchFiles(patch);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({
+      path: "docs/café.txt",
+      oldPath: "café.txt",
+      kind: "rename",
+      additions: 2,
+      deletions: 1,
+      binary: false,
+    });
   });
 });

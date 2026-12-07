@@ -177,14 +177,14 @@ describe("Claude turns", () => {
     const events = await verifyEvents(session, 2);
     const tokens = [
       {
-        inputTokens: 11162,
+        inputTokens: 17005,
         outputTokens: 410,
         cachedInputTokens: 5843,
         contextTokens: 6289,
         contextWindow: 1_000_000,
       },
       {
-        inputTokens: 585,
+        inputTokens: 6872,
         outputTokens: 8,
         cachedInputTokens: 6287,
         contextTokens: 6872,

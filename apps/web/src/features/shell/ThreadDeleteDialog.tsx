@@ -1,7 +1,7 @@
 import type { Thread } from "@chorus/core";
 import { useState } from "react";
 
-import { navigate } from "@/features/routing/routes";
+import { navigate, parseRoute } from "@/features/routing/routes";
 import { useRpc } from "@/features/sync/useRpc";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
@@ -17,10 +17,14 @@ export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close():
   async function confirmDelete() {
     if (busy) return;
     setBusy(true);
+    const viewingDeletedThread = (() => {
+      const current = parseRoute(location.pathname, location.search);
+      return current.name === "thread" && current.threadId === thread.id;
+    })();
     try {
       await client.call("threads.delete", { threadId: thread.id });
       close();
-      navigate("/");
+      if (viewingDeletedThread) navigate("/");
       toast({ kind: "success", title: "Thread deleted" });
     } catch (error) {
       toast({

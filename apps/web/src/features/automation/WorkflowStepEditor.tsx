@@ -1,4 +1,5 @@
 import type { PermissionMode, ProviderEntry, WorkflowStep } from "@chorus/core";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/ui/controls/Button";
 import { Input } from "@/ui/controls/Input";
@@ -64,6 +65,22 @@ export function WorkflowStepEditor({
     title: patch.title ?? step.title,
   });
 
+  const [retryDraft, setRetryDraft] = useState(
+    step.kind === "command" ? step.retryDelaysMinutes.join(", ") : "",
+  );
+  const [choicesDraft, setChoicesDraft] = useState(
+    step.kind === "approval" ? step.choices.join(", ") : "",
+  );
+
+  useEffect(() => {
+    if (step.kind === "command") {
+      setRetryDraft(step.retryDelaysMinutes.join(", "));
+    } else if (step.kind === "approval") {
+      setChoicesDraft(step.choices.join(", "));
+    }
+    // Reset raw comma drafts only when the step changes kind, not on every keystroke.
+  }, [step.kind]);
+
   return (
     <fieldset className="automation-step">
       <legend>
@@ -116,17 +133,21 @@ export function WorkflowStepEditor({
             />
             <Input
               label="Retry delays (minutes)"
-              value={step.retryDelaysMinutes.join(", ")}
-              onChange={(event) =>
+              value={retryDraft}
+              onChange={(event) => {
+                const raw = event.target.value;
+                setRetryDraft(raw);
                 onChange({
                   ...step,
-                  retryDelaysMinutes: event.target.value
+                  retryDelaysMinutes: raw
                     .split(",")
-                    .map((entry) => Number(entry.trim()))
-                    .filter((entry) => Number.isInteger(entry) && entry >= 0)
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry !== "")
+                    .map((entry) => Number(entry))
+                    .filter((entry) => Number.isInteger(entry) && entry >= 0 && entry <= 1440)
                     .slice(0, 5),
-                })
-              }
+                });
+              }}
             />
           </div>
         </>
@@ -228,16 +249,18 @@ export function WorkflowStepEditor({
             </Select>
             <Input
               label="Choices (comma separated)"
-              value={step.choices.join(", ")}
-              onChange={(event) =>
+              value={choicesDraft}
+              onChange={(event) => {
+                const raw = event.target.value;
+                setChoicesDraft(raw);
                 onChange({
                   ...step,
-                  choices: event.target.value
+                  choices: raw
                     .split(",")
                     .map((entry) => entry.trim())
                     .filter((entry) => entry !== ""),
-                })
-              }
+                });
+              }}
             />
           </div>
           <Switch

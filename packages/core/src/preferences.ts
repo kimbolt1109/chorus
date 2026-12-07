@@ -56,6 +56,35 @@ export const PreferencesSchema = z.object({
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
+const fields = PreferencesSchema.shape;
+
+/**
+ * The `preferences.update` patch: every field optional and none defaulted. `.partial()` on
+ * PreferencesSchema would still fill each `.default()`, so a one-key patch would reset every
+ * other defaulted preference on the server.
+ */
+export const PreferencesPatchSchema = z
+  .object({
+    ...fields,
+    keybindings: fields.keybindings.unwrap(),
+    toolDisplay: fields.toolDisplay.unwrap(),
+    announcements: fields.announcements.unwrap(),
+    windowTitlePrefix: fields.windowTitlePrefix.unwrap(),
+    diffLayout: fields.diffLayout.unwrap(),
+    diffHideWhitespace: fields.diffHideWhitespace.unwrap(),
+    colorblindDiff: fields.colorblindDiff.unwrap(),
+    panelMotionMs: fields.panelMotionMs.unwrap(),
+    autoSettleDays: fields.autoSettleDays.unwrap(),
+    keepThreadsWithPr: fields.keepThreadsWithPr.unwrap(),
+    boringSidebar: fields.boringSidebar.unwrap(),
+    workingSection: fields.workingSection.unwrap(),
+    performanceProfile: fields.performanceProfile.unwrap(),
+    usageRetentionDays: fields.usageRetentionDays.unwrap(),
+    customPrices: fields.customPrices.unwrap(),
+  })
+  .partial();
+export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
+
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: "dark",
   streaming: "paragraph",

@@ -15,7 +15,8 @@ function pad(value: number): string {
 
 /** The next 09:00 after `now`, in local time. */
 export function nextMorning(now: number): Date {
-  const tomorrow = new Date(now + 24 * HOUR_MS);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
   tomorrow.setHours(9, 0, 0, 0);
   return tomorrow;
 }

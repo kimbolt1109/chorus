@@ -128,6 +128,26 @@ export function defaultChord(commandId: KeybindingCommandId): string | null {
   return typeof chord === "function" ? chord() : chord;
 }
 
+const CHORD_WORDS = new Map([
+  ["mod", "Mod"],
+  ["shift", "Shift"],
+  ["alt", "Alt"],
+  ["ctrl", "Ctrl"],
+  ["cmd", "Cmd"],
+]);
+
+/** A chord with modifier names in their canonical case and single letters upper-cased. */
+function canonicalChord(chord: string): string {
+  return chord
+    .split("+")
+    .map((part) => {
+      const word = CHORD_WORDS.get(part.toLowerCase());
+      if (word !== undefined) return word;
+      return part.length === 1 ? part.toUpperCase() : part;
+    })
+    .join("+");
+}
+
 /**
  * The chord a command currently uses: a `null` override unbinds it, a string
  * replaces the default, and an absent key keeps the default.
@@ -137,9 +157,22 @@ export function bindingForCommand(
   overrides: Readonly<Record<string, string | null>> = {},
 ): string | null {
   if (Object.prototype.hasOwnProperty.call(overrides, commandId)) {
-    return overrides[commandId] ?? null;
+    const chord = overrides[commandId];
+    return chord === undefined || chord === null ? null : canonicalChord(chord);
   }
   return defaultChord(commandId);
+}
+
+/**
+ * A chord as the `aria-keyshortcuts` attribute reads it, with `Mod` replaced by
+ * the platform's modifier key; `undefined` when the command is unbound.
+ */
+export function ariaKeyShortcuts(chord: string | null | undefined): string | undefined {
+  if (chord === null || chord === undefined || chord.trim() === "") return undefined;
+  return canonicalChord(chord)
+    .split("+")
+    .map((part) => (part === "Mod" ? platformModifier() : part))
+    .join("+");
 }
 
 type Token = { kind: "and" | "or" | "not" | "(" | ")" } | { kind: "word"; value: string };
@@ -187,6 +220,7 @@ export function evaluateWhen(expr: string, context: Partial<KeybindingContext>):
   if (parsed === null) return false;
   const tokens: Token[] = parsed;
   let index = 0;
+  let invalid = false;
 
   function peek(): Token | undefined {
     return tokens[index];
@@ -228,20 +262,23 @@ export function evaluateWhen(expr: string, context: Partial<KeybindingContext>):
       take();
       const value = parseOr();
       if (peek()?.kind === ")") take();
+      else invalid = true;
       return value;
     }
     if (token?.kind === "word") {
       take();
       return context[token.value as KeybindingContextKey] === true;
     }
+    invalid = true;
     return false;
   }
 
   const result = parseOr();
-  return index === tokens.length ? result : false;
+  return !invalid && index === tokens.length ? result : false;
 }
 
 export interface BindingConflict {
+  /** The shared chord in canonical case, such as `Mod+K`. */
   chord: string;
   commandIds: KeybindingCommandId[];
 }
@@ -250,18 +287,16 @@ export interface BindingConflict {
 export function bindingConflicts(
   bindings: Readonly<Record<string, string | null>>,
 ): BindingConflict[] {
-  const byChord = new Map<string, KeybindingCommandId[]>();
+  const byChord = new Map<string, BindingConflict>();
   for (const commandId of COMMAND_IDS) {
     const chord = bindingForCommand(commandId, bindings);
     if (chord === null || chord.trim() === "") continue;
     const key = chord.toLowerCase();
-    const list = byChord.get(key);
-    if (list === undefined) byChord.set(key, [commandId]);
-    else list.push(commandId);
+    const existing = byChord.get(key);
+    if (existing === undefined) byChord.set(key, { chord, commandIds: [commandId] });
+    else existing.commandIds.push(commandId);
   }
-  return [...byChord.entries()]
-    .filter(([, commandIds]) => commandIds.length > 1)
-    .map(([chord, commandIds]) => ({ chord, commandIds }));
+  return [...byChord.values()].filter((conflict) => conflict.commandIds.length > 1);
 }
 
 /** A `KeyboardEvent` narrowed to what chord capture reads. */
@@ -293,28 +328,48 @@ const NAMED_KEYS: Record<string, string> = {
   " ": "Space",
 };
 
+function keyFromCode(code: string | undefined): string | undefined {
+  if (code === undefined) return undefined;
+  const digit = /^Digit([0-9])$/.exec(code);
+  if (digit !== null) return digit[1];
+  const letter = /^Key([A-Z])$/.exec(code);
+  if (letter !== null) return letter[1];
+  return undefined;
+}
+
 /**
  * Turns a key press into the chord string the shortcut matcher reads, such as
  * `Mod+Shift+U`. Returns `null` while only modifiers are held.
  */
 export function chordFromKeyboardEvent(event: ChordEvent): string | null {
   if (LONE_KEYS.has(event.key)) return null;
+  if (event.key === "+") return null;
   const parts: string[] = [];
   const metaIsMod = (event.platform ?? navigator.platform).includes("Mac");
   const modPressed = metaIsMod ? event.metaKey : event.ctrlKey;
   if (modPressed) parts.push("Mod");
+  if (metaIsMod && event.ctrlKey) parts.push("Ctrl");
+  if (!metaIsMod && event.metaKey) parts.push("Cmd");
   if (event.altKey) parts.push("Alt");
   if (event.shiftKey) parts.push("Shift");
   const named = NAMED_KEYS[event.key];
+  const transformed = (event.shiftKey || event.altKey) && !/^[A-Za-z0-9]$/.test(event.key);
+  const physical = transformed ? keyFromCode(event.code) : undefined;
   const single = event.key.length === 1 ? event.key.toUpperCase() : undefined;
-  if (event.key === "+") return null;
-  parts.push(named ?? single ?? event.key);
+  parts.push(named ?? physical ?? single ?? event.key);
   return parts.join("+");
 }
 
 function closestOrDocument(selector: string): Element | null {
   const active = document.activeElement;
   return active instanceof Element ? active.closest(selector) : null;
+}
+
+function hasVisibleElement(selector: string): boolean {
+  for (const element of document.querySelectorAll(selector)) {
+    if (element.closest("[hidden]") === null) return true;
+  }
+  return false;
 }
 
 function activeTextControl(): HTMLTextAreaElement | HTMLInputElement | null {
@@ -341,12 +396,14 @@ export function keybindingContext(): KeybindingContext {
   const desktop = isDesktopApp();
   return {
     terminalFocus: closestOrDocument(".term") !== null,
-    terminalOpen: document.querySelector(".term") !== null,
+    terminalOpen: hasVisibleElement(".term"),
     previewFocus: closestOrDocument(".panel__preview") !== null,
-    previewOpen: document.querySelector(".panel__preview") !== null,
+    previewOpen: hasVisibleElement(".panel__preview"),
     rightPanelOpen: document.querySelector("#chorus-panel:not([hidden])") !== null,
-    usagePageOpen: document.querySelector(".usage") !== null,
-    composerFocus: composer !== null && composer.closest(".composer__text") !== null,
+    usagePageOpen: hasVisibleElement(".usage-page"),
+    composerFocus:
+      composer !== null &&
+      (composer.matches(".composer__text") || composer.closest(".composer__text") !== null),
     turnRunning: document.querySelector(".composer--busy") !== null,
     composerEmpty: composer === null || composer.value.trim() === "",
     editableFocus: editableFocus(),
@@ -358,7 +415,7 @@ export function keybindingContext(): KeybindingContext {
 /** Human label for a chord, using the platform's own modifier name. */
 export function chordLabel(chord: string): string {
   const modifier = platformModifier() === "Meta" ? "Cmd" : "Ctrl";
-  return chord
+  return canonicalChord(chord)
     .split("+")
     .map((part) => (part === "Mod" ? modifier : part))
     .join("+");

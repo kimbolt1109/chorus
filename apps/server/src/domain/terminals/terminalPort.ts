@@ -33,6 +33,8 @@ export interface TerminalServicePort {
   close(params: RpcParams<"terminals.close">): { ok: true };
   /** Closes every terminal opened on `threadId` and returns how many were closed. */
   closeByThread(threadId: string): number;
+  /** Closes every terminal opened on `projectId` and returns how many were closed. */
+  closeByProject(projectId: string): number;
   /** Open shells, oldest first, so the Maintenance panel can list and stop them. */
   listOpenTerminals(): OpenTerminalSummary[];
   shutdown(): void;

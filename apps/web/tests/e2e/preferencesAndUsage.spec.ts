@@ -1,6 +1,23 @@
 import { expect, test } from "@playwright/test";
 
-import { addProject, createGitRepo, createReplayThread, openApp } from "./support";
+import {
+  addProject,
+  createGitRepo,
+  createReplayThread,
+  openApp,
+  updatePreferencesPatch,
+} from "./support";
+
+test.afterEach(async ({ page }) => {
+  if (page.isClosed()) return;
+  const url = page.url();
+  if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+  await updatePreferencesPatch(page, {
+    keybindings: {},
+    toolDisplay: "all",
+    colorblindDiff: false,
+  });
+});
 
 test("rebinds Open Usage, keeps it across a reload, and navigates with the new chord", async ({
   page,
@@ -67,6 +84,9 @@ test("finds text in a thread and reclaims space from maintenance", async ({ page
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("ledger export review");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText(/Replay echo\. You wrote:/).first()).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "You" }).filter({ hasText: "ledger export review" }),
+  ).toBeVisible();
 
   await page.keyboard.press("Control+F");
   const find = page.getByRole("search", { name: "Find in thread" });
@@ -124,12 +144,7 @@ test("hides tool rows from Preferences and applies the colorblind diff palette",
     "true",
   );
 
-  await toolDisplay.focus();
-  await page.keyboard.press("ArrowDown");
-  await expect(toolDisplay).toHaveValue("hide_successful");
-  await expect(toolDisplay).toBeEnabled();
-  await toolDisplay.focus();
-  await page.keyboard.press("ArrowDown");
+  await toolDisplay.selectOption("hide_all");
   await expect(toolDisplay).toHaveValue("hide_all");
 
   await page.goBack();

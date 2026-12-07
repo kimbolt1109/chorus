@@ -113,10 +113,13 @@ function QuestionCard({
         answer: answerText,
         ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
       });
+      const rejected = question.kind === "approval" && answerText.trim().toLowerCase() === "reject";
       toast({
-        kind: "success",
-        title: "Answer sent",
-        message: `The workflow continues past "${question.title}".`,
+        kind: rejected ? "warning" : "success",
+        title: rejected ? "Approval rejected" : "Answer sent",
+        message: rejected
+          ? `The workflow run stopped at "${question.title}".`
+          : `The workflow continues past "${question.title}".`,
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not answer the question.");

@@ -103,7 +103,7 @@ export class ThreadQueueStore {
     });
   }
 
-  persistNativeSessionId(threadId: string, nativeSessionId: string): void {
+  persistNativeSessionId(threadId: string, nativeSessionId: string | null): void {
     this.unitOfWork.run((tx) => {
       const thread = tx.getThread(threadId);
       if (thread === null || thread.nativeSessionId === nativeSessionId) return;

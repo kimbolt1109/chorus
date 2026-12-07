@@ -4,8 +4,9 @@ import { useId, useState, type KeyboardEvent, type ReactNode, type Ref } from "r
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { useAutomation } from "@/features/sync/useAutomation";
+import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
-import { platformModifier } from "@/lib/keyboard";
+import { ariaKeyShortcuts, bindingForCommand } from "@/lib/keybindings";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Kbd } from "@/ui/controls/Kbd";
@@ -64,6 +65,7 @@ export function Sidebar({
   connectionNotice,
 }: SidebarProps) {
   const { client } = useRpc();
+  const { preferences } = usePreferences();
   const toast = useToast();
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
   const [openSections, setOpenSections] = useState(() => new Map<string, boolean>());
@@ -73,10 +75,15 @@ export function Sidebar({
   const openQuestions =
     automation.data?.questions.filter((question) => question.status === "open").length ?? 0;
 
-  const sections = sectionThreads(shell?.threads ?? []);
+  const sections = sectionThreads(shell?.threads ?? [], {
+    workingSection: preferences.workingSection,
+    boringSidebar: preferences.boringSidebar,
+  });
   const providers = shell?.providers ?? [];
   const profiles = new Map(providers.map((entry) => [entry.profile.id, entry]));
-  const modifier = platformModifier();
+  const sidebarShortcut = bindingForCommand("sidebar.toggle", preferences.keybindings);
+  const paletteShortcut = bindingForCommand("palette.open", preferences.keybindings);
+  const settingsShortcut = bindingForCommand("settings.open", preferences.keybindings);
   const snoozedId = id + "-snoozed";
   const settledId = id + "-settled";
   const snoozedOpen = openSections.get("snoozed") ?? true;
@@ -123,7 +130,11 @@ export function Sidebar({
 
   function onNavKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(".nav-item")];
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+    if (event.target.closest("dialog, [role=menu], input, textarea, select") !== null) return;
+    const items = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>(".nav-item, .side-label--toggle"),
+    ].filter((element) => element.closest("[hidden]") === null);
     const index = items.indexOf(document.activeElement as HTMLElement);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (items.length === 0) return;
@@ -157,6 +168,7 @@ export function Sidebar({
       id="chorus-sidebar"
       className="sidebar"
       aria-label="Projects and runs"
+      tabIndex={-1}
       onClick={(event) => {
         if (event.defaultPrevented && event.target instanceof Element && event.target.closest("a"))
           onNavigate();
@@ -175,7 +187,7 @@ export function Sidebar({
         <IconButton
           icon="menu"
           label="Collapse sidebar"
-          aria-keyshortcuts={modifier + "+B"}
+          aria-keyshortcuts={ariaKeyShortcuts(sidebarShortcut)}
           aria-expanded="true"
           aria-controls="chorus-sidebar"
           ref={collapseRef}
@@ -188,22 +200,22 @@ export function Sidebar({
           icon="plus"
           block
           className="sidebar__new"
-          aria-keyshortcuts={newThreadShortcut.replace("Mod", modifier)}
+          aria-keyshortcuts={ariaKeyShortcuts(newThreadShortcut)}
           onClick={newThread}
         >
           New thread
           <span className="spacer" />
-          <Kbd keys={newThreadShortcut} />
+          {newThreadShortcut !== "" && <Kbd keys={newThreadShortcut} />}
         </Button>
         <button
           className="jump"
           type="button"
-          aria-keyshortcuts={modifier + "+K"}
+          aria-keyshortcuts={ariaKeyShortcuts(paletteShortcut)}
           onClick={openPalette}
         >
           <Icon name="search" />
           <span>Search or jump to</span>
-          <Kbd keys="Mod+K" />
+          {paletteShortcut !== null && <Kbd keys={paletteShortcut} />}
         </button>
       </div>
       <nav className="sidebar__scroll" aria-label="Threads and team runs" onKeyDown={onNavKeyDown}>
@@ -220,7 +232,7 @@ export function Sidebar({
           className="nav-item"
           href="/usage"
           aria-current={route.name === "usage" ? "page" : undefined}
-          aria-keyshortcuts={usageShortcut.replace("Mod", modifier)}
+          aria-keyshortcuts={ariaKeyShortcuts(usageShortcut)}
         >
           <Icon name="clock" />
           <span className="nav-item__main">Usage</span>
@@ -394,11 +406,11 @@ export function Sidebar({
           className="nav-item"
           href="/settings"
           aria-current={route.name === "settings" ? "page" : undefined}
-          aria-keyshortcuts={modifier + "+,"}
+          aria-keyshortcuts={ariaKeyShortcuts(settingsShortcut)}
         >
           <Icon name="sliders" />
           <span className="nav-item__main">Settings</span>
-          <Kbd keys="Mod+," />
+          {settingsShortcut !== null && <Kbd keys={settingsShortcut} />}
         </Link>
         <IconButton
           icon={theme === "dark" ? "moon" : "sun"}

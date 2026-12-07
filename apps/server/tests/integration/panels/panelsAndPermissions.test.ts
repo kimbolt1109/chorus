@@ -49,6 +49,7 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
   let localServer: Server;
   let previewPort: number;
   const seenHeaders: Array<Record<string, string>> = [];
+  const seenUrls: string[] = [];
 
   async function pairDevice(code: string, deviceName: string): Promise<PairResponse> {
     const response = await fetch(`${baseUrl}/api/pair`, {
@@ -134,6 +135,7 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
 
     localServer = createServer((req, res) => {
       seenHeaders.push({ ...req.headers } as Record<string, string>);
+      seenUrls.push(req.url ?? "/");
       const path = (req.url ?? "/").split("?")[0] ?? "/";
       if (path === "/redirect") {
         res.writeHead(302, { location: "http://example.com/steal" });
@@ -206,6 +208,17 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
         ).rejects.toThrow(/filesystem:write permission/);
         expect(readFileSync(join(filesDir, "notes.txt"), "utf8")).toBe("hello\n");
 
+        // Paired devices cannot self-escalate permissions or mint new pairing codes.
+        await expect(
+          device.call("devices.updatePermissions", {
+            deviceId: paired.device.id,
+            permissions: { filesystemWrite: true },
+          }),
+        ).rejects.toThrow(/Only the host session/);
+        await expect(device.call("devices.createPairingCode", {})).rejects.toThrow(
+          /Only the host session/,
+        );
+
         await host.call("devices.updatePermissions", {
           deviceId: paired.device.id,
           permissions: { filesystemWrite: true },
@@ -218,6 +231,35 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
         });
         expect(saved.ok).toBe(true);
         expect(readFileSync(join(filesDir, "notes.txt"), "utf8")).toBe("hello again\n");
+
+        // A device that connects while filesystemWrite is false must be able to write after host re-enables without reconnecting.
+        await host.call("devices.updatePermissions", {
+          deviceId: paired.device.id,
+          permissions: { filesystemWrite: false },
+        });
+        const restricted = new PanelTestClient(wsUrl, paired.token);
+        await restricted.ready();
+        try {
+          await expect(
+            restricted.call("files.write", {
+              projectId: FILES_PROJECT_ID,
+              path: "notes.txt",
+              text: "still blocked\n",
+            }),
+          ).rejects.toThrow(/filesystem:write permission/);
+          await host.call("devices.updatePermissions", {
+            deviceId: paired.device.id,
+            permissions: { filesystemWrite: true },
+          });
+          const reEnabled = await restricted.call("files.write", {
+            projectId: FILES_PROJECT_ID,
+            path: "notes.txt",
+            text: "hello again\n",
+          });
+          expect(reEnabled.ok).toBe(true);
+        } finally {
+          restricted.close();
+        }
 
         await expect(
           device.call("files.write", {
@@ -320,7 +362,9 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
     try {
       const servers = await host.call("preview.listLocalServers", {});
       expect(Array.isArray(servers)).toBe(true);
-      for (const server of servers) expect(server.url.startsWith("http://127.0.0.1:")).toBe(true);
+      for (const server of servers) {
+        expect(server.url).toMatch(/^http:\/\/(127\.0\.0\.1|\[::1\]):\d+$/);
+      }
 
       const session: LocalPreviewSession = await host.call("preview.open", {
         url: `http://127.0.0.1:${previewPort}/`,
@@ -328,14 +372,46 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
       expect(session.targetOrigin).toBe(`http://127.0.0.1:${previewPort}`);
       expect(session.initialPath).toBe("/");
       expect(session.proxyBaseUrl).toBe(`/api/preview/${session.id}`);
+      expect(session.previewOrigin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect(session.previewOrigin).not.toBe(baseUrl);
+      expect(session.grant).toBeTruthy();
+
+      // Dedicated preview origin exchanges single-use grant for HttpOnly cookie and refuses replay.
+      const authRedirect = await fetch(
+        `${session.previewOrigin}${session.proxyBaseUrl}/_auth?grant=${encodeURIComponent(session.grant!)}`,
+        { redirect: "manual" },
+      );
+      expect(authRedirect.status).toBe(302);
+      expect(authRedirect.headers.get("location")).toBe(`${session.proxyBaseUrl}/`);
+      const isolatedCookie = authRedirect.headers.get("set-cookie") ?? "";
+      expect(isolatedCookie).toContain("chorus_preview_iso=");
+      const isolatedPage = await fetch(`${session.previewOrigin}${session.proxyBaseUrl}/`, {
+        headers: { cookie: isolatedCookie.split(";")[0] ?? "" },
+      });
+      expect(isolatedPage.status).toBe(200);
+      expect(await isolatedPage.text()).toContain("Hello Local Preview");
+      const grantReplay = await fetch(
+        `${session.previewOrigin}${session.proxyBaseUrl}/_auth?grant=${encodeURIComponent(session.grant!)}`,
+        { redirect: "manual" },
+      );
+      expect(grantReplay.status).toBe(401);
+      // Isolated preview server must not expose Chorus SPA or API routes.
+      const isolatedApi = await fetch(`${session.previewOrigin}/api/health`);
+      expect(isolatedApi.status).toBe(404);
+      // Preview proxy cannot target the isolated preview server's own port either.
+      await expect(host.call("preview.open", { url: `${session.previewOrigin}/` })).rejects.toThrow(
+        /must not point at Chorus itself/,
+      );
 
       const page = await fetch(
-        `${baseUrl}${session.proxyBaseUrl}${session.initialPath}?token=${encodeURIComponent(TOKEN)}`,
+        `${baseUrl}${session.proxyBaseUrl}${session.initialPath}?keep=1&token=${encodeURIComponent(TOKEN)}`,
       );
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("Hello Local Preview");
       expect(page.headers.get("x-frame-options")).toBeNull();
       expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+      // ?token= must be stripped before reaching the upstream dev server.
+      expect(seenUrls.at(-1)).toBe("/?keep=1");
 
       const cookie = page.headers.get("set-cookie") ?? "";
       expect(cookie).toContain("chorus_preview=");
@@ -348,6 +424,29 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
       });
       expect(asset.status).toBe(200);
       expect(await asset.text()).toContain("body { color");
+
+      // A cookie minted for session A must be rejected on session B, and a revoked paired device's cookie must be rejected immediately.
+      const secondSession = await host.call("preview.open", {
+        url: `http://127.0.0.1:${previewPort}/`,
+      });
+      const crossSession = await fetch(`${baseUrl}${secondSession.proxyBaseUrl}/`, {
+        headers: { cookie: cookie.split(";")[0] ?? "" },
+      });
+      expect(crossSession.status).toBe(401);
+      await host.call("preview.close", { sessionId: secondSession.id });
+
+      const pairCode = await host.call("devices.createPairingCode", {});
+      const paired = await pairDevice(pairCode.code, "Phone Preview");
+      const pairedLoad = await fetch(
+        `${baseUrl}${session.proxyBaseUrl}/?token=${encodeURIComponent(paired.token)}`,
+      );
+      expect(pairedLoad.status).toBe(200);
+      const pairedCookie = (pairedLoad.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      await host.call("devices.revoke", { deviceId: paired.device.id });
+      const afterRevoke = await fetch(`${baseUrl}${session.proxyBaseUrl}/style.css`, {
+        headers: { cookie: pairedCookie },
+      });
+      expect(afterRevoke.status).toBe(401);
 
       const upstreamSeen = seenHeaders.at(-1) ?? {};
       expect(upstreamSeen.authorization).toBeUndefined();

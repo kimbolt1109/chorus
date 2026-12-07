@@ -101,7 +101,11 @@ export function TaskDialog({
           <Badge>{task.planned.difficulty}</Badge>
           {task.planned.topology !== "solo" && (
             <Badge variant="accent">
-              {task.planned.topology === "best_of_n" ? `best of ${task.planned.n ?? 2}` : "debate"}
+              {task.planned.topology === "best_of_n"
+                ? `best of ${task.planned.n ?? 2}`
+                : task.planned.topology === "pipeline"
+                  ? `pipeline · ${task.planned.stages?.length ?? 0} stages`
+                  : "debate"}
             </Badge>
           )}
           {task.branch && <Badge mono>{task.branch}</Badge>}
@@ -270,7 +274,8 @@ function PipelineStages({
       <ol className="pipeline-stages" aria-labelledby="pipeline-stages-heading">
         {stages.map((stage, stageIndex) => {
           const record = completed.find((entry) => entry.stageId === stage.id);
-          const isRunning = record === undefined && currentIndex === stageIndex;
+          const isRunning =
+            task.status === "running" && record === undefined && currentIndex === stageIndex;
           const state = record !== undefined ? "Done" : isRunning ? "Running" : "Pending";
           const assignee = record?.assignee ?? (isRunning ? task.assignee : null);
           const provider =
