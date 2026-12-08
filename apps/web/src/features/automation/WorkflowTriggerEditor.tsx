@@ -40,7 +40,7 @@ export function WorkflowTriggerEditor({
   return (
     <div className="stack">
       <p className="faint">
-        Manual runs are always available. A webhook trigger is a route on this Chorus server, so it
+        Manual runs are always available. A webhook trigger is a route on this Uriel server, so it
         is only reachable from this machine or your private network.
       </p>
       {triggers.map((trigger, index) => (

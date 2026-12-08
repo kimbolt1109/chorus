@@ -15,7 +15,7 @@ const SHELL_ASSETS = [
 
 async function cacheShell() {
   const shell = await fetch("/", { cache: "reload" });
-  if (!shell.ok) throw new Error(`Could not load the Chorus shell (${shell.status})`);
+  if (!shell.ok) throw new Error(`Could not load the Uriel shell (${shell.status})`);
 
   const html = await shell.clone().text();
   const entryAssets = new Set();

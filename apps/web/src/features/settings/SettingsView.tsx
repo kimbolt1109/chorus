@@ -190,7 +190,7 @@ export function SettingsView({ section }: { section?: string }) {
           <SettingsSection
             id="providers"
             title="Providers"
-            description="Chorus drives the command line tools you already pay for. It starts the official CLIs and never stores or reads their credentials."
+            description="Uriel drives the command line tools you already pay for. It starts the official CLIs and never stores or reads their credentials."
             action={
               <Button icon="plus" onClick={() => setAddingProvider(true)}>
                 Add ACP provider
@@ -201,7 +201,7 @@ export function SettingsView({ section }: { section?: string }) {
             {providers.length === 0 ? (
               <EmptyState
                 title="No providers configured"
-                description="Add an Agent Client Protocol CLI or check your installation to start using Chorus."
+                description="Add an Agent Client Protocol CLI or check your installation to start using Uriel."
                 icon="sliders"
               >
                 <Button variant="primary" icon="plus" onClick={() => setAddingProvider(true)}>
@@ -308,7 +308,7 @@ export function SettingsView({ section }: { section?: string }) {
           <SettingsSection
             id="remote"
             title="Remote access"
-            description="Off by default. Turn it on to reach Chorus from a phone or another device over LAN or Tailscale."
+            description="Off by default. Turn it on to reach Uriel from a phone or another device over LAN or Tailscale."
             sectionRef={setSectionRef("remote")}
           >
             {!ready ? (

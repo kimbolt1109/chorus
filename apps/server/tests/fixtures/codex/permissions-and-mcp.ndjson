@@ -12,5 +12,5 @@
 {"type":"emit_inbound","frame":{"id":0,"method":"item/permissions/requestApproval","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","turnId":"turn-3","itemId":"permissions","reason":"Needs network access","permissions":{"network":{"enabled":true},"fileSystem":null}}}}
 {"type":"expect_outbound","label":"permissions answer","frame":{"id":0,"result":{"permissions":{"network":{"enabled":true}},"scope":"turn"}}}
 {"type":"emit_inbound","frame":{"id":"elicitation-1","method":"mcpServer/elicitation/request","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","turnId":"turn-3","serverName":"demo","message":"Proceed?"}}}
-{"type":"expect_outbound","label":"MCP elicitation refusal","frame":{"id":"elicitation-1","error":{"code":-32601,"message":"Chorus does not handle Codex MCP elicitation requests."}}}
+{"type":"expect_outbound","label":"MCP elicitation refusal","frame":{"id":"elicitation-1","error":{"code":-32601,"message":"Uriel does not handle Codex MCP elicitation requests."}}}
 {"type":"emit_inbound","frame":{"method":"turn/completed","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","turn":{"id":"turn-3","status":"completed","error":null}}}}

@@ -113,21 +113,21 @@ describe("buildNotificationForShellEvent", () => {
     expect(evalEvent({ type: "thread.upserted", thread: makeThread("t-1", "running") })).toBeNull();
     expect(
       evalEvent({ type: "thread.upserted", thread: makeThread("t-1", "waiting", "Approve push") }),
-    ).toEqual({ title: "Chorus — Approval needed", body: "Approve push", route: "/t/t-1" });
+    ).toEqual({ title: "Uriel — Approval needed", body: "Approve push", route: "/t/t-1" });
     expect(
       evalEvent({ type: "thread.upserted", thread: makeThread("t-1", "waiting", "Approve push") }),
     ).toBeNull();
     expect(
       evalEvent({ type: "team.upserted", run: makeTeamRun("run-1", "awaiting_plan_approval") }),
     ).toEqual({
-      title: "Chorus — Team plan ready",
+      title: "Uriel — Team plan ready",
       body: "Ship desktop shell",
       route: "/team/run-1",
     });
     expect(
       evalEvent({ type: "team.upserted", run: makeTeamRun("run-1", "awaiting_final_approval") }),
     ).toEqual({
-      title: "Chorus — Team run ready for review",
+      title: "Uriel — Team run ready for review",
       body: "Ship desktop shell",
       route: "/team/run-1",
     });
@@ -203,7 +203,7 @@ describe("createNotificationWatcher", () => {
     replyPrefs(true);
     await vi.waitFor(() => expect(received).toHaveLength(1));
     expect(received[0]).toEqual({
-      title: "Chorus — Approval needed",
+      title: "Uriel — Approval needed",
       body: "Run tests?",
       route: "/t/t-2",
     });
@@ -294,7 +294,7 @@ describe("createNotificationWatcher", () => {
       watcher.start();
       await vi.waitFor(() => expect(received).toHaveLength(1));
       expect(received[0]).toEqual({
-        title: "Chorus — Team plan ready",
+        title: "Uriel — Team plan ready",
         body: "Review team plan",
         route: "/team/run-live",
       });

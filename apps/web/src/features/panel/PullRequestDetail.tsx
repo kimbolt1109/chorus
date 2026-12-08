@@ -356,7 +356,7 @@ export function PullRequestDetail({
       {confirming && (
         <Dialog
           title={`Merge #${detail.number}?`}
-          description={`Chorus will ${method === "squash" ? "squash and merge" : method === "merge" ? "create a merge commit for" : "rebase and merge"} this pull request on GitHub.`}
+          description={`Uriel will ${method === "squash" ? "squash and merge" : method === "merge" ? "create a merge commit for" : "rebase and merge"} this pull request on GitHub.`}
           onDismiss={() => {
             if (!merging) setConfirming(false);
           }}

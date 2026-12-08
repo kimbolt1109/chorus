@@ -125,7 +125,7 @@ export class TeamPersistence {
   }
 
   postSystem(runId: string, text: string, to = "all"): TeamMessage {
-    return this.postMessage(runId, { role: "system", label: "Chorus", threadId: null }, to, text);
+    return this.postMessage(runId, { role: "system", label: "Uriel", threadId: null }, to, text);
   }
 
   /**
