@@ -15,6 +15,7 @@ import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { outputKey, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -57,6 +58,8 @@ export interface TurnEventContext {
   clock: () => string;
   logger: Logger;
   getQueuedCount: () => number;
+  /** Told whenever the provider session id of this thread becomes known. */
+  providerSessions?: ProviderSessionLedgerPort;
 }
 
 export interface TerminalSignal {
@@ -280,11 +283,24 @@ export function settleActiveTurn(
   });
 }
 
+/** Hands a session id to the usage ledger; a ledger fault must never fail a turn. */
+export function noteProviderSession(ctx: TurnEventContext, nativeSessionId: string): void {
+  if (ctx.providerSessions === undefined) return;
+  const profile = ctx.providers.getEntry(ctx.sessionProfileId)?.profile;
+  if (profile === undefined) return;
+  try {
+    ctx.providerSessions.note({ threadId: ctx.threadId, nativeSessionId, profile });
+  } catch (error) {
+    ctx.logger.warn("could not record the provider session", { threadId: ctx.threadId, error });
+  }
+}
+
 function handleSessionUpdated(
   ctx: TurnEventContext,
   active: ActiveTurn | null,
   event: Extract<AdapterEvent, { type: "session.updated" }>,
 ): void {
+  if (event.nativeSessionId !== undefined) noteProviderSession(ctx, event.nativeSessionId);
   const shouldMarkRunning = active !== null && !active.settled && event.status === "running";
   if (event.nativeSessionId === undefined && !shouldMarkRunning) return;
 

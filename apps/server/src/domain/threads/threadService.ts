@@ -20,6 +20,7 @@ import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { ThreadGitActions } from "./threadGitActions.js";
@@ -56,6 +57,8 @@ export interface ThreadServiceDeps {
   scratchDir: string;
   /** Called when a thread settles so its open terminals can be closed. */
   onThreadSettled?: (threadId: string) => void;
+  /** Told which provider session each thread runs, so its usage can be marked "via Chorus". */
+  providerSessions?: ProviderSessionLedgerPort;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -101,6 +104,7 @@ export class ThreadService implements ThreadServicePort {
       clock: this.clock,
       newId: this.newId,
       logger,
+      ...(deps.providerSessions === undefined ? {} : { providerSessions: deps.providerSessions }),
     });
     this.gitActions = new ThreadGitActions({
       store: deps.store,
