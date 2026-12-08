@@ -84,7 +84,7 @@ test("pairs a mobile browser and ends its open session on revocation", async ({
   await page.goto(`${baseURL}/settings/remote`);
   const pairing = page.getByRole("group", { name: "Pair a device" });
   await pairing.getByRole("button", { name: "New pairing code" }).click();
-  const displayCode = pairing.locator(".pair__code");
+  const displayCode = pairing.locator(".pair-offer__code");
   await expect(displayCode).toHaveText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
   const code = await displayCode.innerText();
   const pairUrl = await pairing.getByRole("link").getAttribute("href");

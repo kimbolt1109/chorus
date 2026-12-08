@@ -235,27 +235,27 @@ export function PairingSection({
         )}
       </div>
 
-      <div className="pair" role="group" aria-label="Pair a device">
-        <div className="pair__main">
+      <div className="pair-offer" role="group" aria-label="Pair a device">
+        <div className="pair-offer__main">
           <div>
             <div className="setting__label">Pairing code</div>
             <div className="setting__help">
               Enter a one-time code on your phone or another browser to pair it with this computer.
             </div>
           </div>
-          <div className="pair__row">
-            <span className="pair__code mono">{code?.code ?? "— — —"}</span>
+          <div className="pair-offer__row">
+            <span className="pair-offer__code mono">{code?.code ?? "— — —"}</span>
             {countdown !== null && (
-              <span className="pair__expiry num">
+              <span className="pair-offer__expiry num">
                 <Icon name="clock" size="sm" />
                 <span>{countdown}</span>
               </span>
             )}
           </div>
           {code !== null && code.urls.length > 0 && (
-            <ul className="pair__urls">
+            <ul className="pair-offer__urls">
               {code.urls.map((url) => (
-                <li className="pair__url-item" key={url}>
+                <li className="pair-offer__url-item" key={url}>
                   <a className="mono" href={url} target="_blank" rel="noopener noreferrer">
                     {url}
                   </a>
@@ -272,7 +272,7 @@ export function PairingSection({
           )}
         </div>
 
-        <div className="pair__actions">
+        <div className="pair-offer__actions">
           <Button
             variant="primary"
             icon="plus"

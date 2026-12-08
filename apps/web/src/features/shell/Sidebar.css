@@ -6,6 +6,20 @@
   background: var(--surface-1);
 }
 
+/*
+ * Shortcut chips appear on demand (ADR 006, amended): on the hovered or focused row, or for the
+ * whole sidebar while Ctrl/Cmd is held. Opacity keeps the row width stable when they show.
+ */
+.sidebar .keys {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.sidebar :is(a, button):is(:hover, :focus-visible) .keys,
+.sidebar[data-keys-shown] .keys {
+  opacity: 1;
+}
+
 .sidebar__head {
   display: flex;
   flex: none;
@@ -224,13 +238,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-}
-
-.usage-row__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4);
 }
 
 .usage-row .meter__track {

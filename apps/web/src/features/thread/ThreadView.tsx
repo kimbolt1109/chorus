@@ -21,6 +21,9 @@ import { RunBlock } from "./RunBlock";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { groupByRun } from "./transcript";
 import { collectAnnouncements } from "./transcriptAnnouncements";
+import { ThreadIntro } from "./ThreadIntro";
+import { WorkspaceRootContext } from "./useWorkspaceRoot";
+import { threadWorkspaceRoot } from "./workspacePaths";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
 import "./Thread.css";
 
@@ -47,6 +50,7 @@ export function ThreadView({
   const [atBottom, setAtBottom] = useState(true);
   const [revertTarget, setRevertTarget] = useState<Run | null>(null);
   const [reverting, setReverting] = useState(false);
+  const [seed, setSeed] = useState<{ text: string } | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [finding, setFinding] = useState(false);
 
@@ -59,6 +63,8 @@ export function ThreadView({
 
   const thread = data?.thread ?? shell?.threads.find((entry) => entry.id === threadId) ?? null;
   const fallbackProvider = shell?.providers.find((entry) => entry.profile.id === thread?.profileId);
+  const project = shell?.projects.find((entry) => entry.id === thread?.projectId);
+  const workspaceRoot = thread === null ? null : threadWorkspaceRoot(thread, project?.path ?? null);
   const busy = thread?.status === "running" || thread?.status === "starting";
 
   // Preserve scroll offset when older history runs are prepended.
@@ -236,153 +242,166 @@ export function ThreadView({
   const showLoadOlder = older === null ? data.hasOlder : older.hasOlder;
 
   return (
-    <div className="thread">
-      <div className="sr-only" aria-live="polite" role="status">
-        {liveAnnouncement}
-      </div>
-
-      {finding && <ThreadFindBar scroller={scroller} close={() => setFinding(false)} />}
-
-      <WorktreeHealthNotice
-        threadId={threadId}
-        worktreeKey={
-          thread?.worktree ? `${thread.worktree.path}\u0000${thread.worktree.branch}` : null
-        }
-      />
-
-      <div
-        className="thread__scroll"
-        ref={scroller}
-        role="log"
-        aria-label="Conversation transcript"
-        onScroll={onScroll}
-      >
-        <div className="thread__col">
-          {showLoadOlder && (
-            <div className="thread__more">
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={loadingOlder}
-                onClick={() => void loadOlder()}
-              >
-                {loadingOlder ? "Loading" : "Load earlier messages"}
-              </button>
-            </div>
-          )}
-          {olderGroups.map((group) => (
-            <RunBlock
-              group={group}
-              threadId={threadId}
-              providers={shell?.providers}
-              fallbackProvider={fallbackProvider}
-              requestsById={requestsById}
-              runRequests={allRequests.filter(
-                (req) => req.runId === group.run.id && req.status !== "open",
-              )}
-              busy={busy}
-              toolDisplay={preferences.toolDisplay}
-              onRevert={setRevertTarget}
-              onOpenPanel={onOpenPanel}
-              onStop={() => void interrupt()}
-              key={"older-" + group.run.id}
-            />
-          ))}
-          {older === null && groups.length === 0 && (
-            <div className="thread__empty">
-              <EmptyState title="Start the conversation" icon="thread" />
-            </div>
-          )}
-          {groups.map((group) => (
-            <RunBlock
-              group={group}
-              threadId={threadId}
-              providers={shell?.providers}
-              fallbackProvider={fallbackProvider}
-              requestsById={requestsById}
-              runRequests={allRequests.filter(
-                (req) => req.runId === group.run.id && req.status !== "open",
-              )}
-              busy={busy}
-              toolDisplay={preferences.toolDisplay}
-              onRevert={setRevertTarget}
-              onOpenPanel={onOpenPanel}
-              onStop={() => void interrupt()}
-              key={group.run.id}
-            />
-          ))}
-          {status === "resyncing" && (
-            <div className="notice" role="status">
-              <Icon name="refresh" /> Catching up
-            </div>
-          )}
-          {!atBottom && (
-            <div className="thread__jump-wrap">
-              <Button
-                variant="secondary"
-                icon="arrow-down"
-                className="thread__jump"
-                onClick={jumpToLatest}
-              >
-                Jump to latest
-              </Button>
-            </div>
-          )}
+    <WorkspaceRootContext.Provider value={workspaceRoot}>
+      <div className="thread">
+        <div className="sr-only" aria-live="polite" role="status">
+          {liveAnnouncement}
         </div>
-      </div>
 
-      {actionError && (
-        <div className="thread__requests">
-          <div className="notice notice--danger" role="alert">
-            <Icon name="circle-x" />
-            <p>{actionError}</p>
-          </div>
-        </div>
-      )}
+        {finding && <ThreadFindBar scroller={scroller} close={() => setFinding(false)} />}
 
-      {openRequests.length > 0 && (
-        <div className="thread__requests" aria-label="Waiting for your answer">
-          {openRequests.map((request, index) => (
-            <RequestCard
-              key={request.request.id}
-              request={request}
-              busy={deciding === request.request.id}
-              allowApproval={!isReadOnlyTeamRole(thread?.team?.role)}
-              enableShortcuts={index === 0}
-              onDecide={(decision) => void decide(request.request.id, decision)}
-            />
-          ))}
-        </div>
-      )}
-
-      <div className="thread__foot">
-        {thread && <Composer thread={thread} textareaRef={null} onOpenPanel={onOpenPanel} />}
-      </div>
-
-      {revertTarget !== null && (
-        <Dialog
-          title="Revert to before this turn?"
-          description={`Restore workspace files to the checkpoint taken before turn #${revertTarget.ordinal}? Uncommitted changes made during or after this turn will be undone.`}
-          onDismiss={() => setRevertTarget(null)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setRevertTarget(null)}>
-                Cancel
-                <Kbd keys="Esc" />
-              </Button>
-              <Button
-                variant="danger-solid"
-                icon="rotate-ccw"
-                loading={reverting}
-                loadingLabel="Reverting…"
-                onClick={() => void confirmRevert()}
-              >
-                Revert workspace
-              </Button>
-            </>
+        <WorktreeHealthNotice
+          threadId={threadId}
+          worktreeKey={
+            thread?.worktree ? `${thread.worktree.path}\u0000${thread.worktree.branch}` : null
           }
         />
-      )}
-    </div>
+
+        <div
+          className="thread__scroll"
+          ref={scroller}
+          role="log"
+          aria-label="Conversation transcript"
+          onScroll={onScroll}
+        >
+          <div className="thread__col">
+            {showLoadOlder && (
+              <div className="thread__more">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={loadingOlder}
+                  onClick={() => void loadOlder()}
+                >
+                  {loadingOlder ? "Loading" : "Load earlier messages"}
+                </button>
+              </div>
+            )}
+            {olderGroups.map((group) => (
+              <RunBlock
+                group={group}
+                threadId={threadId}
+                providers={shell?.providers}
+                fallbackProvider={fallbackProvider}
+                requestsById={requestsById}
+                runRequests={allRequests.filter(
+                  (req) => req.runId === group.run.id && req.status !== "open",
+                )}
+                busy={busy}
+                toolDisplay={preferences.toolDisplay}
+                onRevert={setRevertTarget}
+                onOpenPanel={onOpenPanel}
+                onStop={() => void interrupt()}
+                key={"older-" + group.run.id}
+              />
+            ))}
+            {older === null && groups.length === 0 && (
+              <div className="thread__empty">
+                {thread ? (
+                  <ThreadIntro
+                    agent={fallbackProvider?.profile.label ?? null}
+                    projectName={thread.scratch ? null : (project?.name ?? null)}
+                    mode={thread.mode}
+                    onPick={(text) => setSeed({ text })}
+                  />
+                ) : (
+                  <EmptyState title="Start the conversation" icon="thread" />
+                )}
+              </div>
+            )}
+            {groups.map((group) => (
+              <RunBlock
+                group={group}
+                threadId={threadId}
+                providers={shell?.providers}
+                fallbackProvider={fallbackProvider}
+                requestsById={requestsById}
+                runRequests={allRequests.filter(
+                  (req) => req.runId === group.run.id && req.status !== "open",
+                )}
+                busy={busy}
+                toolDisplay={preferences.toolDisplay}
+                onRevert={setRevertTarget}
+                onOpenPanel={onOpenPanel}
+                onStop={() => void interrupt()}
+                key={group.run.id}
+              />
+            ))}
+            {status === "resyncing" && (
+              <div className="notice" role="status">
+                <Icon name="refresh" /> Catching up
+              </div>
+            )}
+            {!atBottom && (
+              <div className="thread__jump-wrap">
+                <Button
+                  variant="secondary"
+                  icon="arrow-down"
+                  className="thread__jump"
+                  onClick={jumpToLatest}
+                >
+                  Jump to latest
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {actionError && (
+          <div className="thread__requests">
+            <div className="notice notice--danger" role="alert">
+              <Icon name="circle-x" />
+              <p>{actionError}</p>
+            </div>
+          </div>
+        )}
+
+        {openRequests.length > 0 && (
+          <div className="thread__requests" aria-label="Waiting for your answer">
+            {openRequests.map((request, index) => (
+              <RequestCard
+                key={request.request.id}
+                request={request}
+                busy={deciding === request.request.id}
+                allowApproval={!isReadOnlyTeamRole(thread?.team?.role)}
+                enableShortcuts={index === 0}
+                onDecide={(decision) => void decide(request.request.id, decision)}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="thread__foot">
+          {thread && (
+            <Composer thread={thread} textareaRef={null} seed={seed} onOpenPanel={onOpenPanel} />
+          )}
+        </div>
+
+        {revertTarget !== null && (
+          <Dialog
+            title="Revert to before this turn?"
+            description={`Restore workspace files to the checkpoint taken before turn #${revertTarget.ordinal}? Uncommitted changes made during or after this turn will be undone.`}
+            onDismiss={() => setRevertTarget(null)}
+            footer={
+              <>
+                <Button variant="ghost" onClick={() => setRevertTarget(null)}>
+                  Cancel
+                  <Kbd keys="Esc" />
+                </Button>
+                <Button
+                  variant="danger-solid"
+                  icon="rotate-ccw"
+                  loading={reverting}
+                  loadingLabel="Reverting…"
+                  onClick={() => void confirmRevert()}
+                >
+                  Revert workspace
+                </Button>
+              </>
+            }
+          />
+        )}
+      </div>
+    </WorkspaceRootContext.Provider>
   );
 }

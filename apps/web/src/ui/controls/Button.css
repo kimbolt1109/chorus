@@ -187,6 +187,14 @@
   scale: 1;
 }
 
+/* A disabled send button must look disabled; dim text on the accent fill also hid the arrow. */
+.icon-btn--send[disabled],
+.icon-btn--send[disabled]:hover {
+  border-color: var(--line);
+  background: var(--surface-3);
+  color: var(--text-disabled);
+}
+
 .btn__label {
   display: inline-grid;
 }

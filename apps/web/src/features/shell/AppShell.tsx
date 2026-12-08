@@ -300,8 +300,10 @@ export function AppShell({
         <div className={fillsOutlet(route) ? "outlet outlet--fill" : "outlet"}>
           <RouteContent
             route={route}
+            shell={shell}
             newThread={newThread}
             newThreadShortcut={newThreadShortcut}
+            addProject={addProject}
             onOpenPanel={openPanel}
           />
         </div>

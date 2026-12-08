@@ -6,6 +6,9 @@ import { Button } from "@/ui/controls/Button";
 import { Badge } from "@/ui/display/Badge";
 import { Icon } from "@/ui/icons/Icon";
 
+import { useWorkspaceRoot } from "./useWorkspaceRoot";
+import { relativeToRoot } from "./workspacePaths";
+
 type CommandItem = Extract<TurnItem, { type: "command" }>;
 
 function formatElapsed(seconds: number): string {
@@ -24,6 +27,9 @@ export function CommandCard({
   onStop?(): void;
 }) {
   const rpc = useContext(RpcContext);
+  const workspaceRoot = useWorkspaceRoot();
+  // The workspace root is the default directory, so only a different one is worth showing.
+  const shownCwd = item.cwd ? relativeToRoot(item.cwd, workspaceRoot) : null;
   const running = item.status === "running";
   const [liveOutput, setLiveOutput] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -92,7 +98,11 @@ export function CommandCard({
           </span>
           {item.command}
         </code>
-        {item.cwd && <span className="path mono truncate">{item.cwd}</span>}
+        {shownCwd !== null && (
+          <span className="path mono truncate" title={item.cwd ?? undefined}>
+            {shownCwd}
+          </span>
+        )}
         <span className="spacer" />
         {running && (
           <span className="cmdcard__timer num" aria-label="Elapsed time">

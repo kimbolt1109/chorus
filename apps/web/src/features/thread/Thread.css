@@ -38,8 +38,65 @@
   padding-bottom: var(--sp-9);
 }
 
-.thread__empty .empty {
+.thread-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  width: min(100%, 560px);
+  margin: 0 auto;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.thread-intro__icon {
+  display: grid;
+  place-items: center;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--text-3);
+}
+
+.thread-intro__title {
+  color: var(--text);
+  font-size: var(--fs-4);
+  font-weight: var(--fw-semibold);
+}
+
+.thread-intro__lede {
+  max-width: 60ch;
+  text-wrap: pretty;
+}
+
+.thread-intro__lede strong {
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.thread-intro__prompts {
+  display: grid;
+  gap: var(--sp-3);
   width: 100%;
+  margin-top: var(--sp-4);
+}
+
+.btn.thread-intro__prompt {
+  justify-content: flex-start;
+  height: auto;
+  min-height: var(--h-control);
+  padding: var(--sp-4) var(--sp-5);
+  color: var(--text-2);
+  font-weight: var(--fw-regular);
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+}
+
+.btn.thread-intro__prompt:hover {
+  color: var(--text);
 }
 
 .thread__more {

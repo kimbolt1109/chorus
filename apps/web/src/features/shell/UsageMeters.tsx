@@ -5,12 +5,21 @@ import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 
 import { quotaReset, relativeAge } from "./activityTime";
 
+/**
+ * Glanceable limits for the providers that report them. Rows that would only say "no data" are
+ * left out (the Usage page lists every provider), and with nothing to show the block is omitted.
+ */
 export function UsageMeters({ providers, now }: { providers: ProviderEntry[]; now: number }) {
-  const lastRead = providers
-    .flatMap(({ quota }) => (quota ? [quota.readAt] : []))
+  const reporting = providers.flatMap(({ profile, quota }) =>
+    quota?.windows.length ? [{ profile, quota }] : [],
+  );
+  const lastRead = reporting
+    .map(({ quota }) => quota.readAt)
     .sort()
     .at(-1);
   const age = lastRead && relativeAge(lastRead, now);
+
+  if (reporting.length === 0) return null;
 
   return (
     <section className="usage" aria-label="Provider usage">
@@ -18,16 +27,8 @@ export function UsageMeters({ providers, now }: { providers: ProviderEntry[]; no
         <span>Usage</span>
         {age && <span className="usage__updated">updated {age} ago</span>}
       </div>
-      {providers.map(({ profile, quota }) => {
+      {reporting.map(({ profile, quota }) => {
         const badge = <ProviderBadge {...badgeForProfile(profile)} quiet />;
-        if (!quota?.windows.length) {
-          return (
-            <div className="usage-row__top" key={profile.id}>
-              {badge}
-              <small className="faint">No quota data</small>
-            </div>
-          );
-        }
         return (
           <div className="usage-row" key={profile.id}>
             {quota.windows.map((window, index) => (

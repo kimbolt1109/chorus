@@ -1,7 +1,7 @@
 # ADR 006: The web UI follows the "Studio" design, styled with plain CSS
 
 Date: 2026-12-06
-Status: accepted
+Status: accepted, amended by ADR 016
 
 ## Context
 

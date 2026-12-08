@@ -97,7 +97,7 @@ export function KeybindingsSection({
           </p>
         </div>
       )}
-      <table className="keys" aria-label="Keybindings">
+      <table className="keys-table__grid" aria-label="Keybindings">
         <thead>
           <tr>
             <th scope="col">Command</th>

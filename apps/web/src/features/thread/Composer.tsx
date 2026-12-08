@@ -60,12 +60,15 @@ type FileSearchEntry = RpcResult<"files.search">[number];
 export function Composer({
   thread,
   textareaRef,
+  seed,
   onSent,
   onOpenPanel,
 }: {
   thread: Thread;
   /** Focused when the thread opens and when a dialog closes. */
   textareaRef: Ref<HTMLTextAreaElement>;
+  /** Replaces the draft whenever a new object arrives (an example prompt was picked). */
+  seed?: { text: string } | null;
   onSent?(): void;
   onOpenPanel?(tab?: PanelTab): void;
 }) {
@@ -124,6 +127,16 @@ export function Composer({
   useEffect(() => {
     if (!compact) innerRef.current?.focus();
   }, [thread.id, compact]);
+
+  // A suggested prompt lands in the draft for editing; it is never sent on the user's behalf.
+  useEffect(() => {
+    if (seed == null) return;
+    setText(seed.text);
+    setCaret(seed.text.length);
+    const element = innerRef.current;
+    element?.focus();
+    element?.setSelectionRange(seed.text.length, seed.text.length);
+  }, [seed]);
 
   useEffect(() => {
     setPopoverDismissed(false);

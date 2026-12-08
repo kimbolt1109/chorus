@@ -2,9 +2,33 @@ import type { RequestDecision, RequestOption, RequestState, RuntimeRequest } fro
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { useShortcut } from "@/features/palette/useShortcut";
+import { Badge } from "@/ui/display/Badge";
 import { Icon } from "@/ui/icons/Icon";
 
+import { approvalRisk, type ApprovalRiskLevel } from "./approvalRisk";
+import { useWorkspaceRoot } from "./useWorkspaceRoot";
+
 import "./ApprovalCard.css";
+
+const RISK_LABEL: Record<ApprovalRiskLevel, string> = {
+  read: "Read-only",
+  change: "Changes project",
+  risky: "Risky",
+};
+
+const RISK_BADGE: Record<ApprovalRiskLevel, "success" | "outline" | "danger"> = {
+  read: "success",
+  change: "outline",
+  risky: "danger",
+};
+
+/** On a risky request the safe choice goes last (primary position); "always allow" waits behind More. */
+const RISKY_RANK: Record<RequestOption["kind"], number> = {
+  allow_always: 0,
+  allow_once: 1,
+  reject_always: 2,
+  reject_once: 3,
+};
 
 /** Keyboard shortcuts for the three usual decisions, shown on the buttons. */
 const SHORTCUTS: Record<RequestOption["kind"], string | undefined> = {
@@ -68,6 +92,8 @@ export function RequestCard({
   const [freeText, setFreeText] = useState<Record<string, string>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showMore, setShowMore] = useState(false);
+  const workspaceRoot = useWorkspaceRoot();
 
   const isOpen = request.status === "open";
   const body = request.request;
@@ -75,24 +101,30 @@ export function RequestCard({
     isOpen && body.kind === "approval"
       ? body.options.filter(({ kind }) => allowApproval || !isAllow(kind))
       : [];
+  const risk = isOpen && body.kind === "approval" ? approvalRisk(body, workspaceRoot) : null;
+  const risky = risk?.level === "risky";
   const allowOnce = approvalOptions.find((option) => option.kind === "allow_once");
   const allowAlways = approvalOptions.find((option) => option.kind === "allow_always");
   const rejectOnce = approvalOptions.find((option) => option.kind === "reject_once");
+  const safeOption =
+    rejectOnce ?? approvalOptions.find((option) => option.kind === "reject_always");
   const shortcutActive = isOpen && body.kind === "approval" && !busy && enableShortcuts;
+  // A one-key allow is a habit; a risky request should get a deliberate click instead.
+  const allowShortcuts = shortcutActive && !risky;
 
   useShortcut(
     "Y",
     () => {
       if (allowOnce) onDecide({ type: "option", optionId: allowOnce.id });
     },
-    { allowInEmptyInput: true, enabled: shortcutActive && allowOnce !== undefined },
+    { allowInEmptyInput: true, enabled: allowShortcuts && allowOnce !== undefined },
   );
   useShortcut(
     "A",
     () => {
       if (allowAlways) onDecide({ type: "option", optionId: allowAlways.id });
     },
-    { allowInEmptyInput: true, enabled: shortcutActive && allowAlways !== undefined },
+    { allowInEmptyInput: true, enabled: allowShortcuts && allowAlways !== undefined },
   );
   useShortcut(
     "N",
@@ -141,14 +173,39 @@ export function RequestCard({
   }
 
   const waitLabel = formatWait(body.openedAt, nowMs);
+  const canTuckAlways = risky && allowAlways !== undefined;
+  const shownOptions = risky
+    ? approvalOptions
+        .filter((option) => showMore || option.kind !== "allow_always")
+        .sort((a, b) => RISKY_RANK[a.kind] - RISKY_RANK[b.kind])
+    : approvalOptions;
+
+  function optionClass(option: RequestOption): string {
+    if (risky) {
+      if (option.id === safeOption?.id) return "btn btn--primary";
+      if (option.kind === "allow_always") return "btn btn--ghost";
+      return isAllow(option.kind) ? "btn" : "btn btn--danger";
+    }
+    if (option.kind === "allow_once") return "btn btn--primary";
+    return isAllow(option.kind) ? "btn" : "btn btn--danger";
+  }
+
+  function shortcutFor(kind: RequestOption["kind"]): string | undefined {
+    return risky && isAllow(kind) ? undefined : SHORTCUTS[kind];
+  }
 
   return (
-    <section className="approval" aria-labelledby={titleId} aria-busy={busy}>
+    <section
+      className={"approval" + (risky ? " approval--risky" : "")}
+      aria-labelledby={titleId}
+      aria-busy={busy}
+    >
       <div className="approval__head">
-        <Icon name={body.kind === "approval" ? "shield" : "info"} />
+        <Icon name={body.kind === "approval" ? (risky ? "alert-triangle" : "shield") : "info"} />
         <h3 className="approval__title" id={titleId}>
           {body.title}
         </h3>
+        {risk && <Badge variant={RISK_BADGE[risk.level]}>{RISK_LABEL[risk.level]}</Badge>}
         {waitLabel && <span className="approval__wait num">{waitLabel}</span>}
       </div>
 
@@ -164,35 +221,51 @@ export function RequestCard({
                     ? "The agent wants to leave plan mode and start editing."
                     : "The agent needs your permission to continue."}
             </p>
+            {risky && risk && (
+              <ul className="approval__risks" aria-label="Why this is risky">
+                {risk.reasons.map((reason) => (
+                  <li key={reason}>
+                    <Icon name="alert-triangle" size="sm" />
+                    <span>{reason}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {body.detail !== "" && <pre className="snippet approval__detail">{body.detail}</pre>}
             {body.diff && <DiffPreview diff={body.diff} />}
           </div>
           <div className="approval__actions">
-            {approvalOptions.map((option) => {
-              const allow = isAllow(option.kind);
+            {canTuckAlways && (
+              <button
+                type="button"
+                className="btn btn--ghost approval__more"
+                aria-expanded={showMore}
+                disabled={busy}
+                onClick={() => setShowMore((current) => !current)}
+              >
+                More options
+              </button>
+            )}
+            {shownOptions.map((option) => {
+              const shortcut = shortcutFor(option.kind);
               return (
                 <button
                   key={option.id}
                   type="button"
-                  className={
-                    "btn " +
-                    (allow ? (option.kind === "allow_once" ? "btn--primary" : "") : "btn--danger")
-                  }
+                  className={optionClass(option)}
                   disabled={busy}
-                  aria-keyshortcuts={SHORTCUTS[option.kind]}
+                  aria-keyshortcuts={shortcut}
                   onClick={() => onDecide({ type: "option", optionId: option.id })}
                 >
                   {option.label || VERB[option.kind]}
-                  {SHORTCUTS[option.kind] && (
-                    <kbd className="approval__kbd">{SHORTCUTS[option.kind]}</kbd>
-                  )}
+                  {shortcut && <kbd className="approval__kbd">{shortcut}</kbd>}
                 </button>
               );
             })}
-            {approvalOptions.length === 0 && (
+            {(approvalOptions.length === 0 || (risky && safeOption === undefined)) && (
               <button
                 type="button"
-                className="btn btn--danger"
+                className={risky ? "btn btn--primary" : "btn btn--danger"}
                 disabled={busy}
                 onClick={() => onDecide({ type: "decline" })}
               >

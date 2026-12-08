@@ -141,49 +141,11 @@ mark {
     display: none;
   }
 
-  .palette__item,
-  .seg > button {
+  .palette__item {
     min-height: var(--h-touch);
   }
 
   .palette__meta {
     display: none;
   }
-}
-.seg {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--inset);
-  gap: 2px;
-}
-
-.seg > button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-3);
-  height: var(--h-control);
-  padding: 0 var(--sp-5);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--fs-2);
-  font-weight: var(--fw-medium);
-  white-space: nowrap;
-  transition:
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-
-.seg > button:hover {
-  color: var(--text);
-}
-
-.seg > button[aria-pressed="true"],
-.seg > button[aria-selected="true"] {
-  background: var(--surface-4);
-  color: var(--text);
-  box-shadow: 0 0 0 1px var(--line-strong);
 }

@@ -386,4 +386,26 @@ describe("ThreadView", () => {
     const first = screen.getAllByRole("region", { name: "You" })[0];
     expect(first?.textContent).toContain("Find out why slow clients get disconnected.");
   });
+
+  it("introduces an empty thread and puts a picked example prompt in the draft without sending", () => {
+    const rig = mountThread((snap) => ({
+      ...snap,
+      runs: [],
+      items: [],
+      requests: [],
+      hasOlder: false,
+    }));
+    const sentBefore = rig.frames.filter((frame) => frame.t === "req").length;
+
+    expect(screen.getByRole("heading", { name: "Start the conversation" })).toBeTruthy();
+    expect(screen.getByText(/mode:/)).toBeTruthy();
+    const examples = within(screen.getByRole("group", { name: "Example prompts" }));
+    const pick = examples.getAllByRole("button")[1]!;
+    fireEvent.click(pick);
+
+    const draft = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    expect(draft.value).toBe(pick.textContent);
+    expect(document.activeElement).toBe(draft);
+    expect(rig.frames.filter((frame) => frame.t === "req").length).toBe(sentBefore);
+  });
 });

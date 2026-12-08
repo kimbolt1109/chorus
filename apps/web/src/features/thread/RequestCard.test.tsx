@@ -22,6 +22,10 @@ const APPROVAL: RuntimeRequest = {
   openedAt: "2026-12-06T10:00:00.000Z",
 };
 
+function withDetail(detail: string): RuntimeRequest {
+  return { ...(APPROVAL as Extract<RuntimeRequest, { kind: "approval" }>), detail };
+}
+
 // Each button shows its shortcut key, so its accessible name is "label key".
 const NAME_YES = "Yes, run it Y";
 const NAME_ALWAYS = "Always allow rm A";
@@ -147,6 +151,42 @@ describe("RequestCard", () => {
     );
     fireEvent.keyDown(document.body, { key: "n" });
     expect(decisions).toHaveLength(3);
+  });
+
+  it("leads with Deny on a risky request and turns off its one-key allows", async () => {
+    const decisions: RequestDecision[] = [];
+    render(
+      <Harness
+        request={aState(withDetail("git push origin main"))}
+        onDecide={(d) => decisions.push(d)}
+      />,
+    );
+
+    expect(screen.getByText("Risky")).toBeTruthy();
+    expect(screen.getByText("Pushes commits to a remote")).toBeTruthy();
+    expect(screen.getByRole("button", { name: NAME_DENY }).className).toContain("btn--primary");
+    expect(screen.getByRole("button", { name: "Yes, run it" }).className).not.toContain(
+      "btn--primary",
+    );
+    expect(screen.queryByRole("button", { name: /Always allow rm/ })).toBeNull();
+
+    fireEvent.keyDown(document.body, { key: "y" });
+    fireEvent.keyDown(document.body, { key: "a" });
+    expect(decisions).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "More options" }));
+    await userEvent.click(screen.getByRole("button", { name: "Always allow rm" }));
+    expect(decisions).toEqual([{ type: "option", optionId: "always" }]);
+  });
+
+  it("labels how far each request reaches", () => {
+    const { rerender } = render(
+      <RequestCard request={aState(withDetail("git status"))} busy={false} onDecide={() => {}} />,
+    );
+    expect(screen.getByText("Read-only")).toBeTruthy();
+
+    rerender(<RequestCard request={aState(APPROVAL)} busy={false} onDecide={() => {}} />);
+    expect(screen.getByText("Changes project")).toBeTruthy();
   });
 
   it("submits answers for a multi-select question joined with commas", async () => {

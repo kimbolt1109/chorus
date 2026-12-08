@@ -62,11 +62,12 @@
   pointer-events: none;
 }
 
+/* Top right, under the top bar: bottom right would cover the composer's send button. */
 .toasts {
   position: fixed;
   z-index: var(--z-toast);
+  top: calc(var(--topbar-h) + var(--sp-4));
   right: var(--sp-6);
-  bottom: var(--sp-6);
   display: grid;
   gap: var(--sp-4);
   max-width: calc(100vw - var(--sp-9));
@@ -80,6 +81,5 @@
 @media (max-width: 819px) {
   .toasts {
     top: var(--sp-6);
-    bottom: auto;
   }
 }

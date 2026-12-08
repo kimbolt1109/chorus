@@ -42,6 +42,45 @@
   color: var(--text-2);
 }
 
+/* A risky request reads as danger, not as the usual amber "waiting on you". */
+.approval--risky {
+  border-color: var(--danger-line);
+  background: linear-gradient(var(--danger-subtle), var(--danger-subtle)), var(--surface-2);
+}
+
+.approval--risky .approval__head,
+.approval--risky .approval__actions {
+  border-color: var(--danger-line);
+}
+
+.approval--risky .approval__head > .icon {
+  color: var(--danger);
+}
+
+.approval__risks {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+}
+
+.approval__risks > li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.approval__risks .icon {
+  flex: none;
+  color: var(--danger);
+}
+
+.approval__more {
+  margin-right: auto;
+}
+
 .approval__actions {
   display: flex;
   flex-wrap: wrap;

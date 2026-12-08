@@ -30,6 +30,7 @@ import { ToastProvider } from "@/ui/overlays/ToastProvider";
 import { useToast } from "@/ui/overlays/useToast";
 
 import "@/ui/base.css";
+import "@/ui/controls/Segmented.css";
 
 export function createAppClient() {
   const demo = new URLSearchParams(location.search).has("demo");

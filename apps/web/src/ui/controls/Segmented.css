@@ -1,0 +1,50 @@
+/*
+  Segmented control: `<div class="seg" role="group">` holding buttons that mark the current
+  choice with aria-pressed (or aria-selected for tab-like scopes). Shared by the palette, panels,
+  settings, the team board and usage, so it lives here once instead of in each feature.
+*/
+
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--r-sm) + 2px);
+  background: var(--inset);
+}
+
+.seg > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  height: var(--h-control);
+  padding: 0 var(--sp-5);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.seg > button:hover {
+  color: var(--text);
+}
+
+.seg > button[aria-pressed="true"],
+.seg > button[aria-selected="true"] {
+  background: var(--surface-4);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+@media (max-width: 819px) {
+  .seg > button {
+    min-height: var(--h-touch);
+  }
+}

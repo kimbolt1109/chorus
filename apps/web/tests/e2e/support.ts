@@ -35,12 +35,19 @@ export async function openApp(page: Page): Promise<E2EState> {
   const token = process.env.CHORUS_E2E_TOKEN;
   if (!token) throw new Error("CHORUS_E2E_TOKEN is missing");
   await page.goto(`${state.baseURL}/#token=${encodeURIComponent(token)}`);
-  await page.getByRole("button", { name: "Add project" }).waitFor({ state: "visible" });
+  await sidebarAddProject(page).waitFor({ state: "visible" });
   return state;
 }
 
+/** The first-run home screen has its own Add project button, so go through the sidebar's. */
+function sidebarAddProject(page: Page) {
+  return page
+    .getByRole("complementary", { name: "Projects and runs" })
+    .getByRole("button", { name: "Add project" });
+}
+
 export async function addProject(page: Page, path: string, name: string): Promise<void> {
-  await page.getByRole("button", { name: "Add project" }).click();
+  await sidebarAddProject(page).click();
   const dialog = page.getByRole("dialog", { name: "Add project" });
   await dialog.getByLabel("Project path").fill(path);
   await dialog.getByLabel("Name").fill(name);

@@ -20,6 +20,7 @@ import { SidebarSection } from "./SidebarSection";
 import { SidebarThreads } from "./SidebarThreads";
 import { TeamRunLink } from "./TeamRunLink";
 import { ThreadRenameDialog } from "./ThreadRenameDialog";
+import { useModifierHold } from "./useModifierHold";
 import { UsageMeters } from "./UsageMeters";
 import "./Sidebar.css";
 
@@ -70,6 +71,7 @@ export function Sidebar({
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
   const [openSections, setOpenSections] = useState(() => new Map<string, boolean>());
   const [renameTarget, setRenameTarget] = useState<Thread | null>(null);
+  const keysShown = useModifierHold();
   const id = useId();
   const automation = useAutomation();
   const openQuestions =
@@ -168,6 +170,7 @@ export function Sidebar({
       id="chorus-sidebar"
       className="sidebar"
       aria-label="Projects and runs"
+      data-keys-shown={keysShown || undefined}
       tabIndex={-1}
       onClick={(event) => {
         if (event.defaultPrevented && event.target instanceof Element && event.target.closest("a"))
@@ -284,7 +287,6 @@ export function Sidebar({
           route={route}
           providers={profiles}
           now={now}
-          empty="No scratch threads"
           onReorder={reorder}
           onReuseWorktree={newThreadInWorktree}
         />
@@ -335,7 +337,6 @@ export function Sidebar({
             </div>
           );
         })}
-        {shell?.projects.length === 0 && <p className="sidebar__empty">No projects yet</p>}
 
         {sections.snoozed.length > 0 && (
           <SidebarSection
@@ -398,7 +399,6 @@ export function Sidebar({
             current={route.name === "team" && route.runId === run.id}
           />
         ))}
-        {shell?.teamRuns.length === 0 && <p className="sidebar__empty">No team runs yet</p>}
       </nav>
       <UsageMeters providers={shell?.providers ?? []} now={now} />
       <div className="sidebar__foot">

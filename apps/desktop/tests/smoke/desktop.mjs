@@ -28,7 +28,10 @@ try {
   });
   const window = await app.firstWindow();
   await expect(window.getByRole("heading", { name: "Start a new thread" })).toBeVisible();
-  await window.getByRole("button", { name: "Add project" }).click();
+  await window
+    .getByRole("complementary", { name: "Projects and runs" })
+    .getByRole("button", { name: "Add project" })
+    .click();
   await expect(window.getByRole("dialog", { name: "Add project" })).toBeVisible();
   const { origin, fragment, sandboxed, preloadLoaded } = await window.evaluate(() => ({
     origin: globalThis.location.origin,

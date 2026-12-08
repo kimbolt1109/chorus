@@ -27,6 +27,15 @@ const EMPTY_TEXT: Record<DiffScope, string> = {
   commit: "This commit changed no files.",
 };
 
+// Plain words for the compared range; the raw checkpoint or branch ref stays in the tooltip.
+const SUMMARY_TEXT: Record<DiffScope, string> = {
+  thread: "changed in this thread",
+  run: "changed in the last turn",
+  uncommitted: "with uncommitted changes",
+  changes: "changed against the base branch",
+  commit: "changed in this commit",
+};
+
 /** The changed line's source text, so a diff comment carries its anchor. */
 function snippetFor(patch: string, line: number, side: "old" | "new"): string {
   const row = parseUnifiedDiff(patch).find((entry) =>
@@ -330,15 +339,16 @@ export function DiffTab({
         ) : (
           <>
             <div className="panel__diff-summary">
-              <span>
+              <span title={baseRef ?? undefined}>
                 <strong className="num">{files.length}</strong>{" "}
-                {files.length === 1 ? "file" : "files"}
-                {baseRef ? (
+                {files.length === 1 ? "file" : "files"}{" "}
+                {scope === "changes" && baseRef ? (
                   <>
-                    {" "}
-                    against <span className="mono">{baseRef}</span>
+                    changed against <span className="mono">{baseRef}</span>
                   </>
-                ) : null}
+                ) : (
+                  SUMMARY_TEXT[scope]
+                )}
               </span>
               <span className="diffstat num">
                 <span className="add">+{totals.additions}</span>
