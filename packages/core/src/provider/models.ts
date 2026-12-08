@@ -1,7 +1,15 @@
 import { z } from "zod";
 
-/** Which adapter family drives the CLI. "acp" covers agy and any Agent Client Protocol agent. */
-export const ProviderKindSchema = z.enum(["claude", "codex", "acp", "replay"]);
+/** Which adapter family drives the CLI. "acp" covers agy/opencode/ACP; "tui" bridges any interactive CLI/TUI. */
+export const ProviderKindSchema = z.enum([
+  "claude",
+  "codex",
+  "acp",
+  "qwen",
+  "hermes",
+  "tui",
+  "replay",
+]);
 export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 
 /** Reasoning effort, mapped per adapter to the CLI's own levels. */

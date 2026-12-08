@@ -107,6 +107,12 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
 
+  apps/tui:
+    dependencies:
+      '@chorus/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+
   apps/web:
     dependencies:
       '@chorus/core':

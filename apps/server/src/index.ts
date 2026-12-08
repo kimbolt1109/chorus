@@ -466,6 +466,10 @@ function createAdapterDepsFactory(
         return createCodexAdapter(profile, deps);
       case "acp":
         return createAcpAdapter(profile, deps);
+      case "qwen":
+      case "hermes":
+      case "tui":
+        return createAcpAdapter({ ...profile, kind: "acp", flavor: "generic" }, deps);
       case "replay":
         return createReplayAdapter(profile, deps);
     }

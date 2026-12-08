@@ -18,6 +18,9 @@ const identity = {
   claude: { mark: "Cl", label: "Claude" },
   codex: { mark: "Cx", label: "Codex" },
   agy: { mark: "Ag", label: "Antigravity" },
+  qwen: { mark: "Qw", label: "Qwen" },
+  hermes: { mark: "Hm", label: "Hermes" },
+  tui: { mark: "Tu", label: "TUI" },
   replay: { mark: "Re", label: "Replay" },
   acp: { mark: "Ac", label: "ACP" },
 } satisfies Record<BadgeProvider, { mark: string; label: string }>;

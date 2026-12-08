@@ -24,7 +24,14 @@ export const ProviderProfileSchema = z.object({
    * the agent in ACP mode (agents differ: `acp`, `--acp`, none). Omitted means `["acp"]`.
    */
   launchArgs: z.array(z.string()).max(32).optional(),
-  /** Run with a Chorus-managed config profile instead of the user's (no user hooks, plugins, skills). */
+  /**
+   * Only for kind "tui": executable + arguments for a generic TUI/CLI coding agent bridge
+   * (e.g. ["aider", "--no-auto-commits"] or ["gemini"]).
+   */
+  tuiCommand: z.array(z.string()).max(32).optional(),
+  /** Optional saved custom Switchboard backend id bound to this profile. */
+  backendId: z.string().min(1).nullable().optional(),
+  /** Run with a Uriel-managed config profile instead of the user's (no user hooks, plugins, skills). */
   lean: z.boolean().default(false),
   /** Maximum concurrent sessions Chorus opens on this account. */
   maxConcurrentSessions: z.number().int().min(1).default(2),
