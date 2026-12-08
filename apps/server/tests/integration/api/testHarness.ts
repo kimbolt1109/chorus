@@ -247,6 +247,14 @@ export async function startApiTestHarness(
       })),
       pruneExpired: vi.fn(() => 0),
     },
+    orchestration: {
+      getTopologySnapshot: vi.fn(() => ({
+        layers: [],
+        activeHandoffs: [],
+        connectedConnectors: [],
+      })),
+      computeModelScorecard: vi.fn(() => []),
+    },
     maintenance: {
       diagnostics: vi.fn(() => ({
         uptimeSeconds: 0,

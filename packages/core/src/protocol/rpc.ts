@@ -12,6 +12,10 @@ import {
   ScheduleSpecInputSchema,
   ScheduledTaskSchema,
 } from "../automation/scheduleModel.js";
+import {
+  ModelScorecardEntrySchema,
+  OrchestrationTopologySnapshotSchema,
+} from "../orchestration/layers.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
 import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
 import { PermissionModeSchema } from "../provider/permissionModes.js";
@@ -526,6 +530,11 @@ export const RpcMethods = {
   "preview.close": method(z.object({ sessionId: id }), Ok),
 
   "usage.history": method(z.object({ range: UsageRangeSchema }), UsageHistorySchema),
+  "orchestration.topology": method(Empty, OrchestrationTopologySnapshotSchema),
+  "orchestration.scorecard": method(
+    z.object({ projectId: id.optional(), runId: id.optional() }),
+    z.object({ entries: z.array(ModelScorecardEntrySchema) }),
+  ),
   "maintenance.diagnostics": method(Empty, MaintenanceDiagnosticsSchema),
   "maintenance.reclaim": method(
     z.object({

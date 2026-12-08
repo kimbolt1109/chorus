@@ -245,6 +245,14 @@ function createStubDeps(): RpcRouterDeps {
       })),
       pruneExpired: vi.fn(() => 0),
     },
+    orchestration: {
+      getTopologySnapshot: vi.fn(() => ({
+        layers: [],
+        activeHandoffs: [],
+        connectedConnectors: [],
+      })),
+      computeModelScorecard: vi.fn(() => []),
+    },
     maintenance: {
       diagnostics: vi.fn(() => ({
         uptimeSeconds: 12,
@@ -271,11 +279,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 76 methods defined in RpcMethods", async () => {
+  it("covers all 78 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(76);
+    expect(methods).toHaveLength(78);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -426,6 +434,18 @@ describe("createRpcRouter", () => {
 
     await router.dispatch("usage.history", { range: "7d" });
     expect(deps.usage.getHistory).toHaveBeenCalledWith({ range: "7d" });
+
+    await expect(router.dispatch("orchestration.topology", {})).resolves.toEqual({
+      layers: [],
+      activeHandoffs: [],
+      connectedConnectors: [],
+    });
+    await expect(
+      router.dispatch("orchestration.scorecard", { projectId: "project-1" }),
+    ).resolves.toEqual({ entries: [] });
+    expect(deps.orchestration.computeModelScorecard).toHaveBeenCalledWith({
+      projectId: "project-1",
+    });
 
     await router.dispatch("maintenance.diagnostics", {});
     expect(deps.maintenance.diagnostics).toHaveBeenCalled();

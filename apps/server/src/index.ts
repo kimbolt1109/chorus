@@ -41,6 +41,7 @@ import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
 import { UsageHistoryService } from "@/domain/usage/usageHistoryService.js";
+import { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
@@ -52,6 +53,9 @@ import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { attachShellStdio } from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
+import { createHermesAdapter } from "@/infrastructure/providers/hermes/hermesAdapter.js";
+import { createQwenAdapter } from "@/infrastructure/providers/qwen/qwenAdapter.js";
+import { createTuiBridgeAdapter } from "@/infrastructure/providers/tui/tuiBridgeAdapter.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
@@ -257,6 +261,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     preferences: () => projects.getPreferences(),
     clock,
   });
+  const orchestration = new OrchestrationService({ store, providers });
   const maintenance = new MaintenanceService({
     store,
     threads,
@@ -340,6 +345,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     preview,
     usage,
     maintenance,
+    orchestration,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -467,9 +473,11 @@ function createAdapterDepsFactory(
       case "acp":
         return createAcpAdapter(profile, deps);
       case "qwen":
+        return createQwenAdapter(profile, deps);
       case "hermes":
+        return createHermesAdapter(profile, deps);
       case "tui":
-        return createAcpAdapter({ ...profile, kind: "acp", flavor: "generic" }, deps);
+        return createTuiBridgeAdapter(profile, deps);
       case "replay":
         return createReplayAdapter(profile, deps);
     }

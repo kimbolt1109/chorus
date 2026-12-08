@@ -17,6 +17,7 @@ import type {
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
 import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePort.js";
+import type { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
@@ -40,6 +41,7 @@ export interface RpcRouterDeps {
   preview: PreviewServicePort;
   usage: UsageHistoryPort;
   maintenance: MaintenanceServicePort;
+  orchestration: Pick<OrchestrationService, "getTopologySnapshot" | "computeModelScorecard">;
 }
 
 export interface RpcRouter {
@@ -163,6 +165,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "schedules.deliveries": (params) => deps.schedules.deliveries(params),
 
     "usage.history": (params) => deps.usage.getHistory(params),
+    "orchestration.topology": () => deps.orchestration.getTopologySnapshot(),
+    "orchestration.scorecard": (params) => ({
+      entries: deps.orchestration.computeModelScorecard(params),
+    }),
 
     "maintenance.diagnostics": () => deps.maintenance.diagnostics(),
     "maintenance.reclaim": (params) => deps.maintenance.reclaim(params),
