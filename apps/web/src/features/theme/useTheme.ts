@@ -72,7 +72,11 @@ function getSnapshot(): ThemePreference {
 }
 
 export function useTheme() {
-  const preference = useSyncExternalStore(subscribe, getSnapshot, () => "dark" as ThemePreference);
+  const preference = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    () => "system" as ThemePreference,
+  );
   const theme = resolveTheme(preference);
 
   function setThemePreference(next: ThemePreference) {

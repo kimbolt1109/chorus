@@ -5,7 +5,8 @@
   max-height: min(660px, calc(100vh - 140px));
   overflow: hidden;
   border-radius: var(--r-lg);
-  background: var(--surface-2);
+  background: var(--material-float);
+  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-dialog);
   margin: min(10dvh, 96px) auto auto;
 }

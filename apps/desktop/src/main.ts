@@ -30,7 +30,8 @@ import { createWindowStateStore, type WindowState, type WindowStateStore } from 
 
 export const DESKTOP_APP_NAME = "Chorus";
 
-const WINDOW_BACKGROUND_COLOR = "#121315";
+/** The page background (--bg) in each appearance, shown until the first paint. */
+const WINDOW_BACKGROUND = { dark: "#161617", light: "#ffffff" } as const;
 const MIN_WINDOW_WIDTH = 900;
 const MIN_WINDOW_HEIGHT = 600;
 const BOUNDS_SAVE_DEBOUNCE_MS = 200;
@@ -57,10 +58,11 @@ export interface DesktopAppHandle {
 export function createBrowserWindowOptions(
   state: WindowState,
   preloadPath: string,
+  prefersDark = true,
 ): BrowserWindowConstructorOptions {
   return {
     title: DESKTOP_APP_NAME,
-    backgroundColor: WINDOW_BACKGROUND_COLOR,
+    backgroundColor: prefersDark ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light,
     show: false,
     width: state.width,
     height: state.height,
@@ -138,7 +140,13 @@ export async function startDesktopApp(
   function openMainWindow(server: StartedServer): BrowserWindowLike {
     const displays = electron.screen.getAllDisplays().map((display) => display.workArea);
     const initialState = windowStateStore.load(displays);
-    const win = new electron.BrowserWindow(createBrowserWindowOptions(initialState, preloadPath));
+    const win = new electron.BrowserWindow(
+      createBrowserWindowOptions(
+        initialState,
+        preloadPath,
+        electron.nativeTheme?.shouldUseDarkColors ?? true,
+      ),
+    );
     mainWindow = win;
 
     win.once("ready-to-show", () => {

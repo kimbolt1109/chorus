@@ -59,6 +59,8 @@ export interface DesktopElectronApi extends TrayElectronDeps {
   };
   screen: { getAllDisplays(): Array<{ workArea: DisplayArea }> };
   shell: { openExternal(url: string): Promise<void> };
+  /** The OS appearance, so the window background matches the page before it paints. */
+  nativeTheme?: { readonly shouldUseDarkColors: boolean };
   dialog?: {
     showErrorBox?(title: string, content: string): void;
     showMessageBoxSync?(options: {

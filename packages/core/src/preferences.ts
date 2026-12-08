@@ -86,7 +86,7 @@ export const PreferencesPatchSchema = z
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  theme: "dark",
+  theme: "system",
   streaming: "paragraph",
   sendKey: "enter",
   defaultProfileId: null,

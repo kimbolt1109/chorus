@@ -15,7 +15,8 @@
   padding: var(--sp-4) var(--sp-5);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--material-float);
+  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 

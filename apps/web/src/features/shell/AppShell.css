@@ -32,6 +32,7 @@
   min-height: var(--topbar-h);
   padding: env(safe-area-inset-top) var(--sp-5) 0 var(--sp-8);
   border-bottom: 1px solid var(--line);
+  background: var(--material-chrome);
 }
 
 .topbar__title {
@@ -183,7 +184,8 @@
   min-width: 196px;
   padding: var(--sp-2);
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--material-float);
+  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 

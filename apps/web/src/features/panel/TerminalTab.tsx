@@ -24,32 +24,44 @@ export interface TerminalAdapter {
 
 export type TerminalFactory = (theme: ITheme) => TerminalAdapter;
 
+const RESOLVED_COLOR = /^(rgba?\(|#|hsla?\(|color\()/;
+
 function readStudioTerminalTheme(): ITheme {
-  const styles = getComputedStyle(document.documentElement);
-  const pick = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
-  return {
-    background: pick("--inset", "#0e0f11"),
-    foreground: pick("--text", "#eceef0"),
-    cursor: pick("--accent-text", "#86adff"),
-    cursorAccent: pick("--inset", "#0e0f11"),
-    selectionBackground: pick("--selection", "rgba(91, 140, 255, 0.3)"),
-    black: pick("--inset", "#0e0f11"),
-    red: pick("--danger", "#f58585"),
-    green: pick("--success", "#62cf93"),
-    yellow: pick("--warning", "#e7b24e"),
-    blue: pick("--accent-text", "#86adff"),
-    magenta: pick("--prov-agy", "#bda2ee"),
-    cyan: pick("--prov-codex", "#52c8d8"),
-    white: pick("--text", "#eceef0"),
-    brightBlack: pick("--text-3", "#9296a1"),
-    brightRed: pick("--danger", "#f58585"),
-    brightGreen: pick("--success", "#62cf93"),
-    brightYellow: pick("--warning", "#e7b24e"),
-    brightBlue: pick("--accent-text", "#86adff"),
-    brightMagenta: pick("--prov-agy", "#bda2ee"),
-    brightCyan: pick("--prov-codex", "#52c8d8"),
-    brightWhite: pick("--text", "#eceef0"),
+  // Color tokens are light-dark() pairs, which only a styled element can resolve, so each one
+  // is read back as a concrete color through a hidden probe in the current appearance.
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  document.body.append(probe);
+  const pick = (name: string, fallback: string) => {
+    probe.style.color = `var(${name})`;
+    const resolved = getComputedStyle(probe).color.trim();
+    return RESOLVED_COLOR.test(resolved) ? resolved : fallback;
   };
+  const theme: ITheme = {
+    background: pick("--inset", "#0d0d0e"),
+    foreground: pick("--text", "#f5f5f7"),
+    cursor: pick("--accent-text", "#2997ff"),
+    cursorAccent: pick("--inset", "#0d0d0e"),
+    selectionBackground: pick("--selection", "rgba(10, 132, 255, 0.32)"),
+    black: pick("--inset", "#0d0d0e"),
+    red: pick("--danger", "#ff6961"),
+    green: pick("--success", "#30d158"),
+    yellow: pick("--warning", "#ffd60a"),
+    blue: pick("--accent-text", "#2997ff"),
+    magenta: pick("--prov-agy", "#da8fff"),
+    cyan: pick("--prov-codex", "#40c8e0"),
+    white: pick("--text", "#f5f5f7"),
+    brightBlack: pick("--text-3", "#a1a1a6"),
+    brightRed: pick("--danger", "#ff6961"),
+    brightGreen: pick("--success", "#30d158"),
+    brightYellow: pick("--warning", "#ffd60a"),
+    brightBlue: pick("--accent-text", "#2997ff"),
+    brightMagenta: pick("--prov-agy", "#da8fff"),
+    brightCyan: pick("--prov-codex", "#40c8e0"),
+    brightWhite: pick("--text", "#f5f5f7"),
+  };
+  probe.remove();
+  return theme;
 }
 
 function createXtermAdapter(theme: ITheme): TerminalAdapter {

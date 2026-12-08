@@ -1,10 +1,15 @@
 /*
-  Chorus Studio: design tokens.
-  Direction: a precise instrument. Dark first, graphite neutrals, one azure accent,
-  1px hairlines, tabular numerals, monospace for code and ids.
+  Chorus design tokens: Apple color grade (ADR 017).
+  Neutrals follow Apple's systemGray ramp and label colors, the accent is Apple blue, and status
+  and provider colors use Apple's system palette, taking Apple's own accessible (increased
+  contrast) variants wherever a color carries text. Layout, type scale and spacing are unchanged.
 
-  Theme switch: <html data-theme="dark"> or <html data-theme="light">.
-  With no attribute the dark palette applies, and light applies when the OS asks for it.
+  Theme switch: <html data-theme="dark"> or <html data-theme="light">. With no attribute the
+  page follows the OS. Every color is written once as light-dark(light, dark) and resolved by
+  color-scheme, so the light palette can never be half applied.
+
+  Materials: a web approximation of Apple's Liquid Glass (not an Apple-issued implementation),
+  used only on the chrome layer that floats above content. Content surfaces stay solid.
   System fonts only. Nothing here touches the network.
 */
 
@@ -12,15 +17,15 @@
 /* Theme independent                                                   */
 /* ------------------------------------------------------------------ */
 :root {
-  /* Type families */
+  /* Type families: SF where the platform has it, then the Windows system faces */
   --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial,
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, "Helvetica Neue", Arial, sans-serif;
   --font-display:
-    "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
-    "Helvetica Neue", Arial, sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
+    "Segoe UI Variable Text", "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
   --font-mono:
-    "Cascadia Code", "Cascadia Mono", ui-monospace, "SF Mono", Consolas, "Liberation Mono",
+    ui-monospace, "SF Mono", "Cascadia Code", "Cascadia Mono", Consolas, "Liberation Mono",
     monospace;
 
   /* Type scale (px values; nothing renders below 12.5px) */
@@ -64,11 +69,11 @@
   --h-control-lg: 36px;
   --h-touch: 44px;
 
-  /* Radii: concentric rule, outer = inner + padding (card 10 holds 6px controls with 4px padding) */
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
+  /* Radii: concentric rule, outer = inner + padding (card 12 holds 8px controls with 4px padding) */
+  --r-xs: 5px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
   --r-pill: 999px;
 
   /* Layout metrics */
@@ -95,218 +100,134 @@
   --press-scale: 0.96;
   /* Panel open/close duration; Preferences sets it inline, reduced motion wins */
   --panel-motion-ms: 160ms;
+
+  /* Glass: frosting for the chrome layer. Turned off below for reduced transparency. */
+  --material-filter: blur(24px) saturate(180%);
 }
 
 /* ------------------------------------------------------------------ */
-/* Dark (default)                                                      */
+/* Appearance                                                          */
 /* ------------------------------------------------------------------ */
-:root,
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  /* Surfaces: canvas is the darkest, chrome and cards step up */
-  --bg: #121315;
-  --surface-1: #17181b;
-  --surface-2: #1c1d21;
-  --surface-3: #232529;
-  --surface-4: #2b2d32;
-  --inset: #0e0f11;
-  --overlay: rgb(8 9 10 / 0.68);
-
-  /* Hairlines */
-  --line-subtle: #212328;
-  --line: #2c2e34;
-  --line-strong: #3c3f46;
-  --control-border: #6b6f7a; /* 3:1 boundary for inputs, switches, checkboxes */
-
-  /* Text */
-  --text: #eceef0;
-  --text-2: #a9adb6;
-  --text-3: #9296a1;
-  --text-disabled: #60646e;
-
-  /* Accent: one azure. Solid fills carry white text; accent-text is for links and icons on surfaces */
-  --accent: #3461d3;
-  --accent-hover: #3c6be0;
-  --accent-press: #2c57bd;
-  --on-accent: #ffffff;
-  --accent-text: #86adff;
-  --accent-subtle: rgb(91 140 255 / 0.14);
-  --accent-line: rgb(91 140 255 / 0.42);
-  --focus-ring: #86adff;
-  --selection: rgb(91 140 255 / 0.3);
-
-  /* Status (semantic only, never decorative) */
-  --success: #62cf93;
-  --success-subtle: rgb(62 190 126 / 0.13);
-  --success-line: rgb(62 190 126 / 0.36);
-  --warning: #e7b24e;
-  --warning-subtle: rgb(231 178 78 / 0.12);
-  --warning-line: rgb(231 178 78 / 0.38);
-  --danger: #f58585;
-  --danger-subtle: rgb(242 105 105 / 0.13);
-  --danger-line: rgb(242 105 105 / 0.4);
-  --danger-solid: #c93b45;
-
-  /* Provider identities: small tints, always paired with a monogram and a label */
-  --prov-claude: #ea966f;
-  --prov-claude-subtle: rgb(234 150 111 / 0.14);
-  --prov-claude-line: rgb(234 150 111 / 0.34);
-  --prov-codex: #52c8d8;
-  --prov-codex-subtle: rgb(82 200 216 / 0.13);
-  --prov-codex-line: rgb(82 200 216 / 0.34);
-  --prov-agy: #bda2ee;
-  --prov-agy-subtle: rgb(189 162 238 / 0.14);
-  --prov-agy-line: rgb(189 162 238 / 0.34);
-
-  /* Diff */
-  --diff-add-bg: rgb(62 190 126 / 0.1);
-  --diff-add-gutter: rgb(62 190 126 / 0.2);
-  --diff-add-word: rgb(62 190 126 / 0.3);
-  --diff-add-fg: #62cf93;
-  --diff-del-fg: #f58585;
-  --diff-del-bg: rgb(242 105 105 / 0.1);
-  --diff-del-gutter: rgb(242 105 105 / 0.2);
-  --diff-del-word: rgb(242 105 105 / 0.3);
-  --diff-hunk: rgb(91 140 255 / 0.1);
-
-  /* Syntax */
-  --syn-keyword: #c9a9f2;
-  --syn-string: #92d6a2;
-  --syn-number: #e7b24e;
-  --syn-comment: #858996;
-  --syn-fn: #7fc6f2;
-  --syn-type: #e9c37e;
-  --syn-punct: #a9adb6;
-
-  /* Elevation: floating layers only. Flat surfaces use hairlines. */
-  --shadow-ring: 0 0 0 1px var(--line-strong);
-  --shadow-pop:
-    0 0 0 1px var(--line-strong), 0 8px 24px rgb(0 0 0 / 0.34), 0 1px 2px rgb(0 0 0 / 0.3);
-  --shadow-dialog:
-    0 0 0 1px var(--line-strong), 0 20px 56px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3);
-  --inner-highlight: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --image-outline: rgb(255 255 255 / 0.1);
-  --meter-track: #2b2d32;
-  --meter-fill: #b8bcc6;
+:root {
+  color-scheme: light dark;
 }
 
-/* ------------------------------------------------------------------ */
-/* Light                                                               */
-/* ------------------------------------------------------------------ */
 :root[data-theme="light"] {
   color-scheme: light;
-
-  --bg: #f7f7f8;
-  --surface-1: #f0f0f2;
-  --surface-2: #ffffff;
-  --surface-3: #eaebee;
-  --surface-4: #e0e1e5;
-  --inset: #f3f3f5;
-  --overlay: rgb(18 19 22 / 0.4);
-
-  --line-subtle: #ececef;
-  --line: #dedfe3;
-  --line-strong: #c4c6ce;
-  --control-border: #868a95;
-
-  --text: #16171a;
-  --text-2: #4b4f59;
-  --text-3: #5d616b;
-  --text-disabled: #9a9ea8;
-
-  --accent: #2f63d8;
-  --accent-hover: #2757c4;
-  --accent-press: #214cae;
-  --on-accent: #ffffff;
-  --accent-text: #1f55cc;
-  --accent-subtle: rgb(47 99 216 / 0.09);
-  --accent-line: rgb(47 99 216 / 0.36);
-  --focus-ring: #2f63d8;
-  --selection: rgb(47 99 216 / 0.2);
-
-  --success: #166f45;
-  --success-subtle: rgb(23 121 74 / 0.09);
-  --success-line: rgb(23 121 74 / 0.3);
-  --warning: #85530a;
-  --warning-subtle: rgb(180 115 12 / 0.11);
-  --warning-line: rgb(180 115 12 / 0.38);
-  --danger: #a92834;
-  --danger-subtle: rgb(184 44 56 / 0.08);
-  --danger-line: rgb(184 44 56 / 0.32);
-  --danger-solid: #b82c38;
-
-  --prov-claude: #964016;
-  --prov-claude-subtle: rgb(200 98 50 / 0.1);
-  --prov-claude-line: rgb(200 98 50 / 0.32);
-  --prov-codex: #085c6c;
-  --prov-codex-subtle: rgb(14 140 160 / 0.1);
-  --prov-codex-line: rgb(14 140 160 / 0.32);
-  --prov-agy: #6a45b4;
-  --prov-agy-subtle: rgb(120 84 196 / 0.09);
-  --prov-agy-line: rgb(120 84 196 / 0.3);
-
-  --diff-add-bg: rgb(23 121 74 / 0.08);
-  --diff-add-gutter: rgb(23 121 74 / 0.12);
-  --diff-add-word: rgb(23 121 74 / 0.22);
-  --diff-add-fg: #0f5e39;
-  --diff-del-fg: #961f2c;
-  --diff-del-bg: rgb(184 44 56 / 0.07);
-  --diff-del-gutter: rgb(184 44 56 / 0.11);
-  --diff-del-word: rgb(184 44 56 / 0.22);
-  --diff-hunk: rgb(47 99 216 / 0.08);
-
-  --syn-keyword: #7a42b8;
-  --syn-string: #17794a;
-  --syn-number: #8f5a08;
-  --syn-comment: #666a75;
-  --syn-fn: #0b6a9a;
-  --syn-type: #8a5a00;
-  --syn-punct: #4b4f59;
-
-  --shadow-ring: 0 0 0 1px var(--line-strong);
-  --shadow-pop:
-    0 0 0 1px var(--line), 0 8px 24px rgb(22 23 26 / 0.12), 0 1px 2px rgb(22 23 26 / 0.08);
-  --shadow-dialog:
-    0 0 0 1px var(--line), 0 20px 56px rgb(22 23 26 / 0.2), 0 2px 6px rgb(22 23 26 / 0.1);
-  --inner-highlight: inset 0 1px 0 rgb(255 255 255 / 0.8);
-  --image-outline: rgb(0 0 0 / 0.1);
-  --meter-track: #e0e1e5;
-  --meter-fill: #565a64;
 }
 
-/* OS preference applies only when the page sets no explicit theme */
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    color-scheme: light;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
 
-    --bg: #f7f7f8;
-    --surface-1: #f0f0f2;
-    --surface-2: #ffffff;
-    --surface-3: #eaebee;
-    --surface-4: #e0e1e5;
-    --inset: #f3f3f5;
-    --overlay: rgb(18 19 22 / 0.4);
-    --line-subtle: #ececef;
-    --line: #dedfe3;
-    --line-strong: #c4c6ce;
-    --control-border: #868a95;
-    --text: #16171a;
-    --text-2: #4b4f59;
-    --text-3: #5d616b;
-    --text-disabled: #9a9ea8;
-    --accent: #2f63d8;
-    --accent-hover: #2757c4;
-    --accent-press: #214cae;
-    --accent-text: #1f55cc;
-    --accent-subtle: rgb(47 99 216 / 0.09);
-    --accent-line: rgb(47 99 216 / 0.36);
-    --focus-ring: #2f63d8;
-    --success: #166f45;
-    --warning: #85530a;
-    --danger: #a92834;
-    --meter-track: #e0e1e5;
-    --meter-fill: #565a64;
+/* ------------------------------------------------------------------ */
+/* Colors: light-dark(light, dark)                                     */
+/* ------------------------------------------------------------------ */
+:root {
+  /* Surfaces: bg is content; surface-1 sidebar and panels; 2 cards and controls; 3 hover; 4 pressed */
+  --bg: light-dark(#ffffff, #161617);
+  --surface-1: light-dark(#f5f5f7, #1c1c1e);
+  --surface-2: light-dark(#ffffff, #2c2c2e);
+  --surface-3: light-dark(#ededf0, #3a3a3c);
+  --surface-4: light-dark(#e5e5ea, #48484a);
+  --inset: light-dark(#f0f0f3, #0d0d0e);
+  --overlay: light-dark(rgb(0 0 0 / 0.25), rgb(0 0 0 / 0.5));
+
+  /* Hairlines (systemGray ramp); control-border keeps 3:1 for inputs, switches, checkboxes */
+  --line-subtle: light-dark(#eeeef0, #262628);
+  --line: light-dark(#e3e3e8, #38383a);
+  --line-strong: light-dark(#d1d1d6, #48484a);
+  --control-border: #8e8e93;
+
+  /* Labels: every text color meets 4.5:1 on the surfaces it sits on */
+  --text: light-dark(#1d1d1f, #f5f5f7);
+  --text-2: light-dark(#424245, #c7c7cc);
+  --text-3: light-dark(#636366, #a1a1a6);
+  --text-disabled: light-dark(#aeaeb2, #636366);
+
+  /* Accent: Apple blue. #0071e3 carries white text at 4.7:1, which #007aff (4.0:1) cannot */
+  --accent: #0071e3;
+  --accent-hover: #0066cc;
+  --accent-press: #005bb5;
+  --on-accent: #ffffff;
+  --accent-text: light-dark(#0066cc, #2997ff);
+  --accent-subtle: light-dark(rgb(0 113 227 / 0.1), rgb(10 132 255 / 0.16));
+  --accent-line: light-dark(rgb(0 113 227 / 0.36), rgb(10 132 255 / 0.45));
+  --focus-ring: light-dark(#0071e3, #409cff);
+  --selection: light-dark(rgb(0 122 255 / 0.2), rgb(10 132 255 / 0.32));
+
+  /* Status (semantic only): systemGreen, systemYellow, systemRed */
+  --success: light-dark(#1e7b34, #30d158);
+  --success-subtle: light-dark(rgb(52 199 89 / 0.12), rgb(48 209 88 / 0.14));
+  --success-line: light-dark(rgb(52 199 89 / 0.45), rgb(48 209 88 / 0.42));
+  --warning: light-dark(#b25000, #ffd60a);
+  /* Dark tints lean on systemOrange: yellow over gray turns olive */
+  --warning-subtle: light-dark(rgb(255 204 0 / 0.16), rgb(255 159 10 / 0.12));
+  --warning-line: light-dark(rgb(255 179 0 / 0.5), rgb(255 159 10 / 0.42));
+  --danger: light-dark(#d70015, #ff6961);
+  --danger-subtle: light-dark(rgb(255 59 48 / 0.08), rgb(255 69 58 / 0.14));
+  --danger-line: light-dark(rgb(255 59 48 / 0.38), rgb(255 69 58 / 0.42));
+  --danger-solid: #d70015;
+
+  /* Providers: systemOrange, systemTeal, systemPurple; always paired with a monogram and label */
+  --prov-claude: light-dark(#c93400, #ff9f0a);
+  --prov-claude-subtle: light-dark(rgb(255 149 0 / 0.12), rgb(255 159 10 / 0.14));
+  --prov-claude-line: light-dark(rgb(255 149 0 / 0.42), rgb(255 159 10 / 0.36));
+  --prov-codex: light-dark(#008299, #40c8e0);
+  --prov-codex-subtle: light-dark(rgb(48 176 199 / 0.12), rgb(64 200 224 / 0.14));
+  --prov-codex-line: light-dark(rgb(48 176 199 / 0.42), rgb(64 200 224 / 0.36));
+  --prov-agy: light-dark(#8944ab, #da8fff);
+  --prov-agy-subtle: light-dark(rgb(175 82 222 / 0.1), rgb(191 90 242 / 0.16));
+  --prov-agy-line: light-dark(rgb(175 82 222 / 0.34), rgb(191 90 242 / 0.4));
+
+  /* Diff */
+  --diff-add-bg: light-dark(rgb(52 199 89 / 0.1), rgb(48 209 88 / 0.1));
+  --diff-add-gutter: light-dark(rgb(52 199 89 / 0.16), rgb(48 209 88 / 0.18));
+  --diff-add-word: light-dark(rgb(52 199 89 / 0.26), rgb(48 209 88 / 0.28));
+  --diff-add-fg: light-dark(#1e7b34, #30d158);
+  --diff-del-fg: light-dark(#d70015, #ff6961);
+  --diff-del-bg: light-dark(rgb(255 59 48 / 0.08), rgb(255 69 58 / 0.1));
+  --diff-del-gutter: light-dark(rgb(255 59 48 / 0.13), rgb(255 69 58 / 0.18));
+  --diff-del-word: light-dark(rgb(255 59 48 / 0.22), rgb(255 69 58 / 0.28));
+  --diff-hunk: light-dark(rgb(0 122 255 / 0.07), rgb(10 132 255 / 0.12));
+
+  /* Syntax: Xcode's default light and dark themes */
+  --syn-keyword: light-dark(#9b2393, #ff7ab2);
+  --syn-string: light-dark(#c41a16, #ff8170);
+  --syn-number: light-dark(#1c00cf, #d9c97c);
+  --syn-comment: light-dark(#5d6c79, #7f8c98);
+  --syn-fn: light-dark(#326d74, #67b7a4);
+  --syn-type: light-dark(#0b4f79, #dabaff);
+  --syn-punct: light-dark(#424245, #c7c7cc);
+
+  /* Glass materials (web approximation): chrome sits beside content, float hovers over it */
+  --material-chrome: light-dark(rgb(245 245 247 / 0.8), rgb(36 36 38 / 0.72));
+  --material-float: light-dark(rgb(255 255 255 / 0.78), rgb(44 44 46 / 0.78));
+  --material-line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.12));
+  --highlight: light-dark(rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.06));
+
+  /* Elevation: floating layers only. Flat surfaces use hairlines. */
+  --shadow-color: light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.45));
+  --shadow-color-soft: light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3));
+  --shadow-ring: 0 0 0 1px var(--line-strong);
+  --shadow-pop:
+    0 0 0 1px var(--material-line), 0 10px 30px var(--shadow-color),
+    0 1px 3px var(--shadow-color-soft);
+  --shadow-dialog:
+    0 0 0 1px var(--material-line), 0 24px 64px var(--shadow-color),
+    0 2px 8px var(--shadow-color-soft);
+  --inner-highlight: inset 0 1px 0 var(--highlight);
+  --image-outline: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  --meter-track: light-dark(#e5e5ea, #3a3a3c);
+  --meter-fill: light-dark(#636366, #aeaeb2);
+}
+
+/* Apple's rule: when the OS asks for less transparency or more contrast, glass becomes solid */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --material-chrome: var(--surface-1);
+    --material-float: var(--surface-2);
+    --material-filter: none;
   }
 }
 

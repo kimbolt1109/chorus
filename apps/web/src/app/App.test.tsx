@@ -117,15 +117,18 @@ it("restores focus to the topbar toggle after the palette closes its sidebar tri
 it("toggles and persists the theme from the sidebar and command palette", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const user = demo();
-  await user.click(screen.getByRole("button", { name: "Switch to light theme" }));
-  expect(document.documentElement.dataset.theme).toBe("light");
-  expect(localStorage.getItem("chorus.theme")).toBe("light");
+  // The default preference follows the system, which happy-dom reports as light.
+  const toggle = await screen.findByRole("button", { name: "Switch to dark theme" });
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+  await user.click(toggle);
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(localStorage.getItem("chorus.theme")).toBe("dark");
   await user.keyboard("{Meta>}k{/Meta}");
   const search = screen.getByRole("combobox");
   await user.type(search, "toggle theme");
   await user.keyboard("{Enter}");
-  expect(document.documentElement.dataset.theme).toBe("dark");
-  expect(localStorage.getItem("chorus.theme")).toBe("dark");
+  expect(document.documentElement.dataset.theme).toBe("light");
+  expect(localStorage.getItem("chorus.theme")).toBe("light");
 });
 
 it("announces when the connection is reconnecting", () => {

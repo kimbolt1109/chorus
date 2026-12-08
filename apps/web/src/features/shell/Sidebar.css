@@ -3,7 +3,7 @@
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--line);
-  background: var(--surface-1);
+  background: var(--material-chrome);
 }
 
 /*

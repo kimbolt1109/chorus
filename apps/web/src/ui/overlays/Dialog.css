@@ -17,7 +17,8 @@
 .dialog {
   width: min(480px, calc(100vw - 32px));
   border-radius: var(--r-lg);
-  background: var(--surface-2);
+  background: var(--material-float);
+  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-dialog);
 }
 

@@ -20,8 +20,10 @@
 .composer {
   border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
-  background: var(--surface-2);
-  box-shadow: var(--inner-highlight);
+  background: var(--material-float);
+  box-shadow:
+    var(--inner-highlight),
+    0 4px 16px var(--shadow-color-soft);
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 
@@ -180,7 +182,8 @@
   overflow: auto;
   padding: var(--sp-2);
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--material-float);
+  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 

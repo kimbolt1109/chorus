@@ -117,8 +117,10 @@
   margin-top: var(--sp-3);
 }
 
-.thread__jump {
+.btn.thread__jump {
   pointer-events: auto;
+  background: var(--material-float);
+  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 
