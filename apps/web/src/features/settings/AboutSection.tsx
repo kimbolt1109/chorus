@@ -55,7 +55,7 @@ export function AboutSection() {
             <Icon name="sparkles" size="lg" />
           </span>
           <div>
-            <h3>Chorus</h3>
+            <h3>Uriel</h3>
             <p className="faint">
               Version <span className="num">{CHORUS_VERSION}</span>
             </p>

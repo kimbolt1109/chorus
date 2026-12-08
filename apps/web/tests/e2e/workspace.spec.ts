@@ -99,7 +99,7 @@ test("pairs a mobile browser and ends its open session on revocation", async ({
     const phone = await mobile.newPage();
     await phone.goto(pairUrl);
     await phone.getByLabel("Pairing code", { exact: true }).fill(code);
-    await expect(phone.getByText("Reopen Chorus from its launcher")).toHaveCount(0);
+    await expect(phone.getByText("Reopen Uriel from its launcher")).toHaveCount(0);
     await phone.getByLabel("Device name", { exact: true }).fill("Replay phone");
     await phone.getByRole("button", { name: "Pair device" }).click();
     await expect(phone.getByText("Device paired", { exact: true })).toBeVisible();
@@ -135,8 +135,8 @@ test("caches the app entry on first load for offline use", async ({ page, contex
 
   await context.setOffline(true);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("main", { name: "Chorus" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Chorus home" })).toBeVisible();
+  await expect(page.getByRole("main", { name: "Uriel" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Uriel home" })).toBeVisible();
 });
 
 test("an unreviewed Replay rehearsal reaches both approval gates", async ({ page }, info) => {

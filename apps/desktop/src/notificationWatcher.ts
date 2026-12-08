@@ -54,8 +54,8 @@ export interface NotificationWatcher {
 }
 
 function teamApprovalTitle(status: TeamRunStatus): string | null {
-  if (status === "awaiting_plan_approval") return "Chorus — Team plan ready";
-  if (status === "awaiting_final_approval") return "Chorus — Team run ready for review";
+  if (status === "awaiting_plan_approval") return "Uriel — Team plan ready";
+  if (status === "awaiting_final_approval") return "Uriel — Team run ready for review";
   return null;
 }
 
@@ -70,7 +70,7 @@ export function buildNotificationForShellEvent(
     if (event.thread.status !== "waiting" || previous === "waiting") return null;
     const title = event.thread.title.trim();
     return {
-      title: "Chorus — Approval needed",
+      title: "Uriel — Approval needed",
       body: title.length > 0 ? title : "A thread is waiting for your input.",
       route: `/t/${encodeURIComponent(event.thread.id)}`,
     };

@@ -78,7 +78,7 @@ export function createDemoSocket() {
               t: "out",
               sub: frame.id,
               mode: "replace",
-              text: "Chorus demo shell (read-only)\r\nC:\\work\\chorus> ",
+              text: "Uriel demo shell (read-only)\r\nC:\\work\\chorus> ",
             });
             break;
           }

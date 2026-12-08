@@ -72,7 +72,7 @@ export function GettingStarted({
         Start a new thread
       </h2>
       <p className="getting-started__lede">
-        Chorus runs the coding agents already on this computer. Three steps to the first thread:
+        Uriel runs the coding agents already on this computer. Three steps to the first thread:
       </p>
       <ol className="getting-started__steps">
         <Step
@@ -124,7 +124,7 @@ function agentDetail(ready: string[], signedOut: string[], loading: boolean): st
     const names = signedOut.join(", ");
     return `${names} ${signedOut.length === 1 ? "is" : "are"} installed but signed out. Sign in from a terminal, then refresh it in provider settings.`;
   }
-  return "Install Claude Code, Codex, OpenCode or Antigravity and sign in. Chorus finds them on its own.";
+  return "Install Claude Code, Codex, OpenCode or Antigravity and sign in. Uriel finds them on its own.";
 }
 
 function Step({

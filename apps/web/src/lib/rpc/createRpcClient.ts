@@ -189,7 +189,7 @@ export function createRpcClient(options: Options): RpcClient {
     if (socket !== current) return;
     detach(current);
     const unauthorized = code === 4401;
-    const message = unauthorized ? "Reopen Chorus from its launcher" : "The connection dropped";
+    const message = unauthorized ? "Reopen Uriel from its launcher" : "The connection dropped";
     const error = new RpcError(unauthorized ? "unauthorized" : "disconnected", message);
     for (const id of pending.keys()) takeCall(id)?.reject(error);
     if (code === undefined) current.close();

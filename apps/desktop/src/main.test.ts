@@ -151,13 +151,13 @@ function createFakeElectron(gotLock = true) {
 }
 
 describe("desktop main composition root", () => {
-  it("exports Chorus app name and enforces hardened BrowserWindow options", () => {
-    expect(DESKTOP_APP_NAME).toBe("Chorus");
+  it("exports Uriel app name and enforces hardened BrowserWindow options", () => {
+    expect(DESKTOP_APP_NAME).toBe("Uriel");
     const opts = createBrowserWindowOptions(
       { width: 1440, height: 900, x: 20, y: 30, maximized: false },
       "C:/dist/preload.cjs",
     );
-    expect(opts.title).toBe("Chorus");
+    expect(opts.title).toBe("Uriel");
     expect(opts.backgroundColor).toBe("#141622");
     expect(
       createBrowserWindowOptions(
@@ -253,7 +253,7 @@ describe("desktop main composition root", () => {
     expect(fake.focus).toHaveBeenCalledTimes(1);
 
     triggerNotification!({
-      title: "Chorus — Approval needed",
+      title: "Uriel — Approval needed",
       body: "Approve deploy",
       route: "/t/thread-9",
     });

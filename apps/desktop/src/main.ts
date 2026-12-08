@@ -28,7 +28,7 @@ import {
 import { createTrayIcon, type TrayHandle } from "./trayIcon.js";
 import { createWindowStateStore, type WindowState, type WindowStateStore } from "./windowState.js";
 
-export const DESKTOP_APP_NAME = "Chorus";
+export const DESKTOP_APP_NAME = "Uriel";
 
 /** The page background (--bg) in each appearance, shown until the first paint. */
 const WINDOW_BACKGROUND = { dark: "#141622", light: "#e6eefc" } as const;
@@ -100,7 +100,7 @@ export async function startDesktopApp(
       platform,
       onUnexpectedExit: ({ code, signal, stderr }) => {
         const reason = signal === null ? `exit code ${code ?? "unknown"}` : `signal ${signal}`;
-        failDesktop(`The local server stopped (${reason}). Reopen Chorus to resume.`, stderr);
+        failDesktop(`The local server stopped (${reason}). Reopen Uriel to resume.`, stderr);
       },
     });
   const watcherFactory = options.createWatcher ?? createNotificationWatcher;
@@ -119,7 +119,7 @@ export async function startDesktopApp(
     serverFailed = true;
     startedServer = null;
     electron.dialog?.showErrorBox?.(
-      "Chorus server stopped",
+      "Uriel server stopped",
       detail ? `${message}\n\n${detail}` : message,
     );
     electron.app.quit();
@@ -193,10 +193,7 @@ export async function startDesktopApp(
     win.webContents.on("will-attach-webview", (event) => event.preventDefault());
 
     void win.loadURL(buildLaunchUrl(server.port, config.sessionToken)).catch(() => {
-      failDesktop(
-        "Chorus could not load its workspace. Rebuild the web app and reopen Chorus.",
-        "",
-      );
+      failDesktop("Uriel could not load its workspace. Rebuild the web app and reopen Uriel.", "");
     });
     return win;
   }
@@ -256,11 +253,11 @@ export async function startDesktopApp(
     ) {
       const choice = electron.dialog.showMessageBoxSync({
         type: "question",
-        buttons: ["Quit Chorus", "Cancel"],
+        buttons: ["Quit Uriel", "Cancel"],
         defaultId: 0,
         cancelId: 1,
         title: DESKTOP_APP_NAME,
-        message: "Quit Chorus and stop the local server?",
+        message: "Quit Uriel and stop the local server?",
       });
       if (choice !== 0) {
         event.preventDefault();
@@ -283,7 +280,7 @@ export async function startDesktopApp(
   try {
     startedServer = await supervisor.start();
   } catch (error) {
-    electron.dialog?.showErrorBox?.("Chorus failed to start", formatError(error));
+    electron.dialog?.showErrorBox?.("Uriel failed to start", formatError(error));
     electron.app.quit();
     throw error;
   }

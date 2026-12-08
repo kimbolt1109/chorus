@@ -28,11 +28,11 @@ describe("buildTrayMenuTemplate", () => {
     const template = buildTrayMenuTemplate(actions);
 
     expect(template.map((item) => item.label ?? item.type)).toEqual([
-      "Show Chorus",
+      "Show Uriel",
       "New thread",
       "Settings",
       "separator",
-      "Quit Chorus",
+      "Quit Uriel",
     ]);
 
     template[0]?.click?.(undefined as never, undefined as never, undefined as never);
@@ -107,7 +107,7 @@ describe("resolveTrayImage and createTrayIcon", () => {
       onQuit: vi.fn(),
     });
 
-    expect(trayInstance.setToolTip).toHaveBeenCalledWith("Chorus");
+    expect(trayInstance.setToolTip).toHaveBeenCalledWith("Uriel");
     expect(trayInstance.setContextMenu).toHaveBeenCalledTimes(1);
     listeners.get("click")?.();
     expect(onShow).toHaveBeenCalledTimes(1);

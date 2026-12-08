@@ -138,7 +138,7 @@ export class ThreadGitActions {
     let title = suppliedTitle || thread?.title.trim() || "";
     if (title === "") {
       const status = await this.git.status(cwd);
-      title = status.branch ?? "Chorus changes";
+      title = status.branch ?? "Uriel changes";
     }
     return this.git.openPullRequest(cwd, {
       title,

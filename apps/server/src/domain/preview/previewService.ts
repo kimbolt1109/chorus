@@ -96,7 +96,7 @@ export function assertLoopbackUrl(
     throw new ValidationError("Preview URL must include a port between 1 and 65535");
   }
   if (isOwnPort(portNumber, ownPorts)) {
-    throw new ValidationError("Preview URL must not point at Chorus itself");
+    throw new ValidationError("Preview URL must not point at Uriel itself");
   }
 
   let parsed: URL;

@@ -250,7 +250,7 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
 
           <Switch
             label="Lean profile"
-            description="Run with a Chorus-managed config: no user hooks, plugins or skills."
+            description="Run with a Uriel-managed config: no user hooks, plugins or skills."
             checked={profile.lean}
             disabled={busy !== null}
             onChange={(lean) => void saveProfile({ lean })}
@@ -334,7 +334,7 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
       {confirmRemove && (
         <Dialog
           title={`Remove ${profile.label}?`}
-          description="Chorus will stop tracking this provider profile. Existing threads stay in your history."
+          description="Uriel will stop tracking this provider profile. Existing threads stay in your history."
           onDismiss={() => {
             if (busy !== "remove") setConfirmRemove(false);
           }}

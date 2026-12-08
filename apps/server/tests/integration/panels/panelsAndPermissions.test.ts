@@ -400,7 +400,7 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
       expect(isolatedApi.status).toBe(404);
       // Preview proxy cannot target the isolated preview server's own port either.
       await expect(host.call("preview.open", { url: `${session.previewOrigin}/` })).rejects.toThrow(
-        /must not point at Chorus itself/,
+        /must not point at Uriel itself/,
       );
 
       const page = await fetch(
@@ -470,7 +470,7 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
         host.call("preview.open", {
           url: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/`,
         }),
-      ).rejects.toThrow(/must not point at Chorus itself/);
+      ).rejects.toThrow(/must not point at Uriel itself/);
 
       expect(await host.call("preview.close", { sessionId: session.id })).toEqual({ ok: true });
     } finally {

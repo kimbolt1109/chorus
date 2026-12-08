@@ -36,11 +36,11 @@ export interface TrayHandle {
 
 export function buildTrayMenuTemplate(actions: TrayActions): MenuItemConstructorOptions[] {
   return [
-    { label: "Show Chorus", click: () => actions.onShow() },
+    { label: "Show Uriel", click: () => actions.onShow() },
     { label: "New thread", click: () => actions.onNewThread() },
     { label: "Settings", click: () => actions.onSettings() },
     { type: "separator" },
-    { label: "Quit Chorus", click: () => actions.onQuit() },
+    { label: "Quit Uriel", click: () => actions.onQuit() },
   ];
 }
 
@@ -71,7 +71,7 @@ export function createTrayIcon(
   const tray = new deps.Tray(icon);
   const menu = deps.Menu.buildFromTemplate(buildTrayMenuTemplate(actions));
 
-  tray.setToolTip("Chorus");
+  tray.setToolTip("Uriel");
   tray.setContextMenu(menu);
   tray.on("click", () => actions.onShow());
   tray.on("double-click", () => actions.onShow());
