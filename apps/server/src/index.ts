@@ -50,6 +50,7 @@ import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
+import { attachShellStdio } from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
@@ -515,6 +516,19 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   };
   process.once("SIGINT", () => handleShutdown("SIGINT"));
   process.once("SIGTERM", () => handleShutdown("SIGTERM"));
+  // Holds what the shell last reported; a later task reads it to decide whether to notify.
+  const shellState = { windowFocused: false };
+  const shell = config.shellStdio
+    ? attachShellStdio({
+        input: process.stdin,
+        output: process.stdout,
+        onShutdown: (reason) =>
+          handleShutdown(reason === "requested" ? "shell shutdown" : "shell disconnected"),
+        onWindowFocus: (focused) => {
+          shellState.windowFocused = focused;
+        },
+      })
+    : null;
   if (process.send !== undefined) {
     process.on("message", (message: unknown) => {
       if (
@@ -537,11 +551,12 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     const port = bound?.port ?? config.port;
     const host = bound?.host ?? config.host;
     logger.info("listening", { host, port });
+    shell?.send({ type: "chorus.ready", port });
     if (process.send !== undefined) {
       process.send({ type: "chorus.ready", port }, (error) => {
         if (error !== null) handleShutdown("desktop connection failed", 1);
       });
-    } else {
+    } else if (shell === null) {
       const launchHost = host.includes(":") ? `[${host === "::" ? "::1" : host}]` : host;
       process.stdout.write(
         `Chorus listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,
