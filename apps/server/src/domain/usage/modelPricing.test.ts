@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { estimateCostUsd, priceForModel } from "@/domain/usage/modelPricing.js";
+import { estimateCostUsd, findModelPrice, priceForModel } from "@/domain/usage/modelPricing.js";
 
 const NO_CUSTOM_PRICES = {};
 
@@ -28,6 +28,49 @@ describe("priceForModel", () => {
     });
 
     expect(price).toEqual({ inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.5 });
+  });
+});
+
+describe("findModelPrice", () => {
+  it("returns the owner's custom price first", () => {
+    const custom = { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.5 };
+
+    expect(findModelPrice("opus", "claude", { opus: custom })).toEqual(custom);
+  });
+
+  it("returns the table's price for a known model", () => {
+    expect(findModelPrice("claude-sonnet-5", "claude", NO_CUSTOM_PRICES)).toEqual({
+      inputPerMillion: 3,
+      outputPerMillion: 15,
+      cachedInputPerMillion: 0.3,
+    });
+    expect(findModelPrice("gpt-6.2-sol", "codex", NO_CUSTOM_PRICES)?.inputPerMillion).toBe(1.25);
+  });
+
+  it("returns null for a model nobody has a price for", () => {
+    expect(findModelPrice("made-up-model-9", "acp", {})).toBeNull();
+    expect(findModelPrice("unknown", "claude", {})).toBeNull();
+  });
+
+  it("does not mistake an inherited object key for a custom price", () => {
+    expect(findModelPrice("constructor", "acp", {})).toBeNull();
+    expect(findModelPrice("toString", "acp", {})).toBeNull();
+  });
+
+  it("keeps the replay provider free instead of unpriced", () => {
+    expect(findModelPrice("replay-fast", "replay", {})).toEqual({
+      inputPerMillion: 0,
+      outputPerMillion: 0,
+      cachedInputPerMillion: 0,
+    });
+  });
+
+  it("leaves priceForModel returning a zero price for an unknown model", () => {
+    expect(priceForModel("made-up-model-9", "acp", {})).toEqual({
+      inputPerMillion: 0,
+      outputPerMillion: 0,
+      cachedInputPerMillion: 0,
+    });
   });
 });
 
