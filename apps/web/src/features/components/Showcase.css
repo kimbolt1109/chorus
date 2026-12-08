@@ -85,7 +85,7 @@
 }
 
 .input.is-hover {
-  border-color: var(--text-3);
+  background: var(--surface-3);
 }
 
 .is-focus {
@@ -94,8 +94,7 @@
 }
 
 .input.is-focus {
-  border-color: var(--focus-ring);
-  outline-offset: 0;
+  outline-offset: -2px;
 }
 
 .pill.is-active {

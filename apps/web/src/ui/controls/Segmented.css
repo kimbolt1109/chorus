@@ -9,7 +9,7 @@
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--line);
-  border-radius: calc(var(--r-sm) + 2px);
+  border-radius: var(--r-pill);
   background: var(--inset);
 }
 
@@ -21,7 +21,7 @@
   height: var(--h-control);
   padding: 0 var(--sp-5);
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-pill);
   background: transparent;
   color: var(--text-2);
   font-size: var(--fs-2);

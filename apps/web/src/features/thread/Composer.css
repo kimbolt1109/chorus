@@ -183,7 +183,6 @@
   padding: var(--sp-2);
   border-radius: var(--r-md);
   background: var(--material-float);
-  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 

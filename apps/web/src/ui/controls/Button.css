@@ -6,12 +6,12 @@
   height: var(--h-control);
   padding: 0 var(--sp-5);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-pill);
   background: var(--surface-2);
   box-shadow: var(--inner-highlight);
   color: var(--text);
   font-size: var(--fs-2);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-bold);
   line-height: 1;
   white-space: nowrap;
   text-decoration: none;
@@ -35,7 +35,7 @@
   border-color: transparent;
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--on-accent) 14%, transparent);
+  box-shadow: none;
 }
 
 .btn--primary:is(:hover, .is-hover) {
@@ -91,7 +91,7 @@
 .btn--touch {
   height: var(--h-touch);
   padding: 0 var(--sp-6);
-  border-radius: var(--r-md);
+  border-radius: var(--r-pill);
   font-size: var(--fs-3);
 }
 
@@ -123,7 +123,7 @@
   height: var(--h-control);
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-pill);
   background: transparent;
   color: var(--text-2);
   transition:
@@ -150,7 +150,7 @@
 .icon-btn--touch {
   width: var(--h-touch);
   height: var(--h-touch);
-  border-radius: var(--r-md);
+  border-radius: var(--r-pill);
 }
 
 .icon-btn--filled {
