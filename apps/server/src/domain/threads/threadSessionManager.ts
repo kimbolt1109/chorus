@@ -16,6 +16,7 @@ import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -42,6 +43,7 @@ export interface ThreadSessionManagerDeps {
   clock: () => string;
   newId: () => string;
   logger: Logger;
+  providerSessions?: ProviderSessionLedgerPort;
 }
 
 /** Coordinates per-thread run queues, steering, interrupts, approvals, and live session lifecycle. */
@@ -77,6 +79,7 @@ export class ThreadSessionManager {
       onTurnSettled: (runtime) => {
         void this.drainQueue(runtime);
       },
+      ...(deps.providerSessions === undefined ? {} : { providerSessions: deps.providerSessions }),
     });
   }
 

@@ -17,6 +17,7 @@ import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -26,6 +27,7 @@ import type { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure } from "./threadRecovery.js";
 import {
   applyAdapterEvent,
+  noteProviderSession,
   settleActiveTurn,
   type ActiveTurn,
   type TurnEventContext,
@@ -69,6 +71,7 @@ export interface SessionRunnerDeps {
   logger: Logger;
   isShuttingDown: () => boolean;
   onTurnSettled: (runtime: ThreadRuntime) => void;
+  providerSessions?: ProviderSessionLedgerPort;
 }
 
 /** Handles opening/reusing provider sessions, taking checkpoints, and consuming session.events. */
@@ -300,8 +303,11 @@ export class ThreadSessionRunner {
     active.session = session;
 
     const nativeId = session.nativeSessionId();
-    if (nativeId !== null && nativeId !== thread.nativeSessionId) {
-      this.deps.queueStore.persistNativeSessionId(thread.id, nativeId);
+    if (nativeId !== null) {
+      noteProviderSession(this.eventContext(runtime, thread.profileId), nativeId);
+      if (nativeId !== thread.nativeSessionId) {
+        this.deps.queueStore.persistNativeSessionId(thread.id, nativeId);
+      }
     }
 
     runtime.eventsTask = this.consumeEvents(runtime, session, thread.profileId);
@@ -445,6 +451,9 @@ export class ThreadSessionRunner {
       clock: this.deps.clock,
       logger: this.deps.logger,
       getQueuedCount: () => runtime.queue.length,
+      ...(this.deps.providerSessions === undefined
+        ? {}
+        : { providerSessions: this.deps.providerSessions }),
     };
   }
 }
