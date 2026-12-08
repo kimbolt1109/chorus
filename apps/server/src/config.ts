@@ -40,6 +40,10 @@ const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DEFAULT_PORT = 3001;
 const DEFAULT_HOST = "127.0.0.1";
 const MIN_TOKEN_BYTES = 32;
+// Never inherited by terminals, Git or agents: the session secret, and the flag the packaged
+// desktop sets to run this server on Electron's Node, which would make any Electron app started
+// from a Chorus terminal run as plain Node instead of opening.
+const CHILD_ENV_EXCLUDED = new Set(["APP_SESSION_TOKEN", "ELECTRON_RUN_AS_NODE"]);
 const DEFAULT_WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
 export function loadConfig(
@@ -61,7 +65,7 @@ export function loadConfig(
   const platform = deps.platform ?? process.platform;
   const childEnv = { ...env };
   for (const key of Object.keys(childEnv)) {
-    if (key.toUpperCase() === "APP_SESSION_TOKEN") delete childEnv[key];
+    if (CHILD_ENV_EXCLUDED.has(key.toUpperCase())) delete childEnv[key];
   }
 
   return {

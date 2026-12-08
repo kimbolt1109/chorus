@@ -113,6 +113,17 @@ describe("loadConfig", () => {
     expect(config.env.APP_SESSION_TOKEN).toBeUndefined();
   });
 
+  it("keeps the packaged desktop's ELECTRON_RUN_AS_NODE out of the environment children inherit", () => {
+    const config = loadConfig(
+      { ELECTRON_RUN_AS_NODE: "1", electron_run_as_node: "1", PATH: "C:\\bin" },
+      NO_WEB_DIR,
+    );
+
+    expect(config.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(config.env.electron_run_as_node).toBeUndefined();
+    expect(config.env.PATH).toBe("C:\\bin");
+  });
+
   it("rejects an unknown log level", () => {
     expect(() => loadConfig({ APP_LOG_LEVEL: "loud" }, NO_WEB_DIR)).toThrow(/APP_LOG_LEVEL/);
   });

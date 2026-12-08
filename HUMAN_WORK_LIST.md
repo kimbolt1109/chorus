@@ -22,6 +22,13 @@
   URL and enter the code. Open a Replay thread and send an echo, then revoke the device and
   confirm it returns to pairing. Test PWA installation on the phone's HTTPS origin. The physical
   device and its network path are unverified.
+- **Code signing for the Windows release (optional, paid).** `Chorus.exe` in
+  `Chorus-win-x64.zip` is unsigned. The one-line installer downloads with `Invoke-WebRequest`, so
+  Windows sets no download mark and SmartScreen stays quiet. A zip downloaded in a browser does get
+  the mark, so SmartScreen shows "Windows protected your PC" until the user chooses **More info**,
+  then **Run anyway**. Removing that warning takes a code-signing certificate or a paid signing
+  service such as Azure Trusted Signing. Sign `release/Chorus/Chorus.exe` with `signtool sign`
+  after `pnpm run package:win`, then zip the folder again. This costs money, so it is your call.
 
 Resolved: the Claude Code live turn. On 2026-12-08 after the weekly reset,
 `smoke:provider claude` reported 2% of the seven-day window used, and

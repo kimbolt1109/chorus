@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, URL } from "node:url";
 
 import { _electron as electron, expect } from "@playwright/test";
-import executablePath from "electron";
+import electronExecutable from "electron";
 
 const desktopDir = fileURLToPath(new URL("../../", import.meta.url));
+// `--packaged <dir>` launches the packaged Chorus.exe from `pnpm run package:win` instead of dist/.
+const packagedFlag = process.argv.indexOf("--packaged");
+const packagedDir =
+  packagedFlag === -1 ? null : resolve(desktopDir, process.argv[packagedFlag + 1] ?? "");
+const executablePath = packagedDir === null ? electronExecutable : join(packagedDir, "Chorus.exe");
+const entryArgs = packagedDir === null ? [join(desktopDir, "dist", "main.js")] : [];
 const tmp = await mkdtemp(join(tmpdir(), "chorus-electron-smoke-"));
 let app;
 
 try {
   app = await electron.launch({
     executablePath,
-    args: [join(desktopDir, "dist", "main.js"), `--user-data-dir=${join(tmp, "profile")}`],
+    args: [...entryArgs, `--user-data-dir=${join(tmp, "profile")}`],
     cwd: desktopDir,
     env: { ...process.env, APP_DATA_DIR: join(tmp, "data"), APP_PORT: "0" },
     timeout: 30_000,
@@ -57,7 +63,9 @@ try {
       }
     })
     .toBe("closed");
-  process.stdout.write("Electron launched, authenticated, and shut down its local server.\n");
+  process.stdout.write(
+    `${packagedDir === null ? "Electron" : "Packaged Chorus.exe"} launched, authenticated, and shut down its local server.\n`,
+  );
 } finally {
   await app?.close();
   await rm(tmp, { recursive: true, force: true, maxRetries: 5 });

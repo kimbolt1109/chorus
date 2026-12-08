@@ -4,7 +4,35 @@ Chorus is a local workspace for Claude Code, Codex, Antigravity, and ACP agents 
 Use one agent in a thread or run a team with a conductor, Git worktrees, reviews, and approval
 gates. Chorus starts the installed CLIs and uses their existing sign-in sessions.
 
-## Run on Windows
+## Install on Windows
+
+Paste this into PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1 | iex
+```
+
+It downloads the latest release (about 120 MB) and installs Chorus for your user, so it needs no
+administrator rights. The app goes in `%LOCALAPPDATA%\Programs\Chorus`, with a **Chorus** shortcut
+on the Desktop and in the Start menu, and Chorus starts when the install finishes. Chorus
+brings its own runtime, so you don't need Node.js. Run the same command to update. Your threads
+and settings stay in `%APPDATA%\chorus`.
+
+You can also download `Chorus-win-x64.zip` from
+[Releases](https://github.com/kimbolt1109/chorus/releases/latest), unzip it anywhere, and run
+`Chorus.exe`. The app is not code-signed yet. If Windows SmartScreen warns about a browser
+download, choose **More info**, then **Run anyway**.
+
+Chorus drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
+or OpenCode and sign in through that CLI first. Replay (dev) is built in and needs no account.
+
+To uninstall, quit Chorus from its tray icon, then run:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1))) -Uninstall
+```
+
+## Run from source
 
 Use Node.js 24 or newer, pnpm, and Git. Install a provider's CLI and sign in through that CLI
 before using it in Chorus. If the provider is missing in Settings, check its installation or set
@@ -162,3 +190,21 @@ Use `pnpm --filter @chorus/server run smoke:provider codex` to check an installe
 quota through the built server. Add a discovered model ID to send one short turn. The smoke uses
 temporary Chorus data and the CLI's existing sign-in. For OpenCode, add `--without-quota-report`
 after an explicitly chosen model ID. The test workspace denies tool permissions for that turn.
+
+## Build a Windows release
+
+```powershell
+pnpm run package:win
+pnpm run smoke:packaged
+```
+
+`package:win` builds the workspace, then assembles `release/Chorus`: the Electron runtime
+renamed to `Chorus.exe` with the Chorus icon, the bundled desktop shell and server, the web UI,
+and node-pty's Windows binaries. It checks that a real pseudo-terminal opens under that runtime,
+then zips the folder as `release/Chorus-win-x64.zip`. `smoke:packaged` runs the Electron smoke
+against the packaged `Chorus.exe`. Publish a release with the zip and `scripts/install.ps1` as
+assets, for example `gh release create v0.1.0 release/Chorus-win-x64.zip scripts/install.ps1`.
+
+## License
+
+[MIT](LICENSE)

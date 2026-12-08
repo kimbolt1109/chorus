@@ -21,3 +21,6 @@ playwright-report/
 
 # agent worktrees
 .worktrees/
+
+# packaged Windows app (pnpm run package:win)
+release/
