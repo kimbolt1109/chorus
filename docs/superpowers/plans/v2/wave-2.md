@@ -27,8 +27,11 @@ plan is carried out** apply to every task here and are not repeated.
 4. A tool's settings file starts with a byte-order mark, or does not exist yet: the adapter removes
    the mark before patching, creates a missing file, and always backs up an existing one first.
    Pinned in Task 7.
-5. The console helper is missing (not compiled on this PC): other apps' consoles are simply not
-   offered, and nothing throws. Pinned in Task 8.
+5. The console helper is missing (not compiled on this PC): the console adapter says how to rebuild
+   it, and the composite adapter above it keeps offering the other terminals. This is the owner's
+   existing, tested behaviour (the composite test "keeps working when one source fails"). Task 8's
+   step 3 asked the console adapter itself to return an empty list; that contradicted the owner's
+   test, so the step was dropped and the logic kept.
 
 ---
 
