@@ -185,10 +185,11 @@ describe("file database external usage", () => {
     }
   });
 
-  it("adds the two tables to a database one version behind, keeping its rows", () => {
+  it("adds the two tables to a database from before external usage existed, keeping its rows", () => {
+    const VERSION_BEFORE_EXTERNAL_USAGE = 4;
     const backend = fileBackend();
     try {
-      const previous = MIGRATIONS.slice(0, -1);
+      const previous = MIGRATIONS.slice(0, VERSION_BEFORE_EXTERNAL_USAGE);
       const raw = new DatabaseSync(backend.path);
       try {
         applyMigrations(raw, previous);
@@ -205,7 +206,7 @@ describe("file database external usage", () => {
           .prepare("SELECT name FROM sqlite_master WHERE name LIKE 'external_usage%'")
           .all();
         expect(tables).toEqual([]);
-        expect(readSchemaVersion(raw)).toBe(MIGRATIONS.length - 1);
+        expect(readSchemaVersion(raw)).toBe(VERSION_BEFORE_EXTERNAL_USAGE);
       } finally {
         raw.close();
       }
