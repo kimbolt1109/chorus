@@ -17,6 +17,12 @@ import type {
 import type { z } from "zod";
 
 import type {
+  ExternalUsageRow,
+  ExternalUsageSource,
+  UsageFileCursor,
+} from "@/domain/usage/externalUsage.js";
+
+import type {
   EventLimits,
   HumanQuestionFilter,
   RequestFilter,
@@ -174,5 +180,16 @@ export interface Store extends StoreReader {
   pruneEvents(olderThan: string): number;
   /** Compacts the database file; must run outside a transaction. */
   vacuum(): void;
+
+  /**
+   * Inserts rows in one write; a row with the same source and messageKey replaces the stored one.
+   * Must run outside a transaction.
+   */
+  upsertExternalUsage(rows: readonly ExternalUsageRow[]): void;
+  /** Rows with `at` on or after `sinceIso`, oldest first; all rows when null. */
+  listExternalUsage(sinceIso: string | null): ExternalUsageRow[];
+  getUsageFileCursor(source: ExternalUsageSource, path: string): UsageFileCursor | null;
+  saveUsageFileCursor(source: ExternalUsageSource, cursor: UsageFileCursor): void;
+
   close(): void;
 }
