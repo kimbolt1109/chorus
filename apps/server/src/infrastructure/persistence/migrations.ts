@@ -166,6 +166,35 @@ export const MIGRATIONS: readonly string[] = [
   `
   CREATE INDEX human_questions_by_run ON human_questions (workflow_run_id, status, created_at);
   `,
+  `
+  CREATE TABLE external_usage (
+    source TEXT NOT NULL,
+    message_key TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    model TEXT NOT NULL,
+    project_path TEXT,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    cache_write_tokens INTEGER NOT NULL,
+    reasoning_tokens INTEGER NOT NULL,
+    reported_cost_usd REAL,
+    started_by_chorus INTEGER NOT NULL,
+    PRIMARY KEY (source, message_key)
+  );
+  CREATE INDEX external_usage_by_time ON external_usage (at);
+
+  CREATE TABLE external_usage_files (
+    source TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ms REAL NOT NULL,
+    offset INTEGER NOT NULL,
+    carry TEXT,
+    PRIMARY KEY (source, path)
+  );
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {

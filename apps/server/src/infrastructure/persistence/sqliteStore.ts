@@ -3,9 +3,20 @@ import { DatabaseSync } from "node:sqlite";
 import { AppError } from "@chorus/core";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
+import type {
+  ExternalUsageRow,
+  ExternalUsageSource,
+  UsageFileCursor,
+} from "@/domain/usage/externalUsage.js";
 
 import { applyMigrations } from "./migrations.js";
 import { SqliteEventFeed } from "./sqliteEventFeed.js";
+import {
+  readExternalUsage,
+  readUsageFileCursor,
+  writeExternalUsageRow,
+  writeUsageFileCursor,
+} from "./sqliteExternalUsage.js";
 import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import { SqliteWriter } from "./sqliteWriter.js";
 import { StatementCache } from "./statementCache.js";
@@ -71,6 +82,25 @@ class SqliteStore extends SqliteUsageReader implements Store {
       throw new AppError("internal", "VACUUM cannot run inside a store transaction");
     }
     this.db.exec("VACUUM");
+  }
+
+  upsertExternalUsage(rows: readonly ExternalUsageRow[]): void {
+    if (rows.length === 0) return;
+    this.atomically(() => {
+      for (const row of rows) writeExternalUsageRow(this.statements, row);
+    });
+  }
+
+  listExternalUsage(sinceIso: string | null): ExternalUsageRow[] {
+    return readExternalUsage(this.statements, sinceIso);
+  }
+
+  getUsageFileCursor(source: ExternalUsageSource, path: string): UsageFileCursor | null {
+    return readUsageFileCursor(this.statements, source, path);
+  }
+
+  saveUsageFileCursor(source: ExternalUsageSource, cursor: UsageFileCursor): void {
+    writeUsageFileCursor(this.statements, source, cursor);
   }
 
   close(): void {
