@@ -6,7 +6,6 @@
   overflow: hidden;
   border-radius: var(--r-lg);
   background: var(--material-float);
-  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-dialog);
   margin: min(10dvh, 96px) auto auto;
 }

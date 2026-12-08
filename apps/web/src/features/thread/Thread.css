@@ -120,7 +120,6 @@
 .btn.thread__jump {
   pointer-events: auto;
   background: var(--material-float);
-  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 

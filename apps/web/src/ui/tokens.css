@@ -1,32 +1,27 @@
 /*
-  Chorus design tokens: Apple color grade (ADR 017).
-  Neutrals follow Apple's systemGray ramp and label colors, the accent is Apple blue, and status
-  and provider colors use Apple's system palette, taking Apple's own accessible (increased
-  contrast) variants wherever a color carries text. Layout, type scale and spacing are unchanged.
+  Chorus design tokens: v2, blue on ice (design spec 7.6, docs/design/v2/).
+  The v2 names (--paper, --ink, --blue, ...) come from docs/design/v2/tokens.css. The names the
+  app's stylesheets and tests already use (--bg, --surface-1, --text, --accent, ...) stay and
+  resolve to the v2 values, so a screen is re-coloured without being redrawn.
 
   Theme switch: <html data-theme="dark"> or <html data-theme="light">. With no attribute the
   page follows the OS. Every color is written once as light-dark(light, dark) and resolved by
-  color-scheme, so the light palette can never be half applied.
+  color-scheme (ADR 017), so the light palette can never be half applied.
 
-  Materials: a web approximation of Apple's Liquid Glass (not an Apple-issued implementation),
-  used only on the chrome layer that floats above content. Content surfaces stay solid.
-  System fonts only. Nothing here touches the network.
+  No glass: surfaces are solid, floating layers keep a solid surface and their shadow, and no
+  stylesheet blurs what is behind it. Fonts are bundled by @fontsource-variable (Manrope and Geist
+  Mono, imported in main.tsx); nothing here touches the network.
 */
 
 /* ------------------------------------------------------------------ */
 /* Theme independent                                                   */
 /* ------------------------------------------------------------------ */
 :root {
-  /* Type families: SF where the platform has it, then the Windows system faces */
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
-    system-ui, "Helvetica Neue", Arial, sans-serif;
-  --font-display:
-    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
-    "Segoe UI Variable Text", "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
+  /* Type families */
+  --font-sans: "Manrope Variable", "Manrope", "Pretendard", system-ui, "Segoe UI", sans-serif;
+  --font-display: var(--font-sans);
   --font-mono:
-    ui-monospace, "SF Mono", "Cascadia Code", "Cascadia Mono", Consolas, "Liberation Mono",
-    monospace;
+    "Geist Mono Variable", "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 
   /* Type scale (px values; nothing renders below 12.5px) */
   --fs-1: 0.78125rem; /* 12.5  meta, kbd, timestamps, badges */
@@ -46,9 +41,21 @@
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
+  --fw-bold: 700;
 
   --tracking-display: -0.012em;
   --tracking-caps: 0.04em;
+
+  /* v2 type roles (docs/design/v2/LEDGER.md), for the screens that adopt them */
+  --text-display: 800 34px/40px var(--font-sans);
+  --text-title-2: 800 22px/28px var(--font-sans);
+  --text-title-3: 800 17px/24px var(--font-sans);
+  --text-prose: 400 16px/24px var(--font-sans);
+  --text-body: 400 15px/22px var(--font-sans);
+  --text-small: 600 14px/20px var(--font-sans);
+  --text-caption: 600 13px/18px var(--font-sans);
+  --text-eyebrow: 700 12px/16px var(--font-sans);
+  --text-code: 500 13px/20px var(--font-mono);
 
   /* Spacing, 4px base */
   --sp-1: 2px;
@@ -69,18 +76,25 @@
   --h-control-lg: 36px;
   --h-touch: 44px;
 
-  /* Radii: concentric rule, outer = inner + padding (card 12 holds 8px controls with 4px padding) */
-  --r-xs: 5px;
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
+  /* Radii: 6 kbd, 10 small, 14 control, 20 card, pill 999 (LEDGER legal set) */
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
   --r-pill: 999px;
+  --radius-small: 10px;
+  --radius-control: 14px;
+  --radius-card: 20px;
+  --radius-sheet: 32px;
+  --radius-pill: 999px;
 
   /* Layout metrics */
   --sidebar-w: 280px;
   --panel-w: 440px;
   --topbar-h: 44px;
   --measure: 70ch;
+  --rail-width: 288px;
+  --read-width: 720px;
 
   /* Layers */
   --z-sticky: 10;
@@ -94,15 +108,20 @@
   --dur-fast: 140ms;
   --dur-base: 200ms;
   --dur-slow: 320ms;
+  --dur-press: 150ms;
+  --dur-hover: 200ms;
+  --dur-sheet: 250ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-out-soft: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --ease-in-out-soft: cubic-bezier(0.65, 0, 0.35, 1);
   --press-scale: 0.96;
   /* Panel open/close duration; Preferences sets it inline, reduced motion wins */
   --panel-motion-ms: 160ms;
 
-  /* Glass: frosting for the chrome layer. Turned off below for reduced transparency. */
-  --material-filter: blur(24px) saturate(180%);
+  /* No glass: the old frosting filter is kept as a name so a stray reference does nothing */
+  --material-filter: none;
 }
 
 /* ------------------------------------------------------------------ */
@@ -121,114 +140,171 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Colors: light-dark(light, dark)                                     */
+/* v2 colors: light-dark(light, dark)                                  */
 /* ------------------------------------------------------------------ */
 :root {
-  /* Surfaces: bg is content; surface-1 sidebar and panels; 2 cards and controls; 3 hover; 4 pressed */
-  --bg: light-dark(#ffffff, #161617);
-  --surface-1: light-dark(#f5f5f7, #1c1c1e);
-  --surface-2: light-dark(#ffffff, #2c2c2e);
-  --surface-3: light-dark(#ededf0, #3a3a3c);
-  --surface-4: light-dark(#e5e5ea, #48484a);
-  --inset: light-dark(#f0f0f3, #0d0d0e);
-  --overlay: light-dark(rgb(0 0 0 / 0.25), rgb(0 0 0 / 0.5));
+  /* Surfaces */
+  --paper: light-dark(#e6eefc, #141622);
+  --paper-2: light-dark(#d8e5fa, #181d2b);
+  --surface: light-dark(#f8faff, #1e2538);
+  --surface-3: light-dark(#cfe0fa, #28324c);
 
-  /* Hairlines (systemGray ramp); control-border keeps 3:1 for inputs, switches, checkboxes */
-  --line-subtle: light-dark(#eeeef0, #262628);
-  --line: light-dark(#e3e3e8, #38383a);
-  --line-strong: light-dark(#d1d1d6, #48484a);
-  --control-border: #8e8e93;
+  /* Ink */
+  --ink: light-dark(#141b2d, #f9fbff);
+  --ink-2: light-dark(#3b4a68, #c5d0e6);
+  --ink-3: light-dark(#4a5875, #a3b1c8);
+  --ink-4: light-dark(#687794, #7a88a4);
 
-  /* Labels: every text color meets 4.5:1 on the surfaces it sits on */
-  --text: light-dark(#1d1d1f, #f5f5f7);
-  --text-2: light-dark(#424245, #c7c7cc);
-  --text-3: light-dark(#636366, #a1a1a6);
-  --text-disabled: light-dark(#aeaeb2, #636366);
+  /* Lines */
+  --line: light-dark(rgb(49 64 91 / 0.12), rgb(255 255 255 / 0.09));
+  --line-2: light-dark(#647390, #7e8ca8);
 
-  /* Accent: Apple blue. #0071e3 carries white text at 4.7:1, which #007aff (4.0:1) cannot */
-  --accent: #0071e3;
-  --accent-hover: #0066cc;
-  --accent-press: #005bb5;
-  --on-accent: #ffffff;
-  --accent-text: light-dark(#0066cc, #2997ff);
-  --accent-subtle: light-dark(rgb(0 113 227 / 0.1), rgb(10 132 255 / 0.16));
-  --accent-line: light-dark(rgb(0 113 227 / 0.36), rgb(10 132 255 / 0.45));
-  --focus-ring: light-dark(#0071e3, #409cff);
-  --selection: light-dark(rgb(0 122 255 / 0.2), rgb(10 132 255 / 0.32));
+  /* Blue means interaction */
+  --blue: light-dark(#2358a6, #9fbff2);
+  --blue-press: light-dark(#1b4687, #82a7e2);
+  --blue-ink: light-dark(#2358a6, #9fbff2);
+  --blue-tint: light-dark(rgb(35 88 166 / 0.1), rgb(159 191 242 / 0.14));
+  --blue-tint-2: light-dark(rgb(35 88 166 / 0.16), rgb(159 191 242 / 0.22));
+  --on-blue: light-dark(#ffffff, #0a1a2b);
 
-  /* Status (semantic only): systemGreen, systemYellow, systemRed */
-  --success: light-dark(#1e7b34, #30d158);
-  --success-subtle: light-dark(rgb(52 199 89 / 0.12), rgb(48 209 88 / 0.14));
-  --success-line: light-dark(rgb(52 199 89 / 0.45), rgb(48 209 88 / 0.42));
-  --warning: light-dark(#b25000, #ffd60a);
-  /* Dark tints lean on systemOrange: yellow over gray turns olive */
-  --warning-subtle: light-dark(rgb(255 204 0 / 0.16), rgb(255 159 10 / 0.12));
-  --warning-line: light-dark(rgb(255 179 0 / 0.5), rgb(255 159 10 / 0.42));
-  --danger: light-dark(#d70015, #ff6961);
-  --danger-subtle: light-dark(rgb(255 59 48 / 0.08), rgb(255 69 58 / 0.14));
-  --danger-line: light-dark(rgb(255 59 48 / 0.38), rgb(255 69 58 / 0.42));
-  --danger-solid: #d70015;
+  /* Green success, red danger, warning unfinished or needs you */
+  --green: light-dark(#086644, #4adeac);
+  --green-tint: light-dark(rgb(8 102 68 / 0.1), rgb(74 222 172 / 0.14));
+  --red: light-dark(#b82828, #ff8585);
+  --red-tint: light-dark(rgb(184 40 40 / 0.1), rgb(255 133 133 / 0.14));
+  --warning: light-dark(#87520a, #f5c26b);
+  --warning-tint: light-dark(rgb(135 82 10 / 0.1), rgb(245 194 107 / 0.14));
 
-  /* Providers: systemOrange, systemTeal, systemPurple; always paired with a monogram and label */
-  --prov-claude: light-dark(#c93400, #ff9f0a);
-  --prov-claude-subtle: light-dark(rgb(255 149 0 / 0.12), rgb(255 159 10 / 0.14));
-  --prov-claude-line: light-dark(rgb(255 149 0 / 0.42), rgb(255 159 10 / 0.36));
-  --prov-codex: light-dark(#008299, #40c8e0);
-  --prov-codex-subtle: light-dark(rgb(48 176 199 / 0.12), rgb(64 200 224 / 0.14));
-  --prov-codex-line: light-dark(rgb(48 176 199 / 0.42), rgb(64 200 224 / 0.36));
-  --prov-agy: light-dark(#8944ab, #da8fff);
-  --prov-agy-subtle: light-dark(rgb(175 82 222 / 0.1), rgb(191 90 242 / 0.16));
-  --prov-agy-line: light-dark(rgb(175 82 222 / 0.34), rgb(191 90 242 / 0.4));
+  /* Night is inverse emphasis: toasts */
+  --night: light-dark(#141b2d, #181d2b);
+  --on-night: #f9fbff;
+  --on-night-2: #c5d0e6;
+  --link-on-night: #9fbff2;
 
-  /* Diff */
-  --diff-add-bg: light-dark(rgb(52 199 89 / 0.1), rgb(48 209 88 / 0.1));
-  --diff-add-gutter: light-dark(rgb(52 199 89 / 0.16), rgb(48 209 88 / 0.18));
-  --diff-add-word: light-dark(rgb(52 199 89 / 0.26), rgb(48 209 88 / 0.28));
-  --diff-add-fg: light-dark(#1e7b34, #30d158);
-  --diff-del-fg: light-dark(#d70015, #ff6961);
-  --diff-del-bg: light-dark(rgb(255 59 48 / 0.08), rgb(255 69 58 / 0.1));
-  --diff-del-gutter: light-dark(rgb(255 59 48 / 0.13), rgb(255 69 58 / 0.18));
-  --diff-del-word: light-dark(rgb(255 59 48 / 0.22), rgb(255 69 58 / 0.28));
-  --diff-hunk: light-dark(rgb(0 122 255 / 0.07), rgb(10 132 255 / 0.12));
+  --scrim: light-dark(rgb(20 27 45 / 0.4), rgb(0 0 0 / 0.6));
+  --focus: var(--blue);
 
-  /* Syntax: Xcode's default light and dark themes */
+  /* Identity gradients name voices. Text on them is --on-grad. */
+  --voice-claude: linear-gradient(135deg, #f08a63, #f8c1a8);
+  --voice-codex: linear-gradient(135deg, #7fb1f7, #cfe3fe);
+  --voice-antigravity: linear-gradient(135deg, #9aaaf0, #d3dbfb);
+  --voice-opencode: linear-gradient(135deg, #6fcfb0, #c9f0e2);
+  --voice-qwen: linear-gradient(135deg, #e3b866, #f6e3b8);
+  --voice-custom: linear-gradient(135deg, #9aa8bf, #d9e0ec);
+  --voice-claude-solid: #f08a63;
+  --voice-codex-solid: #7fb1f7;
+  --voice-antigravity-solid: #9aaaf0;
+  --voice-opencode-solid: #6fcfb0;
+  --voice-qwen-solid: #e3b866;
+  --voice-custom-solid: #9aa8bf;
+  --on-grad: #191919;
+
+  /* Depth. Dark keeps surfaces apart by colour, so resting cards cast nothing. */
+  --shadow-raised: 0 1px 2px light-dark(rgb(10 26 43 / 0.04), transparent);
+  --shadow-float: 0 8px 24px light-dark(rgb(10 26 43 / 0.08), rgb(0 0 0 / 0.45));
+  --shadow-sheet: 0 24px 64px -16px light-dark(rgb(10 26 43 / 0.18), rgb(0 0 0 / 0.6));
+}
+
+/* ------------------------------------------------------------------ */
+/* App tokens: the names the stylesheets use, valued from v2          */
+/* ------------------------------------------------------------------ */
+:root {
+  /* Surfaces: bg is the page; surface-1 sidebar and panels; 2 cards and controls; 3 hover; 4 pressed */
+  --bg: var(--paper);
+  --surface-1: var(--surface);
+  --surface-2: var(--surface);
+  /* surface-3 is the v2 strong inset above */
+  --surface-4: light-dark(#bcd2f4, #34405f);
+  --inset: var(--paper-2);
+  --overlay: var(--scrim);
+
+  /* Hairlines; control-border keeps 3:1 for inputs, switches, checkboxes */
+  --line-subtle: var(--line);
+  /* line-strong is the v2 hairline at twice the strength: buttons, bars and dividers that must read */
+  --line-strong: light-dark(rgb(49 64 91 / 0.24), rgb(255 255 255 / 0.18));
+  --control-border: var(--line-2);
+
+  /* Labels: every text color meets 4.5:1 on the surfaces it sits on, except disabled */
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --text-disabled: var(--ink-4);
+
+  /* Accent: v2 blue */
+  --accent: var(--blue);
+  --accent-hover: var(--blue-press);
+  --accent-press: var(--blue-press);
+  --on-accent: var(--on-blue);
+  --accent-text: var(--blue-ink);
+  --accent-subtle: var(--blue-tint);
+  --accent-line: light-dark(rgb(35 88 166 / 0.36), rgb(159 191 242 / 0.45));
+  --focus-ring: var(--focus);
+  --selection: light-dark(rgb(35 88 166 / 0.2), rgb(159 191 242 / 0.32));
+
+  /* Status (semantic only) */
+  --success: var(--green);
+  --success-subtle: var(--green-tint);
+  --success-line: light-dark(rgb(8 102 68 / 0.45), rgb(74 222 172 / 0.42));
+  --warning-subtle: var(--warning-tint);
+  --warning-line: light-dark(rgb(135 82 10 / 0.45), rgb(245 194 107 / 0.42));
+  --danger: var(--red);
+  --danger-subtle: var(--red-tint);
+  --danger-line: light-dark(rgb(184 40 40 / 0.4), rgb(255 133 133 / 0.42));
+  /* A solid fill carrying white text in both themes: v2 light red, 6.2:1 on white */
+  --danger-solid: #b82828;
+
+  /*
+    Providers: the v2 voice hues, always paired with a monogram and label. They carry text (the
+    monogram, the terminal's ANSI colours), so light takes a darker step of the same hue to keep
+    4.5:1; dark uses the voice colour itself.
+  */
+  --prov-claude: light-dark(#a8421a, var(--voice-claude-solid));
+  --prov-claude-subtle: light-dark(rgb(240 138 99 / 0.2), rgb(240 138 99 / 0.16));
+  --prov-claude-line: light-dark(rgb(240 138 99 / 0.6), rgb(240 138 99 / 0.4));
+  --prov-codex: light-dark(#1f5fb0, var(--voice-codex-solid));
+  --prov-codex-subtle: light-dark(rgb(127 177 247 / 0.22), rgb(127 177 247 / 0.16));
+  --prov-codex-line: light-dark(rgb(127 177 247 / 0.65), rgb(127 177 247 / 0.4));
+  --prov-agy: light-dark(#4a55b8, var(--voice-antigravity-solid));
+  --prov-agy-subtle: light-dark(rgb(154 170 240 / 0.22), rgb(154 170 240 / 0.16));
+  --prov-agy-line: light-dark(rgb(154 170 240 / 0.65), rgb(154 170 240 / 0.4));
+
+  /* Diff: added reads green, removed reads red (the colorblind palette is in Diff.css) */
+  --diff-add-bg: var(--green-tint);
+  --diff-add-gutter: light-dark(rgb(8 102 68 / 0.16), rgb(74 222 172 / 0.2));
+  --diff-add-word: light-dark(rgb(8 102 68 / 0.26), rgb(74 222 172 / 0.3));
+  --diff-add-fg: var(--green);
+  --diff-del-fg: var(--red);
+  --diff-del-bg: var(--red-tint);
+  --diff-del-gutter: light-dark(rgb(184 40 40 / 0.16), rgb(255 133 133 / 0.2));
+  --diff-del-word: light-dark(rgb(184 40 40 / 0.26), rgb(255 133 133 / 0.3));
+  --diff-hunk: var(--blue-tint);
+
+  /* Syntax: Xcode's default light and dark themes; only the light comment is deepened so it
+     keeps 4.5:1 on the code background (--inset) */
   --syn-keyword: light-dark(#9b2393, #ff7ab2);
   --syn-string: light-dark(#c41a16, #ff8170);
   --syn-number: light-dark(#1c00cf, #d9c97c);
-  --syn-comment: light-dark(#5d6c79, #7f8c98);
+  --syn-comment: light-dark(#52616e, #7f8c98);
   --syn-fn: light-dark(#326d74, #67b7a4);
   --syn-type: light-dark(#0b4f79, #dabaff);
   --syn-punct: light-dark(#424245, #c7c7cc);
 
-  /* Glass materials (web approximation): chrome sits beside content, float hovers over it */
-  --material-chrome: light-dark(rgb(245 245 247 / 0.8), rgb(36 36 38 / 0.72));
-  --material-float: light-dark(rgb(255 255 255 / 0.78), rgb(44 44 46 / 0.78));
-  --material-line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.12));
-  --highlight: light-dark(rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.06));
+  /* Materials: solid. Chrome and floating layers are the raised surface, with no transparency. */
+  --material-chrome: var(--surface);
+  --material-float: var(--surface);
+  --material-line: var(--line);
+  --highlight: transparent;
 
   /* Elevation: floating layers only. Flat surfaces use hairlines. */
-  --shadow-color: light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.45));
-  --shadow-color-soft: light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3));
+  --shadow-color: light-dark(rgb(10 26 43 / 0.08), rgb(0 0 0 / 0.45));
+  --shadow-color-soft: light-dark(rgb(10 26 43 / 0.04), rgb(0 0 0 / 0.3));
   --shadow-ring: 0 0 0 1px var(--line-strong);
-  --shadow-pop:
-    0 0 0 1px var(--material-line), 0 10px 30px var(--shadow-color),
-    0 1px 3px var(--shadow-color-soft);
-  --shadow-dialog:
-    0 0 0 1px var(--material-line), 0 24px 64px var(--shadow-color),
-    0 2px 8px var(--shadow-color-soft);
+  --shadow-pop: var(--shadow-float);
+  --shadow-dialog: var(--shadow-sheet);
   --inner-highlight: inset 0 1px 0 var(--highlight);
-  --image-outline: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
-  --meter-track: light-dark(#e5e5ea, #3a3a3c);
-  --meter-fill: light-dark(#636366, #aeaeb2);
-}
-
-/* Apple's rule: when the OS asks for less transparency or more contrast, glass becomes solid */
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root {
-    --material-chrome: var(--surface-1);
-    --material-float: var(--surface-2);
-    --material-filter: none;
-  }
+  --image-outline: var(--line);
+  --meter-track: var(--surface-3);
+  --meter-fill: var(--blue);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -237,6 +313,9 @@
     --dur-fast: 0.01ms;
     --dur-base: 0.01ms;
     --dur-slow: 0.01ms;
+    --dur-press: 0.01ms;
+    --dur-hover: 0.01ms;
+    --dur-sheet: 0.01ms;
     /* Preferences sets --panel-motion-ms inline, so this must win outright */
     --panel-motion-ms: 0.01ms !important;
   }

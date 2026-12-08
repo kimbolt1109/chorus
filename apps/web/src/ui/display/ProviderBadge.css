@@ -38,7 +38,7 @@
   width: 22px;
   height: 22px;
   border: 1px solid var(--p-line);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: var(--p-bg);
   color: var(--p);
   font: 700 var(--fs-1) / 1 var(--font-mono);
@@ -55,7 +55,7 @@
 .prov--lg .prov__mark {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 14px;
 }
 
@@ -72,6 +72,6 @@
 .prov--quiet .prov__mark {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-1);
 }

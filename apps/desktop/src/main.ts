@@ -31,7 +31,7 @@ import { createWindowStateStore, type WindowState, type WindowStateStore } from 
 export const DESKTOP_APP_NAME = "Chorus";
 
 /** The page background (--bg) in each appearance, shown until the first paint. */
-const WINDOW_BACKGROUND = { dark: "#161617", light: "#ffffff" } as const;
+const WINDOW_BACKGROUND = { dark: "#141622", light: "#e6eefc" } as const;
 const MIN_WINDOW_WIDTH = 900;
 const MIN_WINDOW_HEIGHT = 600;
 const BOUNDS_SAVE_DEBOUNCE_MS = 200;

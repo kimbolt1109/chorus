@@ -158,14 +158,14 @@ describe("desktop main composition root", () => {
       "C:/dist/preload.cjs",
     );
     expect(opts.title).toBe("Chorus");
-    expect(opts.backgroundColor).toBe("#161617");
+    expect(opts.backgroundColor).toBe("#141622");
     expect(
       createBrowserWindowOptions(
         { width: 1440, height: 900, maximized: false },
         "C:/dist/preload.cjs",
         false,
       ).backgroundColor,
-    ).toBe("#ffffff");
+    ).toBe("#e6eefc");
     expect(opts.show).toBe(false);
     expect(opts.webPreferences).toEqual({
       preload: "C:/dist/preload.cjs",
