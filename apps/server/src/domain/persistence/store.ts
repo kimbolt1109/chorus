@@ -1,4 +1,5 @@
 import type {
+  BackendCli,
   HumanQuestion,
   Project,
   RequestState,
@@ -10,12 +11,14 @@ import type {
   TeamMessage,
   TeamRun,
   TeamTask,
+  Timer,
   TurnItem,
   WorkflowDefinition,
   WorkflowRun,
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { StoredBackend, StoredBackendSelection } from "@/domain/backends/storedBackend.js";
 import type {
   ExternalUsageRow,
   ExternalUsageSource,
@@ -190,6 +193,34 @@ export interface Store extends StoreReader {
   listExternalUsage(sinceIso: string | null): ExternalUsageRow[];
   getUsageFileCursor(source: ExternalUsageSource, path: string): UsageFileCursor | null;
   saveUsageFileCursor(source: ExternalUsageSource, cursor: UsageFileCursor): void;
+
+  /** Remembers that Chorus started this session. Recording the same session again changes nothing. */
+  recordProviderSession(entry: {
+    source: ExternalUsageSource;
+    sessionId: string;
+    threadId: string;
+    at: string;
+  }): void;
+  listProviderSessionIds(source: ExternalUsageSource): string[];
+  /** When the first session was recorded, or null when none was. */
+  earliestProviderSessionAt(): string | null;
+
+  /** Oldest first. */
+  listBackends(): StoredBackend[];
+  getBackend(id: string): StoredBackend | null;
+  /** Inserts, or replaces the backend with the same id. */
+  saveBackend(backend: StoredBackend): void;
+  /** Also puts every tool that selected this backend back on its official account. */
+  removeBackend(id: string): void;
+  getBackendSelection(cli: BackendCli): StoredBackendSelection | null;
+  saveBackendSelection(selection: StoredBackendSelection): void;
+
+  /** Oldest first. */
+  listTimers(): Timer[];
+  getTimer(id: string): Timer | null;
+  /** Inserts, or replaces the timer with the same id. */
+  saveTimer(timer: Timer): void;
+  removeTimer(id: string): void;
 
   close(): void;
 }

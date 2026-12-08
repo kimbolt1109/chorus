@@ -195,6 +195,52 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (source, path)
   );
   `,
+  `
+  CREATE TABLE provider_sessions (
+    source TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    PRIMARY KEY (source, session_id)
+  );
+  CREATE INDEX provider_sessions_by_time ON provider_sessions (first_seen_at);
+
+  CREATE TABLE backends (
+    id TEXT PRIMARY KEY,
+    cli TEXT NOT NULL,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    max_context_length INTEGER,
+    options TEXT NOT NULL,
+    token_cipher TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX backends_by_created ON backends (created_at);
+
+  CREATE TABLE backend_selections (
+    cli TEXT PRIMARY KEY,
+    mode TEXT NOT NULL,
+    backend_id TEXT,
+    official_snapshot TEXT,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE timers (
+    id TEXT PRIMARY KEY,
+    message TEXT NOT NULL,
+    targets TEXT NOT NULL,
+    "trigger" TEXT NOT NULL,
+    state TEXT NOT NULL,
+    fire_at TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    deliveries TEXT NOT NULL,
+    error TEXT
+  );
+  CREATE INDEX timers_by_created ON timers (created_at);
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {
