@@ -241,6 +241,23 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX timers_by_created ON timers (created_at);
   `,
+  `
+  CREATE TABLE councils (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    state_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX councils_by_created ON councils (created_at);
+
+  CREATE TABLE council_events (
+    council_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    event_json TEXT NOT NULL,
+    PRIMARY KEY (council_id, seq)
+  );
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {
