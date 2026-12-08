@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Usage · Chorus</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="./components.css" />
+  </head>
+  <body data-page="usage">
+    <div class="app">
+      <aside class="rail" id="rail" aria-label="Chorus"></aside>
+      <main class="main">
+        <div class="topbar">
+          <button class="search">
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>Search or run a command</span><span class="spacer"></span
+            ><span class="kbd">Ctrl K</span>
+          </button>
+        </div>
+        <div class="page">
+          <div class="page__inner">
+            <div class="pagehead">
+              <h1 class="thread__title">Usage</h1>
+              <div class="seg" role="group" aria-label="Period">
+                <button class="seg__item">Today</button>
+                <button class="seg__item" aria-pressed="true">7 days</button>
+                <button class="seg__item">30 days</button>
+                <button class="seg__item">90 days</button>
+                <button class="seg__item">All</button>
+              </div>
+            </div>
+
+            <section class="hero-card" aria-label="Everything on this PC">
+              <div class="eyebrow">Everything on this PC, last 7 days</div>
+              <div class="hero-card__row">
+                <div class="bignum">412,600,000 <span class="bignum__unit">tokens</span></div>
+                <div class="bignum">$1,284.00 <span class="bignum__unit">at API prices</span></div>
+              </div>
+              <div class="hero-card__parts">
+                <span class="chip chip--blue">34% through Chorus</span>
+                <span class="chip">96 sessions</span>
+                <span class="chip">in 18,200,000</span>
+                <span class="chip">out 4,100,000</span>
+                <span class="chip">cache read 382,000,000</span>
+                <span class="chip">cache write 8,300,000</span>
+              </div>
+            </section>
+
+            <section class="card block" aria-labelledby="by-tool">
+              <h2 class="block__head" id="by-tool">By tool</h2>
+              <div class="tool">
+                <span class="voice voice--lg voice--claude">Cl</span>
+                <div>
+                  <div class="tool__name">Claude Code</div>
+                  <div class="share">
+                    <div class="tool__sub">41% through Chorus · 61 sessions</div>
+                    <div class="share__track">
+                      <div class="share__fill" style="width: 41%"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="num">301,200,000</div>
+                <div class="num num--soft">$1,012.00</div>
+                <div class="tool__limits">
+                  <span class="chip">5-hour 62%, resets 14:20</span
+                  ><span class="chip">week 38%</span>
+                </div>
+              </div>
+              <div class="tool">
+                <span class="voice voice--lg voice--codex">Cx</span>
+                <div>
+                  <div class="tool__name">Codex</div>
+                  <div class="share">
+                    <div class="tool__sub">22% through Chorus · 24 sessions</div>
+                    <div class="share__track">
+                      <div class="share__fill" style="width: 22%"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="num">88,000,000</div>
+                <div class="num num--soft">$214.00</div>
+                <div class="tool__limits">
+                  <span class="chip">5-hour 12%</span
+                  ><span class="chip chip--warn">week runs out Wednesday</span>
+                </div>
+              </div>
+              <div class="tool">
+                <span class="voice voice--lg voice--opencode">Oc</span>
+                <div>
+                  <div class="tool__name">OpenCode</div>
+                  <div class="share">
+                    <div class="tool__sub">9% through Chorus · 11 sessions</div>
+                    <div class="share__track">
+                      <div class="share__fill" style="width: 9%"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="num">23,400,000</div>
+                <div class="num num--soft">$58.00</div>
+                <div class="tool__limits"></div>
+              </div>
+              <div class="tool">
+                <span class="voice voice--lg voice--antigravity">Ag</span>
+                <div>
+                  <div class="tool__name">Antigravity</div>
+                  <div class="tool__sub">Keeps no records: only what ran through Chorus</div>
+                </div>
+                <div class="num">1,900,000</div>
+                <div class="num num--soft"></div>
+                <div class="tool__limits">
+                  <span class="chip chip--warn">Gemini pool 84%, resets in 3h</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="card block" aria-labelledby="by-day">
+              <h2 class="block__head" id="by-day">
+                By day
+                <span class="legend"
+                  ><span
+                    ><span class="legend__dot" style="background: var(--voice-claude-solid)"></span
+                    >Claude Code</span
+                  ><span
+                    ><span class="legend__dot" style="background: var(--voice-codex-solid)"></span
+                    >Codex</span
+                  ><span
+                    ><span
+                      class="legend__dot"
+                      style="background: var(--voice-opencode-solid)"
+                    ></span
+                    >OpenCode</span
+                  ></span
+                >
+              </h2>
+              <div
+                class="chart"
+                role="img"
+                aria-label="Tokens per day for the last 7 days, by tool"
+              >
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 38%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 12%"></div>
+                  <div class="chart__seg chart__seg--opencode" style="height: 4%"></div>
+                </div>
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 62%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 18%"></div>
+                  <div class="chart__seg chart__seg--opencode" style="height: 6%"></div>
+                </div>
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 21%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 5%"></div>
+                </div>
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 44%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 22%"></div>
+                  <div class="chart__seg chart__seg--opencode" style="height: 3%"></div>
+                </div>
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 57%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 9%"></div>
+                  <div class="chart__seg chart__seg--opencode" style="height: 8%"></div>
+                </div>
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 70%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 16%"></div>
+                  <div class="chart__seg chart__seg--opencode" style="height: 5%"></div>
+                </div>
+                <div class="chart__day">
+                  <div class="chart__seg chart__seg--claude" style="height: 33%"></div>
+                  <div class="chart__seg chart__seg--codex" style="height: 7%"></div>
+                </div>
+              </div>
+              <div class="chart__labels">
+                <span>Wed 3</span><span>Thu 4</span><span>Fri 5</span><span>Sat 6</span
+                ><span>Sun 7</span><span>Mon 8</span><span>Today</span>
+              </div>
+            </section>
+
+            <div class="cols-2">
+              <section class="card block" aria-labelledby="by-model">
+                <h2 class="block__head" id="by-model">By model</h2>
+                <div class="kv">
+                  <code>claude-opus-5-5</code><span class="num">248,700,000</span
+                  ><span class="num num--soft">$902.00</span>
+                </div>
+                <div class="kv">
+                  <code>gpt-6.2-sol</code><span class="num">88,000,000</span
+                  ><span class="num num--soft">$214.00</span>
+                </div>
+                <div class="kv">
+                  <code>claude-sonnet-5-5</code><span class="num">52,500,000</span
+                  ><span class="num num--soft">$110.00</span>
+                </div>
+                <div class="kv">
+                  <code>deepseek-v4.1-flash</code><span class="num">23,400,000</span
+                  ><button class="btn btn--quiet btn--chip">Set a price</button>
+                </div>
+              </section>
+              <section class="card block" aria-labelledby="by-project">
+                <h2 class="block__head" id="by-project">By project</h2>
+                <div class="kv">
+                  <span>chorus</span><span class="num">196,300,000</span
+                  ><span class="num num--soft">$611.00</span>
+                </div>
+                <div class="kv">
+                  <span>ledgerline</span><span class="num">104,900,000</span
+                  ><span class="num num--soft">$342.00</span>
+                </div>
+                <div class="kv">
+                  <span>Trim</span><span class="num">71,200,000</span
+                  ><span class="num num--soft">$229.00</span>
+                </div>
+                <div class="kv">
+                  <span>Other folders</span><span class="num">40,200,000</span
+                  ><span class="num num--soft">$102.00</span>
+                </div>
+              </section>
+            </div>
+
+            <button class="sources" aria-expanded="false">
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+              Where these numbers come from · last read 2 minutes ago
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
+    <script src="./frame.js"></script>
+  </body>
+</html>
