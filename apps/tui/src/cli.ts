@@ -1,0 +1,327 @@
+import {
+  CouncilFormatSchema,
+  type CouncilFormat,
+  type ProviderEntry,
+  type ShellSnapshot,
+} from "@chorus/core";
+
+import { formatCouncilOutput, formatStatusOutput, formatUsageGuide } from "@/cliFormat.js";
+import {
+  createUrielClient,
+  type HealthStatus,
+  type UrielClient,
+  type UrielClientOptions,
+} from "@/client/urielClient.js";
+import { normalizeServerUrl, type TuiConfig } from "@/config.js";
+import { attachTui, createTuiApp, type AttachTuiOptions, type AttachTuiResult } from "@/tuiApp.js";
+
+export { formatCouncilOutput, formatStatusOutput, formatUsageGuide };
+
+export const ATTACH_TARGETS = ["opencode", "claude", "codex", "qwen", "hermes"] as const;
+export type AttachTarget = (typeof ATTACH_TARGETS)[number];
+
+export interface CliGlobalOptions {
+  readonly serverUrlOverride?: string;
+  readonly tokenOverride?: string;
+  readonly noColor?: boolean;
+}
+
+export type ParsedCliCommand =
+  | { readonly kind: "help" }
+  | ({ readonly kind: "tui" } & CliGlobalOptions)
+  | ({ readonly kind: "status" } & CliGlobalOptions)
+  | ({
+      readonly kind: "council";
+      readonly prompt: string;
+      readonly format: CouncilFormat;
+      readonly groupId?: string;
+    } & CliGlobalOptions)
+  | ({
+      readonly kind: "attach";
+      readonly target: AttachTarget;
+      readonly args: readonly string[];
+    } & CliGlobalOptions);
+
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CliUsageError";
+  }
+}
+
+export interface CliDeps {
+  readonly createClient?: (options: UrielClientOptions) => UrielClient;
+  readonly attachFn?: (
+    command: string,
+    args?: readonly string[],
+    options?: AttachTuiOptions,
+  ) => Promise<AttachTuiResult>;
+  readonly runTui?: (config: TuiConfig, client: UrielClient) => Promise<void>;
+  readonly stdout?: Pick<NodeJS.WriteStream, "write">;
+  readonly stderr?: Pick<NodeJS.WriteStream, "write">;
+  readonly statusTimeoutMs?: number;
+}
+
+function takeFlagValue(argv: readonly string[], index: number, flag: string): string {
+  const value = argv[index + 1];
+  if (value === undefined || value.startsWith("-")) {
+    throw new CliUsageError(`Missing value for ${flag}`);
+  }
+  return value;
+}
+
+/** Parses CLI arguments for `uriel` commands cleanly without external dependencies. */
+export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
+  const positionals: string[] = [];
+  let serverUrlOverride: string | undefined;
+  let tokenOverride: string | undefined;
+  let noColor: boolean | undefined;
+  let formatRaw: string | undefined;
+  let groupId: string | undefined;
+  let attachPassthrough: string[] | null = null;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (attachPassthrough !== null) {
+      attachPassthrough.push(arg);
+      continue;
+    }
+    if (arg === "--" && positionals[0] === "attach") {
+      attachPassthrough = [];
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") return { kind: "help" };
+    if (arg === "--no-color") {
+      noColor = true;
+      continue;
+    }
+    if (arg === "--url") {
+      serverUrlOverride = normalizeServerUrl(takeFlagValue(argv, i, "--url"));
+      i += 1;
+      continue;
+    }
+    if (arg === "--token") {
+      tokenOverride = takeFlagValue(argv, i, "--token");
+      i += 1;
+      continue;
+    }
+    if (arg === "--format") {
+      formatRaw = takeFlagValue(argv, i, "--format");
+      i += 1;
+      continue;
+    }
+    if (arg === "--group") {
+      groupId = takeFlagValue(argv, i, "--group");
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("-") && positionals[0] !== "attach") {
+      throw new CliUsageError(`Unknown option: ${arg}`);
+    }
+    positionals.push(arg);
+  }
+
+  const globals: CliGlobalOptions = {
+    ...(serverUrlOverride !== undefined ? { serverUrlOverride } : {}),
+    ...(tokenOverride !== undefined ? { tokenOverride } : {}),
+    ...(noColor !== undefined ? { noColor } : {}),
+  };
+
+  const command = positionals[0] ?? "tui";
+  const rest = positionals.slice(1);
+
+  if (command === "tui") {
+    if (rest.length > 0) throw new CliUsageError(`Unexpected argument for tui: ${rest.join(" ")}`);
+    return { kind: "tui", ...globals };
+  }
+
+  if (command === "status") {
+    if (rest.length > 0) {
+      throw new CliUsageError(`Unexpected argument for status: ${rest.join(" ")}`);
+    }
+    return { kind: "status", ...globals };
+  }
+
+  if (command === "fugu" || command === "council") {
+    const defaultFormat: CouncilFormat = command === "fugu" ? "fugu" : "council";
+    const parsedFormat = CouncilFormatSchema.safeParse(formatRaw ?? defaultFormat);
+    if (!parsedFormat.success) {
+      throw new CliUsageError(
+        `Invalid --format "${formatRaw}"; expected quick_poll | council | debate | fugu`,
+      );
+    }
+    const prompt = rest.join(" ").trim();
+    if (prompt === "") throw new CliUsageError(`Usage: uriel ${command} "<prompt>"`);
+    return {
+      kind: "council",
+      prompt,
+      format: parsedFormat.data,
+      ...(groupId !== undefined ? { groupId } : {}),
+      ...globals,
+    };
+  }
+
+  if (command === "attach") {
+    const target = rest[0];
+    if (target === undefined || !ATTACH_TARGETS.includes(target as AttachTarget)) {
+      throw new CliUsageError(`Usage: uriel attach <${ATTACH_TARGETS.join("|")}>`);
+    }
+    return {
+      kind: "attach",
+      target: target as AttachTarget,
+      args: [...rest.slice(1), ...(attachPassthrough ?? [])],
+      ...globals,
+    };
+  }
+
+  throw new CliUsageError(`Unknown command "${command}". Run "uriel --help" for usage.`);
+}
+
+function modelIdForCouncil(format: CouncilFormat): string {
+  switch (format) {
+    case "quick_poll":
+      return "uriel/quick-poll";
+    case "council":
+      return "uriel/council";
+    case "debate":
+      return "uriel/debate";
+    case "fugu":
+      return "uriel/fugu";
+  }
+}
+
+async function fetchShellProviders(
+  client: UrielClient,
+  timeoutMs: number,
+): Promise<readonly ProviderEntry[]> {
+  try {
+    await client.connect();
+  } catch {
+    return [];
+  }
+  return await new Promise<readonly ProviderEntry[]>((resolve) => {
+    let settled = false;
+    let unsub: (() => void) | null = null;
+    const finish = (providers: readonly ProviderEntry[]): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsub?.();
+      client.close();
+      resolve(providers);
+    };
+    const timer = setTimeout(() => finish([]), timeoutMs);
+    timer.unref?.();
+    unsub = client.subscribe<ShellSnapshot>(
+      { kind: "shell" },
+      {
+        onSnapshot: (snap) => finish(snap.providers ?? []),
+        onEvent: () => {},
+        onEnd: () => finish([]),
+      },
+    );
+  });
+}
+
+/** Executes the parsed CLI command and returns a process exit code. */
+export async function runCli(
+  argv: readonly string[],
+  baseConfig: TuiConfig,
+  deps: CliDeps = {},
+): Promise<number> {
+  const stdout = deps.stdout ?? process.stdout;
+  const stderr = deps.stderr ?? process.stderr;
+  const clientFactory = deps.createClient ?? createUrielClient;
+  const attachFn = deps.attachFn ?? attachTui;
+
+  let cmd: ParsedCliCommand;
+  try {
+    cmd = parseCliArgs(argv);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    stderr.write(`${message}\n\n${formatUsageGuide()}\n`);
+    return 2;
+  }
+
+  if (cmd.kind === "help") {
+    stdout.write(`${formatUsageGuide()}\n`);
+    return 0;
+  }
+
+  const effectiveConfig: TuiConfig = {
+    serverUrl: cmd.serverUrlOverride ?? baseConfig.serverUrl,
+    sessionToken: cmd.tokenOverride ?? baseConfig.sessionToken,
+    noColor: cmd.noColor ?? baseConfig.noColor,
+    env: baseConfig.env,
+  };
+
+  if (cmd.kind === "attach") {
+    try {
+      const result = await attachFn(cmd.target, cmd.args, { env: effectiveConfig.env });
+      return result.exitCode ?? 0;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      stderr.write(`Failed to attach ${cmd.target}: ${msg}\n`);
+      return 1;
+    }
+  }
+
+  const client = clientFactory({
+    serverUrl: effectiveConfig.serverUrl,
+    sessionToken: effectiveConfig.sessionToken,
+    autoReconnect: cmd.kind === "tui",
+  });
+
+  if (cmd.kind === "status") {
+    let health: HealthStatus | null = null;
+    let healthError: string | undefined;
+    try {
+      health = await client.health();
+    } catch (error) {
+      healthError = error instanceof Error ? error.message : String(error);
+    }
+    const [providers, models] = await Promise.all([
+      health !== null
+        ? fetchShellProviders(client, deps.statusTimeoutMs ?? 1_500)
+        : Promise.resolve([]),
+      health !== null ? client.listOpenAiModels().catch(() => []) : Promise.resolve([]),
+    ]);
+    stdout.write(
+      `${formatStatusOutput({
+        serverUrl: effectiveConfig.serverUrl,
+        health,
+        healthError,
+        providers,
+        models,
+        noColor: effectiveConfig.noColor,
+      })}\n`,
+    );
+    return health !== null && health.ok ? 0 : 1;
+  }
+
+  if (cmd.kind === "council") {
+    try {
+      const response = await client.runFuguCompletion({
+        model: modelIdForCouncil(cmd.format),
+        messages: [{ role: "user", content: cmd.prompt }],
+        stream: false,
+        ...(cmd.groupId !== undefined ? { uriel_group_id: cmd.groupId } : {}),
+      });
+      stdout.write(`${formatCouncilOutput(response, cmd.format, effectiveConfig.noColor)}\n`);
+      return 0;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      stderr.write(`Council request failed: ${msg}\n`);
+      return 1;
+    }
+  }
+
+  if (deps.runTui !== undefined) {
+    await deps.runTui(effectiveConfig, client);
+    return 0;
+  }
+
+  const app = createTuiApp({ config: effectiveConfig, client, attachFn });
+  await app.run();
+  return 0;
+}
