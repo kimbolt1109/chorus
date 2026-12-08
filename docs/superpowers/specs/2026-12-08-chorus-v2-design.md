@@ -1170,8 +1170,12 @@ Additions that Switchboard does not have:
 1. Tokens are stored encrypted for the current Windows user (DPAPI). They never appear in logs,
    events, error messages, the shell snapshot or anything sent to a paired device. Every result
    carries a masked token. Reveal works only from the host itself.
-2. Writing a tool's settings file follows Switchboard's rules exactly: only the keys it owns,
-   everything else preserved byte for byte, atomic rename, one backup before the first change.
+2. Writing a tool's settings file follows Switchboard's rules exactly: it changes only the keys it
+   owns, and every other key and value is kept. The JSON files (Claude, Qwen) are written back in
+   two-space form with Unix line endings, as Switchboard does; the TOML and JSONC files (Codex,
+   OpenCode) are edited in place, so their comments and layout stay. The write is an atomic rename
+   with one backup before the first change. A byte-order mark at the start of a file is removed
+   before patching and not written back.
 3. The pure patchers (`claudeConfig`, `codexConfig`, `opencodeConfig`, `qwenConfig`, `validation`)
    and their tests are copied from the owner's `@switchboard/core` into
    `apps/server/src/domain/backends/` and adapted to this repo's module rules. The adapters go in
@@ -1191,7 +1195,8 @@ Chorus manages its backend but does not run it.
 ### 19.5 Proof
 
 The copied unit tests pass in place; an integration test saves, tests, selects and removes a
-backend against temporary home folders and checks the files byte for byte around the owned keys; a
+backend against temporary home folders and checks that every key the patcher does not own keeps its
+value, and that comments in the TOML and JSONC files survive; a
 test that no RPC result, event or log line contains a token; a session test per tool that the
 backend reaches the started process.
 
