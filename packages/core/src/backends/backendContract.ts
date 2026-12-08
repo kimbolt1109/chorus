@@ -104,6 +104,11 @@ export const BackendRpc = {
     z.object({ cli: BackendCliSchema, backendId: z.string().nullable() }),
     BackendCliOverviewSchema,
   ],
+  /** Opens a terminal that runs the tool's own sign-in for its official account. */
+  "backends.signIn": [
+    z.object({ cli: BackendCliSchema }),
+    z.object({ launched: z.boolean(), message: z.string() }),
+  ],
   "backends.importSwitchboard": [
     z.object({}),
     z.object({ imported: z.number().int().nonnegative(), skipped: z.number().int().nonnegative() }),
