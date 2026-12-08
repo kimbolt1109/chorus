@@ -1,6 +1,6 @@
 {
-  "name": "Chorus",
-  "short_name": "Chorus",
+  "name": "Uriel",
+  "short_name": "Uriel",
   "description": "Local multi-provider coding agent workspace.",
   "start_url": "/",
   "scope": "/",
@@ -28,7 +28,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "/chorus.svg",
+      "src": "/uriel.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

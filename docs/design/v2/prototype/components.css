@@ -1,4 +1,4 @@
-/* Chorus v2 prototype components. Values come from ../tokens.css and ../LEDGER.md only. */
+/* Uriel v2 prototype components. Values come from ../tokens.css and ../LEDGER.md only. */
 @font-face {
   font-family: "Manrope";
   src: url("./fonts/manrope-latin-wght-normal.woff2") format("woff2");
@@ -142,40 +142,42 @@ p {
   background: var(--warning);
 }
 
-/* The mark: three bars, a living character with a job */
+/* The mark: Uriel 7x7 dot-character archangel halo emblem */
 .mark {
   flex: none;
   width: 28px;
   height: 28px;
-  color: var(--blue);
+  border-radius: 50%;
 }
 .mark--sm {
   width: 16px;
   height: 16px;
 }
-.mark rect {
+.mark circle {
   transform-box: fill-box;
-  transform-origin: 50% 100%;
+  transform-origin: center;
 }
-.mark--speak rect {
+.mark--speak circle {
   animation: speak 900ms var(--ease-in-out-soft) infinite alternate;
 }
-.mark--speak rect:nth-child(2) {
+.mark--speak circle:nth-child(2n) {
   animation-delay: -300ms;
 }
-.mark--speak rect:nth-child(3) {
+.mark--speak circle:nth-child(3n) {
   animation-delay: -600ms;
 }
 @keyframes speak {
   from {
-    transform: scaleY(0.45);
+    opacity: 0.72;
+    transform: scale(0.9);
   }
   to {
-    transform: scaleY(1);
+    opacity: 1;
+    transform: scale(1.06);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mark--speak rect {
+  .mark--speak circle {
     animation: none;
   }
 }
@@ -188,13 +190,20 @@ p {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  color: var(--on-grad);
-  font: 800 10px/1 var(--font-sans);
+  overflow: hidden;
+}
+.voice--sm {
+  width: 18px;
+  height: 18px;
 }
 .voice--lg {
   width: 32px;
   height: 32px;
-  font-size: 12px;
+}
+.voice__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 .voice--claude {
   background: var(--voice-claude);

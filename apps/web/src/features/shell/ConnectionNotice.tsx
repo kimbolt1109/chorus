@@ -4,8 +4,8 @@ import { useConnectionState } from "@/features/sync/useConnectionState";
 import { Icon } from "@/ui/icons/Icon";
 
 const messages = {
-  reconnecting: "Reconnecting to Chorus…",
-  unauthorized: "Reopen Chorus from its launcher",
+  reconnecting: "Reconnecting to Uriel…",
+  unauthorized: "Reopen Uriel from its launcher",
 };
 
 export function ConnectionAnnouncement() {

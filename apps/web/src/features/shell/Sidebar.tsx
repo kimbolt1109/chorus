@@ -11,6 +11,7 @@ import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Kbd } from "@/ui/controls/Kbd";
 import { Badge } from "@/ui/display/Badge";
+import { DotCharacter } from "@/ui/display/DotCharacter";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
@@ -178,13 +179,9 @@ export function Sidebar({
       }}
     >
       <div className="sidebar__head">
-        <Link className="brand" href="/" aria-label="Chorus home">
-          <span className="brand__mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          Chorus
+        <Link className="brand" href="/" aria-label="Uriel home">
+          <DotCharacter sprite="uriel" size={24} decorative className="brand__mark" />
+          Uriel
         </Link>
         <span className="spacer" />
         <IconButton

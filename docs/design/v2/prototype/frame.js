@@ -11,23 +11,70 @@ const ICON = {
     '<path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
 };
-const mark = (cls = "") =>
-  `<svg class="mark ${cls}" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="9" width="4.5" height="11" rx="2.25" fill="currentColor"/><rect x="9.75" y="4" width="4.5" height="16" rx="2.25" fill="currentColor"/><rect x="16" y="11.5" width="4.5" height="8.5" rx="2.25" fill="currentColor"/></svg>`;
+const SPRITES = {
+  uriel: {
+    from: "#2358A6",
+    to: "#6093E8",
+    dot: "#F8FAFF",
+    eye: "#FDE68A",
+    grid: ["..###..", ".#...#.", "#.*o*.#", "##*#*##", ".#*#*#.", "..#*#..", "...#..."],
+  },
+  claude: {
+    dot: "#191919",
+    eye: "#FFF7F3",
+    grid: [".#...#.", ".#####.", "##o#o##", "#######", ".#####.", ".#.#.#.", "......."],
+  },
+  codex: {
+    dot: "#141B2D",
+    eye: "#F8FAFF",
+    grid: [".#...#.", "#######", "#o###o#", ".##*##.", ".#####.", "..###..", "..#.#.."],
+  },
+  antigravity: {
+    dot: "#141B2D",
+    eye: "#FFFFFF",
+    grid: ["...*...", "..###..", ".#o#o#.", "*#####*", ".#...#.", ".#.#.#.", "......."],
+  },
+  opencode: {
+    dot: "#102820",
+    eye: "#F5FFFC",
+    grid: ["#.....#", "##...##", "#######", "#o###o#", ".#####.", "..#*#..", "...#..."],
+  },
+};
+const dotSvg = (id, cls = "voice__svg", withDisc = false) => {
+  const s = SPRITES[id];
+  const dots = [];
+  for (let y = 0; y < 7; y++) {
+    for (let x = 0; x < 7; x++) {
+      const ch = s.grid[y][x];
+      if (ch === ".") continue;
+      const cx = (5.4 + x * 2.2).toFixed(2);
+      const cy = (5.4 + y * 2.2).toFixed(2);
+      const fill = ch === "#" ? s.dot : s.eye;
+      const r = ch === "o" ? "0.92" : "0.86";
+      dots.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}"/>`);
+    }
+  }
+  const disc = withDisc
+    ? `<defs><linearGradient id="uriel-m" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${s.from}"/><stop offset="100%" stop-color="${s.to}"/></linearGradient></defs><circle cx="12" cy="12" r="12" fill="url(#uriel-m)"/>`
+    : "";
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${disc}${dots.join("")}</svg>`;
+};
+const mark = (cls = "") => dotSvg("uriel", `mark ${cls}`.trim(), true);
 const page = document.body.dataset.page;
 const cur = (name) => (page === name ? ' aria-current="page"' : "");
 document.getElementById("rail").innerHTML = `
-  <div class="brand">${mark()}<span class="brand__name">Chorus</span></div>
+  <div class="brand">${mark()}<span class="brand__name">Uriel</span></div>
   <nav class="rail__scroll" aria-label="Threads, councils and team runs">
     <button class="row"${cur("today")}><span class="voice voice--group">${svg('<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>')}</span><span class="row__title">Today</span><span class="count" aria-label="2 need you">2</span></button>
-    <div class="rail__label"><span>chorus</span><button class="icon-btn" aria-label="New in chorus" style="width:28px;height:28px">${svg(ICON.plus, "icon icon--sm")}</button></div>
-    <button class="row"${cur("thread")}><span class="voice voice--claude">Cl</span><span class="row__title">Fix rounding in ledger export</span>${mark("mark--sm mark--speak")}</button>
+    <div class="rail__label"><span>uriel</span><button class="icon-btn" aria-label="New in uriel" style="width:28px;height:28px">${svg(ICON.plus, "icon icon--sm")}</button></div>
+    <button class="row"${cur("thread")}><span class="voice voice--claude">${dotSvg("claude")}</span><span class="row__title">Fix rounding in ledger export</span>${mark("mark--sm mark--speak")}</button>
     <button class="row"><span class="voice voice--group">${svg(ICON.team)}</span><span class="row__title">Resume and backpressure</span><span class="row__meta">3 of 7</span></button>
-    <button class="row"><span class="voice voice--antigravity">Ag</span><span class="row__title">Tune the harbor map layout</span>${mark("mark--sm mark--speak")}</button>
-    <button class="row"><span class="voice voice--codex">Cx</span><span class="row__title">Replay harness for Codex fixtures</span><span class="dot" aria-label="Needs you"></span></button>
+    <button class="row"><span class="voice voice--antigravity">${dotSvg("antigravity")}</span><span class="row__title">Tune the harbor map layout</span>${mark("mark--sm mark--speak")}</button>
+    <button class="row"><span class="voice voice--codex">${dotSvg("codex")}</span><span class="row__title">Replay harness for Codex fixtures</span><span class="dot" aria-label="Needs you"></span></button>
     <div class="rail__label"><span>ledgerline</span></div>
-    <button class="row row--unread"><span class="voice voice--codex">Cx</span><span class="row__title">Verify the reconciled exports</span><span class="row__meta">12m</span></button>
+    <button class="row row--unread"><span class="voice voice--codex">${dotSvg("codex")}</span><span class="row__title">Verify the reconciled exports</span><span class="row__meta">12m</span></button>
     <button class="row"><span class="voice voice--group">${svg(ICON.council)}</span><span class="row__title">Move the event store to WAL?</span><span class="row__meta">1h</span></button>
-    <button class="row"><span class="voice voice--opencode">Oc</span><span class="row__title">Draft the visitor guide</span><span class="row__meta">1d</span></button>
+    <button class="row"><span class="voice voice--opencode">${dotSvg("opencode")}</span><span class="row__title">Draft the visitor guide</span><span class="row__meta">1d</span></button>
   </nav>
   <div class="limits" aria-label="Subscription limits">
     <div class="limit"><span>Claude · 5-hour</span><span class="limit__pct">62%</span><div class="limit__track"><div class="limit__fill" style="width:62%"></div></div></div>

@@ -161,34 +161,34 @@ export function AppShell({
         : "";
 
   useEffect(() => {
-    let base = "Chorus";
+    let base = "Uriel";
     switch (route.name) {
       case "home":
-        base = "Chorus";
+        base = "Uriel";
         break;
       case "thread":
-        base = selectedThread?.title ? `${selectedThread.title} — Chorus` : "Chorus";
+        base = selectedThread?.title ? `${selectedThread.title} — Uriel` : "Uriel";
         break;
       case "team":
-        base = selectedTeam?.goal ? `${selectedTeam.goal} — Chorus` : "Team run — Chorus";
+        base = selectedTeam?.goal ? `${selectedTeam.goal} — Uriel` : "Team run — Uriel";
         break;
       case "settings":
-        base = "Settings — Chorus";
+        base = "Settings — Uriel";
         break;
       case "workflows":
-        base = "Workflows — Chorus";
+        base = "Workflows — Uriel";
         break;
       case "usage":
-        base = "Usage — Chorus";
+        base = "Usage — Uriel";
         break;
       case "pair":
-        base = "Pair device — Chorus";
+        base = "Pair device — Uriel";
         break;
       case "components":
-        base = "Components — Chorus";
+        base = "Components — Uriel";
         break;
       case "notFound":
-        base = "Page not found — Chorus";
+        base = "Page not found — Uriel";
         break;
     }
     document.title = titleStatus + base;
@@ -244,7 +244,7 @@ export function AppShell({
           onChange={setSidebarWidth}
         />
       )}
-      <main id="main-content" className="main" aria-label="Chorus" tabIndex={-1}>
+      <main id="main-content" className="main" aria-label="Uriel" tabIndex={-1}>
         <header className="topbar">
           {!sidebarOpen && (
             <IconButton

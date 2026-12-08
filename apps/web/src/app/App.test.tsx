@@ -20,7 +20,7 @@ afterEach(() => {
 
 it("renders the app shell landmark and real quota and progress data in demo mode", async () => {
   demo();
-  expect(screen.getByRole("main", { name: "Chorus" })).toBeTruthy();
+  expect(screen.getByRole("main", { name: "Uriel" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Start a new thread" })).toBeTruthy();
   const meters = await screen.findAllByRole("meter");
   expect(meters.map((meter) => meter.getAttribute("aria-valuenow"))).toEqual(["62", "31", "84"]);
@@ -137,17 +137,17 @@ it("announces when the connection is reconnecting", () => {
   act(() => socket().open());
   act(() => socket().close(1006));
   expect(screen.getByRole("status", { name: "Connection status" }).textContent).toBe(
-    "Reconnecting to Chorus…",
+    "Reconnecting to Uriel…",
   );
 });
 
-it("prompts the user to reopen Chorus after an unauthorized close", async () => {
+it("prompts the user to reopen Uriel after an unauthorized close", async () => {
   const { client, socket } = rpcFixture();
   mount(client);
   act(() => socket().close(4401));
   await waitFor(() =>
     expect(screen.getByRole("status", { name: "Connection status" }).textContent).toBe(
-      "Reopen Chorus from its launcher",
+      "Reopen Uriel from its launcher",
     ),
   );
 });
@@ -162,7 +162,7 @@ it("keeps the connection live region mounted when the visual banner moves betwee
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   const sidebar = screen.getByRole("complementary", { name: "Projects and runs" });
   expect(
-    within(sidebar).getByText("Reopen Chorus from its launcher").getAttribute("aria-hidden"),
+    within(sidebar).getByText("Reopen Uriel from its launcher").getAttribute("aria-hidden"),
   ).toBe("true");
   expect(screen.getByRole("status", { name: "Connection status" })).toBe(region);
 });
@@ -204,7 +204,7 @@ it.each([
 it("shows a not-found empty state for unknown paths and links back home", async () => {
   const user = demo("/unknown?demo");
   expect(screen.getByRole("heading", { name: "Page not found", level: 2 })).toBeTruthy();
-  await user.click(screen.getByRole("link", { name: "Back to Chorus" }));
+  await user.click(screen.getByRole("link", { name: "Back to Uriel" }));
   expect(screen.getByRole("heading", { name: "Start a new thread" })).toBeTruthy();
 });
 

@@ -24,7 +24,7 @@ it("provides a skip link, prefixes document.title with needs approval, and auto-
   );
   expect(document.getElementById("main-content")?.tagName).toBe("MAIN");
   // The demo shell has a thread waiting on an approval, so the prefix applies.
-  await waitFor(() => expect(document.title).toBe("[Needs approval] Chorus"));
+  await waitFor(() => expect(document.title).toBe("[Needs approval] Uriel"));
 
   // Open right panel on workspace home
   await user.click(screen.getByRole("button", { name: "Right panel" }));
@@ -35,14 +35,14 @@ it("provides a skip link, prefixes document.title with needs approval, and auto-
   await waitFor(() => {
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
   });
-  expect(document.title).toContain("— Chorus");
+  expect(document.title).toContain("— Uriel");
 
   act(() => navigate("/settings"));
-  expect(document.title).toBe("[Needs approval] Settings — Chorus");
+  expect(document.title).toBe("[Needs approval] Settings — Uriel");
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 
   act(() => navigate("/pair"));
-  expect(document.title).toBe("[Needs approval] Pair device — Chorus");
+  expect(document.title).toBe("[Needs approval] Pair device — Uriel");
   expect(screen.getByRole("heading", { name: "Pair this device" })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 });

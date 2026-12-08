@@ -1,4 +1,4 @@
-# Chorus v2 ledger
+# Uriel v2 ledger
 
 Every size, radius, gap, layer and duration the UI may use. Source: the owner's Trim design rules,
 adapted (design spec 7.6), measured from `prototype/`. A value that is not here is a spec change:
@@ -16,7 +16,7 @@ change this file first, then `tokens.css`, then the build. "Close" is a defect.
 | Tracking      | -0.03em display, -0.02em brand, -0.01em titles, 0 elsewhere                       |
 | Icon (px)     | 14 (inside a 24 voice), 16, 20; stroke 1.9, round caps and joins, no fill         |
 | Voice mark    | 18 (inside a chip), 24 (rows), 32 (lists)                                         |
-| Chorus mark   | 16 (inline), 28 (brand)                                                           |
+| Uriel mark    | 16 (inline), 28 (brand)                                                           |
 | Layer (z)     | 5 sticky, 20 dock, 50 menu and popover, 90 scrim, 100 sheet, 120 toast            |
 | Duration (ms) | 150 press, 200 hover and fade, 250 sheet, 900 the mark speaking                   |
 | Breakpoints   | 1280, 1023, 767; review at 390                                                    |
@@ -89,24 +89,31 @@ everywhere. Numbers are tabular and use commas.
 
 ## The mark
 
-Three rounded bars in a 24 box: x 3.5, 9.75, 16; widths 4.5; heights 11, 16, 8.5; all sit on y 20;
-corner 2.25. Colour `--blue`. Behaviours: rest (still), listen, think, speak (each bar scales on Y
-between 0.45 and 1 from its base, 900 ms, the second and third bars 300 and 600 ms behind), needs
-you, done, trouble. Reduced motion: still.
+7×7 dot-character archangel halo emblem inside a 24 box circular gradient disc (`#2358A6` to
+`#6093E8`), with `#F8FAFF` body dots and `#FDE68A` halo/eye accent dots. Behaviours: `idle` (still),
+`thinking` (gentle breath and eye blink), `speaking` (900 ms staggered dot cadence), `needs_you`
+(accent pulse + notification pip at `(6, 0)`), `done` (single settle), and `error`. Reduced motion:
+still.
 
 ## Voices
 
-| Voice          | Gradient (135 degrees) | Letters                       |
-| -------------- | ---------------------- | ----------------------------- |
-| Claude         | `#f08a63` to `#f8c1a8` | Cl                            |
-| Codex          | `#7fb1f7` to `#cfe3fe` | Cx                            |
-| Antigravity    | `#9aaaf0` to `#d3dbfb` | Ag                            |
-| OpenCode       | `#6fcfb0` to `#c9f0e2` | Oc                            |
-| Qwen           | `#e3b866` to `#f6e3b8` | Qw                            |
-| Custom backend | `#9aa8bf` to `#d9e0ec` | first two letters of its name |
+| Voice          | Gradient (135 degrees) | Dot character (7×7)              |
+| -------------- | ---------------------- | -------------------------------- |
+| Claude         | `#f08a63` to `#f8c1a8` | Wide-eared dot sprite (`claude`) |
+| Codex          | `#7fb1f7` to `#cfe3fe` | Horned visor sprite (`codex`)    |
+| Antigravity    | `#9aaaf0` to `#d3dbfb` | Star-crested sprite (`agy`)      |
+| OpenCode       | `#6fcfb0` to `#c9f0e2` | Open-brow sprite (`opencode`)    |
+| Qwen           | `#e3b866` to `#f6e3b8` | Tufted sprite (`qwen`)           |
+| Hermes         | `#5cb8c9` to `#bbe8f0` | Winged-crown sprite (`hermes`)   |
+| TUI            | `#8e9bb0` to `#d4dce8` | Terminal frame sprite (`tui`)    |
+| ACP            | `#8b98d8` to `#cfd5f5` | Diamond sprite (`acp`)           |
+| Replay         | `#a8a2b8` to `#dedae8` | Tall-legged sprite (`replay`)    |
+| Custom backend | `#9aa8bf` to `#d9e0ec` | Fallback sprite (`custom`)       |
 
-Text on a gradient is `#191919`, 800, about 40% of the circle. Gradients do not change in dark.
-A team, a council and Today use a `--paper-2` circle with a 14 px icon.
+Two-letter initials (`Cl`, `Cx`, `Ag`, `Oc`, `Qw`, `Hm`, `Tu`, `Re`, `Ac`) are not used anywhere.
+Each character renders as crisp SVG circles on its 135-degree gradient disc (or Unicode Braille in
+the TUI). Gradients do not change in dark. A team, a council and Today use a `--paper-2` circle
+with a 14 px icon.
 
 ## Exceptions to Trim (closed list)
 
@@ -115,6 +122,6 @@ A team, a council and Today use a `--paper-2` circle with a 14 px icon.
 3. Agent prose is 16/24.
 4. Dense rows are 36 to 40 high; standalone controls keep a 44 target.
 5. Three extra identity gradients (OpenCode, Qwen, custom).
-6. The three-bar mark replaces the dove.
+6. The 7×7 dot-character Uriel emblem replaces the dove.
 7. Theme: System, Light and Dark; System is the default.
 8. Dark shadows reuse the light geometry with darker colour.

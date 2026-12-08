@@ -57,7 +57,7 @@ export function RouteContent({
       return (
         <EmptyState title="Page not found" icon="circle-x">
           <Link className="nav-item route-home" href="/">
-            Back to Chorus
+            Back to Uriel
           </Link>
         </EmptyState>
       );
