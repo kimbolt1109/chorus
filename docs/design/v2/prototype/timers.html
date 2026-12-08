@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Timers · Uriel</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="./components.css" />
+  </head>
+  <body data-page="timers">
+    <div class="app">
+      <aside class="rail" id="rail" aria-label="Uriel"></aside>
+      <main class="main">
+        <div class="topbar">
+          <button class="search">
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>Search or run a command</span><span class="spacer"></span
+            ><span class="kbd">Ctrl K</span>
+          </button>
+        </div>
+        <div class="page">
+          <div class="page__inner">
+            <div class="pagehead">
+              <h1 class="thread__title">Timers</h1>
+              <button class="btn btn--quiet">Cancel all</button>
+            </div>
+
+            <div class="timers">
+              <div class="timers__col">
+                <section class="card block" aria-labelledby="upcoming-h">
+                  <h2 class="block__head" id="upcoming-h">
+                    Upcoming <span class="section__count">3</span>
+                  </h2>
+
+                  <!-- Scheduled: when a limit resets -->
+                  <article class="titem">
+                    <div class="ringbox">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="44"
+                        />
+                      </svg>
+                    </div>
+                    <div class="titem__body">
+                      <div class="titem__top">
+                        <span class="timer__when">in 1h 48m</span>
+                        <span class="chip chip--blue">Scheduled</span>
+                        <span class="spacer"></span>
+                        <button class="btn btn--secondary btn--chip">Send now</button>
+                        <button class="btn btn--quiet btn--chip">Cancel</button>
+                      </div>
+                      <div class="titem__msg">"continue"</div>
+                      <div class="item__sub item__sub--wrap">
+                        To Fix rounding in ledger export, when Claude's 5-hour limit resets at 14:20
+                      </div>
+                    </div>
+                  </article>
+
+                  <!-- Scheduled: a delay -->
+                  <article class="titem">
+                    <div class="ringbox">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="61"
+                        />
+                      </svg>
+                    </div>
+                    <div class="titem__body">
+                      <div class="titem__top">
+                        <span class="timer__when">in 25m</span>
+                        <span class="chip chip--blue">Scheduled</span>
+                        <span class="spacer"></span>
+                        <button class="btn btn--secondary btn--chip">Send now</button>
+                        <button class="btn btn--quiet btn--chip">Cancel</button>
+                      </div>
+                      <div class="titem__msg">"Which tasks are still waiting on review?"</div>
+                      <div class="item__sub item__sub--wrap">
+                        To the team chat of Resume and backpressure, after a 50-minute delay, at
+                        12:57
+                      </div>
+                    </div>
+                  </article>
+
+                  <!-- Scheduled: a clock time that is already past today, so tomorrow -->
+                  <article class="titem">
+                    <div class="ringbox">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="104"
+                        />
+                      </svg>
+                    </div>
+                    <div class="titem__body">
+                      <div class="titem__top">
+                        <span class="timer__when">03:00</span>
+                        <span class="chip chip--blue">Scheduled</span>
+                        <span class="spacer"></span>
+                        <button class="btn btn--secondary btn--chip">Send now</button>
+                        <button class="btn btn--quiet btn--chip">Cancel</button>
+                      </div>
+                      <div class="titem__msg">"run the nightly checks and tell me what broke"</div>
+                      <div class="item__sub item__sub--wrap">
+                        Tomorrow, to 2 terminals: Terminal 1 in uriel and feat/export in Orca
+                      </div>
+                    </div>
+                  </article>
+                </section>
+
+                <section class="card block" aria-labelledby="look-h">
+                  <h2 class="block__head" id="look-h">
+                    Needs a look <span class="section__count">2</span>
+                  </h2>
+
+                  <!-- Partly sent: two targets got it, one did not -->
+                  <article class="titem">
+                    <div class="ringbox ringbox--warn">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc ring__arc--warn"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="0"
+                        />
+                      </svg>
+                      <i data-icon="alert"></i>
+                    </div>
+                    <div class="titem__body">
+                      <div class="titem__top">
+                        <span class="timer__when">11:58</span>
+                        <span class="chip chip--warn">Partly sent</span>
+                        <span class="spacer"></span>
+                        <button class="btn btn--secondary btn--chip">Retry</button>
+                      </div>
+                      <div class="titem__msg">"pull main, then run pnpm test"</div>
+                    </div>
+                    <div class="steps" role="list" aria-label="Results per target">
+                      <button class="step" role="listitem">
+                        <span>feat/export in Orca</span>
+                        <span class="step__time">11:58</span
+                        ><span class="chip chip--ok">Sent</span>
+                      </button>
+                      <button class="step" role="listitem">
+                        <span>Windows Terminal in ledgerline</span>
+                        <span class="step__time">11:58</span
+                        ><span class="chip chip--ok">Sent</span>
+                      </button>
+                      <button class="step" role="listitem">
+                        <span>Terminal 1 in uriel</span>
+                        <span class="step__time">The terminal was closed</span
+                        ><span class="chip chip--bad">Failed</span>
+                      </button>
+                    </div>
+                  </article>
+
+                  <!-- Failed: the only target was not connected -->
+                  <article class="titem">
+                    <div class="ringbox ringbox--bad">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc ring__arc--bad"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="0"
+                        />
+                      </svg>
+                      <i data-icon="close"></i>
+                    </div>
+                    <div class="titem__body">
+                      <div class="titem__top">
+                        <span class="timer__when">09:30</span>
+                        <span class="chip chip--bad">Failed</span>
+                        <span class="spacer"></span>
+                        <button class="btn btn--secondary btn--chip">Retry</button>
+                      </div>
+                      <div class="titem__msg">"continue"</div>
+                    </div>
+                    <div class="steps" role="list" aria-label="Results per target">
+                      <button class="step" role="listitem">
+                        <span>Replay harness for Codex fixtures</span>
+                        <span class="step__time">Not connected</span
+                        ><span class="chip chip--bad">Failed</span>
+                      </button>
+                    </div>
+                  </article>
+                </section>
+
+                <section class="card block" aria-labelledby="history-h">
+                  <h2 class="block__head" id="history-h">History</h2>
+                  <div class="item">
+                    <span class="voice voice--ok"><i data-icon="check"></i></span>
+                    <div>
+                      <div class="item__title">"run the nightly checks"</div>
+                      <div class="item__sub">Sent to 2 terminals</div>
+                    </div>
+                    <span class="item__time">Today 03:00</span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--ok"><i data-icon="check"></i></span>
+                    <div>
+                      <div class="item__title">"continue"</div>
+                      <div class="item__sub">Sent to Fix rounding in ledger export when Claude reset</div>
+                    </div>
+                    <span class="item__time">Yesterday 19:20</span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--group"><i data-icon="close"></i></span>
+                    <div>
+                      <div class="item__title">"check whether the CI run finished"</div>
+                      <div class="item__sub">Cancelled before it was due, for Windows Terminal in Trim</div>
+                    </div>
+                    <span class="item__time">Yesterday 08:12</span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--ok"><i data-icon="check"></i></span>
+                    <div>
+                      <div class="item__title">"git pull && pnpm test"</div>
+                      <div class="item__sub">Sent to feat/export in Orca</div>
+                    </div>
+                    <span class="item__time">Mon 14:05</span>
+                  </div>
+                </section>
+              </div>
+
+              <section class="card form" aria-labelledby="new-h">
+                <h2 class="form__head" id="new-h">New timer</h2>
+
+                <div class="field">
+                  <label class="field__label" for="msg">Message</label>
+                  <textarea class="input input--area" id="msg">pnpm test ledger</textarea>
+                </div>
+
+                <div class="field">
+                  <span class="field__label" id="trig-l">Send</span>
+                  <div class="seg seg--fill" role="group" aria-labelledby="trig-l" id="trigger">
+                    <button class="seg__item" aria-pressed="true" data-trigger="at">At a time</button>
+                    <button class="seg__item" aria-pressed="false" data-trigger="in">After a delay</button>
+                    <button class="seg__item" aria-pressed="false" data-trigger="reset">
+                      Limit resets
+                    </button>
+                  </div>
+                  <div class="field" data-panel="at">
+                    <input
+                      class="input input--short"
+                      value="17:45"
+                      aria-label="Time, 24-hour"
+                      inputmode="numeric"
+                    />
+                    <p class="field__hint">Sends today at 17:45. A time already past means tomorrow.</p>
+                  </div>
+                  <div class="field" data-panel="in" hidden>
+                    <div class="chips">
+                      <input
+                        class="input input--short"
+                        value="25"
+                        aria-label="Delay"
+                        inputmode="numeric"
+                      />
+                      <div class="seg" role="group" aria-label="Unit">
+                        <button class="seg__item" aria-pressed="true">Minutes</button>
+                        <button class="seg__item" aria-pressed="false">Hours</button>
+                      </div>
+                    </div>
+                    <p class="field__hint">Sends at 12:57. A delay can be up to 7 days.</p>
+                  </div>
+                  <div class="picklist" role="radiogroup" aria-label="Limit" data-panel="reset" hidden>
+                    <button class="pick" role="radio" aria-checked="true">
+                      <span class="check check--radio"><i data-icon="check"></i></span>
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Claude, 5-hour limit</span>
+                        <span class="pick__sub">Resets at 14:20, in 1h 48m</span>
+                      </span>
+                    </button>
+                    <button class="pick" role="radio" aria-checked="false">
+                      <span class="check check--radio"><i data-icon="check"></i></span>
+                      <span class="voice voice--codex" data-voice="codex"></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Codex, weekly limit</span>
+                        <span class="pick__sub">Resets Thursday at 09:00</span>
+                      </span>
+                    </button>
+                    <button class="pick" role="radio" aria-checked="false">
+                      <span class="check check--radio"><i data-icon="check"></i></span>
+                      <span class="voice voice--antigravity" data-voice="antigravity"></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Antigravity, Gemini pool</span>
+                        <span class="pick__sub">Resets at 15:32, in 3h</span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <div class="chips">
+                    <span class="field__label" id="targets-l">Send to</span>
+                    <span class="spacer"></span>
+                    <span class="item__time" id="picked">2 selected</span>
+                  </div>
+                  <div class="picklist" role="group" aria-labelledby="targets-l" id="targets">
+                    <div class="rail__label"><span>Threads</span></div>
+                    <button class="pick" role="checkbox" aria-checked="false">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Fix rounding in ledger export</span>
+                        <span class="pick__sub">uriel · uriel/fix-rounding</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--ok"></span>Connected</span>
+                    </button>
+                    <button class="pick" role="checkbox" aria-checked="false">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--codex" data-voice="codex"></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Replay harness for Codex fixtures</span>
+                        <span class="pick__sub">uriel · Codex</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--off"></span>Not connected</span>
+                    </button>
+                    <div class="rail__label"><span>Team runs</span></div>
+                    <button class="pick" role="checkbox" aria-checked="false">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--group"><i data-icon="team" data-size="sm"></i></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Resume and backpressure</span>
+                        <span class="pick__sub">uriel · team chat</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--ok"></span>Connected</span>
+                    </button>
+                    <div class="rail__label"><span>Uriel terminals</span></div>
+                    <button class="pick" role="checkbox" aria-checked="true">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--group"><i data-icon="terminal"></i></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Terminal 1</span>
+                        <span class="pick__sub">uriel · apps/server</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--ok"></span>Connected</span>
+                    </button>
+                    <div class="rail__label"><span>Orca terminals</span></div>
+                    <button class="pick" role="checkbox" aria-checked="true">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--group"><i data-icon="terminal"></i></span>
+                      <span class="pick__body">
+                        <span class="pick__title">feat/export</span>
+                        <span class="pick__sub">ledgerline · Claude Code running</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--ok"></span>Connected</span>
+                    </button>
+                    <button class="pick" role="checkbox" aria-checked="false">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--group"><i data-icon="terminal"></i></span>
+                      <span class="pick__body">
+                        <span class="pick__title">docs-cleanup</span>
+                        <span class="pick__sub">ledgerline · idle</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--off"></span>Not connected</span>
+                    </button>
+                    <div class="rail__label"><span>Other consoles</span></div>
+                    <button class="pick" role="checkbox" aria-checked="false">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--group"><i data-icon="window"></i></span>
+                      <span class="pick__body">
+                        <span class="pick__title">PowerShell</span>
+                        <span class="pick__sub">ledgerline · this console</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--ok"></span>Connected</span>
+                    </button>
+                    <button class="pick" role="checkbox" aria-checked="false">
+                      <span class="check"><i data-icon="check"></i></span>
+                      <span class="voice voice--group"><i data-icon="window"></i></span>
+                      <span class="pick__body">
+                        <span class="pick__title">Windows Terminal</span>
+                        <span class="pick__sub">Trim · wt</span>
+                      </span>
+                      <span class="pick__state"><span class="dot dot--ok"></span>Connected</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <p class="field__hint" id="summary">Sends today at 17:45 to 2 terminals.</p>
+                  <div class="form__foot">
+                    <span class="spacer"></span>
+                    <button class="btn btn--secondary">Send now</button>
+                    <button class="btn btn--primary">Set timer</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+    <script src="./frame.js"></script>
+    <script>
+      // Trigger choice: one panel shows at a time.
+      const triggerButtons = document.querySelectorAll("[data-trigger]");
+      triggerButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          triggerButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          document.querySelectorAll("[data-panel]").forEach((panel) => {
+            panel.hidden = panel.dataset.panel !== btn.dataset.trigger;
+          });
+        });
+      });
+      const initial = new URLSearchParams(location.search).get("trigger");
+      if (initial) document.querySelector(`[data-trigger="${initial}"]`)?.click();
+
+      // Targets are a checkbox list; limits are a radio list.
+      const picked = document.getElementById("picked");
+      document.querySelectorAll("#targets .pick").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          btn.setAttribute("aria-checked", String(btn.getAttribute("aria-checked") !== "true"));
+          const n = document.querySelectorAll('#targets .pick[aria-checked="true"]').length;
+          picked.textContent = n === 0 ? "" : `${n} selected`;
+        });
+      });
+      document.querySelectorAll('[data-panel="reset"] .pick').forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document
+            .querySelectorAll('[data-panel="reset"] .pick')
+            .forEach((b) => b.setAttribute("aria-checked", String(b === btn)));
+        });
+      });
+    </script>
+  </body>
+</html>

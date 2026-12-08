@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orb · Uriel</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="./components.css" />
+  </head>
+  <body data-page="widget">
+    <div class="app">
+      <aside class="rail" id="rail" aria-label="Uriel"></aside>
+      <main class="main">
+        <div class="topbar">
+          <button class="search">
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>Search or run a command</span><span class="spacer"></span
+            ><span class="kbd">Ctrl K</span>
+          </button>
+        </div>
+        <div class="page">
+          <div class="page__inner">
+            <div class="pagehead">
+              <h1 class="thread__title">Floating orb</h1>
+              <span class="item__sub">The same small window, closed and open</span>
+            </div>
+
+            <!-- Review stage: in the app the window is only the orb, or only the panel. -->
+            <section class="stage" aria-label="Orb and panel">
+              <div class="stage__col">
+                <h2 class="eyebrow">Closed, 64 px</h2>
+                <button
+                  class="orb"
+                  aria-label="Uriel. Next timer in 1h 48m. 2 things need you."
+                  title="Next timer in 1h 48m"
+                >
+                  <svg class="orb__ring" viewBox="0 0 56 56" aria-hidden="true">
+                    <circle class="ring__track" cx="28" cy="28" r="25.5" />
+                    <circle
+                      class="ring__arc"
+                      cx="28"
+                      cy="28"
+                      r="25.5"
+                      stroke-dasharray="160.2"
+                      stroke-dashoffset="58"
+                    />
+                  </svg>
+                  <i data-mark="mark--speak"></i>
+                  <span class="orb__dot" aria-hidden="true"></span>
+                </button>
+                <p class="item__sub item__sub--wrap">
+                  The ring counts down to the next timer. The mark moves while an agent works. The
+                  dot means something needs you.
+                </p>
+                <button class="orb" aria-label="Uriel. Nothing scheduled.">
+                  <i data-mark=""></i>
+                </button>
+                <p class="item__sub item__sub--wrap">Nothing scheduled and nothing waiting.</p>
+              </div>
+
+              <div class="stage__col">
+                <h2 class="eyebrow">Open, compact panel</h2>
+                <section class="orbpanel" aria-label="Uriel panel">
+                  <header class="orbpanel__head">
+                    <i data-mark="mark--speak"></i>
+                    <div>
+                      <div class="item__title">Uriel</div>
+                      <div class="item__sub">3 working · 2 need you</div>
+                    </div>
+                    <span class="spacer"></span>
+                    <button class="icon-btn" aria-label="Close the panel">
+                      <i data-icon="down"></i>
+                    </button>
+                  </header>
+
+                  <div class="orbpanel__sect">
+                    <div class="orbpanel__title">
+                      Upcoming <button class="btn btn--quiet btn--chip">All timers</button>
+                    </div>
+                    <div class="timer">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="44"
+                        />
+                      </svg>
+                      <div>
+                        <div class="timer__when">in 1h 48m</div>
+                        <div class="item__sub">"continue" to Fix rounding, when Claude resets</div>
+                      </div>
+                    </div>
+                    <div class="timer">
+                      <svg class="ring" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="ring__track" cx="22" cy="22" r="19.5" />
+                        <circle
+                          class="ring__arc"
+                          cx="22"
+                          cy="22"
+                          r="19.5"
+                          stroke-dasharray="122.5"
+                          stroke-dashoffset="104"
+                        />
+                      </svg>
+                      <div>
+                        <div class="timer__when">03:00</div>
+                        <div class="item__sub">"run the nightly checks" to 2 terminals</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="orbpanel__sect">
+                    <div class="orbpanel__title">Quick timer</div>
+                    <input class="input" value="continue" aria-label="Message" />
+                    <div class="orbpanel__row">
+                      <button class="pill-select">
+                        Fix rounding<i data-icon="down" data-size="sm"></i>
+                      </button>
+                      <button class="pill-select">
+                        in 25m<i data-icon="down" data-size="sm"></i>
+                      </button>
+                      <span class="spacer"></span>
+                      <button class="btn btn--primary btn--mini">Set</button>
+                    </div>
+                  </div>
+
+                  <div class="orbpanel__sect">
+                    <div class="orbpanel__title">
+                      Needs you <span class="section__count">2</span>
+                    </div>
+                    <div class="well">
+                      <div class="dock__ask">
+                        <span class="dot"></span><span>Allow <code>pnpm install</code></span>
+                      </div>
+                      <div class="dock__why">Replay harness · medium risk</div>
+                      <div class="dock__actions">
+                        <button class="btn btn--primary btn--mini">Allow</button>
+                        <button class="btn btn--quiet btn--mini">Deny</button>
+                      </div>
+                    </div>
+                    <div class="well">
+                      <div class="dock__ask"><span class="dot"></span>A plan is ready</div>
+                      <div class="dock__why">Usage cutoffs in the routing table</div>
+                      <div class="dock__actions">
+                        <button class="btn btn--secondary btn--mini">Review plan</button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+    <script src="./frame.js"></script>
+  </body>
+</html>
