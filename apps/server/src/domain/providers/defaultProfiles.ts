@@ -35,7 +35,25 @@ const DEFAULT_PROFILES: readonly ProviderProfile[] = [
     flavor: "opencode",
     label: "OpenCode",
     binaryPath: null,
-    enabled: false,
+    enabled: true,
+    lean: false,
+    maxConcurrentSessions: 2,
+  },
+  {
+    id: "qwen",
+    kind: "qwen",
+    label: "Qwen Code",
+    binaryPath: null,
+    enabled: true,
+    lean: false,
+    maxConcurrentSessions: 2,
+  },
+  {
+    id: "hermes",
+    kind: "hermes",
+    label: "Hermes",
+    binaryPath: null,
+    enabled: true,
     lean: false,
     maxConcurrentSessions: 2,
   },
@@ -50,7 +68,10 @@ const DEFAULT_PROFILES: readonly ProviderProfile[] = [
   },
 ];
 
-/** Default provider profiles seeded on first boot before the user edits them. */
+/**
+ * Default provider profiles seeded on first boot before the user edits them.
+ * Includes Claude Code, Codex, Antigravity, OpenCode, Qwen Code, Hermes, and Replay (all enabled).
+ */
 export function defaultProviderProfiles(): ProviderProfile[] {
   return DEFAULT_PROFILES.map((profile) => ({ ...profile }));
 }
