@@ -7,6 +7,8 @@ export const ModelPriceSchema = z.object({
   inputPerMillion: z.number().nonnegative(),
   outputPerMillion: z.number().nonnegative(),
   cachedInputPerMillion: z.number().nonnegative().default(0),
+  /** Price of writing to the cache. When absent, the input price is used. */
+  cacheWritePerMillion: z.number().nonnegative().optional(),
 });
 export type ModelPrice = z.infer<typeof ModelPriceSchema>;
 
