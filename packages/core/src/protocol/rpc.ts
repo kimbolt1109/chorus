@@ -16,6 +16,8 @@ import {
   ModelScorecardEntrySchema,
   OrchestrationTopologySnapshotSchema,
 } from "../orchestration/layers.js";
+import { BackendRpc } from "../backends/backendContract.js";
+import { CouncilRpc } from "../council/councilRpc.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
 import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
 import { PermissionModeSchema } from "../provider/permissionModes.js";
@@ -37,6 +39,12 @@ import {
   ThreadLifecycleSchema,
   ThreadSchema,
 } from "../thread/threadModel.js";
+import { TimerRpc } from "../timers/timerContract.js";
+import {
+  UsageScanStateSchema,
+  UsageSummaryRangeSchema,
+  UsageSummarySchema,
+} from "../usage/usageSummary.js";
 
 export const GitStatusSchema = z.object({
   isRepo: z.boolean(),
@@ -233,6 +241,16 @@ function method<P extends z.ZodType, R extends z.ZodType>(
   result: R,
 ): { params: P; result: R } {
   return { params, result };
+}
+
+type RpcTable = Readonly<Record<string, readonly [z.ZodType, z.ZodType]>>;
+type MethodsOf<T extends RpcTable> = { [K in keyof T]: { params: T[K][0]; result: T[K][1] } };
+
+/** Turns a feature's [params, result] table into RpcMethods entries. */
+function methodsFrom<T extends RpcTable>(table: T): MethodsOf<T> {
+  const methods: Record<string, { params: z.ZodType; result: z.ZodType }> = {};
+  for (const [name, [params, result]] of Object.entries(table)) methods[name] = { params, result };
+  return methods as MethodsOf<T>;
 }
 
 /** Every request the web client can make. The server validates `params` with these schemas. */
@@ -530,6 +548,11 @@ export const RpcMethods = {
   "preview.close": method(z.object({ sessionId: id }), Ok),
 
   "usage.history": method(z.object({ range: UsageRangeSchema }), UsageHistorySchema),
+  "usage.summary": method(z.object({ range: UsageSummaryRangeSchema }), UsageSummarySchema),
+  "usage.rescan": method(Empty, UsageScanStateSchema),
+  ...methodsFrom(BackendRpc),
+  ...methodsFrom(TimerRpc),
+  ...methodsFrom(CouncilRpc),
   "orchestration.topology": method(Empty, OrchestrationTopologySnapshotSchema),
   "orchestration.scorecard": method(
     z.object({ projectId: id.optional(), runId: id.optional() }),
