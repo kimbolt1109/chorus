@@ -960,3 +960,863 @@ p {
 .sources:hover {
   background: var(--blue-tint);
 }
+
+/* ------------------------------------------------------------------
+ * Council, Timers, the orb and Settings. Each block is one ledger recipe.
+ * ------------------------------------------------------------------ */
+
+/* Hidden stays hidden, whatever display a recipe sets. */
+[hidden] {
+  display: none !important;
+}
+
+/* Voice discs for Qwen and for a custom backend (gradients live in tokens.css). */
+.voice--qwen {
+  background: var(--voice-qwen);
+}
+.voice--custom {
+  background: var(--voice-custom);
+}
+
+/* Status glyph: a 24 circle in a state tint holding a 14 icon (met, sent, failed, absent). */
+.voice--ok,
+.voice--bad,
+.voice--warn {
+  background: var(--green-tint);
+  color: var(--green);
+}
+.voice--bad {
+  background: var(--red-tint);
+  color: var(--red);
+}
+.voice--warn {
+  background: var(--warning-tint);
+  color: var(--warning);
+}
+.voice--ok .icon,
+.voice--bad .icon,
+.voice--warn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* Chip, failed variant. */
+.chip--bad {
+  background: var(--red-tint);
+  color: var(--red);
+  font-weight: 700;
+}
+
+/* Icon button, current page (the rail foot). */
+.icon-btn[aria-current="page"] {
+  background: var(--blue-tint-2);
+  color: var(--blue-ink);
+}
+
+/* Status dot variants: connected and not connected. */
+.dot--ok {
+  background: var(--green);
+}
+.dot--off {
+  background: var(--ink-4);
+}
+
+/* Segmented control that fills its row. */
+.seg--fill {
+  display: flex;
+}
+.seg--fill .seg__item {
+  flex: 1;
+}
+
+/* Field and input: the well colour, no border, 48 high; the area variant is 96 high. */
+.field {
+  display: grid;
+  gap: 8px;
+}
+.field__label {
+  color: var(--ink-2);
+  font: 700 13px/18px var(--font-sans);
+}
+.field__hint {
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+}
+.input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+  color: var(--ink);
+  font: 400 16px/24px var(--font-sans);
+  resize: none;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+.input::placeholder {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.input:hover {
+  background: var(--surface-3);
+}
+.input--area {
+  min-height: 96px;
+}
+.input--short {
+  width: 120px;
+  text-align: center;
+}
+
+/* Pick: a selectable row (checkbox, or radio with .check--radio) in a target or choice list. */
+.picklist {
+  display: grid;
+  gap: 2px;
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  text-align: left;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+.pick:hover {
+  background: var(--blue-tint);
+}
+.pick:active {
+  background: var(--blue-tint-2);
+}
+.pick[aria-checked="true"] {
+  background: var(--blue-tint);
+}
+.pick[aria-disabled="true"] {
+  cursor: default;
+}
+.pick[aria-disabled="true"]:hover {
+  background: none;
+}
+.pick__body {
+  flex: 1;
+  min-width: 0;
+}
+.pick__title {
+  display: block;
+  overflow: hidden;
+  font: 700 14px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick__sub {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick[aria-disabled="true"] .pick__title {
+  color: var(--ink-3);
+}
+.pick__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font: var(--text-caption);
+  white-space: nowrap;
+}
+.check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--line-2);
+  color: var(--on-blue);
+}
+.check--radio {
+  border-radius: 50%;
+}
+.check .icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+}
+.pick[aria-checked="true"] .check {
+  background: var(--blue);
+  box-shadow: none;
+}
+.pick[aria-checked="true"] .check .icon {
+  opacity: 1;
+}
+
+/* Sheet and scrim: scrim 90, sheet 100, 560 wide, radius 32, padding 24, no blur. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--scrim);
+}
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  gap: 20px;
+  width: min(560px, calc(100% - 24px));
+  height: fit-content;
+  max-height: calc(100vh - 24px);
+  margin: auto;
+  padding: 24px;
+  overflow: auto;
+  border-radius: var(--radius-sheet);
+  background: var(--surface);
+  box-shadow: var(--shadow-sheet);
+  animation: sheet-in var(--dur-sheet) var(--ease-out-soft);
+}
+.sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sheet__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation: none;
+  }
+}
+
+/* Well: a quiet inset on a card, radius 14, padding 14. Bullets: a plain list. */
+.well {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+}
+.bullets {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+.item__sub--wrap {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* Council room. Stages: chips in a row, one per phase. */
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.stages__sep {
+  display: inline-flex;
+  color: var(--ink-4);
+}
+/* Chip row: chips and small controls in a wrapping line. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chead {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.chead__question {
+  max-width: 65ch;
+  color: var(--ink-2);
+  font: var(--text-prose);
+}
+
+/* Seats: one card, a cell per voice, verifier and chair, hairline between cells. */
+.seats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 16px 0;
+}
+.seat {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+  padding: 0 16px;
+}
+.seat + .seat {
+  border-left: 1px solid var(--line);
+}
+.seat__top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+  font: 700 13px/18px var(--font-sans);
+}
+.seat__name {
+  max-width: 100%;
+  overflow: hidden;
+  font: 700 14px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Decision: a card, main column and a side column that keeps the dissent in view. */
+.decision {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 28px;
+  padding: 24px;
+}
+.decision__main,
+.decision__side {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.decision__rec {
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+.decision__wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 24px;
+}
+
+/* Answer: one voice's answer card; the footer sits at the bottom. */
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+.answer__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 15px/22px var(--font-sans);
+}
+.answer__label {
+  color: var(--ink-3);
+}
+.answer__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.answer__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: auto 0 0 -12px;
+}
+
+/* Timers page: list on the left, the new-timer form 440 wide on the right. */
+.timers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  align-items: start;
+  gap: 16px;
+}
+.timers__col {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.titem {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px 14px;
+  padding: 14px 0;
+}
+.titem + .titem {
+  border-top: 1px solid var(--line);
+}
+.titem__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.titem__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.titem__msg {
+  font: 700 15px/22px var(--font-sans);
+}
+.titem .steps {
+  grid-column: 2;
+}
+.titem .step {
+  white-space: nowrap;
+}
+.titem .step > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* An item inside a block sits on the block's own padding. */
+.block > .item {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+/* Timer ring states: the 44 ring with an icon inside; arc colour says how it ended. */
+.ringbox {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--ink-2);
+}
+.ringbox .ring {
+  position: absolute;
+  inset: 0;
+}
+.ringbox .icon {
+  width: 16px;
+  height: 16px;
+}
+.ring__arc--ok {
+  stroke: var(--green);
+}
+.ring__arc--warn {
+  stroke: var(--warning);
+}
+.ring__arc--bad {
+  stroke: var(--red);
+}
+.ringbox--ok {
+  color: var(--green);
+}
+.ringbox--warn {
+  color: var(--warning);
+}
+.ringbox--bad {
+  color: var(--red);
+}
+.form {
+  display: grid;
+  gap: 20px;
+  padding: 20px;
+}
+.form__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+.form__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Orb: the 64 floating window. Ring 56 box, stroke 5, mark 28, a 12 dot when something needs you. */
+.orb {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  transition:
+    background var(--dur-hover) var(--ease-out-soft),
+    transform var(--dur-press) var(--ease-out-soft);
+}
+.orb:hover {
+  background: var(--surface-3);
+}
+.orb:active {
+  transform: scale(0.97);
+}
+.orb__ring {
+  position: absolute;
+  inset: 4px;
+  width: 56px;
+  height: 56px;
+  transform: rotate(-90deg);
+}
+.orb__ring circle {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.orb__dot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+/* Orb panel: the compact window the orb opens into, 360 wide, a floating card. */
+.orbpanel {
+  display: grid;
+  gap: 12px;
+  width: 360px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+.orbpanel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.orbpanel__sect {
+  display: grid;
+  gap: 8px;
+}
+.orbpanel__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+.orbpanel__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Review stage (prototype only): a desktop-coloured well that holds the orb and its panel. */
+.stage {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  align-items: start;
+  gap: 40px;
+  padding: 28px 32px;
+  border-radius: var(--radius-card);
+  background: var(--paper-2);
+}
+.stage__col {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 16px;
+}
+
+/* Settings: a 224 section nav beside the section. */
+.settings {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.settings__nav {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+}
+.settings__main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.sechead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sechead__text {
+  display: grid;
+  gap: 4px;
+}
+.sechead__text p {
+  max-width: 65ch;
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+}
+.sechead__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Fact row: a label and its value, hairline between. */
+.fact {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+  font: var(--text-small);
+}
+.fact__k {
+  color: var(--ink-3);
+}
+.fact code {
+  color: var(--ink);
+  font: var(--text-code);
+}
+
+/* Callout: a warning sentence in a tinted well. */
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--warning-tint);
+  font: var(--text-small);
+}
+.callout .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.callout code {
+  font: var(--text-code);
+}
+.group .callout {
+  margin: 0;
+}
+
+/* Provider card and its backends. */
+.prov {
+  display: grid;
+  padding: 20px 20px 8px;
+}
+.prov__head {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 14px;
+}
+.prov__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.backends__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font: 700 13px/18px var(--font-sans);
+}
+.backend {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.backend__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 15px/22px var(--font-sans);
+}
+.backend__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.backend__meta,
+.backend__test {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: 8px;
+}
+.backend__meta {
+  min-height: 36px;
+}
+.backend__test {
+  justify-content: space-between;
+}
+.backend__test-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.backend__test-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Group card, member rows and the seat toggle chip. */
+.group {
+  display: grid;
+  gap: 14px;
+  padding: 20px 20px 8px;
+}
+.group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.group__title {
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+.group__rules {
+  max-width: 65ch;
+  color: var(--ink-2);
+  font: 500 14px/20px var(--font-sans);
+}
+.member {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.member__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 700 15px/22px var(--font-sans);
+}
+.member__detail {
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+}
+.member__seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.chip--toggle {
+  transition:
+    background var(--dur-hover) var(--ease-out-soft),
+    transform var(--dur-press) var(--ease-out-soft);
+}
+.chip--toggle:hover {
+  background: var(--blue-tint);
+}
+.chip--toggle:active {
+  transform: scale(0.97);
+}
+.chip--toggle[aria-pressed="true"] {
+  background: var(--blue);
+  color: var(--on-blue);
+  font-weight: 700;
+}
+.chip--toggle[aria-pressed="true"]:hover {
+  background: var(--blue-press);
+}
+
+/* Scorecard: header and rows share one grid. */
+.board__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 120px 72px 56px 88px;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+  font: var(--text-small);
+}
+.board__row--head {
+  min-height: 40px;
+  border-top: 0;
+  color: var(--ink-3);
+  font: var(--text-eyebrow);
+}
+.board__row--head > :not(:first-child) {
+  text-align: right;
+}
+.board__model {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.board__rate {
+  display: grid;
+  gap: 4px;
+}
+.board__rate .num {
+  line-height: 18px;
+}
+.board__row > .chip {
+  justify-self: end;
+}
+
+/* Single-column grids may shrink below their widest nowrap child. */
+.chead,
+.decision__main,
+.decision__side,
+.field,
+.form,
+.group,
+.orbpanel,
+.orbpanel__sect,
+.picklist,
+.prov,
+.sechead__text,
+.seat,
+.settings__main,
+.stage__col,
+.timers__col,
+.titem__body,
+.well {
+  grid-template-columns: minmax(0, 1fr);
+}

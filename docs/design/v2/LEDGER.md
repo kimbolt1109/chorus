@@ -61,6 +61,7 @@ everywhere. Numbers are tabular and use commas.
 | Reading column    | 720 wide, centred in the main column (thread head, transcript, dock, composer) |
 | Today             | 680 column + 40 gap + 320 rail, centred; 96 bottom padding                     |
 | Top bar           | 52 high; search 320 x 40 pill                                                  |
+| Data pages        | Usage, Timers, Settings: 1000 wide centred, padding 12 8 96; Timers 1fr + 440 form; Settings 224 nav + 24 + section |
 | At 1023 and below | The rail becomes a sheet from the left; one column; the 320 rail goes under    |
 
 ## Recipes
@@ -85,6 +86,37 @@ everywhere. Numbers are tabular and use commas.
 | List item        | grid `auto 1fr auto`, 12 gap, padding 10 18, hairline between items                                       |
 | Limit line       | label 600 13/18, percent 700; track 4 high `--surface-3`; fill `--blue`, or `--warning` near the cutoff   |
 | Timer ring       | 44 box, stroke 5, track `--surface-3`, arc `--blue`, round cap, starts at 12 o'clock                      |
+| Chip, failed     | `chip--bad`: `--red-tint` + `--red`, 700; for failed deliveries and rejected tokens                       |
+| Chip row         | `chips`: wrapping flex, 8 gap, centred; holds chips and small controls                                    |
+| Seat toggle      | `chip chip--toggle`, `aria-pressed`: off `--paper-2`, on `--blue` + `--on-blue` 700; hover `--blue-tint`, on hover `--blue-press`; press scale 0.97 |
+| Status glyph     | `voice--ok`, `voice--bad`, `voice--warn`: 24 circle in `--green-tint`, `--red-tint` or `--warning-tint` with a 14 icon |
+| Status dot       | `dot` 8; `dot--ok` `--green` (connected), `dot--off` `--ink-4` (not connected), default `--warning`      |
+| Icon button, current | `aria-current="page"`: `--blue-tint-2` + `--blue-ink` (the rail foot marks Timers, Usage, Settings)   |
+| Segmented, fill  | `seg--fill`: the row is flex and each item takes an equal share (sheet and form choices)                  |
+| Input            | 48 high, `--paper-2`, radius 14, no border, padding 12 16, 400 16/24; placeholder 500; hover `--surface-3`; `input--area` min 96; `input--short` 120 wide, centred |
+| Field            | `field`: label 700 13/18 `--ink-2`, 8 gap, then control, then hint 500 13/18 `--ink-3`                    |
+| Pick             | selectable row: 44 high, radius 14, padding 0 10, 10 gap; hover `--blue-tint`, press `--blue-tint-2`, checked `--blue-tint`; title 700 14/20, sub 500 13/18 `--ink-3`, state 600 13/18 at the end; disabled shows the reason in its sub and no hover |
+| Check            | 20 box, radius 6 (like `kbd`), inset 2 `--line-2`; checked `--blue` with a 14 `--on-blue` tick; `check--radio` is a circle |
+| Sheet size       | scrim z 90, sheet z 100, 560 wide, padding 24, 20 gap, radius 32, `--shadow-sheet`, slides up 8 in 250 ms; Esc and the scrim close it; foot buttons right aligned |
+| Well             | `--paper-2`, radius 14, padding 14, 6 gap; holds a dissent, a result list or a needs-you item in the orb panel |
+| Bullets          | `bullets`: 20 left padding, 6 gap, body text                                                              |
+| Item, wrapping   | `item__sub--wrap`: the sub line wraps instead of cutting; an `item` inside a `block` drops its side padding |
+| Stages           | one chip per phase in a row with 16 chevrons between: done `chip--ok` with a 16 tick, current `chip--blue` with the speaking mark, pending plain |
+| Seats            | one card, 5 equal cells, hairline between, padding 16 0 (cell 0 16): voice 32 + role 700 13/18 `--ink-3`, model 700 14/20, status chip below; working shows the speaking mark 16 |
+| Decision         | card, padding 24, two columns 1.4fr and 1fr, 28 gap; recommendation `--text-title-3`; side column holds the dissent well, open questions and next steps; actions are 44 buttons |
+| Answer           | card, padding 20, 12 gap: voice 24 + letter `--ink-3` + model 700 15/22, position, bullets, chips, then quiet 36 buttons pinned to the bottom (outdent 12); three across at 16 gap |
+| Timer item       | grid 44 + 1fr, 14 gap, padding 14 0 (inside a block); top row 36 high: time `--text-title-3`, state chip, then `Send now` secondary 36 and `Cancel` quiet 36 (`Retry` for failed); message 700 15/22; per-target results in the steps well |
+| Timer ring states| `ringbox` 44 with a 16 icon: scheduled arc `--blue` = share of the wait already passed; partly sent full `--warning` + alert; failed full `--red` + cross; sent full `--green` + tick; cancelled track only |
+| Orb              | 64 round button, `--surface`, `--shadow-float`, hover `--surface-3`, press scale 0.97; ring 56 box inset 4, stroke 5, arc `--blue`; mark 28 centred; 12 `--warning` dot at top 0 right 0 with a 2 `--surface` outline; no ring when nothing is scheduled |
+| Orb panel        | 360 wide card, `--shadow-float`, padding 16, 12 gap: head (mark 28, title, close icon button), Upcoming (two Timer rows from Today), Quick timer (input, two picker pills, Set 40), Needs you (wells with the dock's ask, why and `mini` buttons) |
+| Review stage     | prototype only: `--paper-2` well, radius 20, padding 28 32, 240 column then the panel, 40 gap             |
+| Fact row         | `fact`: 168 label column + value, 44 high, hairline above, 600 14/20; label `--ink-3`; code 500 13/20     |
+| Callout          | warning sentence: `--warning-tint`, radius 14, padding 12 14, 10 gap, 16 alert icon in `--warning`, 600 14/20 |
+| Provider card    | card, padding 20 20 8: head (voice 32, name 700 15/22, version 500 13/18, state chip + one button), fact rows, then `Saved backends` row (52 high, 700 13/18) |
+| Backend row      | grid 24 voice (custom) + 1fr + tools, padding 14 0, hairline above: name 700 15/22 (+ `chip--blue` In use everywhere), edit, clone and delete icon buttons; chips for model, host, masked token + reveal icon button, context, option; last line: test result chip + age left, `Test connection` quiet 36 and `Use everywhere` secondary 36 right |
+| Group card       | card, padding 20 20 8: head (title 800 17/24, Default `chip--blue`, readiness chips, Edit, icon buttons), rules sentence 500 14/20, member rows |
+| Member row       | grid 24 voice + 1fr + strength picker pill, padding 14 0, hairline above: name 700 15/22, detail 500 13/18, five seat toggles 6 gap below |
+| Scorecard        | card block; 52 high rows on one grid (1fr 56 120 72 56 88, 12 gap); head row 40, eyebrow `--ink-3`; model = voice 24 + name 700 + provider 500 13/18; first pass = percent 700 + 4 high bar; strength chip at the right |
 | Focus            | 2 px `--focus`, offset 2                                                                                  |
 
 ## The mark
@@ -111,6 +143,7 @@ still.
 | Custom backend | `#9aa8bf` to `#d9e0ec` | Fallback sprite (`custom`)       |
 
 Two-letter initials (`Cl`, `Cx`, `Ag`, `Oc`, `Qw`, `Hm`, `Tu`, `Re`, `Ac`) are not used anywhere.
+Qwen (`voice--qwen`, tufted sprite: three tufts, wide brow) and the custom backend (`voice--custom`, fallback sprite: a plain square face) are drawn in the prototype; a backend row uses the custom disc.
 Each character renders as crisp SVG circles on its 135-degree gradient disc (or Unicode Braille in
 the TUI). Gradients do not change in dark. A team, a council and Today use a `--paper-2` circle
 with a 14 px icon.

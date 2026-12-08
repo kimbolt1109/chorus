@@ -10,6 +10,22 @@ const ICON = {
   settings:
     '<path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="17" cy="18" r="2.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  pencil: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="3"/><path d="M5 15V7a3 3 0 0 1 3-3h8"/>',
+  trash:
+    '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>',
+  terminal: '<path d="m5 8 4 4-4 4M12 16h7"/>',
+  window: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/>',
+  alert: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.5h0"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  import: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
 };
 const SPRITES = {
   uriel: {
@@ -38,6 +54,16 @@ const SPRITES = {
     dot: "#102820",
     eye: "#F5FFFC",
     grid: ["#.....#", "##...##", "#######", "#o###o#", ".#####.", "..#*#..", "...#..."],
+  },
+  qwen: {
+    dot: "#2B1F08",
+    eye: "#FFFBF0",
+    grid: ["#..#..#", ".#####.", "#o###o#", "#######", ".#####.", "..#.#..", "......."],
+  },
+  custom: {
+    dot: "#1B2438",
+    eye: "#F8FAFF",
+    grid: [".......", ".#####.", ".#o#o#.", ".#####.", ".#.#.#.", ".......", "......."],
   },
 };
 const dotSvg = (id, cls = "voice__svg", withDisc = false) => {
@@ -73,7 +99,7 @@ document.getElementById("rail").innerHTML = `
     <button class="row"><span class="voice voice--codex">${dotSvg("codex")}</span><span class="row__title">Replay harness for Codex fixtures</span><span class="dot" aria-label="Needs you"></span></button>
     <div class="rail__label"><span>ledgerline</span></div>
     <button class="row row--unread"><span class="voice voice--codex">${dotSvg("codex")}</span><span class="row__title">Verify the reconciled exports</span><span class="row__meta">12m</span></button>
-    <button class="row"><span class="voice voice--group">${svg(ICON.council)}</span><span class="row__title">Move the event store to WAL?</span><span class="row__meta">1h</span></button>
+    <button class="row"${cur("council")}><span class="voice voice--group">${svg(ICON.council)}</span><span class="row__title">Move the event store to WAL?</span><span class="row__meta">1h</span></button>
     <button class="row"><span class="voice voice--opencode">${dotSvg("opencode")}</span><span class="row__title">Draft the visitor guide</span><span class="row__meta">1d</span></button>
   </nav>
   <div class="limits" aria-label="Subscription limits">
@@ -83,10 +109,21 @@ document.getElementById("rail").innerHTML = `
   </div>
   <div class="rail__foot">
     <button class="icon-btn" aria-label="Workflows">${svg(ICON.flow)}</button>
-    <button class="icon-btn" aria-label="Timers">${svg(ICON.clock)}</button>
-    <button class="icon-btn" aria-label="Usage">${svg(ICON.usage)}</button>
+    <button class="icon-btn"${cur("timers")} aria-label="Timers">${svg(ICON.clock)}</button>
+    <button class="icon-btn"${cur("usage")} aria-label="Usage">${svg(ICON.usage)}</button>
     <span class="spacer"></span>
-    <button class="icon-btn" aria-label="Settings">${svg(ICON.settings)}</button>
+    <button class="icon-btn"${cur("settings")} aria-label="Settings">${svg(ICON.settings)}</button>
   </div>`;
+// Placeholders keep page markup short: a voice disc, an icon or the Uriel mark is drawn here.
+document.querySelectorAll("[data-voice]").forEach((el) => {
+  el.innerHTML = dotSvg(el.dataset.voice);
+});
+document.querySelectorAll("[data-icon]").forEach((el) => {
+  const size = el.dataset.size === "sm" ? " icon--sm" : "";
+  el.outerHTML = svg(ICON[el.dataset.icon], `icon${size}`);
+});
+document.querySelectorAll("[data-mark]").forEach((el) => {
+  el.outerHTML = mark(el.dataset.mark);
+});
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
