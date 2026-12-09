@@ -166,17 +166,44 @@ describe("probe", () => {
         console.log("opencode/deepseek-v4.1-flash-free");
         console.log("openrouter/anthropic/claude-sonnet");
       `,
+      "auth list --standalone": `console.log("OpenRouter  API key  stored")`,
     });
     const profile = agyProfile({ flavor: "opencode", ...installed });
     const status = await createAcpAdapter(profile, harness.deps).probe();
-    expect(status).toMatchObject({ installed: true, version: "2.4.5", warnings: [] });
-    expect(status.models.map(({ id }) => id)).toEqual([
-      "opencode/deepseek-v4.1-flash-free",
-      "openrouter/anthropic/claude-sonnet",
+    expect(status).toMatchObject({
+      installed: true,
+      version: "2.4.5",
+      signedIn: "yes",
+      warnings: [],
+    });
+    expect(status.models.map(({ id, group }) => [id, group])).toEqual([
+      ["openrouter/anthropic/claude-sonnet", "openrouter"],
+      ["opencode/deepseek-v4.1-flash-free", "opencode"],
+    ]);
+    expect(status.groups).toEqual([
+      { id: "openrouter", label: "OpenRouter", connected: true },
+      { id: "opencode", label: "Opencode", connected: false },
     ]);
     expect(harness.spawned.map((spec) => spec.args)).toEqual([
       ["--version"],
       ["models", "--standalone"],
+      ["auth", "list", "--standalone"],
+    ]);
+  });
+
+  it("leaves OpenCode sign-in unknown, with a warning, when its credential list fails", async () => {
+    const harness = scriptedAgy({
+      "--version": `console.log("2.4.6")`,
+      "models --standalone": `console.log("opencode-go/muse-ember-1.1-free")`,
+      "auth list --standalone": `console.error("service unavailable"); process.exit(3)`,
+    });
+    const profile = agyProfile({ flavor: "opencode", ...installed });
+    const status = await createAcpAdapter(profile, harness.deps).probe();
+    expect(status).toMatchObject({ installed: true, version: "2.4.6", signedIn: "unknown" });
+    expect(status.groups).toBeUndefined();
+    expect(status.models.map(({ id }) => id)).toEqual(["opencode-go/muse-ember-1.1-free"]);
+    expect(status.warnings).toEqual([
+      expect.stringContaining("opencode auth list failed (exit 3)"),
     ]);
   });
 
@@ -184,6 +211,7 @@ describe("probe", () => {
     const harness = scriptedAgy({
       "--version": `console.log("2.4.5")`,
       "models --standalone": `console.error("Unknown option --standalone"); process.exit(2)`,
+      "auth list --standalone": `console.log("OpenCode  Personal  stored")`,
     });
     const profile = agyProfile({ flavor: "opencode", ...installed });
     const status = await createAcpAdapter(profile, harness.deps).probe();

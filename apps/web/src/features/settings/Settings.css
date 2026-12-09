@@ -802,6 +802,15 @@
   font-weight: var(--fw-semibold);
 }
 
+.pcard__vendors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-1);
+}
+
 .models {
   display: flex;
   flex-wrap: wrap;

@@ -6,6 +6,7 @@ import {
   CANCELLED_OUTCOME,
   buildApproval,
   isInteractionRequest,
+  isReadOnlyToolKind,
   offeredOptions,
   outcomeForDecision,
 } from "@/infrastructure/providers/acp/acpPermissions.js";
@@ -43,6 +44,19 @@ describe("isInteractionRequest", () => {
   it("spots agy's questions sent through the permission method", () => {
     expect(isInteractionRequest(params({ toolCallId: "interaction_7" }))).toBe(true);
     expect(isInteractionRequest(params({ toolCallId: "toolu_1" }))).toBe(false);
+  });
+});
+
+describe("isReadOnlyToolKind", () => {
+  it("accepts only the kinds that change nothing", () => {
+    for (const kind of ["read", "search", "think"]) expect(isReadOnlyToolKind(kind)).toBe(true);
+  });
+
+  it("rejects every other kind and a missing one", () => {
+    for (const kind of ["edit", "delete", "move", "execute", "fetch", "switch_mode", "other", ""]) {
+      expect(isReadOnlyToolKind(kind)).toBe(false);
+    }
+    expect(isReadOnlyToolKind(undefined)).toBe(false);
   });
 });
 

@@ -24,7 +24,9 @@ afterEach(() => {
   for (const guard of guards.splice(0)) guard.stop();
 });
 
-function rig(overrides: { withTurn?: boolean; sessionId?: string | null } = {}): Rig {
+function rig(
+  overrides: { withTurn?: boolean; sessionId?: string | null; readOnly?: boolean } = {},
+): Rig {
   const { logger, entries } = recordingLogger();
   const events: AdapterEvent[] = [];
   const items: TurnItem[] = [];
@@ -69,6 +71,7 @@ function rig(overrides: { withTurn?: boolean; sessionId?: string | null } = {}):
     onSignInLink: () => {
       state.signInLinks += 1;
     },
+    readOnly: () => overrides.readOnly === true,
   });
   return { router, events, items, entries, turn, state, configUpdates };
 }
@@ -202,6 +205,50 @@ describe("InboundRouter requests", () => {
         code: -32602,
       },
     );
+  });
+
+  describe("in a read-only session", () => {
+    const toolPermission = (kind: string | undefined) => ({
+      sessionId: "s1",
+      toolCall: { toolCallId: "t9", ...(kind === undefined ? {} : { kind }), rawInput: {} },
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+
+    it.each(["edit", "delete", "move", "execute", "fetch", "other", "switch_mode", undefined])(
+      "declines a %s request without asking the user",
+      async (kind) => {
+        const { router, events, entries } = rig({ readOnly: true });
+        await expect(
+          router.onRequest("session/request_permission", toolPermission(kind)),
+        ).resolves.toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+        expect(events).toEqual([]);
+        expect(entries.at(-1)).toMatchObject({ level: "warn", fields: { kind } });
+      },
+    );
+
+    it("cancels instead when the agent offered no way to decline", async () => {
+      const { router } = rig({ readOnly: true });
+      const request = toolPermission("edit");
+      request.options = [{ optionId: "allow", name: "Allow", kind: "allow_once" }];
+      await expect(router.onRequest("session/request_permission", request)).resolves.toEqual({
+        outcome: { outcome: "cancelled" },
+      });
+    });
+
+    it.each(["read", "search", "think"])("still asks the user about a %s request", (kind) => {
+      const { router, events } = rig({ readOnly: true });
+      void router.onRequest("session/request_permission", toolPermission(kind));
+      expect(events).toMatchObject([{ type: "request.opened" }]);
+    });
+
+    it("asks about an edit when the session is not read-only", () => {
+      const { router, events } = rig();
+      void router.onRequest("session/request_permission", toolPermission("edit"));
+      expect(events).toMatchObject([{ type: "request.opened" }]);
+    });
   });
 
   it("cancels an elicitation form it cannot show", async () => {

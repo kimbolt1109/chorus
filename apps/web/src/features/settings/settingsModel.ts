@@ -36,6 +36,21 @@ export function providerHealth(status: ProviderEntry["status"]): {
   };
 }
 
+/** "3 of 10 vendors connected" for a CLI that fronts several vendors; null for a one-vendor CLI. */
+export function vendorSummary(
+  status: ProviderEntry["status"],
+): { connected: number; total: number; label: string } | null {
+  const groups = status?.groups;
+  if (groups === undefined || groups.length === 0) return null;
+  const connected = groups.filter((group) => group.connected).length;
+  const noun = groups.length === 1 ? "vendor" : "vendors";
+  return {
+    connected,
+    total: groups.length,
+    label: `${connected} of ${groups.length} ${noun} connected`,
+  };
+}
+
 /** Only modes the provider enforces natively are offered. */
 export function offeredModes(entry: ProviderEntry): readonly PermissionMode[] {
   return entry.capabilities.permissionModes;
