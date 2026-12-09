@@ -4,7 +4,7 @@
 //   node tests/smoke/shell.mjs [--exe path\to\Uriel.exe]
 //
 // Needs `pnpm run build` first (apps/server/dist, apps/web/dist) and a built shell
-// (`cargo build --release` in src-tauri, or `pnpm --filter @chorus/shell run build`).
+// (`cargo build --release` in src-tauri, or `pnpm --filter @chorus/shell run bundle`).
 // It never touches your real data: the server gets a temporary APP_DATA_DIR and WebView2 a
 // temporary profile. The window-state file under %APPDATA%\dev.chorus.uriel is moved aside while it
 // runs and put back afterwards.

@@ -30,7 +30,7 @@
   service such as Azure Trusted Signing. Sign `release/Chorus/Chorus.exe` with `signtool sign`
   after `pnpm run package:win`, then zip the folder again. This costs money, so it is your call.
 - **Tauri shell: the parts that need a person at the screen (`apps/shell`).** Build once with
-  `pnpm run build`, then `pnpm --filter @chorus/shell run build` (about four minutes the first time);
+  `pnpm run build`, then `pnpm --filter @chorus/shell run bundle` (about four minutes the first time);
   that produces `apps/shell/src-tauri/target/release/Uriel.exe`. The smoke test
   (`pnpm --filter @chorus/shell run test:smoke`) already drives the window, the second launch, the
   remembered window state, the error box and the job object; these five need your eyes and hands.
@@ -54,7 +54,7 @@
   4. _External link (parity 6)._ In the window click a link to another site (a link inside a thread
      answer, or one on the About page). The default browser must open it and the Uriel window must stay
      on its own page.
-  5. _Installed app._ Run `pnpm --filter @chorus/shell run build`, install
+  5. _Installed app._ Run `pnpm --filter @chorus/shell run bundle`, install
      `apps/shell/src-tauri/target/release/bundle/nsis/Uriel_0.1.2_x64-setup.exe` for the current user,
      start Uriel from the Start menu and repeat step 1. Expected: the toast says "Uriel" as its sender
      (installed builds register an app id; the run from `target\release` shows as PowerShell).

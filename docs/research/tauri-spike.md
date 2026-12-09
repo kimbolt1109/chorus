@@ -145,16 +145,17 @@ Also verified:
 - **The server does not send `chorus.notify` or `chorus.busy` yet** (it sends `chorus.ready` only), so
   no real notification reaches the shell until the server side is wired. The shell handles both and
   is tested against the stand-in server.
-- **Repo-wide commands now include Rust.** `pnpm -r build` (and so `pnpm run build`) runs
-  `tauri build` for this package: about four minutes and a Rust toolchain. `pnpm -r lint` and
-  `pnpm -r test` run `cargo clippy` and `cargo test`.
+- **Repo-wide commands and Rust.** The installer build is the package's `bundle` script (root
+  `pnpm run bundle:shell`), so `pnpm run build` stays JavaScript only. `pnpm run lint` runs
+  `cargo clippy` and `cargo fmt`; `pnpm run test` runs `cargo test` after the JavaScript packages.
+  Both need a Rust toolchain.
 - The window's caption is not coloured to match the page (spec 12.1); it uses the normal frame.
 
 ## How to run
 
 ```
 pnpm run build                                   # server and web UI
-pnpm --filter @chorus/shell run build            # Uriel.exe and the NSIS installer
+pnpm --filter @chorus/shell run bundle            # Uriel.exe and the NSIS installer
 pnpm --filter @chorus/shell run test:smoke       # drives the built window
 pnpm --filter @chorus/shell run test
 pnpm --filter @chorus/shell run lint
