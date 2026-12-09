@@ -6,6 +6,7 @@ import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 import { demoBackendCall } from "./demoBackends";
 import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
+import { demoLayersCall } from "./demoLayers";
 import { demoThreadSnapshot } from "./demoThread";
 import { demoTimersCall } from "./demoTimers";
 import { demoTodayCall } from "./demoToday";
@@ -268,6 +269,7 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
         demoCouncilCall(method, args, state.shell) ??
         demoBackendCall(method, args) ??
         demoTimersCall(method, args, state.shell) ??
+        demoLayersCall(method, state.shell, state.getPreferences()) ??
         demoTodayCall(method, args, state)
       );
   }

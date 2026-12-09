@@ -417,6 +417,11 @@
   padding: 6px 6px max(6px, env(safe-area-inset-bottom));
 }
 
+/* Seven icons are 252 wide; at the 288 rail a 4 px gap would push the last one out of the card. */
+.rail-foot--dense {
+  gap: 0;
+}
+
 /* Round icon buttons: 36 high, a 44 target through a 4 px outset */
 .rail-btn {
   position: relative;
