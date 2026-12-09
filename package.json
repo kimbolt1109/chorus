@@ -15,7 +15,9 @@
     "format": "prettier --write .",
     "build": "pnpm -r build",
     "package:win": "pnpm run build && node scripts/package-windows.mjs",
-    "bundle:shell": "pnpm run build && pnpm --filter @chorus/shell run bundle",
+    "package:shell": "pnpm run build && node scripts/package-shell.mjs && pnpm --filter @chorus/shell run bundle",
+    "bundle:shell": "pnpm run package:shell",
+    "smoke:installer": "pnpm --filter @chorus/shell run test:smoke:installer",
     "smoke:packaged": "pnpm --filter @chorus/desktop run test:smoke:packaged"
   },
   "devDependencies": {

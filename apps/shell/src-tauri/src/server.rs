@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::ShellConfig;
+use crate::layout::RuntimePaths;
 use crate::protocol::{parse_server_line, shutdown_line, window_focus_line, ServerMessage};
 
 #[cfg(windows)]
@@ -44,11 +45,11 @@ pub struct ServerLaunch {
 }
 
 /// The same environment the Electron shell passed, plus `APP_SHELL_STDIO=1`.
-pub fn build_launch(config: &ShellConfig, entry: PathBuf, web_dir: PathBuf) -> ServerLaunch {
+pub fn build_launch(config: &ShellConfig, paths: RuntimePaths) -> ServerLaunch {
     let path_text = |path: &std::path::Path| path.to_string_lossy().into_owned();
     ServerLaunch {
-        node: OsString::from("node"),
-        entry,
+        node: paths.node,
+        entry: paths.entry,
         env: vec![
             ("APP_PORT".to_owned(), config.port.to_string()),
             ("APP_HOST".to_owned(), LOOPBACK_HOST.to_owned()),
@@ -56,7 +57,7 @@ pub fn build_launch(config: &ShellConfig, entry: PathBuf, web_dir: PathBuf) -> S
                 "APP_SESSION_TOKEN".to_owned(),
                 config.session_token().to_owned(),
             ),
-            ("APP_WEB_DIR".to_owned(), path_text(&web_dir)),
+            ("APP_WEB_DIR".to_owned(), path_text(&paths.web_dir)),
             ("APP_DATA_DIR".to_owned(), path_text(&config.data_dir)),
             ("APP_LOG_LEVEL".to_owned(), config.log_level.clone()),
             ("APP_SHELL_STDIO".to_owned(), "1".to_owned()),
@@ -492,8 +493,11 @@ mod tests {
         let config = config();
         let launch = build_launch(
             &config,
-            PathBuf::from("server/dist/index.js"),
-            PathBuf::from("web/dist"),
+            RuntimePaths {
+                node: OsString::from("node"),
+                entry: PathBuf::from("server/dist/index.js"),
+                web_dir: PathBuf::from("web/dist"),
+            },
         );
         assert_eq!(launch.node, OsString::from("node"));
         assert_eq!(launch.entry, PathBuf::from("server/dist/index.js"));
@@ -508,6 +512,22 @@ mod tests {
         assert_eq!(value(&launch, "APP_LOG_LEVEL"), Some("debug"));
         assert_eq!(value(&launch, "APP_SHELL_STDIO"), Some("1"));
         assert_eq!(launch.env_remove, vec!["ELECTRON_RUN_AS_NODE".to_owned()]);
+    }
+
+    #[test]
+    fn the_launch_runs_the_node_it_is_given() {
+        let bundled = PathBuf::from(r"C:\Uriel\node\node.exe");
+        let launch = build_launch(
+            &config(),
+            RuntimePaths {
+                node: bundled.clone().into_os_string(),
+                entry: PathBuf::from(r"C:\Uriel\server\index.js"),
+                web_dir: PathBuf::from(r"C:\Uriel\web"),
+            },
+        );
+        assert_eq!(launch.node, bundled.into_os_string());
+        assert_eq!(launch.entry, PathBuf::from(r"C:\Uriel\server\index.js"));
+        assert_eq!(value(&launch, "APP_WEB_DIR"), Some(r"C:\Uriel\web"));
     }
 
     #[test]

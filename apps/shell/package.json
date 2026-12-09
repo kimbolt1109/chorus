@@ -8,7 +8,8 @@
     "bundle": "tauri build --bundles nsis",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo fmt --manifest-path src-tauri/Cargo.toml --check",
-    "test:smoke": "node tests/smoke/shell.mjs"
+    "test:smoke": "node tests/smoke/shell.mjs",
+    "test:smoke:installer": "node tests/smoke/installer.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0"

@@ -1,50 +1,20 @@
 //! Wires the shell together: plugins, the tray, the server link, the window, quitting and what to
 //! do when the server stops.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 
 use tauri::{AppHandle, Manager, RunEvent, Runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::config::{self, pick_existing, QuitMode};
+use crate::config::{self, QuitMode};
+use crate::layout;
 use crate::navigation::{app_origin, build_launch_url};
 use crate::server::{self, ServerEvent, STARTUP_TIMEOUT, STOP_GRACE};
 use crate::state::AppState;
 use crate::tray::{self, TrayAction, PRODUCT_NAME};
 use crate::{notify, window};
-
-/// `apps/` when running from a checkout: this crate is `apps/shell/src-tauri`.
-fn checkout_apps_dir() -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .map(Path::to_path_buf)
-}
-
-/// Where the server entry may be: next to the installed app, or in this checkout's build output.
-fn server_candidates(resource_dir: Option<PathBuf>) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    if let Some(dir) = resource_dir {
-        found.push(dir.join("server").join("dist").join("index.js"));
-    }
-    if let Some(apps) = checkout_apps_dir() {
-        found.push(apps.join("server").join("dist").join("index.js"));
-    }
-    found
-}
-
-fn web_candidates(resource_dir: Option<PathBuf>) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    if let Some(dir) = resource_dir {
-        found.push(dir.join("web").join("dist"));
-    }
-    if let Some(apps) = checkout_apps_dir() {
-        found.push(apps.join("web").join("dist"));
-    }
-    found
-}
 
 /// The quit prompt, as before for `APP_QUIT_MODE=confirm`, now also naming busy agents.
 fn quit_prompt(working: u32) -> String {
@@ -161,29 +131,26 @@ fn launch<R: Runtime>(app: &AppHandle<R>) {
         .resource_dir()
         .ok()
         .map(config::without_verbatim_prefix);
-    let entry = pick_existing(
+    let paths = layout::resolve(
         state.config.server_entry.as_deref(),
-        &server_candidates(resource_dir.clone()),
-        Path::exists,
-    );
-    let web_dir = pick_existing(
         state.config.web_dir.as_deref(),
-        &web_candidates(resource_dir),
+        resource_dir.as_deref(),
+        layout::checkout_apps_dir().as_deref(),
         Path::exists,
     );
-    if !entry.exists() {
+    if !paths.entry.exists() {
         fail(
             app,
             &format!("{PRODUCT_NAME} failed to start"),
             &format!(
                 "The server was not found at {}. Build it with `pnpm run build` and reopen {PRODUCT_NAME}.",
-                entry.display()
+                paths.entry.display()
             ),
         );
         return;
     }
 
-    let launch = server::build_launch(&state.config, entry, web_dir);
+    let launch = server::build_launch(&state.config, paths);
     let events_app = app.clone();
     let running = match server::start(&launch, STARTUP_TIMEOUT, move |event| {
         on_server_event(&events_app, event);
@@ -312,26 +279,5 @@ mod tests {
     fn error_detail_is_added_only_when_there_is_some() {
         assert_eq!(with_detail("a", ""), "a");
         assert_eq!(with_detail("a", "b"), "a\n\nb");
-    }
-
-    #[test]
-    fn the_server_is_looked_for_in_the_install_then_the_checkout() {
-        let found = server_candidates(Some(PathBuf::from("C:\\Uriel")));
-        assert_eq!(
-            found.first(),
-            Some(
-                &PathBuf::from("C:\\Uriel")
-                    .join("server")
-                    .join("dist")
-                    .join("index.js")
-            )
-        );
-        assert!(found
-            .last()
-            .is_some_and(|path| path.ends_with(Path::new("server").join("dist").join("index.js"))));
-        let web = web_candidates(None);
-        assert!(web
-            .last()
-            .is_some_and(|path| path.ends_with(Path::new("web").join("dist"))));
     }
 }
