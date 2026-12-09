@@ -35,3 +35,4 @@ export * from "./council/councilBlocks.js";
 export * from "./council/councilPrompts.js";
 export * from "./council/reduceCouncil.js";
 export * from "./council/openaiContract.js";
+export * from "./council/councilRpc.js";

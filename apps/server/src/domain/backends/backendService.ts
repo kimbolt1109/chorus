@@ -172,6 +172,14 @@ export class BackendService implements BackendServicePort {
     return this.overviewOf(cli, views);
   }
 
+  async signIn(
+    params: BackendParams<"backends.signIn">,
+  ): Promise<BackendResult<"backends.signIn">> {
+    const { launched, message } = await this.adapterOf(params.cli).launchOfficialAuth();
+    log.info("tool sign-in requested", { cli: params.cli, launched });
+    return { launched, message };
+  }
+
   async importSwitchboard(
     params: BackendParams<"backends.importSwitchboard">,
   ): Promise<BackendResult<"backends.importSwitchboard">> {

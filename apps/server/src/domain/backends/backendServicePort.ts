@@ -36,6 +36,8 @@ export interface BackendServicePort {
   useEverywhere(
     params: BackendParams<"backends.useEverywhere">,
   ): Promise<BackendResult<"backends.useEverywhere">>;
+  /** Opens the tool's own sign-in for its official account; the result says whether a window opened. */
+  signIn(params: BackendParams<"backends.signIn">): Promise<BackendResult<"backends.signIn">>;
   importSwitchboard(
     params: BackendParams<"backends.importSwitchboard">,
   ): Promise<BackendResult<"backends.importSwitchboard">>;

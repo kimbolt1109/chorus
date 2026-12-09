@@ -1,3 +1,4 @@
+import { ValidationError } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import type { Backend } from "./backendModel.js";
@@ -81,5 +82,28 @@ describe("qwenConfig", () => {
     expect(parsed.providers).toBeUndefined();
     expect(parsed.model).toEqual({ name: "qwen-subscription/qwen3.5" });
     expect(parsed.security).toEqual({ auth: { selectedType: "qwen-subscription" } });
+  });
+
+  it("never puts a token from an unreadable settings file into the error", () => {
+    const unreadable = 'sk-live-token-1234 {"providers": {"x": {"apiKey": "sk-live-token-1234"}}}';
+    const failures: unknown[] = [];
+    for (const attempt of [
+      () => applyQwenCustomProvider(unreadable, SAMPLE_PROFILE, false),
+      () => applyQwenOfficialAccount(unreadable, undefined, undefined),
+    ]) {
+      try {
+        attempt();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    expect(failures).toHaveLength(2);
+    for (const failure of failures) {
+      expect(failure).toBeInstanceOf(ValidationError);
+      const message = (failure as Error).message;
+      expect(message).toBe("Qwen settings.json is not valid JSON");
+      expect(message).not.toContain("sk-live");
+    }
   });
 });
