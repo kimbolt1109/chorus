@@ -35,9 +35,10 @@ Built today:
 - `apps/web/src/ui/tokens.css` carries the v2 values. The Apple blue values of ADR 017 (`#007aff`,
   `#0071e3`) no longer appear in it.
 - No `backdrop-filter` remains in `apps/web/src`.
+- The web app bundles Manrope and Geist Mono through `@fontsource-variable` packages, imported in
+  `apps/web/src/main.tsx`, so no font is fetched from the network.
 
 Still open:
 
-- The fonts are not bundled into the web app yet. No `@font-face` rule exists in `apps/web`.
 - This record does not state that each screen matches its prototype page. The screenshots in
   `docs/design/v2/shots/` are the evidence for that, and no screen-by-screen result is recorded here.
