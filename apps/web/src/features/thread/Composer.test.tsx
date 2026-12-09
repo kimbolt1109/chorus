@@ -136,6 +136,16 @@ describe("Composer", () => {
     });
   });
 
+  it("offers Send later once the draft has text", async () => {
+    mount();
+    const later = screen.getByRole("button", { name: "Send later" }) as HTMLButtonElement;
+    expect(later.disabled).toBe(true);
+
+    await type("run the nightly checks");
+
+    expect(later.disabled).toBe(false);
+  });
+
   it("keeps a new line on Shift+Enter without sending", async () => {
     const rig = mount();
     await type("line one");

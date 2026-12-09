@@ -22,6 +22,7 @@ import { useCompactLayout } from "@/features/shell/useCompactLayout";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
+import { SendLaterButton } from "@/features/timers/SendLaterButton";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
@@ -645,6 +646,12 @@ export function Composer({
             title="Slash commands (/)"
             disabled={sending}
             onClick={() => triggerInsert("/")}
+          />
+          <SendLaterButton
+            threadId={thread.id}
+            text={text}
+            disabled={sending || text.trim() === ""}
+            onScheduled={() => setText("")}
           />
 
           <div className="composer__end">
