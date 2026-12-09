@@ -71,7 +71,9 @@ test("opens a new conversation in an existing worktree", async ({ page }, info) 
   await dialog.getByLabel("Title").fill("Same worktree, new conversation");
   await dialog.getByRole("button", { name: "Create thread" }).click();
   await expect(
-    page.getByRole("heading", { name: "Same worktree, new conversation", level: 1 }),
+    page
+      .getByRole("region", { name: "Thread", exact: true })
+      .getByRole("heading", { name: "Same worktree, new conversation", level: 1 }),
   ).toBeVisible();
   await expect(page).not.toHaveURL(originalUrl);
 });

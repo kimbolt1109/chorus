@@ -2,7 +2,6 @@ import type { RequestDecision, RequestOption, RequestState, RuntimeRequest } fro
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { useShortcut } from "@/features/palette/useShortcut";
-import { Badge } from "@/ui/display/Badge";
 import { Icon } from "@/ui/icons/Icon";
 
 import { approvalRisk, type ApprovalRiskLevel } from "./approvalRisk";
@@ -16,11 +15,8 @@ const RISK_LABEL: Record<ApprovalRiskLevel, string> = {
   risky: "Risky",
 };
 
-const RISK_BADGE: Record<ApprovalRiskLevel, "success" | "outline" | "danger"> = {
-  read: "success",
-  change: "outline",
-  risky: "danger",
-};
+/** A command or path this short sits in the question line as code; anything longer gets a block. */
+const INLINE_DETAIL_MAX = 72;
 
 /** On a risky request the safe choice goes last (primary position); "always allow" waits behind More. */
 const RISKY_RANK: Record<RequestOption["kind"], number> = {
@@ -30,7 +26,7 @@ const RISKY_RANK: Record<RequestOption["kind"], number> = {
   reject_once: 3,
 };
 
-/** Keyboard shortcuts for the three usual decisions, shown on the buttons. */
+/** Keyboard shortcuts for the three usual decisions, offered in the tooltip and to assistive tech. */
 const SHORTCUTS: Record<RequestOption["kind"], string | undefined> = {
   allow_once: "Y",
   allow_always: "A",
@@ -71,6 +67,20 @@ function formatWait(openedAt: string, nowMs: number): string {
   const mins = Math.floor(totalSeconds / 60);
   const secs = totalSeconds % 60;
   return `Waiting ${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+/** What the agent asked for, in the words the dock gives under the question. */
+function whyLine(request: Extract<RuntimeRequest, { kind: "approval" }>): string {
+  switch (request.subject) {
+    case "command":
+      return "The agent wants to run this command.";
+    case "file_change":
+      return "The agent wants to change these files.";
+    case "plan_exit":
+      return "The agent wants to leave plan mode and start editing.";
+    default:
+      return "The agent needs your permission to continue.";
+  }
 }
 
 export function RequestCard({
@@ -179,15 +189,20 @@ export function RequestCard({
         .filter((option) => showMore || option.kind !== "allow_always")
         .sort((a, b) => RISKY_RANK[a.kind] - RISKY_RANK[b.kind])
     : approvalOptions;
+  const inlineDetail =
+    body.kind === "approval" &&
+    body.detail !== "" &&
+    !body.detail.includes("\n") &&
+    body.detail.length <= INLINE_DETAIL_MAX;
 
   function optionClass(option: RequestOption): string {
     if (risky) {
-      if (option.id === safeOption?.id) return "btn btn--primary";
-      if (option.kind === "allow_always") return "btn btn--ghost";
-      return isAllow(option.kind) ? "btn" : "btn btn--danger";
+      if (option.id === safeOption?.id) return "btn btn--primary btn--mini";
+      if (option.kind === "allow_always") return "btn btn--ghost btn--mini";
+      return isAllow(option.kind) ? "btn btn--mini" : "btn btn--danger btn--mini";
     }
-    if (option.kind === "allow_once") return "btn btn--primary";
-    return isAllow(option.kind) ? "btn" : "btn btn--danger";
+    if (option.kind === "allow_once") return "btn btn--primary btn--mini";
+    return isAllow(option.kind) ? "btn btn--mini" : "btn btn--ghost btn--mini";
   }
 
   function shortcutFor(kind: RequestOption["kind"]): string | undefined {
@@ -196,49 +211,52 @@ export function RequestCard({
 
   return (
     <section
-      className={"approval" + (risky ? " approval--risky" : "")}
+      className={"dock" + (risky ? " dock--risky" : "")}
       aria-labelledby={titleId}
       aria-busy={busy}
     >
-      <div className="approval__head">
-        <Icon name={body.kind === "approval" ? (risky ? "alert-triangle" : "shield") : "info"} />
-        <h3 className="approval__title" id={titleId}>
+      <div className="dock__main">
+        <h3 className="dock__ask" id={titleId}>
+          <span className="dock__dot" aria-hidden="true" />
           {body.title}
+          {inlineDetail && <code>{body.detail}</code>}
         </h3>
-        {risk && <Badge variant={RISK_BADGE[risk.level]}>{RISK_LABEL[risk.level]}</Badge>}
-        {waitLabel && <span className="approval__wait num">{waitLabel}</span>}
+        {body.kind === "approval" && risk && (
+          <div className="dock__why">
+            <span className={"dock__risk dock__risk--" + risk.level}>{RISK_LABEL[risk.level]}</span>
+            {": "}
+            {whyLine(body)}
+            {waitLabel && <span className="dock__wait num">{waitLabel}</span>}
+          </div>
+        )}
+        {body.kind === "question" && waitLabel && (
+          <div className="dock__why">
+            <span className="dock__wait num">{waitLabel}</span>
+          </div>
+        )}
       </div>
 
       {body.kind === "approval" ? (
         <>
-          <div className="approval__body">
-            <p className="approval__why">
-              {body.subject === "command"
-                ? "The agent wants to run this command."
-                : body.subject === "file_change"
-                  ? "The agent wants to change these files."
-                  : body.subject === "plan_exit"
-                    ? "The agent wants to leave plan mode and start editing."
-                    : "The agent needs your permission to continue."}
-            </p>
-            {risky && risk && (
-              <ul className="approval__risks" aria-label="Why this is risky">
-                {risk.reasons.map((reason) => (
-                  <li key={reason}>
-                    <Icon name="alert-triangle" size="sm" />
-                    <span>{reason}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {body.detail !== "" && <pre className="snippet approval__detail">{body.detail}</pre>}
-            {body.diff && <DiffPreview diff={body.diff} />}
-          </div>
-          <div className="approval__actions">
+          {risky && risk && (
+            <ul className="dock__risks" aria-label="Why this is risky">
+              {risk.reasons.map((reason) => (
+                <li key={reason}>
+                  <Icon name="alert-triangle" />
+                  <span>{reason}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {body.detail !== "" && !inlineDetail && (
+            <pre className="snippet dock__detail">{body.detail}</pre>
+          )}
+          {body.diff && <DiffPreview diff={body.diff} />}
+          <div className="dock__actions">
             {canTuckAlways && (
               <button
                 type="button"
-                className="btn btn--ghost approval__more"
+                className="btn btn--ghost btn--mini"
                 aria-expanded={showMore}
                 disabled={busy}
                 onClick={() => setShowMore((current) => !current)}
@@ -248,24 +266,25 @@ export function RequestCard({
             )}
             {shownOptions.map((option) => {
               const shortcut = shortcutFor(option.kind);
+              const label = option.label || VERB[option.kind];
               return (
                 <button
                   key={option.id}
                   type="button"
                   className={optionClass(option)}
                   disabled={busy}
+                  title={shortcut ? `${label} (${shortcut})` : undefined}
                   aria-keyshortcuts={shortcut}
                   onClick={() => onDecide({ type: "option", optionId: option.id })}
                 >
-                  {option.label || VERB[option.kind]}
-                  {shortcut && <kbd className="approval__kbd">{shortcut}</kbd>}
+                  {label}
                 </button>
               );
             })}
             {(approvalOptions.length === 0 || (risky && safeOption === undefined)) && (
               <button
                 type="button"
-                className={risky ? "btn btn--primary" : "btn btn--danger"}
+                className={risky ? "btn btn--primary btn--mini" : "btn btn--ghost btn--mini"}
                 disabled={busy}
                 onClick={() => onDecide({ type: "decline" })}
               >
@@ -275,12 +294,12 @@ export function RequestCard({
           </div>
         </>
       ) : (
-        <form className="approval__body" onSubmit={submit} noValidate>
+        <form className="dock__form" onSubmit={submit} noValidate>
           {body.questions.map((question) => (
-            <fieldset className="approval__question" key={question.id}>
+            <fieldset className="dock__question" key={question.id}>
               <legend>{question.prompt}</legend>
               {question.choices.length > 0 && (
-                <div className="opts" id={titleId + "-" + question.id}>
+                <div className="dock__choices" id={titleId + "-" + question.id}>
                   {question.choices.map((choice) => {
                     const checked = question.multiSelect
                       ? (multiAnswers[question.id] ?? []).includes(choice)
@@ -336,13 +355,13 @@ export function RequestCard({
               <p>{validationError}</p>
             </div>
           )}
-          <div className="approval__actions">
-            <button type="submit" className="btn btn--primary" disabled={busy}>
+          <div className="dock__actions">
+            <button type="submit" className="btn btn--primary btn--mini" disabled={busy}>
               Send answer
             </button>
             <button
               type="button"
-              className="btn btn--ghost"
+              className="btn btn--ghost btn--mini"
               disabled={busy}
               onClick={() => onDecide({ type: "decline", note: "Skipped the question" })}
             >
@@ -373,7 +392,7 @@ function ResolvedRequest({ request }: { request: RequestState }) {
     <div className={"resolved" + (denied ? " resolved--deny" : "")}>
       <Icon name={denied ? "circle-x" : "check"} />
       <span className="resolved__verdict">{verdict}</span>
-      <span className="resolved__what mono truncate">{detail}</span>
+      <code className="resolved__what truncate">{detail}</code>
     </div>
   );
 }
@@ -384,7 +403,7 @@ function DiffPreview({ diff }: { diff: string }) {
   const shown = lines.slice(0, 12);
   const hidden = lines.length - shown.length;
   return (
-    <pre className="snippet approval__diff" aria-label="Proposed changes">
+    <pre className="snippet dock__diff" aria-label="Proposed changes">
       {shown.join("\n")}
       {hidden > 0 && `\n… ${hidden} more lines`}
     </pre>
@@ -395,7 +414,7 @@ export function PendingHint({ count }: { count: number }): ReactNode {
   if (count === 0) return null;
   return (
     <span className="badge badge--warning">
-      <Icon name="shield" size="sm" /> {count} waiting
+      <Icon name="shield" /> {count} waiting
     </span>
   );
 }

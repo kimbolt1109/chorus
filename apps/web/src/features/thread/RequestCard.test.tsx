@@ -26,10 +26,10 @@ function withDetail(detail: string): RuntimeRequest {
   return { ...(APPROVAL as Extract<RuntimeRequest, { kind: "approval" }>), detail };
 }
 
-// Each button shows its shortcut key, so its accessible name is "label key".
-const NAME_YES = "Yes, run it Y";
-const NAME_ALWAYS = "Always allow rm A";
-const NAME_DENY = "Deny N";
+// A button's shortcut key is in its tooltip and aria-keyshortcuts, never in its name or its face.
+const NAME_YES = "Yes, run it";
+const NAME_ALWAYS = "Always allow rm";
+const NAME_DENY = "Deny";
 
 function aState(request: RuntimeRequest, patch: Partial<RequestState> = {}): RequestState {
   return {
@@ -77,6 +77,18 @@ describe("RequestCard", () => {
     expect(screen.getByRole("button", { name: NAME_YES })).toBeTruthy();
     expect(screen.getByRole("button", { name: NAME_ALWAYS })).toBeTruthy();
     expect(screen.getByRole("button", { name: NAME_DENY })).toBeTruthy();
+  });
+
+  it("offers each shortcut in the tooltip and to assistive tech instead of on the button", () => {
+    render(<Harness request={aState(APPROVAL)} onDecide={() => {}} />);
+
+    const yes = screen.getByRole("button", { name: NAME_YES });
+    expect(yes.getAttribute("aria-keyshortcuts")).toBe("Y");
+    expect(yes.getAttribute("title")).toBe("Yes, run it (Y)");
+    expect(screen.getByRole("button", { name: NAME_DENY }).getAttribute("aria-keyshortcuts")).toBe(
+      "N",
+    );
+    expect(document.querySelector("kbd")).toBeNull();
   });
 
   it("sends the chosen provider option id unchanged", async () => {

@@ -3,8 +3,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 
 import { RpcContext } from "@/features/sync/useRpc";
 import { Button } from "@/ui/controls/Button";
-import { Badge } from "@/ui/display/Badge";
-import { Icon } from "@/ui/icons/Icon";
+import { Spinner } from "@/ui/display/Spinner";
 
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 import { relativeToRoot } from "./workspacePaths";
@@ -84,51 +83,62 @@ export function CommandCard({
     followRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
   }
 
+  const failed = item.status === "failed" || item.status === "declined";
+  const hasBody = displayedOutput !== "" || running;
+
   return (
-    <div
-      className="cmdcard"
-      data-status={item.status === "failed" ? "error" : running ? "running" : undefined}
+    <details
+      className="tool cmdcard"
+      data-status={failed ? "error" : running ? "running" : undefined}
+      open={hasBody && (running || failed || (item.exitCode !== undefined && item.exitCode !== 0))}
     >
-      {running && <div className="cmdcard__progress" aria-hidden="true" />}
-      <div className="cmdcard__head">
-        <Icon name="terminal" />
-        <code className="cmdcard__cmd mono truncate">
-          <span className="cmdcard__prompt" aria-hidden="true">
-            $
-          </span>
-          {item.command}
-        </code>
+      <summary className="tool__row">
+        <span className="tool__verb">{running ? "Running" : "Ran"}</span>
+        <code className="tool__target truncate">{item.command}</code>
         {shownCwd !== null && (
-          <span className="path mono truncate" title={item.cwd ?? undefined}>
+          <span className="tool__cwd truncate" title={item.cwd ?? undefined}>
             {shownCwd}
           </span>
         )}
-        <span className="spacer" />
+        {item.exitCode !== undefined && (
+          <span
+            className={
+              "thread-chip " + (item.exitCode === 0 ? "thread-chip--ok" : "thread-chip--warn")
+            }
+          >
+            exit {item.exitCode}
+          </span>
+        )}
+        {failed && item.exitCode === undefined && (
+          <span className="thread-chip thread-chip--warn">
+            {item.status === "failed" ? "Failed" : "Declined"}
+          </span>
+        )}
+        {running && <Spinner label="Running" />}
         {running && (
-          <span className="cmdcard__timer num" aria-label="Elapsed time">
+          <span className="tool__meta cmdcard__timer num" aria-label="Elapsed time">
             {formatElapsed(elapsedSeconds)}
           </span>
         )}
-        {running && onStop && (
-          <Button variant="ghost" onClick={onStop}>
-            Stop command
-          </Button>
-        )}
-        {item.exitCode !== undefined && (
-          <Badge variant={item.exitCode === 0 ? "success" : "danger"}>exit {item.exitCode}</Badge>
-        )}
-      </div>
-      {(displayedOutput !== "" || running) && (
-        <pre
-          ref={outRef}
-          className="cmdcard__out"
-          aria-label="Command output"
-          onScroll={onOutputScroll}
-        >
-          {displayedOutput}
-          {running && <span className="caret" aria-hidden="true" />}
-        </pre>
+      </summary>
+      {hasBody && (
+        <div className="tool__body">
+          {running && onStop && (
+            <Button variant="ghost" className="btn--chip cmdcard__stop" onClick={onStop}>
+              Stop command
+            </Button>
+          )}
+          <pre
+            ref={outRef}
+            className="cmdcard__out"
+            aria-label="Command output"
+            onScroll={onOutputScroll}
+          >
+            {displayedOutput}
+            {running && <span className="caret" aria-hidden="true" />}
+          </pre>
+        </div>
       )}
-    </div>
+    </details>
   );
 }

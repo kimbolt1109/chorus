@@ -2,21 +2,20 @@
 
 .thread-find {
   position: absolute;
-  top: var(--sp-4);
-  right: var(--sp-5);
-  left: var(--sp-5);
-  z-index: var(--z-sticky);
+  top: 8px;
+  right: 12px;
+  left: 12px;
+  z-index: 20;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--sp-3);
+  gap: 8px;
   max-width: 620px;
   margin-inline: auto;
-  padding: var(--sp-4) var(--sp-5);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
-  background: var(--material-float);
-  box-shadow: var(--shadow-pop);
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
 }
 
 .thread-find .field {
@@ -26,26 +25,14 @@
 
 .thread-find__count {
   white-space: nowrap;
-  color: var(--text-2);
-  font-size: var(--fs-1);
+  color: var(--ink-3);
+  font: var(--text-caption);
 }
 
 /* The current match lifts out of the page without changing the row's layout. */
 [data-find-current="true"] {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
-  border-radius: var(--r-xs);
+  border-radius: 6px;
   background: var(--selection);
-}
-
-@media (max-width: 819px) {
-  .thread-find {
-    right: var(--sp-3);
-    left: var(--sp-3);
-    padding: var(--sp-3) var(--sp-4);
-  }
-
-  .thread-find .btn {
-    min-height: var(--h-touch);
-  }
 }

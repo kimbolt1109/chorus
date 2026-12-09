@@ -20,6 +20,14 @@ const HINTS: Record<PermissionMode, string> = {
   full: "Nothing asks. Use only in a project you trust.",
 };
 
+const SENTENCES: Record<PermissionMode, string> = {
+  plan: "Plan only",
+  ask: "Ask before changes",
+  edits: "Edits allowed",
+  auto: "Automatic",
+  full: "Full access",
+};
+
 /** Risk-changing modes get a tint so the current level is visible at a glance. */
 export function modeTone(mode: PermissionMode): "plan" | "full" | undefined {
   if (mode === "plan") return "plan";
@@ -29,6 +37,11 @@ export function modeTone(mode: PermissionMode): "plan" | "full" | undefined {
 
 export function modeLabel(mode: PermissionMode): string {
   return LABELS[mode];
+}
+
+/** The mode as the thread header and the composer picker word it. */
+export function modeSentence(mode: PermissionMode): string {
+  return SENTENCES[mode];
 }
 
 export function modeHint(mode: PermissionMode): string {

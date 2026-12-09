@@ -237,7 +237,7 @@ describe("ThreadView", () => {
     expect(screen.getAllByText("nested-only.ts")).toHaveLength(1);
   });
 
-  it("shows Jump to latest when scrolled away from bottom and opens diff panel from file_change card", async () => {
+  it("shows Jump to latest when scrolled away from bottom and opens the diff panel from the changed-files line", async () => {
     const onOpenPanel = vi.fn();
     mountThread(undefined, onOpenPanel);
     const user = userEvent.setup();
@@ -252,7 +252,7 @@ describe("ThreadView", () => {
     await user.click(jump);
     expect(log.scrollTop).toBe(1200);
 
-    await user.click(screen.getByRole("button", { name: "Open in panel" }));
+    await user.click(screen.getByRole("button", { name: "Review changes" }));
     expect(onOpenPanel).toHaveBeenCalledWith("diff");
   });
 
@@ -407,5 +407,37 @@ describe("ThreadView", () => {
     expect(draft.value).toBe(pick.textContent);
     expect(document.activeElement).toBe(draft);
     expect(rig.frames.filter((frame) => frame.t === "req").length).toBe(sentBefore);
+  });
+  it("heads the thread with its title, who is working, how freely and on which branch", () => {
+    const rig = mountThread((snap) => ({
+      ...snap,
+      thread: {
+        ...snap.thread,
+        mode: "ask",
+        worktree: { path: "C:/work/chorus-wt", branch: "chorus/ws-backpressure", baseRef: "main" },
+      },
+    }));
+    const region = screen.getByRole("region", { name: "Thread" });
+    const title = within(region).getByRole("heading", {
+      level: 1,
+      name: rig.snapshot.thread.title,
+    });
+    const meta = title.parentElement?.querySelector(".thread__meta");
+    expect(meta?.textContent).toContain("Claude");
+    expect(meta?.textContent).toContain("Ask before changes");
+    expect(meta?.textContent).toContain("chorus/ws-backpressure");
+  });
+
+  it("leaves the branch chip out when the thread works in the project checkout", () => {
+    mountThread((snap) => ({ ...snap, thread: { ...snap.thread, worktree: null } }));
+    expect(document.querySelector(".thread__meta .thread-chip--mono")).toBeNull();
+  });
+
+  it("docks an open request above the composer, away from the transcript", () => {
+    mountThread();
+    const dock = screen.getByRole("group", { name: "Waiting for your answer" });
+    expect(within(dock).getByRole("button", { name: "Allow once" })).toBeTruthy();
+    expect(screen.getByRole("log", { name: "Conversation transcript" }).contains(dock)).toBe(false);
+    expect(dock.nextElementSibling?.className).toContain("composer-wrap");
   });
 });

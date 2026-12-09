@@ -1,5 +1,6 @@
-import type { Run, ThreadItem, TurnItem } from "@chorus/core";
+import type { RequestState, Run, ThreadItem, TurnItem } from "@chorus/core";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RunBlock } from "./RunBlock";
@@ -50,6 +51,7 @@ function mount(
   items: TurnItem[],
   toolDisplay: "all" | "hide_successful" | "hide_all" | "zen",
   run: Run = RUN,
+  requests: RequestState[] = [],
 ) {
   render(
     <RunBlock
@@ -57,7 +59,7 @@ function mount(
       threadId="t1"
       providers={undefined}
       fallbackProvider={undefined}
-      requestsById={new Map()}
+      requestsById={new Map(requests.map((state) => [state.request.id, state]))}
       runRequests={[]}
       busy={false}
       toolDisplay={toolDisplay}
@@ -203,5 +205,143 @@ describe("RunBlock tool display modes", () => {
     cleanup();
     mount([assistant("a1", "Final.")], "hide_all");
     expect(screen.getByRole("region", { name: "You" })).toBeTruthy();
+  });
+});
+
+const COMMAND_OK: TurnItem = {
+  id: "cmd-1",
+  type: "command",
+  status: "completed",
+  command: "pnpm build",
+  exitCode: 0,
+  outputPreview: "built",
+  outputTruncated: false,
+};
+
+const COMMAND_FAILED: TurnItem = {
+  id: "cmd-2",
+  type: "command",
+  status: "completed",
+  command: "pnpm test",
+  exitCode: 1,
+  outputPreview: "1 failed",
+  outputTruncated: false,
+};
+
+const EDIT: TurnItem = {
+  id: "edit-1",
+  type: "file_change",
+  status: "completed",
+  changes: [
+    {
+      path: "ledger/export.ts",
+      kind: "modify",
+      diff: [
+        "--- a/ledger/export.ts",
+        "+++ b/ledger/export.ts",
+        "@@ -1,2 +1,3 @@",
+        "-old",
+        "+new",
+        "+newer",
+      ].join("\n"),
+    },
+  ],
+};
+
+function receipt(id: string, status: RequestState["status"]): RequestState {
+  return {
+    threadId: "t1",
+    runId: RUN.id,
+    request: {
+      kind: "approval",
+      id,
+      subject: "command",
+      title: "Run tests",
+      detail: "pnpm test",
+      options: [{ id: "yes", label: "Allow once", kind: "allow_once" }],
+      openedAt: "2026-12-06T10:00:05.000Z",
+    },
+    status,
+    decision: status === "open" ? null : { type: "option", optionId: "yes" },
+    resolvedAt: status === "open" ? null : "2026-12-06T10:00:06.000Z",
+  };
+}
+
+describe("RunBlock work log", () => {
+  it("folds tool calls, commands and edits into one line that says what the run did", () => {
+    mount([assistant("a1", "Done"), TOOL, COMMAND_OK, EDIT], "all");
+    const toggle = screen.getByRole("button", {
+      name: "Worked 29 seconds: read 1 file, ran 1 command, edited 1 file",
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelectorAll(".tools")).toHaveLength(1);
+    expect(document.querySelectorAll(".tools .tool")).toHaveLength(3);
+  });
+
+  it("names no time when the run has more than one stretch of work", () => {
+    mount([TOOL, assistant("a1", "Halfway"), COMMAND_OK], "all");
+    expect(screen.getByRole("button", { name: "Read 1 file" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ran 1 command" })).toBeTruthy();
+  });
+
+  it("closes to its one line and keeps the changed files in view", async () => {
+    mount([TOOL, EDIT], "all");
+    const toggle = screen.getByRole("button", { name: /^Worked 29 seconds/ });
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".tools")).toBeNull();
+    const files = screen.getByRole("group", { name: "Changed files" });
+    expect(files.textContent).toContain("ledger/export.ts");
+    expect(files.textContent).toContain("+2");
+    expect(files.textContent).toContain("\u22121");
+    await userEvent.click(toggle);
+    expect(document.querySelector(".tools")).not.toBeNull();
+  });
+
+  it("opens a failed command by itself and leaves a clean one closed", () => {
+    mount([COMMAND_OK, COMMAND_FAILED], "all");
+    const [clean, failed] = [...document.querySelectorAll(".cmdcard")];
+    expect(clean?.hasAttribute("open")).toBe(false);
+    expect(failed?.hasAttribute("open")).toBe(true);
+    expect(failed?.textContent).toContain("exit 1");
+  });
+
+  it("keeps the receipt of an answered request inside the work log", () => {
+    mount(
+      [TOOL, { id: "rq1", type: "request", status: "completed", requestId: "req-1" }, COMMAND_OK],
+      "all",
+      RUN,
+      [receipt("req-1", "answered")],
+    );
+    expect(document.querySelectorAll(".tools")).toHaveLength(1);
+    expect(document.querySelector(".tools .resolved")?.textContent).toContain("Allowed");
+  });
+
+  it("shows a request that is still open only in the dock, not in the transcript", () => {
+    mount(
+      [TOOL, { id: "rq1", type: "request", status: "running", requestId: "req-1" }],
+      "all",
+      RUN,
+      [receipt("req-1", "open")],
+    );
+    expect(document.querySelector(".resolved")).toBeNull();
+    expect(screen.queryByText("Run tests")).toBeNull();
+  });
+
+  it("lets a receipt that has no work around it stand on its own", () => {
+    mount([{ id: "rq1", type: "request", status: "completed", requestId: "req-1" }], "all", RUN, [
+      receipt("req-1", "answered"),
+    ]);
+    expect(document.querySelector(".worklog")).toBeNull();
+    expect(document.querySelector(".resolved")).not.toBeNull();
+  });
+
+  it("names the agent above its turn and shows the working mark only while it runs", () => {
+    mount([assistant("a1", "Hello")], "all");
+    expect(document.querySelector(".turn__who")?.textContent).toBe("Agent");
+    expect(screen.queryByRole("status", { name: "Agent is working" })).toBeNull();
+    cleanup();
+    mount([assistant("a1", "Hello")], "all", { ...RUN, status: "running", endedAt: null });
+    expect(screen.getByRole("status", { name: "Agent is working" })).toBeTruthy();
   });
 });
