@@ -5,8 +5,8 @@ such as OpenCode, Qwen Code, and Hermes. Use one agent in a thread, run a team w
 Git worktrees, reviews, and approval gates, or put one question to a council of models. Uriel
 starts the installed CLIs and uses their existing sign-in sessions.
 
-The package names in this repository still start with `@chorus/`, and the current release
-(v0.1.2) still installs under the Chorus name, so the install paths below use it.
+The package names in this repository still start with `@chorus/`, and the data folder keeps the
+Chorus name, so threads and settings from Chorus 0.1 carry over.
 
 ## Install on Windows
 
@@ -16,21 +16,25 @@ Paste this into PowerShell:
 irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1 | iex
 ```
 
-It downloads the latest release (about 120 MB) and installs Chorus for your user, so it needs no
-administrator rights. The app goes in `%LOCALAPPDATA%\Programs\Chorus`, with a **Chorus** shortcut
-on the Desktop and in the Start menu, and Chorus starts when the install finishes. Chorus
-brings its own runtime, so you don't need Node.js. Run the same command to update. Your threads
-and settings stay in `%APPDATA%\chorus`.
+It downloads the latest Uriel installer (about 26 MB) and installs it for your user, so it needs no
+administrator rights. The app goes in `%LOCALAPPDATA%\Uriel`, with a **Uriel** shortcut on the
+Desktop and in the Start menu, and Uriel starts when the install finishes. Uriel brings its own
+Node.js runtime. Run the same command to update. Your threads and settings stay in
+`%APPDATA%\chorus`. If Chorus 0.1 was installed with this command, the old app in
+`%LOCALAPPDATA%\Programs\Chorus` is removed after Uriel installs (add `-KeepChorus` to a saved copy
+of the script to keep it); quit Chorus from its tray icon first.
 
-You can also download `Chorus-win-x64.zip` from
-[Releases](https://github.com/kimbolt1109/chorus/releases/latest), unzip it anywhere, and run
-`Chorus.exe`. The app is not code-signed yet. If Windows SmartScreen warns about a browser
-download, choose **More info**, then **Run anyway**.
+You can also download `Uriel-win-x64-setup.exe` from
+[Releases](https://github.com/kimbolt1109/chorus/releases/latest) and run it, or take the older
+Electron build, `Chorus-win-x64.zip`, unzip it anywhere and run `Chorus.exe`. Neither is
+code-signed yet. If Windows SmartScreen warns about a browser download, choose **More info**, then
+**Run anyway**.
 
-Chorus drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
-or OpenCode and sign in through that CLI first. Replay (dev) is built in and needs no account.
+Uriel drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
+OpenCode, Qwen Code or Hermes and sign in through that CLI first. Replay (dev) is built in and
+needs no account.
 
-To uninstall, quit Chorus from its tray icon, then run:
+To uninstall, quit Uriel from its tray icon, then run:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1))) -Uninstall
@@ -255,11 +259,10 @@ pnpm run smoke:packaged
 renamed to `Chorus.exe` with the Chorus icon, the bundled desktop shell and server, the web UI,
 and node-pty's Windows binaries. It checks that a real pseudo-terminal opens under that runtime,
 then zips the folder as `release/Chorus-win-x64.zip`. `smoke:packaged` runs the Electron smoke
-against the packaged `Chorus.exe`. Publish a release with the zip and `scripts/install.ps1` as
-assets, for example `gh release create v0.1.0 release/Chorus-win-x64.zip scripts/install.ps1`.
+against the packaged `Chorus.exe`.
 
-The Tauri shell that will replace the Electron app ([ADR 018](docs/adr/018-tauri-shell.md)) has its
-own installer:
+The Tauri app ([ADR 018](docs/adr/018-tauri-shell.md)), which the one-line installer installs, has
+its own installer:
 
 ```powershell
 pnpm run package:shell
@@ -267,10 +270,13 @@ pnpm run smoke:installer
 ```
 
 `package:shell` builds the workspace, stages the Node 24 that runs it, the bundled server, the web UI
-and node-pty into `apps/shell/src-tauri/resources/`, and builds a per-user NSIS installer in
-`apps/shell/src-tauri/target/release/bundle/nsis/`. It needs a Rust toolchain. `smoke:installer`
-installs it silently into a temp folder with no Node on PATH, checks the server and window, then
-uninstalls it. The one-line installer still downloads the Electron zip until the Tauri app replaces it.
+and node-pty into `apps/shell/src-tauri/resources/`, builds a per-user NSIS installer in
+`apps/shell/src-tauri/target/release/bundle/nsis/`, and copies it to
+`release/Uriel-win-x64-setup.exe`, the name the one-line installer downloads. It needs a Rust
+toolchain. `smoke:installer` installs it silently into a temp folder with no Node on PATH, checks the
+server and window, then uninstalls it. `package:win` empties `release/`, so run it before
+`package:shell` when making both. Publish a release with all of them, for example
+`gh release create v0.2.1 release/Uriel-win-x64-setup.exe release/Chorus-win-x64.zip scripts/install.ps1`.
 
 ## License
 

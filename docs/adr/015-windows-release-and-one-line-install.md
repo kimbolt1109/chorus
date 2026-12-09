@@ -31,7 +31,9 @@ starts the server with its own executable and `ELECTRON_RUN_AS_NODE=1` instead o
   zipping.
 - The server drops `ELECTRON_RUN_AS_NODE` from the environment that terminals, Git and agents
   inherit. Otherwise an Electron app started from a Chorus terminal would run as plain Node.
-- `scripts/install.ps1` is the one-line installer (`irm …/scripts/install.ps1 | iex`).
+- `scripts/install.ps1` is the one-line installer (`irm …/scripts/install.ps1 | iex`). Amended
+  2026-12-09: from 0.2.1 it installs the Tauri app's NSIS installer instead of this zip, and removes
+  the Electron install it made before; see ADR 018. The rest of this record describes 0.1.x.
   - It installs per user into `%LOCALAPPDATA%\Programs\Chorus` and needs no administrator rights.
   - It creates Desktop and Start menu shortcuts with AppUserModelID `dev.chorus.desktop`.
     Windows shows the app's notifications only through a Start menu shortcut with that ID.

@@ -61,9 +61,27 @@ Built today:
   Node on PATH and checks it end to end (parity item 10; measured numbers are in
   `docs/research/tauri-spike.md`).
 
+Checked by hand on 2026-12-09 with the installed 0.2.0 build (Windows 11, build 26300):
+
+- Notification click (parity 7): the toast names "Uriel" as its sender; a mouse click on it while it
+  is on screen restores a minimised window, brings it to the front and opens the route the server
+  named. A click on the same notification after it has moved to the notification centre only
+  dismisses it: the plugin hears clicks through the live toast object, and no toast activator is
+  registered. The Electron build registered none either, so this is parity, not a regression.
+- Tray (parity 3): the menu reads Open Uriel, New thread, Settings, Quit Uriel; the window's X hides
+  it to the tray; each item does what it says; Quit Uriel ends `Uriel.exe` and its `node.exe`.
+- Quit prompt (parity 4): with `APP_QUIT_MODE=confirm` the prompt asks "Quit Uriel and stop the
+  local server?"; Cancel keeps both processes and the server answering; Quit Uriel ends both.
+- External link (parity 6): a link on the About page opens in the default browser and the window
+  stays on its page.
+
+The one-line installer (`scripts/install.ps1`) installs this shell from 0.2.1 on, and removes the
+Electron install it made for 0.1.x (the data folder stays). The Electron zip is still built and
+attached to each release.
+
 Still open:
 
-- Removing Electron (D2) waits for the parity list in spec section 12.3 and the owner's go-ahead.
+- Removing the Electron code (D2) waits for the owner's go-ahead.
 - The updater and its signing key, which stays outside the repository.
-- Proof that a click on a Windows notification reaches the app. Spec section 12.3 says the shell
-  cannot ship without it, and the spike in section 12.5 must settle it first.
+- Opening the app from a notification in the notification centre needs a registered toast
+  activator (a COM server, or protocol activation through a `uriel:` link).

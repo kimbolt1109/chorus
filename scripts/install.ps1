@@ -1,185 +1,120 @@
-# Installs or updates Chorus for the current Windows user. No administrator rights needed.
+# Installs or updates Uriel (formerly Chorus) for the current Windows user. No administrator rights.
 #
 #   irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1 | iex
 #
-# Downloads the latest Chorus-win-x64.zip release, unpacks it to %LOCALAPPDATA%\Programs\Chorus,
-# adds Chorus shortcuts to the Desktop and the Start menu, and starts Chorus. Chorus keeps its
-# data in %APPDATA%\chorus; updating or uninstalling never touches that folder.
+# Downloads the latest Uriel-win-x64-setup.exe release and runs it silently: Uriel installs to
+# %LOCALAPPDATA%\Uriel with Start menu and Desktop shortcuts. An older Chorus 0.1 install made by this
+# script (the Electron app in %LOCALAPPDATA%\Programs\Chorus) is removed afterwards, because both use
+# the same data folder. Threads and settings stay in %APPDATA%\chorus; nothing here touches it.
 #
 # From a saved copy:
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-ZipPath <zip>] [-NoLaunch] [-Uninstall]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-SetupPath <exe>] [-NoLaunch] [-KeepChorus] [-Uninstall]
 param(
-  [string]$ZipPath = "",
+  [string]$SetupPath = "",
   [switch]$NoLaunch,
+  [switch]$KeepChorus,
   [switch]$Uninstall
 )
 
-function Invoke-ChorusSetup {
-  param([string]$ZipPath, [bool]$NoLaunch, [bool]$Uninstall)
+function Invoke-UrielSetup {
+  param([string]$SetupPath, [bool]$NoLaunch, [bool]$KeepChorus, [bool]$Uninstall)
 
   $ErrorActionPreference = "Stop"
   $ProgressPreference = "SilentlyContinue"
 
-  $assetUrl = "https://github.com/kimbolt1109/chorus/releases/latest/download/Chorus-win-x64.zip"
-  # Matches APP_USER_MODEL_ID in apps/desktop/src/main.ts; Windows shows the app's
-  # notifications only when a Start menu shortcut carries the same ID.
-  $appUserModelId = "dev.chorus.desktop"
+  $assetUrl = "https://github.com/kimbolt1109/chorus/releases/latest/download/Uriel-win-x64-setup.exe"
+  $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Uriel"
   $programsDir = Join-Path $env:LOCALAPPDATA "Programs"
-  $installDir = Join-Path $programsDir "Chorus"
-  $exePath = Join-Path $installDir "Chorus.exe"
-  $shortcuts = @(
+  $chorusDir = Join-Path $programsDir "Chorus"
+  $chorusExe = Join-Path $chorusDir "Chorus.exe"
+  $chorusShortcuts = @(
     (Join-Path ([Environment]::GetFolderPath("Desktop")) "Chorus.lnk"),
     (Join-Path ([Environment]::GetFolderPath("Programs")) "Chorus.lnk")
   )
 
+  function Get-UrielFolder {
+    $entry = Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue
+    if ($null -eq $entry -or -not $entry.InstallLocation) { return $null }
+    return $entry.InstallLocation.Trim('"')
+  }
+
+  function Assert-NotRunning([string]$Name, [string]$Folder, [string]$QuitItem) {
+    if (-not $Folder) { return }
+    $running = Get-Process -Name $Name -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path -and $_.Path.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase) }
+    if ($running) {
+      throw "$Name is running. Choose $QuitItem from its tray icon, then run this command again."
+    }
+  }
+
+  function Remove-OldChorus {
+    if (-not (Test-Path $chorusExe)) { return }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($shortcut in $chorusShortcuts) {
+      if (-not (Test-Path $shortcut)) { continue }
+      $target = $shell.CreateShortcut($shortcut).TargetPath
+      if ($target -and $target.StartsWith($chorusDir, [StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -Force $shortcut
+      }
+    }
+    Remove-Item -Recurse -Force $chorusDir
+    Write-Host "Removed the old Chorus app from $chorusDir. Your threads and settings are kept."
+  }
+
   if (-not [Environment]::Is64BitOperatingSystem) {
-    throw "Chorus needs 64-bit Windows."
+    throw "Uriel needs 64-bit Windows."
   }
 
-  $running = Get-Process -Name "Chorus" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) }
-  if ($running) {
-    throw "Chorus is running. Choose Quit Chorus from its tray icon, then run this command again."
-  }
-
-  if ((Test-Path $installDir) -and -not (Test-Path $exePath) -and
-      (Get-ChildItem -Force $installDir | Select-Object -First 1)) {
-    throw "$installDir exists but does not hold Chorus. Move it aside, then run this command again."
-  }
+  $urielDir = Get-UrielFolder
+  Assert-NotRunning "Uriel" $urielDir "Quit Uriel"
+  if (Test-Path $chorusExe) { Assert-NotRunning "Chorus" $chorusDir "Quit Chorus" }
 
   if ($Uninstall) {
-    foreach ($shortcut in $shortcuts) {
-      if (Test-Path $shortcut) { Remove-Item -Force $shortcut }
+    if ($urielDir -and (Test-Path (Join-Path $urielDir "uninstall.exe"))) {
+      Start-Process -FilePath (Join-Path $urielDir "uninstall.exe") -ArgumentList "/S" -Wait
+      # The uninstaller copies itself to %TEMP% and returns at once; the copy does the removing.
+      $deadline = (Get-Date).AddSeconds(90)
+      while ((Test-Path $urielDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      if (Test-Path $urielDir) { throw "The Uriel uninstaller did not finish removing $urielDir." }
     }
-    if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
-    Write-Host "Chorus is uninstalled. Your threads and settings remain in $env:APPDATA\chorus."
+    if (-not $KeepChorus) { Remove-OldChorus }
+    Write-Host "Uriel is uninstalled. Your threads and settings remain in $env:APPDATA\chorus."
     return
   }
 
-  $workDir = Join-Path $programsDir ("Chorus.setup-" + [Guid]::NewGuid().ToString("N"))
+  $workDir = Join-Path $env:TEMP ("uriel-setup-" + [Guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $workDir -Force | Out-Null
   try {
-    if ($ZipPath) {
-      $zip = (Resolve-Path $ZipPath).Path
+    if ($SetupPath) {
+      $setup = (Resolve-Path $SetupPath).Path
     } else {
       [Net.ServicePointManager]::SecurityProtocol =
         [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-      $zip = Join-Path $workDir "Chorus-win-x64.zip"
-      Write-Host "Downloading Chorus (about 120 MB)..."
-      Invoke-WebRequest -Uri $assetUrl -OutFile $zip -UseBasicParsing
+      $setup = Join-Path $workDir "Uriel-win-x64-setup.exe"
+      Write-Host "Downloading Uriel (about 26 MB)..."
+      Invoke-WebRequest -Uri $assetUrl -OutFile $setup -UseBasicParsing
     }
 
-    Write-Host "Unpacking..."
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $unpackDir = Join-Path $workDir "unpacked"
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpackDir)
-    $unpacked = Join-Path $unpackDir "Chorus"
-    if (-not (Test-Path (Join-Path $unpacked "Chorus.exe"))) {
-      throw "The archive does not contain Chorus\Chorus.exe."
-    }
-
-    if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
-    Move-Item -Path $unpacked -Destination $installDir
+    Write-Host "Installing..."
+    $install = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
+    if ($install.ExitCode -ne 0) { throw "The Uriel installer stopped with exit code $($install.ExitCode)." }
   } finally {
     Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
   }
 
-  if (-not ("ChorusSetup.ShellLink" -as [type])) {
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-using System.Text;
-
-namespace ChorusSetup {
-  [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IShellLinkW {
-    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int maxPath, IntPtr findData, uint flags);
-    void GetIDList(out IntPtr idList);
-    void SetIDList(IntPtr idList);
-    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int maxName);
-    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
-    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int maxPath);
-    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
-    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int maxPath);
-    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
-    void GetHotkey(out short hotkey);
-    void SetHotkey(short hotkey);
-    void GetShowCmd(out int showCmd);
-    void SetShowCmd(int showCmd);
-    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder iconPath, int maxIconPath, out int iconIndex);
-    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string iconPath, int iconIndex);
-    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string relativePath, uint reserved);
-    void Resolve(IntPtr hwnd, uint flags);
-    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+  $urielDir = Get-UrielFolder
+  $urielExe = if ($urielDir) { Join-Path $urielDir "Uriel.exe" } else { $null }
+  if (-not $urielExe -or -not (Test-Path $urielExe)) {
+    throw "The installer finished, but Uriel.exe is not where Windows says it is ($urielDir)."
   }
 
-  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IPropertyStore {
-    void GetCount(out uint count);
-    void GetAt(uint index, out PropertyKey key);
-    void GetValue(ref PropertyKey key, out PropVariant value);
-    void SetValue(ref PropertyKey key, ref PropVariant value);
-    void Commit();
-  }
+  if (-not $KeepChorus) { Remove-OldChorus }
 
-  [StructLayout(LayoutKind.Sequential, Pack = 4)]
-  struct PropertyKey {
-    public Guid FormatId;
-    public uint PropertyId;
-  }
-
-  [StructLayout(LayoutKind.Explicit, Size = 16)]
-  struct PropVariant {
-    [FieldOffset(0)] public ushort VarType;
-    [FieldOffset(8)] public IntPtr Pointer;
-  }
-
-  [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
-  class CShellLink { }
-
-  public static class ShellLink {
-    const ushort VT_LPWSTR = 31;
-
-    public static void Save(string path, string target, string workingDir, string description, string appUserModelId) {
-      IShellLinkW link = (IShellLinkW)new CShellLink();
-      link.SetPath(target);
-      link.SetWorkingDirectory(workingDir);
-      link.SetIconLocation(target, 0);
-      link.SetDescription(description);
-
-      PropertyKey key = new PropertyKey();
-      key.FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
-      key.PropertyId = 5;
-      PropVariant value = new PropVariant();
-      value.VarType = VT_LPWSTR;
-      value.Pointer = Marshal.StringToCoTaskMemUni(appUserModelId);
-      try {
-        IPropertyStore store = (IPropertyStore)link;
-        store.SetValue(ref key, ref value);
-        store.Commit();
-      } finally {
-        Marshal.FreeCoTaskMem(value.Pointer);
-      }
-      ((IPersistFile)link).Save(path, true);
-    }
-  }
-}
-"@
-  }
-
-  foreach ($shortcut in $shortcuts) {
-    New-Item -ItemType Directory -Path (Split-Path $shortcut) -Force | Out-Null
-    [ChorusSetup.ShellLink]::Save($shortcut, $exePath, $installDir,
-      "Chorus: a workspace for coding agents", $appUserModelId)
-  }
-
-  Write-Host "Chorus is installed in $installDir"
-  Write-Host "Shortcuts: $($shortcuts -join ', ')"
+  Write-Host "Uriel is installed in $urielDir"
   if (-not $NoLaunch) {
-    Start-Process -FilePath $exePath -WorkingDirectory $installDir
-    Write-Host "Starting Chorus..."
+    Start-Process -FilePath $urielExe -WorkingDirectory $urielDir
+    Write-Host "Starting Uriel..."
   }
 }
 
-Invoke-ChorusSetup -ZipPath $ZipPath -NoLaunch $NoLaunch.IsPresent -Uninstall $Uninstall.IsPresent
+Invoke-UrielSetup -SetupPath $SetupPath -NoLaunch $NoLaunch.IsPresent -KeepChorus $KeepChorus.IsPresent -Uninstall $Uninstall.IsPresent
