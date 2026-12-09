@@ -1,10 +1,19 @@
 import { DEFAULT_PREFERENCES, type ClientFrame } from "@chorus/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { demo, mockDisplayMode, mount, mountWithShell, resetApp } from "@/app/App.fixtures";
 import { navigate } from "@/features/routing/routes";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+
+beforeAll(async () => {
+  // These routes are lazy chunks; transform them once up front so no test waits on that first load.
+  await Promise.all([
+    import("@/features/pair/PairView"),
+    import("@/features/settings/SettingsView"),
+    import("@/features/team/TeamView"),
+  ]);
+});
 
 beforeEach(() => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -43,7 +52,7 @@ it("provides a skip link, prefixes document.title with needs approval, and auto-
 
   act(() => navigate("/pair"));
   expect(document.title).toBe("[Needs approval] Pair device — Uriel");
-  expect(screen.getByRole("heading", { name: "Pair this device" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Pair this device" })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 });
 

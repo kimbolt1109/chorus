@@ -12,8 +12,10 @@ import { useRoute } from "@/features/routing/useRoute";
 import { AppShell } from "@/features/shell/AppShell";
 import { ConnectionAnnouncement } from "@/features/shell/ConnectionNotice";
 import { AddProjectDialog } from "@/features/shell/creation/AddProjectDialog";
+import { WidgetPage } from "@/features/shell/lazyRoutes";
 import { NewTeamRunDialog } from "@/features/shell/creation/NewTeamRunDialog";
 import { NewThreadDialog } from "@/features/shell/NewThreadDialog";
+import { RouteBoundary } from "@/features/shell/RouteBoundary";
 import { ThreadUndoProvider } from "@/features/shell/useThreadUndo";
 import { useCompactLayout } from "@/features/shell/useCompactLayout";
 import { useSidebar } from "@/features/shell/useSidebar";
@@ -23,7 +25,6 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useTheme } from "@/features/theme/useTheme";
-import { WidgetPage } from "@/features/timers/WidgetPage";
 import { bindingForCommand } from "@/lib/keybindings";
 import { createRpcClient, type RpcClient } from "@/lib/rpc/createRpcClient";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
@@ -218,7 +219,9 @@ function Workspace() {
       {route.name === "components" ? (
         <Showcase theme={theme} toggleTheme={toggleTheme} />
       ) : route.name === "widget" ? (
-        <WidgetPage />
+        <RouteBoundary label="Loading the timer widget">
+          <WidgetPage />
+        </RouteBoundary>
       ) : (
         <AppShell
           shell={shell}
