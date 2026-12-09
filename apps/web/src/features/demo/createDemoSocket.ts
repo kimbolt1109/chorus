@@ -3,6 +3,7 @@ import { DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
+import { demoBackendCall } from "./demoBackends";
 import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
@@ -259,7 +260,7 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
     case "maintenance.stopChild":
       return { ok: true };
     default:
-      return demoCouncilCall(method, args, state.shell);
+      return demoCouncilCall(method, args, state.shell) ?? demoBackendCall(method, args);
   }
 }
 

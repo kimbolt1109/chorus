@@ -530,14 +530,15 @@ describe("SettingsView", () => {
       const nav = screen.getByRole("navigation", { name: "Settings sections" });
       const links = within(nav).getAllByRole("link");
       expect(links.map((link) => link.textContent)).toEqual([
-        "Providers",
+        "Providers and backends",
+        "Groups",
         "Routing",
         "Team defaults",
-        "Preferences",
-        "Keybindings",
-        "Maintenance",
-        "About",
+        "Appearance and behaviour",
+        "Shortcuts",
         "Remote access",
+        "Data and maintenance",
+        "About and updates",
       ]);
       expect(within(nav).getByRole("link", { name: "Routing" }).getAttribute("aria-current")).toBe(
         "location",

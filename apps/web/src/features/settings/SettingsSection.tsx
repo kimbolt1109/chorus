@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 /**
- * One Settings page section: a labelled landmark with a heading and a short
- * description, optionally carrying a primary action in the heading row.
+ * One Settings page section: a labelled landmark with a heading and a short description, and
+ * optionally actions on the right of that text (the prototype's section head).
  */
 export function SettingsSection({
   id,
@@ -22,17 +22,14 @@ export function SettingsSection({
   const headingId = `settings-${id}-h`;
   return (
     <section className="set-section" id={id} aria-labelledby={headingId} ref={sectionRef}>
-      <header className="section-head">
-        {action ? (
-          <div className="section-head__row">
-            <h2 id={headingId}>{title}</h2>
-            <span className="spacer" />
-            {action}
-          </div>
-        ) : (
-          <h2 id={headingId}>{title}</h2>
-        )}
-        <p className="muted">{description}</p>
+      <header className="set-sechead">
+        <div className="set-sechead__text">
+          <h2 className="set-section__head" id={headingId}>
+            {title}
+          </h2>
+          <p>{description}</p>
+        </div>
+        {action && <div className="set-sechead__actions">{action}</div>}
       </header>
       {children}
     </section>
