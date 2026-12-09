@@ -1,0 +1,179 @@
+/*
+  The floating orb and its compact panel (LEDGER: Orb, Orb panel). The page is the window: the
+  orb alone when closed, the 360 wide panel when open. Shared pieces come from TimersShared.css.
+*/
+
+.orb-page {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  min-height: 100vh;
+  padding: 16px;
+  background: var(--paper);
+}
+
+.orb {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  transition:
+    background var(--dur-hover) var(--ease-out-soft),
+    transform var(--dur-press) var(--ease-out-soft);
+}
+
+.orb:hover {
+  background: var(--surface-3);
+}
+
+.orb:active {
+  transform: scale(0.97);
+}
+
+.orb__ring {
+  position: absolute;
+  inset: 4px;
+  width: 56px;
+  height: 56px;
+  transform: rotate(-90deg);
+}
+
+.orb__ring circle {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.orb__dot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.orb-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 360px;
+  max-width: 100%;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.orb-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.orb-panel__name {
+  overflow: hidden;
+  font: 700 15px/22px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orb-sect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.orb-sect__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.orb-timer {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.orb-timer__body {
+  min-width: 0;
+}
+
+.orb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orb-pill {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  font: var(--text-small);
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.orb-pill:hover {
+  background: var(--blue-tint);
+}
+
+.orb-pill:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.orb-pill__text {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orb-pill select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.orb-ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 15px/22px var(--font-sans);
+}
+
+.orb-why {
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+}
+
+.orb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

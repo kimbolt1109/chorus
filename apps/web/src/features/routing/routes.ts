@@ -8,6 +8,8 @@ export type Route =
   | { name: "usage" }
   | { name: "council" }
   | { name: "councilRoom"; councilId: string }
+  | { name: "timers" }
+  | { name: "widget" }
   | { name: "settings"; section?: string }
   | { name: "pair"; code?: string }
   | { name: "components" }
@@ -37,6 +39,8 @@ export function parseRoute(pathname: string, search = ""): Route {
     if (id === undefined) return { name: "council" };
     return id === "" ? { name: "notFound" } : { name: "councilRoom", councilId: id };
   }
+  if (page === "timers" && id === undefined) return { name: "timers" };
+  if (page === "widget" && id === undefined) return { name: "widget" };
   if (page === "settings" && id !== "") return { name: "settings", section: id };
   if (page === "pair" && rawId === undefined) {
     const code = new URLSearchParams(search).get("code")?.trim() || undefined;

@@ -7,6 +7,7 @@ import { demoBackendCall } from "./demoBackends";
 import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
+import { demoTimersCall } from "./demoTimers";
 import { demoUsageHistory, demoUsageRange, demoUsageSummary } from "./demoUsage";
 
 export function createDemoSocket() {
@@ -260,7 +261,11 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
     case "maintenance.stopChild":
       return { ok: true };
     default:
-      return demoCouncilCall(method, args, state.shell) ?? demoBackendCall(method, args);
+      return (
+        demoCouncilCall(method, args, state.shell) ??
+        demoBackendCall(method, args) ??
+        demoTimersCall(method, args, state.shell)
+      );
   }
 }
 

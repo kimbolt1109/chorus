@@ -53,6 +53,8 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   usage: "Usage",
   council: "Councils",
   councilRoom: "Council",
+  timers: "Timers",
+  widget: "Orb",
   settings: "Settings",
   pair: "Pair device",
   components: "Components",
