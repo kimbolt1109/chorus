@@ -26,7 +26,8 @@ second app. Its rules are that tokens are stored encrypted for the current Windo
 - Tokens are sealed with Windows DPAPI for the current Windows user. The plaintext goes to PowerShell
   over stdin, never on a command line. Tokens never appear in logs, events, error messages, the shell
   snapshot, or anything sent to a paired device. Every result carries a masked token. `backends.reveal`
-  is refused for paired devices.
+  is refused for paired devices, and so is every change: save, remove, clone, Use everywhere,
+  sign-in and Switchboard import (decided 2026-12-09). A paired device may list and test backends.
 - "Use everywhere" changes only the keys the tool's settings file owns, and keeps every other key.
   JSON files (Claude Code, Qwen Code) are written back in two-space form with LF line endings. TOML
   and JSONC files (Codex, OpenCode) are edited in place, so their comments and layout stay. The write
@@ -53,4 +54,3 @@ Still open:
   option, and what wins when both are set (spec section 19.4). Where a session cannot take its own
   backend, that tool offers "Everywhere" only.
 - Whether Qwen Code can run in threads at all, which needs ACP (spec section 19.4).
-- Whether paired devices may call the other backend methods. This is an open product question.
