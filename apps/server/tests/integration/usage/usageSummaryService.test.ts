@@ -16,7 +16,10 @@ import { fileBackend, type StoreBackend } from "@tests/support/backends.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 
-import { createThreadTestRig, type ThreadTestRig } from "../threads/threadTestRig.js";
+import {
+  createThreadTestRig,
+  type ThreadTestRig,
+} from "@tests/integration/threads/threadTestRig.js";
 
 const NOW = new Date("2026-12-09T12:00:00.000Z");
 const LEDGER_TIME = "2026-12-08T09:00:00.000Z";
