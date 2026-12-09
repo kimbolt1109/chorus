@@ -6,6 +6,7 @@ import {
   nextConfigCall,
   validateSelection,
   withCurrent,
+  type ConfigSlot,
   type DesiredSelection,
   type SessionConfig,
 } from "@/infrastructure/providers/acp/acpConfig.js";
@@ -34,6 +35,7 @@ export class SelectionKeeper {
     private desired: DesiredSelection,
     private mapping: ModeMapping,
     private dirty: boolean,
+    private readonly confirm = false,
   ) {
     this.applied = desired;
     this.appliedMapping = mapping;
@@ -99,9 +101,17 @@ export class SelectionKeeper {
       const targetMapping = this.mapping;
       this.applying = true;
       try {
-        await applySelection(call, sessionId, this.current, target, log, (config) => {
-          this.current = config;
-        });
+        await applySelection(
+          call,
+          sessionId,
+          this.current,
+          target,
+          log,
+          (config) => {
+            this.current = config;
+          },
+          this.confirm,
+        );
       } catch (error) {
         if (generation === this.generation) {
           this.desired = this.applied;
@@ -121,7 +131,9 @@ export class SelectionKeeper {
 /**
  * Moves a session's model, effort and mode to `desired`, one native call at a time. Every
  * completed call is reported through `onStep`, so a failure part-way leaves the caller's view
- * of the agent accurate.
+ * of the agent accurate. With `confirm`, the model and the mode are sent once even when the agent
+ * already reports them: its value may be a provisional default that is not part of the session
+ * (OpenCode before its catalogue has loaded) and that it replaces with its own default later.
  */
 export async function applySelection(
   call: ConfigCaller,
@@ -130,11 +142,13 @@ export async function applySelection(
   desired: DesiredSelection,
   log: Logger,
   onStep?: (config: SessionConfig) => void,
+  confirm = false,
 ): Promise<SessionConfig> {
   const attempted = new Set<string>();
+  const unsent = new Set<ConfigSlot>(confirm ? ["model", "mode"] : []);
   let current = config;
   for (;;) {
-    const next = nextConfigCall(current, desired, log);
+    const next = nextConfigCall(current, desired, log, unsent);
     if (next === null) return current;
     const key = `${next.slot}=${next.value}`;
     if (attempted.has(key)) {
@@ -142,6 +156,7 @@ export async function applySelection(
       return current;
     }
     attempted.add(key);
+    unsent.delete(next.slot);
     const result = await call(next.method, { sessionId, ...next.params });
     const options = ConfigOptionsResultSchema.safeParse(result);
     current =

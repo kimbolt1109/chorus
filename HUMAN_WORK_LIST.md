@@ -9,6 +9,13 @@
   read-only review seat; it has not yet done so in a real team run. After the Codex week resets, run
   `pnpm --filter @chorus/server run smoke:team` and record its output. A real cross-provider team
   turn with a read-only review is unverified.
+- **OpenCode's own default model points at a dead route (your account).** In
+  `~/.config/opencode/opencode.jsonc` the top-level `"model"` is
+  `switchboard_…/deepseek/deepseek-v4.1-flash`, the openscale route whose plan has ended ("Your plan
+  has ended, so this plan key no longer works"). Uriel now always sends the model it chose, so its
+  turns no longer fall back to that default; a plain `opencode` session you start yourself still
+  does. Change `"model"` to a route that works (or remove the openscale provider), or pick a model
+  in each OpenCode session. Uriel does not edit that file.
 - **A separate phone on LAN or Tailscale.** The Chromium smoke checks pairing, token reuse after
   reload, and revocation in a mobile browser context. On the host, open **Settings → Remote
   access**, bind the LAN or Tailscale address, and generate a code. On the phone, open the pairing

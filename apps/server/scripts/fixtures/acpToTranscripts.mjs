@@ -205,7 +205,7 @@ derived(QUOTA, `${QUOTA}.ndjson`, rows(QUOTA, span(1, 9), span(11, 19)));
 derived(
   "opencode-handshake",
   "opencode-handshake.ndjson",
-  rows("opencode-handshake", span(1, 5)),
+  rows("opencode-handshake", span(1, 9)),
   OPENCODE_VERSION,
 );
 

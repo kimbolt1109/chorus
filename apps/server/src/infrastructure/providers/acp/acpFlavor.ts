@@ -75,6 +75,12 @@ export interface AcpFlavor {
   readonly clientName: string;
   /** Re-apply the stored model, effort and mode after every new, resume, load and fork. */
   readonly reapplyOnResume: boolean;
+  /**
+   * Send the model and the mode even when the agent already reports them as current. For an agent
+   * whose reported value can be a provisional default (OpenCode before its catalogue has loaded)
+   * that it later replaces with its configured default, which may be an unusable route.
+   */
+  readonly confirmSelection?: boolean;
   /** A `usage_update` marks the end of one model reply. */
   readonly repliesEndWithUsageUpdate: boolean;
   /** Pass HTTP MCP servers even though the agent does not advertise mcpCapabilities.http. */

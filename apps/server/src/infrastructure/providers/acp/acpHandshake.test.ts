@@ -222,6 +222,42 @@ describe("performHandshake", () => {
   });
 });
 
+describe("performHandshake when the agent already reports the requested model and mode", () => {
+  const already = options({ model: { model: "gemini-4-neon", effort: "high" }, mode: "ask" });
+  const matching: ModeMapping = { level: null, sessionModes: ["default"] };
+
+  function open(flavor: typeof agyFlavor | typeof opencodeFlavor) {
+    const agent = scriptedAgent();
+    const { logger } = recordingLogger();
+    const result = performHandshake({
+      request: agent.request,
+      flavor,
+      options: already,
+      mapping: matching,
+      profileId: "p",
+      startupMs: 1000,
+      requestMs: 1000,
+      log: logger,
+    });
+    return { agent, result };
+  }
+
+  it("sends the model and the mode anyway for a flavor that confirms its selection", async () => {
+    const { agent, result } = open(opencodeFlavor);
+    await result;
+    expect(agent.sent.slice(2).map((call) => [call.params.configId, call.params.value])).toEqual([
+      ["model", "gemini-4-neon"],
+      ["mode", "default"],
+    ]);
+  });
+
+  it("sends nothing for a flavor that trusts the value the agent reports", async () => {
+    const { agent, result } = open(agyFlavor);
+    await result;
+    expect(agent.sent.map((call) => call.method)).toEqual(["initialize", "session/new"]);
+  });
+});
+
 describe("performHandshake with a flavor that refuses a mode", () => {
   const READ_ONLY: ModeMapping = { level: "read-only", sessionModes: ["default"], readOnly: true };
   const opencodeInit = (version: string) => ({
