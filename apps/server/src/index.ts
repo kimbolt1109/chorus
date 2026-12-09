@@ -732,7 +732,7 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   process.once("SIGINT", () => handleShutdown("SIGINT"));
   process.once("SIGTERM", () => handleShutdown("SIGTERM"));
   // What the shell last said about its window. Before it says anything there is no window, which
-  // is how the Electron shell counted it too, so a notification may show.
+  // is how the former Electron shell counted it too, so a notification may show.
   const shellState = { windowFocused: false };
   const shell = config.shellStdio
     ? attachShellStdio({
@@ -745,19 +745,6 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
         },
       })
     : null;
-  if (process.send !== undefined) {
-    process.on("message", (message: unknown) => {
-      if (
-        typeof message === "object" &&
-        message !== null &&
-        "type" in message &&
-        message.type === "chorus.shutdown"
-      ) {
-        handleShutdown("desktop shutdown");
-      }
-    });
-    process.once("disconnect", () => handleShutdown("desktop disconnected"));
-  }
   app.server.on("error", (error) => {
     logger.error("HTTP server error", { host: config.host, port: config.port, error });
     handleShutdown("HTTP server error", 1);
@@ -771,11 +758,7 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     if (shell !== null) {
       app.attachShell({ shell, isWindowFocused: () => shellState.windowFocused });
     }
-    if (process.send !== undefined) {
-      process.send({ type: "chorus.ready", port }, (error) => {
-        if (error !== null) handleShutdown("desktop connection failed", 1);
-      });
-    } else if (shell === null) {
+    if (shell === null) {
       const launchHost = host.includes(":") ? `[${host === "::" ? "::1" : host}]` : host;
       process.stdout.write(
         `Chorus listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,

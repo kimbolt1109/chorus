@@ -44,12 +44,6 @@ export const ATTRIBUTIONS: readonly Attribution[] = [
     use: "Desktop shell",
   },
   {
-    name: "Electron",
-    license: "MIT",
-    url: "https://github.com/electron/electron",
-    use: "Desktop shell (zip build)",
-  },
-  {
     name: "Node.js",
     license: "MIT",
     url: "https://github.com/nodejs/node",

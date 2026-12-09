@@ -57,7 +57,7 @@ export interface KeybindingDefinition {
   default: string | (() => string) | null;
 }
 
-/** The desktop app runs inside Electron, the Tauri shell, or an installed standalone window. */
+/** The desktop app runs inside the Tauri shell or an installed standalone window. */
 export function isDesktopApp(): boolean {
   return isDesktopShell();
 }

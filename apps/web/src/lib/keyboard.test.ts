@@ -15,9 +15,11 @@ it.each([
   expect(platformModifier()).toBe(modifier);
 });
 
-it("uses the standalone binding in Electron", () => {
+it("treats an Electron user agent as a browser tab, since there is no Electron app any more", () => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Electron/37.1.0");
-  expect(newThreadBinding()).toBe("Mod+N");
+  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false } as MediaQueryList);
+  expect(isDesktopShell()).toBe(false);
+  expect(newThreadBinding()).toBe("Mod+Alt+N");
 });
 
 it("uses the standalone binding in the Tauri shell's WebView2 window", () => {

@@ -13,7 +13,12 @@
   `pnpm --filter @chorus/server run smoke:provider opencode MODEL --without-quota-report`,
   replacing `MODEL` with a model ID from `opencode models --standalone` that your account covers.
   Retried 2026-12-09: the free model still answers `Free usage limit reached` (Uriel classifies it
-  `usage_limit`). A completed OpenCode reply remains unverified.
+  `usage_limit`). Also on 2026-12-09, with Muse Ember as asked: `opencode/muse-ember-1.1-free` answers
+  `Free usage limit reached`, and `openrouter/meta/muse-ember-1.1:free` answers "provider
+  authentication required". `opencode run` outside Uriel fails the same two ways, so both are
+  account limits, not Uriel faults. To finish: run `opencode auth login`, choose OpenRouter and paste
+  a current key (or wait for the free limit to reset), then run the smoke with
+  `openrouter/meta/muse-ember-1.1:free`. A completed OpenCode reply remains unverified.
   [OpenCode model catalog and pricing](https://opencode.ai/docs/console/models/)
 - **A separate phone on LAN or Tailscale.** The Chromium smoke checks pairing, token reuse after
   reload, and revocation in a mobile browser context. On the host, open **Settings → Remote
@@ -21,18 +26,10 @@
   URL and enter the code. Open a Replay thread and send an echo, then revoke the device and
   confirm it returns to pairing. Test PWA installation on the phone's HTTPS origin. The physical
   device and its network path are unverified.
-- **Code signing for the Windows release (optional, paid).** `Uriel-win-x64-setup.exe`, the
-  `Uriel.exe` it installs and `Chorus.exe` in `Chorus-win-x64.zip` are unsigned. The one-line
-  installer downloads with `Invoke-WebRequest`, so Windows sets no download mark and SmartScreen stays
-  quiet. A file downloaded in a browser does get the mark, so SmartScreen shows "Windows protected
-  your PC" until the user chooses **More info**, then **Run anyway**. Removing that warning takes a code-signing certificate or a paid signing
-  service such as Azure Trusted Signing (Tauri can sign during `tauri build` with a configured
-  certificate; for the zip, sign `release/Chorus/Chorus.exe` with `signtool sign` after
-  `pnpm run package:win`, then zip the folder again). This costs money, so it is your call.
 - **Tauri shell: notification-centre clicks (optional engineering, not a check).** The five
   hands-on checks passed on 2026-12-09 with the installed build (results in ADR 018). One gap stays:
-  clicking a Uriel notification after it has moved to the notification centre only dismisses it. The
-  Electron build behaved the same. Fixing it needs a registered toast activator (a COM server, or a
+  clicking a Uriel notification after it has moved to the notification centre only dismisses it (the
+  removed Electron app behaved the same). Fixing it needs a registered toast activator (a COM server, or a
   `uriel:` link with protocol activation); decide whether it is worth the work.
 - **Backends with your own token (spec 19, ADR 024).** Tests cover the vault, the masked results and
   the settings-file edits with fake files; a real endpoint and a real token are yours. In

@@ -2,7 +2,8 @@
 
 Date 2026-12-07
 
-Status accepted
+Status superseded by ADR 018 on 2026-12-09: the Electron shell and its Node IPC supervisor were
+removed; the Tauri shell starts the server with `APP_SHELL_STDIO=1` and talks over stdin and stdout.
 
 ## Context
 

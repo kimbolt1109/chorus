@@ -14,11 +14,9 @@
     "lint": "pnpm -r lint && prettier --check .",
     "format": "prettier --write .",
     "build": "pnpm -r build",
-    "package:win": "pnpm run build && node scripts/package-windows.mjs",
     "package:shell": "pnpm run build && node scripts/package-shell.mjs && pnpm --filter @chorus/shell run bundle && node scripts/stage-shell-release.mjs",
     "bundle:shell": "pnpm run package:shell",
-    "smoke:installer": "pnpm --filter @chorus/shell run test:smoke:installer",
-    "smoke:packaged": "pnpm --filter @chorus/desktop run test:smoke:packaged"
+    "smoke:installer": "pnpm --filter @chorus/shell run test:smoke:installer"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
@@ -35,7 +33,6 @@
     "eslint-config-prettier": "^10.0.0",
     "happy-dom": "^21.0.4",
     "prettier": "^3.0.0",
-    "rcedit": "^5.0.2",
     "tsx": "^4.0.0",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.0.0",

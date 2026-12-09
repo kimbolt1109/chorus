@@ -48,24 +48,36 @@ export function win32(action, extra = []) {
   return JSON.parse(out === "" ? "null" : out);
 }
 
-/** Every process: ProcessId, ParentProcessId, Name, plus ExecutablePath and CommandLine. */
+/**
+ * Every process: ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine, and Created (start
+ * time in Unix milliseconds, 0 when Windows will not say).
+ */
 export function processTable() {
   const out = powershell([
     "-Command",
-    "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | ConvertTo-Json -Compress",
+    "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine,@{n='Created';e={if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }}} | ConvertTo-Json -Compress",
   ]);
   const rows = JSON.parse(out);
   return Array.isArray(rows) ? rows : [rows];
 }
 
+/**
+ * The process and everything it started. Windows keeps a dead parent's ID on its children and reuses
+ * IDs, so a process that started before its supposed parent is an older stranger, not a child.
+ */
 export function descendants(rootPid) {
   const rows = processTable();
+  const created = new Map(rows.map((row) => [row.ProcessId, row.Created]));
+  const startedAfterParent = (row) => {
+    const parentStart = created.get(row.ParentProcessId) ?? 0;
+    return parentStart === 0 || row.Created === 0 || row.Created >= parentStart;
+  };
   const found = new Set([rootPid]);
   let grew = true;
   while (grew) {
     grew = false;
     for (const row of rows) {
-      if (found.has(row.ParentProcessId) && !found.has(row.ProcessId)) {
+      if (found.has(row.ParentProcessId) && !found.has(row.ProcessId) && startedAfterParent(row)) {
         found.add(row.ProcessId);
         grew = true;
       }

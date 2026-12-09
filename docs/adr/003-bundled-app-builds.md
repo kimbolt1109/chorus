@@ -17,7 +17,8 @@ production code.
   (`--bundle --platform=node --format=esm --packages=external`), which resolves `@/` from
   `tsconfig.json`. Development runs through `tsx`, which also honours the paths.
   `tsconfig.build.json` extends `tsconfig.json` so type-checking sees the paths.
-- `apps/web` builds with Vite (alias in `vite.config.ts`); `apps/desktop` is bundled too.
+- `apps/web` builds with Vite (alias in `vite.config.ts`); `apps/desktop` was bundled too
+  until the Electron app was removed on 2026-12-09 (ADR 018).
 - `packages/core` is compiled by `tsc` with declarations, which cannot carry aliases. Inside
   `packages/core` only, cross-folder relative imports (`../provider/models.js`) are allowed.
   Its public API stays the single barrel `src/index.ts`.

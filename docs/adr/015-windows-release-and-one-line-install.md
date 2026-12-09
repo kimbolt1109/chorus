@@ -2,7 +2,9 @@
 
 Date 2026-12-08
 
-Status accepted
+Status superseded by ADR 018 on 2026-12-09: releases carry the Tauri app's NSIS installer, and the
+Electron folder, `package:win` and `Chorus-win-x64.zip` were removed. Releases up to 0.2.1 still
+carry the zip.
 
 ## Context
 

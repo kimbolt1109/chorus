@@ -25,7 +25,7 @@ export interface ShellNotificationPorts {
 
 /**
  * Decides, from the shell stream, what the desktop shell should show and say. It holds the rules
- * the Electron shell kept in `notificationWatcher.ts`: nothing while the window has focus, nothing
+ * the former Electron shell used: nothing while the window has focus, nothing
  * while the owner has notifications off, and nothing for what was already true when the stream
  * opened. The shell only displays what this tells it.
  */

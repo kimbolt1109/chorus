@@ -1,7 +1,6 @@
 // Copies the NSIS installer `tauri build` made into release/ under the fixed name the one-line
 // installer downloads (scripts/install.ps1 fetches releases/latest/download/Uriel-win-x64-setup.exe).
-// Run after the shell bundle; `pnpm run package:shell` does. Note `package:win` empties release/,
-// so build the Electron zip first when making both.
+// Run after the shell bundle; `pnpm run package:shell` does.
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
