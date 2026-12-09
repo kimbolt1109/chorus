@@ -2,6 +2,8 @@
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { AutomationView } from "@/features/automation/AutomationView";
+import { CouncilList } from "@/features/council/CouncilList";
+import { CouncilRoom } from "@/features/council/CouncilRoom";
 import { GettingStarted } from "@/features/onboarding/GettingStarted";
 import { PairView } from "@/features/pair/PairView";
 import { Link } from "@/features/routing/Link";
@@ -47,6 +49,10 @@ export function RouteContent({
       return <AutomationView tab={route.tab} />;
     case "usage":
       return <UsageView />;
+    case "council":
+      return <CouncilList />;
+    case "councilRoom":
+      return <CouncilRoom key={route.councilId} councilId={route.councilId} />;
     case "settings":
       return <SettingsView section={route.section} />;
     case "pair":
@@ -71,6 +77,8 @@ export function fillsOutlet(route: Route): boolean {
     route.name === "team" ||
     route.name === "workflows" ||
     route.name === "usage" ||
+    route.name === "council" ||
+    route.name === "councilRoom" ||
     route.name === "settings"
   );
 }
