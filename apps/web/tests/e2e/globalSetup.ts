@@ -67,7 +67,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const tempRoot = await mkdtemp(join(tmpdir(), "chorus-playwright-"));
   const dataDir = join(tempRoot, "data");
   const repoRoot = join(tempRoot, "repos");
+  const homeDir = join(tempRoot, "home");
   await mkdir(repoRoot, { recursive: true });
+  await mkdir(homeDir, { recursive: true });
   const serverPath = join(root, "apps", "server", "dist", "index.js");
 
   let child: ChildProcess | undefined;
@@ -77,6 +79,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       env: {
         ...process.env,
         APP_DATA_DIR: dataDir,
+        APP_HOME_DIR: homeDir,
         APP_HOST: "127.0.0.1",
         APP_PORT: "0",
         APP_WEB_DIR: join(root, "apps", "web", "dist"),

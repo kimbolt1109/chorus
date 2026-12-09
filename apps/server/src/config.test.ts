@@ -139,6 +139,17 @@ describe("loadConfig", () => {
       expect(loadConfig(env, NO_WEB_DIR).shellStdio).toBe(false);
     },
   );
+
+  it("reads the tool home folder from APP_HOME_DIR", () => {
+    expect(loadConfig({ APP_HOME_DIR: " C:/uriel-home " }, NO_WEB_DIR).homeDir).toBe(
+      "C:/uriel-home",
+    );
+  });
+
+  it("leaves the tool home folder unset when APP_HOME_DIR is blank", () => {
+    expect(loadConfig({ APP_HOME_DIR: "  " }, NO_WEB_DIR).homeDir).toBeUndefined();
+    expect(loadConfig({}, NO_WEB_DIR).homeDir).toBeUndefined();
+  });
 });
 
 function joinForTest(name: string): string {

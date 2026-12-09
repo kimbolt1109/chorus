@@ -202,7 +202,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     newId,
   });
 
-  const homeDir = options.homeDir ?? homedir();
+  const homeDir = options.homeDir ?? config.homeDir ?? homedir();
   const worktreesDir = join(config.dataDir, "worktrees");
   const git = createGitWorkspace({ env: config.env });
   const terminalsRef = { current: null as TerminalService | null };

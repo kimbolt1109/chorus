@@ -28,6 +28,11 @@ export interface Config {
    * it as lines of JSON on stdin and stdout (`APP_SHELL_STDIO=1`). Absent means false.
    */
   shellStdio?: boolean;
+  /**
+   * Home folder whose tool records and settings files Uriel reads and writes (`~/.claude`,
+   * `~/.codex`, OpenCode, Qwen, Switchboard). From `APP_HOME_DIR`; absent means the user's home.
+   */
+  homeDir?: string;
   /** The process environment, read once here and handed to git, the pty and provider CLIs. */
   env: NodeJS.ProcessEnv;
 }
@@ -85,6 +90,7 @@ export function loadConfig(
       configuredPublicUrl.length > 0 ? configuredPublicUrl : `http://${displayHost(host)}:${port}`,
     publicUrlExplicit: configuredPublicUrl.length > 0,
     shellStdio: parseFlag(env.APP_SHELL_STDIO),
+    ...(env.APP_HOME_DIR?.trim() ? { homeDir: env.APP_HOME_DIR.trim() } : {}),
     env: childEnv,
   };
 }
