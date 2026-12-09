@@ -129,9 +129,9 @@ function parseJsonObject(rawJson: string | null, label: string): Record<string, 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ValidationError(`Could not parse ${label}: ${reason}`);
+  } catch {
+    // The parser's own message can quote part of the file, and so a token: name the file only.
+    throw new ValidationError(`${label} is not valid JSON`);
   }
   if (!isPlainRecord(parsed)) {
     throw new ValidationError(`${label} root must be a JSON object`);

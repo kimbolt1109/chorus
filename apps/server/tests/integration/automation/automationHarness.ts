@@ -237,6 +237,7 @@ export async function startAutomationHarness(
         env: hermeticEnv(),
       },
       adapterFactory,
+      homeDir: join(dataDir, "home"),
       startBackgroundWork,
     });
     app.server.listen(0, "127.0.0.1");

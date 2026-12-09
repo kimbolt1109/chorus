@@ -1,3 +1,4 @@
+import { ValidationError } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -99,5 +100,28 @@ describe("claudeConfig", () => {
 
     const parsed = JSON.parse(patched.content) as Record<string, unknown>;
     expect(parsed.hooks).toEqual({ x: 1 });
+  });
+
+  it("never puts a token from an unreadable settings file into the error", () => {
+    const unreadable = 'sk-live-token-1234 {"env": {"ANTHROPIC_AUTH_TOKEN": "sk-live-token-1234"}}';
+    const failures: unknown[] = [];
+    for (const attempt of [
+      () => applyClaudeCustomProvider(unreadable, SAMPLE_PROFILE, false),
+      () => applyClaudeOfficialAccount(unreadable, undefined),
+    ]) {
+      try {
+        attempt();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    expect(failures).toHaveLength(2);
+    for (const failure of failures) {
+      expect(failure).toBeInstanceOf(ValidationError);
+      const message = (failure as Error).message;
+      expect(message).toBe("Claude settings.json is not valid JSON");
+      expect(message).not.toContain("sk-live");
+    }
   });
 });

@@ -4,6 +4,7 @@ import {
   NotFoundError,
   RpcMethods,
   ValidationError,
+  type CouncilStartParams,
   type RpcMethod,
   type RpcResult,
   type WireError,
@@ -16,15 +17,19 @@ import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
+import type { BackendServicePort } from "@/domain/backends/backendServicePort.js";
+import type { CouncilServicePort, CreateCouncilInput } from "@/domain/council/councilPorts.js";
 import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePort.js";
 import type { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
+import type { TimerServicePort } from "@/domain/timers/timerServicePort.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { UsageHistoryPort } from "@/domain/usage/usagePort.js";
+import type { UsageSummaryServicePort } from "@/domain/usage/usageSummaryPort.js";
 
 /** Re-exported so api callers get the caller type from the router they dispatch through. */
 export type { RpcCallerContext };
@@ -42,6 +47,13 @@ export interface RpcRouterDeps {
   usage: UsageHistoryPort;
   maintenance: MaintenanceServicePort;
   orchestration: Pick<OrchestrationService, "getTopologySnapshot" | "computeModelScorecard">;
+  usageSummary: UsageSummaryServicePort;
+  backends: BackendServicePort;
+  timers: Pick<
+    TimerServicePort,
+    "list" | "create" | "sendNow" | "retry" | "cancel" | "cancelAll" | "targets" | "focusTarget"
+  >;
+  councils: Pick<CouncilServicePort, "start" | "list" | "get" | "followUp" | "cancel">;
 }
 
 export interface RpcRouter {
@@ -165,6 +177,43 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "schedules.deliveries": (params) => deps.schedules.deliveries(params),
 
     "usage.history": (params) => deps.usage.getHistory(params),
+    "usage.summary": (params) => deps.usageSummary.summary(params),
+    "usage.rescan": () => deps.usageSummary.rescan(),
+
+    "backends.list": (params) => deps.backends.list(params),
+    "backends.save": (params) => deps.backends.save(params),
+    "backends.remove": (params) => deps.backends.remove(params),
+    "backends.clone": (params) => deps.backends.clone(params),
+    "backends.test": (params) => deps.backends.test(params),
+    "backends.reveal": (params, caller) => {
+      if (caller.deviceId !== null) {
+        throw new ConflictError("Only this computer can reveal a backend token");
+      }
+      return deps.backends.reveal(params);
+    },
+    "backends.useEverywhere": (params) => deps.backends.useEverywhere(params),
+    "backends.signIn": (params) => deps.backends.signIn(params),
+    "backends.importSwitchboard": (params) => deps.backends.importSwitchboard(params),
+
+    "timers.list": (params) => deps.timers.list(params),
+    "timers.create": (params) => deps.timers.create(params),
+    "timers.sendNow": (params) => deps.timers.sendNow(params),
+    "timers.retry": (params) => deps.timers.retry(params),
+    "timers.cancel": (params) => deps.timers.cancel(params),
+    "timers.cancelAll": (params) => deps.timers.cancelAll(params),
+    "timers.targets": (params) => deps.timers.targets(params),
+    "timers.focusTarget": (params) => deps.timers.focusTarget(params),
+
+    "councils.start": (params) => deps.councils.start(toCreateCouncilInput(params)),
+    "councils.list": (params) => ({ councils: deps.councils.list(params.projectId) }),
+    "councils.get": (params) => {
+      const council = deps.councils.get(params.councilId);
+      if (council === null) throw new NotFoundError("Council", params.councilId);
+      return { council };
+    },
+    "councils.followUp": (params) => deps.councils.followUp(params.councilId, params.question),
+    "councils.cancel": (params) => deps.councils.cancel(params.councilId),
+
     "orchestration.topology": () => deps.orchestration.getTopologySnapshot(),
     "orchestration.scorecard": (params) => ({
       entries: deps.orchestration.computeModelScorecard(params),
@@ -202,6 +251,21 @@ export function toWireError(error: unknown): WireError {
     return { code: error.code, message: error.message };
   }
   return { code: "internal", message: "Internal server error" };
+}
+
+function toCreateCouncilInput(params: CouncilStartParams): CreateCouncilInput {
+  return {
+    question: params.question,
+    context: params.context,
+    projectId: params.projectId,
+    groupId: params.groupId,
+    format: params.format,
+    maxVerificationRounds: params.maxVerificationRounds,
+    voices: params.voices,
+    chair: params.chair,
+    thinker: params.thinker,
+    verifier: params.verifier,
+  };
 }
 
 function isRpcMethod(method: string): method is RpcMethod {

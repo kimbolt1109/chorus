@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -26,6 +27,11 @@ import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import { WorkflowService } from "@/domain/automation/workflowService.js";
+import type { CommandRunner } from "@/domain/backends/backendPorts.js";
+import { BackendService } from "@/domain/backends/backendService.js";
+import type { TokenVault } from "@/domain/backends/tokenVault.js";
+import { CouncilService } from "@/domain/council/councilService.js";
+import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -40,13 +46,36 @@ import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
+import type {
+  MessageDispatcherPort,
+  TerminalFocusPort,
+  TerminalListerPort,
+} from "@/domain/timers/timerModel.js";
+import { TimerService } from "@/domain/timers/timerService.js";
+import { ExternalUsageScanner } from "@/domain/usage/externalUsageScanner.js";
 import { UsageHistoryService } from "@/domain/usage/usageHistoryService.js";
+import { ProviderSessionLedger, UsageSummaryService } from "@/domain/usage/usageSummaryService.js";
 import { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
+import { ClaudeAdapter } from "@/infrastructure/backends/claudeBackendAdapter.js";
+import { CodexAdapter } from "@/infrastructure/backends/codexBackendAdapter.js";
+import { DpapiTokenVault } from "@/infrastructure/backends/dpapiVault.js";
+import { StaticEnvConflictDetector } from "@/infrastructure/backends/envConflictDetector.js";
+import { HttpEndpointProber } from "@/infrastructure/backends/httpEndpointProber.js";
+import { OpenCodeAdapter } from "@/infrastructure/backends/opencodeBackendAdapter.js";
+import { QwenAdapter } from "@/infrastructure/backends/qwenBackendAdapter.js";
+import { FileSwitchboardSource } from "@/infrastructure/backends/switchboardImport.js";
+import { SystemCommandRunner } from "@/infrastructure/backends/systemCommandRunner.js";
+import {
+  DEFAULT_COUNCIL_TURNS_PER_PROFILE,
+  ProfileGatedTurnRunner,
+} from "@/infrastructure/council/profileGatedTurnRunner.js";
+import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
 import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
+import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
@@ -60,6 +89,13 @@ import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAda
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
 import { createNodePtySpawner } from "@/infrastructure/terminals/nodePtySpawner.js";
+import { CompositeTerminalAdapter } from "@/infrastructure/timers/compositeTerminal.js";
+import { resolveOrcaCliPath } from "@/infrastructure/timers/orcaCliPath.js";
+import { OrcaTerminalAdapter } from "@/infrastructure/timers/orcaTerminal.js";
+import { UniversalTerminalAdapter } from "@/infrastructure/timers/universalTerminal.js";
+import { ClaudeCodeUsageReader } from "@/infrastructure/usage/claudeCodeUsageReader.js";
+import { CodexUsageReader } from "@/infrastructure/usage/codexUsageReader.js";
+import { OpencodeUsageReader } from "@/infrastructure/usage/opencodeUsageReader.js";
 import { logBuffer } from "@/lib/logBuffer.js";
 import { configureLogging, getLogger, type Logger } from "@/lib/logger.js";
 
@@ -72,6 +108,18 @@ export interface CreateAppOptions {
   startBackgroundWork?: boolean;
   /** Test seam: shortens the 60-second snooze/auto-settle sweep. */
   lifecycleSweepMs?: number;
+  /**
+   * The home folder whose `.claude`, `.codex`, `.local/share/opencode` and `.switchboard` the
+   * usage readers, the backend adapters and the Switchboard import read. Defaults to the user's
+   * home; a test passes a temp folder so it never touches the real one.
+   */
+  homeDir?: string;
+  /** Test seam: replaces running the other tools' commands (`claude --version`), so none start. */
+  commandRunner?: CommandRunner;
+  /** Test seam: replaces the Windows DPAPI vault that seals backend tokens. */
+  tokenVault?: TokenVault;
+  /** Test seam: replaces the Orca and Windows-console adapters that timers send through. */
+  timerConsoles?: MessageDispatcherPort & TerminalListerPort & TerminalFocusPort;
 }
 
 export interface ChorusApp {
@@ -110,6 +158,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const liveOutput = new LiveOutputHub();
   const registry = { current: null as ProviderRegistry | null };
   const teamsRef = { current: null as TeamService | null };
+  const timersRef = { current: null as TimerService | null };
   const httpRef = { server: null as Server | null };
   const remoteRef = { manager: null as RemoteListenerManager | null };
 
@@ -134,7 +183,13 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       logger,
       options.adapterFactory,
     ),
-    onQuotaUpdated: () => teamsRef.current?.notifyQuotaUpdated(),
+    onQuotaUpdated: () => {
+      teamsRef.current?.notifyQuotaUpdated();
+      // A limit-reset timer waits for a reset time that a fresh quota reading may now know.
+      timersRef.current?.refreshLimitResets().catch((error: unknown) => {
+        logger.warn("failed to refresh limit-reset timers", { error });
+      });
+    },
     logger,
   });
   registry.current = providers;
@@ -147,15 +202,18 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     newId,
   });
 
+  const homeDir = options.homeDir ?? homedir();
   const worktreesDir = join(config.dataDir, "worktrees");
   const git = createGitWorkspace({ env: config.env });
   const terminalsRef = { current: null as TerminalService | null };
+  const providerSessions = new ProviderSessionLedger({ store, clock });
 
   const threads = new ThreadService({
     store,
     unitOfWork,
     liveOutput,
     providers,
+    providerSessions,
     projects,
     git,
     worktreesDir,
@@ -261,6 +319,19 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     preferences: () => projects.getPreferences(),
     clock,
   });
+  const usageSummary = new UsageSummaryService({
+    store,
+    scanner: new ExternalUsageScanner({
+      readers: [
+        new ClaudeCodeUsageReader({ configDir: join(homeDir, ".claude") }),
+        new CodexUsageReader({ codexHome: join(homeDir, ".codex") }),
+        new OpencodeUsageReader({ dataDir: join(homeDir, ".local", "share", "opencode") }),
+      ],
+      store,
+    }),
+    getPreferences: () => projects.getPreferences(),
+    now: () => new Date(),
+  });
   const orchestration = new OrchestrationService({ store, providers });
   const maintenance = new MaintenanceService({
     store,
@@ -269,6 +340,64 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     preferences: () => projects.getPreferences(),
     logs: logBuffer,
     clock,
+  });
+
+  const commandRunner = options.commandRunner ?? new SystemCommandRunner();
+  const backends = new BackendService({
+    store,
+    vault: options.tokenVault ?? new DpapiTokenVault(),
+    adapters: {
+      claude: new ClaudeAdapter(homeDir, commandRunner),
+      codex: new CodexAdapter(homeDir, commandRunner),
+      opencode: new OpenCodeAdapter(homeDir, commandRunner),
+      qwen: new QwenAdapter(homeDir, commandRunner),
+    },
+    prober: new HttpEndpointProber(),
+    envDetector: new StaticEnvConflictDetector(Object.keys(config.env)),
+    switchboard: new FileSwitchboardSource(homeDir),
+    clock,
+    newId,
+  });
+
+  const timers = new TimerService({
+    store,
+    threads,
+    teams,
+    terminals,
+    consoles: options.timerConsoles ?? createTerminalConsoles(config.env, logger),
+    providers,
+    logger: getLogger("timers"),
+  });
+  timersRef.current = timers;
+
+  const councilDir = resolve(config.dataDir, "council");
+  mkdirSync(councilDir, { recursive: true });
+  const councilStore = openSqliteCouncilStore({ path: join(config.dataDir, "chorus.sqlite") });
+  const councils = new CouncilService({
+    turnRunner: new ProfileGatedTurnRunner({
+      inner: new ProviderCouncilTurnRunner({
+        providers,
+        resolveCwd: (projectId) =>
+          projectId === null ? councilDir : projects.resolveCwd(projectId),
+        onProviderSession: (info) => {
+          providerSessions.note({
+            threadId: info.councilId,
+            nativeSessionId: info.sessionId,
+            profile: info.profile,
+          });
+        },
+      }),
+      limitFor: (profileId) =>
+        providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
+        DEFAULT_COUNCIL_TURNS_PER_PROFILE,
+    }),
+    store: councilStore,
+    modelResolver: new PreferencesCouncilModelResolver({
+      preferences: () => projects.getPreferences(),
+      providerEntries: () => providers.listEntries(),
+    }),
+    clock,
+    idGenerator: newId,
   });
 
   let shuttingDown = false;
@@ -346,6 +475,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     usage,
     maintenance,
     orchestration,
+    usageSummary,
+    backends,
+    timers,
+    councils,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -361,6 +494,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     streamHub,
     liveOutput,
     preview,
+    council: councils,
     serveStatic: config.webDir !== null ? createStaticFileHandler(config.webDir) : undefined,
     logger,
   };
@@ -410,6 +544,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       schedules.startTimers();
       usage.pruneExpired();
       usage.startTimers();
+      usageSummary.start();
+      timers.start().catch((error: unknown) => {
+        logger.warn("failed to start timers", { error });
+      });
       providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
       providers.probeEnabledInBackground();
     }
@@ -425,6 +563,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         try {
           await startupRemoteSync.catch(() => undefined);
           await preferencesQueue.catch(() => undefined);
+          timers.stop();
+          await usageSummary.stop();
+          await councils.shutdown();
+          councilStore.close();
           usage.stopTimers();
           await providers.close();
           await teams.shutdown();
@@ -447,6 +589,35 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
 function remoteSettingsChanged(left: Preferences["remote"], right: Preferences["remote"]): boolean {
   return left.enabled !== right.enabled || left.host !== right.host || left.port !== right.port;
+}
+
+/** Orca terminals through the `orca` command, and any other Windows console through the helper. */
+function createTerminalConsoles(
+  env: NodeJS.ProcessEnv,
+  logger: Logger,
+): MessageDispatcherPort & TerminalListerPort & TerminalFocusPort {
+  const unavailable = new Set<"orca" | "universal">();
+  return new CompositeTerminalAdapter(
+    new OrcaTerminalAdapter(resolveOrcaCliPath(env)),
+    new UniversalTerminalAdapter({ helperPath: nativeHelperPath() }),
+    {
+      onError: (source, error) => {
+        if (unavailable.has(source)) return;
+        unavailable.add(source);
+        logger.warn("terminal source unavailable", { source, error });
+      },
+      onRecover: (source) => {
+        if (unavailable.delete(source)) logger.info("terminal source recovered", { source });
+      },
+    },
+  );
+}
+
+/** `scripts/build-native.mjs` puts the helper in `apps/server/dist/native`, beside the bundle. */
+function nativeHelperPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const distDir = basename(here) === "src" ? join(here, "..", "dist") : here;
+  return join(distDir, "native", "win-console-helper.exe");
 }
 
 function createAdapterDepsFactory(

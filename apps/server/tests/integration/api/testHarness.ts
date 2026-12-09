@@ -14,6 +14,7 @@ import {
 } from "@/api/httpServer.js";
 import { createRpcRouter, type RpcRouterDeps } from "@/api/rpcRouter.js";
 import { AuthService } from "@/domain/auth/authService.js";
+import type { CouncilServicePort } from "@/domain/council/councilPorts.js";
 import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
@@ -32,6 +33,7 @@ import {
 } from "@tests/support/entities.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 import { createStreamRig, type StreamRig } from "@tests/support/streams.js";
+import { aV2RpcStubs } from "@tests/support/v2Services.js";
 
 export interface ApiTestHarness {
   baseUrl: string;
@@ -54,6 +56,8 @@ export interface ApiTestHarnessOptions {
   pairRateLimit?: PairRateLimitOptions;
   teamBridge?: TeamBridgePort;
   withStaticSite?: boolean;
+  /** Mounts the OpenAI-compatible gateway on this council service; omitted means no gateway. */
+  council?: CouncilServicePort;
 }
 
 export async function startApiTestHarness(
@@ -255,6 +259,7 @@ export async function startApiTestHarness(
       })),
       computeModelScorecard: vi.fn(() => []),
     },
+    ...aV2RpcStubs(),
     maintenance: {
       diagnostics: vi.fn(() => ({
         uptimeSeconds: 0,
@@ -319,6 +324,7 @@ export async function startApiTestHarness(
     streamHub: rig.hub,
     liveOutput,
     teamBridge,
+    council: options.council,
     serveStatic: (options.withStaticSite ?? true) ? createStaticFileHandler(staticDir) : undefined,
     logger,
     heartbeatIntervalMs: options.heartbeatIntervalMs ?? 60_000,

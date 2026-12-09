@@ -6,6 +6,7 @@ import { configureLogging } from "@/lib/logger.js";
 import type { Backend, BackendCliId, OfficialAccountSnapshot } from "./backendModel.js";
 import { BACKEND_CLI_IDS } from "./backendModel.js";
 import type {
+  AuthLaunchResult,
   CliAdapter,
   CliEnvironmentSnapshot,
   EndpointProber,
@@ -71,6 +72,8 @@ class FakeAdapter implements CliAdapter {
   readonly officialCalls: OfficialAccountSnapshot[] = [];
   captured: Partial<OfficialAccountSnapshot> = {};
   environment: Partial<CliEnvironmentSnapshot> = {};
+  authLaunches = 0;
+  authResult: AuthLaunchResult = { command: "", launched: false, message: "" };
 
   constructor(readonly cliId: BackendCliId) {}
 
@@ -102,8 +105,9 @@ class FakeAdapter implements CliAdapter {
     this.customCalls.push({ backend, alreadyInCustomMode });
     return Promise.resolve(alreadyInCustomMode ? {} : this.captured);
   }
-  launchOfficialAuth(): Promise<{ command: string; launched: boolean; message: string }> {
-    return Promise.resolve({ command: "", launched: false, message: "" });
+  launchOfficialAuth(): Promise<AuthLaunchResult> {
+    this.authLaunches += 1;
+    return Promise.resolve(this.authResult);
   }
 }
 
@@ -493,6 +497,41 @@ describe("BackendService.reveal", () => {
     });
 
     expect(await service.reveal({ id: "bare" })).toEqual({ authToken: "" });
+  });
+});
+
+describe("BackendService.signIn", () => {
+  it("starts the named tool's own sign-in and returns what it said", async () => {
+    adapters.codex.authResult = {
+      command: "codex login",
+      launched: true,
+      message: 'Opened terminal running "codex login".',
+    };
+
+    expect(await service.signIn({ cli: "codex" })).toEqual({
+      launched: true,
+      message: 'Opened terminal running "codex login".',
+    });
+    expect(adapters.codex.authLaunches).toBe(1);
+    expect(adapters.claude.authLaunches).toBe(0);
+    expect(adapters.opencode.authLaunches).toBe(0);
+    expect(adapters.qwen.authLaunches).toBe(0);
+  });
+
+  it("reports a sign-in that could not open a window without throwing, and leaves out the command", async () => {
+    adapters.qwen.authResult = {
+      command: "qwen",
+      launched: false,
+      message: 'Run "qwen" in your terminal to complete login.',
+    };
+
+    const result = await service.signIn({ cli: "qwen" });
+
+    expect(result).toEqual({
+      launched: false,
+      message: 'Run "qwen" in your terminal to complete login.',
+    });
+    expect(Object.keys(result).sort()).toEqual(["launched", "message"]);
   });
 });
 
