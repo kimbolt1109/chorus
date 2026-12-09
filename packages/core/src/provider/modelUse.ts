@@ -61,7 +61,8 @@ function timeOf(iso: string): number {
 export function rankRecentModels(recents: readonly RecentModel[], nowMs: number): RecentModel[] {
   return [...recents].sort(
     (a, b) =>
-      frecencyScore(b, nowMs) - frecencyScore(a, nowMs) || timeOf(b.lastUsedAt) - timeOf(a.lastUsedAt),
+      frecencyScore(b, nowMs) - frecencyScore(a, nowMs) ||
+      timeOf(b.lastUsedAt) - timeOf(a.lastUsedAt),
   );
 }
 

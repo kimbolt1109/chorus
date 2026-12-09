@@ -85,7 +85,12 @@ describe("recordModelUse", () => {
 
 describe("rankRecentModels", () => {
   it("lets the later use win a tie", () => {
-    const earlier: RecentModel = { profileId: "a", model: "x", lastUsedAt: minutesAgo(50), uses: 1 };
+    const earlier: RecentModel = {
+      profileId: "a",
+      model: "x",
+      lastUsedAt: minutesAgo(50),
+      uses: 1,
+    };
     const later: RecentModel = { profileId: "a", model: "y", lastUsedAt: minutesAgo(40), uses: 1 };
     expect(rankRecentModels([earlier, later], NOW).map((entry) => entry.model)).toEqual(["y", "x"]);
   });

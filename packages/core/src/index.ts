@@ -32,6 +32,7 @@ export * from "./timers/timerContract.js";
 export * from "./identity/dotSprites.js";
 export * from "./orchestration/layers.js";
 export * from "./orchestration/groups.js";
+export * from "./orchestration/recommendGroup.js";
 export * from "./council/councilModel.js";
 export * from "./council/councilBlocks.js";
 export * from "./council/councilPrompts.js";

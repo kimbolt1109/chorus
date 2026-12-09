@@ -145,7 +145,7 @@ Server (`domain/folders/` pure ranking and port, `infrastructure/folders/` files
    keystroke re-ranks without re-reading the disk; a newer search from the same caller cancels the
    older one.
 3. Host session only: `caller.deviceId !== null` throws `ConflictError("Only the host session can
-   browse folders")`, as the neighbouring handlers do.
+browse folders")`, as the neighbouring handlers do.
 4. Tests: inject a small `FolderFs` port (readdir with types, stat) with an in-memory tree for ranking,
    caps, ignore list, cancellation and errors; one real-filesystem test on a temp tree.
 
@@ -217,6 +217,30 @@ Goal: see the four layers working and turn GrokBot on or off.
    screenshot of the view on and off.
 
 Out of scope: server and TUI (stream D).
+
+## Wave 2 (after the first five merge)
+
+- **F, provider warm start and fast shutdown (server).** Measured on this PC (built server, real
+  background work): it listens in 0.8 s, but provider statuses arrive at codex 3.2 s, claude 7.7 s,
+  qwen 10.2 s, opencode 11.2 s, agy 14.3 s (five CLI cold starts and the usage scan compete), so the
+  UI has no models for up to 14 s. Closing during that window took 15.8 s because
+  `ProviderRegistry.close()` awaits probes nothing can abort (258 ms once settled). Do: persist the
+  last known status per profile (store key `providers.statuses`, dropped when the profile's kind,
+  flavor or binaryPath changes) and seed `statuses` from it at construction so the UI paints models
+  at once and the live probe replaces them; add an optional `AbortSignal` to the adapter probe so
+  `close()` cancels in-flight probes and kills their processes; start the usage scan after the first
+  probe wave settles. Prove it with before and after numbers from the same measurement.
+- **G, the Chief's suggestion in the Layers page.** xAI's Grok Bot has its Chief of Staff look across
+  the connected apps and recommend a small team, and shows delegation as visible messages between the
+  Chief and its specialists. `recommendGroup` (packages/core, committed) does the first part: a "Suggest
+  a team" card runs it over the live providers and `orchestration.scorecard`, lists the seats and the
+  notes, and "Use this team" saves it (`preferences.update` groups plus default group). Recent
+  handoffs render as a short thread between the Chief and the specialist.
+- **H, web details.** Route-level `React.lazy` for Settings, Usage, Council, Timers, Team, Automation
+  and Pair (the main chunk is 549 kB; only the terminal is lazy today); empty and loading states,
+  keyboard paths, copy.
+- **I, docs.** ADR 026 (OpenCode connected and read-only), 027 (folder search), 028 (GrokBot wired and
+  the switch), README, HUMAN_WORK_LIST.
 
 ## Orchestrator after the streams
 
