@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings · Uriel</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="./components.css" />
+  </head>
+  <body data-page="settings">
+    <div class="app">
+      <aside class="rail" id="rail" aria-label="Uriel"></aside>
+      <main class="main">
+        <div class="topbar">
+          <button class="search">
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>Search or run a command</span><span class="spacer"></span
+            ><span class="kbd">Ctrl K</span>
+          </button>
+        </div>
+        <div class="page">
+          <div class="page__inner">
+            <div class="pagehead">
+              <h1 class="thread__title">Settings</h1>
+            </div>
+
+            <div class="settings">
+              <nav class="card settings__nav" aria-label="Settings sections">
+                <button class="row" data-nav="providers" aria-current="page">
+                  <span class="row__title">Providers and backends</span
+                  ><span class="dot" aria-label="Needs attention"></span>
+                </button>
+                <button class="row" data-nav="groups">
+                  <span class="row__title">Groups</span>
+                </button>
+                <button class="row">
+                  <span class="row__title">Appearance and behaviour</span>
+                </button>
+                <button class="row"><span class="row__title">Shortcuts</span></button>
+                <button class="row"><span class="row__title">Remote access</span></button>
+                <button class="row"><span class="row__title">Data and maintenance</span></button>
+                <button class="row"><span class="row__title">About and updates</span></button>
+              </nav>
+
+              <!-- Providers and backends -->
+              <div class="settings__main" data-section="providers">
+                <div class="sechead">
+                  <div class="sechead__text">
+                    <h2 class="section__head">Providers and backends</h2>
+                    <p>
+                      Each coding tool runs on its own account or on a saved backend. Use everywhere
+                      writes the backend's token into that tool's own settings file, so the tool
+                      uses it from any terminal. In Uriel a backend is chosen per profile and never
+                      touches that file.
+                    </p>
+                  </div>
+                  <div class="sechead__actions">
+                    <button
+                      class="btn btn--secondary btn--mini"
+                      title="Reads ~/.switchboard/state.json. Tokens go straight into Uriel's encrypted store and are never shown."
+                    >
+                      <i data-icon="import" data-size="sm"></i>Import from Switchboard
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Claude Code -->
+                <section class="card prov" aria-labelledby="p-claude">
+                  <header class="prov__head">
+                    <span class="voice voice--lg voice--claude" data-voice="claude"></span>
+                    <div>
+                      <h3 class="tool__name" id="p-claude">Claude Code</h3>
+                      <div class="tool__sub">Installed · version 2.1.37</div>
+                    </div>
+                    <div class="prov__status"><span class="chip chip--ok">Signed in</span></div>
+                  </header>
+                  <div>
+                    <div class="fact">
+                      <span class="fact__k">Account</span><span>mira@ledgerline.dev · Max 5x</span>
+                    </div>
+                    <div class="fact">
+                      <span class="fact__k">Active everywhere</span
+                      ><span>Your account. Uriel has written nothing to its settings file.</span>
+                    </div>
+                    <div class="fact">
+                      <span class="fact__k">Settings file</span><code>~/.claude/settings.json</code>
+                    </div>
+                  </div>
+                  <div class="backends__head">
+                    <span>Saved backends</span>
+                    <button class="btn btn--quiet btn--chip">Add backend</button>
+                  </div>
+                  <div class="backend">
+                    <span class="voice voice--custom" data-voice="custom"></span>
+                    <div class="backend__name">GLM 5.2 on Z.ai</div>
+                    <div class="backend__tools">
+                      <button class="icon-btn" aria-label="Edit GLM 5.2 on Z.ai" title="Edit">
+                        <i data-icon="pencil"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Clone GLM 5.2 on Z.ai" title="Clone">
+                        <i data-icon="copy"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Delete GLM 5.2 on Z.ai" title="Delete">
+                        <i data-icon="trash"></i>
+                      </button>
+                    </div>
+                    <div class="backend__meta">
+                      <span class="chip chip--mono">glm-5.2</span>
+                      <span class="chip chip--mono">api.z.ai</span>
+                      <span class="chip chip--mono">sk-••••••9f3a</span>
+                      <button
+                        class="icon-btn"
+                        aria-label="Reveal the token"
+                        title="Reveal the token (this PC only)"
+                      >
+                        <i data-icon="eye" data-size="sm"></i>
+                      </button>
+                      <span class="chip">200,000 tokens</span>
+                      <span class="chip">API key</span>
+                    </div>
+                    <div class="backend__test">
+                      <div class="backend__test-result">
+                        <span class="chip chip--ok"
+                          ><i data-icon="check" data-size="sm"></i>Reachable, token accepted · 212
+                          ms</span
+                        >
+                        <span class="item__time">Tested 4 minutes ago</span>
+                      </div>
+                      <div class="backend__test-actions">
+                        <button class="btn btn--quiet btn--chip">Test connection</button>
+                        <button
+                          class="btn btn--secondary btn--chip"
+                          title="Writes the token into ~/.claude/settings.json"
+                        >
+                          Use everywhere
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="backend">
+                    <span class="voice voice--custom" data-voice="custom"></span>
+                    <div class="backend__name">DeepSeek, Anthropic endpoint</div>
+                    <div class="backend__tools">
+                      <button class="icon-btn" aria-label="Edit DeepSeek" title="Edit">
+                        <i data-icon="pencil"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Clone DeepSeek" title="Clone">
+                        <i data-icon="copy"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Delete DeepSeek" title="Delete">
+                        <i data-icon="trash"></i>
+                      </button>
+                    </div>
+                    <div class="backend__meta">
+                      <span class="chip chip--mono">deepseek-v4.1-flash</span>
+                      <span class="chip chip--mono">api.deepseek.com</span>
+                      <span class="chip chip--mono">sk-••••••41c0</span>
+                      <button
+                        class="icon-btn"
+                        aria-label="Reveal the token"
+                        title="Reveal the token (this PC only)"
+                      >
+                        <i data-icon="eye" data-size="sm"></i>
+                      </button>
+                      <span class="chip">128,000 tokens</span>
+                      <span class="chip">Auth token</span>
+                    </div>
+                    <div class="backend__test">
+                      <div class="backend__test-result">
+                        <span class="chip chip--bad"
+                          ><i data-icon="close" data-size="sm"></i>Token rejected · 401</span
+                        >
+                        <span class="item__time">Tested just now</span>
+                      </div>
+                      <div class="backend__test-actions">
+                        <button class="btn btn--quiet btn--chip">Test connection</button>
+                        <button
+                          class="btn btn--secondary btn--chip"
+                          title="Writes the token into ~/.claude/settings.json"
+                        >
+                          Use everywhere
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Codex: a custom backend is in effect everywhere -->
+                <section class="card prov" aria-labelledby="p-codex">
+                  <header class="prov__head">
+                    <span class="voice voice--lg voice--codex" data-voice="codex"></span>
+                    <div>
+                      <h3 class="tool__name" id="p-codex">Codex</h3>
+                      <div class="tool__sub">Installed · version 0.84.0</div>
+                    </div>
+                    <div class="prov__status">
+                      <span class="chip chip--ok">Signed in</span>
+                      <button class="btn btn--secondary btn--mini">Use official account</button>
+                    </div>
+                  </header>
+                  <div>
+                    <div class="fact">
+                      <span class="fact__k">Account</span><span>ChatGPT Plus</span>
+                    </div>
+                    <div class="fact">
+                      <span class="fact__k">Active everywhere</span
+                      ><span>Azure OpenAI gateway. Its token is written in the settings file.</span>
+                    </div>
+                    <div class="fact">
+                      <span class="fact__k">Settings file</span><code>~/.codex/config.toml</code>
+                    </div>
+                  </div>
+                  <div class="backends__head">
+                    <span>Saved backends</span>
+                    <button class="btn btn--quiet btn--chip">Add backend</button>
+                  </div>
+                  <div class="backend">
+                    <span class="voice voice--custom" data-voice="custom"></span>
+                    <div class="backend__name">
+                      Azure OpenAI gateway <span class="chip chip--blue">In use everywhere</span>
+                    </div>
+                    <div class="backend__tools">
+                      <button class="icon-btn" aria-label="Edit Azure OpenAI gateway" title="Edit">
+                        <i data-icon="pencil"></i>
+                      </button>
+                      <button
+                        class="icon-btn"
+                        aria-label="Clone Azure OpenAI gateway"
+                        title="Clone"
+                      >
+                        <i data-icon="copy"></i>
+                      </button>
+                      <button
+                        class="icon-btn"
+                        aria-label="Delete Azure OpenAI gateway"
+                        title="Delete"
+                      >
+                        <i data-icon="trash"></i>
+                      </button>
+                    </div>
+                    <div class="backend__meta">
+                      <span class="chip chip--mono">gpt-6.2-sol</span>
+                      <span class="chip chip--mono">ledgerline-ai.openai.azure.com</span>
+                      <span class="chip chip--mono">••••••c7d2</span>
+                      <button
+                        class="icon-btn"
+                        aria-label="Reveal the token"
+                        title="Reveal the token (this PC only)"
+                      >
+                        <i data-icon="eye" data-size="sm"></i>
+                      </button>
+                      <span class="chip">400,000 tokens</span>
+                      <span class="chip">Responses</span>
+                    </div>
+                    <div class="backend__test">
+                      <div class="backend__test-result">
+                        <span class="chip chip--ok"
+                          ><i data-icon="check" data-size="sm"></i>Reachable, token accepted · 148
+                          ms</span
+                        >
+                        <span class="item__time">Tested 12 minutes ago</span>
+                      </div>
+                      <div class="backend__test-actions">
+                        <button class="btn btn--quiet btn--chip">Test connection</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="backend">
+                    <span class="voice voice--custom" data-voice="custom"></span>
+                    <div class="backend__name">OpenRouter</div>
+                    <div class="backend__tools">
+                      <button class="icon-btn" aria-label="Edit OpenRouter" title="Edit">
+                        <i data-icon="pencil"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Clone OpenRouter" title="Clone">
+                        <i data-icon="copy"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Delete OpenRouter" title="Delete">
+                        <i data-icon="trash"></i>
+                      </button>
+                    </div>
+                    <div class="backend__meta">
+                      <span class="chip chip--mono">anthropic/claude-sonnet-5.5</span>
+                      <span class="chip chip--mono">openrouter.ai</span>
+                      <span class="chip chip--mono">sk-••••••e0a8</span>
+                      <button
+                        class="icon-btn"
+                        aria-label="Reveal the token"
+                        title="Reveal the token (this PC only)"
+                      >
+                        <i data-icon="eye" data-size="sm"></i>
+                      </button>
+                      <span class="chip">Chat</span>
+                    </div>
+                    <div class="backend__test">
+                      <div class="backend__test-result"></div>
+                      <div class="backend__test-actions">
+                        <button class="btn btn--quiet btn--chip">Test connection</button>
+                        <button
+                          class="btn btn--secondary btn--chip"
+                          title="Writes the token into ~/.codex/config.toml"
+                        >
+                          Use everywhere
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- OpenCode: not signed in, and a shell variable overrides the file -->
+                <section class="card prov" aria-labelledby="p-opencode">
+                  <header class="prov__head">
+                    <span class="voice voice--lg voice--opencode" data-voice="opencode"></span>
+                    <div>
+                      <h3 class="tool__name" id="p-opencode">OpenCode</h3>
+                      <div class="tool__sub">Installed · version 1.3.8</div>
+                    </div>
+                    <div class="prov__status">
+                      <span class="chip chip--warn">Not signed in</span>
+                      <button class="btn btn--secondary btn--mini">Sign in</button>
+                    </div>
+                  </header>
+                  <div class="callout" role="alert">
+                    <i data-icon="alert" data-size="sm"></i>
+                    <span
+                      ><code>OPENCODE_CONFIG_CONTENT</code> is set in your shell. It wins over the
+                      settings file, so Use everywhere will have no effect until you remove
+                      it.</span
+                    >
+                  </div>
+                  <div>
+                    <div class="fact">
+                      <span class="fact__k">Active everywhere</span
+                      ><span>OpenCode's own provider settings.</span>
+                    </div>
+                    <div class="fact">
+                      <span class="fact__k">Settings file</span
+                      ><code>~/.config/opencode/opencode.jsonc</code>
+                    </div>
+                  </div>
+                  <div class="backends__head">
+                    <span>Saved backends</span>
+                    <button class="btn btn--quiet btn--chip">Add backend</button>
+                  </div>
+                  <div class="backend">
+                    <span class="voice voice--custom" data-voice="custom"></span>
+                    <div class="backend__name">DeepSeek V4.1 Flash</div>
+                    <div class="backend__tools">
+                      <button class="icon-btn" aria-label="Edit DeepSeek V4.1 Flash" title="Edit">
+                        <i data-icon="pencil"></i>
+                      </button>
+                      <button class="icon-btn" aria-label="Clone DeepSeek V4.1 Flash" title="Clone">
+                        <i data-icon="copy"></i>
+                      </button>
+                      <button
+                        class="icon-btn"
+                        aria-label="Delete DeepSeek V4.1 Flash"
+                        title="Delete"
+                      >
+                        <i data-icon="trash"></i>
+                      </button>
+                    </div>
+                    <div class="backend__meta">
+                      <span class="chip chip--mono">deepseek-v4.1-flash</span>
+                      <span class="chip chip--mono">api.deepseek.com</span>
+                      <span class="chip chip--mono">sk-••••••41c0</span>
+                      <button
+                        class="icon-btn"
+                        aria-label="Reveal the token"
+                        title="Reveal the token (this PC only)"
+                      >
+                        <i data-icon="eye" data-size="sm"></i>
+                      </button>
+                      <span class="chip">128,000 tokens</span>
+                      <span class="chip">OpenAI-compatible</span>
+                    </div>
+                    <div class="backend__test">
+                      <div class="backend__test-result">
+                        <span class="chip chip--ok"
+                          ><i data-icon="check" data-size="sm"></i>Reachable, token accepted · 305
+                          ms</span
+                        >
+                        <span class="item__time">Tested yesterday</span>
+                      </div>
+                      <div class="backend__test-actions">
+                        <button class="btn btn--quiet btn--chip">Test connection</button>
+                        <button
+                          class="btn btn--secondary btn--chip"
+                          title="Writes the token into ~/.config/opencode/opencode.jsonc"
+                        >
+                          Use everywhere
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Qwen Code: not installed, so only what still applies is shown -->
+                <section class="card prov" aria-labelledby="p-qwen">
+                  <header class="prov__head">
+                    <span class="voice voice--lg voice--qwen" data-voice="qwen"></span>
+                    <div>
+                      <h3 class="tool__name" id="p-qwen">Qwen Code</h3>
+                      <div class="tool__sub">Not installed</div>
+                    </div>
+                    <div class="prov__status">
+                      <button class="btn btn--secondary btn--mini">
+                        <i data-icon="refresh" data-size="sm"></i>Check again
+                      </button>
+                    </div>
+                  </header>
+                  <div class="fact">
+                    <span class="fact__k">To install</span
+                    ><code>npm install -g @qwen-code/qwen-code</code>
+                  </div>
+                  <div class="backends__head">
+                    <span>Saved backends</span>
+                    <button class="btn btn--quiet btn--chip">Add backend</button>
+                  </div>
+                  <div class="backend">
+                    <span class="voice voice--custom" data-voice="custom"></span>
+                    <div class="backend__name">Qwen3 Coder on DashScope</div>
+                    <div class="backend__tools">
+                      <button
+                        class="icon-btn"
+                        aria-label="Edit Qwen3 Coder on DashScope"
+                        title="Edit"
+                      >
+                        <i data-icon="pencil"></i>
+                      </button>
+                      <button
+                        class="icon-btn"
+                        aria-label="Clone Qwen3 Coder on DashScope"
+                        title="Clone"
+                      >
+                        <i data-icon="copy"></i>
+                      </button>
+                      <button
+                        class="icon-btn"
+                        aria-label="Delete Qwen3 Coder on DashScope"
+                        title="Delete"
+                      >
+                        <i data-icon="trash"></i>
+                      </button>
+                    </div>
+                    <div class="backend__meta">
+                      <span class="chip chip--mono">qwen3-coder-plus</span>
+                      <span class="chip chip--mono">dashscope.aliyuncs.com</span>
+                      <span class="chip chip--mono">sk-••••••7be1</span>
+                      <button
+                        class="icon-btn"
+                        aria-label="Reveal the token"
+                        title="Reveal the token (this PC only)"
+                      >
+                        <i data-icon="eye" data-size="sm"></i>
+                      </button>
+                      <span class="chip">1,000,000 tokens</span>
+                      <span class="chip">OpenAI protocol</span>
+                      <span class="chip">Bearer</span>
+                    </div>
+                    <div class="backend__test">
+                      <div class="backend__test-result"></div>
+                      <div class="backend__test-actions">
+                        <button class="btn btn--quiet btn--chip">Test connection</button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              <!-- Groups -->
+              <div class="settings__main" data-section="groups" hidden>
+                <div class="sechead">
+                  <div class="sechead__text">
+                    <h2 class="section__head">Groups</h2>
+                    <p>
+                      A group is a set of models with seats. Council, Fugu and team runs each use
+                      one. The default group is used when you do not pick.
+                    </p>
+                  </div>
+                  <div class="sechead__actions">
+                    <button class="pill-select">
+                      Add a preset<i data-icon="down" data-size="sm"></i>
+                    </button>
+                    <button class="btn btn--primary btn--mini">New group</button>
+                  </div>
+                </div>
+
+                <!-- Balanced: the default, ready for everything -->
+                <section class="card group" aria-labelledby="g-balanced">
+                  <header class="group__head">
+                    <h3 class="group__title" id="g-balanced">Balanced</h3>
+                    <span class="chip chip--blue">Default</span>
+                    <span class="chip chip--ok">Team ready</span>
+                    <span class="chip chip--ok">Council ready</span>
+                    <span class="chip chip--ok">Fugu ready</span>
+                    <span class="spacer"></span>
+                    <button class="btn btn--quiet btn--mini">Edit</button>
+                    <button class="icon-btn" aria-label="Duplicate Balanced" title="Duplicate">
+                      <i data-icon="copy"></i>
+                    </button>
+                    <button class="icon-btn" aria-label="Delete Balanced" title="Delete">
+                      <i data-icon="trash"></i>
+                    </button>
+                  </header>
+                  <p class="group__rules">
+                    Up to 3 agents at a time, 1 reviewer per task, up to 3 review rounds, passing
+                    score 80. Tasks move to another model at 85% of a limit. You approve the plan
+                    and the result.
+                  </p>
+                  <div>
+                    <div class="member">
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <div>
+                        <div class="member__name">Claude Opus 5.5</div>
+                        <div class="member__detail">Claude Code on your account · effort high</div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="true">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Heavy<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <div>
+                        <div class="member__name">Claude Sonnet 5.5</div>
+                        <div class="member__detail">
+                          Claude Code on your account · effort medium
+                        </div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Standard<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--codex" data-voice="codex"></span>
+                      <div>
+                        <div class="member__name">Codex Sol</div>
+                        <div class="member__detail">
+                          Codex on your ChatGPT account · effort high
+                        </div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Heavy<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--antigravity" data-voice="antigravity"></span>
+                      <div>
+                        <div class="member__name">Gemini 3.1 Pro</div>
+                        <div class="member__detail">Antigravity · Gemini pool</div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Standard<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--opencode" data-voice="opencode"></span>
+                      <div>
+                        <div class="member__name">DeepSeek V4.1 Flash</div>
+                        <div class="member__detail">
+                          OpenCode on the DeepSeek V4.1 Flash backend
+                        </div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Light<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Economy: a member is not installed, so Council cannot run -->
+                <section class="card group" aria-labelledby="g-economy">
+                  <header class="group__head">
+                    <h3 class="group__title" id="g-economy">Economy</h3>
+                    <span class="chip chip--ok">Team ready</span>
+                    <span class="spacer"></span>
+                    <button class="btn btn--quiet btn--mini">Make default</button>
+                    <button class="btn btn--quiet btn--mini">Edit</button>
+                    <button class="icon-btn" aria-label="Duplicate Economy" title="Duplicate">
+                      <i data-icon="copy"></i>
+                    </button>
+                    <button class="icon-btn" aria-label="Delete Economy" title="Delete">
+                      <i data-icon="trash"></i>
+                    </button>
+                  </header>
+                  <div class="callout">
+                    <i data-icon="alert" data-size="sm"></i>
+                    <span>Council and Fugu need at least two available voice models.</span>
+                  </div>
+                  <p class="group__rules">
+                    Up to 2 agents at a time, 1 reviewer per task, up to 2 review rounds, passing
+                    score 80. Tasks move to another model at 85% of a limit. You approve the plan
+                    and the result.
+                  </p>
+                  <div>
+                    <div class="member">
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <div>
+                        <div class="member__name">Claude Sonnet 5.5</div>
+                        <div class="member__detail">
+                          Claude Code on your account · effort medium
+                        </div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="true">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Standard<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--opencode" data-voice="opencode"></span>
+                      <div>
+                        <div class="member__name">DeepSeek V4.1 Flash</div>
+                        <div class="member__detail">
+                          OpenCode on the DeepSeek V4.1 Flash backend
+                        </div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Light<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--qwen" data-voice="qwen"></span>
+                      <div>
+                        <div class="member__name">
+                          Qwen3 Coder
+                          <span class="chip chip--warn">Qwen Code is not installed</span>
+                        </div>
+                        <div class="member__detail">Qwen Code on the DashScope backend</div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Light<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                    <div class="member">
+                      <span class="voice voice--codex" data-voice="codex"></span>
+                      <div>
+                        <div class="member__name">Codex Sol</div>
+                        <div class="member__detail">
+                          Codex on your ChatGPT account · effort high
+                        </div>
+                        <div class="member__seats" role="group" aria-label="Seats">
+                          <button class="chip chip--toggle" aria-pressed="false">Lead</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Builder</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Reviewer</button>
+                          <button class="chip chip--toggle" aria-pressed="false">Judge</button>
+                          <button class="chip chip--toggle" aria-pressed="true">Voice</button>
+                        </div>
+                      </div>
+                      <button class="pill-select" aria-label="Strength">
+                        Heavy<i data-icon="down" data-size="sm"></i>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Model scorecard (spec section 21, item 1) -->
+                <section class="card block" aria-labelledby="scorecard-h">
+                  <h2 class="block__head" id="scorecard-h">
+                    Model scorecard
+                    <span class="section__count">From finished team tasks</span>
+                  </h2>
+                  <div class="board__row board__row--head" role="row">
+                    <span>Model</span><span>Tasks</span><span>First pass</span><span>Avg score</span
+                    ><span>Turns</span><span>Strength</span>
+                  </div>
+                  <div class="board__row">
+                    <div class="board__model">
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <div>
+                        <div class="member__name">Claude Opus 5.5</div>
+                        <div class="member__detail">Claude Code</div>
+                      </div>
+                    </div>
+                    <span class="num num--soft">41</span>
+                    <div class="board__rate">
+                      <span class="num">88%</span>
+                      <div class="share__track">
+                        <div class="share__fill" style="width: 88%"></div>
+                      </div>
+                    </div>
+                    <span class="num">91.2</span>
+                    <span class="num num--soft">118</span>
+                    <span class="chip">Heavy</span>
+                  </div>
+                  <div class="board__row">
+                    <div class="board__model">
+                      <span class="voice voice--codex" data-voice="codex"></span>
+                      <div>
+                        <div class="member__name">Codex Sol</div>
+                        <div class="member__detail">Codex</div>
+                      </div>
+                    </div>
+                    <span class="num num--soft">38</span>
+                    <div class="board__rate">
+                      <span class="num">82%</span>
+                      <div class="share__track">
+                        <div class="share__fill" style="width: 82%"></div>
+                      </div>
+                    </div>
+                    <span class="num">88.4</span>
+                    <span class="num num--soft">129</span>
+                    <span class="chip">Heavy</span>
+                  </div>
+                  <div class="board__row">
+                    <div class="board__model">
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <div>
+                        <div class="member__name">Claude Sonnet 5.5</div>
+                        <div class="member__detail">Claude Code</div>
+                      </div>
+                    </div>
+                    <span class="num num--soft">57</span>
+                    <div class="board__rate">
+                      <span class="num">74%</span>
+                      <div class="share__track">
+                        <div class="share__fill" style="width: 74%"></div>
+                      </div>
+                    </div>
+                    <span class="num">85.1</span>
+                    <span class="num num--soft">171</span>
+                    <span class="chip">Standard</span>
+                  </div>
+                  <div class="board__row">
+                    <div class="board__model">
+                      <span class="voice voice--antigravity" data-voice="antigravity"></span>
+                      <div>
+                        <div class="member__name">Gemini 3.1 Pro</div>
+                        <div class="member__detail">Antigravity</div>
+                      </div>
+                    </div>
+                    <span class="num num--soft">19</span>
+                    <div class="board__rate">
+                      <span class="num">58%</span>
+                      <div class="share__track">
+                        <div class="share__fill" style="width: 58%"></div>
+                      </div>
+                    </div>
+                    <span class="num">78.6</span>
+                    <span class="num num--soft">74</span>
+                    <span class="chip">Standard</span>
+                  </div>
+                  <div class="board__row">
+                    <div class="board__model">
+                      <span class="voice voice--opencode" data-voice="opencode"></span>
+                      <div>
+                        <div class="member__name">DeepSeek V4.1 Flash</div>
+                        <div class="member__detail">OpenCode</div>
+                      </div>
+                    </div>
+                    <span class="num num--soft">24</span>
+                    <div class="board__rate">
+                      <span class="num">50%</span>
+                      <div class="share__track">
+                        <div class="share__fill" style="width: 50%"></div>
+                      </div>
+                    </div>
+                    <span class="num">74.3</span>
+                    <span class="num num--soft">98</span>
+                    <span class="chip">Light</span>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+    <script src="./frame.js"></script>
+    <script>
+      // Section nav: Providers and backends, and Groups, are drawn; the rest are entries only.
+      const sections = document.querySelectorAll("[data-section]");
+      const navs = document.querySelectorAll("[data-nav]");
+      const show = (name) => {
+        sections.forEach((s) => {
+          s.hidden = s.dataset.section !== name;
+        });
+        navs.forEach((n) => {
+          if (n.dataset.nav === name) n.setAttribute("aria-current", "page");
+          else n.removeAttribute("aria-current");
+        });
+      };
+      navs.forEach((n) => n.addEventListener("click", () => show(n.dataset.nav)));
+      show(
+        new URLSearchParams(location.search).get("section") === "groups" ? "groups" : "providers",
+      );
+
+      // Seat toggles flip on click.
+      document.querySelectorAll(".chip--toggle").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          chip.setAttribute("aria-pressed", String(chip.getAttribute("aria-pressed") !== "true"));
+        });
+      });
+    </script>
+  </body>
+</html>

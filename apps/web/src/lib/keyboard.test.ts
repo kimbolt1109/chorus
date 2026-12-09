@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { isOwnKeyEvent, newThreadBinding, platformModifier } from "./keyboard";
+import { isDesktopShell, isOwnKeyEvent, newThreadBinding, platformModifier } from "./keyboard";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -18,6 +18,18 @@ it.each([
 it("uses the standalone binding in Electron", () => {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Electron/37.1.0");
   expect(newThreadBinding()).toBe("Mod+N");
+});
+
+it("uses the standalone binding in the Tauri shell's WebView2 window", () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/135.0.0.0 Edg/135.0");
+  const host = window as { chrome?: { webview?: unknown } };
+  host.chrome = { webview: {} };
+  try {
+    expect(isDesktopShell()).toBe(true);
+    expect(newThreadBinding()).toBe("Mod+N");
+  } finally {
+    delete host.chrome;
+  }
 });
 
 it.each([

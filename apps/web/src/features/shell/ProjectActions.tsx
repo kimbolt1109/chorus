@@ -201,7 +201,7 @@ export function ProjectActions({
       {modal === "remove" && (
         <Dialog
           title="Remove project"
-          description={`Remove "${project.name}" from Chorus? Files on disk at ${project.path} will not be deleted.`}
+          description={`Remove "${project.name}" from Uriel? Files on disk at ${project.path} will not be deleted.`}
           onDismiss={() => setModal(null)}
           footer={
             <>

@@ -1,0 +1,295 @@
+/*
+ * Today (route /): the question, the composer, then what needs the owner, what runs and what
+ * finished, with a 320 px column beside it. Ported from docs/design/v2/prototype/today.html and
+ * components.css; sizes come from docs/design/v2/LEDGER.md.
+ */
+.today {
+  align-self: start;
+  justify-self: stretch;
+  min-width: 0;
+  font: var(--text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.today__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 680px) 320px;
+  justify-content: center;
+  gap: 40px;
+  padding: 12px 8px 96px;
+}
+
+.today__main {
+  min-width: 0;
+}
+
+.today__hero {
+  margin: 8px 0 16px;
+  font: var(--text-display);
+  letter-spacing: -0.03em;
+}
+
+.today-card {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+}
+
+/* Small buttons: 40 high, pill (the prototype's btn--mini) */
+.today-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: 700 14px/22px var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-hover) var(--ease-out-soft),
+    transform var(--dur-press) var(--ease-out-soft);
+}
+
+.today-btn:active {
+  transform: scale(0.97);
+}
+
+.today-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.today-btn--primary {
+  background: var(--blue);
+  color: var(--on-blue);
+}
+
+.today-btn--primary:hover {
+  background: var(--blue-press);
+}
+
+.today-btn--secondary {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+}
+
+.today-btn--secondary:hover {
+  background: var(--blue-tint);
+}
+
+/* Sections */
+.today-section {
+  display: grid;
+  gap: 10px;
+  margin-top: 32px;
+}
+
+.today-section__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.today-section__count {
+  color: var(--ink-3);
+  font: var(--text-small);
+}
+
+.today-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 18px;
+}
+
+.today-item + .today-item {
+  border-top: 1px solid var(--line);
+}
+
+.today-item__text {
+  min-width: 0;
+}
+
+.today-item__title {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 700 15px/22px var(--font-sans);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title opens the whole row; the actions sit above it */
+.today-item__title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-card);
+}
+
+.today-item__title:focus-visible {
+  outline: none;
+}
+
+.today-item__title:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.today-item__sub {
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-item__actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.today-item__time {
+  color: var(--ink-3);
+  font: var(--text-caption);
+}
+
+/* The column beside: timers and the week */
+.today-aside {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding-top: 66px;
+}
+
+.today-railcard {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+}
+
+.today-railcard__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.today-railcard__head h2 {
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.today-railcard__link {
+  color: var(--blue-ink);
+  font: 700 13px/18px var(--font-sans);
+  text-decoration: none;
+}
+
+.today-timer {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.today-timer__when {
+  font: 800 17px/24px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+.today-ring {
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+
+.today-ring circle {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.today-ring__track {
+  stroke: var(--surface-3);
+}
+
+.today-ring__arc {
+  stroke: var(--blue);
+}
+
+.today-limit {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  color: var(--ink-2);
+  font: var(--text-caption);
+}
+
+.today-limit__pct {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.today-limit__track {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.today-limit__fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+}
+
+.today-limit[data-near] .today-limit__fill {
+  background: var(--warning);
+}
+
+.today-limit[data-near] .today-limit__pct {
+  color: var(--warning);
+}
+
+/* At 1023 and below the 320 column goes under (LEDGER, Frame) */
+@media (max-width: 1023px) {
+  .today__grid {
+    grid-template-columns: minmax(0, 680px);
+  }
+
+  .today-aside {
+    padding-top: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .today-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .today-item__actions,
+  .today-item__time {
+    grid-column: 2;
+  }
+}

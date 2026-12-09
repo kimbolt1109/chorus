@@ -1,7 +1,7 @@
 .keys {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex: none;
 }
 
@@ -10,24 +10,14 @@ kbd,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border: 1px solid var(--line-strong);
-  border-bottom-width: 2px;
+  padding: 0 6px;
+  border: 0;
   border-radius: var(--r-xs);
-  background: var(--surface-3);
-  color: var(--text-2);
-  font: var(--fw-medium) var(--fs-1) / 1 var(--font-sans);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font: 600 12px/18px var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.btn--primary kbd,
-.btn--primary .kbd {
-  background: var(--accent-press);
-  border-color: color-mix(in srgb, var(--on-accent) 34%, transparent);
-  color: var(--on-accent);
 }
 
 @media (max-width: 819px) {

@@ -1,7 +1,4 @@
 .prov {
-  --p: var(--text-2);
-  --p-bg: var(--surface-3);
-  --p-line: var(--line-strong);
   display: inline-flex;
   align-items: center;
   gap: var(--sp-3);
@@ -13,36 +10,18 @@
   white-space: nowrap;
 }
 
-.prov[data-p="claude"] {
-  --p: var(--prov-claude);
-  --p-bg: var(--prov-claude-subtle);
-  --p-line: var(--prov-claude-line);
-}
-
-.prov[data-p="codex"] {
-  --p: var(--prov-codex);
-  --p-bg: var(--prov-codex-subtle);
-  --p-line: var(--prov-codex-line);
-}
-
-.prov[data-p="agy"] {
-  --p: var(--prov-agy);
-  --p-bg: var(--prov-agy-subtle);
-  --p-line: var(--prov-agy-line);
-}
-
 .prov__mark {
   display: inline-grid;
   place-items: center;
   flex: none;
   width: 22px;
   height: 22px;
-  border: 1px solid var(--p-line);
-  border-radius: 6px;
-  background: var(--p-bg);
-  color: var(--p);
-  font: 700 var(--fs-1) / 1 var(--font-mono);
-  letter-spacing: -0.04em;
+  border-radius: 50%;
+}
+
+.prov__mark .dot-char {
+  width: 100%;
+  height: 100%;
 }
 
 .prov__model {
@@ -55,8 +34,6 @@
 .prov--lg .prov__mark {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  font-size: 14px;
 }
 
 .prov--lg {
@@ -72,6 +49,4 @@
 .prov--quiet .prov__mark {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
-  font-size: var(--fs-1);
 }

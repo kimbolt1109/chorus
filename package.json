@@ -1,6 +1,6 @@
 {
   "name": "chorus",
-  "version": "0.1.2",
+  "version": "0.2.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -10,11 +10,14 @@
   "scripts": {
     "setup": "pnpm install",
     "dev": "pnpm --filter @chorus/server dev",
-    "test": "pnpm --workspace-concurrency=1 -r test --maxWorkers=4",
+    "test": "pnpm --workspace-concurrency=1 -r --filter=!@chorus/shell test --maxWorkers=4 && pnpm --filter @chorus/shell test",
     "lint": "pnpm -r lint && prettier --check .",
     "format": "prettier --write .",
     "build": "pnpm -r build",
     "package:win": "pnpm run build && node scripts/package-windows.mjs",
+    "package:shell": "pnpm run build && node scripts/package-shell.mjs && pnpm --filter @chorus/shell run bundle && node scripts/stage-shell-release.mjs",
+    "bundle:shell": "pnpm run package:shell",
+    "smoke:installer": "pnpm --filter @chorus/shell run test:smoke:installer",
     "smoke:packaged": "pnpm --filter @chorus/desktop run test:smoke:packaged"
   },
   "devDependencies": {

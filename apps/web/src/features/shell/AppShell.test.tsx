@@ -2,7 +2,7 @@ import { DEFAULT_PREFERENCES, type ClientFrame } from "@chorus/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { demo, mount, mountWithShell, resetApp } from "@/app/App.fixtures";
+import { demo, mockDisplayMode, mount, mountWithShell, resetApp } from "@/app/App.fixtures";
 import { navigate } from "@/features/routing/routes";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 
@@ -24,7 +24,7 @@ it("provides a skip link, prefixes document.title with needs approval, and auto-
   );
   expect(document.getElementById("main-content")?.tagName).toBe("MAIN");
   // The demo shell has a thread waiting on an approval, so the prefix applies.
-  await waitFor(() => expect(document.title).toBe("[Needs approval] Chorus"));
+  await waitFor(() => expect(document.title).toBe("[Needs approval] Uriel"));
 
   // Open right panel on workspace home
   await user.click(screen.getByRole("button", { name: "Right panel" }));
@@ -35,14 +35,14 @@ it("provides a skip link, prefixes document.title with needs approval, and auto-
   await waitFor(() => {
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
   });
-  expect(document.title).toContain("— Chorus");
+  expect(document.title).toContain("— Uriel");
 
   act(() => navigate("/settings"));
-  expect(document.title).toBe("[Needs approval] Settings — Chorus");
+  expect(document.title).toBe("[Needs approval] Settings — Uriel");
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 
   act(() => navigate("/pair"));
-  expect(document.title).toBe("[Needs approval] Pair device — Chorus");
+  expect(document.title).toBe("[Needs approval] Pair device — Uriel");
   expect(screen.getByRole("heading", { name: "Pair this device" })).toBeTruthy();
   expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
 });
@@ -54,11 +54,11 @@ it("opens New team run with Ctrl+Shift+N and resizes the sidebar via keyboard se
   await user.keyboard("{Escape}");
 
   const sep = screen.getByRole("separator", { name: "Resize sidebar" });
-  expect(sep.getAttribute("aria-valuenow")).toBe("280");
+  expect(sep.getAttribute("aria-valuenow")).toBe("288");
   fireEvent.keyDown(sep, { key: "ArrowRight" });
-  expect(sep.getAttribute("aria-valuenow")).toBe("296");
+  expect(sep.getAttribute("aria-valuenow")).toBe("304");
   fireEvent.keyDown(sep, { key: "ArrowLeft" });
-  expect(sep.getAttribute("aria-valuenow")).toBe("280");
+  expect(sep.getAttribute("aria-valuenow")).toBe("288");
 });
 
 it("offers an accessible Pair this device link in ConnectionBanner when unauthorized", async () => {
@@ -163,7 +163,7 @@ it("shows a rebound shortcut on the sidebar buttons and in their key hints", asy
   const rig = mountWithShell();
   answerPreferences(rig, { "palette.open": "Mod+Shift+P", "sidebar.toggle": "Mod+Alt+B" });
 
-  const jump = await screen.findByRole("button", { name: /Search or jump to/ });
+  const jump = await screen.findByRole("button", { name: /Search or run a command/ });
   await waitFor(() => expect(jump.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+P"));
   expect([...jump.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual([
     "Ctrl",
@@ -179,7 +179,7 @@ it("reads a lowercase mod in a saved binding as the platform modifier everywhere
   const rig = mountWithShell();
   answerPreferences(rig, { "palette.open": "mod+shift+p", "settings.open": "mod+;" });
 
-  const jump = await screen.findByRole("button", { name: /Search or jump to/ });
+  const jump = await screen.findByRole("button", { name: /Search or run a command/ });
   await waitFor(() => expect(jump.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+P"));
   expect([...jump.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual([
     "Ctrl",
@@ -199,14 +199,36 @@ it("renders no key hint and no aria-keyshortcuts for an unbound New thread comma
   answerPreferences(rig, { "chat.new": null, "usage.open": null });
 
   await waitFor(() => {
-    for (const button of screen.getAllByRole("button", { name: /^New thread/ })) {
+    for (const button of screen.getAllByRole("button", { name: /New thread/ })) {
       expect(button.hasAttribute("aria-keyshortcuts")).toBe(false);
       expect(button.querySelector("kbd")).toBeNull();
     }
   });
-  expect(screen.getAllByRole("button", { name: /^New thread/ }).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByRole("button", { name: /New thread/ }).length).toBeGreaterThanOrEqual(2);
   const usage = document.querySelector<HTMLElement>('a[href="/usage"]');
   expect(usage).not.toBeNull();
   expect(usage?.hasAttribute("aria-keyshortcuts")).toBe(false);
   expect(usage?.querySelector("kbd")).toBeNull();
+});
+
+it("closes the rail sheet on a narrow screen with Escape and returns focus to its opener", async () => {
+  mockDisplayMode({ compact: true });
+  const user = demo();
+  await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  expect(screen.getByRole("complementary", { name: "Projects and runs" })).toBeTruthy();
+
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Projects and runs" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand sidebar" }));
+});
+
+it("closes the rail sheet from its scrim", async () => {
+  mockDisplayMode({ compact: true });
+  const user = demo();
+  await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  const scrim = document.querySelector(".app__scrim");
+  expect(scrim).not.toBeNull();
+
+  await user.click(scrim as Element);
+  expect(screen.queryByRole("complementary", { name: "Projects and runs" })).toBeNull();
 });

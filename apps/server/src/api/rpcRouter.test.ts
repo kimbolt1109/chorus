@@ -20,6 +20,7 @@ import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
+import { aCouncil } from "@tests/support/councils.js";
 import {
   aHumanQuestion,
   aProject,
@@ -31,6 +32,7 @@ import {
   aWorkflow,
   aWorkflowRun,
 } from "@tests/support/entities.js";
+import { aV2RpcStubs } from "@tests/support/v2Services.js";
 
 import { createRpcRouter, toWireError, type RpcRouterDeps } from "./rpcRouter.js";
 
@@ -245,6 +247,15 @@ function createStubDeps(): RpcRouterDeps {
       })),
       pruneExpired: vi.fn(() => 0),
     },
+    orchestration: {
+      getTopologySnapshot: vi.fn(() => ({
+        layers: [],
+        activeHandoffs: [],
+        connectedConnectors: [],
+      })),
+      computeModelScorecard: vi.fn(() => []),
+    },
+    ...aV2RpcStubs(),
     maintenance: {
       diagnostics: vi.fn(() => ({
         uptimeSeconds: 12,
@@ -271,11 +282,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 76 methods defined in RpcMethods", async () => {
+  it("covers all 102 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(76);
+    expect(methods).toHaveLength(102);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -427,6 +438,18 @@ describe("createRpcRouter", () => {
     await router.dispatch("usage.history", { range: "7d" });
     expect(deps.usage.getHistory).toHaveBeenCalledWith({ range: "7d" });
 
+    await expect(router.dispatch("orchestration.topology", {})).resolves.toEqual({
+      layers: [],
+      activeHandoffs: [],
+      connectedConnectors: [],
+    });
+    await expect(
+      router.dispatch("orchestration.scorecard", { projectId: "project-1" }),
+    ).resolves.toEqual({ entries: [] });
+    expect(deps.orchestration.computeModelScorecard).toHaveBeenCalledWith({
+      projectId: "project-1",
+    });
+
     await router.dispatch("maintenance.diagnostics", {});
     expect(deps.maintenance.diagnostics).toHaveBeenCalled();
 
@@ -441,6 +464,191 @@ describe("createRpcRouter", () => {
       kind: "terminal",
       id: "term-1",
     });
+  });
+
+  it("dispatches every usage summary, backends, timers and councils method to its service", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+
+    await expect(router.dispatch("usage.summary", { range: "30d" })).resolves.toMatchObject({
+      range: "30d",
+    });
+    expect(deps.usageSummary.summary).toHaveBeenCalledWith({ range: "30d" });
+    await expect(router.dispatch("usage.rescan", {})).resolves.toEqual({
+      running: false,
+      lastFinishedAt: null,
+    });
+    expect(deps.usageSummary.rescan).toHaveBeenCalled();
+
+    const draft = {
+      name: "Gateway",
+      baseUrl: "https://gateway.example.test",
+      modelName: "example-model",
+      authToken: "synthetic-token",
+      maxContextLength: null,
+    };
+    await router.dispatch("backends.list", {});
+    expect(deps.backends.list).toHaveBeenCalledWith({});
+    await router.dispatch("backends.save", { cli: "claude", draft });
+    expect(deps.backends.save).toHaveBeenCalledWith({ cli: "claude", draft });
+    await router.dispatch("backends.remove", { id: "backend-1" });
+    expect(deps.backends.remove).toHaveBeenCalledWith({ id: "backend-1" });
+    await router.dispatch("backends.clone", { id: "backend-1" });
+    expect(deps.backends.clone).toHaveBeenCalledWith({ id: "backend-1" });
+    await router.dispatch("backends.test", { id: "backend-1" });
+    expect(deps.backends.test).toHaveBeenCalledWith({ id: "backend-1" });
+    await router.dispatch("backends.reveal", { id: "backend-1" });
+    expect(deps.backends.reveal).toHaveBeenCalledWith({ id: "backend-1" });
+    await router.dispatch("backends.useEverywhere", { cli: "claude", backendId: null });
+    expect(deps.backends.useEverywhere).toHaveBeenCalledWith({ cli: "claude", backendId: null });
+    await expect(router.dispatch("backends.signIn", { cli: "codex" })).resolves.toEqual({
+      launched: true,
+      message: "Opened a terminal.",
+    });
+    expect(deps.backends.signIn).toHaveBeenCalledWith({ cli: "codex" });
+    await router.dispatch("backends.importSwitchboard", {});
+    expect(deps.backends.importSwitchboard).toHaveBeenCalledWith({});
+
+    const trigger = { type: "in", delayMs: 60_000 } as const;
+    await router.dispatch("timers.list", {});
+    expect(deps.timers.list).toHaveBeenCalledWith({});
+    await router.dispatch("timers.create", { message: "Go", targets: ["thread:t1"], trigger });
+    expect(deps.timers.create).toHaveBeenCalledWith({
+      message: "Go",
+      targets: ["thread:t1"],
+      trigger,
+    });
+    await router.dispatch("timers.sendNow", { message: "Go", targets: ["thread:t1"] });
+    expect(deps.timers.sendNow).toHaveBeenCalledWith({ message: "Go", targets: ["thread:t1"] });
+    await router.dispatch("timers.retry", { id: "timer-1" });
+    expect(deps.timers.retry).toHaveBeenCalledWith({ id: "timer-1" });
+    await router.dispatch("timers.cancel", { id: "timer-1" });
+    expect(deps.timers.cancel).toHaveBeenCalledWith({ id: "timer-1" });
+    await expect(router.dispatch("timers.cancelAll", {})).resolves.toEqual({ cancelled: 2 });
+    await router.dispatch("timers.targets", {});
+    expect(deps.timers.targets).toHaveBeenCalledWith({});
+    await router.dispatch("timers.focusTarget", { handle: "universal:42" });
+    expect(deps.timers.focusTarget).toHaveBeenCalledWith({ handle: "universal:42" });
+
+    const voices = [
+      { model: { profileId: "profile-a", model: "model-a" }, lens: "security" },
+      { model: { profileId: "profile-b", model: "model-b" } },
+    ];
+    await router.dispatch("councils.start", {
+      question: "Should it survive a restart?",
+      projectId: "project-1",
+      format: "quick_poll",
+      voices,
+      chair: { profileId: "profile-c", model: "model-c", effort: "high" },
+    });
+    expect(deps.councils.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        question: "Should it survive a restart?",
+        projectId: "project-1",
+        format: "quick_poll",
+        voices,
+        chair: { profileId: "profile-c", model: "model-c", effort: "high" },
+      }),
+    );
+    await expect(router.dispatch("councils.list", {})).resolves.toEqual({
+      councils: [aCouncil()],
+    });
+    expect(deps.councils.list).toHaveBeenCalledWith(undefined);
+    await router.dispatch("councils.list", { projectId: "project-1" });
+    expect(deps.councils.list).toHaveBeenLastCalledWith("project-1");
+    await expect(router.dispatch("councils.get", { councilId: "council-1" })).resolves.toEqual({
+      council: aCouncil(),
+    });
+    await router.dispatch("councils.followUp", { councilId: "council-1", question: "And then?" });
+    expect(deps.councils.followUp).toHaveBeenCalledWith("council-1", "And then?");
+    await router.dispatch("councils.cancel", { councilId: "council-1" });
+    expect(deps.councils.cancel).toHaveBeenCalledWith("council-1");
+  });
+
+  it("maps councils.start params onto the council input", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+
+    await router.dispatch("councils.start", {
+      question: "  Pick one  ",
+      context: "Some background",
+      groupId: "group-1",
+      maxVerificationRounds: 3,
+    });
+
+    expect(deps.councils.start).toHaveBeenCalledWith({
+      question: "Pick one",
+      context: "Some background",
+      projectId: undefined,
+      groupId: "group-1",
+      format: undefined,
+      maxVerificationRounds: 3,
+      voices: undefined,
+      chair: undefined,
+      thinker: undefined,
+      verifier: undefined,
+    });
+  });
+
+  it("throws NotFoundError from councils.get for an unknown council", async () => {
+    const router = createRpcRouter(createStubDeps());
+
+    await expect(router.dispatch("councils.get", { councilId: "nope" })).rejects.toThrow(
+      NotFoundError,
+    );
+  });
+
+  it("lets only this computer change backends, while a paired device may still list and test them", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const phone = { deviceId: "device-1", permissions: { filesystemWrite: true } };
+    const draft = {
+      name: "Gateway",
+      baseUrl: "https://gateway.example.test",
+      modelName: "example-model",
+      authToken: "synthetic-token",
+      maxContextLength: null,
+    };
+    const changes: Array<[Parameters<typeof router.dispatch>[0], unknown]> = [
+      ["backends.save", { cli: "claude", draft }],
+      ["backends.remove", { id: "backend-1" }],
+      ["backends.clone", { id: "backend-1" }],
+      ["backends.useEverywhere", { cli: "claude", backendId: "backend-1" }],
+      ["backends.signIn", { cli: "claude" }],
+      ["backends.importSwitchboard", {}],
+    ];
+    for (const [method, params] of changes) {
+      await expect(router.dispatch(method, params, phone)).rejects.toThrow(
+        new ConflictError("Only this computer can change backends"),
+      );
+    }
+    expect(deps.backends.save).not.toHaveBeenCalled();
+    expect(deps.backends.remove).not.toHaveBeenCalled();
+    expect(deps.backends.clone).not.toHaveBeenCalled();
+    expect(deps.backends.useEverywhere).not.toHaveBeenCalled();
+    expect(deps.backends.signIn).not.toHaveBeenCalled();
+    expect(deps.backends.importSwitchboard).not.toHaveBeenCalled();
+
+    await router.dispatch("backends.list", {}, phone);
+    expect(deps.backends.list).toHaveBeenCalledTimes(1);
+    await router.dispatch("backends.test", { id: "backend-1" }, phone);
+    expect(deps.backends.test).toHaveBeenCalledTimes(1);
+  });
+
+  it("reveals a backend token to the host only", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const phone = { deviceId: "device-1", permissions: { filesystemWrite: false } };
+
+    await expect(router.dispatch("backends.reveal", { id: "backend-1" }, phone)).rejects.toThrow(
+      new ConflictError("Only this computer can reveal a backend token"),
+    );
+    expect(deps.backends.reveal).not.toHaveBeenCalled();
+
+    await expect(router.dispatch("backends.reveal", { id: "backend-1" })).resolves.toEqual({
+      authToken: "synthetic-token-for-the-router-test",
+    });
+    expect(deps.backends.reveal).toHaveBeenCalledTimes(1);
   });
 
   it("lets the host revoke any device and a paired device revoke only itself", async () => {

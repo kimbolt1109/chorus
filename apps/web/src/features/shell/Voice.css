@@ -1,0 +1,35 @@
+/* Voices: the circle that names who is speaking (LEDGER, Voices). */
+.voice {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+.voice[data-size="18"] {
+  width: 18px;
+  height: 18px;
+}
+
+.voice[data-size="32"] {
+  width: 32px;
+  height: 32px;
+}
+
+/* The prototype disc has no ring; the shared sprite draws a hairline one. */
+.voice .dot-char {
+  box-shadow: none;
+}
+
+.voice--group {
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+
+.voice--group .rail-icon {
+  width: 14px;
+  height: 14px;
+}

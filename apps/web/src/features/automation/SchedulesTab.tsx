@@ -97,7 +97,7 @@ export function SchedulesTab({
         <div>
           <h2>Scheduled tasks</h2>
           <p className="faint">
-            Timer runs while Chorus is open, and catches up once after a restart.
+            Timer runs while Uriel is open, and catches up once after a restart.
           </p>
         </div>
         <Button icon="plus" variant="primary" onClick={() => setEditing("new")}>

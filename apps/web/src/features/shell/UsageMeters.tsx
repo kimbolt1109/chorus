@@ -4,6 +4,7 @@ import { Meter } from "@/ui/display/Meter";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 
 import { quotaReset, relativeAge } from "./activityTime";
+import "./UsageMeters.css";
 
 /**
  * Glanceable limits for the providers that report them. Rows that would only say "no data" are

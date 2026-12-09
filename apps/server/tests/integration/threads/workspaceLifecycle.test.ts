@@ -192,6 +192,7 @@ describe("workspace lifecycle (integration)", () => {
         env: hermeticEnv(),
       },
       adapterFactory,
+      homeDir: join(root, "home"),
       lifecycleSweepMs: 25,
     });
     apps.push(app);

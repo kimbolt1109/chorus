@@ -1,6 +1,16 @@
 import { randomBytes } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, open, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ConflictError, NotFoundError, ValidationError } from "@chorus/core";
@@ -245,10 +255,9 @@ async function resolveWritablePath(
     throw new ValidationError(`Path "${relativePath}" is not a file`);
   }
 
-  const realDirectory = await safeRealpath(dirname(candidate));
-  if (realDirectory === null) {
-    throw new NotFoundError("Directory", dirname(relativePath));
-  }
+  const realDirectory =
+    (await safeRealpath(dirname(candidate))) ??
+    (await createMissingDirectories(realRoot, resolvedRoot, dirname(candidate), relativePath));
   if (!isWithin(realRoot, realDirectory)) {
     throw new ValidationError(`Path "${relativePath}" escapes the project root`);
   }
@@ -270,6 +279,49 @@ async function resolveWritablePath(
     throw new ValidationError(`Path "${relativePath}" escapes the project root`);
   }
   return { directory: realDirectory, path: target };
+}
+
+/**
+ * Creates the folders a new file needs (an ADR drafted into a project with no `docs/adr` yet).
+ * The nearest folder that exists must resolve inside the root, and no missing step may be a
+ * dangling link, so a created folder can never land outside the project.
+ */
+async function createMissingDirectories(
+  realRoot: string,
+  resolvedRoot: string,
+  directory: string,
+  relativePath: string,
+): Promise<string> {
+  let ancestor = directory;
+  let realAncestor: string | null = null;
+  while (realAncestor === null) {
+    if ((await lstatOrNull(ancestor)) !== null) {
+      throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+    }
+    const parent = dirname(ancestor);
+    if (parent === ancestor || !isWithin(resolvedRoot, parent)) {
+      throw new NotFoundError("Directory", dirname(relativePath));
+    }
+    ancestor = parent;
+    realAncestor = await safeRealpath(ancestor);
+  }
+  if (!isWithin(realRoot, realAncestor)) {
+    throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+  }
+  await mkdir(join(realAncestor, relative(ancestor, directory)), { recursive: true });
+  const created = await safeRealpath(directory);
+  if (created === null || !isWithin(realRoot, created)) {
+    throw new ValidationError(`Path "${relativePath}" escapes the project root`);
+  }
+  return created;
+}
+
+async function lstatOrNull(target: string): Promise<Stats | null> {
+  try {
+    return await lstat(target);
+  } catch {
+    return null;
+  }
 }
 
 async function resolveSymlinkInside(

@@ -1,0 +1,318 @@
+/*
+  The New council sheet: scrim 90 / sheet 100 in the ledger, here carried by the native dialog's
+  backdrop. 560 wide, padding 24, 20 gap, radius 32, no blur.
+*/
+
+dialog.council-sheet::backdrop {
+  background: var(--scrim);
+}
+
+.council-sheet {
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 24px;
+  overflow: auto;
+  border: 0;
+  border-radius: var(--radius-sheet);
+  background: var(--surface);
+  box-shadow: var(--shadow-sheet);
+  color: var(--ink);
+  font: var(--text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.council-sheet[open] {
+  display: grid;
+  gap: 20px;
+  animation: council-sheet-in var(--dur-sheet) var(--ease-out-soft);
+}
+
+.council-sheet .icon {
+  stroke-width: 1.9;
+}
+
+.council-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.council-sheet__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@keyframes council-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .council-sheet[open] {
+    animation: none;
+  }
+}
+
+/* Input: the well colour, no border, 48 high; the area variant is 96 high */
+.council-input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+  color: var(--ink);
+  font: 400 16px/24px var(--font-sans);
+  resize: none;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.council-input::placeholder {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.council-input:hover {
+  background: var(--surface-3);
+}
+
+.council-input--area {
+  min-height: 96px;
+}
+
+/* A picker that reads as a mono chip: the project */
+.council-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+
+.council-picker select {
+  height: 100%;
+  max-width: 220px;
+  padding: 0 28px 0 10px;
+  border: 0;
+  border-radius: inherit;
+  appearance: none;
+  background: none;
+  color: inherit;
+  font: 500 12px/18px var(--font-mono);
+  cursor: pointer;
+}
+
+.council-picker select:hover {
+  background: var(--blue-tint);
+}
+
+.council-picker .icon {
+  position: absolute;
+  right: 8px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+/* Segmented control that fills its row */
+.council-seg {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+}
+
+.council-seg__item {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: var(--text-small);
+}
+
+.council-seg__item:hover {
+  color: var(--ink);
+}
+
+.council-seg__item[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* Pick: a selectable row in a choice list */
+.council-picklist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.council-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.council-pick:hover {
+  background: var(--blue-tint);
+}
+
+.council-pick:active {
+  background: var(--blue-tint-2);
+}
+
+.council-pick[aria-checked="true"] {
+  background: var(--blue-tint);
+}
+
+.council-pick[aria-disabled="true"] {
+  cursor: default;
+}
+
+.council-field__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.council-pick[aria-disabled="true"]:hover {
+  background: none;
+}
+
+.council-pick__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.council-pick__title {
+  display: block;
+  overflow: hidden;
+  font: 700 14px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.council-pick__sub {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.council-pick[aria-disabled="true"] .council-pick__title {
+  color: var(--ink-3);
+}
+
+.council-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--line-2);
+  color: var(--on-blue);
+}
+
+.council-check--radio {
+  border-radius: 50%;
+}
+
+.council-check .icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+}
+
+.council-pick[aria-checked="true"] .council-check {
+  background: var(--blue);
+  box-shadow: none;
+}
+
+.council-pick[aria-checked="true"] .council-check .icon {
+  opacity: 1;
+}
+
+/* What this will use */
+.council-cols-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.council-limit {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  gap: 4px 8px;
+  color: var(--ink-2);
+  font: var(--text-caption);
+}
+
+.council-limit__pct {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.council-limit__track {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.council-limit__fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+}
+
+.council-limit--near .council-limit__fill {
+  background: var(--warning);
+}
+
+.council-limit--near .council-limit__pct {
+  color: var(--warning);
+}
+
+@media (max-width: 767px) {
+  .council-cols-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .council-seg__item {
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}

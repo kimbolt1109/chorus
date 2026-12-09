@@ -80,6 +80,9 @@ await build({
 });
 await build({
   ...BUNDLE_DEFAULTS,
+  // esbuild's default for a node bundle prefers "main", which for jsonc-parser is a UMD file that
+  // require()s its own parts by relative path at run time, and those are not in the bundle.
+  mainFields: ["module", "main"],
   entryPoints: [join(root, "apps", "server", "src", "index.ts")],
   format: "esm",
   outfile: join(appDir, "server", "dist", "index.js"),
@@ -102,6 +105,18 @@ await cp(join(nodePtyDir, "prebuilds", "win32-x64"), join(ptyTarget, "prebuilds"
   filter: (source) => !source.endsWith(".pdb"),
 });
 await cp(join(root, "LICENSE"), join(appDir, "LICENSE"));
+
+step("Building the console helper for timers");
+execFileSync(process.execPath, [join(root, "scripts", "build-native.mjs")], { stdio: "inherit" });
+const consoleHelper = join(root, "apps", "server", "dist", "native", "win-console-helper.exe");
+if (existsSync(consoleHelper)) {
+  await mkdir(join(appDir, "server", "dist", "native"), { recursive: true });
+  await cp(consoleHelper, join(appDir, "server", "dist", "native", "win-console-helper.exe"));
+} else {
+  process.stdout.write(
+    "  warning: win-console-helper.exe was not built (no .NET Framework compiler?); timers cannot type into other consoles.\n",
+  );
+}
 await writeFile(
   join(appDir, "package.json"),
   `${JSON.stringify(

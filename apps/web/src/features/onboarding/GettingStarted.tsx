@@ -10,13 +10,14 @@ import { Kbd } from "@/ui/controls/Kbd";
 import { Icon } from "@/ui/icons/Icon";
 
 import { setupProgress } from "./setupProgress";
+import { Today } from "./Today";
 
 import "./GettingStarted.css";
 
 /**
  * The home screen. Until a project and an agent are ready it is a short checklist, so the first
- * run says what Chorus needs and what an agent will do before anything starts (set expectations,
- * then get out of the way); after that it is a single call to action.
+ * run says what Uriel needs and what an agent will do before anything starts (set expectations,
+ * then get out of the way); after that it is Today.
  */
 export function GettingStarted({
   shell,
@@ -50,29 +51,17 @@ export function GettingStarted({
   );
 
   if (shell !== null && hasProject && hasAgent) {
-    return (
-      <section className="getting-started" aria-labelledby={headingId}>
-        <span className="getting-started__icon" aria-hidden="true">
-          <Icon name="thread" size="lg" />
-        </span>
-        <h2 className="getting-started__title" id={headingId}>
-          Start a new thread
-        </h2>
-        <p className="getting-started__lede">
-          Pick a project and an agent, then describe a task. {modeLine}
-        </p>
-        {start}
-      </section>
-    );
+    return <Today shell={shell} newThread={newThread} newThreadShortcut={newThreadShortcut} />;
   }
 
   return (
     <section className="getting-started" aria-labelledby={headingId}>
+      <h1 className="sr-only">Today</h1>
       <h2 className="getting-started__title" id={headingId}>
         Start a new thread
       </h2>
       <p className="getting-started__lede">
-        Chorus runs the coding agents already on this computer. Three steps to the first thread:
+        Uriel runs the coding agents already on this computer. Three steps to the first thread:
       </p>
       <ol className="getting-started__steps">
         <Step
@@ -124,7 +113,7 @@ function agentDetail(ready: string[], signedOut: string[], loading: boolean): st
     const names = signedOut.join(", ");
     return `${names} ${signedOut.length === 1 ? "is" : "are"} installed but signed out. Sign in from a terminal, then refresh it in provider settings.`;
   }
-  return "Install Claude Code, Codex, OpenCode or Antigravity and sign in. Chorus finds them on its own.";
+  return "Install Claude Code, Codex, OpenCode or Antigravity and sign in. Uriel finds them on its own.";
 }
 
 function Step({

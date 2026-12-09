@@ -81,7 +81,7 @@ test("right panel comments, edits files, previews a local server, and degrades f
     // Files: edit README.md, save it, and prove the write survived a reload.
     await page.getByRole("tab", { name: "Files" }).click();
     await openFile(page, "README");
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
     const editor = page.getByLabel("File editor");
     await expect(editor).toBeVisible();
     await editor.fill((await editor.inputValue()) + "\nEdited through Chorus.\n");
@@ -95,7 +95,7 @@ test("right panel comments, edits files, previews a local server, and degrades f
     await page.getByRole("button", { name: "Right panel" }).click();
     await page.getByRole("tab", { name: "Files" }).click();
     await openFile(page, "README");
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(page.getByLabel("File editor")).toHaveValue(/Edited through Chorus/);
 
     // Preview: open the loopback server, then send an annotation into the thread.
@@ -130,5 +130,5 @@ test("right panel comments, edits files, previews a local server, and degrades f
 async function openFile(page: Page, query: string): Promise<void> {
   await page.getByLabel("Search files").fill(query);
   await page.getByRole("button", { name: `${query}.md` }).click();
-  await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
 }

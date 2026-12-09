@@ -23,6 +23,7 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useTheme } from "@/features/theme/useTheme";
+import { WidgetPage } from "@/features/timers/WidgetPage";
 import { bindingForCommand } from "@/lib/keybindings";
 import { createRpcClient, type RpcClient } from "@/lib/rpc/createRpcClient";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
@@ -216,6 +217,8 @@ function Workspace() {
     <>
       {route.name === "components" ? (
         <Showcase theme={theme} toggleTheme={toggleTheme} />
+      ) : route.name === "widget" ? (
+        <WidgetPage />
       ) : (
         <AppShell
           shell={shell}

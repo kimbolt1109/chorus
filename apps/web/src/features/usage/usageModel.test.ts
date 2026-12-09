@@ -1,115 +1,372 @@
+import {
+  emptyUsageAmounts,
+  type ModelPrice,
+  type UsageAmounts,
+  type UsageCoverage,
+  type UsageDay,
+  type UsageModelRow,
+  type UsageProjectRow,
+  type UsageSourceId,
+  type UsageSourceSummary,
+  type UsageSummary,
+} from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import type { UsageDayBucket, UsageHistory } from "@chorus/core";
+import { createDemoData } from "@/features/demo/demoData";
 
 import {
-  chartBars,
+  chartLabels,
+  coverageLine,
+  dayColumns,
+  dayLabel,
   EMPTY_PRICE,
-  formatCacheHitRate,
-  formatCost,
-  formatTokens,
+  folderName,
+  formatCount,
+  formatShare,
+  formatUsd,
+  heroChips,
+  legendSources,
+  lastReadText,
+  limitChips,
+  localDateKey,
+  modelLines,
+  monthDay,
+  newestRead,
   priceForModel,
-  rangeDays,
-  usageKpis,
+  projectLines,
+  shareOf,
+  toolRows,
   withModelPrice,
 } from "./usageModel";
 
-function history(overrides: Partial<UsageHistory> = {}): UsageHistory {
+const NOW = Date.parse("2026-12-09T12:00:00.000Z");
+const NOW_ISO = new Date(NOW).toISOString();
+
+function amountsOf(totalTokens: number, valueUsd: number | null = null): UsageAmounts {
+  return { ...emptyUsageAmounts(), inputTokens: totalTokens, totalTokens, valueUsd };
+}
+
+function sourceOf(
+  source: UsageSourceId,
+  totalTokens: number,
+  viaTokens: number,
+  coverage: Partial<UsageCoverage> = {},
+  sessions = 0,
+): UsageSourceSummary {
+  return {
+    source,
+    amounts: amountsOf(totalTokens),
+    viaChorus: amountsOf(viaTokens),
+    sessions,
+    coverage: {
+      since: null,
+      lastReadAt: null,
+      detail: "per_message",
+      viaChorusExactSince: null,
+      note: null,
+      ...coverage,
+    },
+  };
+}
+
+function summaryOf(overrides: Partial<UsageSummary> = {}): UsageSummary {
   return {
     range: "7d",
-    totalTurns: 12,
-    totalInputTokens: 240_000,
-    totalOutputTokens: 60_000,
-    totalCachedInputTokens: 180_000,
-    cacheHitRate: 0.75,
-    estimatedCostUsd: 4.25,
-    byModel: [],
+    generatedAt: NOW_ISO,
+    totals: { ...emptyUsageAmounts(), sessions: 0, activeDays: 0, viaChorus: emptyUsageAmounts() },
+    bySource: [],
     byDay: [],
+    byModel: [],
+    byProject: [],
+    unpricedModels: [],
+    scan: { running: false, lastFinishedAt: null },
     ...overrides,
   };
 }
 
 describe("usage formatting", () => {
-  it("formats cost at cent precision with a sliver and zero case", () => {
-    expect(formatCost(0)).toBe("$0");
-    expect(formatCost(0.004)).toBe("<$0.01");
-    expect(formatCost(4.256)).toBe("$4.26");
+  it("groups whole tokens with commas", () => {
+    expect(formatCount(412_600_000)).toBe("412,600,000");
   });
 
-  it("formats token counts compactly", () => {
-    expect(formatTokens(940)).toBe("940");
-    expect(formatTokens(1_400)).toBe("1k");
-    expect(formatTokens(2_500_000)).toBe("2.5M");
-    expect(formatTokens(25_000_000)).toBe("25M");
+  it("shows dollars with cents and a sliver as under a cent", () => {
+    expect(formatUsd(1284)).toBe("$1,284.00");
+    expect(formatUsd(0.004)).toBe("<$0.01");
   });
 
-  it("formats the cache hit rate", () => {
-    expect(formatCacheHitRate(0)).toBe("0%");
-    expect(formatCacheHitRate(0.842)).toBe("84.2%");
-    expect(formatCacheHitRate(1)).toBe("100%");
-  });
-
-  it("maps a range to its day count", () => {
-    expect(rangeDays("24h")).toBe(1);
-    expect(rangeDays("90d")).toBe(90);
+  it("rounds a share to a whole percent and reads a missing whole as zero", () => {
+    expect(formatShare(shareOf(41, 100))).toBe("41%");
+    expect(shareOf(5, 0)).toBe(0);
   });
 });
 
-describe("usageKpis", () => {
-  it("summarises cost, combined tokens, cache hit rate, and turns", () => {
-    const kpis = usageKpis(history());
-    expect(kpis.map((kpi) => kpi.id)).toEqual(["cost", "tokens", "cache", "turns"]);
-    expect(kpis[0]?.value).toBe("$4.25");
-    expect(kpis[1]?.value).toBe("300k");
-    expect(kpis[1]?.detail).toBe("240k in · 60k out");
-    expect(kpis[2]?.value).toBe("75%");
-    expect(kpis[3]?.value).toBe("12");
+describe("day labels", () => {
+  it("names the local day of a timestamp as YYYY-MM-DD", () => {
+    expect(localDateKey(new Date(2026, 11, 9, 12).getTime())).toBe("2026-12-09");
+  });
+
+  it("gives a weekday and day, and a month and day", () => {
+    expect(dayLabel("2026-12-03")).toBe("Thu 3");
+    expect(monthDay("2026-12-03")).toBe("Dec 3");
+  });
+
+  it("labels a week with each weekday and ends on Today", () => {
+    const dates = [
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-09",
+    ];
+    expect(chartLabels(dates, "2026-12-09")).toEqual([
+      "Thu 3",
+      "Fri 4",
+      "Sat 5",
+      "Sun 6",
+      "Mon 7",
+      "Tue 8",
+      "Today",
+    ]);
+  });
+
+  it("labels a longer range every few days and still ends on Today", () => {
+    const dates = Array.from({ length: 30 }, (_, index) => {
+      const day = new Date(Date.UTC(2026, 10, 10) + index * 86_400_000);
+      return day.toISOString().slice(0, 10);
+    });
+    const labels = chartLabels(dates, dates[29] ?? "");
+    expect(labels.filter((label) => label !== "")).toHaveLength(6);
+    expect(labels[29]).toBe("Today");
+    expect(labels[4]).toBe(monthDay(dates[4] ?? ""));
+    expect(labels[0]).toBe("");
   });
 });
 
-describe("chartBars", () => {
-  const buckets: UsageDayBucket[] = [
+describe("hero chips", () => {
+  it("shows the share through Uriel, sessions and the token parts", () => {
+    const summary = summaryOf({
+      totals: {
+        ...emptyUsageAmounts(),
+        inputTokens: 1000,
+        totalTokens: 1000,
+        sessions: 3,
+        activeDays: 1,
+        viaChorus: amountsOf(250),
+      },
+    });
+    expect(heroChips(summary).map((chip) => chip.text)).toEqual([
+      "25% through Uriel",
+      "3 sessions",
+      "in 1,000",
+    ]);
+    expect(heroChips(summary)[0]?.tone).toBe("blue");
+  });
+
+  it("leaves out zero parts and uses the singular for one session", () => {
+    const summary = summaryOf({
+      totals: {
+        ...emptyUsageAmounts(),
+        totalTokens: 5,
+        outputTokens: 5,
+        sessions: 1,
+        activeDays: 1,
+        viaChorus: emptyUsageAmounts(),
+      },
+    });
+    expect(heroChips(summary).map((chip) => chip.text)).toEqual(["1 session", "out 5"]);
+  });
+});
+
+describe("tool rows", () => {
+  it("lists tools by tokens with a share through Uriel and its sessions", () => {
+    const rows = toolRows([
+      sourceOf("codex", 880, 190, {}, 24),
+      sourceOf("claude_code", 1000, 410, {}, 61),
+    ]);
+    expect(rows.map((row) => row.label)).toEqual(["Claude Code", "Codex"]);
+    expect(rows[0]).toMatchObject({
+      tokens: "1,000",
+      sub: "41% through Uriel · 61 sessions",
+      share: 0.41,
+      note: null,
+    });
+  });
+
+  it("shows the coverage note in place of the share for a tool that keeps no records", () => {
+    const rows = toolRows([
+      sourceOf("antigravity", 19, 19, {
+        detail: "chorus_only",
+        note: "Keeps no records: only what ran through Uriel.",
+      }),
+    ]);
+    expect(rows[0]).toMatchObject({
+      sub: "Keeps no records: only what ran through Uriel.",
+      share: null,
+      note: null,
+    });
+  });
+
+  it("drops a tool with no tokens and no note", () => {
+    expect(toolRows([sourceOf("opencode", 0, 0)])).toEqual([]);
+  });
+
+  it("shows the value of a tool only when some of it is priced", () => {
+    const priced = { ...sourceOf("codex", 880, 190), amounts: amountsOf(880, 214) };
+    expect(toolRows([priced])[0]?.value).toBe("$214.00");
+    expect(toolRows([sourceOf("codex", 880, 190)])[0]?.value).toBeNull();
+  });
+});
+
+describe("limit chips", () => {
+  const providers = createDemoData(NOW).shell.providers;
+
+  it("shows each provider window of a tool with its reset time", () => {
+    const chips = limitChips(providers, "claude", NOW);
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.text.startsWith("5h window 62%, resets")).toBe(true);
+    expect(chips[0]?.warn).toBe(false);
+  });
+
+  it("marks a window at or above the warning share", () => {
+    expect(limitChips(providers, "agy", NOW)[0]?.warn).toBe(true);
+    expect(limitChips(providers, "codex", NOW)[0]?.warn).toBe(false);
+  });
+
+  it("has no chips for a tool with no provider", () => {
+    expect(limitChips(providers, "opencode", NOW)).toEqual([]);
+  });
+});
+
+describe("day columns", () => {
+  const byDay: UsageDay[] = [
     {
-      day: "2026-12-01",
-      turns: 1,
-      inputTokens: 1000,
-      outputTokens: 200,
-      cachedInputTokens: 0,
-      estimatedCostUsd: 0.5,
+      date: "2026-12-08",
+      bySource: { claude_code: amountsOf(800), codex: amountsOf(200) },
     },
     {
-      day: "2026-12-02",
-      turns: 3,
-      inputTokens: 5000,
-      outputTokens: 900,
-      cachedInputTokens: 100,
-      estimatedCostUsd: 2,
+      date: "2026-12-09",
+      bySource: { claude_code: amountsOf(400), opencode: amountsOf(0) },
     },
   ];
 
-  it("scales each bar against the busiest day", () => {
-    const bars = chartBars(buckets);
-    expect(bars.map((bar) => bar.height)).toEqual([25, 100]);
-    expect(bars[0]?.label).toBe("12-01");
-    expect(bars[1]?.title).toContain("3 turns");
-    expect(bars[1]?.cost).toBe("$2.00");
+  it("scales each segment against the busiest day", () => {
+    const columns = dayColumns(byDay);
+    expect(columns[0]?.segments.map((segment) => [segment.source, segment.height])).toEqual([
+      ["claude_code", 80],
+      ["codex", 20],
+    ]);
+    expect(columns[1]?.segments.map((segment) => segment.height)).toEqual([40]);
+    expect(columns[0]?.title).toBe("2026-12-08: 1,000 tokens");
   });
 
-  it("draws nothing for an empty range", () => {
-    expect(chartBars([])).toEqual([]);
-    expect(chartBars([{ ...buckets[0]!, estimatedCostUsd: 0 }])[0]?.height).toBe(0);
+  it("lists the tools with tokens in the chart's order", () => {
+    expect(legendSources(byDay).map((meta) => meta.label)).toEqual(["Claude Code", "Codex"]);
+  });
+});
+
+describe("model and project lines", () => {
+  it("sorts models by tokens and marks the unpriced ones", () => {
+    const rows: UsageModelRow[] = [
+      { source: "claude_code", model: "claude-opus-4-5", amounts: amountsOf(500, 1.5) },
+      { source: "opencode", model: "deepseek-v4-flash", amounts: amountsOf(900) },
+      { source: "codex", model: "gpt-5-codex", amounts: amountsOf(0) },
+    ];
+    expect(modelLines(rows, ["deepseek-v4-flash"])).toEqual([
+      {
+        key: "opencode:deepseek-v4-flash",
+        model: "deepseek-v4-flash",
+        tokens: "900",
+        value: null,
+        unpriced: true,
+      },
+      {
+        key: "claude_code:claude-opus-4-5",
+        model: "claude-opus-4-5",
+        tokens: "500",
+        value: "$1.50",
+        unpriced: false,
+      },
+    ]);
+  });
+
+  it("names a Uriel project by its name and any other folder by its last part", () => {
+    const rows: UsageProjectRow[] = [
+      { path: "C:/work/chorus", projectId: "chorus", amounts: amountsOf(700, 2) },
+      {
+        path: "C:\\Users\\user\\Downloads\\experiments\\",
+        projectId: null,
+        amounts: amountsOf(300),
+      },
+    ];
+    const lines = projectLines(rows, [{ id: "chorus", name: "uriel-app" }]);
+    expect(lines.map((line) => line.label)).toEqual(["uriel-app", "experiments"]);
+    expect(folderName("C:/work/ledgerline/")).toBe("ledgerline");
+  });
+});
+
+describe("coverage text", () => {
+  it("describes how a tool is read and when its records start", () => {
+    const line = coverageLine(
+      sourceOf("claude_code", 10, 4, {
+        detail: "daily_summary",
+        since: "2026-12-01",
+        note: "Some days are summaries.",
+      }),
+    );
+    expect(line).toBe(
+      "Claude Code: daily totals for the older days, records since Dec 1. Some days are summaries.",
+    );
+  });
+
+  it("does not repeat a note that the tool row already shows", () => {
+    const line = coverageLine(
+      sourceOf("antigravity", 19, 19, {
+        detail: "chorus_only",
+        note: "Keeps no records: only what ran through Uriel.",
+      }),
+    );
+    expect(line).toBe("Antigravity: only turns run through Uriel.");
+  });
+
+  it("says how long ago a tool was last read", () => {
+    expect(lastReadText(new Date(NOW - 120_000).toISOString(), NOW)).toBe(
+      "last read 2 minutes ago",
+    );
+    expect(lastReadText(new Date(NOW - 30_000).toISOString(), NOW)).toBe("last read just now");
+    expect(lastReadText(new Date(NOW - 3_600_000).toISOString(), NOW)).toBe("last read 1 hour ago");
+    expect(lastReadText(null, NOW)).toBeNull();
+  });
+
+  it("uses the newest read, or the last scan when no tool reports one", () => {
+    const older = new Date(NOW - 600_000).toISOString();
+    const newer = new Date(NOW - 60_000).toISOString();
+    const summary = summaryOf({
+      bySource: [
+        sourceOf("codex", 1, 1, { lastReadAt: older }),
+        sourceOf("claude_code", 1, 1, { lastReadAt: newer }),
+      ],
+    });
+    expect(newestRead(summary)).toBe(newer);
+    const scanned = summaryOf({ scan: { running: false, lastFinishedAt: older } });
+    expect(newestRead(scanned)).toBe(older);
   });
 });
 
 describe("custom prices", () => {
   it("returns a blank table for a model without an override", () => {
-    expect(priceForModel("opus-5.5", {})).toEqual(EMPTY_PRICE);
+    expect(priceForModel("claude-opus-4-5", {})).toEqual(EMPTY_PRICE);
   });
 
   it("adds one model without dropping the others", () => {
-    const price = { inputPerMillion: 15, outputPerMillion: 75, cachedInputPerMillion: 1.5 };
-    const saved = withModelPrice({ "gpt-6.2-sol": price }, "opus-5.5", price);
-    expect(Object.keys(saved).sort()).toEqual(["gpt-6.2-sol", "opus-5.5"]);
-    expect(priceForModel("opus-5.5", saved)).toEqual(price);
+    const price: ModelPrice = {
+      inputPerMillion: 15,
+      outputPerMillion: 75,
+      cachedInputPerMillion: 1.5,
+    };
+    const saved = withModelPrice({ "gpt-5-codex": price }, "claude-opus-4-5", price);
+    expect(Object.keys(saved).sort()).toEqual(["claude-opus-4-5", "gpt-5-codex"]);
+    expect(priceForModel("claude-opus-4-5", saved)).toEqual(price);
   });
 });

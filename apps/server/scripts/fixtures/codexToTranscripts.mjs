@@ -60,7 +60,7 @@ const APPROVALS = {
 };
 const MODEL = "gpt-6-luna";
 const THREAD = "01a246ed-42cf-7901-ac90-6d12094f73f0";
-const AUTH_ERROR = "Chorus does not handle credentials, sign-in, credits, or purchases for Codex.";
+const AUTH_ERROR = "Uriel does not handle credentials, sign-in, credits, or purchases for Codex.";
 
 mkdirSync(output, { recursive: true });
 
@@ -440,7 +440,7 @@ write(
     outbound(
       {
         id: "elicitation-1",
-        error: { code: -32601, message: "Chorus does not handle Codex MCP elicitation requests." },
+        error: { code: -32601, message: "Uriel does not handle Codex MCP elicitation requests." },
       },
       "MCP elicitation refusal",
     ),

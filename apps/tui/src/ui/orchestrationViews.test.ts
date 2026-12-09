@@ -1,0 +1,363 @@
+import {
+  renderDotSpriteInline,
+  type Council,
+  type ProviderEntry,
+  type TeamRun,
+  type TeamSnapshot,
+  type UsageHistory,
+  type UsageSummary,
+} from "@chorus/core";
+import { describe, expect, it } from "vitest";
+
+import { stripAnsi } from "./ansi.js";
+import {
+  renderConnectorsView,
+  renderCouncilView,
+  renderTeamView,
+  renderUsageView,
+} from "./orchestrationViews.js";
+import { createInitialTuiState, type TuiState } from "./viewState.js";
+
+function sampleState(): TuiState {
+  const providers: ProviderEntry[] = [
+    {
+      profile: {
+        id: "claude",
+        kind: "claude",
+        label: "Claude Code",
+        binaryPath: null,
+        enabled: true,
+        lean: false,
+        maxConcurrentSessions: 2,
+      },
+      capabilities: {
+        permissionModes: ["ask", "plan", "auto"],
+        supportsInterrupt: true,
+        supportsResume: true,
+        supportsFork: true,
+        supportsSteer: true,
+        supportsModelSwitch: true,
+        supportsModeSwitch: true,
+        supportsApprovals: true,
+        supportsQuestions: true,
+        supportsSystemPromptAppend: true,
+        supportsMcpInjection: true,
+        supportsImages: true,
+        streamsCommandOutput: true,
+        hasBackgroundWork: true,
+        reportsQuota: true,
+      },
+      status: {
+        profileId: "claude",
+        installed: true,
+        version: "2.1.0",
+        signedIn: "yes",
+        binaryPath: "/usr/local/bin/claude",
+        models: [],
+        warnings: [],
+        checkedAt: "2026-12-09T00:00:00.000Z",
+      },
+      quota: {
+        profileId: "claude",
+        readAt: "2026-12-09T00:00:00.000Z",
+        source: "cli-call",
+        windows: [{ id: "5h", label: "5h window", usedPercent: 42, resetsAt: null, pool: null }],
+      },
+    },
+  ];
+  const teamRun: TeamRun = {
+    id: "team-1",
+    projectId: "proj-1",
+    goal: "Ship Uriel TUI",
+    status: "running",
+    options: {
+      conductor: { profileId: "claude", model: "opus" },
+      routing: {
+        easy: [{ profileId: "claude", model: "haiku" }],
+        medium: [{ profileId: "claude", model: "sonnet" }],
+        hard: [{ profileId: "codex", model: "gpt-6.2-sol" }],
+        hardest: [{ profileId: "claude", model: "opus" }],
+        reviewers: [{ profileId: "codex", model: "gpt-6.2-sol" }],
+        judges: [{ profileId: "claude", model: "opus" }],
+      },
+      maxParallel: 3,
+      reviewersPerTask: 1,
+      maxReviewRounds: 3,
+      passScore: 80,
+      requirePlanApproval: true,
+      requireFinalApproval: true,
+      checkCommand: "pnpm test",
+      usageCutoffPercent: 85,
+    },
+    plan: null,
+    feedback: [],
+    conductorThreadId: null,
+    baseRef: "HEAD",
+    baseBranch: "main",
+    integrationBranch: "team/uriel-tui",
+    summary: null,
+    failure: null,
+    createdAt: "2026-12-09T00:00:00.000Z",
+    updatedAt: "2026-12-09T00:00:00.000Z",
+  };
+
+  return {
+    ...createInitialTuiState({ serverUrl: "http://127.0.0.1:4317", noColor: true }),
+    connection: "open",
+    shell: { projects: [], threads: [], teamRuns: [teamRun], providers },
+  };
+}
+
+describe("orchestrationViews", () => {
+  it("renders Sakana Fugu Council stages, agreement, dissent, and voice dot sprites", () => {
+    const base = sampleState();
+    const council: Council = {
+      id: "c-1",
+      projectId: null,
+      groupId: null,
+      question: "WAL vs journal mode?",
+      context: null,
+      format: "fugu",
+      status: "decided",
+      round: 1,
+      maxVerificationRounds: 2,
+      seats: [
+        {
+          seatId: "s-a",
+          label: "A",
+          role: "voice",
+          model: { profileId: "claude", model: "opus" },
+          lens: "Reliability",
+          threadId: null,
+          status: "done",
+          absentReason: null,
+        },
+        {
+          seatId: "s-b",
+          label: "B",
+          role: "voice",
+          model: { profileId: "codex", model: "gpt-6.2-sol" },
+          lens: "Latency",
+          threadId: null,
+          status: "done",
+          absentReason: null,
+        },
+        {
+          seatId: "s-c",
+          label: "C",
+          role: "voice",
+          model: { profileId: "opencode", model: "qwen3" },
+          lens: "Ops",
+          threadId: null,
+          status: "done",
+          absentReason: null,
+        },
+      ],
+      plan: {
+        summary: "Compare concurrency and checkpoint recovery",
+        subproblems: ["Locking", "Crash recovery"],
+        acceptanceChecks: ["No SQLITE_BUSY"],
+        suggestedLenses: ["Reliability"],
+      },
+      answers: [
+        {
+          seatId: "s-a",
+          label: "A",
+          round: 1,
+          rawText: "...",
+          block: {
+            position: "Enable WAL mode",
+            confidence: "high",
+            keyPoints: ["Concurrent reads"],
+          },
+          at: "2026-12-09T00:00:00.000Z",
+        },
+      ],
+      critiques: [
+        {
+          seatId: "s-b",
+          label: "B",
+          round: 1,
+          rawText: "...",
+          block: { ranking: ["A", "C"], notes: [], changedPosition: false, revisedPosition: null },
+          at: "2026-12-09T00:00:00.000Z",
+        },
+      ],
+      verifications: [
+        {
+          seatId: "s-v",
+          round: 1,
+          rawText: "...",
+          block: { passed: true, winningLabel: "A", score: 94, checks: [], requiredFixes: [] },
+          at: "2026-12-09T00:00:00.000Z",
+        },
+      ],
+      decision: {
+        seatId: "s-chair",
+        round: 1,
+        rawText: "...",
+        block: {
+          recommendation: "Enable WAL with busy_timeout=5000",
+          reasons: ["Concurrent reads"],
+          agreement: "majority",
+          dissent: [{ label: "C", point: "Check network-mounted filesystems" }],
+          confidence: "high",
+          openQuestions: [],
+          nextSteps: [],
+        },
+        fallbackChair: false,
+        at: "2026-12-09T00:00:00.000Z",
+      },
+      error: null,
+      createdAt: "2026-12-09T00:00:00.000Z",
+      updatedAt: "2026-12-09T00:00:00.000Z",
+    };
+
+    const out = stripAnsi(renderCouncilView({ ...base, council }, { width: 104, noColor: true }));
+    expect(out).toContain(
+      "[✓] Decompose -> [✓] Voices A/B/C -> [✓] Blind Cross-Check -> [✓] Verifier -> [✓] Chair Decision",
+    );
+    const narrow = stripAnsi(renderCouncilView({ ...base, council }, { width: 80, noColor: true }));
+    expect(narrow).toContain("[✓] Chair Decision");
+    expect(out).toContain("Agreement: majority");
+    expect(out).toContain("Dissent:");
+    expect(out).toContain("Check network-mounted filesystems");
+    expect(out).toContain(renderDotSpriteInline("claude", "done"));
+    expect(out).toContain(renderDotSpriteInline("codex", "done"));
+    expect(out).toContain(renderDotSpriteInline("opencode", "done"));
+  });
+
+  it("renders Team 4-layer GrokBot view, Connectors view, and Usage view", () => {
+    const base = sampleState();
+    const teamRun = base.shell.teamRuns[0]!;
+    const teamSnap: TeamSnapshot = {
+      run: teamRun,
+      tasks: [
+        {
+          runId: "team-1",
+          id: "build-views",
+          planned: {
+            id: "build-views",
+            title: "Implement deterministic views",
+            brief: "Render all tabs",
+            dependsOn: [],
+            area: ["apps/tui"],
+            kind: "implement",
+            difficulty: "medium",
+            topology: "solo",
+            acceptance: ["views render cleanly"],
+          },
+          status: "running",
+          assignee: { profileId: "codex", model: "gpt-6.2-sol" },
+          workerThreadIds: [],
+          activeThreadId: null,
+          branch: "team/build-views",
+          attempts: 1,
+          reviewRound: 0,
+          result: null,
+          verdicts: [],
+          escalation: null,
+          updatedAt: "2026-12-09T00:00:00.000Z",
+        },
+      ],
+      messages: [],
+    };
+    const teamOut = stripAnsi(
+      renderTeamView({ ...base, teamsById: { "team-1": teamSnap } }, { width: 96, noColor: true }),
+    );
+    expect(teamOut).toContain("Chief");
+    expect(teamOut).toContain("Specialist");
+    expect(teamOut).toContain("Runtime");
+    expect(teamOut).toContain("Connector");
+    expect(teamOut).toContain("Implement deterministic views");
+
+    const connOut = stripAnsi(renderConnectorsView(base, { width: 96, noColor: true }));
+    expect(connOut).toContain("Claude Code");
+    expect(connOut).toContain("Codex");
+    expect(connOut).toContain("Antigravity");
+    expect(connOut).toContain("OpenCode");
+    expect(connOut).toContain("Qwen Code");
+    expect(connOut).toContain("Hermes");
+    expect(connOut).toContain("Custom TUI");
+    expect(connOut).toContain("[Enter] Attach TUI");
+
+    const usageSummary: UsageSummary = {
+      range: "7d",
+      generatedAt: "2026-12-09T00:00:00.000Z",
+      totals: {
+        inputTokens: 100_000,
+        outputTokens: 25_000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 125_000,
+        valueUsd: 4.5,
+        sessions: 8,
+        activeDays: 3,
+        viaChorus: {
+          inputTokens: 50_000,
+          outputTokens: 10_000,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 60_000,
+          valueUsd: 2.1,
+        },
+      },
+      bySource: [
+        {
+          source: "claude_code",
+          amounts: {
+            inputTokens: 100_000,
+            outputTokens: 25_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 125_000,
+            valueUsd: 4.5,
+          },
+          viaChorus: {
+            inputTokens: 50_000,
+            outputTokens: 10_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 60_000,
+            valueUsd: 2.1,
+          },
+          sessions: 8,
+          coverage: {
+            since: "2026-12-01",
+            lastReadAt: "2026-12-09T00:00:00.000Z",
+            detail: "per_message",
+            viaChorusExactSince: null,
+            note: null,
+          },
+        },
+      ],
+      byDay: [],
+      byModel: [],
+      byProject: [],
+      unpricedModels: [],
+      scan: { running: false, lastFinishedAt: null },
+    };
+    const usageHistory: UsageHistory = {
+      range: "7d",
+      totalTurns: 5,
+      totalInputTokens: 1000,
+      totalOutputTokens: 500,
+      totalCachedInputTokens: 200,
+      cacheHitRate: 0.2,
+      estimatedCostUsd: 1.25,
+      byModel: [],
+      byDay: [],
+    };
+    const usageOut = stripAnsi(
+      renderUsageView({ ...base, usageSummary, usageHistory }, { width: 96, noColor: true }),
+    );
+    expect(usageOut).toContain("125k");
+    expect(usageOut).toContain("$4.50");
+    expect(usageOut).toContain("5h window");
+    expect(usageOut).toContain("42%");
+  });
+});

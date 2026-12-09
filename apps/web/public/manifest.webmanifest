@@ -1,13 +1,13 @@
 {
-  "name": "Chorus",
-  "short_name": "Chorus",
+  "name": "Uriel",
+  "short_name": "Uriel",
   "description": "Local multi-provider coding agent workspace.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f5f5f7",
-  "theme_color": "#f5f5f7",
+  "background_color": "#e6eefc",
+  "theme_color": "#e6eefc",
   "icons": [
     {
       "src": "/icon-192.png",
@@ -28,7 +28,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "/chorus.svg",
+      "src": "/uriel.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

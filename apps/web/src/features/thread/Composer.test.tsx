@@ -91,6 +91,33 @@ describe("Composer", () => {
     expect(rig.requests("threads.update")).toHaveLength(0);
   });
 
+  it("asks for the message in the agent's name and words the picker and Send plainly", () => {
+    const thread = idleThread();
+    const provider = createDemoData().shell.providers.find(
+      (entry) => entry.profile.id === thread.profileId,
+    );
+    mount(thread);
+
+    expect(screen.getByLabelText("Message").getAttribute("placeholder")).toBe(
+      `Message ${provider?.profile.label}`,
+    );
+    const picker = screen.getByRole("button", { name: /Permission mode/ });
+    expect(picker.textContent).toBe("Ask before changes");
+    expect(screen.getByRole("button", { name: "Send message" }).textContent).toBe("Send");
+  });
+
+  it("keeps its shortcuts in tooltips rather than in a hint row or on its buttons", () => {
+    mount();
+    expect(document.querySelector(".composer__hint")).toBeNull();
+    expect(document.querySelector("kbd")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Send message" }).getAttribute("aria-keyshortcuts"),
+    ).toBe("Enter");
+    expect(screen.getByRole("button", { name: "Slash commands" }).getAttribute("title")).toBe(
+      "Slash commands (/)",
+    );
+  });
+
   it("sends on Enter and clears the box", async () => {
     const rig = mount();
     await type("fix the flaky test");
@@ -107,6 +134,16 @@ describe("Composer", () => {
     await waitFor(() => {
       expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("");
     });
+  });
+
+  it("offers Send later once the draft has text", async () => {
+    mount();
+    const later = screen.getByRole("button", { name: "Send later" }) as HTMLButtonElement;
+    expect(later.disabled).toBe(true);
+
+    await type("run the nightly checks");
+
+    expect(later.disabled).toBe(false);
   });
 
   it("keeps a new line on Shift+Enter without sending", async () => {

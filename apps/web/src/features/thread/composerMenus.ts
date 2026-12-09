@@ -150,6 +150,12 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** The name the provider gives a model ("Opus 5.5"), or the model id when it gives none. */
+export function modelDisplayName(entry: ProviderEntry | undefined, modelId: string): string {
+  const info = entry?.status?.models.find((model) => model.id === modelId);
+  return info?.label || modelId;
+}
+
 /** The inline `/usage-limits` line: this thread's provider windows, never a turn. */
 export function usageLimitsSummary(entry: ProviderEntry | undefined): string {
   if (entry === undefined) return "No provider is selected for this thread.";

@@ -20,14 +20,14 @@ export interface CodexRequest {
 export function unsupportedRequest(method: string): { message: string; notice: boolean } {
   if (/auth|credential|token|login|credit|purchase|attestation/i.test(method)) {
     return {
-      message: "Chorus does not handle credentials, sign-in, credits, or purchases for Codex.",
+      message: "Uriel does not handle credentials, sign-in, credits, or purchases for Codex.",
       notice: true,
     };
   }
   if (method === "mcpServer/elicitation/request") {
-    return { message: "Chorus does not handle Codex MCP elicitation requests.", notice: true };
+    return { message: "Uriel does not handle Codex MCP elicitation requests.", notice: true };
   }
-  return { message: "Chorus does not handle this Codex server request.", notice: false };
+  return { message: "Uriel does not handle this Codex server request.", notice: false };
 }
 
 const questionList = z

@@ -141,7 +141,7 @@ export function TeamDefaults({
           </div>
           {first === undefined && (
             <p className="field__help">
-              Enable at least one provider above and run Check so Chorus can discover available
+              Enable at least one provider above and run Check so Uriel can discover available
               models first.
             </p>
           )}

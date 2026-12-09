@@ -1,5 +1,5 @@
 import type { Preferences } from "@chorus/core";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { navigate } from "@/features/routing/routes";
 import { usePreferences } from "@/features/sync/usePreferences";
@@ -11,36 +11,43 @@ import { useToast } from "@/ui/overlays/useToast";
 
 import { AboutSection } from "./AboutSection";
 import { AddProviderDialog } from "./AddProviderDialog";
+import { providersNeedAttention } from "./backendsModel";
+import { GROUPS_DESCRIPTION, GroupsSection } from "./GroupsSection";
 import { KeybindingsSection } from "./KeybindingsSection";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { PairingSection } from "./PairingSection";
 import { PreferencesSection } from "./PreferencesSection";
 import { ProviderCard } from "./ProviderCard";
+import { ProvidersSection } from "./ProvidersSection";
 import { RoutingTableEditor } from "./RoutingTableEditor";
 import { preferencesPatch } from "./settingsModel";
 import { SettingsSection } from "./SettingsSection";
 import { TeamDefaults } from "./TeamDefaults";
+import { useBackends } from "./useBackends";
 import "./Settings.css";
 
 type SectionId =
   | "providers"
+  | "groups"
   | "routing"
   | "team"
   | "preferences"
   | "keybindings"
+  | "remote"
   | "maintenance"
-  | "about"
-  | "remote";
+  | "about";
 
+/** Nav order follows the prototype; Routing and Team defaults stay reachable after Groups. */
 const SECTIONS: readonly { id: SectionId; label: string }[] = [
-  { id: "providers", label: "Providers" },
+  { id: "providers", label: "Providers and backends" },
+  { id: "groups", label: "Groups" },
   { id: "routing", label: "Routing" },
   { id: "team", label: "Team defaults" },
-  { id: "preferences", label: "Preferences" },
-  { id: "keybindings", label: "Keybindings" },
-  { id: "maintenance", label: "Maintenance" },
-  { id: "about", label: "About" },
+  { id: "preferences", label: "Appearance and behaviour" },
+  { id: "keybindings", label: "Shortcuts" },
   { id: "remote", label: "Remote access" },
+  { id: "maintenance", label: "Data and maintenance" },
+  { id: "about", label: "About and updates" },
 ];
 
 function isSectionId(value: string | undefined): value is SectionId {
@@ -56,6 +63,7 @@ export function SettingsView({ section }: { section?: string }) {
     updatePreferences,
   } = usePreferences();
   const { data: shell } = useShell();
+  const backends = useBackends();
   const toast = useToast();
 
   const [busyCount, setBusyCount] = useState(0);
@@ -157,6 +165,7 @@ export function SettingsView({ section }: { section?: string }) {
     () => new Set(providers.map((entry) => entry.profile.id)),
     [providers],
   );
+  const needsAttention = providersNeedAttention(backends.overviews ?? [], new Set<string>());
 
   function setSectionRef(id: SectionId) {
     return (el: HTMLElement | null) => {
@@ -166,161 +175,185 @@ export function SettingsView({ section }: { section?: string }) {
 
   return (
     <div className="settings">
-      <nav className="settings__nav" aria-label="Settings sections">
-        <h2 className="settings__nav-title">Settings</h2>
-        {SECTIONS.map((item) => (
-          <a
-            key={item.id}
-            className="nav-item"
-            href={`/settings/${item.id}`}
-            aria-current={activeSection === item.id ? "location" : undefined}
-            onClick={(event) => {
-              event.preventDefault();
-              jumpToSection(item.id);
-            }}
-          >
-            <SectionGlyph id={item.id} />
-            <span className="nav-item__main">{item.label}</span>
-          </a>
-        ))}
-      </nav>
-
       <div className="settings__scroll" ref={scrollRef}>
-        <div className="settings__col">
-          <SettingsSection
-            id="providers"
-            title="Providers"
-            description="Chorus drives the command line tools you already pay for. It starts the official CLIs and never stores or reads their credentials."
-            action={
-              <Button icon="plus" onClick={() => setAddingProvider(true)}>
-                Add ACP provider
-              </Button>
-            }
-            sectionRef={setSectionRef("providers")}
-          >
-            {providers.length === 0 ? (
-              <EmptyState
-                title="No providers configured"
-                description="Add an Agent Client Protocol CLI or check your installation to start using Chorus."
-                icon="sliders"
+        <div className="set-page">
+          <h1 className="set-page__title">Settings</h1>
+          <div className="set-layout">
+            <nav className="set-card set-nav" aria-label="Settings sections">
+              {SECTIONS.map((item) => (
+                <a
+                  key={item.id}
+                  className="set-nav__item"
+                  href={`/settings/${item.id}`}
+                  aria-current={activeSection === item.id ? "location" : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    jumpToSection(item.id);
+                  }}
+                >
+                  <span>{item.label}</span>
+                  {item.id === "providers" && needsAttention && (
+                    <span className="set-dot" role="img" aria-label="Needs attention" />
+                  )}
+                </a>
+              ))}
+            </nav>
+
+            <div className="set-main">
+              <ProvidersSection
+                backends={backends}
+                sectionRef={setSectionRef("providers")}
+                onAddAcp={() => setAddingProvider(true)}
               >
-                <Button variant="primary" icon="plus" onClick={() => setAddingProvider(true)}>
-                  Add ACP provider
-                </Button>
-              </EmptyState>
-            ) : (
-              <div className="set-stack">
-                {providers.map((entry) => (
-                  <ProviderCard key={entry.profile.id} entry={entry} />
-                ))}
-              </div>
-            )}
-          </SettingsSection>
+                <h3 className="set-subhead">Provider profiles</h3>
+                {providers.length === 0 ? (
+                  <EmptyState
+                    title="No providers configured"
+                    description="Add an Agent Client Protocol CLI or check your installation to start using Uriel."
+                    icon="sliders"
+                  >
+                    <Button variant="primary" icon="plus" onClick={() => setAddingProvider(true)}>
+                      Add ACP provider
+                    </Button>
+                  </EmptyState>
+                ) : (
+                  <div className="set-stack">
+                    {providers.map((entry) => (
+                      <ProviderCard key={entry.profile.id} entry={entry} />
+                    ))}
+                  </div>
+                )}
+              </ProvidersSection>
 
-          <SettingsSection
-            id="routing"
-            title="Routing"
-            description="For each tier, the first model with remaining quota and a free session slot wins. Reviewers use Plan mode on a different provider from the worker."
-            sectionRef={setSectionRef("routing")}
-          >
-            {!ready ? (
-              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-            ) : (
-              <RoutingTableEditor
-                defaults={preferences.teamDefaults}
-                providers={providers}
-                busy={busy}
-                onSave={(teamDefaults) =>
-                  save({ teamDefaults }, "Could not save routing table", "Routing table saved")
-                }
-              />
-            )}
-          </SettingsSection>
+              {ready ? (
+                <GroupsSection
+                  preferences={preferences}
+                  providers={providers}
+                  busy={busy}
+                  sectionRef={setSectionRef("groups")}
+                  onSave={save}
+                />
+              ) : (
+                <SettingsSection
+                  id="groups"
+                  title="Groups"
+                  description={GROUPS_DESCRIPTION}
+                  sectionRef={setSectionRef("groups")}
+                >
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                </SettingsSection>
+              )}
 
-          <SettingsSection
-            id="team"
-            title="Team defaults"
-            description="Applied to every new team run. Individual runs can still override them at the plan gate."
-            sectionRef={setSectionRef("team")}
-          >
-            {!ready ? (
-              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-            ) : (
-              <TeamDefaults
-                defaults={preferences.teamDefaults}
-                providers={providers}
-                busy={busy}
-                onSave={(teamDefaults) =>
-                  save({ teamDefaults }, "Could not save team defaults", "Team defaults saved")
-                }
-              />
-            )}
-          </SettingsSection>
+              <SettingsSection
+                id="routing"
+                title="Routing"
+                description="For each tier, the first model with remaining quota and a free session slot wins. Reviewers use Plan mode on a different provider from the worker."
+                sectionRef={setSectionRef("routing")}
+              >
+                {!ready ? (
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                ) : (
+                  <RoutingTableEditor
+                    defaults={preferences.teamDefaults}
+                    providers={providers}
+                    busy={busy}
+                    onSave={(teamDefaults) =>
+                      save({ teamDefaults }, "Could not save routing table", "Routing table saved")
+                    }
+                  />
+                )}
+              </SettingsSection>
 
-          <SettingsSection
-            id="preferences"
-            title="Preferences"
-            description="How the workspace looks, behaves, and what the transcript shows. Changes apply immediately."
-            sectionRef={setSectionRef("preferences")}
-          >
-            {!ready ? (
-              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-            ) : (
-              <PreferencesSection preferences={preferences} providers={providers} onSave={save} />
-            )}
-          </SettingsSection>
+              <SettingsSection
+                id="team"
+                title="Team defaults"
+                description="Applied to every new team run. Individual runs can still override them at the plan gate."
+                sectionRef={setSectionRef("team")}
+              >
+                {!ready ? (
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                ) : (
+                  <TeamDefaults
+                    defaults={preferences.teamDefaults}
+                    providers={providers}
+                    busy={busy}
+                    onSave={(teamDefaults) =>
+                      save({ teamDefaults }, "Could not save team defaults", "Team defaults saved")
+                    }
+                  />
+                )}
+              </SettingsSection>
 
-          <SettingsSection
-            id="keybindings"
-            title="Keybindings"
-            description="Every command, the context it runs in, and the chord that triggers it. Bindings follow you across devices."
-            sectionRef={setSectionRef("keybindings")}
-          >
-            {!ready ? (
-              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-            ) : (
-              <KeybindingsSection preferences={preferences} busy={busy} onSave={save} />
-            )}
-          </SettingsSection>
+              <SettingsSection
+                id="preferences"
+                title="Appearance and behaviour"
+                description="How the workspace looks, behaves, and what the transcript shows. Changes apply immediately."
+                sectionRef={setSectionRef("preferences")}
+              >
+                {!ready ? (
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                ) : (
+                  <PreferencesSection
+                    preferences={preferences}
+                    providers={providers}
+                    onSave={save}
+                  />
+                )}
+              </SettingsSection>
 
-          <SettingsSection
-            id="maintenance"
-            title="Maintenance"
-            description="Server health, database size, and the threads and terminals still running. Nothing here is automatic: reclaiming is explicit."
-            sectionRef={setSectionRef("maintenance")}
-          >
-            {!ready ? (
-              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-            ) : (
-              <MaintenanceSection preferences={preferences} busy={busy} onSave={save} />
-            )}
-          </SettingsSection>
+              <SettingsSection
+                id="keybindings"
+                title="Keybindings"
+                description="Every command, the context it runs in, and the chord that triggers it. Bindings follow you across devices."
+                sectionRef={setSectionRef("keybindings")}
+              >
+                {!ready ? (
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                ) : (
+                  <KeybindingsSection preferences={preferences} busy={busy} onSave={save} />
+                )}
+              </SettingsSection>
 
-          <SettingsSection
-            id="about"
-            title="About"
-            description="The version you are running and the open-source projects bundled with it."
-            sectionRef={setSectionRef("about")}
-          >
-            <AboutSection />
-          </SettingsSection>
+              <SettingsSection
+                id="remote"
+                title="Remote access"
+                description="Off by default. Turn it on to reach Uriel from a phone or another device over LAN or Tailscale."
+                sectionRef={setSectionRef("remote")}
+              >
+                {!ready ? (
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                ) : (
+                  <PairingSection
+                    remote={preferences.remote}
+                    savingRemote={busy}
+                    onSaveRemote={saveRemote}
+                  />
+                )}
+              </SettingsSection>
 
-          <SettingsSection
-            id="remote"
-            title="Remote access"
-            description="Off by default. Turn it on to reach Chorus from a phone or another device over LAN or Tailscale."
-            sectionRef={setSectionRef("remote")}
-          >
-            {!ready ? (
-              <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-            ) : (
-              <PairingSection
-                remote={preferences.remote}
-                savingRemote={busy}
-                onSaveRemote={saveRemote}
-              />
-            )}
-          </SettingsSection>
+              <SettingsSection
+                id="maintenance"
+                title="Maintenance"
+                description="Server health, database size, and the threads and terminals still running. Nothing here is automatic: reclaiming is explicit."
+                sectionRef={setSectionRef("maintenance")}
+              >
+                {!ready ? (
+                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
+                ) : (
+                  <MaintenanceSection preferences={preferences} busy={busy} onSave={save} />
+                )}
+              </SettingsSection>
+
+              <SettingsSection
+                id="about"
+                title="About"
+                description="The version you are running and the open-source projects bundled with it."
+                sectionRef={setSectionRef("about")}
+              >
+                <AboutSection />
+              </SettingsSection>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -352,37 +385,4 @@ function PreferencesPlaceholder({
     );
   }
   return <p className="faint">Loading preferences…</p>;
-}
-
-function SectionGlyph({ id }: { id: SectionId }) {
-  if (id === "team") return <Icon name="team" />;
-  if (id === "preferences") return <Icon name="sliders" />;
-  if (id === "keybindings") return <Icon name="settings" />;
-  if (id === "maintenance") return <Icon name="refresh" />;
-  if (id === "about") return <Icon name="info" />;
-  if (id === "remote") return <Icon name="smartphone" />;
-  const paths: Record<"providers" | "routing", ReactNode> = {
-    providers: <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
-    routing: (
-      <>
-        <path d="m12 3 9 4.5-9 4.5-9-4.5z" />
-        <path d="m3 12 9 4.5 9-4.5" />
-        <path d="m3 16.5 9 4.5 9-4.5" />
-      </>
-    ),
-  };
-  return (
-    <svg
-      className="icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[id]}
-    </svg>
-  );
 }

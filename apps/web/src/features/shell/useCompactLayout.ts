@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-const COMPACT = "(max-width: 819px)";
+const COMPACT = "(max-width: 1023px)";
 
 function subscribe(listener: () => void) {
   const media = matchMedia(COMPACT);

@@ -52,27 +52,33 @@ test("drives the usage page from the keyboard and returns with Escape", async ({
   const state = await openApp(page);
   await page.goto(`${state.baseURL}/usage`);
   await expect(page.locator(".usage-page").getByRole("heading", { name: "Usage" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Daily usage" })).toBeVisible();
-
-  await page.keyboard.press("KeyT");
-  await expect(page.getByRole("button", { name: /Tokens/ })).toHaveAttribute(
+  const period = page.getByRole("group", { name: "Period" });
+  await expect(period.getByRole("button", { name: "7 days" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await expect(page.getByRole("region", { name: "Usage by model" })).toBeVisible();
 
-  await page.keyboard.press("KeyL");
-  await expect(page.getByRole("region", { name: "Provider limits" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh all" })).toBeVisible();
+  await page.keyboard.press("Control+Shift+3");
+  await expect(period.getByRole("button", { name: "30 days" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(period.getByRole("button", { name: "7 days" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
 
-  await page.keyboard.press("KeyC");
-  await expect(page.getByRole("region", { name: "Daily usage" })).toBeVisible();
-
-  await page.keyboard.press("Control+Shift+2");
-  await expect(page.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Control+Shift+1");
+  await expect(period.getByRole("button", { name: "Today" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: /^(Rescan|Scanning…)$/ })).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "Start a new thread" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^(Start a new thread|What do you want done\?)$/ }),
+  ).toBeVisible();
 });
 
 test("finds text in a thread and reclaims space from maintenance", async ({ page }, info) => {

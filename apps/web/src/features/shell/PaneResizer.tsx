@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-export const SIDEBAR_BOUNDS = { min: 220, max: 420, initial: 280 } as const;
+export const SIDEBAR_BOUNDS = { min: 220, max: 420, initial: 288 } as const;
 export const PANEL_BOUNDS = { min: 320, max: 680, initial: 440 } as const;
 
 const SIDEBAR_KEY = "chorus.sidebarWidth";

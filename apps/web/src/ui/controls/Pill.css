@@ -1,62 +1,56 @@
+/* Picker pill: 32 high, surface with an inset hairline (LEDGER: picker pill) */
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-3);
-  height: var(--h-control);
-  padding: 0 var(--sp-4);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-2);
-  font-weight: var(--fw-medium);
-  line-height: 1;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  font: var(--text-small);
   white-space: nowrap;
   transition:
-    background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    scale var(--dur-instant) var(--ease-out);
+    background var(--dur-hover) var(--ease-out-soft),
+    scale var(--dur-press) var(--ease-out-soft);
 }
 
-.pill:hover {
-  background: var(--surface-3);
-  border-color: var(--line-strong);
+.pill:is(:hover, .is-hover),
+.pill[aria-expanded="true"] {
+  background: var(--blue-tint);
 }
 
-.pill:active {
+.pill:is(:active, .is-active) {
   scale: var(--press-scale);
 }
 
-.pill[aria-expanded="true"] {
-  background: var(--surface-4);
-  border-color: var(--line-strong);
+.pill .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .pill__sub {
-  color: var(--text-2);
-  font-weight: var(--fw-regular);
+  color: var(--ink-2);
 }
 
 .pill--plan {
-  color: var(--accent-text);
-  border-color: var(--accent-line);
-  background: var(--accent-subtle);
+  background: var(--blue-tint);
+  box-shadow: none;
+  color: var(--blue-ink);
 }
 
 .pill--full {
+  background: var(--warning-tint);
+  box-shadow: none;
   color: var(--warning);
-  border-color: var(--warning-line);
-  background: var(--warning-subtle);
-}
-
-.pill .icon:last-child {
-  color: var(--text-3);
 }
 
 .pill:disabled {
-  border-color: var(--line);
-  color: var(--text-disabled);
-  background: var(--surface-1);
+  background: var(--paper-2);
+  box-shadow: none;
+  color: var(--ink-4);
   cursor: not-allowed;
   scale: 1;
 }
@@ -64,5 +58,11 @@
 @media (max-width: 819px) {
   .pill {
     min-height: var(--h-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .pill {
+    border: 1px solid ButtonText;
   }
 }

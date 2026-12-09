@@ -7,16 +7,20 @@ import type {
   ToolDisplayMode,
   TurnItem,
 } from "@chorus/core";
+import { useId, useState, type ReactNode } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { Button } from "@/ui/controls/Button";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
+import { DotCharacter } from "@/ui/display/DotCharacter";
 import { Icon } from "@/ui/icons/Icon";
 
+import { EditedFiles } from "./EditedFiles";
 import { RequestCard } from "./RequestCard";
-import { isQuietTool, topLevel, type RunGroup } from "./transcript";
+import { topLevel, type RunGroup } from "./transcript";
 import { TranscriptItem } from "./TranscriptItem";
 import { visibleAgentItems } from "./toolDisplay";
+import { Voice } from "./Voice";
+import { isWorkItem, runSeconds, workSummary } from "./workLog";
 
 function resolveRunProvider(
   providers: readonly ProviderEntry[] | undefined,
@@ -30,20 +34,41 @@ function resolveRunProvider(
   );
 }
 
-type Segment = { kind: "tools"; entries: ThreadItem[] } | { kind: "single"; entry: ThreadItem };
+/** A stretch of steps that folds into one work log, or an item that stands on its own. */
+type Segment = { kind: "work"; entries: ThreadItem[] } | { kind: "single"; entry: ThreadItem };
 
-function segmentAgentItems(entries: readonly ThreadItem[]): Segment[] {
+function isResolved(item: TurnItem, requestsById: ReadonlyMap<string, RequestState>): boolean {
+  if (item.type !== "request") return false;
+  const state = requestsById.get(item.requestId);
+  return state !== undefined && state.status !== "open";
+}
+
+/**
+ * Folds consecutive steps (tool calls, commands, file edits and the receipts of answered requests)
+ * into one stretch. A request that is still open lives in the dock, not in the transcript. A
+ * stretch with only receipts in it is not work, so its receipts stand alone.
+ */
+function segmentAgentItems(
+  entries: readonly ThreadItem[],
+  requestsById: ReadonlyMap<string, RequestState>,
+): Segment[] {
   const segments: Segment[] = [];
   for (const entry of entries) {
-    if (isQuietTool(entry.item)) {
+    const resolved = isResolved(entry.item, requestsById);
+    if (entry.item.type === "request" && !resolved) continue;
+    if (isWorkItem(entry.item) || resolved) {
       const last = segments.at(-1);
-      if (last?.kind === "tools") last.entries.push(entry);
-      else segments.push({ kind: "tools", entries: [entry] });
+      if (last?.kind === "work") last.entries.push(entry);
+      else segments.push({ kind: "work", entries: [entry] });
     } else {
       segments.push({ kind: "single", entry });
     }
   }
-  return segments;
+  return segments.flatMap((segment): Segment[] =>
+    segment.kind === "work" && !segment.entries.some((entry) => isWorkItem(entry.item))
+      ? segment.entries.map((entry): Segment => ({ kind: "single", entry }))
+      : [segment],
+  );
 }
 
 /**
@@ -64,6 +89,40 @@ function userMessageEntries(group: RunGroup, visibleItems: readonly ThreadItem[]
     attachments,
   };
   return [{ runId: group.run.id, item }];
+}
+
+/** One line that says what the agent did and opens to one line per step. Open until closed. */
+function WorkLog({
+  summary,
+  files,
+  children,
+}: {
+  summary: string;
+  files: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  const panelId = useId();
+  return (
+    <>
+      <button
+        type="button"
+        className="worklog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <Icon name="chevron-down" />
+        {summary}
+      </button>
+      {open && (
+        <div className="tools" id={panelId}>
+          {children}
+        </div>
+      )}
+      {files}
+    </>
+  );
 }
 
 /** One run: the person's message, then what the agent did, with nested subagents & grouped tools. */
@@ -99,7 +158,9 @@ export function RunBlock({
     visibleItems.filter((entry) => entry.item.type !== "user_message"),
     toolDisplay,
   );
-  const segments = segmentAgentItems(agentItems);
+  const segments = segmentAgentItems(agentItems, requestsById);
+  const stretches = segments.filter((segment) => segment.kind === "work").length;
+  const seconds = stretches === 1 && !running ? runSeconds(group.run) : null;
   const runProvider = resolveRunProvider(providers, group.run.model, fallbackProvider);
   const inlineRequestIds = new Set(
     group.items
@@ -120,66 +181,49 @@ export function RunBlock({
         <TranscriptItem item={entry.item} key={entry.item.id} />
       ))}
 
-      {(agentItems.length > 0 || group.run.checkpointRef !== null) && (
-        <div className="run__meta">
-          {agentItems.length > 0 && runProvider && (
-            <div className="run__agent">
-              <ProviderBadge {...badgeForProfile(runProvider.profile)} model={modelLabel} />
-            </div>
-          )}
-          {group.run.checkpointRef !== null && (
-            <Button
-              variant="ghost"
-              icon="rotate-ccw"
-              className="run__revert"
-              disabled={busy}
-              title={
-                busy
-                  ? "Wait for the current turn to finish before reverting"
-                  : `Revert workspace to before turn ${group.run.ordinal}`
-              }
-              onClick={() => onRevert(group.run)}
-            >
-              Revert to before this turn
-            </Button>
+      {(agentItems.length > 0 || running) && (
+        <div className="turn__who">
+          {runProvider && <Voice profile={runProvider.profile} size={24} />}
+          <span title={modelLabel}>{runProvider?.profile.label ?? "Agent"}</span>
+          {running && (
+            <span className="turn__working" role="status" aria-label="Agent is working">
+              <DotCharacter sprite="uriel" state="speaking" size={16} decorative />
+            </span>
           )}
         </div>
       )}
 
-      {agentItems.length === 0 && running && (
-        <div className="thinking" role="status" aria-label="Agent is working">
-          <span className="eq" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span>Working…</span>
-        </div>
-      )}
-
-      {segments.map((segment, index) =>
-        segment.kind === "tools" ? (
-          <div className="tools" key={"tools-" + (segment.entries[0]?.item.id ?? index)}>
+      {segments.map((segment) =>
+        segment.kind === "work" ? (
+          <WorkLog
+            key={"work-" + (segment.entries[0]?.item.id ?? "")}
+            summary={workSummary(segment.entries, seconds)}
+            files={segment.entries.map((entry) =>
+              entry.item.type === "file_change" ? (
+                <EditedFiles key={entry.item.id} item={entry.item} onOpenPanel={onOpenPanel} />
+              ) : null,
+            )}
+          >
             {segment.entries.map((entry) => (
               <TranscriptItem
                 key={entry.item.id}
                 item={entry.item}
                 allItems={group.items}
                 threadId={threadId}
+                step
                 toolDisplay={toolDisplay}
                 requestsById={requestsById}
                 onOpenPanel={onOpenPanel}
                 onStop={onStop}
               />
             ))}
-          </div>
+          </WorkLog>
         ) : (
           <TranscriptItem
             key={segment.entry.item.id}
             item={segment.entry.item}
             allItems={group.items}
             threadId={threadId}
-            standaloneTool
             toolDisplay={toolDisplay}
             requestsById={requestsById}
             onOpenPanel={onOpenPanel}
@@ -196,6 +240,25 @@ export function RunBlock({
         <div className="notice notice--danger" role="alert">
           <Icon name="circle-x" />
           <p>{group.run.failure.message}</p>
+        </div>
+      )}
+
+      {group.run.checkpointRef !== null && (
+        <div className="turn__next">
+          <Button
+            variant="ghost"
+            icon="rotate-ccw"
+            className="btn--chip"
+            disabled={busy}
+            title={
+              busy
+                ? "Wait for the current turn to finish before reverting"
+                : `Revert workspace to before turn ${group.run.ordinal}`
+            }
+            onClick={() => onRevert(group.run)}
+          >
+            Revert to before this turn
+          </Button>
         </div>
       )}
     </section>

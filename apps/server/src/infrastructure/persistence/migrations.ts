@@ -166,6 +166,98 @@ export const MIGRATIONS: readonly string[] = [
   `
   CREATE INDEX human_questions_by_run ON human_questions (workflow_run_id, status, created_at);
   `,
+  `
+  CREATE TABLE external_usage (
+    source TEXT NOT NULL,
+    message_key TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    model TEXT NOT NULL,
+    project_path TEXT,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    cache_write_tokens INTEGER NOT NULL,
+    reasoning_tokens INTEGER NOT NULL,
+    reported_cost_usd REAL,
+    started_by_chorus INTEGER NOT NULL,
+    PRIMARY KEY (source, message_key)
+  );
+  CREATE INDEX external_usage_by_time ON external_usage (at);
+
+  CREATE TABLE external_usage_files (
+    source TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ms REAL NOT NULL,
+    offset INTEGER NOT NULL,
+    carry TEXT,
+    PRIMARY KEY (source, path)
+  );
+  `,
+  `
+  CREATE TABLE provider_sessions (
+    source TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    PRIMARY KEY (source, session_id)
+  );
+  CREATE INDEX provider_sessions_by_time ON provider_sessions (first_seen_at);
+
+  CREATE TABLE backends (
+    id TEXT PRIMARY KEY,
+    cli TEXT NOT NULL,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    max_context_length INTEGER,
+    options TEXT NOT NULL,
+    token_cipher TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX backends_by_created ON backends (created_at);
+
+  CREATE TABLE backend_selections (
+    cli TEXT PRIMARY KEY,
+    mode TEXT NOT NULL,
+    backend_id TEXT,
+    official_snapshot TEXT,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE timers (
+    id TEXT PRIMARY KEY,
+    message TEXT NOT NULL,
+    targets TEXT NOT NULL,
+    "trigger" TEXT NOT NULL,
+    state TEXT NOT NULL,
+    fire_at TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    deliveries TEXT NOT NULL,
+    error TEXT
+  );
+  CREATE INDEX timers_by_created ON timers (created_at);
+  `,
+  `
+  CREATE TABLE councils (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    state_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX councils_by_created ON councils (created_at);
+
+  CREATE TABLE council_events (
+    council_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    event_json TEXT NOT NULL,
+    PRIMARY KEY (council_id, seq)
+  );
+  `,
 ];
 
 export function readSchemaVersion(db: DatabaseSync): number {

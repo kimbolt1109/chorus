@@ -1,16 +1,20 @@
-﻿import type { Preferences, Thread, ThreadSnapshot, Topic } from "@chorus/core";
+﻿import type { Preferences, TeamSnapshot, Thread, ThreadSnapshot, Topic } from "@chorus/core";
 import { DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
+import { demoBackendCall } from "./demoBackends";
+import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
-import { demoUsageHistory } from "./demoUsage";
+import { demoTimersCall } from "./demoTimers";
+import { demoTodayCall } from "./demoToday";
+import { demoUsageHistory, demoUsageRange, demoUsageSummary } from "./demoUsage";
 
 export function createDemoSocket() {
   const { shell, teams } = createDemoData();
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
-  let preferences: Preferences = { ...DEFAULT_PREFERENCES };
+  let preferences: Preferences = { ...DEFAULT_PREFERENCES, ...demoCouncilPreferences() };
   let terminalCounter = 0;
   let commitCounter = 1;
   const threads = new Map<string, ThreadSnapshot>();
@@ -42,6 +46,7 @@ export function createDemoSocket() {
           const result = demoCall(frame.method, frame.params, {
             shell,
             threads,
+            teams,
             getPreferences: () => preferences,
             setPreferences: (next) => {
               preferences = next;
@@ -78,7 +83,7 @@ export function createDemoSocket() {
               t: "out",
               sub: frame.id,
               mode: "replace",
-              text: "Chorus demo shell (read-only)\r\nC:\\work\\chorus> ",
+              text: "Uriel demo shell (read-only)\r\nC:\\work\\chorus> ",
             });
             break;
           }
@@ -117,6 +122,7 @@ const DEMO_ENTRIES: readonly { path: string; kind: "file" | "dir" }[] = [
 interface DemoState {
   shell: ReturnType<typeof createDemoData>["shell"];
   threads: Map<string, ThreadSnapshot>;
+  teams: TeamSnapshot[];
   getPreferences(): Preferences;
   setPreferences(next: Preferences): void;
   nextTerminalId(): string;
@@ -230,6 +236,10 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
       const range = args.range;
       return demoUsageHistory(range === "24h" || range === "30d" || range === "90d" ? range : "7d");
     }
+    case "usage.summary":
+      return demoUsageSummary(demoUsageRange(args.range));
+    case "usage.rescan":
+      return { running: false, lastFinishedAt: new Date().toISOString() };
     case "maintenance.diagnostics":
       return {
         uptimeSeconds: 0,
@@ -254,7 +264,12 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
     case "maintenance.stopChild":
       return { ok: true };
     default:
-      return undefined;
+      return (
+        demoCouncilCall(method, args, state.shell) ??
+        demoBackendCall(method, args) ??
+        demoTimersCall(method, args, state.shell) ??
+        demoTodayCall(method, args, state)
+      );
   }
 }
 

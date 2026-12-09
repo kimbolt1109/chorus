@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 
 import {
   TeamEventSchema,
@@ -295,6 +296,7 @@ export async function startPipelineHarness(
         env: hermeticEnv(),
       },
       adapterFactory,
+      homeDir: join(dataDir, "home"),
       startBackgroundWork,
     });
     app.server.listen(0, "127.0.0.1");

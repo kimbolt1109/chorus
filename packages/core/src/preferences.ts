@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { GroupSchema } from "./orchestration/groups.js";
 import { PermissionModeSchema } from "./provider/permissionModes.js";
 import { TeamOptionsSchema } from "./team/teamModel.js";
 
@@ -7,6 +8,8 @@ export const ModelPriceSchema = z.object({
   inputPerMillion: z.number().nonnegative(),
   outputPerMillion: z.number().nonnegative(),
   cachedInputPerMillion: z.number().nonnegative().default(0),
+  /** Price of writing to the cache. When absent, the input price is used. */
+  cacheWritePerMillion: z.number().nonnegative().optional(),
 });
 export type ModelPrice = z.infer<typeof ModelPriceSchema>;
 
@@ -49,10 +52,13 @@ export const PreferencesSchema = z.object({
   autoSettleDays: z.number().int().min(0).max(365).default(7),
   keepThreadsWithPr: z.boolean().default(true),
   boringSidebar: z.boolean().default(false),
-  workingSection: z.boolean().default(true),
+  workingSection: z.boolean().default(false),
   performanceProfile: PerformanceProfileSchema.default("balanced"),
   usageRetentionDays: z.number().int().min(1).max(365).default(92),
   customPrices: z.record(z.string(), ModelPriceSchema).default({}),
+  /** Saved model groups used by Council, Fugu, and Team runs. */
+  groups: z.array(GroupSchema).default([]),
+  defaultGroupId: z.string().min(1).nullable().default(null),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
@@ -81,6 +87,8 @@ export const PreferencesPatchSchema = z
     performanceProfile: fields.performanceProfile.unwrap(),
     usageRetentionDays: fields.usageRetentionDays.unwrap(),
     customPrices: fields.customPrices.unwrap(),
+    groups: fields.groups.unwrap(),
+    defaultGroupId: fields.defaultGroupId.unwrap(),
   })
   .partial();
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
@@ -105,8 +113,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   autoSettleDays: 7,
   keepThreadsWithPr: true,
   boringSidebar: false,
-  workingSection: true,
+  workingSection: false,
   performanceProfile: "balanced",
   usageRetentionDays: 92,
   customPrices: {},
+  groups: [],
+  defaultGroupId: null,
 };

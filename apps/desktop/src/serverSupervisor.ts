@@ -186,7 +186,7 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
       while (Date.now() < deadline) {
         if (stopping) throw new Error("Server startup aborted because supervisor was stopped");
         if (status.spawnError !== null) {
-          throw new Error(`Failed to spawn Chorus server: ${status.spawnError.message}`);
+          throw new Error(`Failed to spawn Uriel server: ${status.spawnError.message}`);
         }
         if (status.earlyExit !== null) {
           throw formatCrashError(status.earlyExit.code, status.earlyExit.signal, stderrTail);
@@ -268,7 +268,7 @@ function formatCrashError(
   const reason = signal !== null ? `signal ${signal}` : `code ${String(code)}`;
   const detail = stderr.trim();
   const suffix = detail.length > 0 ? `\n${detail}` : "";
-  return new Error(`Chorus server exited before becoming healthy (${reason})${suffix}`);
+  return new Error(`Uriel server exited before becoming healthy (${reason})${suffix}`);
 }
 
 function formatTimeoutError(timeoutMs: number, port: number | null, stderr: string): Error {
@@ -276,6 +276,6 @@ function formatTimeoutError(timeoutMs: number, port: number | null, stderr: stri
   const detail = stderr.trim();
   const suffix = detail.length > 0 ? `\n${detail}` : "";
   return new Error(
-    `Chorus server did not become healthy on ${portLabel} within ${timeoutMs}ms${suffix}`,
+    `Uriel server did not become healthy on ${portLabel} within ${timeoutMs}ms${suffix}`,
   );
 }

@@ -426,7 +426,6 @@ export function PlanGate({
           </Button>
           <Button
             variant="primary"
-            size="lg"
             icon="check"
             aria-keyshortcuts={`${platformModifier()}+Enter`}
             disabled={busy || activePlan === null}

@@ -125,7 +125,7 @@ export class TeamPersistence {
   }
 
   postSystem(runId: string, text: string, to = "all"): TeamMessage {
-    return this.postMessage(runId, { role: "system", label: "Chorus", threadId: null }, to, text);
+    return this.postMessage(runId, { role: "system", label: "Uriel", threadId: null }, to, text);
   }
 
   /**
@@ -510,6 +510,9 @@ function defaultModelForKind(kind: ProviderEntry["profile"]["kind"]): string {
     case "codex":
       return "gpt-5";
     case "acp":
+    case "qwen":
+    case "hermes":
+    case "tui":
       return "default";
     case "replay":
       return "replay-fast";

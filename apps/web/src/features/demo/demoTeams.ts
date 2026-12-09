@@ -43,7 +43,7 @@ export function demoTeams(at: (offset: number) => string): TeamSnapshot[] {
         planned: {
           id: taskId,
           title,
-          brief: title + " in the Chorus workspace.",
+          brief: title + " in the Uriel workspace.",
           dependsOn: [],
           area: [],
           kind: "implement",

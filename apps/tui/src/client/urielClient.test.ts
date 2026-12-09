@@ -1,0 +1,292 @@
+import type { OpenAiChatResponse } from "@chorus/core";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  buildWebSocketUrl,
+  createUrielClient,
+  UrielHttpError,
+  UrielRpcError,
+  type WebSocketLike,
+} from "./urielClient.js";
+
+class FakeSocket implements WebSocketLike {
+  readyState = 0;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: WebSocket["onerror"] = null;
+  readonly sent: string[] = [];
+  closedWith: { code?: number; reason?: string } | null = null;
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.closedWith = { code, reason };
+    this.readyState = 3;
+    this.onclose?.({ code: code ?? 1000, reason: reason ?? "" } as CloseEvent);
+  }
+
+  emitOpen(): void {
+    this.readyState = 1;
+    this.onopen?.({} as Event);
+  }
+
+  emitMessage(frame: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent);
+  }
+
+  emitClose(code = 1006, reason = "dropped"): void {
+    this.readyState = 3;
+    this.onclose?.({ code, reason } as CloseEvent);
+  }
+}
+
+describe("buildWebSocketUrl", () => {
+  it("converts http/https to ws/wss and appends token query param", () => {
+    expect(buildWebSocketUrl("http://127.0.0.1:4317", "tok-1")).toBe(
+      "ws://127.0.0.1:4317/ws?token=tok-1",
+    );
+    expect(buildWebSocketUrl("https://uriel.example/sub/", null)).toBe(
+      "wss://uriel.example/sub/ws",
+    );
+  });
+});
+
+describe("createUrielClient WebSocket RPC and subscriptions", () => {
+  it("connects to /ws?token=... and resolves JSON-RPC requests", async () => {
+    const socket = new FakeSocket();
+    const createWebSocket = vi.fn(() => socket);
+    const client = createUrielClient({
+      serverUrl: "http://127.0.0.1:4317",
+      sessionToken: "secret-abc",
+      createWebSocket,
+    });
+
+    const connectTask = client.connect();
+    expect(createWebSocket).toHaveBeenCalledWith("ws://127.0.0.1:4317/ws?token=secret-abc");
+    socket.emitOpen();
+    await connectTask;
+    expect(client.state).toBe("open");
+
+    const reqPromise = client.request("threads.respond", {
+      threadId: "t-1",
+      requestId: "r-1",
+      decision: { type: "decline" },
+    });
+    const sentFrame = JSON.parse(socket.sent[0] ?? "{}") as {
+      t: string;
+      id: number;
+      method: string;
+    };
+    expect(sentFrame.t).toBe("req");
+    expect(sentFrame.method).toBe("threads.respond");
+
+    socket.emitMessage({ t: "res", id: sentFrame.id, ok: true, result: { ok: true } });
+    await expect(reqPromise).resolves.toEqual({ ok: true });
+    client.close();
+  });
+
+  it("rejects RPC requests on server err frame and unauthorized close", async () => {
+    const socket = new FakeSocket();
+    const client = createUrielClient({
+      serverUrl: "http://127.0.0.1:4317",
+      sessionToken: "bad",
+      createWebSocket: () => socket,
+    });
+
+    const connectTask = client.connect();
+    socket.emitClose(4401, "unauthorized");
+    await expect(connectTask).rejects.toBeInstanceOf(UrielRpcError);
+    expect(client.state).toBe("unauthorized");
+
+    const socket2 = new FakeSocket();
+    const client2 = createUrielClient({
+      serverUrl: "http://127.0.0.1:4317",
+      sessionToken: "ok",
+      createWebSocket: () => socket2,
+    });
+    const p2 = client2.connect();
+    socket2.emitOpen();
+    await p2;
+
+    const failed = client2.request("threads.interrupt", { threadId: "missing" });
+    const req = JSON.parse(socket2.sent[0] ?? "{}") as { id: number };
+    socket2.emitMessage({
+      t: "err",
+      id: req.id,
+      error: { code: "not_found", message: "Thread missing" },
+    });
+    await expect(failed).rejects.toThrow("Thread missing");
+    client2.close();
+  });
+
+  it("handles shell, thread, and team subscriptions with deduplicated seq and unsubscribe", async () => {
+    const socket = new FakeSocket();
+    const client = createUrielClient({
+      serverUrl: "http://127.0.0.1:4317",
+      sessionToken: null,
+      createWebSocket: () => socket,
+    });
+    const p = client.connect();
+    socket.emitOpen();
+    await p;
+
+    const snapshots: unknown[] = [];
+    const events: unknown[] = [];
+    const synced: number[] = [];
+
+    const unsubShell = client.subscribe(
+      { kind: "shell" },
+      {
+        onSnapshot: (data) => snapshots.push(data),
+        onEvent: (event) => events.push(event),
+        onSync: (seq) => synced.push(seq),
+      },
+    );
+    const subFrame = JSON.parse(socket.sent[0] ?? "{}") as {
+      t: string;
+      id: number;
+      topic: { kind: string };
+    };
+    expect(subFrame.t).toBe("sub");
+    expect(subFrame.topic).toEqual({ kind: "shell" });
+
+    // Events before snapshot are ignored.
+    socket.emitMessage({ t: "ev", sub: subFrame.id, seq: 1, event: { type: "ignored" } });
+    expect(events).toHaveLength(0);
+
+    socket.emitMessage({ t: "snap", sub: subFrame.id, seq: 5, data: { threads: [] } });
+    socket.emitMessage({ t: "ev", sub: subFrame.id, seq: 5, event: { type: "duplicate" } });
+    socket.emitMessage({ t: "ev", sub: subFrame.id, seq: 6, event: { type: "thread.upserted" } });
+    socket.emitMessage({ t: "sync", sub: subFrame.id, seq: 6 });
+
+    expect(snapshots).toEqual([{ threads: [] }]);
+    expect(events).toEqual([{ type: "thread.upserted" }]);
+    expect(synced).toEqual([6]);
+
+    unsubShell();
+    const unsubFrame = JSON.parse(socket.sent[1] ?? "{}") as { t: string; id: number };
+    expect(unsubFrame).toEqual({ t: "unsub", id: subFrame.id });
+
+    // Overflow triggers transparent resubscribe with afterSeq: null.
+    const unsubTeam = client.subscribe(
+      { kind: "team", runId: "run-1" },
+      {
+        onSnapshot: () => {},
+        onEvent: () => {},
+      },
+    );
+    const teamSub = JSON.parse(socket.sent[2] ?? "{}") as { id: number };
+    socket.emitMessage({ t: "subend", sub: teamSub.id, reason: "overflow" });
+    const resub = JSON.parse(socket.sent[3] ?? "{}") as {
+      t: string;
+      afterSeq: number | null;
+      topic: unknown;
+    };
+    expect(resub.t).toBe("sub");
+    expect(resub.afterSeq).toBeNull();
+    expect(resub.topic).toEqual({ kind: "team", runId: "run-1" });
+
+    unsubTeam();
+    client.close();
+  });
+});
+
+describe("createUrielClient HTTP helpers", () => {
+  it("calls /api/health, /v1/models, and /v1/chat/completions with bearer auth", async () => {
+    const completion: OpenAiChatResponse = {
+      id: "chatcmpl-1",
+      object: "chat.completion",
+      created: 1700000000,
+      model: "uriel/fugu",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Use WAL mode." },
+          finish_reason: "stop",
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      uriel_meta: {
+        councilId: "c-1",
+        format: "fugu",
+        agreement: "unanimous",
+        confidence: "high",
+        voicesParticipated: 3,
+        verificationPassed: true,
+      },
+    };
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      expect((init?.headers as Record<string, string>)?.authorization).toBe("Bearer tok-99");
+      if (url.endsWith("/api/health")) {
+        return new Response(JSON.stringify({ ok: true, protocol: 1 }), { status: 200 });
+      }
+      if (url.endsWith("/v1/models")) {
+        return new Response(
+          JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "uriel/fugu",
+                object: "model",
+                created: 1700000000,
+                owned_by: "uriel",
+                description: "Sakana Fugu multi-agent synthesis",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/v1/chat/completions")) {
+        return new Response(JSON.stringify(completion), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { code: "not_found", message: "missing" } }), {
+        status: 404,
+      });
+    });
+
+    const client = createUrielClient({
+      serverUrl: "http://127.0.0.1:4317",
+      sessionToken: "tok-99",
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    await expect(client.health()).resolves.toEqual({ ok: true, protocol: 1 });
+    await expect(client.listOpenAiModels()).resolves.toHaveLength(1);
+    const result = await client.runFuguCompletion({
+      model: "uriel/fugu",
+      messages: [{ role: "user", content: "SQLite WAL?" }],
+      stream: false,
+    });
+    expect(result.uriel_meta?.agreement).toBe("unanimous");
+    expect(result.choices[0]?.message.content).toBe("Use WAL mode.");
+  });
+
+  it("throws UrielHttpError on non-2xx responses", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { code: "unauthorized", message: "Bad token" } }), {
+          status: 401,
+          statusText: "Unauthorized",
+        }),
+    );
+
+    const client = createUrielClient({
+      serverUrl: "http://127.0.0.1:4317",
+      sessionToken: null,
+      fetch: fetchMock as unknown as typeof globalThis.fetch,
+    });
+
+    await expect(client.health()).rejects.toMatchObject({
+      name: "UrielHttpError",
+      status: 401,
+      code: "unauthorized",
+      message: "Bad token",
+    } satisfies Partial<UrielHttpError>);
+  });
+});

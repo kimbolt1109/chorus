@@ -1,5 +1,6 @@
-import type { ClientFrame, UsageHistory } from "@chorus/core";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ClientFrame, UsageSummary, UsageSummaryRange } from "@chorus/core";
+import { emptyUsageAmounts } from "@chorus/core";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,45 +13,100 @@ import { UsageView } from "./UsageView";
 
 type Request = Extract<ClientFrame, { t: "req" }>;
 
-const HISTORY: UsageHistory = {
-  range: "7d",
-  totalTurns: 12,
-  totalInputTokens: 240_000,
-  totalOutputTokens: 60_000,
-  totalCachedInputTokens: 180_000,
-  cacheHitRate: 0.75,
-  estimatedCostUsd: 4.25,
-  byModel: [
-    {
-      profileId: "claude",
-      providerKind: "claude",
-      model: "opus-5.5",
-      turns: 12,
-      inputTokens: 240_000,
-      outputTokens: 60_000,
-      cachedInputTokens: 180_000,
-      estimatedCostUsd: 4.25,
-    },
-  ],
-  byDay: [
-    {
-      day: "2026-12-05",
-      turns: 5,
-      inputTokens: 100_000,
-      outputTokens: 20_000,
-      cachedInputTokens: 70_000,
-      estimatedCostUsd: 2,
-    },
-    {
-      day: "2026-12-06",
-      turns: 7,
-      inputTokens: 140_000,
-      outputTokens: 40_000,
-      cachedInputTokens: 110_000,
-      estimatedCostUsd: 2.25,
-    },
-  ],
-};
+const NOW = Date.now();
+
+function summaryFixture(range: UsageSummaryRange = "7d"): UsageSummary {
+  const claude = {
+    ...emptyUsageAmounts(),
+    inputTokens: 160_000,
+    outputTokens: 40_000,
+    cacheReadTokens: 560_000,
+    cacheWriteTokens: 40_000,
+    totalTokens: 800_000,
+    valueUsd: 12.5,
+  };
+  const antigravity = {
+    ...emptyUsageAmounts(),
+    inputTokens: 40_000,
+    outputTokens: 10_000,
+    cacheReadTokens: 140_000,
+    cacheWriteTokens: 10_000,
+    totalTokens: 200_000,
+  };
+  const totals = {
+    ...emptyUsageAmounts(),
+    inputTokens: 200_000,
+    outputTokens: 50_000,
+    cacheReadTokens: 700_000,
+    cacheWriteTokens: 50_000,
+    totalTokens: 1_000_000,
+    valueUsd: 12.5,
+    sessions: 14,
+    activeDays: 2,
+    viaChorus: { ...emptyUsageAmounts(), totalTokens: 250_000 },
+  };
+  const coverage = {
+    since: null,
+    lastReadAt: new Date(NOW - 120_000).toISOString(),
+    viaChorusExactSince: null,
+    note: null,
+  };
+  return {
+    range,
+    generatedAt: new Date(NOW).toISOString(),
+    totals,
+    bySource: [
+      {
+        source: "claude_code",
+        amounts: claude,
+        viaChorus: { ...emptyUsageAmounts(), totalTokens: 200_000 },
+        sessions: 10,
+        coverage: { ...coverage, detail: "per_message" },
+      },
+      {
+        source: "antigravity",
+        amounts: antigravity,
+        viaChorus: antigravity,
+        sessions: 4,
+        coverage: {
+          ...coverage,
+          lastReadAt: null,
+          detail: "chorus_only",
+          note: "Keeps no records: only what ran through Uriel.",
+        },
+      },
+    ],
+    byDay: [
+      { date: "2026-12-08", bySource: { claude_code: claude } },
+      { date: "2026-12-09", bySource: { claude_code: { ...claude, totalTokens: 200_000 } } },
+    ],
+    byModel: [
+      { source: "claude_code", model: "claude-opus-4-5", amounts: claude },
+      { source: "antigravity", model: "gemini-4-neon-high", amounts: antigravity },
+    ],
+    byProject: [
+      {
+        path: "C:/work/chorus",
+        projectId: "chorus",
+        amounts: totals,
+      },
+    ],
+    unpricedModels: ["gemini-4-neon-high"],
+    scan: { running: false, lastFinishedAt: new Date(NOW - 120_000).toISOString() },
+  };
+}
+
+function emptySummary(range: UsageSummaryRange): UsageSummary {
+  return {
+    ...summaryFixture(range),
+    totals: { ...emptyUsageAmounts(), sessions: 0, activeDays: 0, viaChorus: emptyUsageAmounts() },
+    bySource: [],
+    byDay: [],
+    byModel: [],
+    byProject: [],
+    unpricedModels: [],
+  };
+}
 
 async function mountUsage() {
   const fixture = rpcFixture();
@@ -66,13 +122,28 @@ async function mountUsage() {
   await act(async () => {
     fixture.socket().open();
   });
-  const last = fixture.frames
-    .filter((frame): frame is Request => frame.t === "req" && frame.method === "usage.history")
+  await respondToLatest(fixture, "usage.summary", summaryFixture("7d"));
+  return { ...fixture, user: userEvent.setup() };
+}
+
+async function respondToLatest(
+  rig: ReturnType<typeof rpcFixture>,
+  method: string,
+  result: unknown,
+) {
+  const last = rig.frames
+    .filter((frame): frame is Request => frame.t === "req" && frame.method === method)
     .at(-1);
   await act(async () => {
-    if (last) fixture.socket().receive({ t: "res", id: last.id, ok: true, result: HISTORY });
+    if (last) rig.socket().receive({ t: "res", id: last.id, ok: true, result });
   });
-  return { ...fixture, user: userEvent.setup() };
+  return last;
+}
+
+function requestsFor(rig: ReturnType<typeof rpcFixture>, method: string): Request[] {
+  return rig.frames.filter(
+    (frame): frame is Request => frame.t === "req" && frame.method === method,
+  );
 }
 
 beforeEach(() => {
@@ -95,63 +166,67 @@ afterEach(() => {
 });
 
 describe("UsageView", () => {
-  it("renders the KPIs and daily chart for the selected range", async () => {
+  it("shows the total, its value at API prices and the share through Uriel", async () => {
     await mountUsage();
-    expect(await screen.findByText("Estimated cost")).toBeTruthy();
-    expect(screen.getByText("$4.25")).toBeTruthy();
-    expect(screen.getByText("Cache hit rate")).toBeTruthy();
-    expect(screen.getByText("75%")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Daily usage" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Usage by model" })).toBeNull();
+    const hero = await screen.findByRole("region", { name: "Everything on this PC" });
+    expect(within(hero).getByText("1,000,000")).toBeTruthy();
+    expect(within(hero).getByText("$12.50")).toBeTruthy();
+    expect(within(hero).getByText("25% through Uriel")).toBeTruthy();
+    expect(within(hero).getByText("14 sessions")).toBeTruthy();
   });
 
-  it("switches tabs from the keyboard: T shows models, L shows limits, C shows the chart", async () => {
+  it("lists each tool with its share through Uriel and the note for one that keeps no records", async () => {
     await mountUsage();
-    await screen.findByText("Estimated cost");
+    const tools = await screen.findByRole("region", { name: "By tool" });
+    expect(within(tools).getByText("25% through Uriel · 10 sessions")).toBeTruthy();
+    expect(within(tools).getByText("Keeps no records: only what ran through Uriel.")).toBeTruthy();
+  });
 
-    act(() => {
-      fireEvent.keyDown(window, { key: "t" });
-    });
-    expect(screen.getByRole("button", { name: /Tokens/ }).getAttribute("aria-pressed")).toBe(
+  it("asks for the range that is picked and marks it as pressed", async () => {
+    const rig = await mountUsage();
+    await screen.findByRole("region", { name: "Everything on this PC" });
+    await rig.user.click(screen.getByRole("button", { name: "30 days" }));
+    const last = requestsFor(rig, "usage.summary").at(-1);
+    expect(last?.params).toEqual({ range: "30d" });
+    await respondToLatest(rig, "usage.summary", summaryFixture("30d"));
+    expect(screen.getByRole("button", { name: "30 days" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
-    expect(screen.getByRole("region", { name: "Usage by model" })).toBeTruthy();
-
-    act(() => {
-      fireEvent.keyDown(window, { key: "l" });
-    });
-    expect(screen.getByRole("region", { name: "Provider limits" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Refresh all" })).toBeTruthy();
-
-    act(() => {
-      fireEvent.keyDown(window, { key: "c" });
-    });
-    expect(screen.getByRole("region", { name: "Daily usage" })).toBeTruthy();
   });
 
-  it("requests the 90d range when the range button is used", async () => {
+  it("opens the price dialog from the set-a-price action of an unpriced model", async () => {
     const rig = await mountUsage();
-    await screen.findByText("Estimated cost");
-    await rig.user.click(screen.getByRole("button", { name: "90d" }));
-    const rangeReq = rig.frames
-      .filter((frame) => frame.t === "req" && frame.method === "usage.history")
-      .at(-1);
-    expect(rangeReq?.t).toBe("req");
-    if (rangeReq?.t === "req") {
-      expect(rangeReq.params).toEqual({ range: "90d" });
-      act(() =>
-        rig.socket().receive({
-          t: "res",
-          id: rangeReq.id,
-          ok: true,
-          result: { ...HISTORY, range: "90d" },
-        }),
-      );
-    }
-    expect(
-      await screen
-        .findByRole("button", { name: "90d" })
-        .then((button) => button.getAttribute("aria-pressed")),
-    ).toBe("true");
+    const action = await screen.findByRole("button", {
+      name: "Set a price for gemini-4-neon-high",
+    });
+    await rig.user.click(action);
+    expect(await screen.findByText("Edit price")).toBeTruthy();
+  });
+
+  it("rescans through usage.rescan and reads the summary again", async () => {
+    const rig = await mountUsage();
+    await screen.findByRole("region", { name: "By tool" });
+    const before = requestsFor(rig, "usage.summary").length;
+    await rig.user.click(screen.getByRole("button", { name: "Rescan" }));
+    const rescan = requestsFor(rig, "usage.rescan").at(-1);
+    expect(rescan?.params).toEqual({});
+    await respondToLatest(rig, "usage.rescan", { running: false, lastFinishedAt: null });
+    expect(requestsFor(rig, "usage.summary").length).toBeGreaterThan(before);
+  });
+
+  it("says so and hides the chart when the range has no records", async () => {
+    const rig = await mountUsage();
+    await screen.findByRole("region", { name: "By tool" });
+    await rig.user.click(screen.getByRole("button", { name: "Today" }));
+    await respondToLatest(rig, "usage.summary", emptySummary("today"));
+    expect(await screen.findByText("No usage recorded in this range.")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /Tokens per day/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "By model" })).toBeNull();
+  });
+
+  it("shows the daily chart with a column for each day that has tokens", async () => {
+    await mountUsage();
+    const chart = await screen.findByRole("img", { name: /Tokens per day for last 7 days/ });
+    expect(chart.children).toHaveLength(2);
   });
 });

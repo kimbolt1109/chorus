@@ -12,6 +12,7 @@ import type {
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
+import type { CouncilServicePort } from "@/domain/council/councilPorts.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { StreamHub } from "@/domain/streams/streamHub.js";
@@ -27,6 +28,7 @@ import {
   readBody,
   sendJson,
 } from "./httpCodec.js";
+import { handleOpenAiGatewayRequest } from "./openaiGatewayRoute.js";
 import { handlePreviewRequest } from "./previewRoutes.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
 import { handleTeamMcpRequest } from "./teamMcpRoute.js";
@@ -65,6 +67,8 @@ export interface HttpServerDeps {
   schedules?: ScheduleServicePort;
   /** Present on a real app; the preview route answers 404 when it is missing. */
   preview?: PreviewServicePort;
+  /** Present on a real app; the OpenAI-compatible gateway (`/v1/*`) answers 404 when it is missing. */
+  council?: CouncilServicePort;
   webhookPolicy?: WebhookPolicy;
   serveStatic?: StaticAssetHandler;
   logger?: Logger;
@@ -218,6 +222,13 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
     const mcpHandled = await handleTeamMcpRequest(req, res, url, deps.teamBridge, logger);
     if (mcpHandled) return;
+
+    const gatewayHandled = await handleOpenAiGatewayRequest(req, res, url, {
+      auth: deps.auth,
+      council: deps.council,
+      logger,
+    });
+    if (gatewayHandled) return;
 
     if ((method === "GET" || method === "HEAD") && deps.serveStatic !== undefined) {
       const served = await deps.serveStatic(url.pathname, res, method);

@@ -1,0 +1,185 @@
+.dot-char {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--dot-char-size, 22px);
+  height: var(--dot-char-size, 22px);
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--dot-char-from), var(--dot-char-to));
+}
+
+.dot-char--xs {
+  --dot-char-size: 18px;
+}
+
+.dot-char--sm {
+  --dot-char-size: 20px;
+}
+
+.dot-char--md {
+  --dot-char-size: 22px;
+}
+
+.dot-char--lg {
+  --dot-char-size: 32px;
+}
+
+.dot-char__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dot-char__dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity var(--dur-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--dur-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.dot-char__dot--body {
+  fill: var(--dot-char-dot);
+}
+
+.dot-char__dot--eye {
+  fill: var(--dot-char-eye);
+}
+
+.dot-char__dot--accent {
+  fill: var(--dot-char-accent, var(--dot-char-eye));
+}
+
+.dot-char[data-state="thinking"] .dot-char__dot--body {
+  animation: dot-char-breathe 1.6s var(--ease-in-out, ease-in-out) infinite;
+}
+
+.dot-char[data-state="thinking"] .dot-char__dot--eye,
+.dot-char[data-state="thinking"] .dot-char__dot--accent {
+  animation: dot-char-blink 1.6s var(--ease-in-out, ease-in-out) infinite;
+}
+
+.dot-char[data-state="speaking"] .dot-char__dot {
+  animation: dot-char-speak 900ms var(--ease-in-out-soft, ease-in-out) infinite alternate;
+}
+
+.dot-char[data-state="speaking"] .dot-char__dot:nth-child(2n) {
+  animation-delay: -300ms;
+}
+
+.dot-char[data-state="speaking"] .dot-char__dot:nth-child(3n) {
+  animation-delay: -600ms;
+}
+
+.dot-char[data-state="needs_you"] {
+  box-shadow:
+    inset 0 0 0 1px rgb(20 27 45 / 0.08),
+    0 0 0 2px var(--warning, #87520a);
+}
+
+.dot-char[data-state="needs_you"] .dot-char__dot--accent {
+  animation: dot-char-pulse 1.2s var(--ease-in-out, ease-in-out) infinite;
+}
+
+.dot-char[data-state="done"] .dot-char__svg {
+  animation: dot-char-settle 240ms var(--ease-out, ease-out) 1;
+}
+
+.dot-char[data-state="error"] {
+  --dot-char-accent: var(--danger, #b82828);
+  box-shadow:
+    inset 0 0 0 1px rgb(20 27 45 / 0.08),
+    0 0 0 2px var(--danger, #b82828);
+}
+
+.dot-char[data-state="error"] .dot-char__svg {
+  animation: dot-char-shake 280ms var(--ease-out, ease-out) 1;
+}
+
+@keyframes dot-char-breathe {
+  0%,
+  100% {
+    opacity: 0.86;
+    transform: scale(0.92);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes dot-char-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  90% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+@keyframes dot-char-speak {
+  from {
+    transform: translateY(0.35px) scale(0.92);
+  }
+
+  to {
+    transform: translateY(-0.35px) scale(1.06);
+  }
+}
+
+@keyframes dot-char-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.9);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes dot-char-settle {
+  0% {
+    transform: scale(0.88);
+  }
+
+  60% {
+    transform: scale(1.06);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes dot-char-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  25% {
+    transform: translateX(-1px);
+  }
+
+  75% {
+    transform: translateX(1px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-char,
+  .dot-char__svg,
+  .dot-char__dot {
+    animation: none;
+    transition: none;
+  }
+}

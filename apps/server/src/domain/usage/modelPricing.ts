@@ -49,6 +49,17 @@ export function priceForModel(
   return PRICE_TABLE.find((entry) => entry.match.test(model))?.price ?? ZERO_PRICE;
 }
 
+/** The price for a model, or null when neither the owner nor the table has one. */
+export function findModelPrice(
+  model: string,
+  providerKind: string,
+  customPrices: Record<string, ModelPrice>,
+): ModelPrice | null {
+  if (Object.hasOwn(customPrices, model)) return customPrices[model] ?? null;
+  if (providerKind === "replay") return ZERO_PRICE;
+  return PRICE_TABLE.find((entry) => entry.match.test(model))?.price ?? null;
+}
+
 /**
  * What one record cost. Cached input is billed at the cache-read rate, so it is taken out of
  * the input tokens instead of being counted twice.

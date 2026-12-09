@@ -45,7 +45,7 @@ async function submitPairing(code: string, deviceName: string): Promise<{ token:
       body: JSON.stringify({ code, deviceName }),
     });
   } catch {
-    throw new Error("Could not reach Chorus. Check that both devices are on the same network.");
+    throw new Error("Could not reach Uriel. Check that both devices are on the same network.");
   }
 
   let payload: PairResponse | null = null;
@@ -66,7 +66,7 @@ async function submitPairing(code: string, deviceName: string): Promise<{ token:
   }
 
   if (typeof payload?.token !== "string" || payload.token.trim() === "") {
-    throw new Error("Chorus returned an unexpected pairing response.");
+    throw new Error("Uriel returned an unexpected pairing response.");
   }
   return { token: payload.token };
 }
@@ -145,7 +145,7 @@ export function PairView({ code: initialCode }: { code?: string }) {
               Pair this device
             </h2>
             <p className="pair__desc">
-              Use the 6-character code shown in Chorus under Settings → Remote access.
+              Use the 6-character code shown in Uriel under Settings → Remote access.
             </p>
           </div>
         </header>
@@ -196,14 +196,7 @@ export function PairView({ code: initialCode }: { code?: string }) {
             </div>
           )}
 
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            block
-            loading={busy}
-            loadingLabel="Pairing…"
-          >
+          <Button type="submit" variant="primary" block loading={busy} loadingLabel="Pairing…">
             Pair device
           </Button>
         </form>

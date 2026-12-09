@@ -15,10 +15,12 @@ import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { Composer } from "./Composer";
+import { modelDisplayName } from "./composerMenus";
 import { oldestOrdinal, mergePages, type HistoryPage } from "./historyPages";
 import { RequestCard } from "./RequestCard";
 import { RunBlock } from "./RunBlock";
 import { ThreadFindBar } from "./ThreadFindBar";
+import { ThreadHeader } from "./ThreadHeader";
 import { groupByRun } from "./transcript";
 import { collectAnnouncements } from "./transcriptAnnouncements";
 import { ThreadIntro } from "./ThreadIntro";
@@ -26,6 +28,7 @@ import { WorkspaceRootContext } from "./useWorkspaceRoot";
 import { threadWorkspaceRoot } from "./workspacePaths";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
 import "./Thread.css";
+import "./ThreadControls.css";
 
 /** How close to the bottom (px) before the view counts as "following" the stream. */
 const FOLLOW_MARGIN_PX = 80;
@@ -243,12 +246,22 @@ export function ThreadView({
 
   return (
     <WorkspaceRootContext.Provider value={workspaceRoot}>
-      <div className="thread">
+      <section className="thread" aria-label="Thread">
         <div className="sr-only" aria-live="polite" role="status">
           {liveAnnouncement}
         </div>
 
         {finding && <ThreadFindBar scroller={scroller} close={() => setFinding(false)} />}
+
+        {thread && (
+          <ThreadHeader
+            title={thread.title}
+            provider={fallbackProvider}
+            modelLabel={modelDisplayName(fallbackProvider, thread.model.model)}
+            mode={thread.mode}
+            branch={thread.worktree?.branch ?? null}
+          />
+        )}
 
         <WorktreeHealthNotice
           threadId={threadId}
@@ -347,31 +360,29 @@ export function ThreadView({
           </div>
         </div>
 
-        {actionError && (
-          <div className="thread__requests">
+        <div className="thread__dock">
+          {actionError && (
             <div className="notice notice--danger" role="alert">
               <Icon name="circle-x" />
               <p>{actionError}</p>
             </div>
-          </div>
-        )}
+          )}
 
-        {openRequests.length > 0 && (
-          <div className="thread__requests" aria-label="Waiting for your answer">
-            {openRequests.map((request, index) => (
-              <RequestCard
-                key={request.request.id}
-                request={request}
-                busy={deciding === request.request.id}
-                allowApproval={!isReadOnlyTeamRole(thread?.team?.role)}
-                enableShortcuts={index === 0}
-                onDecide={(decision) => void decide(request.request.id, decision)}
-              />
-            ))}
-          </div>
-        )}
+          {openRequests.length > 0 && (
+            <div className="thread__requests" role="group" aria-label="Waiting for your answer">
+              {openRequests.map((request, index) => (
+                <RequestCard
+                  key={request.request.id}
+                  request={request}
+                  busy={deciding === request.request.id}
+                  allowApproval={!isReadOnlyTeamRole(thread?.team?.role)}
+                  enableShortcuts={index === 0}
+                  onDecide={(decision) => void decide(request.request.id, decision)}
+                />
+              ))}
+            </div>
+          )}
 
-        <div className="thread__foot">
           {thread && (
             <Composer thread={thread} textareaRef={null} seed={seed} onOpenPanel={onOpenPanel} />
           )}
@@ -401,7 +412,7 @@ export function ThreadView({
             }
           />
         )}
-      </div>
+      </section>
     </WorkspaceRootContext.Provider>
   );
 }

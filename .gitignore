@@ -21,6 +21,13 @@ playwright-report/
 
 # agent worktrees
 .worktrees/
+.claude/worktrees/
 
 # packaged Windows app (pnpm run package:win)
 release/
+
+# Tauri shell: Rust build output, generated schemas and the staged installer resources
+# (pnpm run package:shell)
+apps/shell/src-tauri/target/
+apps/shell/src-tauri/gen/
+apps/shell/src-tauri/resources/

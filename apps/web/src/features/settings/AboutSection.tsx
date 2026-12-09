@@ -3,8 +3,8 @@ import { Icon } from "@/ui/icons/Icon";
 
 import "./About.css";
 
-/** The version bundled into this build; `apps/web/package.json` owns it. */
-export const CHORUS_VERSION = "0.1.0";
+/** The version bundled into this build; `apps/web/package.json` owns it and Vite writes it in. */
+export const APP_VERSION: string = __URIEL_VERSION__;
 
 interface Attribution {
   name: string;
@@ -38,10 +38,22 @@ export const ATTRIBUTIONS: readonly Attribution[] = [
     use: "Pseudo terminals",
   },
   {
+    name: "Tauri",
+    license: "MIT",
+    url: "https://github.com/tauri-apps/tauri",
+    use: "Desktop shell",
+  },
+  {
     name: "Electron",
     license: "MIT",
     url: "https://github.com/electron/electron",
-    use: "Desktop shell",
+    use: "Desktop shell (zip build)",
+  },
+  {
+    name: "Node.js",
+    license: "MIT",
+    url: "https://github.com/nodejs/node",
+    use: "Server runtime",
   },
 ];
 
@@ -55,9 +67,9 @@ export function AboutSection() {
             <Icon name="sparkles" size="lg" />
           </span>
           <div>
-            <h3>Chorus</h3>
+            <h3>Uriel</h3>
             <p className="faint">
-              Version <span className="num">{CHORUS_VERSION}</span>
+              Version <span className="num">{APP_VERSION}</span>
             </p>
           </div>
         </div>

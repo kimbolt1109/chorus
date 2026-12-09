@@ -20,11 +20,11 @@ afterEach(() => {
 
 it("renders the app shell landmark and real quota and progress data in demo mode", async () => {
   demo();
-  expect(screen.getByRole("main", { name: "Chorus" })).toBeTruthy();
+  expect(screen.getByRole("main", { name: "Uriel" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Start a new thread" })).toBeTruthy();
   const meters = await screen.findAllByRole("meter");
   expect(meters.map((meter) => meter.getAttribute("aria-valuenow"))).toEqual(["62", "31", "84"]);
-  expect(await screen.findByText("2 of 7 merged")).toBeTruthy();
+  expect(await screen.findByText("2 of 7")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Replay harness.*Needs approval/ })).toBeTruthy();
 });
 
@@ -65,7 +65,7 @@ it("finds threads by a word-start acronym and follows the selected result with E
 
 it("moves through the palette results and restores focus on Escape", async () => {
   const user = demo();
-  const trigger = screen.getByRole("button", { name: "Search or jump to" });
+  const trigger = screen.getByRole("button", { name: "Search or run a command" });
   await user.click(trigger);
   const search = screen.getByRole("combobox");
   const first = search.getAttribute("aria-activedescendant");
@@ -85,7 +85,7 @@ it("returns to the main pane after a palette navigation on a narrow viewport", a
   const user = demo();
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   await screen.findByRole("link", { name: /Replay harness/ });
-  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.click(screen.getByRole("button", { name: "Search or run a command" }));
   await user.type(screen.getByRole("combobox"), "replay harness");
   await user.keyboard("{Enter}");
   expect(location.pathname).toBe("/t/replay-harness");
@@ -107,7 +107,7 @@ it("restores focus to the topbar toggle when a pathname change closes the compac
 
 it("restores focus to the topbar toggle after the palette closes its sidebar trigger", async () => {
   const user = demo();
-  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.click(screen.getByRole("button", { name: "Search or run a command" }));
   await user.type(screen.getByRole("combobox"), "toggle sidebar");
   await user.keyboard("{Enter}");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -137,17 +137,17 @@ it("announces when the connection is reconnecting", () => {
   act(() => socket().open());
   act(() => socket().close(1006));
   expect(screen.getByRole("status", { name: "Connection status" }).textContent).toBe(
-    "Reconnecting to Chorus…",
+    "Reconnecting to Uriel…",
   );
 });
 
-it("prompts the user to reopen Chorus after an unauthorized close", async () => {
+it("prompts the user to reopen Uriel after an unauthorized close", async () => {
   const { client, socket } = rpcFixture();
   mount(client);
   act(() => socket().close(4401));
   await waitFor(() =>
     expect(screen.getByRole("status", { name: "Connection status" }).textContent).toBe(
-      "Reopen Chorus from its launcher",
+      "Reopen Uriel from its launcher",
     ),
   );
 });
@@ -162,7 +162,7 @@ it("keeps the connection live region mounted when the visual banner moves betwee
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   const sidebar = screen.getByRole("complementary", { name: "Projects and runs" });
   expect(
-    within(sidebar).getByText("Reopen Chorus from its launcher").getAttribute("aria-hidden"),
+    within(sidebar).getByText("Reopen Uriel from its launcher").getAttribute("aria-hidden"),
   ).toBe("true");
   expect(screen.getByRole("status", { name: "Connection status" })).toBe(region);
 });
@@ -204,8 +204,8 @@ it.each([
 it("shows a not-found empty state for unknown paths and links back home", async () => {
   const user = demo("/unknown?demo");
   expect(screen.getByRole("heading", { name: "Page not found", level: 2 })).toBeTruthy();
-  await user.click(screen.getByRole("link", { name: "Back to Chorus" }));
-  expect(screen.getByRole("heading", { name: "Start a new thread" })).toBeTruthy();
+  await user.click(screen.getByRole("link", { name: "Back to Uriel" }));
+  expect(await screen.findByRole("heading", { name: "What do you want done?" })).toBeTruthy();
 });
 
 it("renders the component sheet at the developer route", () => {

@@ -216,17 +216,17 @@
 }
 
 /*
-  Colorblind diff palette: added lines read Apple blue and removed lines read Apple orange,
-  using Apple's accessible variants for the text. light-dark() follows the active appearance.
+  Colorblind diff palette: added lines read v2 blue and removed lines read v2 amber (the warning
+  hue), so the pair never relies on red against green. light-dark() follows the active appearance.
 */
 :root[data-colorblind-diff="true"] {
-  --diff-add-bg: light-dark(rgb(0 113 227 / 0.1), rgb(10 132 255 / 0.16));
-  --diff-add-gutter: light-dark(rgb(0 113 227 / 0.18), rgb(10 132 255 / 0.28));
-  --diff-add-word: light-dark(rgb(0 113 227 / 0.28), rgb(10 132 255 / 0.4));
-  --diff-add-fg: light-dark(#0040dd, #409cff);
-  --diff-del-bg: light-dark(rgb(255 149 0 / 0.12), rgb(255 159 10 / 0.14));
-  --diff-del-gutter: light-dark(rgb(255 149 0 / 0.22), rgb(255 159 10 / 0.26));
-  --diff-del-word: light-dark(rgb(255 149 0 / 0.32), rgb(255 159 10 / 0.38));
-  --diff-del-fg: light-dark(#c93400, #ffb340);
-  --diff-hunk: light-dark(rgb(0 113 227 / 0.08), rgb(10 132 255 / 0.12));
+  --diff-add-bg: var(--blue-tint);
+  --diff-add-gutter: light-dark(rgb(35 88 166 / 0.18), rgb(159 191 242 / 0.28));
+  --diff-add-word: light-dark(rgb(35 88 166 / 0.28), rgb(159 191 242 / 0.4));
+  --diff-add-fg: var(--blue);
+  --diff-del-bg: var(--warning-tint);
+  --diff-del-gutter: light-dark(rgb(135 82 10 / 0.2), rgb(245 194 107 / 0.26));
+  --diff-del-word: light-dark(rgb(135 82 10 / 0.3), rgb(245 194 107 / 0.38));
+  --diff-del-fg: var(--warning);
+  --diff-hunk: var(--blue-tint);
 }

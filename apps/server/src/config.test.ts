@@ -127,6 +127,29 @@ describe("loadConfig", () => {
   it("rejects an unknown log level", () => {
     expect(() => loadConfig({ APP_LOG_LEVEL: "loud" }, NO_WEB_DIR)).toThrow(/APP_LOG_LEVEL/);
   });
+
+  it.each(["1", "true", "TRUE", " True "])("turns shell stdio on for %j", (value) => {
+    expect(loadConfig({ APP_SHELL_STDIO: value }, NO_WEB_DIR).shellStdio).toBe(true);
+  });
+
+  it.each([undefined, "", "0", "yes", "false"])(
+    "leaves shell stdio off when APP_SHELL_STDIO is %j",
+    (value) => {
+      const env = value === undefined ? {} : { APP_SHELL_STDIO: value };
+      expect(loadConfig(env, NO_WEB_DIR).shellStdio).toBe(false);
+    },
+  );
+
+  it("reads the tool home folder from APP_HOME_DIR", () => {
+    expect(loadConfig({ APP_HOME_DIR: " C:/uriel-home " }, NO_WEB_DIR).homeDir).toBe(
+      "C:/uriel-home",
+    );
+  });
+
+  it("leaves the tool home folder unset when APP_HOME_DIR is blank", () => {
+    expect(loadConfig({ APP_HOME_DIR: "  " }, NO_WEB_DIR).homeDir).toBeUndefined();
+    expect(loadConfig({}, NO_WEB_DIR).homeDir).toBeUndefined();
+  });
 });
 
 function joinForTest(name: string): string {

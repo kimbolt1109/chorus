@@ -1,0 +1,623 @@
+/*
+  The timers screens' building blocks: buttons, chips, fields, picks, rings. Values come from
+  docs/design/v2/LEDGER.md and the prototype (prototype/components.css); colours from tokens.css.
+  Every class is prefixed tm- so it belongs to this folder alone.
+*/
+
+.tm-root {
+  font: var(--text-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.tm-spacer {
+  flex: 1;
+}
+
+.tm-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tm-icon--sm {
+  width: 16px;
+  height: 16px;
+}
+
+/* Buttons */
+.tm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: inherit;
+  font: 700 15px/22px var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background var(--dur-hover) var(--ease-out-soft),
+    transform var(--dur-press) var(--ease-out-soft);
+}
+
+.tm-btn:active:not([disabled]) {
+  transform: scale(0.97);
+}
+
+.tm-btn[disabled] {
+  color: var(--ink-4);
+  cursor: not-allowed;
+}
+
+.tm-btn--primary {
+  background: var(--blue);
+  color: var(--on-blue);
+}
+
+.tm-btn--primary:hover:not([disabled]) {
+  background: var(--blue-press);
+}
+
+.tm-btn--primary[disabled] {
+  background: var(--surface-3);
+}
+
+.tm-btn--secondary {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.tm-btn--secondary:hover:not([disabled]) {
+  background: var(--blue-tint);
+}
+
+.tm-btn--secondary[disabled] {
+  color: var(--ink-4);
+}
+
+.tm-btn--quiet {
+  padding: 0 12px;
+  color: var(--blue-ink);
+}
+
+.tm-btn--quiet:hover:not([disabled]) {
+  background: var(--blue-tint);
+}
+
+.tm-btn--quiet[disabled] {
+  color: var(--ink-4);
+}
+
+.tm-btn--danger {
+  background: var(--red-tint);
+  color: var(--red);
+}
+
+.tm-btn--danger:hover:not([disabled]) {
+  background: var(--red-tint);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+
+.tm-btn--mini {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.tm-btn--chip {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.tm-icon-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-2);
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.tm-icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.tm-icon-btn:hover {
+  background: var(--blue-tint);
+  color: var(--blue-ink);
+}
+
+/* Chips, dots and voices */
+.tm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font: var(--text-caption);
+  white-space: nowrap;
+}
+
+.tm-chip--blue {
+  background: var(--blue-tint);
+  color: var(--blue-ink);
+  font-weight: 700;
+}
+
+.tm-chip--warn {
+  background: var(--warning-tint);
+  color: var(--warning);
+  font-weight: 700;
+}
+
+.tm-chip--ok {
+  background: var(--green-tint);
+  color: var(--green);
+  font-weight: 700;
+}
+
+.tm-chip--bad {
+  background: var(--red-tint);
+  color: var(--red);
+  font-weight: 700;
+}
+
+.tm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tm-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.tm-dot--ok {
+  background: var(--green);
+}
+
+.tm-dot--off {
+  background: var(--ink-4);
+}
+
+.tm-voice {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.tm-voice--group {
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+
+.tm-voice--ok {
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.tm-voice .tm-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* Text */
+.tm-when {
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.tm-sub {
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-sub--wrap {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.tm-count {
+  color: var(--ink-3);
+  font: var(--text-small);
+}
+
+/* Fields */
+.tm-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.tm-field__label {
+  color: var(--ink-2);
+  font: 700 13px/18px var(--font-sans);
+}
+
+.tm-field__hint {
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+}
+
+.tm-input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+  color: var(--ink);
+  font: 400 16px/24px var(--font-sans);
+  resize: none;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.tm-input::placeholder {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.tm-input:hover {
+  background: var(--surface-3);
+}
+
+.tm-input--area {
+  min-height: 96px;
+}
+
+.tm-input--short {
+  width: 120px;
+  text-align: center;
+}
+
+.tm-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+}
+
+.tm-seg--fill {
+  display: flex;
+}
+
+.tm-seg__item {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.tm-seg--fill .tm-seg__item {
+  flex: 1;
+}
+
+.tm-seg__item:hover {
+  color: var(--ink);
+}
+
+.tm-seg__item[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* Picks: a selectable row, a checkbox, or a radio with tm-check--radio */
+.tm-picklist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.tm-picklist__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.tm-picklist__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  margin-top: 10px;
+  padding: 0 12px;
+  color: var(--ink-3);
+  font: var(--text-eyebrow);
+}
+
+.tm-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  text-align: left;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.tm-pick:hover {
+  background: var(--blue-tint);
+}
+
+.tm-pick:active {
+  background: var(--blue-tint-2);
+}
+
+.tm-pick[aria-checked="true"] {
+  background: var(--blue-tint);
+}
+
+.tm-pick__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.tm-pick__title {
+  display: block;
+  overflow: hidden;
+  font: 700 14px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-pick__sub {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-pick__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font: var(--text-caption);
+  white-space: nowrap;
+}
+
+.tm-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--line-2);
+  color: var(--on-blue);
+}
+
+.tm-check--radio {
+  border-radius: 50%;
+}
+
+.tm-check .tm-icon {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+}
+
+.tm-pick[aria-checked="true"] .tm-check {
+  background: var(--blue);
+  box-shadow: none;
+}
+
+.tm-pick[aria-checked="true"] .tm-check .tm-icon {
+  opacity: 1;
+}
+
+/* Results per target, and the quiet well that holds them */
+.tm-well {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+}
+
+.tm-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+  list-style: none;
+}
+
+.tm-steps > li {
+  min-width: 0;
+}
+
+.tm-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-align: left;
+  white-space: nowrap;
+}
+
+button.tm-step:hover {
+  background: var(--blue-tint);
+}
+
+.tm-step > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A failure reason can be a long sentence: it wraps inside the row instead of widening the card. */
+.tm-step__note {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--ink-3);
+  font: var(--text-caption);
+  overflow-wrap: anywhere;
+  text-align: right;
+  white-space: normal;
+}
+
+/* The countdown ring: 44 box, stroke 5, starts at 12 o'clock */
+.tm-ring {
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+
+.tm-ring circle {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.tm-ring__track {
+  stroke: var(--surface-3);
+}
+
+.tm-ring__arc {
+  stroke: var(--blue);
+}
+
+.tm-ring__arc--ok {
+  stroke: var(--green);
+}
+
+.tm-ring__arc--warn {
+  stroke: var(--warning);
+}
+
+.tm-ring__arc--bad {
+  stroke: var(--red);
+}
+
+.tm-ringbox {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--ink-2);
+}
+
+.tm-ringbox .tm-ring {
+  position: absolute;
+  inset: 0;
+}
+
+.tm-ringbox .tm-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.tm-ringbox--ok {
+  color: var(--green);
+}
+
+.tm-ringbox--warn {
+  color: var(--warning);
+}
+
+.tm-ringbox--bad {
+  color: var(--red);
+}
+
+/* A list item in a card: status glyph, title and sub, time */
+.tm-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 0;
+}
+
+.tm-item + .tm-item {
+  border-top: 1px solid var(--line);
+}
+
+.tm-item__main {
+  min-width: 0;
+}
+
+.tm-item__title {
+  overflow: hidden;
+  font: 700 15px/22px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-item__time {
+  color: var(--ink-3);
+  font: var(--text-caption);
+}
+
+/* The card every block sits on */
+.tm-card {
+  min-width: 0;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+}

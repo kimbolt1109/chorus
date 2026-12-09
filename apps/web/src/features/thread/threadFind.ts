@@ -1,6 +1,20 @@
-/** The text-bearing rows a find search walks, in transcript order. */
-export const FINDABLE_SELECTOR =
-  ".user-msg, .turn--agent .turn__body, .tool__target, .tool__verb, .notice, .card__body, .editcard__head, .todo__text";
+/**
+ * The text-bearing rows a find search walks, in transcript order: the owner's message, the
+ * agent's prose, the work-log line and each step row under it (`.tool__row` is the verb, target
+ * and meta of one step, so a step is one match), the chip of each changed file, a resolved
+ * approval, notices, the plan and the todo list.
+ */
+export const FINDABLE_SELECTOR = [
+  ".user-msg",
+  ".turn--agent .turn__body",
+  ".worklog",
+  ".tool__row",
+  ".editcard .thread-chip--mono",
+  ".resolved",
+  ".notice",
+  ".card__body",
+  ".todo__text",
+].join(", ");
 
 /** Every transcript row whose text contains `term`, case-insensitively. */
 export function findMatches(root: ParentNode | null, term: string): HTMLElement[] {

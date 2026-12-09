@@ -1,47 +1,37 @@
-/* Home screen: first-run checklist, then a single call to action. */
+/* First run: a short checklist until a project and an agent are ready. Then Today takes over. */
 
 .getting-started {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--sp-5);
+  gap: 12px;
   width: min(100%, 600px);
   margin: 0 auto;
-  padding: var(--sp-9) var(--sp-6);
-  color: var(--text-2);
+  padding: 32px 16px 96px;
+  color: var(--ink-2);
   text-align: center;
 }
 
-.getting-started__icon {
-  display: grid;
-  place-items: center;
-  width: var(--h-touch);
-  height: var(--h-touch);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-1);
-  color: var(--text-3);
-}
-
 .getting-started__title {
-  color: var(--text);
-  font-size: var(--fs-5);
-  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  font: var(--text-title-2);
+  letter-spacing: -0.01em;
 }
 
 .getting-started__lede {
   max-width: 60ch;
+  font: var(--text-body);
   text-wrap: pretty;
 }
 
 .getting-started__steps {
   display: grid;
   width: 100%;
-  margin: var(--sp-4) 0 0;
+  margin: 8px 0 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-1);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
   list-style: none;
   text-align: left;
 }
@@ -50,8 +40,9 @@
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: var(--sp-5);
-  padding: var(--sp-6);
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 18px;
 }
 
 .getting-started__step + .getting-started__step {
@@ -64,42 +55,43 @@
   align-self: start;
   width: 24px;
   height: 24px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-pill);
-  color: var(--text-2);
-  font-size: var(--fs-1);
+  margin-top: 10px;
+  border-radius: 50%;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  font-weight: var(--fw-semibold);
 }
 
 .getting-started__step[data-done] .getting-started__marker {
-  border-color: var(--success-line);
-  background: var(--success-subtle);
-  color: var(--success);
+  background: var(--green-tint);
+  color: var(--green);
 }
 
 .getting-started__step[data-done] .getting-started__step-title {
-  color: var(--text-2);
+  color: var(--ink-2);
 }
 
 .getting-started__body {
   display: grid;
-  gap: var(--sp-2);
+  gap: 2px;
   min-width: 0;
+  padding: 6px 0;
 }
 
 .getting-started__step-title {
-  color: var(--text);
-  font-size: var(--fs-3);
-  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  font: 700 15px/22px var(--font-sans);
+  letter-spacing: 0;
 }
 
 .getting-started__detail {
-  font-size: var(--fs-2);
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
   text-wrap: pretty;
 }
 
-@media (max-width: 819px) {
+@media (max-width: 767px) {
   .getting-started__step {
     grid-template-columns: auto 1fr;
   }

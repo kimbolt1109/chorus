@@ -1,0 +1,52 @@
+/* Send later: a clock button and the small popover it opens (layer 50, floating card). */
+
+.sendlater {
+  position: relative;
+  display: inline-flex;
+}
+
+.sendlater__pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 50;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.sendlater__pop--below {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+.sendlater__head {
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.sendlater__preview {
+  margin: 0;
+}
+
+.sendlater__error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--red-tint);
+  color: var(--red);
+  font: var(--text-small);
+}
+
+.sendlater__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -2,6 +2,9 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { RpcProvider } from "@/features/sync/RpcProvider";
+import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+
 import { GettingStarted } from "./GettingStarted";
 import { aShell, anAgent } from "./onboarding.fixtures";
 
@@ -46,11 +49,23 @@ describe("GettingStarted", () => {
     expect(screen.getByText(/Codex is installed but signed out/)).toBeTruthy();
   });
 
-  it("becomes a single call to action once a project and an agent are ready", () => {
-    renderHome(aShell([CLAUDE_READY], 1));
-
-    expect(screen.getByRole("heading", { name: "Start a new thread", level: 2 })).toBeTruthy();
-    expect(screen.queryByRole("list")).toBeNull();
-    expect(screen.getByRole("button", { name: "New thread" })).toBeTruthy();
+  it("becomes Today once a project and an agent are ready", () => {
+    const { client } = rpcFixture();
+    const actions = { newThread: vi.fn(), addProject: vi.fn() };
+    try {
+      render(
+        <RpcProvider client={client}>
+          <GettingStarted shell={aShell([CLAUDE_READY], 1)} newThreadShortcut="" {...actions} />
+        </RpcProvider>,
+      );
+      expect(
+        screen.getByRole("heading", { name: "What do you want done?", level: 1 }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("list")).toBeNull();
+      expect(screen.getByRole("textbox", { name: "What do you want done?" })).toBeTruthy();
+    } finally {
+      cleanup();
+      client.close();
+    }
   });
 });

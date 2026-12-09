@@ -1,11 +1,39 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { AppError } from "@chorus/core";
+import { AppError, type BackendCli, type Timer } from "@chorus/core";
 
+import type { StoredBackend, StoredBackendSelection } from "@/domain/backends/storedBackend.js";
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
+import type {
+  ExternalUsageRow,
+  ExternalUsageSource,
+  UsageFileCursor,
+} from "@/domain/usage/externalUsage.js";
 
 import { applyMigrations } from "./migrations.js";
+import {
+  deleteBackend,
+  readBackend,
+  readBackends,
+  readBackendSelection,
+  resetSelectionsOfBackend,
+  writeBackend,
+  writeBackendSelection,
+} from "./sqliteBackends.js";
 import { SqliteEventFeed } from "./sqliteEventFeed.js";
+import {
+  readExternalUsage,
+  readUsageFileCursor,
+  writeExternalUsageRow,
+  writeUsageFileCursor,
+} from "./sqliteExternalUsage.js";
+import {
+  readEarliestProviderSessionAt,
+  readProviderSessionIds,
+  writeProviderSession,
+  type ProviderSessionEntry,
+} from "./sqliteSessionLedger.js";
+import { deleteTimer, readTimer, readTimers, writeTimer } from "./sqliteTimers.js";
 import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import { SqliteWriter } from "./sqliteWriter.js";
 import { StatementCache } from "./statementCache.js";
@@ -29,7 +57,12 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
     throw error;
   }
   const statements = new StatementCache(db);
-  return new SqliteStore(db, statements, new SqliteEventFeed(statements, options.clock));
+  return new SqliteStore(
+    db,
+    statements,
+    new SqliteEventFeed(statements, options.clock),
+    options.clock,
+  );
 }
 
 function configure(db: DatabaseSync, path: string): void {
@@ -47,6 +80,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
     private readonly db: DatabaseSync,
     statements: StatementCache,
     feed: SqliteEventFeed,
+    private readonly clock: () => string,
   ) {
     super(statements, feed);
     this.writer = new SqliteWriter(statements, feed);
@@ -71,6 +105,81 @@ class SqliteStore extends SqliteUsageReader implements Store {
       throw new AppError("internal", "VACUUM cannot run inside a store transaction");
     }
     this.db.exec("VACUUM");
+  }
+
+  upsertExternalUsage(rows: readonly ExternalUsageRow[]): void {
+    if (rows.length === 0) return;
+    this.atomically(() => {
+      for (const row of rows) writeExternalUsageRow(this.statements, row);
+    });
+  }
+
+  listExternalUsage(sinceIso: string | null): ExternalUsageRow[] {
+    return readExternalUsage(this.statements, sinceIso);
+  }
+
+  getUsageFileCursor(source: ExternalUsageSource, path: string): UsageFileCursor | null {
+    return readUsageFileCursor(this.statements, source, path);
+  }
+
+  saveUsageFileCursor(source: ExternalUsageSource, cursor: UsageFileCursor): void {
+    writeUsageFileCursor(this.statements, source, cursor);
+  }
+
+  recordProviderSession(entry: ProviderSessionEntry): void {
+    writeProviderSession(this.statements, entry);
+  }
+
+  listProviderSessionIds(source: ExternalUsageSource): string[] {
+    return readProviderSessionIds(this.statements, source);
+  }
+
+  earliestProviderSessionAt(): string | null {
+    return readEarliestProviderSessionAt(this.statements);
+  }
+
+  listBackends(): StoredBackend[] {
+    return readBackends(this.statements);
+  }
+
+  getBackend(id: string): StoredBackend | null {
+    return readBackend(this.statements, id);
+  }
+
+  saveBackend(backend: StoredBackend): void {
+    writeBackend(this.statements, backend);
+  }
+
+  removeBackend(id: string): void {
+    const at = this.clock();
+    this.atomically(() => {
+      resetSelectionsOfBackend(this.statements, id, at);
+      deleteBackend(this.statements, id);
+    });
+  }
+
+  getBackendSelection(cli: BackendCli): StoredBackendSelection | null {
+    return readBackendSelection(this.statements, cli);
+  }
+
+  saveBackendSelection(selection: StoredBackendSelection): void {
+    writeBackendSelection(this.statements, selection);
+  }
+
+  listTimers(): Timer[] {
+    return readTimers(this.statements);
+  }
+
+  getTimer(id: string): Timer | null {
+    return readTimer(this.statements, id);
+  }
+
+  saveTimer(timer: Timer): void {
+    writeTimer(this.statements, timer);
+  }
+
+  removeTimer(id: string): void {
+    deleteTimer(this.statements, id);
   }
 
   close(): void {

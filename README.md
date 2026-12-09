@@ -1,8 +1,12 @@
-# Chorus
+# Uriel
 
-Chorus is a local workspace for Claude Code, Codex, Antigravity, and ACP agents such as OpenCode.
-Use one agent in a thread or run a team with a conductor, Git worktrees, reviews, and approval
-gates. Chorus starts the installed CLIs and uses their existing sign-in sessions.
+Uriel (formerly Chorus) is a local workspace for Claude Code, Codex, Antigravity, and ACP agents
+such as OpenCode, Qwen Code, and Hermes. Use one agent in a thread, run a team with a conductor,
+Git worktrees, reviews, and approval gates, or put one question to a council of models. Uriel
+starts the installed CLIs and uses their existing sign-in sessions.
+
+The package names in this repository still start with `@chorus/`, and the data folder keeps the
+Chorus name, so threads and settings from Chorus 0.1 carry over.
 
 ## Install on Windows
 
@@ -12,21 +16,25 @@ Paste this into PowerShell:
 irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1 | iex
 ```
 
-It downloads the latest release (about 120 MB) and installs Chorus for your user, so it needs no
-administrator rights. The app goes in `%LOCALAPPDATA%\Programs\Chorus`, with a **Chorus** shortcut
-on the Desktop and in the Start menu, and Chorus starts when the install finishes. Chorus
-brings its own runtime, so you don't need Node.js. Run the same command to update. Your threads
-and settings stay in `%APPDATA%\chorus`.
+It downloads the latest Uriel installer (about 26 MB) and installs it for your user, so it needs no
+administrator rights. The app goes in `%LOCALAPPDATA%\Uriel`, with a **Uriel** shortcut on the
+Desktop and in the Start menu, and Uriel starts when the install finishes. Uriel brings its own
+Node.js runtime. Run the same command to update. Your threads and settings stay in
+`%APPDATA%\chorus`. If Chorus 0.1 was installed with this command, the old app in
+`%LOCALAPPDATA%\Programs\Chorus` is removed after Uriel installs (add `-KeepChorus` to a saved copy
+of the script to keep it); quit Chorus from its tray icon first.
 
-You can also download `Chorus-win-x64.zip` from
-[Releases](https://github.com/kimbolt1109/chorus/releases/latest), unzip it anywhere, and run
-`Chorus.exe`. The app is not code-signed yet. If Windows SmartScreen warns about a browser
-download, choose **More info**, then **Run anyway**.
+You can also download `Uriel-win-x64-setup.exe` from
+[Releases](https://github.com/kimbolt1109/chorus/releases/latest) and run it, or take the older
+Electron build, `Chorus-win-x64.zip`, unzip it anywhere and run `Chorus.exe`. Neither is
+code-signed yet. If Windows SmartScreen warns about a browser download, choose **More info**, then
+**Run anyway**.
 
-Chorus drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
-or OpenCode and sign in through that CLI first. Replay (dev) is built in and needs no account.
+Uriel drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
+OpenCode, Qwen Code or Hermes and sign in through that CLI first. Replay (dev) is built in and
+needs no account.
 
-To uninstall, quit Chorus from its tray icon, then run:
+To uninstall, quit Uriel from its tray icon, then run:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kimbolt1109/chorus/main/scripts/install.ps1))) -Uninstall
@@ -43,6 +51,9 @@ pnpm run setup
 pnpm run build
 pnpm --filter @chorus/desktop dev
 ```
+
+The desktop launcher is still the Electron app in `apps/desktop`. Its Tauri replacement is planned in
+[ADR 018](docs/adr/018-tauri-shell.md); the Electron app stays until that one matches it.
 
 The desktop launcher starts a server on a loopback port and opens the workspace. Closing the
 window leaves Chorus running in the notification area. Use **Quit Chorus** from the tray to stop
@@ -139,12 +150,58 @@ removable chips on the thread composer and are sent with the next message. A pai
 files only while **Can edit files** is enabled for it. That setting covers file writes only: a
 paired device otherwise controls Chorus as the host does, so pair only devices you trust.
 
+## Councils
+
+A council asks several models the same question and has a chair decide. Open **Councils** in the
+rail and pick a format: **Quick poll** (answers, then the chair's decision), **Council** (answers, an
+anonymous cross-check, then the decision), **Debate** (a second round in which each voice answers
+the others, then the decision), or **Fugu** (a thinker splits the question into lenses, the voices
+answer and cross-check, and a verifier sends the work back until it passes or the rounds run out). The decision
+keeps the dissent visible, lists open questions and next steps, and can start a thread. Voices run
+read-only, in Plan mode only. The same engines answer as the models `uriel/quick-poll`,
+`uriel/council`, `uriel/debate`, and `uriel/fugu` on an OpenAI-compatible endpoint
+(`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter. See [ADR 023](docs/adr/023-council.md).
+
+## Timers and the orb
+
+**Timers** sends a message later: to a Uriel thread or team run, a Uriel terminal, an Orca terminal,
+or another Windows console you pick. A timer fires at a time, after a delay, or when a
+subscription limit resets. **Needs a look** lists timers where a target failed, with **Retry**, and
+**History** keeps the rest. In a thread, **Send later** next to the composer schedules the draft.
+The `/widget` page is the orb: a small view of the next timer and of what needs you. See
+[ADR 025](docs/adr/025-timers-and-orb.md).
+
+## Providers, backends, and groups
+
+**Settings → Providers and backends** lists each tool's sign-in state and its saved custom
+backends (an endpoint and a token). A token is stored encrypted for your Windows user, is never
+logged or sent to a paired device, and is shown again only on this computer. **Use everywhere**
+writes a backend into that tool's own settings file, after one backup. Backends saved in
+Switchboard can be imported. A paired device can list and test backends but not change them. See
+[ADR 024](docs/adr/024-backends.md).
+
+**Settings → Groups** saves sets of models with seats (lead, builder, reviewer, judge, voice) and a
+strength for each. Councils use the default group unless you pick another; team runs do not use groups yet. Each group shows whether it is ready for a team, a council, and Fugu. See
+[ADR 022](docs/adr/022-groups.md).
+
+## Terminal app
+
+`apps/tui` is a terminal client for a running server. Set `APP_URIEL_URL` (or `APP_SERVER_URL`) and
+`APP_SESSION_TOKEN`, then run `uriel` for the full-screen view, `uriel status`,
+`uriel council "<question>"`, `uriel fugu "<question>"`, or `uriel attach <opencode|claude|codex|qwen|hermes>`. `uriel --help` lists the
+options.
+
 ## Usage and maintenance
 
-**Usage** shows token and cost history for the last day, week, month, or quarter, with a daily
-chart and per-model costs that you can override. Input tokens include cached reads for every
-provider, so the cache hit rate stays between 0 and 100 percent and only the uncached part of the
-input is billed at the full input price. Its **Limits** tab shows every provider quota window.
+**Usage** adds up what your coding tools spent, not only what ran inside Uriel. It reads Claude
+Code's and Codex's own session records, OpenCode's database (opened read-only), and Uriel's own
+records for tools that keep none, such as Antigravity. Pick **Today**, **7 days**, **30 days**,
+**90 days**, or **All** (Ctrl+Shift+1 to 4). The page shows the token total, its value at API
+prices, and the part of it that ran through Uriel, which is a share of the total and is never
+added on top. Each tool has its own row, each day its own bar, and each model its own price,
+which you can override. **Rescan** reads the records again. Set `APP_HOME_DIR` to read the records
+under another home folder. The rail shows each subscription's limits; **Settings → Providers**
+refreshes them. How the totals are counted is in [ADR 019](docs/adr/019-usage-across-tools.md).
 
 **Settings → Keybindings** rebinds or unbinds every command, including **Stop the running turn**,
 which has no default key. A shortcut applies only where its condition holds, so it does not capture
@@ -202,8 +259,24 @@ pnpm run smoke:packaged
 renamed to `Chorus.exe` with the Chorus icon, the bundled desktop shell and server, the web UI,
 and node-pty's Windows binaries. It checks that a real pseudo-terminal opens under that runtime,
 then zips the folder as `release/Chorus-win-x64.zip`. `smoke:packaged` runs the Electron smoke
-against the packaged `Chorus.exe`. Publish a release with the zip and `scripts/install.ps1` as
-assets, for example `gh release create v0.1.0 release/Chorus-win-x64.zip scripts/install.ps1`.
+against the packaged `Chorus.exe`.
+
+The Tauri app ([ADR 018](docs/adr/018-tauri-shell.md)), which the one-line installer installs, has
+its own installer:
+
+```powershell
+pnpm run package:shell
+pnpm run smoke:installer
+```
+
+`package:shell` builds the workspace, stages the Node 24 that runs it, the bundled server, the web UI
+and node-pty into `apps/shell/src-tauri/resources/`, builds a per-user NSIS installer in
+`apps/shell/src-tauri/target/release/bundle/nsis/`, and copies it to
+`release/Uriel-win-x64-setup.exe`, the name the one-line installer downloads. It needs a Rust
+toolchain. `smoke:installer` installs it silently into a temp folder with no Node on PATH, checks the
+server and window, then uninstalls it. `package:win` empties `release/`, so run it before
+`package:shell` when making both. Publish a release with all of them, for example
+`gh release create v0.2.1 release/Uriel-win-x64-setup.exe release/Chorus-win-x64.zip scripts/install.ps1`.
 
 ## License
 

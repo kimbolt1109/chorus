@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Move the event store to WAL? · Uriel</title>
+    <link rel="stylesheet" href="../tokens.css" />
+    <link rel="stylesheet" href="./components.css" />
+  </head>
+  <body data-page="council">
+    <div class="app">
+      <aside class="rail" id="rail" aria-label="Uriel"></aside>
+      <main class="main">
+        <div class="topbar">
+          <button class="search">
+            <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span>Search or run a command</span><span class="spacer"></span
+            ><span class="kbd">Ctrl K</span>
+          </button>
+          <span class="spacer"></span>
+          <button class="btn btn--secondary btn--mini" id="open-sheet">New council</button>
+        </div>
+
+        <!-- The room has two states: decided (default) and running (?state=running). -->
+        <section class="thread" aria-label="Council">
+          <div class="page">
+            <div class="page__inner">
+              <header class="chead">
+                <h1 class="thread__title">Move the event store to WAL?</h1>
+                <div class="chips">
+                  <span class="chip chip--ok" data-when="decided">Decided</span>
+                  <span class="chip chip--blue" data-when="running">Verifying</span>
+                  <span class="chip">Fugu</span>
+                  <span class="chip">3 voices</span>
+                  <span class="chip"
+                    ><span class="voice voice--sm voice--claude" data-voice="claude"></span>Chair
+                    Claude Opus 5.5</span
+                  >
+                  <span class="chip">Group Balanced</span>
+                  <span class="chip chip--mono">ledgerline</span>
+                </div>
+                <p class="chead__question">
+                  Should the event store move to WAL mode? Writes stall for about 400 ms during
+                  compaction, and the nightly job copies the database file for backup.
+                </p>
+                <div class="chips" aria-label="Context">
+                  <span class="chip chip--mono">docs/decisions/009-event-store.md</span>
+                  <span class="chip chip--mono">src/store/eventStore.ts</span>
+                </div>
+              </header>
+
+              <div class="stages" role="list" aria-label="Progress">
+                <span class="chip chip--ok" role="listitem"
+                  ><i data-icon="check" data-size="sm"></i>Answers</span
+                >
+                <span class="stages__sep" aria-hidden="true"
+                  ><i data-icon="chevron" data-size="sm"></i
+                ></span>
+                <span class="chip chip--ok" role="listitem"
+                  ><i data-icon="check" data-size="sm"></i>Cross-check</span
+                >
+                <span class="stages__sep" aria-hidden="true"
+                  ><i data-icon="chevron" data-size="sm"></i
+                ></span>
+                <span class="chip chip--ok" role="listitem" data-when="decided"
+                  ><i data-icon="check" data-size="sm"></i>Verification</span
+                >
+                <span class="chip chip--blue" role="listitem" data-when="running"
+                  ><i data-mark="mark--sm mark--speak"></i>Verification</span
+                >
+                <span class="stages__sep" aria-hidden="true"
+                  ><i data-icon="chevron" data-size="sm"></i
+                ></span>
+                <span class="chip chip--ok" role="listitem" data-when="decided"
+                  ><i data-icon="check" data-size="sm"></i>Decision</span
+                >
+                <span class="chip" role="listitem" data-when="running">Decision</span>
+                <span class="spacer"></span>
+                <button class="btn btn--secondary btn--mini" data-when="running">Cancel</button>
+              </div>
+
+              <section class="card decision" data-when="decided" aria-labelledby="decision-h">
+                <div class="decision__main">
+                  <h2 class="eyebrow" id="decision-h">Chair's decision</h2>
+                  <p class="decision__rec">
+                    Yes. Move the event store to WAL, with synchronous=NORMAL and a checkpoint when
+                    the app is idle.
+                  </p>
+                  <div class="chips">
+                    <span class="chip chip--blue">Majority, 2 of 3</span>
+                    <span class="chip">Medium confidence</span>
+                    <span class="chip chip--ok"
+                      ><i data-icon="check" data-size="sm"></i>Verified, 91 of 100</span
+                    >
+                  </div>
+                  <ul class="bullets">
+                    <li>
+                      Readers no longer wait for the writer, which removes the 400 ms stalls during
+                      compaction.
+                    </li>
+                    <li>
+                      synchronous=NORMAL is safe against an app crash; the event log replays what an
+                      operating system crash could lose.
+                    </li>
+                    <li>
+                      A checkpoint when the app is idle keeps the -wal file small without slowing
+                      writes.
+                    </li>
+                  </ul>
+                  <div class="chips">
+                    <button class="btn btn--primary">Start a thread from this</button>
+                    <button class="btn btn--secondary">Start a team run</button>
+                    <button class="btn btn--secondary">Save as ADR</button>
+                  </div>
+                </div>
+                <div class="decision__side">
+                  <div class="well" aria-label="Dissent">
+                    <div class="answer__head">
+                      <span class="voice voice--antigravity" data-voice="antigravity"></span>
+                      <span><span class="answer__label">Dissent from C</span>, Gemini 3.1 Pro</span>
+                    </div>
+                    <p>
+                      "WAL makes copying the file for backup unsafe: the nightly copy would miss
+                      what is still in the -wal file."
+                    </p>
+                  </div>
+                  <div class="field">
+                    <h3 class="field__label">Open questions</h3>
+                    <ul class="bullets">
+                      <li>Which step takes the nightly backup today?</li>
+                    </ul>
+                  </div>
+                  <div class="field">
+                    <h3 class="field__label">Next steps</h3>
+                    <ul class="bullets">
+                      <li>Switch the nightly backup to <code>VACUUM INTO</code></li>
+                      <li>Add a power-loss test on the Windows build</li>
+                    </ul>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card decision__wait" data-when="running" aria-live="polite">
+                <i data-mark="mark--speak"></i>
+                <div>
+                  <div class="item__title">The chair decides after verification</div>
+                  <div class="item__sub">
+                    DeepSeek V4.1 Flash has checked 2 of 3 points on answer B.
+                  </div>
+                </div>
+              </section>
+
+              <section class="card seats" aria-label="Seats">
+                <div class="seat">
+                  <div class="seat__top">
+                    <span class="voice voice--lg voice--claude" data-voice="claude"></span>Voice A
+                  </div>
+                  <div class="seat__name">Claude Opus 5.5</div>
+                  <span class="chip chip--ok">Done · 1m 12s</span>
+                </div>
+                <div class="seat">
+                  <div class="seat__top">
+                    <span class="voice voice--lg voice--codex" data-voice="codex"></span>Voice B
+                  </div>
+                  <div class="seat__name">Codex Sol</div>
+                  <span class="chip chip--ok">Done · 1m 41s</span>
+                </div>
+                <div class="seat">
+                  <div class="seat__top">
+                    <span class="voice voice--lg voice--antigravity" data-voice="antigravity"></span
+                    >Voice C
+                  </div>
+                  <div class="seat__name">Gemini 3.1 Pro</div>
+                  <span class="chip chip--ok">Done · 58s</span>
+                </div>
+                <div class="seat">
+                  <div class="seat__top">
+                    <span class="voice voice--lg voice--opencode" data-voice="opencode"></span
+                    >Verifier<span data-when="running"
+                      ><i data-mark="mark--sm mark--speak"></i
+                    ></span>
+                  </div>
+                  <div class="seat__name">DeepSeek V4.1 Flash</div>
+                  <span class="chip chip--ok" data-when="decided">Done · 34s</span>
+                  <span class="chip chip--blue" data-when="running">Checking · 22s</span>
+                </div>
+                <div class="seat">
+                  <div class="seat__top">
+                    <span class="voice voice--lg voice--claude" data-voice="claude"></span>Chair
+                  </div>
+                  <div class="seat__name">Claude Opus 5.5</div>
+                  <span class="chip chip--ok" data-when="decided">Done · 52s</span>
+                  <span class="chip" data-when="running">Waiting</span>
+                </div>
+              </section>
+
+              <section class="section" aria-labelledby="answers-h">
+                <h2 class="section__head" id="answers-h">
+                  Answers
+                  <span class="section__count">The voices did not see who wrote what. You do.</span>
+                </h2>
+                <div class="cols-3">
+                  <article class="card answer">
+                    <div class="answer__head">
+                      <span class="voice voice--claude" data-voice="claude"></span>
+                      <span><span class="answer__label">A</span> Claude Opus 5.5</span>
+                    </div>
+                    <p>
+                      Yes. WAL removes the writer stalls at almost no cost. Turn it on with
+                      synchronous=NORMAL.
+                    </p>
+                    <ul class="bullets">
+                      <li>Readers never block the single writer</li>
+                      <li>A checkpoint on idle keeps the -wal file small</li>
+                      <li>The SQLite we bundle already supports it</li>
+                    </ul>
+                    <div class="answer__foot">
+                      <span class="chip">High confidence</span>
+                      <span class="chip chip--blue">Ranked first by 1, second by 1</span>
+                      <span class="chip chip--warn">Revised after cross-check</span>
+                    </div>
+                    <div class="answer__actions">
+                      <button class="btn btn--quiet btn--chip">Side with this</button>
+                      <button class="btn btn--quiet btn--chip">Ask A</button>
+                    </div>
+                  </article>
+                  <article class="card answer">
+                    <div class="answer__head">
+                      <span class="voice voice--codex" data-voice="codex"></span>
+                      <span><span class="answer__label">B</span> Codex Sol</span>
+                    </div>
+                    <p>
+                      Yes, with limits: cap the -wal file at 64 MB and truncate it when the app is
+                      idle.
+                    </p>
+                    <ul class="bullets">
+                      <li>The stalls come from the rollback journal during compaction</li>
+                      <li>Backups must use the backup API, not a file copy</li>
+                      <li>Test power loss on the Windows build first</li>
+                    </ul>
+                    <div class="answer__foot">
+                      <span class="chip">Medium confidence</span>
+                      <span class="chip chip--blue">Ranked first by 2</span>
+                      <span class="chip chip--ok"
+                        ><i data-icon="check" data-size="sm"></i>Won verification</span
+                      >
+                    </div>
+                    <div class="answer__actions">
+                      <button class="btn btn--quiet btn--chip">Side with this</button>
+                      <button class="btn btn--quiet btn--chip">Ask B</button>
+                    </div>
+                  </article>
+                  <article class="card answer">
+                    <div class="answer__head">
+                      <span class="voice voice--antigravity" data-voice="antigravity"></span>
+                      <span><span class="answer__label">C</span> Gemini 3.1 Pro</span>
+                    </div>
+                    <p>
+                      No. WAL makes copying the file for backup unsafe, and the nightly job copies
+                      it.
+                    </p>
+                    <ul class="bullets">
+                      <li>The -wal and -shm files must travel with the database</li>
+                      <li>The stalls last 400 ms and happen twice a day</li>
+                      <li>Network-drive installs cannot use WAL</li>
+                    </ul>
+                    <div class="answer__foot">
+                      <span class="chip">Medium confidence</span>
+                      <span class="chip chip--blue">Ranked second by 2</span>
+                    </div>
+                    <div class="answer__actions">
+                      <button class="btn btn--quiet btn--chip">Side with this</button>
+                      <button class="btn btn--quiet btn--chip">Ask C</button>
+                    </div>
+                  </article>
+                </div>
+              </section>
+
+              <section class="section" aria-labelledby="cross-h">
+                <h2 class="section__head" id="cross-h">
+                  Cross-check
+                  <span class="section__count"
+                    >Each voice ranked the others without seeing names</span
+                  >
+                </h2>
+                <div class="card">
+                  <div class="item">
+                    <span class="voice voice--claude" data-voice="claude"></span>
+                    <div>
+                      <div class="item__title">A ranked B first, then C</div>
+                      <div class="item__sub item__sub--wrap">
+                        Strongest in B: it caps the -wal file at 64 MB. Problem in C: it spots the
+                        unsafe copy but offers no safe way to back up. A now asks for the backup
+                        change first.
+                      </div>
+                    </div>
+                    <span class="chip chip--warn">Revised its answer</span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--codex" data-voice="codex"></span>
+                    <div>
+                      <div class="item__title">B ranked A first, then C</div>
+                      <div class="item__sub item__sub--wrap">
+                        Strongest in A: the simplest rollout, one pragma. Problem in A: no plan for
+                        the nightly backup.
+                      </div>
+                    </div>
+                    <span class="chip">Held its position</span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--antigravity" data-voice="antigravity"></span>
+                    <div>
+                      <div class="item__title">C ranked B first, then A</div>
+                      <div class="item__sub item__sub--wrap">
+                        Strongest in B: it names the backup API. Problem in B: it still allows file
+                        copies in the test setup.
+                      </div>
+                    </div>
+                    <span class="chip">Held its position</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="section" aria-labelledby="verify-h">
+                <h2 class="section__head" id="verify-h">
+                  Verification
+                  <span class="section__count">Answer B against the plan's checks</span>
+                </h2>
+                <div class="card">
+                  <div class="item">
+                    <span class="voice voice--opencode" data-voice="opencode"></span>
+                    <div>
+                      <div class="item__title" data-when="decided">
+                        Answer B passed with 91 of 100
+                      </div>
+                      <div class="item__title" data-when="running">Checking answer B</div>
+                      <div class="item__sub">
+                        DeepSeek V4.1 Flash, the verifier, read it against 3 checks
+                      </div>
+                    </div>
+                    <span class="chip chip--ok" data-when="decided">Passed</span>
+                    <span class="chip chip--blue" data-when="running">2 of 3 checked</span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--ok"><i data-icon="check"></i></span>
+                    <div>
+                      <div class="item__title">The recommendation names a checkpoint policy</div>
+                      <div class="item__sub item__sub--wrap">
+                        Truncate on idle, with journal_size_limit at 64 MB.
+                      </div>
+                    </div>
+                    <span></span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--ok"><i data-icon="check"></i></span>
+                    <div>
+                      <div class="item__title">Backups stay safe under WAL</div>
+                      <div class="item__sub item__sub--wrap">
+                        The nightly job moves to the backup API; the file copy is removed.
+                      </div>
+                    </div>
+                    <span></span>
+                  </div>
+                  <div class="item">
+                    <span class="voice voice--ok" data-when="decided"
+                      ><i data-icon="check"></i
+                    ></span>
+                    <span class="voice voice--group" data-when="running"
+                      ><i data-icon="clock"></i
+                    ></span>
+                    <div>
+                      <div class="item__title">The dissent is answered</div>
+                      <div class="item__sub item__sub--wrap" data-when="decided">
+                        C's backup objection is the first next step.
+                      </div>
+                      <div class="item__sub item__sub--wrap" data-when="running">Checking now</div>
+                    </div>
+                    <span></span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <div class="dockwrap" data-when="decided">
+            <div class="composer">
+              <div class="composer__input">
+                Ask the same voices a follow-up. They will see this decision.
+              </div>
+              <div class="composer__row">
+                <button class="pill-select">Fugu<i data-icon="down" data-size="sm"></i></button>
+                <button class="pill-select">Balanced<i data-icon="down" data-size="sm"></i></button>
+                <span class="spacer"></span>
+                <button class="btn btn--primary btn--mini">
+                  Send<i data-icon="up" data-size="sm"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- New council: the sheet state (?sheet=new). -->
+    <div class="scrim" id="scrim" hidden></div>
+    <section
+      class="sheet"
+      id="sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sheet-h"
+      hidden
+    >
+      <header class="sheet__head">
+        <h2 class="thread__title" id="sheet-h">New council</h2>
+        <button class="icon-btn" aria-label="Close" data-close>
+          <i data-icon="close"></i>
+        </button>
+      </header>
+      <div class="field">
+        <label class="field__label" for="q">Question</label>
+        <textarea class="input input--area" id="q">
+Should the event store move to WAL mode? Writes stall for about 400 ms during compaction, and the nightly job copies the database file for backup.</textarea>
+      </div>
+      <div class="field">
+        <span class="field__label">Context</span>
+        <div class="chips">
+          <span class="chip chip--mono">ledgerline</span>
+          <span class="chip chip--mono">docs/decisions/009-event-store.md</span>
+          <button class="btn btn--quiet btn--chip">Add context</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field__label" id="format-l">Format</span>
+        <div class="seg seg--fill" role="group" aria-labelledby="format-l" id="format">
+          <button class="seg__item" aria-pressed="false" data-format="quick">Quick poll</button>
+          <button class="seg__item" aria-pressed="false" data-format="council">Council</button>
+          <button class="seg__item" aria-pressed="false" data-format="debate">Debate</button>
+          <button class="seg__item" aria-pressed="true" data-format="fugu">Fugu</button>
+        </div>
+        <p class="field__hint" id="format-hint">
+          Splits the question, collects blind answers, cross-checks them, verifies the best one,
+          then the chair decides.
+        </p>
+      </div>
+      <div class="field">
+        <span class="field__label" id="group-l">Group</span>
+        <div class="picklist" role="radiogroup" aria-labelledby="group-l" id="groups">
+          <button class="pick" role="radio" aria-checked="true">
+            <span class="check check--radio"><i data-icon="check"></i></span>
+            <span class="pick__body">
+              <span class="pick__title">Balanced</span>
+              <span class="pick__sub"
+                >Chair Claude Opus 5.5 · 3 voices · verifier DeepSeek V4.1 Flash</span
+              >
+            </span>
+            <span class="chip chip--ok">Ready</span>
+          </button>
+          <button class="pick" role="radio" aria-checked="false">
+            <span class="check check--radio"><i data-icon="check"></i></span>
+            <span class="pick__body">
+              <span class="pick__title">Thorough</span>
+              <span class="pick__sub">Chair Claude Opus 5.5 · 4 voices · verifier Codex Sol</span>
+            </span>
+            <span class="chip chip--ok">Ready</span>
+          </button>
+          <button class="pick" role="radio" aria-checked="false" aria-disabled="true">
+            <span class="check check--radio"><i data-icon="check"></i></span>
+            <span class="pick__body">
+              <span class="pick__title">Economy</span>
+              <span class="pick__sub">Needs at least two available voice models.</span>
+            </span>
+          </button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="field__label">What this will use</span>
+        <div class="cols-2">
+          <div class="limit">
+            <span>Claude · 4 turns</span><span class="limit__pct">62%</span>
+            <div class="limit__track"><div class="limit__fill" style="width: 62%"></div></div>
+          </div>
+          <div class="limit">
+            <span>Codex · 2 turns</span><span class="limit__pct">31%</span>
+            <div class="limit__track"><div class="limit__fill" style="width: 31%"></div></div>
+          </div>
+          <div class="limit limit--near">
+            <span>Antigravity · 2 turns</span><span class="limit__pct">84%</span>
+            <div class="limit__track"><div class="limit__fill" style="width: 84%"></div></div>
+          </div>
+          <div class="limit"><span>OpenCode · 1 turn</span></div>
+        </div>
+      </div>
+      <footer class="sheet__foot">
+        <button class="btn btn--quiet" data-close>Cancel</button>
+        <button class="btn btn--primary">Start council</button>
+      </footer>
+    </section>
+
+    <script src="./frame.js"></script>
+    <script>
+      // Room state: decided by default, ?state=running for the live view.
+      const params = new URLSearchParams(location.search);
+      const state = params.get("state") === "running" ? "running" : "decided";
+      document.querySelectorAll("[data-when]").forEach((el) => {
+        el.hidden = el.dataset.when !== state;
+      });
+
+      // The sheet: Esc and the scrim close it.
+      const sheet = document.getElementById("sheet");
+      const scrim = document.getElementById("scrim");
+      const setSheet = (open) => {
+        sheet.hidden = !open;
+        scrim.hidden = !open;
+      };
+      if (params.get("sheet") === "new") setSheet(true);
+      document.getElementById("open-sheet").addEventListener("click", () => {
+        setSheet(true);
+        document.getElementById("q").focus();
+      });
+      document.querySelectorAll("[data-close]").forEach((el) => {
+        el.addEventListener("click", () => setSheet(false));
+      });
+      scrim.addEventListener("click", () => setSheet(false));
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") setSheet(false);
+      });
+
+      // Format choice and group choice.
+      const hints = {
+        quick: "Each voice answers alone, then the chair sums up where they agree.",
+        council: "Blind answers, an anonymous cross-check, then the chair decides.",
+        debate: "Two voices argue opposite sides for two rounds, then the chair decides.",
+        fugu: "Splits the question, collects blind answers, cross-checks them, verifies the best one, then the chair decides.",
+      };
+      document.querySelectorAll("[data-format]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document
+            .querySelectorAll("[data-format]")
+            .forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          document.getElementById("format-hint").textContent = hints[btn.dataset.format];
+        });
+      });
+      document.querySelectorAll("#groups .pick").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (btn.getAttribute("aria-disabled") === "true") return;
+          document
+            .querySelectorAll("#groups .pick")
+            .forEach((b) => b.setAttribute("aria-checked", String(b === btn)));
+        });
+      });
+    </script>
+  </body>
+</html>

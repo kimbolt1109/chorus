@@ -106,7 +106,15 @@ describe("ProviderRegistry", () => {
 
     const entries = registry.listEntries();
     const byId = new Map(entries.map((entry) => [entry.profile.id, entry.profile]));
-    expect([...byId.keys()].sort()).toEqual(["agy", "claude", "codex", "opencode", "replay"]);
+    expect([...byId.keys()].sort()).toEqual([
+      "agy",
+      "claude",
+      "codex",
+      "hermes",
+      "opencode",
+      "qwen",
+      "replay",
+    ]);
     expect(byId.get("claude")).toMatchObject({
       kind: "claude",
       label: "Claude Code",
@@ -123,7 +131,17 @@ describe("ProviderRegistry", () => {
       kind: "acp",
       flavor: "opencode",
       label: "OpenCode",
-      enabled: false,
+      enabled: true,
+    });
+    expect(byId.get("qwen")).toMatchObject({
+      kind: "qwen",
+      label: "Qwen Code",
+      enabled: true,
+    });
+    expect(byId.get("hermes")).toMatchObject({
+      kind: "hermes",
+      label: "Hermes",
+      enabled: true,
     });
     expect(byId.get("replay")).toMatchObject({
       kind: "replay",
@@ -146,7 +164,7 @@ describe("ProviderRegistry", () => {
         .listEntries()
         .map((entry) => entry.profile.id)
         .sort(),
-    ).toEqual(["agy", "claude", "codex", "replay"]);
+    ).toEqual(["agy", "claude", "codex", "hermes", "qwen", "replay"]);
     await reloaded.close();
   });
 
@@ -305,6 +323,16 @@ describe("ProviderRegistry", () => {
         }),
     });
 
+    await registry.saveProfile({
+      id: "custom-disabled",
+      kind: "tui",
+      label: "Disabled TUI",
+      binaryPath: null,
+      enabled: false,
+      lean: false,
+      maxConcurrentSessions: 2,
+    });
+
     registry.startPolling(1000);
 
     // First tick starts polling claude and stalls on releaseClaude.
@@ -315,13 +343,13 @@ describe("ProviderRegistry", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls).toEqual(["claude"]);
 
-    // Release claude so the rest of the enabled non-replay profiles run (codex errors, agy succeeds).
+    // Release claude so the rest of the enabled non-replay profiles run (codex errors, others succeed).
     const release = releaseClaude as (() => void) | null;
     if (release !== null) release();
     await vi.advanceTimersByTimeAsync(0);
 
-    // opencode (disabled) and replay (kind === "replay") were never polled.
-    expect(calls).toEqual(["claude", "codex", "agy"]);
+    // custom-disabled (disabled) and replay (kind === "replay") were never polled.
+    expect(calls).toEqual(["claude", "codex", "agy", "opencode", "qwen", "hermes"]);
     expect(
       logs.some((entry) => entry.level === "warn" && entry.fields?.profileId === "codex"),
     ).toBe(true);
@@ -383,11 +411,29 @@ describe("ProviderRegistry", () => {
         }),
     });
 
+    await registry.saveProfile({
+      id: "custom-disabled",
+      kind: "tui",
+      label: "Disabled TUI",
+      binaryPath: null,
+      enabled: false,
+      lean: false,
+      maxConcurrentSessions: 2,
+    });
+
     registry.probeEnabledInBackground();
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    // Enabled profiles were probed; disabled opencode was not.
-    expect(probed.sort()).toEqual(["agy", "claude", "codex", "replay"]);
+    // Enabled profiles were probed; disabled custom-disabled was not.
+    expect(probed.sort()).toEqual([
+      "agy",
+      "claude",
+      "codex",
+      "hermes",
+      "opencode",
+      "qwen",
+      "replay",
+    ]);
     expect(registry.getEntry("replay")?.status?.version).toBe("1.0.0");
     expect(
       logs.some((entry) => entry.level === "warn" && entry.fields?.profileId === "codex"),

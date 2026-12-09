@@ -180,6 +180,26 @@ describe("WorkspaceFiles", () => {
     expect(existsSync(join(outside, "created.txt"))).toBe(false);
   });
 
+  it("creates the missing folders of a new file inside the project", async () => {
+    await files.writeFile(root, "docs/adr/001-event-store.md", "# ADR 001\n");
+    expect(readFileSync(join(root, "docs", "adr", "001-event-store.md"), "utf8")).toBe(
+      "# ADR 001\n",
+    );
+  });
+
+  it("never creates folders through a link that leads outside the project", async () => {
+    const outside = makeTemp("chorus-mkdir-outside-");
+    symlinkSync(
+      outside,
+      join(root, "escape-dir"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await expect(files.writeFile(root, "escape-dir/new/created.txt", "x")).rejects.toThrow(
+      ValidationError,
+    );
+    expect(existsSync(join(outside, "new"))).toBe(false);
+  });
+
   it("refuses a save when the file changed on disk since it was opened", async () => {
     const opened = await files.readFile(root, "README.md");
     await files.writeFile(root, "README.md", "# Chorus v2\n", {

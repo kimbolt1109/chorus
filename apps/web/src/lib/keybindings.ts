@@ -1,4 +1,4 @@
-import { newThreadBinding, platformModifier } from "@/lib/keyboard";
+import { isDesktopShell, newThreadBinding, platformModifier } from "@/lib/keyboard";
 
 export type KeybindingCommandId =
   | "palette.open"
@@ -57,15 +57,9 @@ export interface KeybindingDefinition {
   default: string | (() => string) | null;
 }
 
-/** The desktop app runs inside Electron or an installed standalone window. */
+/** The desktop app runs inside Electron, the Tauri shell, or an installed standalone window. */
 export function isDesktopApp(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return (
-    /\bElectron\//i.test(navigator.userAgent) ||
-    (typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(display-mode: standalone)").matches)
-  );
+  return isDesktopShell();
 }
 
 const command = (

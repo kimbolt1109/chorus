@@ -1,9 +1,17 @@
+/*
+ * The window frame: 12 px of page all round, 16 between the rail, the main column and the
+ * inspector. The rail and the inspector are cards; the main column sits on the page.
+ */
 .app {
   position: relative;
   display: grid;
   height: 100dvh;
-  --visible-sidebar: var(--sidebar-w);
-  --visible-panel: var(--panel-w);
+  /* The frame is the window: hidden rail tips and tall routes never make the page itself scroll. */
+  overflow: clip;
+  padding: 12px;
+  background: var(--paper);
+  --visible-sidebar: calc(var(--sidebar-w) + 16px);
+  --visible-panel: calc(var(--panel-w) + 16px);
   grid-template-columns: var(--visible-sidebar) minmax(0, 1fr) var(--visible-panel);
 }
 
@@ -15,35 +23,92 @@
   --visible-panel: 0px;
 }
 
+.sidebar {
+  grid-column: 1;
+  margin-right: 16px;
+}
+
 .main {
   grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--bg);
 }
 
 .topbar {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--sp-4);
-  min-height: var(--topbar-h);
-  padding: env(safe-area-inset-top) var(--sp-5) 0 var(--sp-8);
-  border-bottom: 1px solid var(--line);
-  background: var(--material-chrome);
+  gap: 12px;
+  min-height: 52px;
+  padding: env(safe-area-inset-top) 8px 0;
 }
 
 .topbar__title {
   min-width: 0;
-  font-size: var(--fs-3);
-  font-weight: var(--fw-semibold);
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
 }
 
 .topbar__branch {
   max-width: 35%;
   overflow: hidden;
+}
+
+/* Search or run a command: a 320 x 40 pill */
+.jump {
+  display: flex;
+  flex: 0 1 320px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+  text-align: left;
+}
+
+.jump__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jump .keys {
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--paper-2);
+}
+
+.jump kbd {
+  min-width: 0;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 600 12px/18px var(--font-mono);
+}
+
+/* Needs you · N: a warning chip, 28 high */
+.topbar__needs {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--warning-tint);
+  color: var(--warning);
+  font: 700 13px/18px var(--font-sans);
 }
 
 .outlet {
@@ -69,13 +134,21 @@
   width: auto;
 }
 
+.app__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--scrim);
+}
+
 .connection-banner {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-8);
-  border-bottom: 1px solid var(--accent-line);
+  margin: 0 8px 8px;
+  padding: var(--sp-3) var(--sp-6);
+  border-radius: var(--radius-control);
   background: var(--accent-subtle);
   color: var(--accent-text);
 }
@@ -98,9 +171,11 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  margin-left: 16px;
   overflow: hidden;
-  border-left: 1px solid var(--line);
-  background: var(--surface-1);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
   /* Duration comes from Preferences; reduced motion pins it to 0.01ms */
   animation: panel-enter var(--panel-motion-ms) var(--ease-out);
 }
@@ -126,7 +201,7 @@
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  min-height: var(--topbar-h);
+  min-height: 52px;
   padding: env(safe-area-inset-top) var(--sp-4) 0;
   border-bottom: 1px solid var(--line);
 }
@@ -165,11 +240,11 @@
 }
 
 .resizer--left {
-  left: calc(var(--visible-sidebar) - 4px);
+  left: var(--visible-sidebar);
 }
 
 .resizer--right {
-  right: calc(var(--visible-panel) - 4px);
+  right: var(--visible-panel);
 }
 
 /* Floating action menus (thread actions & project actions) */
@@ -185,7 +260,6 @@
   padding: var(--sp-2);
   border-radius: var(--r-md);
   background: var(--material-float);
-  backdrop-filter: var(--material-filter);
   box-shadow: var(--shadow-pop);
 }
 
@@ -252,46 +326,74 @@
   .panel {
     position: absolute;
     z-index: var(--z-panel);
-    inset: var(--topbar-h) 0 0 auto;
-    width: min(var(--panel-w), 100vw);
+    inset: 64px 12px 12px auto;
+    width: min(var(--panel-w), calc(100vw - 24px));
+    margin-left: 0;
+    box-shadow: var(--shadow-float);
   }
 }
 
-@media (max-width: 819px) {
+/* At 1023 and below the rail becomes a sheet from the left (LEDGER, Frame) */
+@media (max-width: 1023px) {
+  .app,
+  .app[data-sidebar] {
+    --visible-sidebar: 0px;
+  }
+
   .resizer {
     display: none;
   }
 
-  .app[data-sidebar="open"] {
-    --visible-sidebar: 100%;
+  .sidebar {
+    position: fixed;
+    inset: 12px auto 12px 12px;
+    z-index: 100;
+    width: min(var(--rail-width), calc(100vw - 24px));
+    margin-right: 0;
+    box-shadow: var(--shadow-sheet);
+    animation: sheet-in var(--dur-sheet) var(--ease-out-soft);
   }
 
-  .app[data-sidebar="open"] .main,
-  .app[data-sidebar="open"] .panel,
   .topbar__branch,
   .topbar__state {
     display: none;
   }
 
-  .topbar,
-  .sidebar__head,
-  .panel__head {
-    min-height: calc(var(--h-touch) + var(--sp-4));
-  }
-
   .topbar {
-    padding: env(safe-area-inset-top) var(--sp-4) 0;
-  }
-
-  .connection-banner {
-    padding: var(--sp-3) var(--sp-4);
-  }
-
-  .panel {
-    top: calc(var(--h-touch) + var(--sp-4) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 4px 0;
   }
 
   .menu__item {
     min-height: var(--h-touch);
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .jump__label,
+  .jump .keys {
+    display: none;
+  }
+
+  .jump {
+    flex: none;
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .panel {
+    top: 64px;
   }
 }

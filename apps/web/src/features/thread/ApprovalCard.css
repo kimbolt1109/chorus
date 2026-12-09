@@ -1,189 +1,165 @@
-/* Approval & question request cards and resolved audit lines. */
+/* The needs-you dock: approvals and questions above the composer, and the receipts they leave. */
 
-.approval {
-  overflow: hidden;
-  border: 1px solid var(--warning-line);
-  border-radius: var(--r-md);
-  background: linear-gradient(var(--warning-subtle), var(--warning-subtle)), var(--surface-2);
-}
-
-.approval__head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  min-height: 44px;
-  padding: 0 var(--sp-5);
-  border-bottom: 1px solid var(--warning-line);
-}
-
-.approval__head > .icon {
-  flex: none;
-  color: var(--warning);
-}
-
-.approval__title {
-  font-size: var(--fs-3);
-}
-
-.approval__wait {
-  margin-left: auto;
-  color: var(--text-2);
-  font-size: var(--fs-1);
-}
-
-.approval__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-  padding: var(--sp-5);
-}
-
-.approval__why {
-  color: var(--text-2);
-}
-
-/* A risky request reads as danger, not as the usual amber "waiting on you". */
-.approval--risky {
-  border-color: var(--danger-line);
-  background: linear-gradient(var(--danger-subtle), var(--danger-subtle)), var(--surface-2);
-}
-
-.approval--risky .approval__head,
-.approval--risky .approval__actions {
-  border-color: var(--danger-line);
-}
-
-.approval--risky .approval__head > .icon {
-  color: var(--danger);
-}
-
-.approval__risks {
+.dock {
   display: grid;
-  gap: var(--sp-2);
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.dock__main {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.dock__ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font: 700 15px/22px var(--font-sans);
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.dock__ask code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  font: var(--text-code);
+}
+
+.dock__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.dock--risky .dock__dot {
+  background: var(--red);
+}
+
+.dock__why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0;
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+}
+
+.dock__risk {
+  color: var(--ink-2);
+  font-weight: 700;
+}
+
+.dock__risk--read {
+  color: var(--green);
+}
+
+.dock__risk--risky {
+  color: var(--red);
+}
+
+.dock__wait {
+  margin-left: auto;
+  padding-left: 12px;
+  font: var(--text-caption);
+}
+
+.dock__risks {
+  display: grid;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
-  color: var(--text);
+  color: var(--ink);
+  font: var(--text-small);
 }
 
-.approval__risks > li {
+.dock__risks > li {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 6px;
 }
 
-.approval__risks .icon {
+.dock__risks .icon {
   flex: none;
-  color: var(--danger);
+  color: var(--red);
 }
 
-.approval__more {
-  margin-right: auto;
-}
-
-.approval__actions {
+.dock__actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-5) var(--sp-5);
-  border-top: 1px solid var(--warning-line);
-}
-
-.approval__kbd {
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  margin-left: var(--sp-2);
-  padding: 0 5px;
-  border: 1px solid var(--line-strong);
-  border-bottom-width: 2px;
-  border-radius: var(--r-xs);
-  background: var(--surface-3);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-1);
-  line-height: 1;
+  gap: 8px;
 }
 
-.approval__actions .btn--primary .approval__kbd {
-  border-color: color-mix(in srgb, var(--on-accent) 45%, transparent);
-  background: var(--accent-press);
-  color: var(--on-accent);
+.dock__form {
+  display: grid;
+  gap: 12px;
 }
 
-.approval__actions .btn--danger .approval__kbd {
-  border-color: var(--danger-line);
-  background: var(--surface-2);
-  color: var(--danger);
-}
-
-.approval__question {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
+.dock__question {
+  display: grid;
+  gap: 8px;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.approval__question legend {
+.dock__question legend {
   padding: 0;
-  color: var(--text);
-  font-weight: var(--fw-medium);
+  margin-bottom: 8px;
+  color: var(--ink);
+  font: 700 15px/22px var(--font-sans);
 }
 
-.opts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
+.dock__choices {
+  display: grid;
+  gap: 2px;
 }
 
+/* A receipt: one line for a request that was answered */
 .resolved {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
-  min-height: 32px;
-  padding: 0 var(--sp-5);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: var(--fs-2);
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  color: var(--ink-2);
+  font: var(--text-small);
 }
 
 .resolved > .icon {
   flex: none;
-  color: var(--success);
+  color: var(--green);
 }
 
 .resolved--deny > .icon {
-  color: var(--danger);
+  color: var(--red);
 }
 
 .resolved__verdict {
   flex: none;
-  font-weight: var(--fw-medium);
-  color: var(--text);
+  color: var(--ink-2);
+  font-weight: 600;
 }
 
 .resolved__what {
   min-width: 0;
+  color: var(--ink);
+  font: var(--text-code);
 }
 
-@media (max-width: 819px) {
-  .approval__actions {
-    flex-direction: column-reverse;
-  }
-
-  .approval__actions .btn {
-    width: 100%;
-    min-height: var(--h-touch);
-  }
-
-  .approval__kbd {
-    display: none;
+@media (max-width: 767px) {
+  .dock__actions .btn {
+    flex: 1 1 auto;
   }
 }
