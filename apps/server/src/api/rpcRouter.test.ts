@@ -32,6 +32,7 @@ import {
   aWorkflow,
   aWorkflowRun,
 } from "@tests/support/entities.js";
+import { aFolderServiceStub } from "@tests/support/folders.js";
 import { aV2RpcStubs } from "@tests/support/v2Services.js";
 
 import { createRpcRouter, toWireError, type RpcRouterDeps } from "./rpcRouter.js";
@@ -256,6 +257,7 @@ function createStubDeps(): RpcRouterDeps {
       computeModelScorecard: vi.fn(() => []),
     },
     ...aV2RpcStubs(),
+    folders: aFolderServiceStub(),
     maintenance: {
       diagnostics: vi.fn(() => ({
         uptimeSeconds: 12,
@@ -282,11 +284,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 102 methods defined in RpcMethods", async () => {
+  it("covers all 104 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(102);
+    expect(methods).toHaveLength(104);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -649,6 +651,39 @@ describe("createRpcRouter", () => {
       authToken: "synthetic-token-for-the-router-test",
     });
     expect(deps.backends.reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists and searches folders for the host and refuses a paired device", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const phone = { deviceId: "device-1", permissions: { filesystemWrite: true } };
+
+    await expect(
+      router.dispatch("folders.browse", { path: "C:\\work", prefix: "ap" }),
+    ).resolves.toMatchObject({ path: "C:\\work" });
+    expect(deps.folders.browse).toHaveBeenCalledWith({ path: "C:\\work", prefix: "ap" });
+
+    await expect(router.dispatch("folders.search", { query: "side" })).resolves.toMatchObject({
+      partial: false,
+    });
+    expect(deps.folders.search).toHaveBeenCalledWith({ query: "side" }, "host");
+
+    const refusal = new ConflictError("Only the host session can browse folders");
+    await expect(router.dispatch("folders.browse", { path: null }, phone)).rejects.toThrow(refusal);
+    await expect(router.dispatch("folders.search", { query: "side" }, phone)).rejects.toThrow(
+      refusal,
+    );
+    expect(deps.folders.browse).toHaveBeenCalledTimes(1);
+    expect(deps.folders.search).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an empty folder search query before it reaches the service", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    await expect(router.dispatch("folders.search", { query: "   " })).rejects.toThrow(
+      ValidationError,
+    );
+    expect(deps.folders.search).not.toHaveBeenCalled();
   });
 
   it("lets the host revoke any device and a paired device revoke only itself", async () => {

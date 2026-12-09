@@ -32,6 +32,7 @@ import { BackendService } from "@/domain/backends/backendService.js";
 import type { TokenVault } from "@/domain/backends/tokenVault.js";
 import { CouncilService } from "@/domain/council/councilService.js";
 import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
+import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -73,6 +74,7 @@ import {
 } from "@/infrastructure/council/profileGatedTurnRunner.js";
 import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
+import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
 import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
@@ -478,6 +480,12 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   };
 
+  const folderFs = createNodeFolderFs({ homeDir });
+  const folders = new FolderService({
+    fs: folderFs,
+    projectPaths: () => projects.listProjects().map((project) => project.path),
+  });
+
   const innerRpc = createRpcRouter({
     projects: rpcProjects,
     providers,
@@ -495,6 +503,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     backends,
     timers,
     councils,
+    folders,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -567,6 +576,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       });
       providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
       providers.probeEnabledInBackground();
+      folderFs.warm();
     }
   });
 

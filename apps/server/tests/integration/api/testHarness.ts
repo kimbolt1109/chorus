@@ -31,6 +31,7 @@ import {
   aWorkflow,
   aWorkflowRun,
 } from "@tests/support/entities.js";
+import { aFolderServiceStub } from "@tests/support/folders.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 import { createStreamRig, type StreamRig } from "@tests/support/streams.js";
 import { aV2RpcStubs } from "@tests/support/v2Services.js";
@@ -260,6 +261,7 @@ export async function startApiTestHarness(
       computeModelScorecard: vi.fn(() => []),
     },
     ...aV2RpcStubs(),
+    folders: aFolderServiceStub(),
     maintenance: {
       diagnostics: vi.fn(() => ({
         uptimeSeconds: 0,

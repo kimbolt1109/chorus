@@ -114,7 +114,10 @@ it("adds a project from the sidebar and opens the same form from the palette", a
   if (!template) throw new Error("No demo project");
   await user.click(screen.getByRole("button", { name: "Add project" }));
   const dialog = screen.getByRole("dialog", { name: "Add project" });
-  await user.type(within(dialog).getByLabelText("Project path"), "C:/work/atlas");
+  await user.type(within(dialog).getByLabelText("Project folder"), "C:/work/atlas");
+  // The name fills itself from the folder; the owner can still replace it.
+  expect(within(dialog).getByLabelText("Name")).toHaveProperty("value", "atlas");
+  await user.clear(within(dialog).getByLabelText("Name"));
   await user.type(within(dialog).getByLabelText("Name"), "Atlas");
   await user.click(within(dialog).getByRole("button", { name: "Add project" }));
   const request = frame("req");
@@ -136,7 +139,7 @@ it("adds a project from the sidebar and opens the same form from the palette", a
   await user.type(screen.getByRole("combobox"), "add project");
   await user.keyboard("{Enter}");
   expect(
-    within(screen.getByRole("dialog", { name: "Add project" })).getByLabelText("Project path"),
+    within(screen.getByRole("dialog", { name: "Add project" })).getByLabelText("Project folder"),
   ).toBeTruthy();
 });
 
