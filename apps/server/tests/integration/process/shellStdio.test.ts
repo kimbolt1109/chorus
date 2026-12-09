@@ -162,6 +162,19 @@ describe("shell link over stdin and stdout", () => {
     expect(server.stdoutLines.every((line) => line.startsWith('{"type":"chorus.'))).toBe(true);
   });
 
+  it("reports how many agents are working right after it is ready", async () => {
+    const server = startServer();
+
+    const port = await server.ready;
+    server.child.stdin.write('{"type":"chorus.shutdown"}\n');
+    expect(await exitWithin(server, EXIT_TIMEOUT_MS)).toBe(0);
+
+    expect(server.stdoutLines.slice(0, 2)).toEqual([
+      JSON.stringify({ type: "chorus.ready", port }),
+      JSON.stringify({ type: "chorus.busy", working: 0 }),
+    ]);
+  });
+
   it("exits cleanly when its input closes", async () => {
     const server = startServer();
 

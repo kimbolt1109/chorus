@@ -80,6 +80,11 @@ import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
+import {
+  connectShellNotifications,
+  type ShellNotificationLink,
+  type ShellNotificationLinkOptions,
+} from "@/infrastructure/process/shellNotificationLink.js";
 import { attachShellStdio } from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createHermesAdapter } from "@/infrastructure/providers/hermes/hermesAdapter.js";
@@ -122,9 +127,17 @@ export interface CreateAppOptions {
   timerConsoles?: MessageDispatcherPort & TerminalListerPort & TerminalFocusPort;
 }
 
+/** What a desktop shell gives the server to talk to it. */
+export type ShellAttachment = Pick<ShellNotificationLinkOptions, "shell" | "isWindowFocused">;
+
 export interface ChorusApp {
   readonly server: Server;
   readonly sessionToken: string;
+  /**
+   * Starts telling a desktop shell when to show a notification (`chorus.notify`) and how many
+   * agents are working (`chorus.busy`). It stops when the app closes or the link is closed.
+   */
+  attachShell(attachment: ShellAttachment): ShellNotificationLink;
   /** Stops background work, shuts every service down and closes the HTTP server. */
   close(): Promise<void>;
 }
@@ -400,6 +413,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     idGenerator: newId,
   });
 
+  const shellLinks = new Set<ShellNotificationLink>();
   let shuttingDown = false;
   let preferencesQueue: Promise<void> = Promise.resolve();
   let startupRemoteSync: Promise<void> = Promise.resolve();
@@ -556,11 +570,29 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   return {
     server: http.server,
     sessionToken: config.sessionToken,
+    attachShell(attachment) {
+      const link = connectShellNotifications({
+        hub: streamHub,
+        shell: attachment.shell,
+        isWindowFocused: attachment.isWindowFocused,
+        notificationsEnabled: () => projects.getPreferences().notifications,
+        logger: getLogger("shell"),
+      });
+      shellLinks.add(link);
+      return {
+        close() {
+          shellLinks.delete(link);
+          link.close();
+        },
+      };
+    },
     close(): Promise<void> {
       if (closePromise !== null) return closePromise;
       shuttingDown = true;
       closePromise = (async () => {
         try {
+          for (const link of shellLinks) link.close();
+          shellLinks.clear();
           await startupRemoteSync.catch(() => undefined);
           await preferencesQueue.catch(() => undefined);
           timers.stop();
@@ -699,7 +731,8 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   };
   process.once("SIGINT", () => handleShutdown("SIGINT"));
   process.once("SIGTERM", () => handleShutdown("SIGTERM"));
-  // Holds what the shell last reported; a later task reads it to decide whether to notify.
+  // What the shell last said about its window. Before it says anything there is no window, which
+  // is how the Electron shell counted it too, so a notification may show.
   const shellState = { windowFocused: false };
   const shell = config.shellStdio
     ? attachShellStdio({
@@ -735,6 +768,9 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     const host = bound?.host ?? config.host;
     logger.info("listening", { host, port });
     shell?.send({ type: "chorus.ready", port });
+    if (shell !== null) {
+      app.attachShell({ shell, isWindowFocused: () => shellState.windowFocused });
+    }
     if (process.send !== undefined) {
       process.send({ type: "chorus.ready", port }, (error) => {
         if (error !== null) handleShutdown("desktop connection failed", 1);
