@@ -1,6 +1,6 @@
 [package]
 name = "uriel-shell"
-version = "0.2.1"
+version = "0.2.2"
 description = "Uriel desktop shell: one WebView2 window around the local Chorus server"
 license = "MIT"
 edition = "2021"
