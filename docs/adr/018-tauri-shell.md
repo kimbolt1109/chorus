@@ -45,10 +45,13 @@ Built today:
 - The server side of the protocol: `apps/server/src/infrastructure/process/shellStdio.ts`, enabled
   by `APP_SHELL_STDIO` (read in `apps/server/src/config.ts`), with its tests.
 
-Not in the tree yet:
-
-- The `apps/shell` package. It does not exist at this commit, so no shell code is recorded here as
-  built.
+- The server's notification rules and working-agent count
+  (`apps/server/src/domain/notifications/`), sent as `chorus.notify` and `chorus.busy` when the
+  shell is attached. They keep the Electron watcher's three cases: a thread waiting for the owner,
+  a team plan ready, a team run ready for review.
+- The `apps/shell` package: single instance, window memory, close to tray, the server-stopped box,
+  no console window, the stdio link, and the notification display. Its spike measurements are in
+  `docs/research/tauri-spike.md`.
 
 Still open:
 
