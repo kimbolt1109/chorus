@@ -21,7 +21,8 @@ const NO_KNOWN_FOLDERS: KnownFolders = {
 export interface NodeFolderFsOptions {
   platform?: NodeJS.Platform;
   homeDir?: string;
-  env?: NodeJS.ProcessEnv;
+  /** The environment `config.ts` read once and handed down; this module never reads it itself. */
+  env: NodeJS.ProcessEnv;
   /** Test seam: replaces running `reg query` for the user shell folders. */
   readRegistry?: () => Promise<Buffer | null>;
 }
@@ -44,9 +45,9 @@ function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /** The real disk behind the folder picker. */
-export function createNodeFolderFs(options: NodeFolderFsOptions = {}): NodeFolderFs {
+export function createNodeFolderFs(options: NodeFolderFsOptions): NodeFolderFs {
   const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
+  const env = options.env;
   const home = options.homeDir ?? homedir();
   const isWindows = platform === "win32";
   const readRegistry =

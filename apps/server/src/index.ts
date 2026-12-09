@@ -480,7 +480,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   };
 
-  const folderFs = createNodeFolderFs({ homeDir });
+  const folderFs = createNodeFolderFs({ homeDir, env: config.env });
   const folders = new FolderService({
     fs: folderFs,
     projectPaths: () => projects.listProjects().map((project) => project.path),
