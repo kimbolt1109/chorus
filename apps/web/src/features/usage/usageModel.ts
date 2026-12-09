@@ -120,7 +120,11 @@ export interface HeroChip {
   tone: "blue" | "plain";
 }
 
-/** The chips under the hero total. Zero parts are left out. */
+/**
+ * The chips under the hero total. Zero parts are left out. Days that are only known as a total
+ * (an older day of Claude Code, taken from its own totals) have no split into the four kinds, so
+ * they get a chip of their own and the kinds still add up to the hero number.
+ */
 export function heroChips(summary: UsageSummary): HeroChip[] {
   const { totals } = summary;
   const chips: HeroChip[] = [];
@@ -140,6 +144,15 @@ export function heroChips(summary: UsageSummary): HeroChip[] {
   ];
   for (const [id, label, count] of parts) {
     if (count > 0) chips.push({ id, text: `${label} ${formatCount(count)}`, tone: "plain" });
+  }
+  const unsplit =
+    totals.totalTokens -
+    totals.inputTokens -
+    totals.outputTokens -
+    totals.cacheReadTokens -
+    totals.cacheWriteTokens;
+  if (unsplit > 0) {
+    chips.push({ id: "unsplit", text: `daily totals only ${formatCount(unsplit)}`, tone: "plain" });
   }
   return chips;
 }

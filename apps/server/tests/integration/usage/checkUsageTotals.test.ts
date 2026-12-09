@@ -29,6 +29,7 @@ interface Report {
   ok: boolean;
   homeChangedDuringCheck: boolean;
   pairs: Pair[];
+  allTimePairs: Pair[];
   skipped: string[];
   notes: { codex: { sessionsWithCounterReset: number }; appWarnings: number };
   reported: unknown;
@@ -215,6 +216,151 @@ describe.skipIf(!existsSync(SERVER_ENTRY))(
       },
       TIMEOUT_MS,
     );
+
+    describe("Claude Code's older history from stats-cache.json", () => {
+      /** Two models with rows on 2026-12-01, which is before the cache's last day. */
+      async function writeRows(home: string): Promise<void> {
+        await writeLines(join(home, ".claude", "projects", "demo", "a.jsonl"), [
+          claudeRow("1", {
+            input_tokens: 10,
+            output_tokens: 20,
+            cache_read_input_tokens: 300,
+            cache_creation_input_tokens: 40,
+          }),
+          claudeRow("2", { input_tokens: 5, output_tokens: 15, cache_read_input_tokens: 100 }),
+          claudeRow("3", { input_tokens: 50 }, { model: "small-claude" }),
+        ]);
+      }
+
+      function allTimeFigures(report: Report): PairFigures[] {
+        return report.allTimePairs.map((pair) => [
+          pair.tool,
+          pair.kind,
+          pair.recomputedLow,
+          pair.recomputedHigh,
+          pair.app,
+        ]);
+      }
+
+      function cacheOf(overrides: Record<string, unknown> = {}): string {
+        return JSON.stringify({
+          version: 5,
+          lastComputedDate: "2026-12-08",
+          dailyModelTokensVersion: 5,
+          dailyModelTokens: [{ date: "2026-11-01", tokensByModel: { "demo-claude": 999 } }],
+          modelUsage: {
+            "demo-claude": {
+              inputTokens: 100,
+              outputTokens: 200,
+              cacheReadInputTokens: 1000,
+              cacheCreationInputTokens: 500,
+            },
+            // Fewer than the rows hold: the rows win, as they do in the app.
+            "small-claude": { inputTokens: 20 },
+            "file-only-claude": { inputTokens: 7, outputTokens: 1 },
+          },
+          ...overrides,
+        });
+      }
+
+      it(
+        "proves the all-time total from the cache and the rows, and the rows alone per message",
+        async () => {
+          const home = createTempDir("chorus-usage-proof-cache-");
+          await writeRows(home);
+          await writeFile(join(home, ".claude", "stats-cache.json"), cacheOf());
+
+          const result = run(home, "--json");
+
+          expect(result.status, result.stderr).toBe(0);
+          const report = JSON.parse(result.stdout) as Report;
+          // Per message: the rows only, even though the app's all-time total holds more.
+          expect(figuresOf(report).slice(0, 4)).toEqual([
+            ["claude_code", "inputTokens", 65, 65, 65],
+            ["claude_code", "outputTokens", 35, 35, 35],
+            ["claude_code", "cacheReadTokens", 400, 400, 400],
+            ["claude_code", "cacheWriteTokens", 40, 40, 40],
+          ]);
+          // All time, per model the larger of the lifetime and the rows: demo-claude 100/200/1000/500,
+          // small-claude 50 (its 50 rows beat its 20), and file-only-claude 7/1.
+          expect(allTimeFigures(report)).toEqual([
+            ["claude_code", "inputTokens", 157, 157, 157],
+            ["claude_code", "outputTokens", 201, 201, 201],
+            ["claude_code", "cacheReadTokens", 1000, 1000, 1000],
+            ["claude_code", "cacheWriteTokens", 500, 500, 500],
+          ]);
+          expect(report.ok).toBe(true);
+          expect(report.allTimePairs.every((pair) => pair.match && pair.offBy === 0)).toBe(true);
+        },
+        TIMEOUT_MS,
+      );
+
+      it(
+        "counts rows from the cache's last day on in full",
+        async () => {
+          const home = createTempDir("chorus-usage-proof-cache-newer-");
+          await writeRows(home);
+          await writeLines(join(home, ".claude", "projects", "demo", "b.jsonl"), [
+            JSON.stringify({
+              type: "assistant",
+              timestamp: "2026-12-08T12:00:00.000Z",
+              sessionId: "claude-session-2",
+              requestId: "req-new",
+              message: {
+                id: "msg-new",
+                model: "demo-claude",
+                usage: { input_tokens: 1000, output_tokens: 2000 },
+              },
+            }),
+          ]);
+          await writeFile(join(home, ".claude", "stats-cache.json"), cacheOf());
+
+          const result = run(home, "--json");
+
+          expect(result.status, result.stderr).toBe(0);
+          const report = JSON.parse(result.stdout) as Report;
+          expect(allTimeFigures(report).map((entry) => entry[4])).toEqual([1157, 2201, 1000, 500]);
+          expect(report.ok).toBe(true);
+        },
+        TIMEOUT_MS,
+      );
+
+      it(
+        "adds nothing for a cache in a layout the app does not read",
+        async () => {
+          const home = createTempDir("chorus-usage-proof-cache-version-");
+          await writeRows(home);
+          await writeFile(join(home, ".claude", "stats-cache.json"), cacheOf({ version: 6 }));
+
+          const result = run(home, "--json");
+
+          expect(result.status, result.stderr).toBe(0);
+          const report = JSON.parse(result.stdout) as Report;
+          expect(allTimeFigures(report).map((entry) => entry[4])).toEqual([65, 35, 400, 40]);
+          expect(report.ok).toBe(true);
+        },
+        TIMEOUT_MS,
+      );
+
+      it(
+        "prints the all-time rows beside the cache's own lifetime in the table",
+        async () => {
+          const home = createTempDir("chorus-usage-proof-cache-table-");
+          await writeRows(home);
+          await writeFile(join(home, ".claude", "stats-cache.json"), cacheOf());
+
+          const result = run(home);
+
+          expect(result.status, result.stderr).toBe(0);
+          expect(result.stdout).toContain("claude_code all time: per model, the larger of");
+          // The cache's own input lifetime is 100 + 20 + 7 across its three models.
+          expect(result.stdout).toMatch(/^input\s+157\s+157\s+0\s+127\s*$/m);
+          expect(result.stdout).toContain("3 models in stats-cache.json, 3 rows before 2026-12-08");
+          expect(result.stdout).toContain("result: every pair matches");
+        },
+        TIMEOUT_MS,
+      );
+    });
 
     it(
       "prints zeros and exits 0 for a home with no tool folders",

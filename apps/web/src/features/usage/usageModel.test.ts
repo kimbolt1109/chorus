@@ -177,6 +177,41 @@ describe("hero chips", () => {
     });
     expect(heroChips(summary).map((chip) => chip.text)).toEqual(["1 session", "out 5"]);
   });
+
+  it("names the tokens known only as daily totals, so the parts still add up to the total", () => {
+    const summary = summaryOf({
+      totals: {
+        ...emptyUsageAmounts(),
+        inputTokens: 1000,
+        cacheReadTokens: 4000,
+        totalTokens: 1_005_000,
+        sessions: 2,
+        activeDays: 3,
+        viaChorus: emptyUsageAmounts(),
+      },
+    });
+    expect(heroChips(summary).map((chip) => chip.text)).toEqual([
+      "2 sessions",
+      "in 1,000",
+      "cache read 4,000",
+      "daily totals only 1,000,000",
+    ]);
+  });
+
+  it("adds no daily-totals chip when the four parts make up the total", () => {
+    const summary = summaryOf({
+      totals: {
+        ...emptyUsageAmounts(),
+        inputTokens: 600,
+        outputTokens: 400,
+        totalTokens: 1000,
+        sessions: 0,
+        activeDays: 1,
+        viaChorus: emptyUsageAmounts(),
+      },
+    });
+    expect(heroChips(summary).map((chip) => chip.id)).toEqual(["in", "out"]);
+  });
 });
 
 describe("tool rows", () => {
