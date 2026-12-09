@@ -1,4 +1,10 @@
-import type { ModelSelection, ShellSnapshot } from "@chorus/core";
+import {
+  rankRecentModels,
+  type ModelSelection,
+  type ModelUse,
+  type RecentModel,
+  type ShellSnapshot,
+} from "@chorus/core";
 
 import { navigate } from "@/features/routing/routes";
 import { badgeForProfile } from "@/ui/display/ProviderBadge";
@@ -42,49 +48,82 @@ const connectingWords = new Set([
   "with",
 ]);
 
+/** What the owner starred and used, so the models they reach for come first. */
+export interface ModelUsage {
+  favorites: readonly ModelUse[];
+  recents: readonly RecentModel[];
+  nowMs: number;
+}
+
+/** Favourites first (in the order starred), then recents by frecency, then the rest as listed. */
+function usageRanks(usage: ModelUsage): Map<string, number> {
+  const ranks = new Map<string, number>();
+  const keyOf = (use: ModelUse) => `${use.profileId}\u0001${use.model}`;
+  usage.favorites.forEach((favorite, index) => ranks.set(keyOf(favorite), index));
+  rankRecentModels(usage.recents, usage.nowMs).forEach((recent, index) => {
+    if (!ranks.has(keyOf(recent))) ranks.set(keyOf(recent), usage.favorites.length + index);
+  });
+  return ranks;
+}
+
 export function buildModelResults(
   shell: ShellSnapshot | null,
   onSelectModel?: ModelSwitchHandler,
+  usage?: ModelUsage,
 ): PaletteResult[] {
   if (!shell || !onSelectModel) return [];
-  const results: PaletteResult[] = [];
+  const results: { result: PaletteResult; key: string }[] = [];
   for (const entry of shell.providers) {
     if (!entry.profile.enabled) continue;
     const provider = badgeForProfile(entry.profile);
     const models = entry.status?.models ?? [];
     for (const info of models) {
+      const key = `${entry.profile.id}\u0001${info.id}`;
       if (info.efforts.length > 0) {
         for (const effort of info.efforts) {
           results.push({
-            id: `model:${entry.profile.id}:${info.id}:${effort}`,
-            group: "Models",
-            title: `Switch this thread to ${info.label || info.id}`,
-            icon: "sliders",
-            meta: `${effort} · ${provider.label}`,
-            provider,
-            run: () => onSelectModel(entry.profile.id, { model: info.id, effort }),
+            key,
+            result: {
+              id: `model:${entry.profile.id}:${info.id}:${effort}`,
+              group: "Models",
+              title: `Switch this thread to ${info.label || info.id}`,
+              icon: "sliders",
+              meta: `${effort} · ${provider.label}`,
+              provider,
+              run: () => onSelectModel(entry.profile.id, { model: info.id, effort }),
+            },
           });
         }
       } else {
         results.push({
-          id: `model:${entry.profile.id}:${info.id}`,
-          group: "Models",
-          title: `Switch this thread to ${info.label || info.id}`,
-          icon: "sliders",
-          meta: provider.label,
-          provider,
-          run: () => onSelectModel(entry.profile.id, { model: info.id }),
+          key,
+          result: {
+            id: `model:${entry.profile.id}:${info.id}`,
+            group: "Models",
+            title: `Switch this thread to ${info.label || info.id}`,
+            icon: "sliders",
+            meta: provider.label,
+            provider,
+            run: () => onSelectModel(entry.profile.id, { model: info.id }),
+          },
         });
       }
     }
   }
-  return results;
+  if (usage !== undefined) {
+    const ranks = usageRanks(usage);
+    const unranked = Number.MAX_SAFE_INTEGER;
+    // Array.prototype.sort is stable, so models with the same rank keep their listed order.
+    results.sort((a, b) => (ranks.get(a.key) ?? unranked) - (ranks.get(b.key) ?? unranked));
+  }
+  return results.map(({ result }) => result);
 }
 
 export function paletteResults(
   shell: ShellSnapshot | null,
   actions: PaletteAction[],
   onSelectModel?: ModelSwitchHandler,
+  usage?: ModelUsage,
 ): PaletteResult[] {
   const threads: PaletteResult[] = (shell?.threads ?? []).map((thread) => {
     const profile = shell?.providers.find(
@@ -102,7 +141,7 @@ export function paletteResults(
       run: () => navigate("/t/" + encodeURIComponent(thread.id)),
     };
   });
-  const models = buildModelResults(shell, onSelectModel);
+  const models = buildModelResults(shell, onSelectModel, usage);
   return [
     ...threads,
     ...actions.map((action): PaletteResult => ({ ...action, group: "Actions" })),

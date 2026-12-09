@@ -6,15 +6,21 @@ import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 import { demoBackendCall } from "./demoBackends";
 import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
+import { demoModelPreferences, withDemoOpenCode } from "./demoModels";
 import { demoThreadSnapshot } from "./demoThread";
 import { demoTimersCall } from "./demoTimers";
 import { demoTodayCall } from "./demoToday";
 import { demoUsageHistory, demoUsageRange, demoUsageSummary } from "./demoUsage";
 
 export function createDemoSocket() {
-  const { shell, teams } = createDemoData();
+  const { shell: baseShell, teams } = createDemoData();
+  const shell = withDemoOpenCode(baseShell);
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
-  let preferences: Preferences = { ...DEFAULT_PREFERENCES, ...demoCouncilPreferences() };
+  let preferences: Preferences = {
+    ...DEFAULT_PREFERENCES,
+    ...demoCouncilPreferences(),
+    ...demoModelPreferences(),
+  };
   let terminalCounter = 0;
   let commitCounter = 1;
   const threads = new Map<string, ThreadSnapshot>();
