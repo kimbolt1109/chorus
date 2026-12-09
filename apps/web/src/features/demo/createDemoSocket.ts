@@ -3,6 +3,7 @@ import { DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
+import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
 import { demoUsageHistory } from "./demoUsage";
@@ -10,7 +11,7 @@ import { demoUsageHistory } from "./demoUsage";
 export function createDemoSocket() {
   const { shell, teams } = createDemoData();
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
-  let preferences: Preferences = { ...DEFAULT_PREFERENCES };
+  let preferences: Preferences = { ...DEFAULT_PREFERENCES, ...demoCouncilPreferences() };
   let terminalCounter = 0;
   let commitCounter = 1;
   const threads = new Map<string, ThreadSnapshot>();
@@ -254,7 +255,7 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
     case "maintenance.stopChild":
       return { ok: true };
     default:
-      return undefined;
+      return demoCouncilCall(method, args, state.shell);
   }
 }
 
