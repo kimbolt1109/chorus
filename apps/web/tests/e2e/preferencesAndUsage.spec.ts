@@ -76,7 +76,9 @@ test("drives the usage page from the keyboard and returns with Escape", async ({
   await expect(page.getByRole("button", { name: /^(Rescan|Scanning…)$/ })).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "Start a new thread" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^(Start a new thread|What do you want done\?)$/ }),
+  ).toBeVisible();
 });
 
 test("finds text in a thread and reclaims space from maintenance", async ({ page }, info) => {

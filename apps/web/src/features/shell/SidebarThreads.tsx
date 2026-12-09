@@ -4,13 +4,13 @@ import { useState, type DragEvent } from "react";
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { Button } from "@/ui/controls/Button";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 
 import { reorderIds } from "./sidebarSections";
 import { ThreadActionsMenu } from "./ThreadActionsMenu";
 import { ThreadState } from "./ThreadState";
 import { wakeLabel, wakeTitle } from "./threadSnooze";
+import { GroupVoice, Voice } from "./Voice";
 
 export type ThreadListVariant = "active" | "snoozed" | "settled";
 
@@ -90,6 +90,7 @@ export function SidebarThreads({
             data-thread-id={thread.id}
             data-over={over === thread.id || undefined}
             data-dragging={dragging === thread.id || undefined}
+            data-quick={action !== null || undefined}
           >
             <Link
               className="nav-item nav-item--thread"
@@ -101,23 +102,21 @@ export function SidebarThreads({
               onDrop={(event) => drop(thread, event)}
               onDragEnd={endDrag}
             >
-              {profile ? (
-                <ProviderBadge {...badgeForProfile(profile)} markOnly />
-              ) : (
-                <Icon name="thread" />
-              )}
+              {profile ? <Voice profile={profile} /> : <GroupVoice icon="thread" />}
               <span className="nav-item__main" title={title}>
                 {title}
               </span>
-              {variant === "active" && thread.pinned && (
-                <Icon name="pin" size="sm" className="nav-item__pin" />
-              )}
-              {variant === "active" && <ThreadState thread={thread} now={now} />}
-              {variant === "snoozed" && (
-                <span className="nav-item__meta" title={wakeTitle(thread.snoozedUntil)}>
-                  {wakeLabel(thread.snoozedUntil)}
-                </span>
-              )}
+              <span className="nav-item__tail">
+                {variant === "active" && thread.pinned && (
+                  <Icon name="pin" size="sm" className="nav-item__pin" />
+                )}
+                {variant === "active" && <ThreadState thread={thread} now={now} />}
+                {variant === "snoozed" && (
+                  <span className="nav-item__meta" title={wakeTitle(thread.snoozedUntil)}>
+                    {wakeLabel(thread.snoozedUntil)}
+                  </span>
+                )}
+              </span>
             </Link>
             {action !== null && (
               <Button variant="ghost" className="thread-row__quick" onClick={action.onSelect}>

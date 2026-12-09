@@ -21,12 +21,7 @@ it("renders a completed run from the shell without opening its team subscription
   try {
     render(
       <RpcProvider client={client}>
-        <TeamRunLink
-          run={{ ...run, status: "completed" }}
-          providers={new Map()}
-          current={false}
-          now={Date.now()}
-        />
+        <TeamRunLink run={{ ...run, status: "completed" }} current={false} now={Date.now()} />
       </RpcProvider>,
     );
     expect(screen.getByRole("link", { name: /Completed/ })).toBeTruthy();

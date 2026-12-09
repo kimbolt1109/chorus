@@ -1,0 +1,16 @@
+/* Icons of the rail and Today: LEDGER icon sizes 16 and 20, stroke 1.9. */
+.rail-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rail-icon--sm {
+  width: 16px;
+  height: 16px;
+}

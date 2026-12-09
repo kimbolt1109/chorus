@@ -1,17 +1,12 @@
 import type { Thread } from "@chorus/core";
 
-import { Icon } from "@/ui/icons/Icon";
+import { DotCharacter } from "@/ui/display/DotCharacter";
 
 import { relativeAge } from "./activityTime";
 
-export function RunningIndicator({ label = "Running" }: { label?: string }) {
-  return (
-    <span className="eq" role="img" aria-label={label}>
-      <i />
-      <i />
-      <i />
-    </span>
-  );
+/** The Uriel mark at 16 px, speaking while an agent works (LEDGER: the mark moves only then). */
+export function SpeakingMark({ label }: { label: string }) {
+  return <DotCharacter sprite="uriel" state="speaking" size={16} label={label} />;
 }
 
 export function ThreadState({
@@ -29,7 +24,7 @@ export function ThreadState({
       const label = thread.status === "starting" ? "Starting" : "Running";
       return (
         <span className="thread-state thread-state--running">
-          <RunningIndicator label={label} />
+          <SpeakingMark label={label} />
           {verbose && <span aria-hidden="true">{label}</span>}
         </span>
       );
@@ -37,14 +32,14 @@ export function ThreadState({
     case "waiting":
       return (
         <span className="thread-state thread-state--waiting">
-          <Icon name="alert-circle" />
+          <span className="rail-dot" aria-hidden="true" />
           <span className={verbose ? undefined : "sr-only"}>Needs approval</span>
         </span>
       );
     case "error":
       return (
         <span className="thread-state thread-state--error">
-          <Icon name="circle-x" />
+          <span className="rail-dot rail-dot--danger" aria-hidden="true" />
           <span className={verbose ? undefined : "sr-only"}>Failed</span>
         </span>
       );

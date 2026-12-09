@@ -36,12 +36,11 @@ it.each([
     await screen.findByRole("link", { name: /Replay harness/ });
     const keyHints = (element: HTMLElement) =>
       [...element.querySelectorAll("kbd")].map((key) => key.textContent);
-    const buttons = screen.getAllByRole("button", { name: "New thread" });
-    expect(buttons).toHaveLength(2);
-    for (const button of buttons) {
-      expect(button.getAttribute("aria-keyshortcuts")).toBe(aria);
-      expect(keyHints(button)).toEqual(keys);
-    }
+    const rail = screen.getByRole("button", { name: "New thread" });
+    expect(rail.getAttribute("aria-keyshortcuts")).toBe(aria);
+    expect(keyHints(rail)).toEqual(keys);
+    const composer = screen.getByRole("button", { name: /^New thread: / });
+    expect(composer.getAttribute("aria-keyshortcuts")).toBe(aria);
     await user.keyboard("{Control>}k{/Control}");
     const palette = screen.getByRole("dialog", { name: "Command palette" });
     await user.type(within(palette).getByRole("combobox"), "new thread");
@@ -131,7 +130,7 @@ it("adds a project from the sidebar and opens the same form from the palette", a
   );
   const notices = screen.getByRole("region", { name: "Notifications" });
   expect(await within(notices).findByText("Project added")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.click(screen.getByRole("button", { name: "Search or run a command" }));
   await user.type(screen.getByRole("combobox"), "add project");
   await user.keyboard("{Enter}");
   expect(
@@ -148,7 +147,7 @@ it("starts a team run from the palette and offers the same form in the sidebar",
     within(screen.getByRole("dialog", { name: "New team run" })).getByLabelText("Goal"),
   ).toBeTruthy();
   await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.click(screen.getByRole("button", { name: "Search or run a command" }));
   await user.type(screen.getByRole("combobox"), "new team run");
   await user.keyboard("{Enter}");
   const dialog = screen.getByRole("dialog", { name: "New team run" });
