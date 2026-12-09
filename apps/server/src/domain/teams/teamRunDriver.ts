@@ -16,6 +16,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import type { HandoffRecorderPort } from "./teamPorts.js";
 import { TeamReviewMergeRunner } from "./teamReviewMergeRunner.js";
 import { describeError, TeamSessionPool } from "./teamSessionPool.js";
 import {
@@ -39,6 +40,8 @@ export interface TeamRunDriverDeps {
   getGlobalActiveSessions: () => Record<string, number>;
   onTerminal?: (runId: string) => void;
   logger?: Logger;
+  /** Records each dispatch to a specialist as a GrokBot handoff; omitted means nothing is recorded. */
+  handoffs?: HandoffRecorderPort;
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;

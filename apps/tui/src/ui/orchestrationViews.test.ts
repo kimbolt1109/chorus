@@ -1,6 +1,7 @@
 import {
   renderDotSpriteInline,
   type Council,
+  type OrchestrationTopologySnapshot,
   type ProviderEntry,
   type TeamRun,
   type TeamSnapshot,
@@ -16,6 +17,7 @@ import {
   renderTeamView,
   renderUsageView,
 } from "./orchestrationViews.js";
+import { deriveTeamLayers } from "./projections.js";
 import { createInitialTuiState, type TuiState } from "./viewState.js";
 
 function sampleState(): TuiState {
@@ -225,6 +227,46 @@ describe("orchestrationViews", () => {
     expect(out).toContain(renderDotSpriteInline("claude", "done"));
     expect(out).toContain(renderDotSpriteInline("codex", "done"));
     expect(out).toContain(renderDotSpriteInline("opencode", "done"));
+  });
+
+  it("says GrokBot is off instead of listing layers when the server reports it off", () => {
+    const base = sampleState();
+    const off: OrchestrationTopologySnapshot = {
+      enabled: false,
+      layers: [],
+      activeHandoffs: [],
+      connectedConnectors: [],
+      recentHandoffs: [],
+    };
+
+    expect(deriveTeamLayers({ ...base, topology: off })).toEqual([]);
+    const out = stripAnsi(renderTeamView({ ...base, topology: off }, { width: 96, noColor: true }));
+    expect(out).toContain("GrokBot is off");
+    expect(out).not.toContain("Specialist");
+    expect(out).not.toContain("active)");
+  });
+
+  it("lists the server's layers when GrokBot is on", () => {
+    const base = sampleState();
+    const on: OrchestrationTopologySnapshot = {
+      enabled: true,
+      layers: [
+        {
+          layer: "chief",
+          label: "Chief of Staff",
+          healthy: true,
+          activeCount: 2,
+          detail: "1 team run(s), 0 workflow(s), 1 handoff(s)",
+        },
+      ],
+      activeHandoffs: [],
+      connectedConnectors: [],
+      recentHandoffs: [],
+    };
+
+    const out = stripAnsi(renderTeamView({ ...base, topology: on }, { width: 96, noColor: true }));
+    expect(out).toContain("Chief of Staff (2 active)");
+    expect(out).not.toContain("GrokBot is off");
   });
 
   it("renders Team 4-layer GrokBot view, Connectors view, and Usage view", () => {

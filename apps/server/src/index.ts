@@ -56,6 +56,7 @@ import { ExternalUsageScanner } from "@/domain/usage/externalUsageScanner.js";
 import { UsageHistoryService } from "@/domain/usage/usageHistoryService.js";
 import { ProviderSessionLedger, UsageSummaryService } from "@/domain/usage/usageSummaryService.js";
 import { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
+import { OrchestrationHandoffRecorder } from "@/domain/orchestration/teamHandoffRecorder.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
 import { ClaudeAdapter } from "@/infrastructure/backends/claudeBackendAdapter.js";
 import { CodexAdapter } from "@/infrastructure/backends/codexBackendAdapter.js";
@@ -241,6 +242,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
   const checkRunner = createCheckCommandRunner({ env: config.env });
+  const orchestration = new OrchestrationService({ store, providers });
   const teams = new TeamService({
     store,
     unitOfWork,
@@ -253,6 +255,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     clock,
     idGenerator: newId,
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
+    handoffs: new OrchestrationHandoffRecorder(orchestration),
   });
   teamsRef.current = teams;
 
@@ -345,7 +348,6 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     getPreferences: () => projects.getPreferences(),
     now: () => new Date(),
   });
-  const orchestration = new OrchestrationService({ store, providers });
   const maintenance = new MaintenanceService({
     store,
     threads,
@@ -551,6 +553,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     if (options.startBackgroundWork !== false) {
       threads.recoverOnStartup();
       threads.startLifecycleTimers(options.lifecycleSweepMs);
+      orchestration.discardActiveHandoffs();
       teams.recoverOnStartup();
       workflows.recoverOnStartup();
       workflows.startTimers();

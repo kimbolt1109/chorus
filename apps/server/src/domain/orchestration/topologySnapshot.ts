@@ -1,6 +1,7 @@
 import {
   dotSpriteForProfile,
   OrchestrationTopologySnapshotSchema,
+  type CompletedHandoff,
   type LayerStatus,
   type OrchestrationTopologySnapshot,
   type ProviderEntry,
@@ -27,6 +28,7 @@ export function buildTopologySnapshot(
   store: StoreReader,
   entries: readonly ProviderEntry[],
   activeHandoffs: readonly TypedHandoff[],
+  recentHandoffs: readonly CompletedHandoff[] = [],
 ): OrchestrationTopologySnapshot {
   const activeRuns = store.listTeamRuns({ activeOnly: true });
   const activeWorkflows = store.listWorkflowRuns({ activeOnly: true });
@@ -95,8 +97,10 @@ export function buildTopologySnapshot(
   ];
 
   return OrchestrationTopologySnapshotSchema.parse({
+    enabled: true,
     layers,
     activeHandoffs,
+    recentHandoffs,
     connectedConnectors,
   });
 }

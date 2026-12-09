@@ -22,7 +22,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, canKeepPipelineStages, TeamPersistence } from "./teamPersistence.js";
-import type { CheckCommandRunner, TeamServicePort } from "./teamPorts.js";
+import type { CheckCommandRunner, HandoffRecorderPort, TeamServicePort } from "./teamPorts.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees, cleanupThreadWorktrees } from "./teamSessionPool.js";
 
@@ -40,6 +40,8 @@ export interface TeamServiceDeps {
   clock?: () => string;
   idGenerator?: () => string;
   logger?: Logger;
+  /** Records each dispatch to a specialist as a GrokBot handoff; omitted means nothing is recorded. */
+  handoffs?: HandoffRecorderPort;
 }
 
 const TERMINAL_RUN_STATUSES = new Set<TeamRun["status"]>(["completed", "failed", "cancelled"]);
