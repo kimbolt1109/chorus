@@ -5,7 +5,7 @@ import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
-import { demoUsageHistory } from "./demoUsage";
+import { demoUsageHistory, demoUsageRange, demoUsageSummary } from "./demoUsage";
 
 export function createDemoSocket() {
   const { shell, teams } = createDemoData();
@@ -230,6 +230,10 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
       const range = args.range;
       return demoUsageHistory(range === "24h" || range === "30d" || range === "90d" ? range : "7d");
     }
+    case "usage.summary":
+      return demoUsageSummary(demoUsageRange(args.range));
+    case "usage.rescan":
+      return { running: false, lastFinishedAt: new Date().toISOString() };
     case "maintenance.diagnostics":
       return {
         uptimeSeconds: 0,
