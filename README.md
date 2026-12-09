@@ -1,8 +1,12 @@
-# Chorus
+# Uriel
 
-Chorus is a local workspace for Claude Code, Codex, Antigravity, and ACP agents such as OpenCode.
-Use one agent in a thread or run a team with a conductor, Git worktrees, reviews, and approval
-gates. Chorus starts the installed CLIs and uses their existing sign-in sessions.
+Uriel (formerly Chorus) is a local workspace for Claude Code, Codex, Antigravity, and ACP agents
+such as OpenCode, Qwen Code, and Hermes. Use one agent in a thread, run a team with a conductor,
+Git worktrees, reviews, and approval gates, or put one question to a council of models. Uriel
+starts the installed CLIs and uses their existing sign-in sessions.
+
+The package names in this repository still start with `@chorus/`, and the current release
+(v0.1.2) still installs under the Chorus name, so the install paths below use it.
 
 ## Install on Windows
 
@@ -43,6 +47,9 @@ pnpm run setup
 pnpm run build
 pnpm --filter @chorus/desktop dev
 ```
+
+The desktop launcher is still the Electron app in `apps/desktop`. Its Tauri replacement is planned in
+[ADR 018](docs/adr/018-tauri-shell.md); the Electron app stays until that one matches it.
 
 The desktop launcher starts a server on a loopback port and opens the workspace. Closing the
 window leaves Chorus running in the notification area. Use **Quit Chorus** from the tray to stop
@@ -139,12 +146,57 @@ removable chips on the thread composer and are sent with the next message. A pai
 files only while **Can edit files** is enabled for it. That setting covers file writes only: a
 paired device otherwise controls Chorus as the host does, so pair only devices you trust.
 
+## Councils
+
+A council asks several models the same question and has a chair decide. Open **Councils** in the
+rail and pick a format: **Quick poll** (answers, then the chair's decision), **Council** (answers, an
+anonymous cross-check, then the decision), **Debate** (a second round in which each voice answers
+the others, then the decision), or **Fugu** (a thinker splits the question into lenses, the voices
+answer and cross-check, and a verifier sends the work back until it passes or the rounds run out). The decision
+keeps the dissent visible, lists open questions and next steps, and can start a thread. Voices run
+read-only, in Plan mode only. The same engines answer as the models `uriel/quick-poll`,
+`uriel/council`, `uriel/debate`, and `uriel/fugu` on an OpenAI-compatible endpoint
+(`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter. See [ADR 023](docs/adr/023-council.md).
+
+## Timers and the orb
+
+**Timers** sends a message later: to a Uriel thread or team run, a Uriel terminal, an Orca terminal,
+or another Windows console you pick. A timer fires at a time, after a delay, or when a
+subscription limit resets. **Needs a look** lists timers where a target failed, with **Retry**, and
+**History** keeps the rest. In a thread, **Send later** next to the composer schedules the draft.
+The `/widget` page is the orb: a small view of the next timer and of what needs you. See
+[ADR 025](docs/adr/025-timers-and-orb.md).
+
+## Providers, backends, and groups
+
+**Settings → Providers and backends** lists each tool's sign-in state and its saved custom
+backends (an endpoint and a token). A token is stored encrypted for your Windows user, is never
+logged or sent to a paired device, and is shown again only on this computer. **Use everywhere**
+writes a backend into that tool's own settings file, after one backup. Backends saved in
+Switchboard can be imported. See [ADR 024](docs/adr/024-backends.md).
+
+**Settings → Groups** saves sets of models with seats (lead, builder, reviewer, judge, voice) and a
+strength for each. Councils use the default group unless you pick another; team runs do not use groups yet. Each group shows whether it is ready for a team, a council, and Fugu. See
+[ADR 022](docs/adr/022-groups.md).
+
+## Terminal app
+
+`apps/tui` is a terminal client for a running server. Set `APP_URIEL_URL` (or `APP_SERVER_URL`) and
+`APP_SESSION_TOKEN`, then run `uriel` for the full-screen view, `uriel status`,
+`uriel council "<question>"`, `uriel fugu "<question>"`, or `uriel attach <opencode|claude|codex|qwen|hermes>`. `uriel --help` lists the
+options.
+
 ## Usage and maintenance
 
-**Usage** shows token and cost history for the last day, week, month, or quarter, with a daily
-chart and per-model costs that you can override. Input tokens include cached reads for every
-provider, so the cache hit rate stays between 0 and 100 percent and only the uncached part of the
-input is billed at the full input price. Its **Limits** tab shows every provider quota window.
+**Usage** adds up what your coding tools spent, not only what ran inside Uriel. It reads Claude
+Code's and Codex's own session records, OpenCode's database (opened read-only), and Uriel's own
+records for tools that keep none, such as Antigravity. Pick **Today**, **7 days**, **30 days**,
+**90 days**, or **All** (Ctrl+Shift+1 to 4). The page shows the token total, its value at API
+prices, and the part of it that ran through Uriel, which is a share of the total and is never
+added on top. Each tool has its own row, each day its own bar, and each model its own price,
+which you can override. **Rescan** reads the records again. Set `APP_HOME_DIR` to read the records
+under another home folder. The rail shows each subscription's limits; **Settings → Providers**
+refreshes them. How the totals are counted is in [ADR 019](docs/adr/019-usage-across-tools.md).
 
 **Settings → Keybindings** rebinds or unbinds every command, including **Stop the running turn**,
 which has no default key. A shortcut applies only where its condition holds, so it does not capture
