@@ -14,6 +14,13 @@ import {
 } from "@chorus/core";
 
 import type { UsageRecord } from "@/domain/persistence/store.js";
+import {
+  addSeenCounts,
+  planEarlierClaudeUsage,
+  type EarlierClaudeUsage,
+  type SeenCounts,
+} from "@/domain/usage/claudeEarlierUsage.js";
+import type { ClaudeLifetime } from "@/domain/usage/claudeLifetime.js";
 import type { ExternalUsageRow, ExternalUsageSource } from "@/domain/usage/externalUsage.js";
 import { findModelPrice } from "@/domain/usage/modelPricing.js";
 
@@ -45,6 +52,11 @@ export interface UsageSummaryInput {
   scan: UsageScanState;
   /** The local calendar day of an instant, as YYYY-MM-DD. Defaults to the machine's time zone. */
   dayOf?: (at: Date) => string;
+  /**
+   * Claude Code's own running totals. They add the history of transcripts it has deleted; none
+   * (or null) leaves the summary to the stored rows alone.
+   */
+  lifetime?: ClaudeLifetime | null;
 }
 
 /** One counted step of one tool, with its value already worked out. */
@@ -66,17 +78,44 @@ interface TokenCounts {
   reasoning: number;
 }
 
+/** Claude Code's own totals, worked into amounts. None of it has a session, project or share. */
+interface EarlierAmounts {
+  /** By kind, with no date. */
+  lump: ReadonlyArray<{ model: string; amounts: UsageAmounts }>;
+  /** By day, with a total and nothing else. */
+  days: ReadonlyArray<{
+    date: string;
+    amounts: UsageAmounts;
+    models: ReadonlyArray<{ model: string; amounts: UsageAmounts }>;
+  }>;
+  countDays: boolean;
+  since: string | null;
+  note: string;
+}
+
 export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
   const dayOf = input.dayOf ?? localDay;
   const isInRange = rangeTest(input.range, input.now, dayOf);
+  const lifetime = input.lifetime ?? null;
   const unpriced = new Set<string>();
   const oldest = new Map<UsageSourceId, number>();
+  const seen: SeenCounts = new Map();
   const steps: Step[] = [];
 
   for (const row of input.rows) {
     const at = new Date(row.at);
     if (Number.isNaN(at.getTime())) continue;
     noteOldest(oldest, row.source, at);
+    // Claude Code reads the transcripts again from the day its totals name, so those totals are
+    // taken to hold the days before it, whatever the range asked for.
+    if (lifetime !== null && row.source === "claude_code" && dayOf(at) < lifetime.computedThrough) {
+      addSeenCounts(seen, row.model, {
+        input: row.inputTokens,
+        output: row.outputTokens,
+        cacheRead: row.cacheReadTokens,
+        cacheWrite: row.cacheWriteTokens,
+      });
+    }
     if (!isInRange(at)) continue;
     const counts: TokenCounts = {
       input: row.inputTokens,
@@ -120,7 +159,21 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
     });
   }
 
-  return assemble(input, steps, oldest, unpriced, dayOf);
+  const plan =
+    lifetime === null
+      ? null
+      : planEarlierClaudeUsage({
+          lifetime,
+          range: input.range,
+          windowStartDay: windowStartDay(input.range, input.now, dayOf),
+          today: dayOf(input.now),
+          seen,
+          earliestRowDay: dayOfMs(oldest.get("claude_code"), dayOf),
+          dayOf,
+        });
+  const earlier = plan === null ? null : valueEarlier(plan, input, unpriced);
+
+  return assemble(input, steps, oldest, unpriced, dayOf, earlier);
 }
 
 function assemble(
@@ -129,6 +182,7 @@ function assemble(
   oldest: ReadonlyMap<UsageSourceId, number>,
   unpriced: ReadonlySet<string>,
   dayOf: (at: Date) => string,
+  earlier: EarlierAmounts | null,
 ): UsageSummary {
   let all = emptyUsageAmounts();
   let allViaChorus = emptyUsageAmounts();
@@ -155,16 +209,28 @@ function assemble(
     day[step.source] = addUsageAmounts(day[step.source] ?? emptyUsageAmounts(), step.amounts);
     days.set(step.day, day);
 
-    const modelKey = `${step.source}\u0000${step.model}`;
-    const model = models.get(modelKey) ?? {
-      source: step.source,
-      model: step.model,
-      amounts: emptyUsageAmounts(),
-    };
-    model.amounts = addUsageAmounts(model.amounts, step.amounts);
-    models.set(modelKey, model);
+    addToModel(models, step.source, step.model, step.amounts);
 
     if (step.projectPath !== null) addTo(projects, step.projectPath, step.amounts);
+  }
+
+  // Claude Code's own history belongs to the tool, its models and the totals; it has no session,
+  // project or "via Chorus" share, and only its days are drawn on the chart.
+  for (const piece of earlier?.lump ?? []) {
+    all = addUsageAmounts(all, piece.amounts);
+    addTo(sourceAmounts, "claude_code", piece.amounts);
+    addToModel(models, "claude_code", piece.model, piece.amounts);
+  }
+  for (const piece of earlier?.days ?? []) {
+    const day = days.get(piece.date) ?? {};
+    day.claude_code = addUsageAmounts(day.claude_code ?? emptyUsageAmounts(), piece.amounts);
+    days.set(piece.date, day);
+    if (earlier?.countDays !== true) continue;
+    all = addUsageAmounts(all, piece.amounts);
+    addTo(sourceAmounts, "claude_code", piece.amounts);
+    for (const entry of piece.models) {
+      addToModel(models, "claude_code", entry.model, entry.amounts);
+    }
   }
 
   const bySource: UsageSourceSummary[] = [];
@@ -187,13 +253,21 @@ function assemble(
               viaChorusExactSince: since,
               note: null,
             }
-          : {
-              since,
-              lastReadAt: input.lastReadAt[source] ?? null,
-              detail: "per_message",
-              viaChorusExactSince: input.ledgerSince,
-              note: null,
-            },
+          : source === "claude_code" && earlier !== null
+            ? {
+                since: earlier.since ?? since,
+                lastReadAt: input.lastReadAt[source] ?? null,
+                detail: "daily_summary",
+                viaChorusExactSince: input.ledgerSince,
+                note: earlier.note,
+              }
+            : {
+                since,
+                lastReadAt: input.lastReadAt[source] ?? null,
+                detail: "per_message",
+                viaChorusExactSince: input.ledgerSince,
+                note: null,
+              },
     });
   }
 
@@ -267,6 +341,49 @@ function valueStep(
   };
 }
 
+/**
+ * Claude Code's own history, valued. The by-kind lump is priced like any row. A day known only as a
+ * total cannot be priced, and a price would not change that, so it adds no unpriced model.
+ */
+function valueEarlier(
+  plan: EarlierClaudeUsage,
+  input: UsageSummaryInput,
+  unpriced: Set<string>,
+): EarlierAmounts {
+  const totalOnly = (tokens: number): UsageAmounts => ({
+    ...emptyUsageAmounts(),
+    totalTokens: tokens,
+  });
+  return {
+    lump: plan.lump.map(({ model, counts }) => ({
+      model,
+      amounts: valueStep({ ...counts, reasoning: 0 }, model, "claude_code", null, input, unpriced),
+    })),
+    days: plan.days.map((day) => ({
+      date: day.date,
+      amounts: totalOnly(day.total),
+      models: day.byModel.map((entry) => ({
+        model: entry.model,
+        amounts: totalOnly(entry.tokens),
+      })),
+    })),
+    countDays: plan.countDays,
+    since: plan.since,
+    note: plan.note,
+  };
+}
+
+/** The first local day inside the range, or null when the range has no start. */
+function windowStartDay(
+  range: UsageSummaryRange,
+  now: Date,
+  dayOf: (at: Date) => string,
+): string | null {
+  if (range === "all") return null;
+  if (range === "today") return dayOf(now);
+  return dayOf(new Date(now.getTime() - RANGE_DAYS[range] * DAY_MS));
+}
+
 /** Whether an instant is on or after the start of the range. */
 function rangeTest(
   range: UsageSummaryRange,
@@ -320,6 +437,18 @@ function dayOfMs(time: number | undefined, dayOf: (at: Date) => string): string 
 
 function addTo<K>(map: Map<K, UsageAmounts>, key: K, amounts: UsageAmounts): void {
   map.set(key, addUsageAmounts(map.get(key) ?? emptyUsageAmounts(), amounts));
+}
+
+function addToModel(
+  models: Map<string, UsageModelRow>,
+  source: UsageSourceId,
+  modelName: string,
+  amounts: UsageAmounts,
+): void {
+  const key = `${source}\u0000${modelName}`;
+  const model = models.get(key) ?? { source, model: modelName, amounts: emptyUsageAmounts() };
+  model.amounts = addUsageAmounts(model.amounts, amounts);
+  models.set(key, model);
 }
 
 function compareText(a: string, b: string): number {
