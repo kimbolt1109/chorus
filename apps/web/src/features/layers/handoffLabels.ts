@@ -30,5 +30,5 @@ export const VIOLATION_LABELS: Readonly<Record<BoundaryViolation["reason"], stri
 export function violationHeadline(violations: readonly BoundaryViolation[]): string {
   return violations.length === 0
     ? "Stayed inside its boundary"
-    : `${countOf(violations.length, "path")} outside the boundary`;
+    : `Touched ${countOf(violations.length, "path")} outside it`;
 }

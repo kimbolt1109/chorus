@@ -3,14 +3,10 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useShell } from "@/features/sync/useShell";
 import { Icon } from "@/ui/icons/Icon";
 
-import { ActiveHandoffs } from "./ActiveHandoffs";
-import { ConnectorsCard } from "./ConnectorsCard";
 import { GrokBotSwitch } from "./GrokBotSwitch";
-import { LayerCards } from "./LayerCards";
 import { layersMode } from "./layersModel";
 import { LayersOff } from "./LayersOff";
-import { LayersScorecard } from "./LayersScorecard";
-import { RecentHandoffs } from "./RecentHandoffs";
+import { LayersOn } from "./LayersOn";
 import { useTopology } from "./useTopology";
 import "./Layers.css";
 
@@ -22,7 +18,6 @@ export function LayersView() {
   const now = useActivityClock();
   const providers = shell?.providers ?? [];
   const mode = layersMode({ ready, grokBotEnabled: preferences.grokBotEnabled, topology });
-  const recent = topology?.recentHandoffs ?? [];
 
   return (
     <div className="layers-scroll">
@@ -65,13 +60,7 @@ export function LayersView() {
         )}
 
         {mode === "on" && topology !== null && (
-          <>
-            <LayerCards layers={topology.layers} />
-            <ConnectorsCard connectors={topology.connectedConnectors} />
-            <ActiveHandoffs handoffs={topology.activeHandoffs} providers={providers} now={now} />
-            <RecentHandoffs handoffs={recent} providers={providers} now={now} />
-            <LayersScorecard providers={providers} refreshKey={recent[0]?.completedAt ?? ""} />
-          </>
+          <LayersOn topology={topology} providers={providers} now={now} />
         )}
       </div>
     </div>

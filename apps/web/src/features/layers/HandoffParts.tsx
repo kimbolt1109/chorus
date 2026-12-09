@@ -3,18 +3,17 @@ import type { ReactNode } from "react";
 
 import { relativeAge } from "@/features/shell/activityTime";
 import { DotCharacter } from "@/ui/display/DotCharacter";
-import { Icon } from "@/ui/icons/Icon";
 
 import { describeAssignee } from "./assignees";
 import { BOUNDARY_LABELS, ROLE_LABELS } from "./handoffLabels";
 import { countOf } from "./layersModel";
 
-/** `Chief > Coder`: who handed the work to whom. */
+/** `Chief to Coder`: who handed the work to whom. */
 export function HandoffRoute({ handoff }: { handoff: TypedHandoff }) {
   return (
     <span className="layers-route">
       <span>{ROLE_LABELS[handoff.fromRole]}</span>
-      <Icon name="chevron-right" size="sm" />
+      <span className="layers-route__to">to</span>
       <span>{ROLE_LABELS[handoff.toRole]}</span>
     </span>
   );
