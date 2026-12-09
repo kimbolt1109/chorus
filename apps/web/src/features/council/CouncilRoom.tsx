@@ -1,6 +1,8 @@
 import type { Council } from "@chorus/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { closeFileDraft } from "@/features/panel/fileDraftBus";
+import type { PanelTab } from "@/features/panel/Panel";
 import { Link } from "@/features/routing/Link";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
@@ -16,11 +18,20 @@ import { FollowUp } from "./FollowUp";
 import { NewCouncilSheet } from "./NewCouncilSheet";
 import { Seats } from "./Seats";
 import { useCouncil } from "./useCouncil";
+import { useDraftAdr } from "./useDraftAdr";
+import { useStartTeamRun } from "./useStartTeamRun";
 import { useStartThread } from "./useStartThread";
 import "./Council.css";
 
 /** `/council/<id>`: one council, live while it works, with its decision once it has one. */
-export function CouncilRoom({ councilId }: { councilId: string }) {
+export function CouncilRoom({
+  councilId,
+  onOpenPanel,
+}: {
+  councilId: string;
+  /** Opens the right panel; "Save as ADR" shows its draft there. */
+  onOpenPanel?(tab?: PanelTab): void;
+}) {
   const { council, error, missing, accept } = useCouncil(councilId);
 
   if (missing) {
@@ -39,10 +50,18 @@ export function CouncilRoom({ councilId }: { councilId: string }) {
       </div>
     );
   }
-  return <Room council={council} accept={accept} />;
+  return <Room council={council} accept={accept} onOpenPanel={onOpenPanel} />;
 }
 
-function Room({ council, accept }: { council: Council; accept(next: Council): void }) {
+function Room({
+  council,
+  accept,
+  onOpenPanel,
+}: {
+  council: Council;
+  accept(next: Council): void;
+  onOpenPanel: ((tab?: PanelTab) => void) | undefined;
+}) {
   const { client } = useRpc();
   const { data: shell } = useShell();
   const { preferences } = usePreferences();
@@ -52,6 +71,11 @@ function Room({ council, accept }: { council: Council; accept(next: Council): vo
   );
   const [cancelling, setCancelling] = useState(false);
   const thread = useStartThread(council);
+  const teamRun = useStartTeamRun(council);
+  const adr = useDraftAdr(council, onOpenPanel);
+
+  // An ADR draft belongs to this room: it goes when the room does.
+  useEffect(() => closeFileDraft, []);
 
   const providers = shell?.providers ?? [];
   const groupName = preferences.groups.find((group) => group.id === council.groupId)?.name ?? null;
@@ -105,6 +129,10 @@ function Room({ council, accept }: { council: Council; accept(next: Council): vo
               providers={providers}
               onStartThread={() => void thread.start()}
               starting={thread.starting}
+              onStartTeamRun={() => void teamRun.start()}
+              startingTeamRun={teamRun.starting}
+              onSaveAdr={() => void adr.draft()}
+              draftingAdr={adr.drafting}
             />
           ) : (
             <StatusCard council={council} providers={providers} />

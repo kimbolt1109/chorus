@@ -55,7 +55,7 @@ export function demoCouncilGroups(): Group[] {
       members: [
         member("thorough-1", CLAUDE, ["lead", "voice"], "heavy"),
         member("thorough-2", CODEX, ["voice", "reviewer"], "heavy"),
-        member("thorough-3", GEMINI, ["voice"], "standard"),
+        member("thorough-3", GEMINI, ["voice", "builder"], "standard"),
         member("thorough-4", { profileId: "qwen", model: "Qwen-3.5-Max" }, ["voice"], "standard"),
       ],
     }),

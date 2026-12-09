@@ -19,6 +19,8 @@ export interface OpenedFile {
   truncated: boolean;
   binary: boolean;
   mtimeMs?: number;
+  /** A draft that is not on disk yet: it opens in the editor and is written only on Save. */
+  unsaved?: boolean;
 }
 
 type Mode = "view" | "edit" | "preview" | "comment";
@@ -132,7 +134,7 @@ export function FileEditor({
   onReload(): void;
 }) {
   const toast = useToast();
-  const [mode, setMode] = useState<Mode>("view");
+  const [mode, setMode] = useState<Mode>(file.unsaved === true ? "edit" : "view");
   const [draft, setDraft] = useState(file.text);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +143,7 @@ export function FileEditor({
 
   const preview = previewMode(file.path);
   const editable = !file.binary && !file.truncated;
-  const dirty = draft !== file.text;
+  const dirty = draft !== file.text || file.unsaved === true;
 
   useEffect(() => {
     if (mode !== "edit") setDraft(file.text);
@@ -167,7 +169,13 @@ export function FileEditor({
         ...(threadId === null ? {} : { threadId }),
         path: file.path,
         text: draft,
-        ...(file.mtimeMs === undefined ? {} : { expectedMtimeMs: file.mtimeMs }),
+        // A new file expects an mtime of 0, so a file that appeared since the draft was made is a
+        // conflict instead of being overwritten.
+        ...(file.mtimeMs !== undefined
+          ? { expectedMtimeMs: file.mtimeMs }
+          : file.unsaved === true
+            ? { expectedMtimeMs: 0 }
+            : {}),
       });
       onSaved(draft, result.mtimeMs);
       setMode("view");
@@ -289,7 +297,13 @@ export function FileEditor({
             onKeyDown={onEditorKeyDown}
           />
           <div className="file-editor__actions">
-            <span className="faint">{dirty ? "Unsaved changes" : "No changes"}</span>
+            <span className="faint">
+              {file.unsaved === true
+                ? "New file, not saved yet"
+                : dirty
+                  ? "Unsaved changes"
+                  : "No changes"}
+            </span>
             <span className="spacer" />
             <Button variant="ghost" disabled={saving} onClick={() => switchTo("view")}>
               Cancel

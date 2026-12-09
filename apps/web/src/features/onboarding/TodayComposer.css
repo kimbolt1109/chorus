@@ -1,0 +1,212 @@
+/*
+ * Today's composer: a card with the request, then one row of pickers and Send. Ported from
+ * docs/design/v2/prototype/components.css (.composer, .pill-select); the list a picker opens
+ * follows the LEDGER recipes for a menu (radius 14, --shadow-sheet) and a pick (44 high).
+ */
+.today-composer {
+  display: grid;
+  gap: 8px;
+  padding: 14px 12px 12px 18px;
+}
+
+.today-composer:has(.today-composer__input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.today-composer__input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: 400 16px/24px var(--font-sans);
+  resize: none;
+}
+
+/* The card shows the ring; the global :focus-visible rule would draw a second one inside it. */
+.today-composer__input:focus-visible {
+  outline: none;
+  border-radius: 0;
+}
+
+.today-composer__input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.today-composer__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.today-spacer {
+  flex: 1;
+}
+
+.today-composer__error {
+  color: var(--red);
+  font: var(--text-caption);
+}
+
+.today-composer__note {
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+}
+
+.today-composer__note a {
+  color: var(--blue-ink);
+  font-weight: 700;
+}
+
+/* Picker pill: 32 high, hairline, chevron 16 */
+.today-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+.today-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  font: var(--text-small);
+  white-space: nowrap;
+  transition: background-color var(--dur-hover) var(--ease-out-soft);
+}
+
+.today-pill:hover,
+.today-pill[aria-expanded="true"] {
+  background: var(--blue-tint);
+}
+
+/* The global :focus-visible rule would square the corners while the ring shows. */
+.today-pill:focus-visible {
+  border-radius: var(--radius-pill);
+}
+
+.today-icon-btn:focus-visible {
+  border-radius: 50%;
+}
+
+.today-pill__sub {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+/* The list a picker opens */
+.today-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  min-width: 260px;
+  max-width: min(380px, calc(100vw - 48px));
+  max-height: 320px;
+  padding: 6px;
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-sheet);
+}
+
+.today-menu:focus-visible {
+  outline: none;
+}
+
+.today-menu__option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.today-menu__option[data-active] {
+  background: var(--blue-tint);
+}
+
+.today-menu__option:active {
+  background: var(--blue-tint-2);
+}
+
+.today-menu__option[aria-disabled="true"] {
+  background: none;
+  cursor: not-allowed;
+}
+
+.today-menu__text {
+  display: grid;
+  min-width: 0;
+}
+
+.today-menu__title {
+  color: var(--ink);
+  font: 700 14px/20px var(--font-sans);
+}
+
+.today-menu__option[aria-selected="true"] .today-menu__title {
+  color: var(--blue-ink);
+}
+
+.today-menu__option[aria-disabled="true"] .today-menu__title {
+  color: var(--ink-3);
+}
+
+.today-menu__sub {
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
+}
+
+.today-menu__empty {
+  padding: 12px 10px;
+  color: var(--ink-3);
+  font: var(--text-small);
+}
+
+.today-icon-btn {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: background-color var(--dur-hover) var(--ease-out-soft);
+}
+
+.today-icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.today-icon-btn:hover {
+  background: var(--blue-tint);
+  color: var(--blue-ink);
+}
+
+@media (max-width: 767px) {
+  .today-composer__row {
+    flex-wrap: wrap;
+  }
+}

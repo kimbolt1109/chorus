@@ -1,4 +1,4 @@
-﻿import type { Preferences, Thread, ThreadSnapshot, Topic } from "@chorus/core";
+﻿import type { Preferences, TeamSnapshot, Thread, ThreadSnapshot, Topic } from "@chorus/core";
 import { DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
@@ -8,6 +8,7 @@ import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
 import { demoTimersCall } from "./demoTimers";
+import { demoTodayCall } from "./demoToday";
 import { demoUsageHistory, demoUsageRange, demoUsageSummary } from "./demoUsage";
 
 export function createDemoSocket() {
@@ -45,6 +46,7 @@ export function createDemoSocket() {
           const result = demoCall(frame.method, frame.params, {
             shell,
             threads,
+            teams,
             getPreferences: () => preferences,
             setPreferences: (next) => {
               preferences = next;
@@ -120,6 +122,7 @@ const DEMO_ENTRIES: readonly { path: string; kind: "file" | "dir" }[] = [
 interface DemoState {
   shell: ReturnType<typeof createDemoData>["shell"];
   threads: Map<string, ThreadSnapshot>;
+  teams: TeamSnapshot[];
   getPreferences(): Preferences;
   setPreferences(next: Preferences): void;
   nextTerminalId(): string;
@@ -264,7 +267,8 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
       return (
         demoCouncilCall(method, args, state.shell) ??
         demoBackendCall(method, args) ??
-        demoTimersCall(method, args, state.shell)
+        demoTimersCall(method, args, state.shell) ??
+        demoTodayCall(method, args, state)
       );
   }
 }

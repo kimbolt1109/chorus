@@ -40,15 +40,17 @@ function answer(rig: ReturnType<typeof rpcFixture>, method: string, result: unkn
 }
 
 describe("Today", () => {
-  it("asks what the owner wants done and starts a thread from the composer", async () => {
+  it("asks what the owner wants done in a composer that starts the request itself", async () => {
     const { newThread, user } = renderToday();
 
     expect(screen.getByRole("heading", { name: "What do you want done?", level: 1 })).toBeTruthy();
-    const composer = screen.getByRole("button", { name: /^New thread: / });
-    expect(composer.getAttribute("aria-keyshortcuts")).toBe("Control+Alt+N");
-    await user.click(composer);
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(newThread).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("textbox", { name: "What do you want done?" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mode: Solo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Project: chorus" })).toBeTruthy();
+    const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^More options/ }));
+    expect(newThread).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("link", { name: "Send later" }).getAttribute("href")).toBe("/timers");
   });
 
