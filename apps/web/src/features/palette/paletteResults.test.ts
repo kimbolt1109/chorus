@@ -5,7 +5,9 @@ import { withDemoOpenCode } from "@/features/demo/demoModels";
 
 import {
   buildModelResults,
+  capModelRows,
   filterResults,
+  MODEL_ROW_LIMIT,
   matchingPositions,
   paletteResults,
   type PaletteResult,
@@ -122,4 +124,19 @@ it("keeps the listed order when nothing is starred or recent", () => {
     nowMs: Date.now(),
   });
   expect(ranked.map((entry) => entry.id)).toEqual(plain.map((entry) => entry.id));
+});
+
+it("caps the model rows at 50 and keeps their order", () => {
+  const rows = Array.from({ length: 460 }, (_, index) => index);
+  const capped = capModelRows(rows);
+  expect(MODEL_ROW_LIMIT).toBe(50);
+  expect(capped.shown).toEqual(rows.slice(0, 50));
+  expect(capped.hidden).toBe(410);
+});
+
+it("hides nothing when the models fit", () => {
+  expect(capModelRows([1, 2, 3])).toEqual({ shown: [1, 2, 3], hidden: 0 });
+  const exact = Array.from({ length: MODEL_ROW_LIMIT }, (_, index) => index);
+  expect(capModelRows(exact)).toEqual({ shown: exact, hidden: 0 });
+  expect(capModelRows([])).toEqual({ shown: [], hidden: 0 });
 });

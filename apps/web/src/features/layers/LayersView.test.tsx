@@ -1,7 +1,12 @@
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { demo, resetApp } from "@/app/App.fixtures";
+
+beforeAll(async () => {
+  // The page is a lazy route chunk; transform it once up front so no test waits on that first load.
+  await import("./LayersView");
+});
 
 beforeEach(() => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -14,8 +19,11 @@ afterEach(() => {
 
 async function openLayers() {
   const user = demo("/layers?demo");
-  // The top bar names the page too, as it does for Usage and Timers.
-  expect(await screen.findAllByRole("heading", { level: 1, name: "Layers" })).toHaveLength(2);
+  // The top bar names the page too, as it does for Usage and Timers. The page itself is a lazy
+  // chunk, so its heading arrives after the top bar's.
+  await waitFor(() =>
+    expect(screen.getAllByRole("heading", { level: 1, name: "Layers" })).toHaveLength(2),
+  );
   return user;
 }
 

@@ -182,12 +182,16 @@ it.each([
   ],
 ] as const)(
   "distinguishes a failing topic and a removed topic on %s",
-  (path, kind, removed, retrying) => {
+  async (path, kind, removed, retrying) => {
     history.replaceState(null, "", path);
     vi.useFakeTimers();
     const { client, frames, socket } = rpcFixture();
     mount(client);
     act(() => socket().open());
+    // The team view is a lazy chunk; its subscription starts once the chunk has loaded.
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     const subscription = () => {
       const frame = frames.findLast((entry) => entry.t === "sub" && entry.topic.kind === kind);
       if (frame?.t !== "sub") throw new Error("Missing " + kind + " subscription");

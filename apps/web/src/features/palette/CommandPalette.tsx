@@ -9,6 +9,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 
 import {
+  capModelRows,
   filterResults,
   paletteResults,
   type ModelSwitchHandler,
@@ -73,9 +74,13 @@ export function CommandPalette({
     group,
     items: results.filter((result) => result.group === group),
   }));
-  const visible = grouped.filter(({ group }) => scope === "All" || scope === group);
-  const ordered = visible.flatMap(({ items }) => items);
   const modelItems = grouped.find(({ group }) => group === "Models")?.items ?? [];
+  const modelRows = capModelRows(modelItems);
+  const visible = grouped
+    .filter(({ group }) => scope === "All" || scope === group)
+    .map((entry) => (entry.group === "Models" ? { ...entry, items: modelRows.shown } : entry));
+  const ordered = visible.flatMap(({ items }) => items);
+  const hiddenModels = visible.some(({ group }) => group === "Models") ? modelRows.hidden : 0;
   const selectedIndex = Math.min(active, ordered.length - 1);
   const selected = ordered[selectedIndex];
   const optionId = (index: number) => id + "-option-" + index;
@@ -169,6 +174,7 @@ export function CommandPalette({
         </div>
         <span className="sr-only" role="status">
           {scope}, {ordered.length} results
+          {hiddenModels > 0 && `, ${hiddenModels} more models not shown`}
         </span>
       </div>
       <div id={id} className="palette__list" role="listbox" aria-label="Results">
@@ -213,6 +219,9 @@ export function CommandPalette({
                   </div>
                 );
               })}
+              {group === "Models" && hiddenModels > 0 && (
+                <div className="palette__more">{hiddenModels} more, keep typing</div>
+              )}
             </div>
           ))}
       </div>

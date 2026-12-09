@@ -1,6 +1,12 @@
 import { EventEmitter } from "node:events";
 
-import type { OpenAiChatResponse, ShellSnapshot, ThreadSnapshot, UsageHistory } from "@chorus/core";
+import type {
+  OpenAiChatResponse,
+  OrchestrationTopologySnapshot,
+  ShellSnapshot,
+  ThreadSnapshot,
+  UsageHistory,
+} from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TopicSubscriptionHandlers, UrielClient } from "@/client/urielClient.js";
@@ -18,7 +24,7 @@ function makeConfig(): TuiConfig {
   };
 }
 
-function makeFakeClient() {
+function makeFakeClient(options: { topology?: () => unknown } = {}) {
   const requests: Array<{ method: string; params: unknown }> = [];
   const subs: Array<{ kind: string; handlers: TopicSubscriptionHandlers }> = [];
 
@@ -157,6 +163,9 @@ function makeFakeClient() {
     request: vi.fn(async (method: string, params: unknown) => {
       requests.push({ method, params });
       if (method === "usage.history") return usageHistory;
+      if (method === "orchestration.topology" && options.topology !== undefined) {
+        return options.topology();
+      }
       return { ok: true };
     }) as UrielClient["request"],
     subscribe: vi.fn((topic, handlers) => {
@@ -270,6 +279,136 @@ describe("createTuiApp keyboard state machine", () => {
       [],
       expect.objectContaining({ env: { PATH: "/usr/bin" } }),
     );
+    app.stop();
+  });
+});
+
+const GROKBOT_ON: OrchestrationTopologySnapshot = {
+  enabled: true,
+  layers: [
+    {
+      layer: "chief",
+      label: "Chief of Staff",
+      healthy: true,
+      activeCount: 2,
+      detail: "1 team run(s), 0 workflow(s), 1 handoff(s)",
+    },
+  ],
+  activeHandoffs: [],
+  connectedConnectors: [],
+  recentHandoffs: [],
+};
+
+const GROKBOT_OFF: OrchestrationTopologySnapshot = {
+  enabled: false,
+  layers: [],
+  activeHandoffs: [],
+  connectedConnectors: [],
+  recentHandoffs: [],
+};
+
+describe("createTuiApp GrokBot topology", () => {
+  it("reads the topology on start and lists the server's layers in the Team view", async () => {
+    const { client, requests } = makeFakeClient({ topology: () => GROKBOT_ON });
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+
+    expect(requests).toContainEqual({ method: "orchestration.topology", params: {} });
+    expect(app.getState().topology).toEqual(GROKBOT_ON);
+    await app.handleKey("4");
+    const out = stripAnsi(app.render());
+    expect(out).toContain("Chief of Staff (2 active)");
+    expect(out).not.toContain("GrokBot is off");
+    app.stop();
+  });
+
+  it("says GrokBot is off in the Team view when the server reports it off", async () => {
+    const { client } = makeFakeClient({ topology: () => GROKBOT_OFF });
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+
+    expect(app.getState().topology).toEqual(GROKBOT_OFF);
+    await app.handleKey("4");
+    expect(stripAnsi(app.render())).toContain("GrokBot is off");
+    app.stop();
+  });
+
+  it("asks again on r, so turning GrokBot off elsewhere shows up", async () => {
+    let answer: OrchestrationTopologySnapshot = GROKBOT_ON;
+    const { client, requests } = makeFakeClient({ topology: () => answer });
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+    expect(app.getState().topology?.enabled).toBe(true);
+
+    answer = GROKBOT_OFF;
+    requests.length = 0;
+    await app.handleKey("r");
+    expect(requests.filter((r) => r.method === "orchestration.topology")).toHaveLength(1);
+    expect(app.getState().topology?.enabled).toBe(false);
+    app.stop();
+  });
+
+  it("leaves the topology unread when the answer is not a topology", async () => {
+    // The fake answers unknown methods with { ok: true }, as an older server might.
+    const { client } = makeFakeClient();
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+
+    expect(app.getState().topology).toBeNull();
+    expect(app.getState().errorMessage).toBeNull();
+    expect(app.getState().statusMessage).toBe("Refreshed");
+    await app.handleKey("4");
+    expect(stripAnsi(app.render())).not.toContain("GrokBot is off");
+    app.stop();
+  });
+
+  it("does not take a half-shaped answer for off", async () => {
+    const { client } = makeFakeClient({ topology: () => ({ enabled: false }) });
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+
+    expect(app.getState().topology).toBeNull();
+    await app.handleKey("4");
+    expect(stripAnsi(app.render())).not.toContain("GrokBot is off");
+    app.stop();
+  });
+
+  it("keeps going when the call fails, and keeps the last reading through a later failure", async () => {
+    let failing = true;
+    const { client } = makeFakeClient({
+      topology: () => {
+        if (failing) throw new Error("Unknown method orchestration.topology");
+        return GROKBOT_OFF;
+      },
+    });
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+    expect(app.getState().topology).toBeNull();
+    expect(app.getState().errorMessage).toBeNull();
+    expect(app.getState().usageHistory?.totalTurns).toBe(3);
+
+    failing = false;
+    await app.refresh();
+    expect(app.getState().topology).toEqual(GROKBOT_OFF);
+
+    failing = true;
+    await app.refresh();
+    expect(app.getState().topology).toEqual(GROKBOT_OFF);
+    expect(app.getState().errorMessage).toBeNull();
+    app.stop();
+  });
+
+  it("does not ask while the connection is not open", async () => {
+    const { client, requests } = makeFakeClient({ topology: () => GROKBOT_ON });
+    const app = createTuiApp({
+      config: makeConfig(),
+      client: { ...client, state: "disconnected" },
+      renderWidth: 96,
+    });
+    await app.refresh();
+
+    expect(requests.some((r) => r.method === "orchestration.topology")).toBe(false);
+    expect(app.getState().topology).toBeNull();
     app.stop();
   });
 });
