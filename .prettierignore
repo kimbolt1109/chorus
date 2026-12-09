@@ -6,6 +6,8 @@ pnpm-lock.yaml
 # CLAUDE.md must stay a byte-exact copy of the conventions kit; prettier would rewrap it.
 CLAUDE.md
 docs/research/
+apps/shell/src-tauri/target/
+apps/shell/src-tauri/gen/
 .claude-flow/
 .omc/
 .worktrees/
