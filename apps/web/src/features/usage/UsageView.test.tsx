@@ -108,7 +108,7 @@ function emptySummary(range: UsageSummaryRange): UsageSummary {
   };
 }
 
-async function mountUsage() {
+async function mountUsage(first: UsageSummary = summaryFixture("7d")) {
   const fixture = rpcFixture();
   render(
     <RpcProvider client={fixture.client}>
@@ -122,7 +122,7 @@ async function mountUsage() {
   await act(async () => {
     fixture.socket().open();
   });
-  await respondToLatest(fixture, "usage.summary", summaryFixture("7d"));
+  await respondToLatest(fixture, "usage.summary", first);
   return { ...fixture, user: userEvent.setup() };
 }
 
@@ -228,5 +228,41 @@ describe("UsageView", () => {
     await mountUsage();
     const chart = await screen.findByRole("img", { name: /Tokens per day for last 7 days/ });
     expect(chart.children).toHaveLength(2);
+  });
+
+  it("shows older Claude Code history known only as daily totals, with its note and a chip", async () => {
+    const note =
+      "Includes 300,000 tokens from Sep 23 to Sep 23 that Claude Code has since deleted, taken from its own daily totals.";
+    const base = summaryFixture("90d");
+    const [claude, ...others] = base.bySource;
+    if (claude === undefined) throw new Error("the fixture has a Claude Code entry");
+    const older = { ...emptyUsageAmounts(), totalTokens: 300_000 };
+    const summary: UsageSummary = {
+      ...base,
+      totals: {
+        ...base.totals,
+        totalTokens: base.totals.totalTokens + 300_000,
+        activeDays: 3,
+      },
+      bySource: [
+        {
+          ...claude,
+          amounts: { ...claude.amounts, totalTokens: claude.amounts.totalTokens + 300_000 },
+          coverage: { ...claude.coverage, since: "2026-09-23", detail: "daily_summary", note },
+        },
+        ...others,
+      ],
+      byDay: [{ date: "2026-09-23", bySource: { claude_code: older } }, ...base.byDay],
+    };
+
+    await mountUsage(summary);
+
+    const hero = await screen.findByRole("region", { name: "Everything on this PC" });
+    expect(within(hero).getByText("1,300,000")).toBeTruthy();
+    expect(within(hero).getByText("daily totals only 300,000")).toBeTruthy();
+    const tools = screen.getByRole("region", { name: "By tool" });
+    expect(within(tools).getByText(note)).toBeTruthy();
+    const chart = screen.getByRole("img", { name: /Tokens per day for last 90 days/ });
+    expect(chart.children).toHaveLength(3);
   });
 });

@@ -13,7 +13,19 @@
  * directory, asks it to rescan, and reads the all-time summary per tool.
  *
  * Only numbers are printed: no message text, prompt, path, id or key ever leaves this script. The
- * home folder is only read. <home>/.claude/stats-cache.json is shown as reported, not enforced.
+ * home folder is only read.
+ *
+ * Claude Code deletes transcripts after about a month, and the app adds the older history from
+ * <home>/.claude/stats-cache.json (its own running totals). So Claude Code is proved twice:
+ *   - per message ("pairs"): the transcripts recomputed above against the per-message amounts the
+ *     app holds, read from the app's per-day figures, which never include the older history;
+ *   - all time ("allTimePairs"): the app's all-time total against a second route that needs no
+ *     app code: per model and kind, the larger of the cache's lifetime count and the transcript
+ *     rows from before the day the cache names (<lastComputedDate>), plus the rows from that day
+ *     on. Claude Code reads its transcripts again from that day on, and so does the app. With no
+ *     usable cache (missing, or a layout other than version 5) there is nothing to add.
+ *
+ * The cache's own totals are also shown beside the all-time rows, as reported.
  *
  * The recompute runs before the app scan and, when a record file changed in between (a tool was
  * still writing), again after it. The app's total must then fall between the two, because the
@@ -42,6 +54,10 @@ const KIND_LABELS = {
   cacheWriteTokens: "cache write",
 };
 const TOOLS = ["claude_code", "codex", "opencode"];
+/** The key of Claude Code's all-time recompute, which adds the older history of stats-cache.json. */
+const ALL_TIME = "claude_code_all_time";
+/** The layout of stats-cache.json the app reads; any other version adds nothing. */
+const STATS_CACHE_VERSION = 5;
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
 const BUSY_RETRIES = 3;
@@ -74,7 +90,7 @@ async function main() {
 
   const report = buildReport({ recomputedBefore, recomputedAfter, app, changed });
   report.reported = await readStatsCache(home);
-  const differing = report.pairs.filter((pair) => !pair.match).length;
+  const differing = [...report.pairs, ...report.allTimePairs].filter((pair) => !pair.match).length;
   const output = options.json ? `${JSON.stringify(report, null, 2)}\n` : renderTable(report);
   return { output, code: differing === 0 ? 0 : 1 };
 }
@@ -117,8 +133,10 @@ function finish(text, code) {
 // Route one: recompute from each tool's own files.
 
 async function recomputeAll(home) {
+  const claude = await recomputeClaude(home);
   return {
-    claude_code: await recomputeClaude(home),
+    claude_code: claude,
+    [ALL_TIME]: await recomputeClaudeAllTime(home, claude),
     codex: await recomputeCodex(home),
     opencode: await recomputeOpencode(home),
   };
@@ -158,17 +176,23 @@ async function recomputeClaude(home) {
         continue;
       }
       const requestId = typeof record.requestId === "string" ? record.requestId : "";
-      counted.set(`${message.id}:${requestId}`, [
-        countOf(usage.input_tokens),
-        countOf(usage.output_tokens),
-        countOf(usage.cache_read_input_tokens),
-        countOf(usage.cache_creation_input_tokens),
-      ]);
+      counted.set(`${message.id}:${requestId}`, {
+        model:
+          typeof message.model === "string" && message.model !== "" ? message.model : "unknown",
+        day: localDay(new Date(record.timestamp)),
+        kinds: [
+          countOf(usage.input_tokens),
+          countOf(usage.output_tokens),
+          countOf(usage.cache_read_input_tokens),
+          countOf(usage.cache_creation_input_tokens),
+        ],
+      });
     }
   }
 
   const totals = zeroTotals();
-  for (const [input, output, cacheRead, cacheWrite] of counted.values()) {
+  for (const { kinds } of counted.values()) {
+    const [input, output, cacheRead, cacheWrite] = kinds;
     totals.inputTokens += input;
     totals.outputTokens += output;
     totals.cacheReadTokens += cacheRead;
@@ -176,6 +200,7 @@ async function recomputeClaude(home) {
   }
   return {
     totals,
+    messages: [...counted.values()],
     notes: {
       ...notes,
       messagesCounted: counted.size,
@@ -183,6 +208,90 @@ async function recomputeClaude(home) {
       filesWithoutFinalNewline: withoutFinalNewline,
     },
   };
+}
+
+/**
+ * Claude Code's all-time counts by the second route. Per model and kind: the larger of the cache's
+ * lifetime count and the transcript rows from before the cache's last day, plus the rows from that
+ * day on. A model the cache does not know has only rows; a model with no rows has only its
+ * lifetime count. Without a usable cache this is just the transcripts.
+ */
+async function recomputeClaudeAllTime(home, claude) {
+  const lifetime = await readLifetime(home);
+  if (lifetime === null) {
+    return { totals: { ...claude.totals }, notes: { cache: "none" } };
+  }
+  const byModel = new Map();
+  let rowsBefore = 0;
+  let rowsFrom = 0;
+  for (const { model, day, kinds } of claude.messages) {
+    const entry = byModel.get(model) ?? { before: [0, 0, 0, 0], from: [0, 0, 0, 0] };
+    const isBefore = day < lifetime.computedThrough;
+    if (isBefore) rowsBefore += 1;
+    else rowsFrom += 1;
+    const bucket = isBefore ? entry.before : entry.from;
+    for (let index = 0; index < KINDS.length; index += 1) bucket[index] += kinds[index];
+    byModel.set(model, entry);
+  }
+
+  const totals = zeroTotals();
+  for (const model of new Set([...byModel.keys(), ...lifetime.byModel.keys()])) {
+    const entry = byModel.get(model) ?? { before: [0, 0, 0, 0], from: [0, 0, 0, 0] };
+    const life = lifetime.byModel.get(model) ?? [0, 0, 0, 0];
+    KINDS.forEach((kind, index) => {
+      totals[kind] += Math.max(life[index], entry.before[index]) + entry.from[index];
+    });
+  }
+  return {
+    totals,
+    notes: {
+      cache: "used",
+      computedThrough: lifetime.computedThrough,
+      modelsInCache: lifetime.byModel.size,
+      rowsBefore,
+      rowsFrom,
+    },
+  };
+}
+
+/** The lifetime counts per model in stats-cache.json, or null when it is missing or not version 5. */
+async function readLifetime(home) {
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(join(home, ".claude", "stats-cache.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  if (
+    !isObject(parsed) ||
+    parsed.version !== STATS_CACHE_VERSION ||
+    typeof parsed.lastComputedDate !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(parsed.lastComputedDate)
+  ) {
+    return null;
+  }
+  const byModel = new Map();
+  const usageByModel = isObject(parsed.modelUsage) ? Object.entries(parsed.modelUsage) : [];
+  for (const [model, entry] of usageByModel) {
+    if (!isObject(entry)) continue;
+    byModel.set(
+      model,
+      [
+        entry.inputTokens,
+        entry.outputTokens,
+        entry.cacheReadInputTokens,
+        entry.cacheCreationInputTokens,
+      ].map((value) => Math.round(countOf(value))),
+    );
+  }
+  return { computedThrough: parsed.lastComputedDate, byModel };
+}
+
+/** The calendar day of an instant in this machine's time zone, as YYYY-MM-DD. */
+function localDay(at) {
+  const month = String(at.getMonth() + 1).padStart(2, "0");
+  const day = String(at.getDate()).padStart(2, "0");
+  return `${at.getFullYear()}-${month}-${day}`;
 }
 
 async function recomputeCodex(home) {
@@ -387,6 +496,15 @@ async function readAppTotals(home) {
       tools[tool] = { totals: zeroTotals(), notes: {} };
       for (const kind of KINDS) tools[tool].totals[kind] = amounts?.[kind] ?? 0;
     }
+    // The tool's all-time amounts also hold Claude Code's older history, which has no messages.
+    // The days the app draws hold only messages it read, so they are what the transcripts must match.
+    tools[ALL_TIME] = { totals: { ...tools.claude_code.totals }, notes: {} };
+    for (const kind of KINDS) {
+      tools.claude_code.totals[kind] = summary.byDay.reduce(
+        (sum, day) => sum + (day.bySource.claude_code?.[kind] ?? 0),
+        0,
+      );
+    }
     return { tools, appWarnings: logs.count() };
   } finally {
     socket?.close();
@@ -477,17 +595,13 @@ function call(socket, method, params) {
 // Comparing and printing.
 
 function buildReport({ recomputedBefore, recomputedAfter, app, changed }) {
-  const pairs = [];
-  for (const tool of TOOLS) {
-    for (const kind of KINDS) {
-      const low = Math.min(recomputedBefore[tool].totals[kind], recomputedAfter[tool].totals[kind]);
-      const high = Math.max(
-        recomputedBefore[tool].totals[kind],
-        recomputedAfter[tool].totals[kind],
-      );
-      const appValue = app.tools[tool].totals[kind];
+  const pairsFor = (tool, key) =>
+    KINDS.map((kind) => {
+      const low = Math.min(recomputedBefore[key].totals[kind], recomputedAfter[key].totals[kind]);
+      const high = Math.max(recomputedBefore[key].totals[kind], recomputedAfter[key].totals[kind]);
+      const appValue = app.tools[key].totals[kind];
       const offBy = appValue < low ? appValue - low : appValue > high ? appValue - high : 0;
-      pairs.push({
+      return {
         tool,
         kind,
         recomputedLow: low,
@@ -495,16 +609,19 @@ function buildReport({ recomputedBefore, recomputedAfter, app, changed }) {
         app: appValue,
         offBy,
         match: offBy === 0,
-      });
-    }
-  }
+      };
+    });
+  const pairs = TOOLS.flatMap((tool) => pairsFor(tool, tool));
+  const allTimePairs = pairsFor("claude_code", ALL_TIME);
   return {
-    ok: pairs.every((pair) => pair.match),
+    ok: [...pairs, ...allTimePairs].every((pair) => pair.match),
     homeChangedDuringCheck: changed,
     pairs,
+    allTimePairs,
     skipped: ["antigravity"],
     notes: {
       claude_code: recomputedAfter.claude_code.notes,
+      claude_code_all_time: recomputedAfter[ALL_TIME].notes,
       codex: recomputedAfter.codex.notes,
       opencode: recomputedAfter.opencode.notes,
       appWarnings: app.appWarnings,
@@ -543,6 +660,14 @@ function renderTable(report) {
       .trimEnd();
 
   const lines = [line(header), line(widths.map((width) => "-".repeat(width))), ...rows.map(line)];
+  const allTime = report.notes.claude_code_all_time;
+  if (allTime.cache === "used") {
+    lines.push(
+      "",
+      `claude_code all time: per model, the larger of the lifetime in stats-cache.json and the rows before ${allTime.computedThrough}, plus the rows from that day on`,
+      ...renderAllTime(report),
+    );
+  }
   if (report.reported !== null) {
     lines.push(
       "",
@@ -553,6 +678,11 @@ function renderTable(report) {
   lines.push(
     "",
     `claude_code: ${claude.files} files, ${claude.messagesCounted} messages counted, ${claude.repeatedRowsDropped} repeated rows dropped, ${claude.rowsUnattributable} rows without id/session/time, ${claude.unparseableLines} unparseable lines`,
+    ...(allTime.cache === "used"
+      ? [
+          `claude_code all time: ${allTime.modelsInCache} models in stats-cache.json, ${allTime.rowsBefore} rows before ${allTime.computedThrough}, ${allTime.rowsFrom} rows from that day on`,
+        ]
+      : ["claude_code all time: no usable stats-cache.json, so it equals the per-message figures"]),
     `codex: ${codex.files} files, ${codex.sessionsCounted} sessions counted, ${codex.sessionsWithCounterReset} with a counter reset`,
     `opencode: ${opencode.databases} database, ${opencode.messagesCounted} messages counted, ${opencode.messagesSkipped} unreadable`,
     `antigravity: no local token records, skipped`,
@@ -563,11 +693,40 @@ function renderTable(report) {
       "a tool wrote to its records during the check, so the app's total only has to fall between the two recomputes",
     );
   }
-  const differing = report.pairs.filter((pair) => !pair.match).length;
+  const differing = [...report.pairs, ...report.allTimePairs].filter((pair) => !pair.match).length;
   lines.push(
     differing === 0 ? "result: every pair matches" : `result: ${differing} pair(s) differ`,
   );
   return `${lines.join("\n")}\n`;
+}
+
+/** The all-time rows of Claude Code as a small table, with the cache's own lifetime beside them. */
+function renderAllTime(report) {
+  const lifetime = report.reported?.claude_code;
+  const header = ["tokens", "recomputed", "app", "off by"];
+  if (lifetime !== undefined) header.push("lifetime in cache");
+  const rows = report.allTimePairs.map((pair) => {
+    const cells = [
+      KIND_LABELS[pair.kind],
+      pair.recomputedLow === pair.recomputedHigh
+        ? String(pair.recomputedLow)
+        : `${pair.recomputedLow}-${pair.recomputedHigh}`,
+      String(pair.app),
+      String(pair.offBy),
+    ];
+    return lifetime === undefined ? cells : [...cells, String(lifetime[pair.kind])];
+  });
+  const widths = header.map((title, column) =>
+    Math.max(title.length, ...rows.map((row) => (row[column] ?? "").length)),
+  );
+  const line = (cells) =>
+    cells
+      .map((cell, column) =>
+        column === 0 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]),
+      )
+      .join("  ")
+      .trimEnd();
+  return [line(header), line(widths.map((width) => "-".repeat(width))), ...rows.map(line)];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -645,8 +804,9 @@ async function fingerprint(home) {
     ...(await listFiles(join(home, ".codex", "archived_sessions"), rollout)),
   ];
   const database = join(home, ".local", "share", "opencode", "opencode.db");
+  const statsCache = join(home, ".claude", "stats-cache.json");
   const hash = createHash("sha1");
-  for (const file of [...claude, ...codex, database, `${database}-wal`]) {
+  for (const file of [...claude, ...codex, statsCache, database, `${database}-wal`]) {
     try {
       const { size, mtimeMs } = await stat(file);
       hash.update(`${file}\0${size}\0${mtimeMs}\n`);
