@@ -203,6 +203,19 @@ describe("recommendGroup", () => {
     expect(seatsOf(group, "agy", "gemini-4-neon-high")).toContain("builder");
   });
 
+  it("leads with a signed-in tool that can review read-only when nothing else separates them", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      signedIn: "unknown",
+      models: [model("gemini-pro-orchestrator-neon")],
+    });
+    const group = groupOf(recommendGroup({ providers: [agy, claude()] }));
+
+    expect(seatsOf(group, "claude", "claude-opus-5-5")).toContain("lead");
+    expect(seatsOf(group, "agy", "gemini-pro-orchestrator-neon")).not.toContain("lead");
+  });
+
   it("puts the provider with the better track record in the lead seat", () => {
     const result = recommendGroup({
       providers: [claude(), codex()],

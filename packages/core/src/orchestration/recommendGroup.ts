@@ -211,7 +211,7 @@ function rankedProviderIds(
     });
   }
   return usable
-    .map((entry, order) => ({ id: entry.profile.id, order }))
+    .map((entry, order) => ({ id: entry.profile.id, order, trust: trustOf(entry) }))
     .filter(({ id }) => power.has(id))
     .sort((a, b) => {
       const left = power.get(a.id);
@@ -219,10 +219,19 @@ function rankedProviderIds(
       return (
         (right?.tier ?? 0) - (left?.tier ?? 0) ||
         (right?.score ?? -1) - (left?.score ?? -1) ||
+        b.trust - a.trust ||
         a.order - b.order
       );
     })
     .map(({ id }) => id);
+}
+
+/** With nothing else to go on, a tool known to be signed in and able to review read-only comes first. */
+function trustOf(entry: ProviderEntry): number {
+  return (
+    (entry.status?.signedIn === "yes" ? 2 : 0) +
+    (entry.capabilities.permissionModes.includes("plan") ? 1 : 0)
+  );
 }
 
 interface BestOptions {
