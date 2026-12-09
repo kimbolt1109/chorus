@@ -91,6 +91,22 @@ describe("Composer", () => {
     expect(rig.requests("threads.update")).toHaveLength(0);
   });
 
+  it("switches model from the searchable picker, sends threads.update, and returns to the message box", async () => {
+    const thread = idleThread();
+    const rig = mount(thread);
+    await userEvent.click(screen.getByRole("button", { name: /^Model: / }));
+    await userEvent.type(screen.getByRole("combobox", { name: "Search models" }), "gpt");
+    await userEvent.keyboard("{Enter}");
+
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: thread.id,
+      patch: { profileId: "codex", model: { model: "gpt-6.2-sol", effort: "high" } },
+    });
+    expect(screen.queryByRole("combobox", { name: "Search models" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Model: gpt-6.2-sol (high)" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("Message"));
+  });
+
   it("asks for the message in the agent's name and words the picker and Send plainly", () => {
     const thread = idleThread();
     const provider = createDemoData().shell.providers.find(

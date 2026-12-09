@@ -61,6 +61,16 @@ export const UsageSnapshotSchema = z.object({
 export type UsageSnapshot = z.infer<typeof UsageSnapshotSchema>;
 
 /** Result of a passive probe: never opens a model session. */
+/** One vendor inside a multi-vendor CLI (OpenCode's `opencode-go`, `openrouter`, ...). */
+export const ProviderGroupSchema = z.object({
+  /** The id `ModelInfo.group` carries. */
+  id: z.string().min(1),
+  label: z.string().min(1),
+  /** True when the CLI holds a credential for this vendor on this PC. */
+  connected: z.boolean(),
+});
+export type ProviderGroup = z.infer<typeof ProviderGroupSchema>;
+
 export const ProviderStatusSchema = z.object({
   profileId: z.string().min(1),
   installed: z.boolean(),
@@ -72,5 +82,7 @@ export const ProviderStatusSchema = z.object({
   warnings: z.array(z.string()),
   /** ISO-8601. */
   checkedAt: z.string(),
+  /** The vendors behind `models`, with which of them are connected; absent for a one-vendor CLI. */
+  groups: z.array(ProviderGroupSchema).optional(),
 });
 export type ProviderStatus = z.infer<typeof ProviderStatusSchema>;

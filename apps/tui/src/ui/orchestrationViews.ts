@@ -19,7 +19,7 @@ import {
   wrapText,
   type AnsiStyler,
 } from "./ansi.js";
-import { deriveConnectorList, deriveTeamLayers } from "./projections.js";
+import { deriveConnectorList, deriveTeamLayers, isGrokBotOff } from "./projections.js";
 import {
   formatTokensCompact,
   formatUsdCompact,
@@ -214,13 +214,15 @@ export function renderTeamView(state: TuiState, options: ViewRenderOptions = {})
   const styler = createAnsiStyler(noColor);
   const layers = deriveTeamLayers(state);
 
-  const layerLines = layers.map((layer) => {
-    const mark = layer.healthy ? styler.fgHex("#34D399", "●") : styler.fgHex("#EF4444", "!");
-    return truncateText(
-      `${mark} ${styler.bold(layer.label)} (${layer.activeCount} active) — ${layer.detail}`,
-      width - 6,
-    );
-  });
+  const layerLines = isGrokBotOff(state)
+    ? [styler.dim("GrokBot is off. Turn it on in Settings to see the four layers at work.")]
+    : layers.map((layer) => {
+        const mark = layer.healthy ? styler.fgHex("#34D399", "●") : styler.fgHex("#EF4444", "!");
+        return truncateText(
+          `${mark} ${styler.bold(layer.label)} (${layer.activeCount} active) — ${layer.detail}`,
+          width - 6,
+        );
+      });
 
   const activeRun = state.shell.teamRuns[0];
   const tasks = activeRun !== undefined ? (state.teamsById[activeRun.id]?.tasks ?? []) : [];

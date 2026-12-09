@@ -93,6 +93,15 @@
   color: var(--accent-text);
 }
 
+.palette__more {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--sp-4);
+  color: var(--text-3);
+  font-size: var(--fs-1);
+}
+
 .palette__meta {
   color: var(--text-3);
   font-size: var(--fs-1);

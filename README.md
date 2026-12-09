@@ -179,9 +179,33 @@ writes a backend into that tool's own settings file, after one backup. Backends 
 Switchboard can be imported. A paired device can list and test backends but not change them. See
 [ADR 024](docs/adr/024-backends.md).
 
+OpenCode shows **Ready** when it has a connected vendor, lists its models by vendor, and has a
+**Connect another** button that opens `opencode auth login`. On OpenCode 2.4.6 up to, not including,
+3.0.0 its Plan mode is read-only: Uriel starts it with rules that allow only reading and the team
+bridge, so OpenCode can take a team's read-only review seat. See
+[ADR 026](docs/adr/026-opencode-connected-and-read-only.md).
+
 **Settings → Groups** saves sets of models with seats (lead, builder, reviewer, judge, voice) and a
 strength for each. Councils use the default group unless you pick another; team runs do not use groups yet. Each group shows whether it is ready for a team, a council, and Fugu. See
 [ADR 022](docs/adr/022-groups.md).
+
+## Models, folders, and the Layers page
+
+The model picker (the model button in the composer, on Today and in New thread) has a search box,
+stars and recents. Press `Ctrl+D` on a row to star it. Starred models come first, then the ones you
+used lately, ranked by how often and how recently. A tool with a long catalogue is listed by
+vendor, and models from vendors you have not connected sit behind one row. See
+[ADR 029](docs/adr/029-model-picker-and-warm-start.md).
+
+**Add project** takes a folder name or a path. Type a word to search this PC, type a path to
+complete it, or use the folder button to browse. Only the host session can browse folders. See
+[ADR 027](docs/adr/027-folder-search-for-add-project.md).
+
+**Layers** (the rail icon) shows GrokBot: the Chief of Staff, the specialists, the runtime and the
+connectors, who each team task was handed to, and whether a specialist stayed inside its write
+boundary. The Chief can suggest a team from the tools you have connected. Turn GrokBot off at the
+top of the page or in **Settings → Team defaults**. See
+[ADR 028](docs/adr/028-grokbot-layers-do-real-work.md).
 
 ## Terminal app
 

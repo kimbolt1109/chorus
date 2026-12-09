@@ -1,0 +1,307 @@
+import { describe, expect, it } from "vitest";
+
+import type { Effort, ModelInfo } from "../provider/models.js";
+import type { ProviderGroup } from "../provider/profiles.js";
+import type { ProviderEntry } from "../sync/streams.js";
+import { GroupSchema, type Group } from "./groups.js";
+import type { ModelScorecardEntry } from "./layers.js";
+import { inferStrength, recommendGroup } from "./recommendGroup.js";
+
+const ALL_EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+function model(id: string, efforts: Effort[] = [], group?: string): ModelInfo {
+  return { id, label: id, efforts, quotaPool: null, ...(group === undefined ? {} : { group }) };
+}
+
+interface EntrySpec {
+  id: string;
+  label: string;
+  models: ModelInfo[];
+  plan?: boolean;
+  groups?: ProviderGroup[];
+  signedIn?: "yes" | "no" | "unknown";
+  installed?: boolean;
+  enabled?: boolean;
+  checked?: boolean;
+}
+
+function entry(spec: EntrySpec): ProviderEntry {
+  return {
+    profile: {
+      id: spec.id,
+      kind: "claude",
+      label: spec.label,
+      binaryPath: null,
+      enabled: spec.enabled ?? true,
+      lean: false,
+      maxConcurrentSessions: 2,
+    },
+    capabilities: {
+      permissionModes: spec.plan === true ? ["plan", "auto"] : ["auto"],
+      supportsInterrupt: true,
+      supportsResume: true,
+      supportsFork: false,
+      supportsSteer: false,
+      supportsModelSwitch: true,
+      supportsModeSwitch: false,
+      supportsApprovals: true,
+      supportsQuestions: false,
+      supportsSystemPromptAppend: false,
+      supportsMcpInjection: false,
+      supportsImages: false,
+      streamsCommandOutput: false,
+      hasBackgroundWork: false,
+      reportsQuota: false,
+    },
+    status:
+      spec.checked === false
+        ? null
+        : {
+            profileId: spec.id,
+            installed: spec.installed ?? true,
+            version: "1.0.0",
+            signedIn: spec.signedIn ?? "yes",
+            binaryPath: null,
+            models: spec.models,
+            warnings: [],
+            checkedAt: "2026-12-09T00:00:00.000Z",
+            ...(spec.groups === undefined ? {} : { groups: spec.groups }),
+          },
+    quota: null,
+  };
+}
+
+const claude = (): ProviderEntry =>
+  entry({
+    id: "claude",
+    label: "Claude Code",
+    plan: true,
+    models: [
+      model("claude-opus-5-5", ALL_EFFORTS),
+      model("claude-sonnet-5-5", ALL_EFFORTS),
+      model("claude-haiku-5-5"),
+    ],
+  });
+
+const codex = (): ProviderEntry =>
+  entry({
+    id: "codex",
+    label: "Codex",
+    plan: true,
+    models: [model("gpt-6.2-sol", ALL_EFFORTS), model("gpt-6.2-mini", ["low", "medium"])],
+  });
+
+function scored(profileId: string, modelId: string, averageScore: number, tasks: number) {
+  const row: ModelScorecardEntry = {
+    profileId,
+    model: modelId,
+    tasksCompleted: tasks,
+    firstPassCount: tasks,
+    firstPassRate: 1,
+    averageScore,
+    totalTurns: tasks,
+  };
+  return row;
+}
+
+function groupOf(result: ReturnType<typeof recommendGroup>): Group {
+  if (result.group === null) throw new Error(`no group: ${result.notes.join(" | ")}`);
+  return result.group;
+}
+
+function seatsOf(group: Group, profileId: string, modelId: string): readonly string[] {
+  return (
+    group.members.find((m) => m.ref.profileId === profileId && m.ref.model === modelId)?.seats ?? []
+  );
+}
+
+describe("recommendGroup", () => {
+  it("leads with the strongest connected model and reviews on another provider with Plan mode", () => {
+    const result = recommendGroup({ providers: [claude(), codex()] });
+    const group = groupOf(result);
+
+    expect(GroupSchema.safeParse(group).success).toBe(true);
+    expect(seatsOf(group, "claude", "claude-opus-5-5")).toEqual(["lead", "builder", "voice"]);
+    expect(group.members.find((m) => m.ref.model === "claude-opus-5-5")?.ref.effort).toBe("high");
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).toEqual(
+      expect.arrayContaining(["builder", "reviewer", "judge", "voice"]),
+    );
+    expect(seatsOf(group, "codex", "gpt-6.2-mini")).toEqual(["builder"]);
+    expect(group.policy.reviewersPerTask).toBe(1);
+    expect(group.policy.reviewIsolation).toBe("native_only");
+    expect(result.notes.some((note) => note.startsWith("Reviewer:"))).toBe(true);
+  });
+
+  it("suggests no reviewer when only one provider is connected, and says what is missing", () => {
+    const result = recommendGroup({ providers: [claude()] });
+    const group = groupOf(result);
+
+    expect(group.members.some((m) => m.seats.includes("reviewer"))).toBe(false);
+    expect(group.policy.reviewersPerTask).toBe(0);
+    expect(seatsOf(group, "claude", "claude-haiku-5-5")).toEqual(["builder"]);
+    expect(result.notes).toContain(
+      "Connect a second provider so a different model can review the work.",
+    );
+    expect(result.notes).toContain("A council needs at least two voices from different providers.");
+  });
+
+  it("never uses a model from an OpenCode vendor that is not connected", () => {
+    const opencode = entry({
+      id: "opencode",
+      label: "OpenCode",
+      groups: [
+        { id: "opencode-go", label: "OpenCode Go", connected: true },
+        { id: "openrouter", label: "OpenRouter", connected: false },
+      ],
+      models: [
+        model("openrouter/mega-pro", [], "openrouter"),
+        model("opencode-go/muse-ember-1.1-free", [], "opencode-go"),
+      ],
+    });
+    const result = recommendGroup({ providers: [claude(), opencode] });
+    const group = groupOf(result);
+
+    expect(group.members.some((m) => m.ref.model.startsWith("openrouter/"))).toBe(false);
+    expect(seatsOf(group, "opencode", "opencode-go/muse-ember-1.1-free")).toContain("builder");
+    expect(
+      result.notes.some(
+        (note) => note.includes("vendors not connected") && note.includes("openrouter"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps a reviewer without Plan mode read-only by isolation, and says so", () => {
+    const opencode = entry({
+      id: "opencode",
+      label: "OpenCode",
+      models: [model("opencode-go/muse-ember-1.1-free")],
+    });
+    const result = recommendGroup({ providers: [claude(), opencode] });
+    const group = groupOf(result);
+
+    expect(seatsOf(group, "opencode", "opencode-go/muse-ember-1.1-free")).toContain("reviewer");
+    expect(group.policy.reviewIsolation).toBe("allow_isolated");
+    expect(result.notes.some((note) => note.includes("isolated copy"))).toBe(true);
+  });
+
+  it("prefers a reviewer with native Plan mode over one without", () => {
+    const agy = entry({ id: "agy", label: "Antigravity", models: [model("gemini-4-pro")] });
+    const result = recommendGroup({ providers: [claude(), agy, codex()] });
+    const group = groupOf(result);
+
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).toContain("reviewer");
+    expect(seatsOf(group, "agy", "gemini-4-pro")).not.toContain("reviewer");
+    expect(group.policy.reviewIsolation).toBe("native_only");
+  });
+
+  it("keeps the reviewer's provider from also supplying the second builder when a third exists", () => {
+    const agy = entry({ id: "agy", label: "Antigravity", models: [model("gemini-4-neon-high")] });
+    const group = groupOf(recommendGroup({ providers: [claude(), codex(), agy] }));
+
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).toContain("reviewer");
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).not.toContain("builder");
+    expect(seatsOf(group, "agy", "gemini-4-neon-high")).toContain("builder");
+  });
+
+  it("leads with a signed-in tool that can review read-only when nothing else separates them", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      signedIn: "unknown",
+      models: [model("gemini-pro-orchestrator-neon")],
+    });
+    const group = groupOf(recommendGroup({ providers: [agy, claude()] }));
+
+    expect(seatsOf(group, "claude", "claude-opus-5-5")).toContain("lead");
+    expect(seatsOf(group, "agy", "gemini-pro-orchestrator-neon")).not.toContain("lead");
+  });
+
+  it("puts the provider with the better track record in the lead seat", () => {
+    const result = recommendGroup({
+      providers: [claude(), codex()],
+      scorecard: [
+        scored("codex", "gpt-6.2-sol", 95, 5),
+        scored("claude", "claude-opus-5-5", 80, 5),
+      ],
+    });
+    const group = groupOf(result);
+
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).toContain("lead");
+    expect(result.notes.some((note) => note.includes("scores 95"))).toBe(true);
+  });
+
+  it("ignores a score from fewer than three finished tasks", () => {
+    const result = recommendGroup({
+      providers: [claude(), codex()],
+      scorecard: [scored("codex", "gpt-6.2-sol", 99, 2)],
+    });
+
+    expect(seatsOf(groupOf(result), "claude", "claude-opus-5-5")).toContain("lead");
+  });
+
+  it("skips signed-out, missing and still-checking providers and says why", () => {
+    const result = recommendGroup({
+      providers: [
+        entry({
+          id: "claude",
+          label: "Claude Code",
+          models: [model("claude-opus-5-5")],
+          signedIn: "no",
+        }),
+        entry({ id: "codex", label: "Codex", models: [model("gpt-6.2-sol")], installed: false }),
+        entry({ id: "agy", label: "Antigravity", models: [], checked: false }),
+        entry({ id: "hermes", label: "Hermes", models: [model("hermes-4")], enabled: false }),
+        entry({ id: "qwen", label: "Qwen Code", models: [model("qwen3.7-max")] }),
+      ],
+    });
+
+    expect(seatsOf(groupOf(result), "qwen", "qwen3.7-max")).toContain("lead");
+    expect(result.notes).toEqual(
+      expect.arrayContaining([
+        "Claude Code is signed out.",
+        "Codex is not installed.",
+        "Antigravity is still being checked.",
+      ]),
+    );
+    expect(result.notes.some((note) => note.includes("Hermes"))).toBe(false);
+  });
+
+  it("returns no group when nothing connected lists a model", () => {
+    const result = recommendGroup({
+      providers: [entry({ id: "claude", label: "Claude Code", models: [], checked: false })],
+    });
+
+    expect(result.group).toBeNull();
+    expect(result.notes).toContain("No connected provider lists a model yet.");
+  });
+
+  it("does not pick an embedding model as a chat model", () => {
+    const result = recommendGroup({
+      providers: [
+        entry({
+          id: "opencode",
+          label: "OpenCode",
+          models: [model("openai/text-embedding-3-large"), model("openai/chat-standard")],
+        }),
+      ],
+    });
+
+    expect(groupOf(result).members.map((m) => m.ref.model)).toEqual(["openai/chat-standard"]);
+  });
+});
+
+describe("inferStrength", () => {
+  it.each([
+    ["claude-haiku-5-5", "light"],
+    ["claude-sonnet-5-5", "standard"],
+    ["claude-opus-5-5", "heavy"],
+    ["gpt-6.2-sol", "heavy"],
+    ["gpt-6.2-mini", "light"],
+    ["qwen3.7-max", "heavy"],
+    ["deepseek-v4.1-flash", "light"],
+    ["gemini-4-neon-high", "standard"],
+    ["opencode-go/muse-ember-1.1-free", "light"],
+  ] as const)("reads %s as %s", (id, expected) => {
+    expect(inferStrength({ id, label: id })).toBe(expected);
+  });
+});

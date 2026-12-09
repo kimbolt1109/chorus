@@ -64,6 +64,7 @@ export class AcpSession implements ProviderSession {
   private startingTurn = false;
   private interruptRequested = false;
   private authLinkSeen = false;
+  private readOnly = false;
   private transportClosed = false;
   private closing: Promise<void> | null = null;
 
@@ -99,6 +100,7 @@ export class AcpSession implements ProviderSession {
       onSignInLink: () => {
         this.authLinkSeen = true;
       },
+      readOnly: () => this.readOnly,
     });
     this.peer = new JsonRpcPeer({
       process: init.proc,
@@ -112,6 +114,7 @@ export class AcpSession implements ProviderSession {
 
   /** Runs the handshake. On any failure the process is gone and the error says why. */
   async start(options: OpenSessionOptions, mapping: ModeMapping): Promise<void> {
+    this.readOnly = mapping.readOnly === true;
     this.peer.start();
     void this.peer.closed.then(() => {
       this.transportClosed = true;
@@ -264,6 +267,7 @@ export class AcpSession implements ProviderSession {
       throw new ValidationError(`mode "${mode}" needs another permission profile; reopen it`);
     }
     selection.selectMode(mapping);
+    this.readOnly = mapping.readOnly === true;
     await this.syncSelection();
   }
 

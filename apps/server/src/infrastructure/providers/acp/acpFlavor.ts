@@ -3,7 +3,9 @@ import type {
   ModelInfo,
   PermissionMode,
   ProviderCapabilities,
+  ProviderGroup,
   ProviderProfile,
+  ProviderStatus,
   QuotaWindow,
   UsageSnapshot,
 } from "@chorus/core";
@@ -24,6 +26,11 @@ export interface ModeMapping {
   level: string | null;
   /** Session-mode ids in order of preference; null leaves the agent's mode alone. */
   sessionModes: string[] | null;
+  /**
+   * Chorus itself keeps the session read-only: a permission request for any tool that is not a
+   * read, a search or a thought is declined without asking the user.
+   */
+  readOnly?: boolean;
 }
 
 export interface LaunchContext {
@@ -39,6 +46,10 @@ export interface ProbeResult {
   version: string | null;
   models: ModelInfo[];
   warnings: string[];
+  /** What the CLI's own credential list says; absent leaves the status at "unknown". */
+  signedIn?: ProviderStatus["signedIn"];
+  /** The vendors behind a multi-vendor catalogue; absent for a flat list. */
+  groups?: ProviderGroup[];
 }
 
 /** The agent's final reply of a turn, for spotting failures it reports as chat text. */
@@ -64,6 +75,12 @@ export interface AcpFlavor {
   readonly clientName: string;
   /** Re-apply the stored model, effort and mode after every new, resume, load and fork. */
   readonly reapplyOnResume: boolean;
+  /**
+   * Send the model and the mode even when the agent already reports them as current. For an agent
+   * whose reported value can be a provisional default (OpenCode before its catalogue has loaded)
+   * that it later replaces with its configured default, which may be an unusable route.
+   */
+  readonly confirmSelection?: boolean;
   /** A `usage_update` marks the end of one model reply. */
   readonly repliesEndWithUsageUpdate: boolean;
   /** Pass HTTP MCP servers even though the agent does not advertise mcpCapabilities.http. */
@@ -77,6 +94,12 @@ export interface AcpFlavor {
   findBinary(profile: ProviderProfile, deps: AdapterDeps): string | null;
   /** Null when the CLI does not enforce `mode` natively. */
   mapMode(mode: PermissionMode): ModeMapping | null;
+  /**
+   * Why this agent, once it has answered `initialize`, cannot be opened in `mapping`'s mode (for
+   * example a version too old to hold it read-only); null when it can. The session then fails to
+   * start instead of running with weaker limits than the mode promises.
+   */
+  refuseMode?(agent: AgentFacts, mapping: ModeMapping): string | null;
   launch(context: LaunchContext): LaunchSpec;
   probe(context: CliContext): Promise<ProbeResult>;
   /** Null when the CLI cannot report quota. */

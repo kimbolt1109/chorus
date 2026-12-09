@@ -85,13 +85,16 @@ function agent(options: { hold?: (call: Call) => Promise<void> } = {}) {
   return { call, calls, state, entered: entered.promise };
 }
 
-function keeper(overrides: { mapping?: ModeMapping; dirty?: boolean } = {}): SelectionKeeper {
+function keeper(
+  overrides: { mapping?: ModeMapping; dirty?: boolean; confirm?: boolean } = {},
+): SelectionKeeper {
   const mapping = overrides.mapping ?? DEFAULT_MAPPING;
   return new SelectionKeeper(
     startingConfig(),
     { model: { model: "gemini-4-neon", effort: "high" }, sessionModes: mapping.sessionModes },
     mapping,
     overrides.dirty ?? false,
+    overrides.confirm ?? false,
   );
 }
 
@@ -283,7 +286,96 @@ describe("SelectionKeeper.observe", () => {
   });
 });
 
+describe("SelectionKeeper that confirms its selection", () => {
+  it("sends the model and the mode on the first apply even though the agent already reports them", async () => {
+    const selection = keeper({ dirty: true, confirm: true });
+    const fake = agent();
+    await selection.apply(fake.call, "s1", logger);
+    expect(fake.calls).toEqual([
+      { configId: "model", value: "gemini-4-neon" },
+      { configId: "mode", value: "default" },
+    ]);
+  });
+
+  it("does not send them again when nothing changed since", async () => {
+    const selection = keeper({ dirty: true, confirm: true });
+    const fake = agent();
+    await selection.apply(fake.call, "s1", logger);
+    await selection.apply(fake.call, "s1", logger);
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it("leaves a keeper that does not confirm alone when the agent already matches", async () => {
+    const selection = keeper({ dirty: true });
+    const fake = agent();
+    await selection.apply(fake.call, "s1", logger);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe("applySelection", () => {
+  it("with confirm, sends the model and then the mode once each when the agent already matches", async () => {
+    const fake = agent();
+    const result = await applySelection(
+      fake.call,
+      "s1",
+      startingConfig(),
+      { model: { model: "gemini-4-neon", effort: "high" }, sessionModes: ["default"] },
+      logger,
+      undefined,
+      true,
+    );
+    expect(fake.calls).toEqual([
+      { configId: "model", value: "gemini-4-neon" },
+      { configId: "mode", value: "default" },
+    ]);
+    expect(result.model?.current).toBe("gemini-4-neon");
+    expect(result.mode?.current).toBe("default");
+  });
+
+  it("with confirm, still only sends the mode the agent does not report, plus the model", async () => {
+    const fake = agent();
+    await applySelection(
+      fake.call,
+      "s1",
+      startingConfig(),
+      { model: { model: "gemini-4-neon", effort: "high" }, sessionModes: ["plan"] },
+      logger,
+      undefined,
+      true,
+    );
+    expect(fake.calls).toEqual([
+      { configId: "model", value: "gemini-4-neon" },
+      { configId: "mode", value: "plan" },
+    ]);
+  });
+
+  it("with confirm, sends no mode when the selection names none", async () => {
+    const fake = agent();
+    await applySelection(
+      fake.call,
+      "s1",
+      startingConfig(),
+      { model: { model: "gemini-4-neon", effort: "high" }, sessionModes: null },
+      logger,
+      undefined,
+      true,
+    );
+    expect(fake.calls).toEqual([{ configId: "model", value: "gemini-4-neon" }]);
+  });
+
+  it("without confirm, sends nothing when the agent already matches", async () => {
+    const fake = agent();
+    await applySelection(
+      fake.call,
+      "s1",
+      startingConfig(),
+      { model: { model: "gemini-4-neon", effort: "high" }, sessionModes: ["default"] },
+      logger,
+    );
+    expect(fake.calls).toEqual([]);
+  });
+
   it("stops, with a warning, when the agent does not apply a change", async () => {
     const { logger: quiet, entries } = recordingLogger();
     const calls: string[] = [];

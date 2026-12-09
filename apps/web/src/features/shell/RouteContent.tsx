@@ -1,20 +1,25 @@
 ﻿import type { ShellSnapshot } from "@chorus/core";
 
 import type { PanelTab } from "@/features/panel/Panel";
-import { AutomationView } from "@/features/automation/AutomationView";
-import { CouncilList } from "@/features/council/CouncilList";
-import { CouncilRoom } from "@/features/council/CouncilRoom";
 import { GettingStarted } from "@/features/onboarding/GettingStarted";
-import { PairView } from "@/features/pair/PairView";
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
-import { SettingsView } from "@/features/settings/SettingsView";
-import { TeamView } from "@/features/team/TeamView";
 import { ThreadView } from "@/features/thread/ThreadView";
-import { TimersPage } from "@/features/timers/TimersPage";
-import { WidgetPage } from "@/features/timers/WidgetPage";
-import { UsageView } from "@/features/usage/UsageView";
 import { EmptyState } from "@/ui/display/EmptyState";
+
+import {
+  AutomationView,
+  CouncilList,
+  CouncilRoom,
+  LayersView,
+  PairView,
+  SettingsView,
+  TeamView,
+  TimersPage,
+  UsageView,
+  WidgetPage,
+} from "./lazyRoutes";
+import { RouteBoundary } from "./RouteBoundary";
 
 export function RouteContent({
   route,
@@ -46,25 +51,69 @@ export function RouteContent({
         <ThreadView key={route.threadId} threadId={route.threadId} onOpenPanel={onOpenPanel} />
       );
     case "team":
-      return <TeamView key={route.runId} runId={route.runId} />;
+      return (
+        <RouteBoundary key={route.name} label="Loading team run">
+          <TeamView key={route.runId} runId={route.runId} />
+        </RouteBoundary>
+      );
     case "workflows":
-      return <AutomationView tab={route.tab} />;
+      return (
+        <RouteBoundary key={route.name} label="Loading workflows">
+          <AutomationView tab={route.tab} />
+        </RouteBoundary>
+      );
     case "usage":
-      return <UsageView />;
+      return (
+        <RouteBoundary key={route.name} label="Loading usage">
+          <UsageView />
+        </RouteBoundary>
+      );
     case "council":
-      return <CouncilList />;
+      return (
+        <RouteBoundary key={route.name} label="Loading the councils">
+          <CouncilList />
+        </RouteBoundary>
+      );
     case "councilRoom":
       return (
-        <CouncilRoom key={route.councilId} councilId={route.councilId} onOpenPanel={onOpenPanel} />
+        <RouteBoundary key={route.name} label="Loading the council">
+          <CouncilRoom
+            key={route.councilId}
+            councilId={route.councilId}
+            onOpenPanel={onOpenPanel}
+          />
+        </RouteBoundary>
+      );
+    case "layers":
+      return (
+        <RouteBoundary key={route.name} label="Loading the layers">
+          <LayersView />
+        </RouteBoundary>
       );
     case "timers":
-      return <TimersPage />;
+      return (
+        <RouteBoundary key={route.name} label="Loading timers">
+          <TimersPage />
+        </RouteBoundary>
+      );
     case "widget":
-      return <WidgetPage />;
+      return (
+        <RouteBoundary key={route.name} label="Loading the timer widget">
+          <WidgetPage />
+        </RouteBoundary>
+      );
     case "settings":
-      return <SettingsView section={route.section} />;
+      return (
+        <RouteBoundary key={route.name} label="Loading settings">
+          <SettingsView section={route.section} />
+        </RouteBoundary>
+      );
     case "pair":
-      return <PairView code={route.code} />;
+      return (
+        <RouteBoundary key={route.name} label="Pairing this device">
+          <PairView code={route.code} />
+        </RouteBoundary>
+      );
     case "components":
       return null;
     case "notFound":
@@ -87,6 +136,7 @@ export function fillsOutlet(route: Route): boolean {
     route.name === "usage" ||
     route.name === "council" ||
     route.name === "councilRoom" ||
+    route.name === "layers" ||
     route.name === "timers" ||
     route.name === "settings"
   );

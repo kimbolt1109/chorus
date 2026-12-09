@@ -74,9 +74,29 @@ export const LayerStatusSchema = z.object({
 });
 export type LayerStatus = z.infer<typeof LayerStatusSchema>;
 
+export const BoundaryViolationSchema = z.object({
+  path: z.string(),
+  reason: z.enum(["read_only", "forbidden", "outside_scope"]),
+});
+export type BoundaryViolation = z.infer<typeof BoundaryViolationSchema>;
+
+/** A handoff that finished, with every path its specialist touched outside the write boundary. */
+export const CompletedHandoffSchema = z.object({
+  handoff: TypedHandoffSchema,
+  /** ISO-8601. */
+  completedAt: z.string(),
+  /** Empty means the specialist stayed inside its boundary. */
+  violations: z.array(BoundaryViolationSchema),
+});
+export type CompletedHandoff = z.infer<typeof CompletedHandoffSchema>;
+
 export const OrchestrationTopologySnapshotSchema = z.object({
+  /** False when the user turned GrokBot off in Settings; absent means on. */
+  enabled: z.boolean().optional(),
   layers: z.array(LayerStatusSchema),
   activeHandoffs: z.array(TypedHandoffSchema),
+  /** The latest finished handoffs, newest first. */
+  recentHandoffs: z.array(CompletedHandoffSchema).optional(),
   connectedConnectors: z.array(
     z.object({
       profileId: z.string(),
@@ -89,11 +109,6 @@ export const OrchestrationTopologySnapshotSchema = z.object({
   ),
 });
 export type OrchestrationTopologySnapshot = z.infer<typeof OrchestrationTopologySnapshotSchema>;
-
-export interface BoundaryViolation {
-  readonly path: string;
-  readonly reason: "read_only" | "forbidden" | "outside_scope";
-}
 
 function normalizeRepoPath(raw: string): string {
   return raw

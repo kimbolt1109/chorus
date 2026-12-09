@@ -18,6 +18,7 @@ import {
 import type { AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
 import { SelectionKeeper } from "@/infrastructure/providers/acp/acpSelection.js";
 import { agyFlavor } from "@/infrastructure/providers/acp/agyFlavor.js";
+import { opencodeFlavor } from "@/infrastructure/providers/acp/opencodeFlavor.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 
 const AGY_INIT = {
@@ -218,6 +219,90 @@ describe("performHandshake", () => {
   it("rejects an unreadable initialize result", async () => {
     const agent = scriptedAgent({ initialize: "garbage" });
     await expect(handshake(agent, options())).rejects.toThrow(/unreadable initialize/);
+  });
+});
+
+describe("performHandshake when the agent already reports the requested model and mode", () => {
+  const already = options({ model: { model: "gemini-4-neon", effort: "high" }, mode: "ask" });
+  const matching: ModeMapping = { level: null, sessionModes: ["default"] };
+
+  function open(flavor: typeof agyFlavor | typeof opencodeFlavor) {
+    const agent = scriptedAgent();
+    const { logger } = recordingLogger();
+    const result = performHandshake({
+      request: agent.request,
+      flavor,
+      options: already,
+      mapping: matching,
+      profileId: "p",
+      startupMs: 1000,
+      requestMs: 1000,
+      log: logger,
+    });
+    return { agent, result };
+  }
+
+  it("sends the model and the mode anyway for a flavor that confirms its selection", async () => {
+    const { agent, result } = open(opencodeFlavor);
+    await result;
+    expect(agent.sent.slice(2).map((call) => [call.params.configId, call.params.value])).toEqual([
+      ["model", "gemini-4-neon"],
+      ["mode", "default"],
+    ]);
+  });
+
+  it("sends nothing for a flavor that trusts the value the agent reports", async () => {
+    const { agent, result } = open(agyFlavor);
+    await result;
+    expect(agent.sent.map((call) => call.method)).toEqual(["initialize", "session/new"]);
+  });
+});
+
+describe("performHandshake with a flavor that refuses a mode", () => {
+  const READ_ONLY: ModeMapping = { level: "read-only", sessionModes: ["default"], readOnly: true };
+  const opencodeInit = (version: string) => ({
+    ...AGY_INIT,
+    agentInfo: { name: "OpenCode", version },
+  });
+
+  function open(version: string, mapping: ModeMapping) {
+    const agent = scriptedAgent({ initialize: opencodeInit(version) });
+    const { logger } = recordingLogger();
+    const result = performHandshake({
+      request: agent.request,
+      flavor: opencodeFlavor,
+      options: options({ mode: "plan" }),
+      mapping,
+      profileId: "opencode",
+      startupMs: 1000,
+      requestMs: 1000,
+      log: logger,
+    });
+    return { agent, result };
+  }
+
+  it("stops after initialize, without opening a session, on an OpenCode too old for read-only", async () => {
+    const { agent, result } = open("2.4.5", READ_ONLY);
+    const failure = await result.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ProviderError);
+    expect((failure as ProviderError).failure).toMatchObject({
+      class: "provider_error",
+      retryable: false,
+      message: expect.stringContaining("read-only mode needs OpenCode 2.4.6 or newer"),
+    });
+    expect(agent.sent.map((call) => call.method)).toEqual(["initialize"]);
+  });
+
+  it("opens a read-only session on an OpenCode that is new enough", async () => {
+    const { agent, result } = open("2.4.6", READ_ONLY);
+    await result;
+    expect(agent.sent.map((call) => call.method)).toContain("session/new");
+  });
+
+  it("opens an automatic session on the same old OpenCode", async () => {
+    const { agent, result } = open("2.4.5", { level: null, sessionModes: ["build"] });
+    await result.catch(() => undefined);
+    expect(agent.sent.map((call) => call.method)).toContain("session/new");
   });
 });
 

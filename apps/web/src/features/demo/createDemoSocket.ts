@@ -1,20 +1,28 @@
 ﻿import type { Preferences, TeamSnapshot, Thread, ThreadSnapshot, Topic } from "@chorus/core";
-import { DEFAULT_PREFERENCES } from "@chorus/core";
+import { AppError, DEFAULT_PREFERENCES } from "@chorus/core";
 
 import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
 import { demoBackendCall } from "./demoBackends";
 import { demoCouncilCall, demoCouncilPreferences } from "./demoCouncil";
 import { createDemoData } from "./demoData";
+import { demoFoldersCall } from "./demoFolders";
+import { demoLayersCall } from "./demoLayers";
+import { demoModelPreferences, withDemoOpenCode } from "./demoModels";
 import { demoThreadSnapshot } from "./demoThread";
 import { demoTimersCall } from "./demoTimers";
 import { demoTodayCall } from "./demoToday";
 import { demoUsageHistory, demoUsageRange, demoUsageSummary } from "./demoUsage";
 
 export function createDemoSocket() {
-  const { shell, teams } = createDemoData();
+  const { shell: baseShell, teams } = createDemoData();
+  const shell = withDemoOpenCode(baseShell);
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
-  let preferences: Preferences = { ...DEFAULT_PREFERENCES, ...demoCouncilPreferences() };
+  let preferences: Preferences = {
+    ...DEFAULT_PREFERENCES,
+    ...demoCouncilPreferences(),
+    ...demoModelPreferences(),
+  };
   let terminalCounter = 0;
   let commitCounter = 1;
   const threads = new Map<string, ThreadSnapshot>();
@@ -43,17 +51,29 @@ export function createDemoSocket() {
     queueMicrotask(() => {
       switch (frame.t) {
         case "req": {
-          const result = demoCall(frame.method, frame.params, {
-            shell,
-            threads,
-            teams,
-            getPreferences: () => preferences,
-            setPreferences: (next) => {
-              preferences = next;
-            },
-            nextTerminalId: () => `demo-term-${++terminalCounter}`,
-            nextCommitHash: () => `7a4c9f${String(commitCounter++).padStart(2, "0")}`,
-          });
+          let result: unknown;
+          try {
+            result = demoCall(frame.method, frame.params, {
+              shell,
+              threads,
+              teams,
+              getPreferences: () => preferences,
+              setPreferences: (next) => {
+                preferences = next;
+              },
+              nextTerminalId: () => `demo-term-${++terminalCounter}`,
+              nextCommitHash: () => `7a4c9f${String(commitCounter++).padStart(2, "0")}`,
+            });
+          } catch (error) {
+            // A demo answer can refuse the way the server does, such as a folder that is not there.
+            if (!(error instanceof AppError)) throw error;
+            socket.receive({
+              t: "err",
+              id: frame.id,
+              error: { code: error.code, message: error.message },
+            });
+            break;
+          }
           if (result === undefined) {
             socket.receive({
               t: "err",
@@ -268,6 +288,8 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
         demoCouncilCall(method, args, state.shell) ??
         demoBackendCall(method, args) ??
         demoTimersCall(method, args, state.shell) ??
+        demoLayersCall(method, state.shell, state.getPreferences()) ??
+        demoFoldersCall(method, args, state.shell) ??
         demoTodayCall(method, args, state)
       );
   }

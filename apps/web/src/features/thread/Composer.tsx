@@ -16,6 +16,7 @@ import {
   type Ref,
 } from "react";
 
+import { ModelPicker } from "@/features/models/ModelPicker";
 import type { PanelTab } from "@/features/panel/Panel";
 import { navigate } from "@/features/routing/routes";
 import { useCompactLayout } from "@/features/shell/useCompactLayout";
@@ -96,7 +97,6 @@ export function Composer({
   const [profileId, setProfileId] = useState(thread.profileId);
   const [model, setModel] = useState<ModelSelection>(thread.model);
   const [delivery, setDelivery] = useState<DeliveryMode>("queue");
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [activeOption, setActiveOption] = useState(0);
   const [fileResults, setFileResults] = useState<FileSearchEntry[]>([]);
@@ -223,7 +223,6 @@ export function Composer({
     const prevModel = model;
     setProfileId(nextProfileId);
     setModel(nextModel);
-    setModelMenuOpen(false);
     queueThreadUpdate(
       { profileId: nextProfileId, model: nextModel },
       () => {
@@ -263,7 +262,6 @@ export function Composer({
   }
 
   function triggerInsert(prefix: "@" | "/") {
-    setModelMenuOpen(false);
     setPopoverDismissed(false);
     if (prefix === "/") {
       const next = text.startsWith("/") ? text : "/" + text;
@@ -376,16 +374,6 @@ export function Composer({
   }
 
   const popoverEntries: PopoverEntry[] = useMemo(() => {
-    if (modelMenuOpen) {
-      return modelOptions.map((option) => ({
-        id: option.id,
-        label: option.label,
-        detail: option.detail,
-        provider: option.provider,
-        group: "Models",
-        onSelect: () => applyModel(option.profileId, option.model),
-      }));
-    }
     if (!trigger || popoverDismissed) return [];
     if (trigger.kind === "slash") {
       const q = trigger.query.toLowerCase();
@@ -434,9 +422,9 @@ export function Composer({
         },
       }));
     return [...files, ...models];
-  }, [fileResults, modelMenuOpen, modelOptions, popoverDismissed, reviewSettingsLocked, trigger]);
+  }, [fileResults, modelOptions, popoverDismissed, reviewSettingsLocked, trigger]);
 
-  const popoverOpen = modelMenuOpen || (trigger !== null && !popoverDismissed);
+  const popoverOpen = trigger !== null && !popoverDismissed;
   const clampedActive =
     popoverEntries.length > 0 ? Math.min(activeOption, popoverEntries.length - 1) : 0;
 
@@ -453,7 +441,6 @@ export function Composer({
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setModelMenuOpen(false);
         setPopoverDismissed(true);
         return;
       }
@@ -502,22 +489,12 @@ export function Composer({
       {popoverOpen && (
         <ComposerPopover
           id={popoverId}
-          label={
-            modelMenuOpen
-              ? "Choose model"
-              : trigger?.kind === "slash"
-                ? "Slash commands"
-                : "Mention files and models"
-          }
+          label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
           entries={popoverEntries}
           activeIndex={clampedActive}
           loading={trigger?.kind === "mention" && searchingFiles}
           emptyText={
-            trigger?.kind === "slash"
-              ? "No matching commands"
-              : trigger?.kind === "mention"
-                ? "No matching files or models"
-                : "No models available"
+            trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
           }
           onHover={setActiveOption}
         />
@@ -573,7 +550,6 @@ export function Composer({
           onChange={(event) => {
             setText(event.target.value);
             setCaret(event.target.selectionStart ?? event.target.value.length);
-            if (modelMenuOpen) setModelMenuOpen(false);
           }}
           onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? text.length)}
           onPaste={onPaste}
@@ -605,27 +581,32 @@ export function Composer({
             {modeSentence(mode)}
           </Pill>
 
-          <Pill
-            chevron={canSwitchModel}
-            detail={model.effort}
-            aria-label={`Model: ${model.model}${model.effort ? ` (${model.effort})` : ""}`}
-            aria-expanded={modelMenuOpen}
+          <ModelPicker
+            providers={shell?.providers}
+            value={{ profileId, model }}
+            placement="above"
             disabled={!canSwitchModel}
-            title={
-              canSwitchModel
-                ? "Switch model or reasoning effort"
-                : reviewSettingsLocked
-                  ? "Model assigned for this review."
-                  : "No alternate models available for enabled providers."
-            }
-            onClick={() => {
-              setModelMenuOpen((open) => !open);
-              setActiveOption(0);
-            }}
-          >
-            {providerEntry && <Voice profile={providerEntry.profile} size={18} />}
-            <span className="truncate">{modelDisplayName(providerEntry, model.model)}</span>
-          </Pill>
+            returnFocus={() => innerRef.current?.focus()}
+            onSelect={applyModel}
+            trigger={(triggerProps) => (
+              <Pill
+                {...triggerProps}
+                chevron={canSwitchModel}
+                detail={model.effort}
+                aria-label={`Model: ${model.model}${model.effort ? ` (${model.effort})` : ""}`}
+                title={
+                  canSwitchModel
+                    ? "Switch model or reasoning effort"
+                    : reviewSettingsLocked
+                      ? "Model assigned for this review."
+                      : "No alternate models available for enabled providers."
+                }
+              >
+                {providerEntry && <Voice profile={providerEntry.profile} size={18} />}
+                <span className="truncate">{modelDisplayName(providerEntry, model.model)}</span>
+              </Pill>
+            )}
+          />
 
           <IconButton
             icon="plus"

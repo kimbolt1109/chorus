@@ -18,7 +18,9 @@ import {
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
+import { readOnlyHandoff } from "./teamHandoffs.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import type { HandoffRecorderPort, HandoffTicket } from "./teamPorts.js";
 import { describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -64,6 +66,8 @@ export interface TeamJudgeRunnerDeps {
     assignee: ModelRef,
     opts: ImplementerRequest,
   ) => Promise<void>;
+  /** Records the judge as a GrokBot handoff; omitted means nothing is recorded. */
+  handoffs?: HandoffRecorderPort;
 }
 
 /** Evaluates `best_of_n` and `debate` candidates, cleans up losers, and dispatches debate implementers. */
@@ -103,6 +107,13 @@ export class TeamJudgeRunner {
     };
 
     const tracker = this.deps.variants.get(task.id);
+    let handoff: HandoffTicket | null = null;
+    // The judge has no worktree of its own, so there is nothing to measure its boundary against.
+    const finishHandoff = async (): Promise<void> => {
+      const open = handoff;
+      handoff = null;
+      await open?.complete(() => Promise.resolve([]));
+    };
     try {
       if (tracker === undefined || tracker.candidates.length === 0) {
         this.deps.pool.escalateTask(
@@ -112,6 +123,10 @@ export class TeamJudgeRunner {
         );
         return;
       }
+      handoff =
+        this.deps.handoffs?.open(
+          readOnlyHandoff(task, judge, "chair", `Judge candidates: ${task.planned.title}`),
+        ) ?? null;
 
       const mode = tracker.mode === "proposal" ? "debate" : "best_of_n";
       const opened = this.deps.pool.openAgentThread({
@@ -149,6 +164,7 @@ export class TeamJudgeRunner {
       judgeThreadId = null;
       await this.deps.pool.closeThread(opened.thread.id);
       releaseJudgeSlot();
+      await finishHandoff();
 
       if (!outcome.ok) {
         if (!signal.aborted) {
@@ -206,6 +222,7 @@ export class TeamJudgeRunner {
     } finally {
       releaseJudgeSlot();
       if (judgeThreadId !== null) await this.deps.pool.closeThread(judgeThreadId);
+      await finishHandoff();
     }
   }
 

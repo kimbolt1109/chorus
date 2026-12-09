@@ -12,6 +12,7 @@ import { useToast } from "@/ui/overlays/useToast";
 import { AboutSection } from "./AboutSection";
 import { AddProviderDialog } from "./AddProviderDialog";
 import { providersNeedAttention } from "./backendsModel";
+import { GrokBotSetting } from "./GrokBotSetting";
 import { GROUPS_DESCRIPTION, GroupsSection } from "./GroupsSection";
 import { KeybindingsSection } from "./KeybindingsSection";
 import { MaintenanceSection } from "./MaintenanceSection";
@@ -273,14 +274,21 @@ export function SettingsView({ section }: { section?: string }) {
                 {!ready ? (
                   <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
                 ) : (
-                  <TeamDefaults
-                    defaults={preferences.teamDefaults}
-                    providers={providers}
-                    busy={busy}
-                    onSave={(teamDefaults) =>
-                      save({ teamDefaults }, "Could not save team defaults", "Team defaults saved")
-                    }
-                  />
+                  <div className="set-stack">
+                    <TeamDefaults
+                      defaults={preferences.teamDefaults}
+                      providers={providers}
+                      busy={busy}
+                      onSave={(teamDefaults) =>
+                        save(
+                          { teamDefaults },
+                          "Could not save team defaults",
+                          "Team defaults saved",
+                        )
+                      }
+                    />
+                    <GrokBotSetting />
+                  </div>
                 )}
               </SettingsSection>
 

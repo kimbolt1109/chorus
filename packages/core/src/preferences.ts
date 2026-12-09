@@ -1,6 +1,12 @@
 import { z } from "zod";
 
 import { GroupSchema } from "./orchestration/groups.js";
+import {
+  MAX_FAVORITE_MODELS,
+  MAX_RECENT_MODELS,
+  ModelUseSchema,
+  RecentModelSchema,
+} from "./provider/modelUse.js";
 import { PermissionModeSchema } from "./provider/permissionModes.js";
 import { TeamOptionsSchema } from "./team/teamModel.js";
 
@@ -59,6 +65,12 @@ export const PreferencesSchema = z.object({
   /** Saved model groups used by Council, Fugu, and Team runs. */
   groups: z.array(GroupSchema).default([]),
   defaultGroupId: z.string().min(1).nullable().default(null),
+  /** Models the user starred in the model picker, oldest star first. */
+  favoriteModels: z.array(ModelUseSchema).max(MAX_FAVORITE_MODELS).default([]),
+  /** Models picked lately, each with a use count: ranked by frecency (see provider/modelUse.ts). */
+  recentModels: z.array(RecentModelSchema).max(MAX_RECENT_MODELS).default([]),
+  /** GrokBot layers (Chief of Staff, specialists, runtime, connectors): off runs plain teams. */
+  grokBotEnabled: z.boolean().default(true),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
@@ -89,6 +101,9 @@ export const PreferencesPatchSchema = z
     customPrices: fields.customPrices.unwrap(),
     groups: fields.groups.unwrap(),
     defaultGroupId: fields.defaultGroupId.unwrap(),
+    favoriteModels: fields.favoriteModels.unwrap(),
+    recentModels: fields.recentModels.unwrap(),
+    grokBotEnabled: fields.grokBotEnabled.unwrap(),
   })
   .partial();
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
@@ -119,4 +134,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   customPrices: {},
   groups: [],
   defaultGroupId: null,
+  favoriteModels: [],
+  recentModels: [],
+  grokBotEnabled: true,
 };

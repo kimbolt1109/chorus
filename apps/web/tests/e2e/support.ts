@@ -49,7 +49,7 @@ function sidebarAddProject(page: Page) {
 export async function addProject(page: Page, path: string, name: string): Promise<void> {
   await sidebarAddProject(page).click();
   const dialog = page.getByRole("dialog", { name: "Add project" });
-  await dialog.getByLabel("Project path").fill(path);
+  await dialog.getByLabel("Project folder").fill(path);
   await dialog.getByLabel("Name").fill(name);
   await dialog.getByRole("button", { name: "Add project" }).click();
   await dialog.waitFor({ state: "detached" });

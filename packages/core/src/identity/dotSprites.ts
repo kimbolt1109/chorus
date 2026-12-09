@@ -53,8 +53,8 @@ export const DOT_SPRITES: Readonly<Record<DotSpriteId, DotSpriteSpec>> = {
     id: "uriel",
     label: "Uriel",
     gradient: ["#2358A6", "#6093E8"],
-    dotColor: "#F8FAFF",
-    eyeColor: "#FDE68A",
+    dotColor: "#FFD98A",
+    eyeColor: "#FFFFFF",
     grid: ["..###..", ".#...#.", "#.*o*.#", "##*#*##", ".#*#*#.", "..#*#..", "...#..."],
   },
   claude: {

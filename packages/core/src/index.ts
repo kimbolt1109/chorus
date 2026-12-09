@@ -1,10 +1,12 @@
 // The single public API of @chorus/core. Everything here is pure: no I/O, no config.
 export * from "./errors.js";
 export * from "./preferences.js";
+export * from "./protocol/folders.js";
 export * from "./protocol/rpc.js";
 export * from "./protocol/wire.js";
 export * from "./provider/adapterEvents.js";
 export * from "./provider/capabilities.js";
+export * from "./provider/modelUse.js";
 export * from "./provider/models.js";
 export * from "./provider/permissionModes.js";
 export * from "./provider/profiles.js";
@@ -30,6 +32,7 @@ export * from "./timers/timerContract.js";
 export * from "./identity/dotSprites.js";
 export * from "./orchestration/layers.js";
 export * from "./orchestration/groups.js";
+export * from "./orchestration/recommendGroup.js";
 export * from "./council/councilModel.js";
 export * from "./council/councilBlocks.js";
 export * from "./council/councilPrompts.js";

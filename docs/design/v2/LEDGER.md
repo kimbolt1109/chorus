@@ -119,10 +119,20 @@ everywhere. Numbers are tabular and use commas.
 | Scorecard            | card block; 52 high rows on one grid (1fr 56 120 72 56 88, 12 gap); head row 40, eyebrow `--ink-3`; model = voice 24 + name 700 + provider 500 13/18; first pass = percent 700 + 4 high bar; strength chip at the right                                                                                                                           |
 | Focus                | 2 px `--focus`, offset 2                                                                                                                                                                                                                                                                                                                          |
 
+## The logo
+
+The Flame (chosen by the owner on 2026-12-09). Source: `apps/web/public/uriel.svg`, viewBox 100:
+tile radius 23, navy `#1B2742` to `#0E1526` top to bottom, a `#2F6FD0` glow at 55% from the
+bottom centre (radius 62%); flame `#EE9C34` to `#FFEAA8` bottom to top; core `#B9D1FF` to
+`#FFFFFF`. At 32 px and below the flame is scaled 1.14 about (50, 49.5). In the app it is
+`UrielMark` (28 in the brand row); outside it, `pnpm run icons` renders every PNG and the ICO from
+`uriel.svg` and `uriel-maskable.svg` (flame at 0.78, edge to edge). No shadow, no outline.
+
 ## The mark
 
 7×7 dot-character archangel halo emblem inside a 24 box circular gradient disc (`#2358A6` to
-`#6093E8`), with `#F8FAFF` body dots and `#FDE68A` halo/eye accent dots. Behaviours: `idle` (still),
+`#6093E8`), with `#FFD98A` body dots and `#FFFFFF` halo/eye accent dots (the logo's gold and
+core). Behaviours: `idle` (still),
 `thinking` (gentle breath and eye blink), `speaking` (900 ms staggered dot cadence), `needs_you`
 (accent pulse + notification pip at `(6, 0)`), `done` (single settle), and `error`. Reduced motion:
 still.

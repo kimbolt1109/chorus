@@ -5,7 +5,9 @@ import { join } from "node:path";
 import type { ProviderProfile } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import type { AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
+import type { CliContext } from "@/infrastructure/providers/acp/cliCommand.js";
 import { opencodeFlavor } from "@/infrastructure/providers/acp/opencodeFlavor.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { depsStub } from "@tests/support/adapterDepsStub.js";
@@ -37,17 +39,22 @@ function depsWithEnv(env: Record<string, string | undefined>): AdapterDeps {
 }
 
 describe("opencode flavor", () => {
-  it("offers only auto and does not advertise plan while opencode behaviour is unverified", () => {
+  it("offers auto and a read-only plan mode, and no other", () => {
     expect(opencodeFlavor.capabilities()).toMatchObject({
-      permissionModes: ["auto"],
+      permissionModes: ["auto", "plan"],
       supportsModeSwitch: false,
       supportsSystemPromptAppend: false,
       reportsQuota: false,
       supportsSteer: false,
     });
     expect(opencodeFlavor.mapMode("auto")).toEqual({ level: null, sessionModes: ["build"] });
-    expect(opencodeFlavor.mapMode("plan")).toBeNull();
+    expect(opencodeFlavor.mapMode("plan")).toEqual({
+      level: "read-only",
+      sessionModes: ["plan"],
+      readOnly: true,
+    });
     expect(opencodeFlavor.mapMode("ask")).toBeNull();
+    expect(opencodeFlavor.mapMode("edits")).toBeNull();
     expect(opencodeFlavor.mapMode("full")).toBeNull();
   });
 
@@ -60,6 +67,56 @@ describe("opencode flavor", () => {
       mode: { level: null, sessionModes: null },
     });
     expect(spec).toEqual({ command: "C:\\npm\\opencode.exe", args: ["acp"], env });
+  });
+
+  it("launches a read-only session with the deny-by-default rules added to the environment", () => {
+    const env = { PATH: "x", OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "a/b" }) };
+    const mode = opencodeFlavor.mapMode("plan");
+    if (mode === null) throw new Error("plan must map");
+    const spec = opencodeFlavor.launch({
+      profile: PROFILE,
+      deps: depsStub({ env }),
+      binary: "C:\\npm\\opencode.exe",
+      mode,
+    });
+    expect(spec.args).toEqual(["acp"]);
+    expect(spec.env.PATH).toBe("x");
+    const inline = JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT ?? "") as {
+      model: string;
+      permissions: Array<{ action: string; resource: string; effect: string }>;
+    };
+    expect(inline.model).toBe("a/b");
+    expect(inline.permissions[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
+    expect(env.OPENCODE_CONFIG_CONTENT).toBe(JSON.stringify({ model: "a/b" }));
+  });
+
+  describe("refuseMode", () => {
+    const readOnly = { level: "read-only", sessionModes: ["plan"], readOnly: true };
+    const facts = (version: string | null): AgentFacts => ({ ...NO_FACTS, version });
+
+    it("trusts read-only mode from 2.4.6 up to, not including, 3.0.0", () => {
+      for (const version of ["2.4.6", "2.4.10", "2.5.0", "2.9.0", "2.10.1", "2.4.7-beta.1"]) {
+        expect(opencodeFlavor.refuseMode?.(facts(version), readOnly)).toBeNull();
+      }
+    });
+
+    it("refuses read-only mode on an older release, on 3.x, and on one that reports no version", () => {
+      for (const version of ["2.4.5", "2.3.9", "1.9.0", "3.0.0", "3.1.2", "2.4", "nightly", null]) {
+        expect(opencodeFlavor.refuseMode?.(facts(version), readOnly)).toMatch(
+          /read-only mode needs OpenCode 2\.4\.6 or newer, below 3\.0\.0/,
+        );
+      }
+    });
+
+    it("says which version it was given", () => {
+      expect(opencodeFlavor.refuseMode?.(facts("3.0.0"), readOnly)).toContain("reports 3.0.0");
+      expect(opencodeFlavor.refuseMode?.(facts(null), readOnly)).toContain("reports no version");
+    });
+
+    it("lets auto mode open on any release", () => {
+      const auto = { level: null, sessionModes: ["build"] };
+      expect(opencodeFlavor.refuseMode?.(facts("1.0.0"), auto)).toBeNull();
+    });
   });
 
   it("has no quota call and finds no failure in a reply", async () => {
@@ -115,6 +172,189 @@ describe("opencode flavor", () => {
       expect(
         opencodeFlavor.findBinary(PROFILE, depsWithEnv({ PATH: "", APPDATA: root })),
       ).toBeNull();
+    });
+  });
+
+  describe("probe", () => {
+    const AUTH = [
+      "Alibaba Token Plan  Alibaba Token Plan          stored",
+      "OpenCode            Personal                    stored",
+      "Z.AI                API key                     stored",
+    ];
+    const MODELS = [
+      "alibaba-token-plan/deepseek-v4-pro",
+      "deeprelay/some-model",
+      "opencode-go/muse-ember-1.1-free",
+      "opencode/big-pickle",
+      "zai/glm-4.5",
+    ];
+
+    interface Answer {
+      lines?: string[];
+      code?: number;
+      stderr?: string;
+      hang?: boolean;
+      throws?: boolean;
+    }
+
+    let dataDir: string;
+    beforeEach(() => {
+      dataDir = mkdtempSync(join(tmpdir(), "chorus-oc-probe-"));
+    });
+    afterEach(() => {
+      rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    function fakeProcess(answer: Answer): CliProcess {
+      const exited = Promise.resolve({ code: answer.code ?? 0, signal: null });
+      return {
+        pid: 1,
+        lines: (async function* () {
+          if (answer.hang === true) await new Promise(() => undefined);
+          for (const line of answer.lines ?? []) yield line;
+        })(),
+        write: () => undefined,
+        closeStdin: () => undefined,
+        stderrTail: () => answer.stderr ?? "",
+        exited,
+        terminate: () => exited,
+      };
+    }
+
+    /** A context whose spawns are recorded by their arguments and answered from `answers`. */
+    function probeContext(answers: Record<string, Answer>, timeoutMs = 5000) {
+      const spawned: string[][] = [];
+      const deps = depsStub({
+        dataDir,
+        spawn: (spec) => {
+          spawned.push(spec.args);
+          const answer = answers[spec.args.join(" ")];
+          if (answer === undefined) throw new Error(`unexpected command: ${spec.args.join(" ")}`);
+          if (answer.throws === true) throw new Error("spawn EACCES");
+          return fakeProcess(answer);
+        },
+      });
+      const context: CliContext = { deps, binary: "opencode", profileId: "opencode", timeoutMs };
+      return { context, spawned };
+    }
+
+    const HEALTHY: Record<string, Answer> = {
+      "--version": { lines: ["opencode v2.4.6"] },
+      "models --standalone": { lines: MODELS },
+      "auth list --standalone": { lines: AUTH },
+    };
+
+    it("starts the version, model and credential commands together, not one after another", async () => {
+      const { context, spawned } = probeContext(HEALTHY);
+      const pending = opencodeFlavor.probe(context);
+      expect(spawned).toEqual([
+        ["--version"],
+        ["models", "--standalone"],
+        ["auth", "list", "--standalone"],
+      ]);
+      await pending;
+    });
+
+    it("reports signed in, vendor groups and connected vendors' models first", async () => {
+      const { context } = probeContext(HEALTHY);
+      const result = await opencodeFlavor.probe(context);
+      expect(result.version).toBe("2.4.6");
+      expect(result.warnings).toEqual([]);
+      expect(result.signedIn).toBe("yes");
+      expect(result.groups).toEqual([
+        { id: "alibaba-token-plan", label: "Alibaba Token Plan", connected: true },
+        { id: "opencode-go", label: "OpenCode Go", connected: true },
+        { id: "opencode", label: "OpenCode", connected: true },
+        { id: "zai", label: "Z.AI", connected: true },
+        { id: "deeprelay", label: "Deeprelay", connected: false },
+      ]);
+      expect(result.models.map((model) => model.id)).toEqual([
+        "alibaba-token-plan/deepseek-v4-pro",
+        "opencode-go/muse-ember-1.1-free",
+        "opencode/big-pickle",
+        "zai/glm-4.5",
+        "deeprelay/some-model",
+      ]);
+      expect(result.models[1]).toMatchObject({
+        label: "muse-ember-1.1-free",
+        group: "opencode-go",
+      });
+    });
+
+    it("leaves sign-in unknown, with a warning, when the credential list is empty", async () => {
+      const { context } = probeContext({ ...HEALTHY, "auth list --standalone": { lines: [] } });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.signedIn).toBe("unknown");
+      expect(result.warnings).toEqual([expect.stringContaining("shows no credentials")]);
+      expect(result.groups?.every((group) => !group.connected)).toBe(true);
+      expect(result.models).toHaveLength(MODELS.length);
+    });
+
+    it("leaves sign-in unknown, with a warning, when no credential matches a vendor in the catalog", async () => {
+      const { context } = probeContext({
+        ...HEALTHY,
+        "auth list --standalone": { lines: ["Anthropic  API key  stored"] },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.signedIn).toBe("unknown");
+      expect(result.warnings).toEqual([
+        "opencode auth list shows 1 credential, but none matches a vendor in the model catalog",
+      ]);
+    });
+
+    it("keeps a flat model list and a warning when the credential list fails", async () => {
+      const { context } = probeContext({
+        ...HEALTHY,
+        "auth list --standalone": { code: 1, stderr: "boom token=abc123" },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.version).toBe("2.4.6");
+      expect(result.signedIn).toBeUndefined();
+      expect(result.groups).toBeUndefined();
+      expect(result.models.map((model) => model.id)).toEqual(MODELS);
+      expect(result.models.every((model) => model.group === undefined)).toBe(true);
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain("opencode auth list failed (exit 1)");
+      expect(result.warnings[0]).not.toContain("abc123");
+    });
+
+    it("keeps a flat model list and a warning when the credential list hangs", async () => {
+      const { context } = probeContext(
+        { ...HEALTHY, "auth list --standalone": { hang: true } },
+        200,
+      );
+      const result = await opencodeFlavor.probe(context);
+      expect(result.signedIn).toBeUndefined();
+      expect(result.models).toHaveLength(MODELS.length);
+      expect(result.warnings).toEqual(["opencode auth list did not finish within 200 ms"]);
+    });
+
+    it("keeps the models and a warning when the credential command cannot be started", async () => {
+      const { context } = probeContext({ ...HEALTHY, "auth list --standalone": { throws: true } });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.signedIn).toBeUndefined();
+      expect(result.models).toHaveLength(MODELS.length);
+      expect(result.warnings).toEqual(["opencode auth list could not run: spawn EACCES"]);
+    });
+
+    it("keeps the version and a warning when the model list fails", async () => {
+      const { context } = probeContext({
+        ...HEALTHY,
+        "models --standalone": { code: 2, stderr: "Unknown option --standalone" },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result).toMatchObject({ version: "2.4.6", models: [] });
+      expect(result.signedIn).toBeUndefined();
+      expect(result.warnings).toEqual([expect.stringContaining("opencode models failed (exit 2)")]);
+    });
+
+    it("reports nothing but the warning when the version cannot be read", async () => {
+      const { context } = probeContext({ ...HEALTHY, "--version": { code: 4, stderr: "bad" } });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.version).toBeNull();
+      expect(result.models).toEqual([]);
+      expect(result.signedIn).toBeUndefined();
+      expect(result.warnings).toEqual([expect.stringContaining("--version failed (exit 4)")]);
     });
   });
 });

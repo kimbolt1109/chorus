@@ -32,6 +32,7 @@ import { BackendService } from "@/domain/backends/backendService.js";
 import type { TokenVault } from "@/domain/backends/tokenVault.js";
 import { CouncilService } from "@/domain/council/councilService.js";
 import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
+import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -56,6 +57,7 @@ import { ExternalUsageScanner } from "@/domain/usage/externalUsageScanner.js";
 import { UsageHistoryService } from "@/domain/usage/usageHistoryService.js";
 import { ProviderSessionLedger, UsageSummaryService } from "@/domain/usage/usageSummaryService.js";
 import { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
+import { OrchestrationHandoffRecorder } from "@/domain/orchestration/teamHandoffRecorder.js";
 import { FileAttachmentStore } from "@/infrastructure/attachments/fileAttachmentStore.js";
 import { ClaudeAdapter } from "@/infrastructure/backends/claudeBackendAdapter.js";
 import { CodexAdapter } from "@/infrastructure/backends/codexBackendAdapter.js";
@@ -72,6 +74,7 @@ import {
 } from "@/infrastructure/council/profileGatedTurnRunner.js";
 import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
+import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
 import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
@@ -241,6 +244,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
   const checkRunner = createCheckCommandRunner({ env: config.env });
+  const orchestration = new OrchestrationService({ store, providers });
   const teams = new TeamService({
     store,
     unitOfWork,
@@ -253,6 +257,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     clock,
     idGenerator: newId,
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
+    handoffs: new OrchestrationHandoffRecorder(orchestration),
   });
   teamsRef.current = teams;
 
@@ -345,7 +350,6 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     getPreferences: () => projects.getPreferences(),
     now: () => new Date(),
   });
-  const orchestration = new OrchestrationService({ store, providers });
   const maintenance = new MaintenanceService({
     store,
     threads,
@@ -476,6 +480,12 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   };
 
+  const folderFs = createNodeFolderFs({ homeDir, env: config.env });
+  const folders = new FolderService({
+    fs: folderFs,
+    projectPaths: () => projects.listProjects().map((project) => project.path),
+  });
+
   const innerRpc = createRpcRouter({
     projects: rpcProjects,
     providers,
@@ -493,6 +503,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     backends,
     timers,
     councils,
+    folders,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -551,6 +562,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     if (options.startBackgroundWork !== false) {
       threads.recoverOnStartup();
       threads.startLifecycleTimers(options.lifecycleSweepMs);
+      orchestration.discardActiveHandoffs();
       teams.recoverOnStartup();
       workflows.recoverOnStartup();
       workflows.startTimers();
@@ -564,6 +576,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       });
       providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
       providers.probeEnabledInBackground();
+      folderFs.warm();
     }
   });
 

@@ -25,6 +25,7 @@ const OPTIONS: OpenSessionOptions = {
   mode: "auto",
 };
 const MAPPING = { level: null, sessionModes: null };
+const READ_ONLY_MAPPING = { level: "read-only", sessionModes: ["plan"], readOnly: true };
 const PROFILE = {
   id: "acp-main",
   kind: "acp",
@@ -301,5 +302,63 @@ describe("AcpSession model changes", () => {
     await vi.waitFor(() => expect(terminals(events)).toHaveLength(2));
     expect(terminals(events)[1]).toMatchObject({ status: "completed" });
     expect(agent.requests("session/set_config_option")).toHaveLength(0);
+  });
+});
+
+describe("AcpSession read-only mapping", () => {
+  const offered = [
+    { optionId: "allow", name: "Allow", kind: "allow_once" },
+    { optionId: "deny", name: "Deny", kind: "reject_once" },
+  ];
+
+  async function readOnlyTurn() {
+    const test = rig({ promptStopReason: null });
+    await test.session.start(OPTIONS, READ_ONLY_MAPPING);
+    await test.session.startTurn(turnInput);
+    return test;
+  }
+
+  it("selects the plan session mode and declines an edit the agent asks about", async () => {
+    const { agent, events } = await readOnlyTurn();
+    expect(agent.requests("session/set_config_option")).toMatchObject([
+      { params: { configId: "mode", value: "plan" } },
+    ]);
+    agent.ask("perm-1", "session/request_permission", {
+      sessionId: "native-1",
+      toolCall: { toolCallId: "t1", kind: "edit", rawInput: { path: "pwned.txt" } },
+      options: offered,
+    });
+    await vi.waitFor(() => expect(agent.sent.some((frame) => frame.id === "perm-1")).toBe(true));
+    expect(agent.sent.find((frame) => frame.id === "perm-1")).toMatchObject({
+      result: { outcome: { outcome: "selected", optionId: "deny" } },
+    });
+    expect(events.some((event) => event.type === "request.opened")).toBe(false);
+  });
+
+  it("still puts a read the agent asks about in front of the user", async () => {
+    const { agent, events } = await readOnlyTurn();
+    agent.ask("perm-2", "session/request_permission", {
+      sessionId: "native-1",
+      toolCall: { toolCallId: "t2", kind: "read", rawInput: { path: "notes.txt" } },
+      options: offered,
+    });
+    await vi.waitFor(() =>
+      expect(events.some((event) => event.type === "request.opened")).toBe(true),
+    );
+    expect(agent.sent.some((frame) => frame.id === "perm-2")).toBe(false);
+  });
+
+  it("asks about an edit in a mapping that is not read-only", async () => {
+    const test = rig({ promptStopReason: null });
+    await test.session.start(OPTIONS, MAPPING);
+    await test.session.startTurn(turnInput);
+    test.agent.ask("perm-3", "session/request_permission", {
+      sessionId: "native-1",
+      toolCall: { toolCallId: "t3", kind: "edit", rawInput: { path: "a.txt" } },
+      options: offered,
+    });
+    await vi.waitFor(() =>
+      expect(test.events.some((event) => event.type === "request.opened")).toBe(true),
+    );
   });
 });

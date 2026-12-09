@@ -280,6 +280,109 @@ describe("SettingsView", () => {
     }
   });
 
+  it("shows how many OpenCode vendors are connected and starts sign-in for another", async () => {
+    const [claude, codex] = makeProviders();
+    const opencode: ProviderEntry = {
+      profile: {
+        id: "opencode",
+        kind: "acp",
+        label: "OpenCode",
+        binaryPath: null,
+        enabled: true,
+        flavor: "opencode",
+        lean: false,
+        maxConcurrentSessions: 2,
+      },
+      capabilities: { ...claude!.capabilities, permissionModes: ["auto", "plan"] },
+      status: {
+        profileId: "opencode",
+        installed: true,
+        version: "2.4.6",
+        signedIn: "yes",
+        binaryPath: "C:\\npm\\opencode.exe",
+        models: [
+          {
+            id: "opencode-go/muse-ember-1.1-free",
+            label: "muse-ember-1.1-free",
+            efforts: [],
+            quotaPool: null,
+            group: "opencode-go",
+          },
+        ],
+        groups: [
+          { id: "opencode-go", label: "OpenCode Go", connected: true },
+          { id: "deeprelay", label: "Deeprelay", connected: false },
+        ],
+        warnings: [],
+        checkedAt: "2026-12-06T10:00:00.000Z",
+      },
+      quota: null,
+    };
+    const { user, frames, socket, client } = await mountSettings({
+      providers: [claude!, codex!, opencode],
+    });
+    try {
+      const card = screen.getByRole("article", { name: "OpenCode" });
+      expect(within(card).getByText("Ready")).toBeTruthy();
+      expect(within(card).getByText("1 of 2 vendors connected")).toBeTruthy();
+      expect(within(card).getByText("opencode-go/muse-ember-1.1-free")).toBeTruthy();
+      expect(
+        within(screen.getByRole("article", { name: "Claude" })).queryByText(/vendors? connected/),
+      ).toBeNull();
+
+      await user.click(within(card).getByRole("button", { name: "Connect another" }));
+      const signIn = frames.findLast((f) => f.t === "req" && f.method === "backends.signIn");
+      expect(signIn?.t).toBe("req");
+      if (signIn?.t === "req") {
+        expect(signIn.params).toEqual({ cli: "opencode" });
+        act(() =>
+          socket().receive({
+            t: "res",
+            id: signIn.id,
+            ok: true,
+            result: { launched: true, message: "Opened a terminal to sign in to OpenCode." },
+          }),
+        );
+      }
+      expect(
+        (await screen.findAllByText("Opened a terminal to sign in to OpenCode.")).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      client.close();
+    }
+  });
+
+  it("shows a dozen model chips of a long catalogue until asked for all of them", async () => {
+    const [claude, codex] = makeProviders();
+    const long: ProviderEntry = {
+      ...claude!,
+      profile: { ...claude!.profile, id: "long", label: "Long list" },
+      status: {
+        ...claude!.status!,
+        profileId: "long",
+        models: Array.from({ length: 30 }, (_, index) => ({
+          id: `model-${index + 1}`,
+          label: `model-${index + 1}`,
+          efforts: [],
+          quotaPool: null,
+        })),
+      },
+    };
+    const { user, client } = await mountSettings({ providers: [claude!, codex!, long] });
+    try {
+      const card = screen.getByRole("article", { name: "Long list" });
+      expect(card.querySelectorAll(".mchip")).toHaveLength(12);
+
+      await user.click(within(card).getByRole("button", { name: "Show all 30 models" }));
+      expect(card.querySelectorAll(".mchip")).toHaveLength(30);
+
+      await user.click(within(card).getByRole("button", { name: "Show fewer models" }));
+      expect(card.querySelectorAll(".mchip")).toHaveLength(12);
+    } finally {
+      client.close();
+    }
+  });
+
   it("supports 6-tier RoutingTableEditor reorder, add, and remove with single-item protection", async () => {
     const prefs = makePreferences();
     const { user, frames, socket, client } = await mountSettings({ prefs });

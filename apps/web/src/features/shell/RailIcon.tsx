@@ -14,6 +14,7 @@ const SHAPES = {
   ),
   council: <path d="M4 6h16v10H9l-5 4z" />,
   flow: <path d="M7 5v14l11-7z" />,
+  layers: <path d="M12 4 3 9l9 5 9-5zM3 14l9 5 9-5" />,
   usage: <path d="M5 20V10M12 20V4M19 20v-7" />,
   clock: (
     <>

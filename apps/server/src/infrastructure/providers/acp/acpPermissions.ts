@@ -33,6 +33,12 @@ const OPTION_KINDS: ReadonlySet<string> = new Set([
 ]);
 const DETAIL_MAX = 2000;
 const INTERACTION_PREFIX = "interaction_";
+const READ_ONLY_KINDS: ReadonlySet<string> = new Set(["read", "search", "think"]);
+
+/** Reads, searches and thoughts change nothing. Any other tool kind, or none, does not qualify. */
+export function isReadOnlyToolKind(kind: string | undefined): boolean {
+  return kind !== undefined && READ_ONLY_KINDS.has(kind);
+}
 
 /** agy sends its native questions through the permission method; the options are answers. */
 export function isInteractionRequest(params: PermissionRequestParams): boolean {

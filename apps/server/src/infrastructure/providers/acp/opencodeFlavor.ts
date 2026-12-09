@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { stripVTControlCharacters } from "node:util";
 
 import type { PermissionMode, ProviderCapabilities } from "@chorus/core";
 
@@ -17,10 +16,25 @@ import {
   shortCommand,
   type CliContext,
 } from "@/infrastructure/providers/acp/cliCommand.js";
+import {
+  buildOpencodeCatalog,
+  flatOpencodeModels,
+  parseOpencodeAuthList,
+  parseOpencodeModelIds,
+  type OpencodeCredential,
+} from "@/infrastructure/providers/acp/opencodeCatalog.js";
+import { readOnlyConfigContent } from "@/infrastructure/providers/acp/opencodeReadOnly.js";
 import { failureText } from "@/infrastructure/providers/acp/redact.js";
 
+/**
+ * The OpenCode releases the read-only rules are trusted on: 2.4.6, which they were checked on,
+ * and later 2.x. The rule format is 2.x's, so 3.0.0 and above are refused until checked.
+ */
+const READ_ONLY_MAJOR = 2;
+const MIN_READ_ONLY_VERSION = [2, 4, 6] as const;
+
 const CAPABILITIES: ProviderCapabilities = {
-  permissionModes: ["auto"],
+  permissionModes: ["auto", "plan"],
   supportsInterrupt: true,
   supportsResume: true,
   supportsFork: true,
@@ -38,17 +52,20 @@ const CAPABILITIES: ProviderCapabilities = {
 };
 
 /**
- * Only `auto` (`build`) is advertised: opencode behaviour beyond the handshake is unverified
- * (research section 16), so `plan` is not advertised as a read-only guarantee.
+ * `auto` is OpenCode's `build` agent. `plan` is its `plan` agent, which on its own only denies
+ * edits and still runs shell commands, so it is launched with the read-only rules of
+ * `opencodeReadOnly.ts` and Chorus also declines any non-read permission request.
  */
 const MODES: Partial<Record<PermissionMode, ModeMapping>> = {
   auto: { level: null, sessionModes: ["build"] },
+  plan: { level: "read-only", sessionModes: ["plan"], readOnly: true },
 };
 
 export const opencodeFlavor: AcpFlavor = {
   id: "opencode",
   clientName: "chorus",
   reapplyOnResume: true,
+  confirmSelection: true,
   repliesEndWithUsageUpdate: false,
   acceptsUnadvertisedHttpMcp: false,
   supportsStdioMcp: true,
@@ -63,7 +80,22 @@ export const opencodeFlavor: AcpFlavor = {
     return findOnPath(["opencode"], { env: { PATH: join(root, "@opencode", "cli", "bin") } });
   },
   mapMode: (mode) => MODES[mode] ?? null,
-  launch: ({ binary, deps }) => ({ command: binary, args: ["acp"], env: deps.env }),
+  refuseMode: (agent, mapping) => {
+    if (mapping.readOnly !== true) return null;
+    if (agent.version !== null && isReadOnlyVersion(agent.version)) return null;
+    return `read-only mode needs OpenCode ${MIN_READ_ONLY_VERSION.join(".")} or newer, below ${READ_ONLY_MAJOR + 1}.0.0 (this one reports ${agent.version ?? "no version"})`;
+  },
+  launch: ({ binary, deps, mode }) => ({
+    command: binary,
+    args: ["acp"],
+    env:
+      mode.readOnly === true
+        ? {
+            ...deps.env,
+            OPENCODE_CONFIG_CONTENT: readOnlyConfigContent(deps.env.OPENCODE_CONFIG_CONTENT),
+          }
+        : deps.env,
+  }),
   probe: probeOpencode,
   readQuota: () => Promise.resolve(null),
   classifyReply: () => null,
@@ -71,36 +103,107 @@ export const opencodeFlavor: AcpFlavor = {
   systemPromptMeta: () => undefined,
 };
 
+/**
+ * `--version`, the model catalog and the credential list are independent, so they run together
+ * (three private servers started one after another took about 4.3 s). A credential list that
+ * cannot be read is a warning: the models are then listed flat and sign-in stays unknown.
+ */
 async function probeOpencode(context: CliContext): Promise<ProbeResult> {
-  const version = await readCliVersion(context);
-  if (version.version === null) return { ...version, models: [] };
-  const catalog = await runCli(
+  const [version, catalog, auth] = await Promise.all([
+    readCliVersion(context),
+    readCatalogIds(context),
+    readCredentials(context),
+  ]);
+  if (version.version === null) return { version: null, models: [], warnings: version.warnings };
+  const warnings = [...version.warnings, ...catalog.warnings, ...auth.warnings];
+  if (catalog.ids === null) return { version: version.version, models: [], warnings };
+  if (auth.credentials === null) {
+    return { version: version.version, models: flatOpencodeModels(catalog.ids), warnings };
+  }
+
+  const { models, groups } = buildOpencodeCatalog(catalog.ids, auth.credentials);
+  const connected = groups.some((group) => group.connected);
+  if (!connected) warnings.push(noVendorConnectedWarning(auth.credentials.length));
+  return {
+    version: version.version,
+    models,
+    groups,
+    signedIn: connected ? "yes" : "unknown",
+    warnings,
+  };
+}
+
+async function readCatalogIds(
+  context: CliContext,
+): Promise<{ ids: string[] | null; warnings: string[] }> {
+  const run = await runCli(
     context.deps,
     shortCommand(context, ["models", "--standalone"]),
     context.timeoutMs,
   );
-  if (catalog.timedOut) {
+  if (run.timedOut) {
     return {
-      ...version,
-      models: [],
+      ids: null,
       warnings: [`opencode models did not finish within ${context.timeoutMs} ms`],
     };
   }
-  if (catalog.exit?.code !== 0) {
-    const detail = failureText(catalog.stderr.trim(), 300);
+  if (run.exit?.code !== 0) {
+    const detail = failureText(run.stderr.trim(), 300);
     return {
-      ...version,
-      models: [],
-      warnings: [`opencode models failed (exit ${catalog.exit?.code}): ${detail}`],
+      ids: null,
+      warnings: [`opencode models failed (exit ${run.exit?.code}): ${detail}`],
     };
   }
-  const ids = new Set(
-    catalog.lines
-      .map((line) => stripVTControlCharacters(line).trim())
-      .filter((line) => /^[\w.-]+\/\S+$/.test(line)),
-  );
-  return {
-    ...version,
-    models: [...ids].map((id) => ({ id, label: id, efforts: [], quotaPool: null })),
-  };
+  return { ids: parseOpencodeModelIds(run.lines), warnings: [] };
+}
+
+async function readCredentials(
+  context: CliContext,
+): Promise<{ credentials: OpencodeCredential[] | null; warnings: string[] }> {
+  let run;
+  try {
+    run = await runCli(
+      context.deps,
+      shortCommand(context, ["auth", "list", "--standalone"]),
+      context.timeoutMs,
+    );
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      credentials: null,
+      warnings: [failureText(`opencode auth list could not run: ${reason}`, 300)],
+    };
+  }
+  if (run.timedOut) {
+    return {
+      credentials: null,
+      warnings: [`opencode auth list did not finish within ${context.timeoutMs} ms`],
+    };
+  }
+  if (run.exit?.code !== 0) {
+    const detail = failureText(run.stderr.trim(), 300);
+    return {
+      credentials: null,
+      warnings: [`opencode auth list failed (exit ${run.exit?.code}): ${detail}`],
+    };
+  }
+  return { credentials: parseOpencodeAuthList(run.lines), warnings: [] };
+}
+
+function noVendorConnectedWarning(credentialCount: number): string {
+  if (credentialCount === 0) {
+    return "opencode auth list shows no credentials; run `opencode auth login` (free routes may still answer)";
+  }
+  return `opencode auth list shows ${credentialCount} credential${credentialCount === 1 ? "" : "s"}, but none matches a vendor in the model catalog`;
+}
+
+function isReadOnlyVersion(version: string): boolean {
+  const [major, minor, patch] = version
+    .split(/[.+-]/)
+    .slice(0, 3)
+    .map((part) => Number(part));
+  if (major !== READ_ONLY_MAJOR || minor === undefined || patch === undefined) return false;
+  if (Number.isNaN(minor) || Number.isNaN(patch)) return false;
+  const [, minMinor, minPatch] = MIN_READ_ONLY_VERSION;
+  return minor !== minMinor ? minor > minMinor : patch >= minPatch;
 }
