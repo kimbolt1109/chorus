@@ -21,6 +21,8 @@ import {
   type SeenCounts,
 } from "@/domain/usage/claudeEarlierUsage.js";
 import type { ClaudeLifetime } from "@/domain/usage/claudeLifetime.js";
+import { planCodexExtraUsage } from "@/domain/usage/codexExtraUsage.js";
+import type { CodexThread } from "@/domain/usage/codexThreadTotals.js";
 import type { ExternalUsageRow, ExternalUsageSource } from "@/domain/usage/externalUsage.js";
 import { findModelPrice } from "@/domain/usage/modelPricing.js";
 
@@ -57,6 +59,17 @@ export interface UsageSummaryInput {
    * (or null) leaves the summary to the stored rows alone.
    */
   lifetime?: ClaudeLifetime | null;
+  /**
+   * Codex's own per-thread totals. They hold the threads whose rollout files Codex has deleted;
+   * none (or null) leaves the summary to the stored rows alone.
+   */
+  codexThreads?: readonly CodexThread[] | null;
+}
+
+/** Why a tool's coverage reads `daily_summary`: where its totals-only part begins, and what it is. */
+interface SummaryCoverage {
+  since: string | null;
+  note: string;
 }
 
 /** One counted step of one tool, with its value already worked out. */
@@ -100,12 +113,18 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
   const unpriced = new Set<string>();
   const oldest = new Map<UsageSourceId, number>();
   const seen: SeenCounts = new Map();
+  const codexThreads = input.codexThreads ?? null;
+  const seenInCodexSessions = new Map<string, number>();
   const steps: Step[] = [];
 
   for (const row of input.rows) {
     const at = new Date(row.at);
     if (Number.isNaN(at.getTime())) continue;
     noteOldest(oldest, row.source, at);
+    if (codexThreads !== null && row.source === "codex") {
+      const total = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+      seenInCodexSessions.set(row.sessionId, (seenInCodexSessions.get(row.sessionId) ?? 0) + total);
+    }
     // Claude Code reads the transcripts again from the day its totals name, so those totals are
     // taken to hold the days before it, whatever the range asked for.
     if (lifetime !== null && row.source === "claude_code" && dayOf(at) < lifetime.computedThrough) {
@@ -173,7 +192,40 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
         });
   const earlier = plan === null ? null : valueEarlier(plan, input, unpriced);
 
-  return assemble(input, steps, oldest, unpriced, dayOf, earlier);
+  // A thread of Codex's own list that the stored rows do not fully cover. Its extra tokens are a
+  // total with no split, so they are a step with no kinds and no value; they are not run through
+  // `valueStep`, which would offer a price for a model whose tokens a price could not value.
+  const summaryCoverage: Partial<Record<UsageSourceId, SummaryCoverage>> = {};
+  if (earlier !== null) summaryCoverage.claude_code = { since: earlier.since, note: earlier.note };
+  const codexExtra =
+    codexThreads === null
+      ? null
+      : planCodexExtraUsage({
+          threads: codexThreads,
+          seen: seenInCodexSessions,
+          isInRange,
+          dayOf,
+        });
+  if (codexExtra !== null) {
+    for (const thread of codexExtra.threads) {
+      steps.push({
+        source: "codex",
+        sessionId: thread.sessionId,
+        day: thread.day,
+        model: thread.model,
+        projectPath: thread.projectPath,
+        viaChorus: input.chorusSessionIds.codex.has(thread.sessionId),
+        amounts: { ...emptyUsageAmounts(), totalTokens: thread.tokens },
+      });
+    }
+    const rowsSince = dayOfMs(oldest.get("codex"), dayOf);
+    summaryCoverage.codex = {
+      since: rowsSince !== null && rowsSince < codexExtra.since ? rowsSince : codexExtra.since,
+      note: codexExtra.note,
+    };
+  }
+
+  return assemble(input, steps, oldest, unpriced, dayOf, earlier, summaryCoverage);
 }
 
 function assemble(
@@ -183,6 +235,7 @@ function assemble(
   unpriced: ReadonlySet<string>,
   dayOf: (at: Date) => string,
   earlier: EarlierAmounts | null,
+  summaryCoverage: Partial<Record<UsageSourceId, SummaryCoverage>>,
 ): UsageSummary {
   let all = emptyUsageAmounts();
   let allViaChorus = emptyUsageAmounts();
@@ -238,6 +291,7 @@ function assemble(
     const amounts = sourceAmounts.get(source);
     if (amounts === undefined) continue;
     const since = dayOfMs(oldest.get(source), dayOf);
+    const totalsOnly = summaryCoverage[source];
     bySource.push({
       source,
       amounts,
@@ -253,13 +307,13 @@ function assemble(
               viaChorusExactSince: since,
               note: null,
             }
-          : source === "claude_code" && earlier !== null
+          : totalsOnly !== undefined
             ? {
-                since: earlier.since ?? since,
+                since: totalsOnly.since ?? since,
                 lastReadAt: input.lastReadAt[source] ?? null,
                 detail: "daily_summary",
                 viaChorusExactSince: input.ledgerSince,
-                note: earlier.note,
+                note: totalsOnly.note,
               }
             : {
                 since,
