@@ -38,5 +38,10 @@ export const ModelInfoSchema = z.object({
   /** Quota pool the model draws from (e.g. agy "gemini" vs "3p"); null when the CLI has one pool. */
   quotaPool: z.string().nullable(),
   contextWindow: z.number().int().positive().optional(),
+  /**
+   * The vendor or family a long catalogue files this model under (OpenCode: the provider id,
+   * such as `opencode-go`). Matches a `ProviderStatus.groups` id; absent for a flat list.
+   */
+  group: z.string().min(1).optional(),
 });
 export type ModelInfo = z.infer<typeof ModelInfoSchema>;

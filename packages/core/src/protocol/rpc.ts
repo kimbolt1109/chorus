@@ -2,6 +2,12 @@ import { z } from "zod";
 
 import { PreferencesPatchSchema, PreferencesSchema } from "../preferences.js";
 import {
+  FolderBrowseParamsSchema,
+  FolderBrowseResultSchema,
+  FolderSearchParamsSchema,
+  FolderSearchResultSchema,
+} from "./folders.js";
+import {
   HumanQuestionSchema,
   WorkflowDefinitionSchema,
   WorkflowRunSchema,
@@ -505,6 +511,9 @@ export const RpcMethods = {
       }),
     z.array(z.object({ path: z.string(), kind: z.enum(["file", "dir"]) })),
   ),
+  /** Host session only: lists this PC's folders for the Add project picker. */
+  "folders.browse": method(FolderBrowseParamsSchema, FolderBrowseResultSchema),
+  "folders.search": method(FolderSearchParamsSchema, FolderSearchResultSchema),
   "files.read": method(
     z
       .object({ projectId: id.nullable(), threadId: id.optional(), path: z.string().min(1) })
