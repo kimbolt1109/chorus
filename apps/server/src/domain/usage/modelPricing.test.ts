@@ -65,6 +65,50 @@ describe("findModelPrice", () => {
     });
   });
 
+  it.each([
+    "muse-spark-1.3-contributor-free",
+    "mimo-v2.6-flash-free",
+    "opencode-go/muse-ember-1.1-free",
+    "x/y-free",
+    "Muse-Ember-FREE",
+  ])("prices the free route %s at zero for every kind, so it is not unpriced", (model) => {
+    expect(findModelPrice(model, "acp", {})).toEqual({
+      inputPerMillion: 0,
+      outputPerMillion: 0,
+      cachedInputPerMillion: 0,
+    });
+    expect(priceForModel(model, "acp", {})).toEqual(findModelPrice(model, "acp", {}));
+  });
+
+  it("prices a free route at zero even when its name matches a family of the table", () => {
+    expect(findModelPrice("opencode/gpt-oss-free", "acp", {})?.inputPerMillion).toBe(0);
+    expect(findModelPrice("claude-sonnet-free", "claude", {})?.outputPerMillion).toBe(0);
+  });
+
+  it("lets a custom price win over a free route", () => {
+    const custom = { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.5 };
+
+    expect(findModelPrice("muse-ember-1.1-free", "acp", { "muse-ember-1.1-free": custom })).toEqual(
+      custom,
+    );
+    expect(priceForModel("muse-ember-1.1-free", "acp", { "muse-ember-1.1-free": custom })).toEqual(
+      custom,
+    );
+  });
+
+  it.each([
+    "freedom-model-9",
+    "x-free-tier",
+    "free",
+    "freebird",
+    "muse-free-2",
+    "x/free-v2",
+    "model-freezer",
+    "x-free ",
+  ])("leaves %s unpriced, because its id does not end in -free", (model) => {
+    expect(findModelPrice(model, "acp", {})).toBeNull();
+  });
+
   it("leaves priceForModel returning a zero price for an unknown model", () => {
     expect(priceForModel("made-up-model-9", "acp", {})).toEqual({
       inputPerMillion: 0,
