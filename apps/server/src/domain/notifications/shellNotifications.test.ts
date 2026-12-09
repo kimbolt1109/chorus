@@ -24,8 +24,7 @@ function snapshot(threads: Thread[] = [], teamRuns: TeamRun[] = []): ShellSnapsh
 }
 
 describe("buildNotificationForShellEvent", () => {
-  // Ported from apps/desktop/src/notificationWatcher.test.ts, "notifies only on transitions into
-  // waiting or team approval gates".
+  // Ported from the former Electron shell's notification test of the same name.
   it("notifies only on transitions into waiting or team approval gates", () => {
     const ledger = createStatusLedger();
     const notify = (event: Parameters<typeof buildNotificationForShellEvent>[0], seq: number) =>

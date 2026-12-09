@@ -10,9 +10,7 @@
 //   node_modules/node-pty/        package.json, lib/ (with shared/ and worker/), prebuilds/win32-x64
 //
 // Run through `pnpm run package:shell`, which builds the workspace first and runs `tauri build`
-// afterwards. This is a script of its own rather than a mode of package-windows.mjs: that script
-// recreates release/, builds an Electron folder, sets exe resources and zips, and shares no step
-// with this one beyond the esbuild options and the node-pty file list. No network is used.
+// afterwards. No network is used.
 /* global fetch -- Node's */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";

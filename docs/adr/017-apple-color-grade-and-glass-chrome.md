@@ -44,4 +44,6 @@ ship it as v0.1.2.
 - The chrome does not overlap scrolling content yet, so its blur shows mostly on floating layers.
   Letting the transcript scroll under the top bar and composer would complete the Liquid Glass
   look but changes layout and test interaction, and is left for a later decision.
-- `light-dark()` needs Chromium 123 or later; the desktop app ships Electron 35 (Chromium 134).
+- `light-dark()` needs Chromium 123 or later; the desktop app ran Electron 35
+  (Chromium 134) when this was written; the Tauri app runs in WebView2, which is Chromium and
+  updates itself.

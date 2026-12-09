@@ -76,12 +76,15 @@ Checked by hand on 2026-12-09 with the installed 0.2.0 build (Windows 11, build 
   stays on its page.
 
 The one-line installer (`scripts/install.ps1`) installs this shell from 0.2.1 on, and removes the
-Electron install it made for 0.1.x (the data folder stays). The Electron zip is still built and
-attached to each release.
+Electron install it made for 0.1.x (the data folder stays).
+
+The Electron app (`apps/desktop`), `package:win`, `smoke:packaged` and the zip were removed on
+2026-12-09 at the owner's request (D2). Releases up to 0.2.1 keep their zips. The server still drops
+`ELECTRON_RUN_AS_NODE` from children's environments, because other Electron hosts such as VS Code
+set it.
 
 Still open:
 
-- Removing the Electron code (D2) waits for the owner's go-ahead.
 - The updater and its signing key, which stays outside the repository.
 - Opening the app from a notification in the notification centre needs a registered toast
   activator (a COM server, or protocol activation through a `uriel:` link).

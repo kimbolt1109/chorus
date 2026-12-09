@@ -3,12 +3,10 @@ export function platformModifier(): "Control" | "Meta" {
 }
 
 /**
- * The page runs in a desktop window rather than a browser tab: the Electron app, the Tauri shell
- * (a WebView2 host, which exposes `window.chrome.webview`), or an installed standalone window.
+ * The page runs in a desktop window rather than a browser tab: the Tauri shell (a WebView2 host,
+ * which exposes `window.chrome.webview`) or an installed standalone window.
  */
 export function isDesktopShell(): boolean {
-  if (typeof navigator === "undefined") return false;
-  if (/\bElectron\//i.test(navigator.userAgent)) return true;
   if (typeof window === "undefined") return false;
   const host = (window as { chrome?: { webview?: unknown } }).chrome;
   if (host?.webview !== undefined) return true;

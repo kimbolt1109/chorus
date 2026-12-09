@@ -25,9 +25,8 @@ Node.js runtime. Run the same command to update. Your threads and settings stay 
 of the script to keep it); quit Chorus from its tray icon first.
 
 You can also download `Uriel-win-x64-setup.exe` from
-[Releases](https://github.com/kimbolt1109/chorus/releases/latest) and run it, or take the older
-Electron build, `Chorus-win-x64.zip`, unzip it anywhere and run `Chorus.exe`. Neither is
-code-signed yet. If Windows SmartScreen warns about a browser download, choose **More info**, then
+[Releases](https://github.com/kimbolt1109/chorus/releases/latest) and run it. It is not
+code-signed, so if Windows SmartScreen warns about a browser download, choose **More info**, then
 **Run anyway**.
 
 Uriel drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
@@ -49,14 +48,14 @@ its native executable path. Replay (dev) is built in and needs no account.
 ```powershell
 pnpm run setup
 pnpm run build
-pnpm --filter @chorus/desktop dev
+pnpm --filter @chorus/shell dev
 ```
 
-The desktop launcher is still the Electron app in `apps/desktop`. Its Tauri replacement is planned in
-[ADR 018](docs/adr/018-tauri-shell.md); the Electron app stays until that one matches it.
+The desktop app is the Tauri shell in `apps/shell` ([ADR 018](docs/adr/018-tauri-shell.md)).
+Running it from source needs a Rust toolchain; from a checkout it uses the built server and web UI.
 
 The desktop launcher starts a server on a loopback port and opens the workspace. Closing the
-window leaves Chorus running in the notification area. Use **Quit Chorus** from the tray to stop
+window leaves Uriel running in the notification area. Use **Quit Uriel** from the tray to stop
 the server and its provider sessions.
 
 For browser-only use, run `node apps/server/dist/index.js` and open the launch URL printed in
@@ -232,12 +231,13 @@ pnpm run lint
 pnpm run test
 pnpm --filter @chorus/web exec playwright install chromium
 pnpm --filter @chorus/web run test:e2e
-pnpm --filter @chorus/desktop run test:smoke
+pnpm --filter @chorus/shell run test:smoke
 ```
 
 Build first so the server and browser use the compiled shared schemas. The Playwright suite boots
 the HTTP and WebSocket server with temporary data and Git repositories. It uses scripted Replay
-responses. The Electron smoke opens the native app and checks that quitting stops its server.
+responses. The shell smoke starts the built Tauri app, drives its window and checks that quitting
+stops its server; it needs `cargo build --release` in `apps/shell/src-tauri` first.
 The test command runs workspace suites one at a time and limits each suite to four workers so
 their Git and provider fixtures can run together on Windows.
 The implementation plan holds the verification results and remaining acceptance checks.
@@ -251,20 +251,6 @@ after an explicitly chosen model ID. The test workspace denies tool permissions 
 ## Build a Windows release
 
 ```powershell
-pnpm run package:win
-pnpm run smoke:packaged
-```
-
-`package:win` builds the workspace, then assembles `release/Chorus`: the Electron runtime
-renamed to `Chorus.exe` with the Chorus icon, the bundled desktop shell and server, the web UI,
-and node-pty's Windows binaries. It checks that a real pseudo-terminal opens under that runtime,
-then zips the folder as `release/Chorus-win-x64.zip`. `smoke:packaged` runs the Electron smoke
-against the packaged `Chorus.exe`.
-
-The Tauri app ([ADR 018](docs/adr/018-tauri-shell.md)), which the one-line installer installs, has
-its own installer:
-
-```powershell
 pnpm run package:shell
 pnpm run smoke:installer
 ```
@@ -274,9 +260,8 @@ and node-pty into `apps/shell/src-tauri/resources/`, builds a per-user NSIS inst
 `apps/shell/src-tauri/target/release/bundle/nsis/`, and copies it to
 `release/Uriel-win-x64-setup.exe`, the name the one-line installer downloads. It needs a Rust
 toolchain. `smoke:installer` installs it silently into a temp folder with no Node on PATH, checks the
-server and window, then uninstalls it. `package:win` empties `release/`, so run it before
-`package:shell` when making both. Publish a release with all of them, for example
-`gh release create v0.2.1 release/Uriel-win-x64-setup.exe release/Chorus-win-x64.zip scripts/install.ps1`.
+server and window, then uninstalls it. Publish a release with the installer and the one-line
+script, for example `gh release create v0.2.2 release/Uriel-win-x64-setup.exe scripts/install.ps1`.
 
 ## License
 

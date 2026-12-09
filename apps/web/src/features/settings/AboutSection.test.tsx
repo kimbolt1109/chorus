@@ -20,11 +20,11 @@ describe("AboutSection", () => {
     expect(screen.getByText(packageVersion())).toBeTruthy();
   });
 
-  it("credits both desktop shells and the Node.js runtime the installer carries", () => {
+  it("credits the Tauri shell and the Node.js runtime the installer carries, not Electron", () => {
     render(<AboutSection />);
     const licenses = screen.getByLabelText("Open-source licenses");
     expect(licenses.textContent).toContain("Tauri");
-    expect(licenses.textContent).toContain("Electron");
     expect(licenses.textContent).toContain("Node.js");
+    expect(licenses.textContent).not.toContain("Electron");
   });
 });

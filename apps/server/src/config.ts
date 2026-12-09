@@ -24,7 +24,7 @@ export interface Config {
   /** True when `APP_PUBLIC_URL` was explicitly set in the environment. */
   publicUrlExplicit?: boolean;
   /**
-   * True when a desktop shell without Node IPC (the Tauri shell) started this process and talks to
+   * True when the desktop shell (the Tauri app) started this process and talks to
    * it as lines of JSON on stdin and stdout (`APP_SHELL_STDIO=1`). Absent means false.
    */
   shellStdio?: boolean;
@@ -50,9 +50,9 @@ const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DEFAULT_PORT = 3001;
 const DEFAULT_HOST = "127.0.0.1";
 const MIN_TOKEN_BYTES = 32;
-// Never inherited by terminals, Git or agents: the session secret, and the flag the packaged
-// desktop sets to run this server on Electron's Node, which would make any Electron app started
-// from a Chorus terminal run as plain Node instead of opening.
+// Never inherited by terminals, Git or agents: the session secret, and the flag Electron hosts
+// (VS Code among them) set to run Node, which would make any Electron app started from a Uriel
+// terminal run as plain Node instead of opening.
 const CHILD_ENV_EXCLUDED = new Set(["APP_SESSION_TOKEN", "ELECTRON_RUN_AS_NODE"]);
 const DEFAULT_WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 

@@ -159,8 +159,13 @@ describe("binding resolution", () => {
     expect(defaultChord("chat.new")).toBe("Mod+Alt+N");
     vi.restoreAllMocks();
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Chorus/1.0 Electron/33.0.0");
-    expect(defaultChord("chat.new")).toBe("Mod+N");
+    const host = window as { chrome?: { webview?: unknown } };
+    host.chrome = { webview: {} };
+    try {
+      expect(defaultChord("chat.new")).toBe("Mod+N");
+    } finally {
+      delete host.chrome;
+    }
   });
 });
 
