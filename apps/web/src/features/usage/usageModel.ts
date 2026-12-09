@@ -121,9 +121,10 @@ export interface HeroChip {
 }
 
 /**
- * The chips under the hero total. Zero parts are left out. Days that are only known as a total
- * (an older day of Claude Code, taken from its own totals) have no split into the four kinds, so
- * they get a chip of their own and the kinds still add up to the hero number.
+ * The chips under the hero total. Zero parts are left out. Tokens that are only known as a total
+ * (an older day of Claude Code, a Codex thread whose records are gone: each taken from the tool's
+ * own totals) have no split into the four kinds, so they get a chip of their own and the parts
+ * still add up to the hero number.
  */
 export function heroChips(summary: UsageSummary): HeroChip[] {
   const { totals } = summary;
@@ -152,7 +153,7 @@ export function heroChips(summary: UsageSummary): HeroChip[] {
     totals.cacheReadTokens -
     totals.cacheWriteTokens;
   if (unsplit > 0) {
-    chips.push({ id: "unsplit", text: `daily totals only ${formatCount(unsplit)}`, tone: "plain" });
+    chips.push({ id: "unsplit", text: `totals only ${formatCount(unsplit)}`, tone: "plain" });
   }
   return chips;
 }
@@ -339,7 +340,7 @@ export function projectLines(
 
 const DETAIL_TEXT: Record<UsageSourceSummary["coverage"]["detail"], string> = {
   per_message: "every message it recorded",
-  daily_summary: "daily totals for the older days",
+  daily_summary: "its own totals for the older days",
   chorus_only: "only turns run through Uriel",
   limits_only: "limits only",
 };

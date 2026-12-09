@@ -178,7 +178,7 @@ describe("hero chips", () => {
     expect(heroChips(summary).map((chip) => chip.text)).toEqual(["1 session", "out 5"]);
   });
 
-  it("names the tokens known only as daily totals, so the parts still add up to the total", () => {
+  it("names the tokens known only as totals, so the parts still add up to the total", () => {
     const summary = summaryOf({
       totals: {
         ...emptyUsageAmounts(),
@@ -194,7 +194,7 @@ describe("hero chips", () => {
       "2 sessions",
       "in 1,000",
       "cache read 4,000",
-      "daily totals only 1,000,000",
+      "totals only 1,000,000",
     ]);
   });
 
@@ -351,7 +351,7 @@ describe("coverage text", () => {
       }),
     );
     expect(line).toBe(
-      "Claude Code: daily totals for the older days, records since Dec 1. Some days are summaries.",
+      "Claude Code: its own totals for the older days, records since Dec 1. Some days are summaries.",
     );
   });
 

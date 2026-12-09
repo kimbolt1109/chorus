@@ -804,6 +804,64 @@ describe("summarizeUsage groups", () => {
   });
 });
 
+describe("summarizeUsage free routes", () => {
+  it("values a model whose id ends in -free at zero and does not list it as unpriced", () => {
+    const summary = summarizeUsage(
+      input({
+        rows: [
+          row({ source: "opencode", model: "muse-ember-1.1-free", inputTokens: 1_000_000 }),
+          row({ source: "opencode", model: "opencode-go/muse-ember-1.1-free", outputTokens: 5 }),
+        ],
+      }),
+    );
+
+    expect(summary.totals.valueUsd).toBe(0);
+    expect(summary.byModel.map((entry) => entry.amounts.valueUsd)).toEqual([0, 0]);
+    expect(summary.unpricedModels).toEqual([]);
+  });
+
+  it("lets the owner's own price for a free route win", () => {
+    const summary = summarizeUsage(
+      input({
+        customPrices: { "muse-ember-1.1-free": PRICE },
+        rows: [row({ source: "opencode", model: "muse-ember-1.1-free", inputTokens: 1_000_000 })],
+      }),
+    );
+
+    expect(summary.totals.valueUsd).toBeCloseTo(2, 10);
+    expect(summary.unpricedModels).toEqual([]);
+  });
+
+  it("still lists a model with free in the middle of its id as unpriced", () => {
+    const summary = summarizeUsage(
+      input({
+        rows: [
+          row({ source: "opencode", model: "freedom-model-9", inputTokens: 10 }),
+          row({ source: "opencode", model: "x-free-tier", inputTokens: 10 }),
+          row({ source: "opencode", model: "muse-free-2", inputTokens: 10 }),
+        ],
+      }),
+    );
+
+    expect(summary.unpricedModels).toEqual(["freedom-model-9", "muse-free-2", "x-free-tier"]);
+    expect(summary.totals.valueUsd).toBeNull();
+  });
+
+  it("keeps the value of a mix: free routes add nothing, a priced model adds its value", () => {
+    const summary = summarizeUsage(
+      input({
+        rows: [
+          row({ source: "opencode", model: "muse-ember-1.1-free", inputTokens: 5_000_000 }),
+          row({ source: "opencode", model: PRICED, inputTokens: 1_000_000 }),
+        ],
+      }),
+    );
+
+    expect(summary.totals.valueUsd).toBeCloseTo(2, 10);
+    expect(summary.unpricedModels).toEqual([]);
+  });
+});
+
 describe("summarizeUsage contract", () => {
   it("passes the contract's schema", () => {
     const summary = summarizeUsage(

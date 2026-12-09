@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Store } from "@/domain/persistence/store.js";
 import type { ClaudeLifetimePort } from "@/domain/usage/claudeLifetime.js";
+import type { CodexThreadTotalsPort } from "@/domain/usage/codexThreadTotals.js";
 import type { ExternalUsageRow, ExternalUsageSource } from "@/domain/usage/externalUsage.js";
 import type { UsageScanReport } from "@/domain/usage/externalUsageScanner.js";
 import {
@@ -104,6 +105,7 @@ function build(options: {
   store?: UsageSummaryStore;
   preferences?: Preferences;
   claudeLifetime?: ClaudeLifetimePort;
+  codexThreads?: CodexThreadTotalsPort;
 }) {
   const { logger, entries } = recordingLogger();
   const service = new UsageSummaryService({
@@ -112,6 +114,7 @@ function build(options: {
     getPreferences: () => options.preferences ?? DEFAULT_PREFERENCES,
     now: () => new Date(),
     ...(options.claudeLifetime === undefined ? {} : { claudeLifetime: options.claudeLifetime }),
+    ...(options.codexThreads === undefined ? {} : { codexThreads: options.codexThreads }),
     logger,
   });
   return { service, logs: entries };
@@ -218,6 +221,43 @@ describe("UsageSummaryService.summary", () => {
     const plain = build({ scanner, store }).service.summary({ range: "all" });
 
     const withPort = build({ scanner, store, claudeLifetime: { read: () => null } }).service;
+
+    expect(withPort.summary({ range: "all" })).toEqual(plain);
+  });
+
+  it("adds the threads Codex lists that the stored rows do not cover", () => {
+    const { scanner } = gatedScanner();
+    const read = vi.fn(() => [
+      {
+        id: "gone",
+        createdAtMs: Date.parse("2026-11-01T10:00:00.000Z"),
+        updatedAtMs: Date.parse("2026-11-01T11:00:00.000Z"),
+        model: "m1",
+        cwd: null,
+        tokens: 4000,
+      },
+    ]);
+    const { service } = build({
+      scanner,
+      store: fakeStore({ rows: [aRow({ source: "codex", sessionId: "other" })] }),
+      codexThreads: { read },
+    });
+
+    const summary = service.summary({ range: "all" });
+
+    expect(summary.totals.totalTokens).toBe(370 + 4000);
+    expect(summary.totals.sessions).toBe(2);
+    expect(summary.bySource[0]?.coverage.detail).toBe("daily_summary");
+    service.summary({ range: "all" });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the summary as it was when the port has no threads", () => {
+    const { scanner } = gatedScanner();
+    const store = fakeStore({ rows: [aRow({ source: "codex" })] });
+    const plain = build({ scanner, store }).service.summary({ range: "all" });
+
+    const withPort = build({ scanner, store, codexThreads: { read: () => null } }).service;
 
     expect(withPort.summary({ range: "all" })).toEqual(plain);
   });

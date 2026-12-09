@@ -35,8 +35,17 @@ const PRICE_TABLE: ReadonlyArray<{ readonly match: RegExp; readonly price: Model
 ];
 
 /**
- * The price of one model: a `preferences.customPrices` entry for the exact model wins, then the
- * built-in table, then `$0`. The table prices replay at `$0`.
+ * A route that costs nothing: its id ends in `-free`, like OpenCode's `muse-ember-1.1-free` or
+ * `opencode-go/muse-ember-1.1-free`. Only the end counts, so a `free` inside the id (`freedom-9`,
+ * `x-free-tier`) is not one.
+ */
+function isFreeRoute(model: string): boolean {
+  return /-free$/i.test(model);
+}
+
+/**
+ * The price of one model: a `preferences.customPrices` entry for the exact model wins, then `$0`
+ * for replay and for a free route, then the built-in table, then `$0`.
  */
 export function priceForModel(
   model: string,
@@ -45,18 +54,21 @@ export function priceForModel(
 ): ModelPrice {
   const custom = customPrices[model];
   if (custom !== undefined) return custom;
-  if (providerKind === "replay") return ZERO_PRICE;
+  if (providerKind === "replay" || isFreeRoute(model)) return ZERO_PRICE;
   return PRICE_TABLE.find((entry) => entry.match.test(model))?.price ?? ZERO_PRICE;
 }
 
-/** The price for a model, or null when neither the owner nor the table has one. */
+/**
+ * The price for a model, or null when neither the owner nor the table has one. A free route is
+ * priced at `$0`, so it is not listed as unpriced, unless the owner set a price for it.
+ */
 export function findModelPrice(
   model: string,
   providerKind: string,
   customPrices: Record<string, ModelPrice>,
 ): ModelPrice | null {
   if (Object.hasOwn(customPrices, model)) return customPrices[model] ?? null;
-  if (providerKind === "replay") return ZERO_PRICE;
+  if (providerKind === "replay" || isFreeRoute(model)) return ZERO_PRICE;
   return PRICE_TABLE.find((entry) => entry.match.test(model))?.price ?? null;
 }
 
