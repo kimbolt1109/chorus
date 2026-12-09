@@ -51,6 +51,8 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   team: "Team run",
   workflows: "Workflows",
   usage: "Usage",
+  council: "Councils",
+  councilRoom: "Council",
   settings: "Settings",
   pair: "Pair device",
   components: "Components",
