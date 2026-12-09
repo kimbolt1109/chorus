@@ -1,13 +1,14 @@
 import type { ShellSnapshot } from "@chorus/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
+import { ModelPicker } from "@/features/models/ModelPicker";
 import { Link } from "@/features/routing/Link";
 import { navigate } from "@/features/routing/routes";
 import { RailIcon } from "@/features/shell/RailIcon";
 import { GroupVoice, Voice } from "@/features/shell/Voice";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
-import { buildModelOptions, modelDisplayName } from "@/features/thread/composerMenus";
+import { modelDisplayName } from "@/features/thread/composerMenus";
 import { platformModifier } from "@/lib/keyboard";
 import { ariaKeyShortcuts } from "@/lib/keybindings";
 
@@ -68,7 +69,6 @@ export function TodayComposer({
   );
   const row = pickGroupRow(rows, preferences.defaultGroupId, groupChoice);
   const noGroups = grouped !== null && preferences.groups.length === 0;
-  const modelOptions = useMemo(() => buildModelOptions(providers), [providers]);
 
   const blocker = sendBlocker();
   const body = text.trim();
@@ -162,21 +162,6 @@ export function TodayComposer({
     },
     ...projects.map(({ id, name, path }) => ({ id, title: name, sub: path })),
   ];
-  const modelPickerOptions: PickerOption[] = modelOptions.map((option) => {
-    const owner = providers.find(({ profile }) => profile.id === option.profileId);
-    return {
-      id: option.id,
-      title: option.label,
-      sub: option.detail,
-      mark: owner === undefined ? undefined : <Voice profile={owner.profile} size={18} />,
-    };
-  });
-  const selectedModelId = modelOptions.find(
-    (option) =>
-      option.profileId === choice?.profileId &&
-      option.model.model === choice.model.model &&
-      option.model.effort === choice.model.effort,
-  )?.id;
   const groupOptions: PickerOption[] = rows.map((entryRow) => ({
     id: entryRow.group.id,
     title: entryRow.group.name,
@@ -215,25 +200,27 @@ export function TodayComposer({
           {modeLabel}
         </TodayPicker>
         {grouped === null ? (
-          <TodayPicker
-            label="Model"
-            valueName={choice === null ? "none" : modelDisplayName(entry, choice.model.model)}
-            selectedId={selectedModelId ?? null}
-            options={modelPickerOptions}
-            emptyText="No tool lists a model yet."
-            onSelect={(id) => {
-              const picked = modelOptions.find((option) => option.id === id);
-              if (picked !== undefined) {
-                setModelChoice({ profileId: picked.profileId, model: picked.model });
-              }
-            }}
-          >
-            {entry !== undefined && <Voice profile={entry.profile} size={18} />}
-            {choice === null ? "No model" : modelDisplayName(entry, choice.model.model)}
-            {choice?.model.effort !== undefined && (
-              <span className="today-pill__sub">{choice.model.effort}</span>
+          <ModelPicker
+            providers={providers}
+            value={choice}
+            returnFocus={() => input.current?.focus()}
+            onSelect={(profileId, model) => setModelChoice({ profileId, model })}
+            trigger={(triggerProps) => (
+              <button
+                {...triggerProps}
+                type="button"
+                className="today-pill"
+                aria-label={`Model: ${choice === null ? "none" : modelDisplayName(entry, choice.model.model)}`}
+              >
+                {entry !== undefined && <Voice profile={entry.profile} size={18} />}
+                {choice === null ? "No model" : modelDisplayName(entry, choice.model.model)}
+                {choice?.model.effort !== undefined && (
+                  <span className="today-pill__sub">{choice.model.effort}</span>
+                )}
+                <RailIcon name="chevron" small />
+              </button>
             )}
-          </TodayPicker>
+          />
         ) : (
           <TodayPicker
             label="Group"

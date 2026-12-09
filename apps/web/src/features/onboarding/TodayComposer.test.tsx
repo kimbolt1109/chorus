@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { demoCouncilCall } from "@/features/demo/demoCouncil";
 import { createDemoData } from "@/features/demo/demoData";
+import { withDemoOpenCode } from "@/features/demo/demoModels";
 import { RpcProvider } from "@/features/sync/RpcProvider";
 import { PreferencesContext } from "@/features/sync/usePreferences";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
@@ -155,7 +156,8 @@ describe("Today composer", () => {
   it("starts Solo with the model, effort and project the owner picked", async () => {
     const mounted = mountComposer();
     await pick(mounted, "Project", /ledgerline/);
-    await pick(mounted, "Model", /gpt-6\.2-sol.*high/);
+    await mounted.user.click(screen.getByRole("button", { name: /^Model: / }));
+    await mounted.user.click(screen.getByRole("button", { name: "gpt-6.2-sol, high effort" }));
     await write(mounted, "Review the totals");
     await mounted.user.click(screen.getByRole("button", { name: "Send" }));
 
@@ -164,6 +166,21 @@ describe("Today composer", () => {
       profileId: "codex",
       model: { model: "gpt-6.2-sol", effort: "high" },
       worktree: null,
+    });
+  });
+
+  it("finds a model from any tool by search and starts Solo on it", async () => {
+    const mounted = mountComposer({ shell: withDemoOpenCode(createDemoData().shell) });
+    await mounted.user.click(screen.getByRole("button", { name: /^Model: / }));
+    await mounted.user.type(screen.getByRole("combobox", { name: "Search models" }), "kimi");
+    await mounted.user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Model: kimi-k2.5" })).toBeTruthy();
+    await write(mounted, "Summarise the changelog");
+    await mounted.user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(mounted.lastRequest("threads.create").params).toMatchObject({
+      profileId: "opencode",
+      model: { model: "opencode-go/kimi-k2.5" },
     });
   });
 

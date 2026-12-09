@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { ShellSnapshot } from "@chorus/core";
 
+import { useModelUse } from "@/features/models/useModelUse";
 import { platformModifier } from "@/lib/keyboard";
 import { Kbd } from "@/ui/controls/Kbd";
 import { ProviderBadge } from "@/ui/display/ProviderBadge";
@@ -52,7 +53,22 @@ export function CommandPalette({
   const input = useRef<HTMLInputElement>(null);
   const selectedRef = useRef<HTMLDivElement>(null);
   const terms = query.trim().split(/\s+/).filter(Boolean);
-  const results = filterResults(paletteResults(shell, actions, onSelectModel), terms);
+  const modelUse = useModelUse();
+  const selectModel: ModelSwitchHandler | undefined =
+    onSelectModel === undefined
+      ? undefined
+      : (profileId, model) => {
+          onSelectModel(profileId, model);
+          modelUse.recordUse({ profileId, model: model.model });
+        };
+  const results = filterResults(
+    paletteResults(shell, actions, selectModel, {
+      favorites: modelUse.favorites,
+      recents: modelUse.recents,
+      nowMs: Date.now(),
+    }),
+    terms,
+  );
   const grouped = groups.map((group) => ({
     group,
     items: results.filter((result) => result.group === group),

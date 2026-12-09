@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
+import { withDemoOpenCode } from "@/features/demo/demoModels";
 
 import {
+  buildModelResults,
   filterResults,
   matchingPositions,
   paletteResults,
@@ -85,4 +87,39 @@ it("adds model switch entries under the Models group when a model handler is pro
   expect(codexHigh).toBeTruthy();
   codexHigh?.run();
   expect(onSelectModel).toHaveBeenCalledWith("codex", { model: "gpt-6.2-sol", effort: "high" });
+});
+
+it("lists starred models first, then recent ones by frecency, then the rest as listed", () => {
+  const shell = withDemoOpenCode(createDemoData().shell);
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const results = buildModelResults(shell, vi.fn(), {
+    favorites: [{ profileId: "agy", model: "gemini-4-neon-high" }],
+    recents: [
+      {
+        profileId: "opencode",
+        model: "opencode-go/kimi-k2.5",
+        lastUsedAt: "2026-12-09T10:00:00Z",
+        uses: 1,
+      },
+      { profileId: "codex", model: "gpt-6.2-sol", lastUsedAt: "2026-12-09T11:30:00Z", uses: 5 },
+    ],
+    nowMs: now,
+  });
+  const titles = results.map((entry) => entry.title);
+  expect(titles[0]).toBe("Switch this thread to gemini-4-neon-high");
+  expect(titles.slice(1, 5).every((title) => title.includes("gpt-6.2-sol"))).toBe(true);
+  expect(titles[5]).toBe("Switch this thread to kimi-k2.5");
+  // The rest keep the order the providers list them in.
+  expect(titles[6]).toBe("Switch this thread to opus-5.5");
+});
+
+it("keeps the listed order when nothing is starred or recent", () => {
+  const { shell } = createDemoData();
+  const plain = buildModelResults(shell, vi.fn());
+  const ranked = buildModelResults(shell, vi.fn(), {
+    favorites: [],
+    recents: [],
+    nowMs: Date.now(),
+  });
+  expect(ranked.map((entry) => entry.id)).toEqual(plain.map((entry) => entry.id));
 });

@@ -1,12 +1,14 @@
 import { useId, useState } from "react";
-import type { ShellSnapshot, Thread } from "@chorus/core";
+import type { ModelSelection, ShellSnapshot, Thread } from "@chorus/core";
 
+import { ModelPicker } from "@/features/models/ModelPicker";
 import { navigate } from "@/features/routing/routes";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { Input } from "@/ui/controls/Input";
 import { Select } from "@/ui/controls/Select";
 import { Switch } from "@/ui/controls/Switch";
+import { Icon } from "@/ui/icons/Icon";
 
 import { CreationDialog } from "@/features/shell/creation/CreationDialog";
 
@@ -29,10 +31,11 @@ export function NewThreadDialog({
     startScratch === true ? null : preferredProjectId,
   );
   const [profileId, setProfileId] = useState<string>();
-  const [model, setModel] = useState<string>();
+  const [model, setModel] = useState<ModelSelection>();
   const [title, setTitle] = useState("");
   const [isolated, setIsolated] = useState(false);
-  const modelsId = useId();
+  const modelLabelId = useId();
+  const modelValueId = useId();
 
   const projects = shell?.projects ?? [];
   const scratch = worktreeSource === undefined && (projectId === null || projects.length === 0);
@@ -51,7 +54,13 @@ export function NewThreadDialog({
   const defaultModel =
     project?.defaultModel?.profileId === provider?.profile.id ? project?.defaultModel : null;
   const selection = defaultModel?.model ?? provider?.status?.models[0]?.id ?? "";
-  const modelName = model ?? selection;
+  const modelName = model?.model ?? selection;
+  const effort =
+    model === undefined
+      ? modelName === defaultModel?.model
+        ? defaultModel.effort
+        : undefined
+      : model.effort;
   const modes = provider?.capabilities.permissionModes;
   const mode =
     [project?.defaultMode, preferences.defaultMode, "ask" as const].find(
@@ -73,7 +82,7 @@ export function NewThreadDialog({
           profileId: provider.profile.id,
           model: {
             model: modelName.trim(),
-            effort: modelName.trim() === defaultModel?.model ? defaultModel.effort : undefined,
+            effort,
           },
           mode,
           title: title.trim() || undefined,
@@ -131,21 +140,44 @@ export function NewThreadDialog({
               </option>
             ))}
           </Select>
-          <Input
-            label="Model"
-            value={modelName}
-            required
-            mono
-            list={modelsId}
-            onChange={(event) => setModel(event.target.value)}
-          />
-          <datalist id={modelsId}>
-            {provider?.status?.models.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </datalist>
+          <div className="field">
+            <span className="field__label" id={modelLabelId}>
+              Model
+            </span>
+            <ModelPicker
+              className="model-picker--block"
+              providers={providers}
+              profileIds={provider === undefined ? [] : [provider.profile.id]}
+              customProfileId={provider?.profile.id}
+              value={
+                provider === undefined || modelName.trim() === ""
+                  ? null
+                  : { profileId: provider.profile.id, model: { model: modelName, effort } }
+              }
+              onSelect={(profileId, selected) => {
+                setProfileId(profileId);
+                setModel(selected);
+              }}
+              trigger={(triggerProps) => (
+                <div className="select-wrap">
+                  <button
+                    {...triggerProps}
+                    type="button"
+                    className="select model-picker__field"
+                    aria-labelledby={`${modelLabelId} ${modelValueId}`}
+                  >
+                    <span id={modelValueId} className="truncate">
+                      {modelName.trim() === "" ? "Choose a model" : modelName}
+                    </span>
+                    {effort !== undefined && (
+                      <span className="model-picker__effort-tag">{effort}</span>
+                    )}
+                  </button>
+                  <Icon name="chevron-down" size="sm" />
+                </div>
+              )}
+            />
+          </div>
           <Input
             label="Title"
             placeholder="Optional"

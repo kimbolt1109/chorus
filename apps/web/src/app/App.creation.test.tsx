@@ -50,7 +50,9 @@ it.each([
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.keyboard(active);
     const dialog = screen.getByRole("dialog", { name: "New thread" });
-    expect(within(dialog).getByLabelText("Model")).toHaveProperty("value", "opus-5.5");
+    expect(within(dialog).getByRole("button", { name: /^Model/ }).textContent).toContain(
+      "opus-5.5",
+    );
     await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
     // The demo now creates threads, so the dialog closes on the new thread.
     await waitFor(() => expect(location.pathname).toMatch(/^\/t\/demo-thread-\d+$/));

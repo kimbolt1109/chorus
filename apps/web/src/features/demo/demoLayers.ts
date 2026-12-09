@@ -181,15 +181,17 @@ function topology(shell: ShellSnapshot, book: HandoffBook): OrchestrationTopolog
   ).length;
   const worktrees = shell.threads.filter((thread) => thread.worktree !== null).length;
   const specialistHandoffs = book.active.length;
-  const connectors = [
-    ...shell.providers.map((entry) => ({
-      profileId: entry.profile.id,
-      label: entry.profile.label,
-      kind: entry.profile.kind,
-      sprite: dotSpriteForProfile(entry.profile).sprite,
-      connected: entry.profile.enabled,
-      readOnlyCapable: entry.capabilities.permissionModes.includes("plan"),
-    })),
+  const fromShell = shell.providers.map((entry) => ({
+    profileId: entry.profile.id,
+    label: entry.profile.label,
+    kind: entry.profile.kind,
+    sprite: dotSpriteForProfile(entry.profile).sprite,
+    connected: entry.profile.enabled,
+    readOnlyCapable: entry.capabilities.permissionModes.includes("plan"),
+  }));
+  // The demo shell may already carry these tools (the model picker's demo adds OpenCode).
+  const known = new Set(fromShell.map((connector) => connector.profileId));
+  const extras = [
     {
       profileId: "opencode",
       label: "OpenCode",
@@ -206,7 +208,8 @@ function topology(shell: ShellSnapshot, book: HandoffBook): OrchestrationTopolog
       connected: false,
       readOnlyCapable: false,
     },
-  ];
+  ].filter((connector) => !known.has(connector.profileId));
+  const connectors = [...fromShell, ...extras];
   const connected = connectors.filter((connector) => connector.connected).length;
   return OrchestrationTopologySnapshotSchema.parse({
     enabled: true,
