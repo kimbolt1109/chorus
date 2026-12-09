@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { ShellSnapshot, Thread } from "@chorus/core";
 
+import { useFileDraft } from "@/features/panel/fileDraftBus";
 import { Panel, type PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
 import { navigate, type Route } from "@/features/routing/routes";
@@ -117,7 +118,12 @@ export function AppShell({
   const panelToggle = useRef<HTMLButtonElement>(null);
   const [promoting, setPromoting] = useState(false);
   const { sidebarWidth, setSidebarWidth, panelWidth, setPanelWidth } = usePaneSizes();
-  const panelAllowed = route.name === "home" || route.name === "thread";
+  // A council room has no panel of its own; it gets one while it holds a drafted file (Save as ADR).
+  const fileDraft = useFileDraft();
+  const panelAllowed =
+    route.name === "home" ||
+    route.name === "thread" ||
+    (route.name === "councilRoom" && fileDraft !== null);
   const showPanel = panelOpen && panelAllowed;
   const showConnectionBanner = route.name !== "pair";
   const usageShortcut = bindingForCommand("usage.open", preferences.keybindings) ?? "";
@@ -156,7 +162,9 @@ export function AppShell({
   const title = selectedThread?.title || selectedTeam?.goal || ROUTE_TITLES[route.name];
   const projectId = selectedThread
     ? selectedThread.projectId
-    : (selectedTeam?.projectId ?? shell?.projects[0]?.id ?? null);
+    : route.name === "councilRoom"
+      ? (fileDraft?.projectId ?? null)
+      : (selectedTeam?.projectId ?? shell?.projects[0]?.id ?? null);
   const needsApproval = shell?.threads.some((thread) => thread.status === "waiting") ?? false;
   const selectedWorking =
     selectedThread?.status === "running" ||

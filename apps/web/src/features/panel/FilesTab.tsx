@@ -7,6 +7,7 @@ import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
 
 import { FileEditor, type OpenedFile } from "./FileEditor";
+import { useFileDraft } from "./fileDraftBus";
 
 type FileEntry = RpcResult<"files.search">[number];
 
@@ -24,6 +25,8 @@ export function FilesTab({
   const [open, setOpen] = useState<OpenedFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  const draft = useFileDraft();
+  const [openedDraft, setOpenedDraft] = useState<number | null>(null);
 
   // Reset state whenever the active project or thread changes.
   useEffect(() => {
@@ -33,6 +36,14 @@ export function FilesTab({
     setError(null);
     setSearching(false);
   }, [projectId, threadId]);
+
+  // A draft from another screen (a council's ADR) opens unsaved; nothing is written until Save.
+  useEffect(() => {
+    if (draft === null || draft.id === openedDraft || draft.projectId !== projectId) return;
+    setOpenedDraft(draft.id);
+    setError(null);
+    setOpen({ path: draft.path, text: draft.text, truncated: false, binary: false, unsaved: true });
+  }, [draft, openedDraft, projectId]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -141,7 +152,9 @@ export function FilesTab({
           client={client}
           file={open}
           onSaved={(text, mtimeMs) =>
-            setOpen((current) => (current === null ? current : { ...current, text, mtimeMs }))
+            setOpen((current) =>
+              current === null ? current : { ...current, text, mtimeMs, unsaved: false },
+            )
           }
           onReload={() => void selectEntry({ path: open.path, kind: "file" })}
         />

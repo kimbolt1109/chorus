@@ -199,12 +199,12 @@ it("renders no key hint and no aria-keyshortcuts for an unbound New thread comma
   answerPreferences(rig, { "chat.new": null, "usage.open": null });
 
   await waitFor(() => {
-    for (const button of screen.getAllByRole("button", { name: /^New thread/ })) {
+    for (const button of screen.getAllByRole("button", { name: /New thread/ })) {
       expect(button.hasAttribute("aria-keyshortcuts")).toBe(false);
       expect(button.querySelector("kbd")).toBeNull();
     }
   });
-  expect(screen.getAllByRole("button", { name: /^New thread/ }).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByRole("button", { name: /New thread/ }).length).toBeGreaterThanOrEqual(2);
   const usage = document.querySelector<HTMLElement>('a[href="/usage"]');
   expect(usage).not.toBeNull();
   expect(usage?.hasAttribute("aria-keyshortcuts")).toBe(false);

@@ -494,7 +494,7 @@ export function waitingNote(
 // From the decision to a thread
 // ---------------------------------------------------------------------------------------------
 
-function list(items: readonly string[]): string[] {
+export function bulletLines(items: readonly string[]): string[] {
   return items.map((item) => `- ${item}`);
 }
 
@@ -510,12 +510,16 @@ export function decisionThreadText(council: Council): string | null {
     "",
     `Decision: ${recommendation}`,
   ];
-  if (reasons.length > 0) lines.push("", "Reasons:", ...list(reasons));
+  if (reasons.length > 0) lines.push("", "Reasons:", ...bulletLines(reasons));
   if (dissent.length > 0) {
-    lines.push("", "Dissent:", ...list(dissent.map((entry) => `${entry.label}: ${entry.point}`)));
+    lines.push(
+      "",
+      "Dissent:",
+      ...bulletLines(dissent.map((entry) => `${entry.label}: ${entry.point}`)),
+    );
   }
-  if (openQuestions.length > 0) lines.push("", "Open questions:", ...list(openQuestions));
-  if (nextSteps.length > 0) lines.push("", "Next steps:", ...list(nextSteps));
+  if (openQuestions.length > 0) lines.push("", "Open questions:", ...bulletLines(openQuestions));
+  if (nextSteps.length > 0) lines.push("", "Next steps:", ...bulletLines(nextSteps));
   lines.push("", "Continue from this decision.");
   return lines.join("\n");
 }

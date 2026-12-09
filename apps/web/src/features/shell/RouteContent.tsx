@@ -54,7 +54,9 @@ export function RouteContent({
     case "council":
       return <CouncilList />;
     case "councilRoom":
-      return <CouncilRoom key={route.councilId} councilId={route.councilId} />;
+      return (
+        <CouncilRoom key={route.councilId} councilId={route.councilId} onOpenPanel={onOpenPanel} />
+      );
     case "timers":
       return <TimersPage />;
     case "widget":

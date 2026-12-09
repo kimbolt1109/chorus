@@ -39,7 +39,7 @@ it.each([
     const rail = screen.getByRole("button", { name: "New thread" });
     expect(rail.getAttribute("aria-keyshortcuts")).toBe(aria);
     expect(keyHints(rail)).toEqual(keys);
-    const composer = screen.getByRole("button", { name: /^New thread: / });
+    const composer = screen.getByRole("button", { name: /^More options/ });
     expect(composer.getAttribute("aria-keyshortcuts")).toBe(aria);
     await user.keyboard("{Control>}k{/Control}");
     const palette = screen.getByRole("dialog", { name: "Command palette" });
@@ -52,9 +52,9 @@ it.each([
     const dialog = screen.getByRole("dialog", { name: "New thread" });
     expect(within(dialog).getByLabelText("Model")).toHaveProperty("value", "opus-5.5");
     await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
-    expect((await within(dialog).findByRole("alert")).textContent).toBe(
-      "Demo mode cannot run RPC calls.",
-    );
+    // The demo now creates threads, so the dialog closes on the new thread.
+    await waitFor(() => expect(location.pathname).toMatch(/^\/t\/demo-thread-\d+$/));
+    expect(screen.queryByRole("dialog", { name: "New thread" })).toBeNull();
   },
 );
 

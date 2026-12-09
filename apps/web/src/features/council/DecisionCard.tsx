@@ -2,6 +2,7 @@ import type { Council, ProviderEntry } from "@chorus/core";
 
 import { Icon } from "@/ui/icons/Icon";
 
+import { projectActionBlocker } from "./councilActions";
 import { decisionChips, modelLabel, voiceSeat, waitingNote } from "./councilView";
 import { Bullets, Chip, Glyph, InlineText, UrielMark, Voice } from "./parts";
 
@@ -11,16 +12,25 @@ export function DecisionCard({
   providers,
   onStartThread,
   starting,
+  onStartTeamRun,
+  startingTeamRun,
+  onSaveAdr,
+  draftingAdr,
 }: {
   council: Council;
   providers: readonly ProviderEntry[];
   onStartThread(): void;
   starting: boolean;
+  onStartTeamRun(): void;
+  startingTeamRun: boolean;
+  onSaveAdr(): void;
+  draftingAdr: boolean;
 }) {
   const record = council.decision;
   const chips = decisionChips(council);
   if (record === null || chips === null) return null;
   const { recommendation, reasons, dissent, openQuestions, nextSteps } = record.block;
+  const noProject = projectActionBlocker(council);
 
   return (
     <section className="council-card council-decision" aria-labelledby="council-decision-h">
@@ -54,7 +64,26 @@ export function DecisionCard({
           >
             {starting ? "Starting a thread…" : "Start a thread from this"}
           </button>
+          <button
+            className="council-btn council-btn--secondary"
+            onClick={onStartTeamRun}
+            disabled={startingTeamRun || noProject !== null}
+            aria-busy={startingTeamRun || undefined}
+            title={noProject ?? undefined}
+          >
+            {startingTeamRun ? "Starting a team run…" : "Start a team run"}
+          </button>
+          <button
+            className="council-btn council-btn--secondary"
+            onClick={onSaveAdr}
+            disabled={draftingAdr || noProject !== null}
+            aria-busy={draftingAdr || undefined}
+            title={noProject ?? undefined}
+          >
+            {draftingAdr ? "Drafting the ADR…" : "Save as ADR"}
+          </button>
         </div>
+        {noProject !== null && <p className="council-field__hint">{noProject}</p>}
       </div>
       <div className="council-decision__side">
         {dissent.map((entry, index) => {

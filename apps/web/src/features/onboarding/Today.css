@@ -35,80 +35,6 @@
   box-shadow: var(--shadow-raised);
 }
 
-/* Composer */
-.today-composer {
-  display: grid;
-  gap: 8px;
-  padding: 14px 12px 12px 18px;
-}
-
-.today-composer__input {
-  display: flex;
-  align-items: flex-start;
-  min-height: 48px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink-3);
-  font: 400 16px/24px var(--font-sans);
-  text-align: left;
-  cursor: text;
-}
-
-.today-composer__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.today-spacer {
-  flex: 1;
-}
-
-.today-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--ink-2);
-  font: var(--text-small);
-  white-space: nowrap;
-  transition: background-color var(--dur-hover) var(--ease-out-soft);
-}
-
-.today-pill:hover {
-  background: var(--blue-tint);
-}
-
-.today-icon-btn {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  color: var(--ink-2);
-  text-decoration: none;
-  transition: background-color var(--dur-hover) var(--ease-out-soft);
-}
-
-.today-icon-btn::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-}
-
-.today-icon-btn:hover {
-  background: var(--blue-tint);
-  color: var(--blue-ink);
-}
-
 /* Small buttons: 40 high, pill (the prototype's btn--mini) */
 .today-btn {
   display: inline-flex;
@@ -129,6 +55,12 @@
 
 .today-btn:active {
   transform: scale(0.97);
+}
+
+.today-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .today-btn--primary {
@@ -352,10 +284,6 @@
 }
 
 @media (max-width: 767px) {
-  .today-composer__row {
-    flex-wrap: wrap;
-  }
-
   .today-item {
     grid-template-columns: auto minmax(0, 1fr);
   }

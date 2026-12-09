@@ -1,19 +1,17 @@
 import type { ProviderEntry, ShellSnapshot, TeamRun, Thread } from "@chorus/core";
 import { useId, type ReactNode } from "react";
 
-import { Link } from "@/features/routing/Link";
 import { navigate } from "@/features/routing/routes";
 import { useActivityClock } from "@/features/shell/useActivityClock";
 import { relativeAge } from "@/features/shell/activityTime";
 import { needsYouItems, type NeedsYouItem } from "@/features/shell/needsYou";
-import { RailIcon } from "@/features/shell/RailIcon";
 import { GroupVoice, Voice } from "@/features/shell/Voice";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useTeamRun } from "@/features/sync/useTeamRun";
-import { ariaKeyShortcuts } from "@/lib/keybindings";
 
 import { finishedSince, workingNow, type FinishedItem } from "./todayModel";
 import { TodayAside } from "./TodayAside";
+import { TodayComposer } from "./TodayComposer";
 import { useLastSeen } from "./useLastSeen";
 import "./Today.css";
 
@@ -21,24 +19,6 @@ const DEFAULT_CUTOFF_PERCENT = 85;
 
 function profileOf(shell: ShellSnapshot, thread: Thread): ProviderEntry | undefined {
   return shell.providers.find((entry) => entry.profile.id === thread.profileId);
-}
-
-/** The model a new thread would use: the first project's default, else the agent's first model. */
-function defaultChoice(shell: ShellSnapshot, preferredProfile: string | null | undefined) {
-  const usable = shell.providers.filter(
-    ({ profile, status }) => profile.enabled && status?.installed && status.signedIn !== "no",
-  );
-  const entry =
-    usable.find(({ profile }) => profile.id === shell.projects[0]?.defaultModel?.profileId) ??
-    usable.find(({ profile }) => profile.id === preferredProfile) ??
-    usable[0] ??
-    shell.providers[0];
-  const project = shell.projects[0];
-  const wanted =
-    project?.defaultModel?.profileId === entry?.profile.id ? project?.defaultModel?.model : null;
-  const models = entry?.status?.models ?? [];
-  const model = models.find(({ id }) => id === wanted) ?? models[0];
-  return { entry, modelLabel: model?.label ?? wanted ?? entry?.profile.label ?? "Model" };
 }
 
 function Section({
@@ -221,8 +201,6 @@ export function Today({
   const working = workingNow(shell);
   const finished = finishedSince(shell, lastSeen);
   const workingCount = working.threads.length + working.runs.length;
-  const choice = defaultChoice(shell, preferences.defaultProfileId);
-  const project = shell.projects[0];
 
   return (
     <section className="today" aria-labelledby={headingId}>
@@ -231,42 +209,11 @@ export function Today({
           <h1 className="today__hero" id={headingId}>
             What do you want done?
           </h1>
-          <div className="today-composer today-card">
-            <button
-              className="today-composer__input"
-              type="button"
-              aria-label="New thread: Describe a task, ask a question, or set a goal for a team"
-              aria-keyshortcuts={ariaKeyShortcuts(newThreadShortcut)}
-              onClick={newThread}
-            >
-              Describe a task, ask a question, or set a goal for a team
-            </button>
-            <div className="today-composer__row">
-              <button className="today-pill" type="button" onClick={newThread}>
-                Solo
-                <RailIcon name="chevron" small />
-              </button>
-              <button className="today-pill" type="button" onClick={newThread}>
-                {choice.entry && <Voice profile={choice.entry.profile} size={18} />}
-                {choice.modelLabel}
-                <RailIcon name="chevron" small />
-              </button>
-              {project && (
-                <button className="today-pill" type="button" onClick={newThread}>
-                  {"in " + project.name}
-                  <RailIcon name="chevron" small />
-                </button>
-              )}
-              <Link className="today-icon-btn" href="/timers" aria-label="Send later">
-                <RailIcon name="clock" />
-              </Link>
-              <span className="today-spacer" />
-              <button className="today-btn today-btn--primary" type="button" onClick={newThread}>
-                Send
-                <RailIcon name="send" small />
-              </button>
-            </div>
-          </div>
+          <TodayComposer
+            shell={shell}
+            newThread={newThread}
+            newThreadShortcut={newThreadShortcut}
+          />
 
           {needs.length > 0 && (
             <Section title="Needs you" count={needs.length}>

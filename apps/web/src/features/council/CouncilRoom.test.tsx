@@ -1,11 +1,16 @@
+import { compileGroup, type Council } from "@chorus/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { demoCouncilGroups } from "@/features/demo/demoCouncil";
 import { createDemoData } from "@/features/demo/demoData";
+import { closeFileDraft, useFileDraft } from "@/features/panel/fileDraftBus";
 
 import { cancelledFixture, councilFixture, mountCouncil, useQuietTimers } from "./council.fixtures";
 import { CouncilRoom } from "./CouncilRoom";
+import { decisionGoalText } from "./councilActions";
 import { COUNCIL_POLL_MS } from "./councilView";
 
 // These tests drive a whole room against a scripted socket; a busy machine must not time them out.
@@ -17,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  closeFileDraft();
   vi.useRealTimers();
   vi.restoreAllMocks();
   history.replaceState(null, "", "/");
@@ -256,5 +262,135 @@ describe("New council from the room", () => {
     expect((within(sheet).getByLabelText("Project") as HTMLSelectElement).value).toBe("ledgerline");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+function Harness({ onOpenPanel }: { onOpenPanel(): void }) {
+  const [inRoom, setInRoom] = useState(true);
+  return (
+    <>
+      {inRoom && <CouncilRoom councilId="wal" onOpenPanel={onOpenPanel} />}
+      <button onClick={() => setInRoom(false)}>Leave room</button>
+      <DraftProbe />
+    </>
+  );
+}
+
+function DraftProbe() {
+  const draft = useFileDraft();
+  return (
+    <output aria-label="Draft">
+      {draft === null ? "none" : `${draft.projectId}|${draft.path}`}
+    </output>
+  );
+}
+
+describe("acting on the decision", () => {
+  async function decidedRoom(council: Council = councilFixture("wal"), onOpenPanel = vi.fn()) {
+    const room = await mountCouncil(<Harness onOpenPanel={onOpenPanel} />);
+    await room.respond("councils.get", { council });
+    return { room, user: userEvent.setup(), onOpenPanel };
+  }
+
+  it("starts a team run in the council's project with the decision as the goal, then opens it", async () => {
+    const { room, user } = await decidedRoom();
+    await user.click(screen.getByRole("button", { name: "Start a team run" }));
+
+    const balanced = demoCouncilGroups().find((group) => group.id === "balanced");
+    if (balanced === undefined) throw new Error("No demo group");
+    expect(room.pending("teams.create").params).toEqual({
+      projectId: "ledgerline",
+      goal: decisionGoalText(councilFixture("wal")),
+      options: compileGroup(balanced),
+    });
+    const run = createDemoData().teams[0]?.run;
+    await room.respond("teams.create", { ...run, id: "from-council-run" });
+    await waitFor(() => expect(location.pathname).toBe("/team/from-council-run"));
+  });
+
+  it("falls back to the default group when the council's group was removed", async () => {
+    const { room, user } = await decidedRoom({ ...councilFixture("wal"), groupId: "removed" });
+    await user.click(screen.getByRole("button", { name: "Start a team run" }));
+    const balanced = demoCouncilGroups().find((group) => group.id === "balanced");
+    expect(room.pending("teams.create").params).toMatchObject({
+      options: balanced === undefined ? undefined : compileGroup(balanced),
+    });
+  });
+
+  it("tells the owner when the team run cannot start", async () => {
+    const { room, user } = await decidedRoom();
+    await user.click(screen.getByRole("button", { name: "Start a team run" }));
+    await room.fail("teams.create", "validation", "Pick a lead model.");
+    expect(await screen.findByText("Pick a lead model.")).toBeTruthy();
+    expect(location.pathname).toBe("/");
+  });
+
+  it("disables both actions with the reason for a council that has no project", async () => {
+    const { room, user } = await decidedRoom({ ...councilFixture("wal"), projectId: null });
+    const reason = "A team run and an ADR need a project. This council has none.";
+    for (const name of ["Start a team run", "Save as ADR"]) {
+      const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(button.title).toBe(reason);
+    }
+    expect(screen.getByText(reason)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save as ADR" }));
+    expect(room.requests("files.search")).toHaveLength(0);
+  });
+
+  it("drafts the next ADR from the project's folder, opens it in the panel and writes nothing", async () => {
+    const { room, user, onOpenPanel } = await decidedRoom();
+    await user.click(screen.getByRole("button", { name: "Save as ADR" }));
+
+    const searches = room.requests("files.search").map((request) => request.params);
+    expect(searches).toEqual([
+      { projectId: "ledgerline", query: "docs/adr", limit: 200 },
+      { projectId: "ledgerline", query: "docs/decisions", limit: 200 },
+    ]);
+    // The harness answers the newest request first: docs/decisions, then docs/adr.
+    await room.respond("files.search", [
+      { path: "docs/decisions", kind: "dir" },
+      { path: "docs/decisions/008-wal.md", kind: "file" },
+      { path: "docs/decisions/009-event-store.md", kind: "file" },
+    ]);
+    await room.respond("files.search", []);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Draft").textContent).toBe(
+        "ledgerline|docs/decisions/010-should-the-event-store-move-to-wal-mode.md",
+      ),
+    );
+    expect(onOpenPanel).toHaveBeenCalledWith("files");
+    expect(room.requests("files.write")).toHaveLength(0);
+  });
+
+  it("falls back to docs/adr, starting at 001, when the project has no ADR folder", async () => {
+    const { room, user } = await decidedRoom();
+    await user.click(screen.getByRole("button", { name: "Save as ADR" }));
+    await room.respond("files.search", []);
+    await room.respond("files.search", []);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Draft").textContent).toBe(
+        "ledgerline|docs/adr/001-should-the-event-store-move-to-wal-mode.md",
+      ),
+    );
+  });
+
+  it("tells the owner when the project's files cannot be read", async () => {
+    const { room, user } = await decidedRoom();
+    await user.click(screen.getByRole("button", { name: "Save as ADR" }));
+    await room.fail("files.search", "not_found", "Project not found.");
+    await room.respond("files.search", []);
+    expect(await screen.findByText("Project not found.")).toBeTruthy();
+    expect(screen.getByLabelText("Draft").textContent).toBe("none");
+  });
+
+  it("withdraws the draft when the room goes away", async () => {
+    const { room, user } = await decidedRoom();
+    await user.click(screen.getByRole("button", { name: "Save as ADR" }));
+    await room.respond("files.search", []);
+    await room.respond("files.search", []);
+    await waitFor(() => expect(screen.getByLabelText("Draft").textContent).not.toBe("none"));
+    await user.click(screen.getByRole("button", { name: "Leave room" }));
+    expect(screen.getByLabelText("Draft").textContent).toBe("none");
   });
 });

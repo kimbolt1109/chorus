@@ -62,7 +62,7 @@ describe("GettingStarted", () => {
         screen.getByRole("heading", { name: "What do you want done?", level: 1 }),
       ).toBeTruthy();
       expect(screen.queryByRole("list")).toBeNull();
-      expect(screen.getByRole("button", { name: /^New thread: / })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: "What do you want done?" })).toBeTruthy();
     } finally {
       cleanup();
       client.close();
