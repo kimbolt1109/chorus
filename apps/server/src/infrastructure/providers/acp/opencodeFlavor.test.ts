@@ -94,18 +94,23 @@ describe("opencode flavor", () => {
     const readOnly = { level: "read-only", sessionModes: ["plan"], readOnly: true };
     const facts = (version: string | null): AgentFacts => ({ ...NO_FACTS, version });
 
-    it("trusts read-only mode on the release it was checked on and newer ones", () => {
-      for (const version of ["2.4.6", "2.4.10", "2.5.0", "3.0.0", "2.4.7-beta.1"]) {
+    it("trusts read-only mode from 2.4.6 up to, not including, 3.0.0", () => {
+      for (const version of ["2.4.6", "2.4.10", "2.5.0", "2.9.0", "2.10.1", "2.4.7-beta.1"]) {
         expect(opencodeFlavor.refuseMode?.(facts(version), readOnly)).toBeNull();
       }
     });
 
-    it("refuses read-only mode on an older release or one that reports no version", () => {
-      for (const version of ["2.4.5", "2.3.9", "1.9.0", "nightly", null]) {
+    it("refuses read-only mode on an older release, on 3.x, and on one that reports no version", () => {
+      for (const version of ["2.4.5", "2.3.9", "1.9.0", "3.0.0", "3.1.2", "2.4", "nightly", null]) {
         expect(opencodeFlavor.refuseMode?.(facts(version), readOnly)).toMatch(
-          /read-only mode needs OpenCode 2\.4\.6 or newer/,
+          /read-only mode needs OpenCode 2\.4\.6 or newer, below 3\.0\.0/,
         );
       }
+    });
+
+    it("says which version it was given", () => {
+      expect(opencodeFlavor.refuseMode?.(facts("3.0.0"), readOnly)).toContain("reports 3.0.0");
+      expect(opencodeFlavor.refuseMode?.(facts(null), readOnly)).toContain("reports no version");
     });
 
     it("lets auto mode open on any release", () => {

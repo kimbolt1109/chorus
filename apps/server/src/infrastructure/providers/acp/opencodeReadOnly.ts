@@ -5,8 +5,22 @@
  * tools. The last matching rule wins, and the inline config is applied after the agents'
  * built-in rules, the user's files and the project's `opencode.json`. A denied tool is not even
  * offered to the model. The rule format (`permissions`, `action`, `resource`, `effect`) is
- * OpenCode 2.x, so the flavor refuses read-only on a CLI older than the version it was checked on.
+ * OpenCode 2.x, so the flavor refuses read-only outside the 2.x releases it was checked on.
+ *
+ * A team reviewer reports through Uriel's own MCP bridge (`chorus-team`), whose tools write to
+ * Uriel's state and not to the repository. OpenCode names an MCP tool's action `<server>_<tool>`,
+ * so those five actions, and only those, are allowed back in after the blanket deny. Every other
+ * MCP server and tool, including the Code Mode `execute` tool, stays denied.
  */
+export const TEAM_BRIDGE_SERVER = "chorus-team";
+export const TEAM_BRIDGE_TOOLS: readonly string[] = [
+  "team_post",
+  "team_inbox",
+  "ask_agent",
+  "report_status",
+  "submit_result",
+];
+
 interface PermissionRule {
   action: string;
   resource: string;
@@ -28,6 +42,7 @@ const READ_ONLY_RULES: readonly PermissionRule[] = [
   rule("read", "allow"),
   rule("grep", "allow"),
   rule("glob", "allow"),
+  ...TEAM_BRIDGE_TOOLS.map((tool) => rule(mcpAction(TEAM_BRIDGE_SERVER, tool), "allow")),
   rule("read", "deny", "*.env"),
   rule("read", "deny", "*.env.*"),
   rule("read", "allow", "*.env.example"),
@@ -37,6 +52,11 @@ const READ_ONLY_RULES: readonly PermissionRule[] = [
   rule("websearch", "deny"),
   rule("subagent", "deny"),
 ];
+
+/** OpenCode keeps letters, digits, `_` and `-` in an MCP action name; any other character becomes `_`. */
+function mcpAction(server: string, tool: string): string {
+  return `${server}_${tool}`.replace(/[^A-Za-z0-9_-]/g, "_");
+}
 
 /**
  * The value for `OPENCODE_CONFIG_CONTENT`. A config the caller already set there is kept (their
