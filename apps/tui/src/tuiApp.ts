@@ -1,6 +1,10 @@
 import { emitKeypressEvents, type Key } from "node:readline";
 
-import type { CouncilFormat } from "@chorus/core";
+import {
+  OrchestrationTopologySnapshotSchema,
+  type CouncilFormat,
+  type OrchestrationTopologySnapshot,
+} from "@chorus/core";
 
 import type { UrielClient } from "@/client/urielClient.js";
 import type { TuiConfig } from "@/config.js";
@@ -76,6 +80,22 @@ function modelForFormat(format: CouncilFormat): string {
   }
 }
 
+/**
+ * Reads GrokBot's layers, or null when the server cannot say: not connected, the call failed, or the
+ * answer is not a topology (an older server). The Team view then falls back to the shell it holds.
+ */
+async function readTopology(client: UrielClient): Promise<OrchestrationTopologySnapshot | null> {
+  if (client.state !== "open") return null;
+  try {
+    const parsed = OrchestrationTopologySnapshotSchema.safeParse(
+      await client.request("orchestration.topology", {}),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Creates the interactive Uriel TUI controller and keyboard state machine. */
 export function createTuiApp(deps: TuiAppDeps): TuiApp {
   const attachFn = deps.attachFn ?? attachTui;
@@ -147,18 +167,20 @@ export function createTuiApp(deps: TuiAppDeps): TuiApp {
   async function refresh(): Promise<void> {
     setState((prev) => ({ ...prev, statusMessage: "Refreshing...", errorMessage: null }));
     try {
-      const [health, usageHistory, openAiModels] = await Promise.all([
+      const [health, usageHistory, openAiModels, topology] = await Promise.all([
         deps.client.health().catch(() => null),
         deps.client.state === "open"
           ? deps.client.request("usage.history", { range: "7d" }).catch(() => null)
           : Promise.resolve(null),
         deps.client.listOpenAiModels().catch(() => []),
+        readTopology(deps.client),
       ]);
       setState((prev) => ({
         ...prev,
         health: health ?? prev.health,
         usageHistory: usageHistory ?? prev.usageHistory,
         openAiModels: openAiModels.length > 0 ? openAiModels : prev.openAiModels,
+        topology: topology ?? prev.topology,
         statusMessage: "Refreshed",
         errorMessage: null,
       }));
