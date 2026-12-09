@@ -24,7 +24,7 @@ it("renders the app shell landmark and real quota and progress data in demo mode
   expect(screen.getByRole("heading", { name: "Start a new thread" })).toBeTruthy();
   const meters = await screen.findAllByRole("meter");
   expect(meters.map((meter) => meter.getAttribute("aria-valuenow"))).toEqual(["62", "31", "84"]);
-  expect(await screen.findByText("2 of 7 merged")).toBeTruthy();
+  expect(await screen.findByText("2 of 7")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Replay harness.*Needs approval/ })).toBeTruthy();
 });
 
@@ -65,7 +65,7 @@ it("finds threads by a word-start acronym and follows the selected result with E
 
 it("moves through the palette results and restores focus on Escape", async () => {
   const user = demo();
-  const trigger = screen.getByRole("button", { name: "Search or jump to" });
+  const trigger = screen.getByRole("button", { name: "Search or run a command" });
   await user.click(trigger);
   const search = screen.getByRole("combobox");
   const first = search.getAttribute("aria-activedescendant");
@@ -85,7 +85,7 @@ it("returns to the main pane after a palette navigation on a narrow viewport", a
   const user = demo();
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   await screen.findByRole("link", { name: /Replay harness/ });
-  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.click(screen.getByRole("button", { name: "Search or run a command" }));
   await user.type(screen.getByRole("combobox"), "replay harness");
   await user.keyboard("{Enter}");
   expect(location.pathname).toBe("/t/replay-harness");
@@ -107,7 +107,7 @@ it("restores focus to the topbar toggle when a pathname change closes the compac
 
 it("restores focus to the topbar toggle after the palette closes its sidebar trigger", async () => {
   const user = demo();
-  await user.click(screen.getByRole("button", { name: "Search or jump to" }));
+  await user.click(screen.getByRole("button", { name: "Search or run a command" }));
   await user.type(screen.getByRole("combobox"), "toggle sidebar");
   await user.keyboard("{Enter}");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -205,7 +205,7 @@ it("shows a not-found empty state for unknown paths and links back home", async 
   const user = demo("/unknown?demo");
   expect(screen.getByRole("heading", { name: "Page not found", level: 2 })).toBeTruthy();
   await user.click(screen.getByRole("link", { name: "Back to Uriel" }));
-  expect(screen.getByRole("heading", { name: "Start a new thread" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "What do you want done?" })).toBeTruthy();
 });
 
 it("renders the component sheet at the developer route", () => {

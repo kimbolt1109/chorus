@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Badge } from "@/ui/display/Badge";
-import { Icon } from "@/ui/icons/Icon";
+import { RailIcon } from "./RailIcon";
 
 /** A collapsible sidebar section: header with a count, then the rows while it is open. */
 export function SidebarSection({
@@ -29,8 +28,10 @@ export function SidebarSection({
         onClick={onToggle}
       >
         <h2>{label}</h2>
-        <Badge>{count}</Badge>
-        <Icon name={open ? "chevron-down" : "chevron-right"} size="sm" />
+        <span className="side-label__count">{count}</span>
+        <span className="side-label__chevron" data-open={open || undefined}>
+          <RailIcon name="chevron" small />
+        </span>
       </button>
       <div id={controlsId} hidden={!open}>
         {children}

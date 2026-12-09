@@ -1,4 +1,4 @@
-import type { ShellSnapshot, Thread } from "@chorus/core";
+import type { ShellSnapshot, TeamRun, Thread } from "@chorus/core";
 import { useId, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { Link } from "@/features/routing/Link";
@@ -6,23 +6,22 @@ import type { Route } from "@/features/routing/routes";
 import { useAutomation } from "@/features/sync/useAutomation";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
-import { ariaKeyShortcuts, bindingForCommand } from "@/lib/keybindings";
-import { Button } from "@/ui/controls/Button";
-import { IconButton } from "@/ui/controls/IconButton";
-import { Kbd } from "@/ui/controls/Kbd";
-import { Badge } from "@/ui/display/Badge";
+import { bindingForCommand } from "@/lib/keybindings";
 import { DotCharacter } from "@/ui/display/DotCharacter";
-import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
+import { needsYouCount } from "./needsYou";
 import { ProjectActions } from "./ProjectActions";
+import { RailButton, RailLink } from "./RailControls";
+import { RailIcon } from "./RailIcon";
+import { RailLimits } from "./RailLimits";
 import { sectionThreads } from "./sidebarSections";
 import { SidebarSection } from "./SidebarSection";
 import { SidebarThreads } from "./SidebarThreads";
 import { TeamRunLink } from "./TeamRunLink";
 import { ThreadRenameDialog } from "./ThreadRenameDialog";
 import { useModifierHold } from "./useModifierHold";
-import { UsageMeters } from "./UsageMeters";
+import { GroupVoice } from "./Voice";
 import "./Sidebar.css";
 
 interface SidebarProps {
@@ -34,7 +33,6 @@ interface SidebarProps {
   toggleTheme(): void;
   close(): void;
   onNavigate(): void;
-  openPalette(): void;
   newThread(): void;
   newScratchThread(): void;
   newThreadInWorktree(thread: Thread): void;
@@ -55,7 +53,6 @@ export function Sidebar({
   toggleTheme,
   close,
   onNavigate,
-  openPalette,
   newThread,
   newScratchThread,
   newThreadInWorktree,
@@ -85,18 +82,25 @@ export function Sidebar({
   const providers = shell?.providers ?? [];
   const profiles = new Map(providers.map((entry) => [entry.profile.id, entry]));
   const sidebarShortcut = bindingForCommand("sidebar.toggle", preferences.keybindings);
-  const paletteShortcut = bindingForCommand("palette.open", preferences.keybindings);
   const settingsShortcut = bindingForCommand("settings.open", preferences.keybindings);
   const snoozedId = id + "-snoozed";
   const settledId = id + "-settled";
   const snoozedOpen = openSections.get("snoozed") ?? true;
   const settledOpen = openSections.get("settled") ?? false;
+  const needsCount = needsYouCount(shell);
   const currentProjectId =
     route.name === "thread"
       ? shell?.threads.find((thread) => thread.id === route.threadId)?.projectId
       : route.name === "team"
         ? shell?.teamRuns.find((run) => run.id === route.runId)?.projectId
         : undefined;
+  const quickProjectId = currentProjectId ?? shell?.projects[0]?.id;
+  const runsByProject = new Map<string, TeamRun[]>();
+  for (const run of shell?.teamRuns ?? []) {
+    runsByProject.set(run.projectId, [...(runsByProject.get(run.projectId) ?? []), run]);
+  }
+  const knownProjects = new Set(shell?.projects.map((project) => project.id));
+  const strayRuns = (shell?.teamRuns ?? []).filter((run) => !knownProjects.has(run.projectId));
 
   function toggleSection(key: string, open: boolean) {
     setOpenSections((previous) => new Map(previous).set(key, !open));
@@ -166,6 +170,32 @@ export function Sidebar({
 
   if (!visible) return <div id="chorus-sidebar" hidden />;
 
+  const threadList = (
+    list: readonly Thread[],
+    variant: "active" | "snoozed" | "settled",
+    extra?: Partial<Parameters<typeof SidebarThreads>[0]>,
+  ) => (
+    <SidebarThreads
+      threads={list}
+      variant={variant}
+      route={route}
+      providers={profiles}
+      now={now}
+      onReorder={reorder}
+      onReuseWorktree={newThreadInWorktree}
+      {...extra}
+    />
+  );
+  const runLinks = (runs: readonly TeamRun[]) =>
+    runs.map((run) => (
+      <TeamRunLink
+        key={run.id}
+        run={run}
+        now={now}
+        current={route.name === "team" && route.runId === run.id}
+      />
+    ));
+
   return (
     <aside
       id="chorus-sidebar"
@@ -180,14 +210,14 @@ export function Sidebar({
     >
       <div className="sidebar__head">
         <Link className="brand" href="/" aria-label="Uriel home">
-          <DotCharacter sprite="uriel" size={24} decorative className="brand__mark" />
-          Uriel
+          <DotCharacter sprite="uriel" size={28} decorative className="brand__mark" />
+          <span className="brand__name">Uriel</span>
         </Link>
         <span className="spacer" />
-        <IconButton
+        <RailButton
           icon="menu"
           label="Collapse sidebar"
-          aria-keyshortcuts={ariaKeyShortcuts(sidebarShortcut)}
+          shortcut={sidebarShortcut}
           aria-expanded="true"
           aria-controls="chorus-sidebar"
           ref={collapseRef}
@@ -195,48 +225,19 @@ export function Sidebar({
         />
       </div>
       {connectionNotice}
-      <div className="sidebar__actions">
-        <Button
-          icon="plus"
-          block
-          className="sidebar__new"
-          aria-keyshortcuts={ariaKeyShortcuts(newThreadShortcut)}
-          onClick={newThread}
-        >
-          New thread
-          <span className="spacer" />
-          {newThreadShortcut !== "" && <Kbd keys={newThreadShortcut} />}
-        </Button>
-        <button
-          className="jump"
-          type="button"
-          aria-keyshortcuts={ariaKeyShortcuts(paletteShortcut)}
-          onClick={openPalette}
-        >
-          <Icon name="search" />
-          <span>Search or jump to</span>
-          {paletteShortcut !== null && <Kbd keys={paletteShortcut} />}
-        </button>
-      </div>
       <nav className="sidebar__scroll" aria-label="Threads and team runs" onKeyDown={onNavKeyDown}>
         <Link
-          className="nav-item nav-item--workflows"
-          href="/workflows"
-          aria-current={route.name === "workflows" ? "page" : undefined}
+          className="nav-item nav-item--today"
+          href="/"
+          aria-current={route.name === "home" ? "page" : undefined}
         >
-          <Icon name="play" />
-          <span className="nav-item__main">Workflows</span>
-          {openQuestions > 0 && <Badge variant="accent">{openQuestions}</Badge>}
-        </Link>
-        <Link
-          className="nav-item"
-          href="/usage"
-          aria-current={route.name === "usage" ? "page" : undefined}
-          aria-keyshortcuts={ariaKeyShortcuts(usageShortcut)}
-        >
-          <Icon name="clock" />
-          <span className="nav-item__main">Usage</span>
-          {usageShortcut !== "" && <Kbd keys={usageShortcut} />}
+          <GroupVoice icon="home" />
+          <span className="nav-item__main">Today</span>
+          {needsCount > 0 && (
+            <span className="rail-count" aria-label={needsCount + " need you"}>
+              {needsCount}
+            </span>
+          )}
         </Link>
 
         {sections.working.length > 0 && (
@@ -245,15 +246,7 @@ export function Sidebar({
               <h2>Working</h2>
               <span className="side-label__count num">{sections.working.length}</span>
             </div>
-            <SidebarThreads
-              threads={sections.working}
-              variant="active"
-              route={route}
-              providers={profiles}
-              now={now}
-              onReorder={reorder}
-              onReuseWorktree={newThreadInWorktree}
-            />
+            {threadList(sections.working, "active")}
           </>
         )}
 
@@ -262,45 +255,20 @@ export function Sidebar({
             <div className="side-label">
               <h2>Pinned</h2>
             </div>
-            <SidebarThreads
-              threads={sections.pinned}
-              variant="active"
-              route={route}
-              providers={profiles}
-              now={now}
-              onReorder={reorder}
-              onReuseWorktree={newThreadInWorktree}
-            />
+            {threadList(sections.pinned, "active")}
           </>
         )}
 
-        <div className="side-label">
-          <h2>Scratch</h2>
-          <IconButton icon="plus" label="New scratch thread" onClick={newScratchThread} />
-        </div>
-        <SidebarThreads
-          threads={sections.scratch}
-          variant="active"
-          route={route}
-          providers={profiles}
-          now={now}
-          onReorder={reorder}
-          onReuseWorktree={newThreadInWorktree}
-        />
-
-        <div className="side-label">
-          <h2>Projects</h2>
-          <IconButton icon="plus" label="Add project" onClick={addProject} />
-        </div>
         {shell?.projects.map((project, index) => {
           const threads = sections.projects.get(project.id) ?? [];
+          const runs = runsByProject.get(project.id) ?? [];
           const containsCurrent = currentProjectId !== undefined && currentProjectId === project.id;
           const open = expanded.get(project.id) ?? (index === 0 || containsCurrent);
           const threadListId = id + "-project-" + index;
           const projectNameId = id + "-project-name-" + index;
           return (
             <div key={project.id} className="project-group">
-              <div className="project-head">
+              <div className="side-label project-head">
                 <button
                   className="nav-item project-head__toggle"
                   type="button"
@@ -310,30 +278,42 @@ export function Sidebar({
                     setExpanded((previous) => new Map(previous).set(project.id, !open))
                   }
                 >
-                  <Icon name="folder" />
                   <span className="nav-item__main" id={projectNameId}>
                     {project.name}
                   </span>
-                  <span className="nav-item__meta">{threads.length}</span>
-                  <Icon name={open ? "chevron-down" : "chevron-right"} size="sm" />
+                  <span className="project-head__chevron" data-open={open || undefined}>
+                    <RailIcon name="chevron" small />
+                  </span>
                 </button>
                 <ProjectActions project={project} describedBy={projectNameId} />
+                {project.id === quickProjectId && (
+                  <RailButton
+                    small
+                    icon="plus"
+                    label="New thread"
+                    shortcut={newThreadShortcut}
+                    onClick={newThread}
+                  />
+                )}
               </div>
               <div className="nav-children" id={threadListId} hidden={!open}>
-                <SidebarThreads
-                  threads={threads}
-                  variant="active"
-                  route={route}
-                  providers={profiles}
-                  now={now}
-                  empty="No active threads"
-                  onReorder={reorder}
-                  onReuseWorktree={newThreadInWorktree}
-                />
+                {threadList(threads, "active", {
+                  empty: runs.length === 0 ? "No active threads" : undefined,
+                })}
+                {runLinks(runs)}
               </div>
             </div>
           );
         })}
+
+        {sections.scratch.length > 0 && (
+          <>
+            <div className="side-label">
+              <h2>Scratch</h2>
+            </div>
+            {threadList(sections.scratch, "active")}
+          </>
+        )}
 
         {sections.snoozed.length > 0 && (
           <SidebarSection
@@ -343,19 +323,12 @@ export function Sidebar({
             controlsId={snoozedId}
             onToggle={() => toggleSection("snoozed", snoozedOpen)}
           >
-            <SidebarThreads
-              threads={sections.snoozed}
-              variant="snoozed"
-              route={route}
-              providers={profiles}
-              now={now}
-              onReorder={reorder}
-              onReuseWorktree={newThreadInWorktree}
-              quickAction={(thread) => ({
+            {threadList(sections.snoozed, "snoozed", {
+              quickAction: (thread) => ({
                 label: "Wake",
                 onSelect: () => void updateLifecycle(thread),
-              })}
-            />
+              }),
+            })}
           </SidebarSection>
         )}
 
@@ -367,52 +340,71 @@ export function Sidebar({
             controlsId={settledId}
             onToggle={() => toggleSection("settled", settledOpen)}
           >
-            <SidebarThreads
-              threads={sections.settled}
-              variant="settled"
-              route={route}
-              providers={profiles}
-              now={now}
-              onReorder={reorder}
-              onReuseWorktree={newThreadInWorktree}
-              quickAction={(thread) => ({
+            {threadList(sections.settled, "settled", {
+              quickAction: (thread) => ({
                 label: "Reopen",
                 onSelect: () => void updateLifecycle(thread),
-              })}
-            />
+              }),
+            })}
           </SidebarSection>
         )}
 
-        <div className="side-label">
-          <h2>Team runs</h2>
-          <IconButton icon="plus" label="New team run" onClick={newTeamRun} />
+        {strayRuns.length > 0 && (
+          <>
+            <div className="side-label">
+              <h2>Team runs</h2>
+            </div>
+            {runLinks(strayRuns)}
+          </>
+        )}
+
+        <div className="rail-add">
+          <button className="nav-item" type="button" onClick={addProject}>
+            <GroupVoice icon="plus" />
+            <span className="nav-item__main">Add project</span>
+          </button>
+          <button className="nav-item" type="button" onClick={newScratchThread}>
+            <GroupVoice icon="plus" />
+            <span className="nav-item__main">New scratch thread</span>
+          </button>
+          <button className="nav-item" type="button" onClick={newTeamRun}>
+            <GroupVoice icon="plus" />
+            <span className="nav-item__main">New team run</span>
+          </button>
         </div>
-        {shell?.teamRuns.map((run) => (
-          <TeamRunLink
-            key={run.id}
-            run={run}
-            providers={profiles}
-            now={now}
-            current={route.name === "team" && route.runId === run.id}
-          />
-        ))}
       </nav>
-      <UsageMeters providers={shell?.providers ?? []} now={now} />
-      <div className="sidebar__foot">
-        <Link
-          className="nav-item"
-          href="/settings"
-          aria-current={route.name === "settings" ? "page" : undefined}
-          aria-keyshortcuts={ariaKeyShortcuts(settingsShortcut)}
-        >
-          <Icon name="sliders" />
-          <span className="nav-item__main">Settings</span>
-          {settingsShortcut !== null && <Kbd keys={settingsShortcut} />}
-        </Link>
-        <IconButton
+      <RailLimits
+        providers={providers}
+        cutoffPercent={preferences.teamDefaults?.usageCutoffPercent}
+      />
+      <div className="rail-foot">
+        <RailLink
+          href="/workflows"
+          icon="flow"
+          label="Workflows"
+          current={route.name === "workflows"}
+          count={openQuestions}
+        />
+        <RailLink href="/timers" icon="clock" label="Timers" />
+        <RailLink
+          href="/usage"
+          icon="usage"
+          label="Usage"
+          shortcut={usageShortcut}
+          current={route.name === "usage"}
+        />
+        <span className="spacer" />
+        <RailButton
           icon={theme === "dark" ? "moon" : "sun"}
           label={"Switch to " + (theme === "dark" ? "light" : "dark") + " theme"}
           onClick={toggleTheme}
+        />
+        <RailLink
+          href="/settings"
+          icon="settings"
+          label="Settings"
+          shortcut={settingsShortcut}
+          current={route.name === "settings"}
         />
       </div>
 

@@ -3,22 +3,26 @@ import type { ShellSnapshot, Thread } from "@chorus/core";
 
 import { Panel, type PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
-import type { Route } from "@/features/routing/routes";
+import { navigate, type Route } from "@/features/routing/routes";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { ariaKeyShortcuts, bindingForCommand } from "@/lib/keybindings";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
+import { Kbd } from "@/ui/controls/Kbd";
 import { Badge } from "@/ui/display/Badge";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 
 import { ConnectionBanner } from "./ConnectionNotice";
+import { needsYouCount } from "./needsYou";
 import { PANEL_BOUNDS, PaneResizer, SIDEBAR_BOUNDS, usePaneSizes } from "./PaneResizer";
 import { PromoteScratchDialog } from "./PromoteScratchDialog";
+import { RailButton } from "./RailControls";
+import { RailIcon } from "./RailIcon";
 import { fillsOutlet, RouteContent } from "./RouteContent";
 import { Sidebar } from "./Sidebar";
 import { ThreadActionsMenu } from "./ThreadActionsMenu";
 import { ThreadState } from "./ThreadState";
 import { useActivityClock } from "./useActivityClock";
+import { Voice } from "./Voice";
 import "./AppShell.css";
 
 interface ShellProps {
@@ -115,6 +119,8 @@ export function AppShell({
   const usageShortcut = bindingForCommand("usage.open", preferences.keybindings) ?? "";
   const sidebarShortcut = bindingForCommand("sidebar.toggle", preferences.keybindings);
   const panelShortcut = bindingForCommand("panel.toggle", preferences.keybindings);
+  const paletteShortcut = bindingForCommand("palette.open", preferences.keybindings);
+  const needsCount = needsYouCount(shell);
 
   useCommandShortcut("sidebar.toggle", toggleSidebar);
   useCommandShortcut("panel.toggle", togglePanel, { enabled: panelAllowed });
@@ -198,6 +204,18 @@ export function AppShell({
     if (compact) closeSidebar();
   }
 
+  const sheetOpen = compact && sidebarOpen;
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("dialog[open], [role=menu]") !== null) return;
+      closeSidebar();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheetOpen, closeSidebar]);
+
   const paneStyle = {
     "--sidebar-w": `${sidebarWidth}px`,
     "--panel-w": `${panelWidth}px`,
@@ -229,10 +247,12 @@ export function AppShell({
         usageShortcut={usageShortcut}
         addProject={addProject}
         newTeamRun={newTeamRun}
-        openPalette={openPalette}
         collapseRef={sidebarToggleRef}
         connectionNotice={showConnectionBanner && compact ? <ConnectionBanner /> : undefined}
       />
+      {sidebarOpen && compact && (
+        <div className="app__scrim" aria-hidden="true" onClick={closeSidebar} />
+      )}
       {sidebarOpen && !compact && (
         <PaneResizer
           side="left"
@@ -247,18 +267,32 @@ export function AppShell({
       <main id="main-content" className="main" aria-label="Uriel" tabIndex={-1}>
         <header className="topbar">
           {!sidebarOpen && (
-            <IconButton
+            <RailButton
               ref={sidebarToggleRef}
               icon="menu"
               label="Expand sidebar"
+              shortcut={sidebarShortcut}
               aria-expanded="false"
               aria-controls="chorus-sidebar"
-              aria-keyshortcuts={ariaKeyShortcuts(sidebarShortcut)}
               onClick={toggleSidebar}
             />
           )}
-          {profile && <ProviderBadge {...badgeForProfile(profile)} markOnly />}
-          <h1 className="topbar__title truncate">{title}</h1>
+          <button
+            className="jump"
+            type="button"
+            aria-keyshortcuts={ariaKeyShortcuts(paletteShortcut)}
+            onClick={openPalette}
+          >
+            <RailIcon name="search" small />
+            <span className="jump__label">Search or run a command</span>
+            {paletteShortcut !== null && <Kbd keys={paletteShortcut} />}
+          </button>
+          {route.name !== "home" && (
+            <>
+              {profile && <Voice profile={profile} />}
+              <h1 className="topbar__title truncate">{title}</h1>
+            </>
+          )}
           {selectedThread?.scratch === true && (
             <>
               <Badge>Scratch</Badge>
@@ -278,14 +312,19 @@ export function AppShell({
               <ThreadState thread={selectedThread} now={now} verbose />
             </span>
           )}
+          {needsCount > 0 && route.name !== "home" && (
+            <button className="topbar__needs" type="button" onClick={() => navigate("/")}>
+              Needs you · {needsCount}
+            </button>
+          )}
           {panelAllowed && (
-            <IconButton
+            <RailButton
               ref={panelToggle}
-              icon="panel-right"
+              icon="panel"
               label="Right panel"
+              shortcut={panelShortcut}
               aria-pressed={showPanel}
               aria-controls="chorus-panel"
-              aria-keyshortcuts={ariaKeyShortcuts(panelShortcut)}
               onClick={togglePanel}
             />
           )}

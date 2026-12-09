@@ -1,0 +1,42 @@
+/* The provider usage block the Usage page still shows (the rail has its own limit lines). */
+.usage {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-5) var(--sp-6) var(--sp-4);
+  border-top: 1px solid var(--line);
+  max-height: 44dvh;
+  overflow: auto;
+}
+
+.usage__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
+}
+
+.usage-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.usage-row .meter__track {
+  height: 5px;
+}
+
+.usage-row .meter__foot {
+  line-height: 1.2;
+}
+
+.usage__updated {
+  font-weight: var(--fw-regular);
+}
+
+.usage .meter__head {
+  align-items: center;
+}

@@ -1,12 +1,12 @@
-import type { ProviderEntry, TeamRun } from "@chorus/core";
+import type { TeamRun } from "@chorus/core";
 
 import { Link } from "@/features/routing/Link";
-import { Icon } from "@/ui/icons/Icon";
 
 import { relativeAge } from "./activityTime";
 import { TeamRunProgress } from "./TeamRunProgress";
+import { GroupVoice } from "./Voice";
 
-const labels: Record<TeamRun["status"], string> = {
+export const TEAM_RUN_LABELS: Record<TeamRun["status"], string> = {
   planning: "Planning",
   awaiting_plan_approval: "Plan needs approval",
   running: "Running",
@@ -19,41 +19,41 @@ const labels: Record<TeamRun["status"], string> = {
 
 export function TeamRunLink({
   run,
-  providers,
   current,
   now,
 }: {
   run: TeamRun;
-  providers: ReadonlyMap<string, ProviderEntry>;
   current: boolean;
   now: number;
 }) {
-  const { status, plan } = run;
-  const total = plan?.tasks.length ?? 0;
+  const { status } = run;
   const busy = status === "running" || status === "integrating" || status === "planning";
   const waiting = status === "awaiting_plan_approval" || status === "awaiting_final_approval";
+  const label = TEAM_RUN_LABELS[status];
 
   return (
     <Link
-      className="run-item"
+      className="nav-item nav-item--run"
       href={"/team/" + encodeURIComponent(run.id)}
       aria-current={current ? "page" : undefined}
     >
-      <span className="run-item__title">{run.goal}</span>
-      <span className="run-item__sub">
-        {waiting && <Icon className="thread-state--waiting" name="alert-circle" size="sm" />}
-        {status === "completed" && (
-          <Icon className="run-item__done" name="circle-check" size="sm" />
-        )}
-        {status === "failed" && <Icon className="thread-state--error" name="circle-x" size="sm" />}
+      <GroupVoice icon="team" />
+      <span className="nav-item__main" title={run.goal}>
+        {run.goal}
+      </span>
+      <span className="nav-item__tail">
+        {waiting && <span className="rail-dot" aria-hidden="true" />}
+        {status === "failed" && <span className="rail-dot rail-dot--danger" aria-hidden="true" />}
         {busy ? (
-          <TeamRunProgress run={run} providers={providers} label={labels[status]} />
+          <TeamRunProgress run={run} label={label} />
         ) : (
-          <span className="truncate">{labels[status]}</span>
+          <span className="nav-item__meta">
+            <span className="sr-only">{label}</span>
+            {!waiting && status !== "failed" && (
+              <span aria-hidden="true">{relativeAge(run.createdAt, now)}</span>
+            )}
+          </span>
         )}
-        <span className="run-item__meta">
-          {waiting && total > 0 ? total + " tasks" : relativeAge(run.createdAt, now)}
-        </span>
       </span>
     </Link>
   );
