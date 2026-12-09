@@ -18,6 +18,11 @@ export interface CodexThreadTotalsReaderOptions {
  * Reads the per-thread token totals Codex keeps in `<codexHome>/state_N.sqlite` (the highest N).
  * Codex deletes old rollout files but not this table. The database is opened read-only and never
  * written, and it is read again only when its size or modified time (or its log's) changes.
+ *
+ * A read that fails while Codex has the database locked, or for any other reason after an earlier
+ * good read, returns that last good read, so a lock never makes thousands of threads drop out of
+ * the totals for a moment. Null means there has been no good read, the file is gone, or its layout
+ * is not the one read.
  */
 export class CodexThreadTotalsReader implements CodexThreadTotalsPort {
   private cached: { stamp: string; value: readonly CodexThread[] | null } | null = null;
@@ -25,23 +30,42 @@ export class CodexThreadTotalsReader implements CodexThreadTotalsPort {
   constructor(private readonly options: CodexThreadTotalsReaderOptions) {}
 
   read(): readonly CodexThread[] | null {
+    let file: string | null;
     try {
-      const file = latestStateFile(this.options.codexHome);
-      if (file === null) {
-        this.cached = null;
-        return null;
-      }
-      const stamp = `${stampOf(file)}|${stampOf(`${file}-wal`)}`;
-      if (this.cached?.stamp === stamp) return this.cached.value;
+      file = latestStateFile(this.options.codexHome);
+    } catch (error: unknown) {
+      return isMissing(error) ? this.gone() : this.lastGood();
+    }
+    if (file === null) return this.gone();
+    const main = stampOf(file);
+    if (main === null) return this.gone();
+
+    const stamp = `${main}|${stampOf(`${file}-wal`) ?? "absent"}`;
+    if (this.cached?.stamp === stamp) return this.cached.value;
+    try {
       const value = readThreads(file);
       this.cached = { stamp, value };
       return value;
     } catch {
-      // Locked, half written or unreadable: Codex has nothing to add this time. The next read tries again.
-      this.cached = null;
-      return null;
+      // Busy, locked or unreadable this time. The old stamp stays, so the next read tries again.
+      return this.lastGood();
     }
   }
+
+  /** The file is not there: nothing is held for it, and a file that comes back is read afresh. */
+  private gone(): null {
+    this.cached = null;
+    return null;
+  }
+
+  private lastGood(): readonly CodexThread[] | null {
+    return this.cached?.value ?? null;
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 /** The state database with the highest number, or null when there is none. */
@@ -56,12 +80,13 @@ function latestStateFile(codexHome: string): string | null {
   return best === null ? null : join(codexHome, best.name);
 }
 
-function stampOf(path: string): string {
+/** The size and modified time of a file, or null when it is not there. */
+function stampOf(path: string): string | null {
   try {
     const { size, mtimeMs } = statSync(path);
     return `${size}:${mtimeMs}`;
   } catch {
-    return "absent";
+    return null;
   }
 }
 

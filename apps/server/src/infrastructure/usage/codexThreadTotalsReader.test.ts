@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -197,6 +197,102 @@ describe("CodexThreadTotalsReader", () => {
     const first = codex.read();
 
     expect(codex.read()).toBe(first);
+  });
+
+  describe("after a good read", () => {
+    async function touch(): Promise<void> {
+      await utimes(join(dir, "state_5.sqlite"), new Date(), new Date(Date.now() + 5000));
+    }
+
+    it("returns the last good read while the database is locked, and reads afresh once it is free", async () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      const good = codex.read();
+      expect(good).toHaveLength(1);
+
+      await touch();
+      const locker = new DatabaseSync(join(dir, "state_5.sqlite"));
+      locker.exec("BEGIN EXCLUSIVE");
+      try {
+        expect(codex.read()).toBe(good);
+        expect(codex.read()).toBe(good);
+      } finally {
+        locker.exec("ROLLBACK");
+        locker.close();
+      }
+
+      const fresh = codex.read();
+      expect(fresh).toEqual(good);
+      expect(fresh).not.toBe(good);
+    });
+
+    it("returns null when the file has been deleted, because a deleted file is not a lock", async () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      expect(codex.read()).toHaveLength(1);
+
+      await rm(join(dir, "state_5.sqlite"));
+
+      expect(codex.read()).toBeNull();
+    });
+
+    it("reads a file that comes back after it was deleted", async () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      codex.read();
+      await rm(join(dir, "state_5.sqlite"));
+      expect(codex.read()).toBeNull();
+
+      writeState("state_5.sqlite", [{ id: "b" }]);
+
+      expect(codex.read()?.map((thread) => thread.id)).toEqual(["b"]);
+    });
+
+    it("returns null when the folder has been deleted", async () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      expect(codex.read()).toHaveLength(1);
+
+      await rm(dir, { recursive: true, force: true });
+
+      expect(codex.read()).toBeNull();
+    });
+
+    it("returns null when the file turns into a layout it does not read", async () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      expect(codex.read()).toHaveLength(1);
+
+      await rm(join(dir, "state_5.sqlite"));
+      writeState("state_5.sqlite", [], "CREATE TABLE threads (id TEXT, tokens INTEGER)");
+
+      expect(codex.read()).toBeNull();
+    });
+
+    it("returns the last good read when the file cannot be read for another reason", async () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      const good = codex.read();
+
+      // The same name is now a folder: it is there, but it cannot be opened as a database.
+      await rm(join(dir, "state_5.sqlite"));
+      await mkdir(join(dir, "state_5.sqlite"));
+
+      expect(codex.read()).toBe(good);
+    });
+
+    it("returns null for a lock when there has never been a good read", () => {
+      writeState("state_5.sqlite", [{ id: "a" }]);
+      const codex = reader();
+      const locker = new DatabaseSync(join(dir, "state_5.sqlite"));
+      locker.exec("BEGIN EXCLUSIVE");
+      try {
+        expect(codex.read()).toBeNull();
+      } finally {
+        locker.exec("ROLLBACK");
+        locker.close();
+      }
+    });
   });
 
   it("reads again when the database changes", async () => {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -214,5 +214,65 @@ describe("ClaudeStatsCacheReader", () => {
 
     await writeFile(path, statsCache());
     expect(subject.read()).not.toBeNull();
+  });
+
+  describe("after a good read", () => {
+    it("returns the last good read while the file is half written, and reads it afresh once it is whole", async () => {
+      const path = join(dir, "stats-cache.json");
+      await writeFile(path, statsCache());
+      const subject = reader();
+      const good = subject.read();
+      expect(good).not.toBeNull();
+
+      await writeFile(path, '{ "version": 5, "lastComputed');
+      expect(subject.read()).toBe(good);
+      expect(subject.read()).toBe(good);
+
+      await writeFile(path, statsCache({ lastComputedDate: "2026-12-09" }));
+      await utimes(path, new Date(), new Date(Date.now() + 5000));
+      expect(subject.read()?.computedThrough).toBe("2026-12-09");
+    });
+
+    it("returns the last good read when the file cannot be read for another reason", async () => {
+      const path = join(dir, "stats-cache.json");
+      await writeFile(path, statsCache());
+      const subject = reader();
+      const good = subject.read();
+
+      // The same name is now a folder: it is there, but it cannot be read as a file.
+      await rm(path);
+      await mkdir(path);
+
+      expect(subject.read()).toBe(good);
+    });
+
+    it("returns null when the file has been deleted, because a deleted file is not a lock", async () => {
+      const path = join(dir, "stats-cache.json");
+      await writeFile(path, statsCache());
+      const subject = reader();
+      expect(subject.read()).not.toBeNull();
+
+      await rm(path);
+
+      expect(subject.read()).toBeNull();
+    });
+
+    it("returns null when the file turns into a layout it does not read", async () => {
+      const path = join(dir, "stats-cache.json");
+      await writeFile(path, statsCache());
+      const subject = reader();
+      expect(subject.read()).not.toBeNull();
+
+      await writeFile(path, statsCache({ version: 6 }));
+      await utimes(path, new Date(), new Date(Date.now() + 5000));
+
+      expect(subject.read()).toBeNull();
+    });
+
+    it("returns null for a file that was never read whole", async () => {
+      await writeFile(join(dir, "stats-cache.json"), '{ "version": 5, "lastComputed');
+
+      expect(reader().read()).toBeNull();
+    });
   });
 });

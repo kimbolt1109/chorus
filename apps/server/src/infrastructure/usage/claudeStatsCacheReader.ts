@@ -54,6 +54,10 @@ export interface ClaudeStatsCacheReaderOptions {
  * Reads the running totals Claude Code keeps in `<configDir>/stats-cache.json`. The file outlives
  * the transcripts Claude Code deletes after about a month. It is only read, never written, and
  * parsed again only when its size or modified time changes.
+ *
+ * A read that fails after an earlier good read (the file locked or half written while Claude Code
+ * saves it) returns that last good read, so the older history never drops out of the totals for a
+ * moment. Null means there has been no good read, the file is gone, or it is not a layout read.
  */
 export class ClaudeStatsCacheReader implements ClaudeLifetimePort {
   private cached: { stamp: string; value: ClaudeLifetime | null } | null = null;
@@ -62,19 +66,39 @@ export class ClaudeStatsCacheReader implements ClaudeLifetimePort {
 
   read(): ClaudeLifetime | null {
     const path = join(this.options.configDir, "stats-cache.json");
+    let stamp: string;
     try {
       const { mtimeMs, size } = statSync(path);
-      const stamp = `${mtimeMs}:${size}`;
-      if (this.cached?.stamp === stamp) return this.cached.value;
-      const value = parseClaudeStatsCache(readFileSync(path, "utf8"));
+      stamp = `${mtimeMs}:${size}`;
+    } catch (error: unknown) {
+      return isMissing(error) ? this.gone() : this.lastGood();
+    }
+    if (this.cached?.stamp === stamp) return this.cached.value;
+    try {
+      const value = readClaudeStatsLayout(JSON.parse(readFileSync(path, "utf8")));
       this.cached = { stamp, value };
       return value;
-    } catch {
-      // Missing, locked or unreadable: Claude Code has nothing to add. A later read tries again.
-      this.cached = null;
-      return null;
+    } catch (error: unknown) {
+      // Not JSON (half written), locked or unreadable this time; a file that is gone is not a lock.
+      // The old stamp stays, so the next read tries again.
+      return isMissing(error) ? this.gone() : this.lastGood();
     }
   }
+
+  /** The file is not there: nothing is held for it, and a file that comes back is read afresh. */
+  private gone(): null {
+    this.cached = null;
+    return null;
+  }
+
+  private lastGood(): ClaudeLifetime | null {
+    return this.cached?.value ?? null;
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 /** The totals in the text of a stats cache, or null when it is not JSON or not a layout we know. */
@@ -85,6 +109,11 @@ export function parseClaudeStatsCache(text: string): ClaudeLifetime | null {
   } catch {
     return null;
   }
+  return readClaudeStatsLayout(json);
+}
+
+/** The totals in a parsed stats cache, or null when it is not a layout we know. */
+function readClaudeStatsLayout(json: unknown): ClaudeLifetime | null {
   const parsed = StatsCacheSchema.safeParse(json);
   if (!parsed.success || parsed.data.version !== SUPPORTED_VERSION) return null;
   const file = parsed.data;
