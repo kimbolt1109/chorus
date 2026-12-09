@@ -27,7 +27,7 @@ describe("PreferencesSchema", () => {
     expect(decoded.autoSettleDays).toBe(7);
     expect(decoded.keepThreadsWithPr).toBe(true);
     expect(decoded.boringSidebar).toBe(false);
-    expect(decoded.workingSection).toBe(true);
+    expect(decoded.workingSection).toBe(false);
     expect(decoded.performanceProfile).toBe("balanced");
     expect(decoded.usageRetentionDays).toBe(92);
     expect(decoded.keybindings).toEqual({});
