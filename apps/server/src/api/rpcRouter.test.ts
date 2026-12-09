@@ -598,6 +598,43 @@ describe("createRpcRouter", () => {
     );
   });
 
+  it("lets only this computer change backends, while a paired device may still list and test them", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const phone = { deviceId: "device-1", permissions: { filesystemWrite: true } };
+    const draft = {
+      name: "Gateway",
+      baseUrl: "https://gateway.example.test",
+      modelName: "example-model",
+      authToken: "synthetic-token",
+      maxContextLength: null,
+    };
+    const changes: Array<[Parameters<typeof router.dispatch>[0], unknown]> = [
+      ["backends.save", { cli: "claude", draft }],
+      ["backends.remove", { id: "backend-1" }],
+      ["backends.clone", { id: "backend-1" }],
+      ["backends.useEverywhere", { cli: "claude", backendId: "backend-1" }],
+      ["backends.signIn", { cli: "claude" }],
+      ["backends.importSwitchboard", {}],
+    ];
+    for (const [method, params] of changes) {
+      await expect(router.dispatch(method, params, phone)).rejects.toThrow(
+        new ConflictError("Only this computer can change backends"),
+      );
+    }
+    expect(deps.backends.save).not.toHaveBeenCalled();
+    expect(deps.backends.remove).not.toHaveBeenCalled();
+    expect(deps.backends.clone).not.toHaveBeenCalled();
+    expect(deps.backends.useEverywhere).not.toHaveBeenCalled();
+    expect(deps.backends.signIn).not.toHaveBeenCalled();
+    expect(deps.backends.importSwitchboard).not.toHaveBeenCalled();
+
+    await router.dispatch("backends.list", {}, phone);
+    expect(deps.backends.list).toHaveBeenCalledTimes(1);
+    await router.dispatch("backends.test", { id: "backend-1" }, phone);
+    expect(deps.backends.test).toHaveBeenCalledTimes(1);
+  });
+
   it("reveals a backend token to the host only", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);

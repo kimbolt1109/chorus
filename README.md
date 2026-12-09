@@ -173,7 +173,8 @@ The `/widget` page is the orb: a small view of the next timer and of what needs 
 backends (an endpoint and a token). A token is stored encrypted for your Windows user, is never
 logged or sent to a paired device, and is shown again only on this computer. **Use everywhere**
 writes a backend into that tool's own settings file, after one backup. Backends saved in
-Switchboard can be imported. See [ADR 024](docs/adr/024-backends.md).
+Switchboard can be imported. A paired device can list and test backends but not change them. See
+[ADR 024](docs/adr/024-backends.md).
 
 **Settings → Groups** saves sets of models with seats (lead, builder, reviewer, judge, voice) and a
 strength for each. Councils use the default group unless you pick another; team runs do not use groups yet. Each group shows whether it is ready for a team, a council, and Fugu. See

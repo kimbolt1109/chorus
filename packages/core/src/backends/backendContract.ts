@@ -90,25 +90,29 @@ export type BackendTestResult = z.infer<typeof BackendTestResultSchema>;
  */
 export const BackendRpc = {
   "backends.list": [z.object({}), z.object({ clis: z.array(BackendCliOverviewSchema) })],
+  /** Host only: refused for paired devices. */
   "backends.save": [
     z.object({ cli: BackendCliSchema, id: z.string().optional(), draft: BackendDraftSchema }),
     BackendViewSchema,
   ],
+  /** Host only: refused for paired devices. */
   "backends.remove": [z.object({ id: z.string() }), z.object({})],
+  /** Host only: refused for paired devices. */
   "backends.clone": [z.object({ id: z.string() }), BackendViewSchema],
   "backends.test": [z.object({ id: z.string() }), BackendTestResultSchema],
   /** Host only: refused for paired devices. */
   "backends.reveal": [z.object({ id: z.string() }), z.object({ authToken: z.string() })],
-  /** A null backend switches the tool back to its official account. */
+  /** Host only: refused for paired devices. A null backend switches the tool back to its official account. */
   "backends.useEverywhere": [
     z.object({ cli: BackendCliSchema, backendId: z.string().nullable() }),
     BackendCliOverviewSchema,
   ],
-  /** Opens a terminal that runs the tool's own sign-in for its official account. */
+  /** Host only: refused for paired devices. Opens a terminal that runs the tool's own sign-in. */
   "backends.signIn": [
     z.object({ cli: BackendCliSchema }),
     z.object({ launched: z.boolean(), message: z.string() }),
   ],
+  /** Host only: refused for paired devices. */
   "backends.importSwitchboard": [
     z.object({}),
     z.object({ imported: z.number().int().nonnegative(), skipped: z.number().int().nonnegative() }),

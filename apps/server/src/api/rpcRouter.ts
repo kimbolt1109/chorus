@@ -181,9 +181,18 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "usage.rescan": () => deps.usageSummary.rescan(),
 
     "backends.list": (params) => deps.backends.list(params),
-    "backends.save": (params) => deps.backends.save(params),
-    "backends.remove": (params) => deps.backends.remove(params),
-    "backends.clone": (params) => deps.backends.clone(params),
+    "backends.save": (params, caller) => {
+      requireThisComputer(caller);
+      return deps.backends.save(params);
+    },
+    "backends.remove": (params, caller) => {
+      requireThisComputer(caller);
+      return deps.backends.remove(params);
+    },
+    "backends.clone": (params, caller) => {
+      requireThisComputer(caller);
+      return deps.backends.clone(params);
+    },
     "backends.test": (params) => deps.backends.test(params),
     "backends.reveal": (params, caller) => {
       if (caller.deviceId !== null) {
@@ -191,9 +200,18 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       }
       return deps.backends.reveal(params);
     },
-    "backends.useEverywhere": (params) => deps.backends.useEverywhere(params),
-    "backends.signIn": (params) => deps.backends.signIn(params),
-    "backends.importSwitchboard": (params) => deps.backends.importSwitchboard(params),
+    "backends.useEverywhere": (params, caller) => {
+      requireThisComputer(caller);
+      return deps.backends.useEverywhere(params);
+    },
+    "backends.signIn": (params, caller) => {
+      requireThisComputer(caller);
+      return deps.backends.signIn(params);
+    },
+    "backends.importSwitchboard": (params, caller) => {
+      requireThisComputer(caller);
+      return deps.backends.importSwitchboard(params);
+    },
 
     "timers.list": (params) => deps.timers.list(params),
     "timers.create": (params) => deps.timers.create(params),
@@ -266,6 +284,16 @@ function toCreateCouncilInput(params: CouncilStartParams): CreateCouncilInput {
     thinker: params.thinker,
     verifier: params.verifier,
   };
+}
+
+/**
+ * Backend changes handle the owner's tokens and rewrite other tools' settings files on this
+ * computer, so a paired device may list and test backends but never change them.
+ */
+function requireThisComputer(caller: RpcCallerContext): void {
+  if (caller.deviceId !== null) {
+    throw new ConflictError("Only this computer can change backends");
+  }
 }
 
 function isRpcMethod(method: string): method is RpcMethod {
