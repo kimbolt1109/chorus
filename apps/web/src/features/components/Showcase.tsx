@@ -90,9 +90,9 @@ export function Showcase({ theme, toggleTheme }: { theme: "dark" | "light"; togg
               </Row>
             ))}
             <Row label="Sizes">
-              <Button>32 px</Button>
-              <Button size="lg">36 px</Button>
-              <Button size="touch">44 px</Button>
+              <Button>44 px</Button>
+              <Button size="mini">40 px</Button>
+              <Button size="chip">36 px</Button>
               <div className="spec__block">
                 <Button block>Full width</Button>
               </div>
@@ -112,11 +112,10 @@ export function Showcase({ theme, toggleTheme }: { theme: "dark" | "light"; togg
               <IconButton icon="menu" label="Filled" variant="filled" />
               <IconButton icon="arrow-up" label="Send" variant="send" />
               <IconButton icon="stop" label="Stop" variant="stop" />
-              <IconButton icon="menu" label="Touch size" size="touch" />
             </Row>
             <Row label="Keyboard">
               <Button icon="search">
-                Search or jump to
+                Search or run a command
                 <Kbd keys="Mod+K" />
               </Button>
               <Button variant="primary">

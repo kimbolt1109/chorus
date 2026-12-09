@@ -196,14 +196,7 @@ export function PairView({ code: initialCode }: { code?: string }) {
             </div>
           )}
 
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            block
-            loading={busy}
-            loadingLabel="Pairing…"
-          >
+          <Button type="submit" variant="primary" block loading={busy} loadingLabel="Pairing…">
             Pair device
           </Button>
         </form>

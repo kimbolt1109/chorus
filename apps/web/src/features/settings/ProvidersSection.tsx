@@ -64,7 +64,7 @@ export function ProvidersSection({
             <Icon name="upload" size="sm" />
             Import from Switchboard
           </button>
-          <Button icon="plus" onClick={onAddAcp}>
+          <Button icon="plus" size="mini" onClick={onAddAcp}>
             Add ACP provider
           </Button>
         </>

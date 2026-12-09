@@ -136,6 +136,7 @@ export function KeybindingsSection({
                 <td className="keys__actions">
                   <Button
                     variant="ghost"
+                    size="chip"
                     disabled={busy}
                     aria-label={`Record shortcut for ${definition.label}`}
                     aria-pressed={isRecording}
@@ -148,6 +149,7 @@ export function KeybindingsSection({
                   </Button>
                   <Button
                     variant="ghost"
+                    size="chip"
                     disabled={busy}
                     aria-label={`Unbind ${definition.label}`}
                     onClick={() => void commit(commandId, null)}
@@ -156,6 +158,7 @@ export function KeybindingsSection({
                   </Button>
                   <Button
                     variant="ghost"
+                    size="chip"
                     disabled={busy || !custom}
                     aria-label={`Reset ${definition.label}`}
                     onClick={() => void commit(commandId, undefined)}

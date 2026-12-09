@@ -2,8 +2,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-5);
-  min-height: var(--h-control);
+  gap: 12px;
+  min-height: 36px;
   cursor: pointer;
 }
 
@@ -15,21 +15,18 @@
 .switch-row__copy {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 2px;
   min-width: 0;
 }
 
 .switch-row__label {
-  color: var(--text);
-  font-size: var(--fs-2);
-  font-weight: var(--fw-medium);
-  line-height: var(--lh-ui);
+  color: var(--ink);
+  font: var(--text-small);
 }
 
 .switch-row__desc {
-  color: var(--text-2);
-  font-size: var(--fs-1);
-  line-height: var(--lh-ui);
+  color: var(--ink-3);
+  font: 500 13px/18px var(--font-sans);
 }
 
 .switch {
@@ -38,7 +35,7 @@
   align-items: center;
   justify-content: center;
   width: 44px;
-  height: var(--h-control);
+  height: 36px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -54,34 +51,34 @@
   align-items: center;
   width: 36px;
   height: 20px;
-  border-radius: var(--r-pill);
-  background: var(--inset);
-  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+  box-shadow: inset 0 0 0 2px var(--line-2);
   transition:
-    background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    background var(--dur-hover) var(--ease-out-soft),
+    box-shadow var(--dur-hover) var(--ease-out-soft);
 }
 
 .switch__thumb {
   position: absolute;
-  left: 2px;
+  left: 3px;
   width: 14px;
   height: 14px;
-  border-radius: var(--r-pill);
-  background: var(--text-2);
+  border-radius: var(--radius-pill);
+  background: var(--ink-2);
   transition:
-    transform var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
+    transform var(--dur-hover) var(--ease-out-soft),
+    background var(--dur-hover) var(--ease-out-soft);
 }
 
 .switch[aria-checked="true"] .switch__track {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--blue);
+  box-shadow: none;
 }
 
 .switch[aria-checked="true"] .switch__thumb {
   transform: translateX(16px);
-  background: var(--on-accent);
+  background: var(--on-blue);
 }
 
 @media (max-width: 819px) {
