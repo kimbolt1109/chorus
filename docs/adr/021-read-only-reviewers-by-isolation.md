@@ -1,7 +1,9 @@
 # ADR 021: Reviewers and council voices may be kept read-only by isolation
 
 Date: 2026-12-09
-Status: accepted (amends ADR 011)
+Status: accepted (amends ADR 011). For OpenCode, [ADR 026](026-opencode-connected-and-read-only.md)
+adds a native read-only Plan mode, so on OpenCode 2.4.6 up to, not including, 3.0.0 it no longer
+needs this isolation.
 
 ## Context
 
