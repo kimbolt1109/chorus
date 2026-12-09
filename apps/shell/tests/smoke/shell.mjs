@@ -12,23 +12,31 @@
 // Not covered because they need a person: the tray menu, the quit prompt, a notification click and
 // a link opening in the default browser. See HUMAN_WORK_LIST.md.
 /* global fetch, document, location, window -- fetch is Node's; the others run inside the page */
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { clearInterval, setInterval, setTimeout } from "node:timers";
+import { clearInterval, setInterval } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 
-import { chromium } from "@playwright/test";
+import {
+  connectPage,
+  createReporter,
+  descendants,
+  freePort,
+  isAlive,
+  killTree,
+  mainWindow,
+  processTable,
+  setAsideWindowState,
+  sleep,
+  waitFor,
+  win32,
+} from "./lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const shellDir = resolve(here, "..", "..");
-const windowScript = join(here, "window.ps1");
-const stateDir = join(process.env.APPDATA ?? "", "dev.chorus.uriel");
-const stateFile = join(stateDir, ".window-state.json");
-const stateBackup = `${stateFile}.smoke-backup`;
 
 const argExe = process.argv.includes("--exe")
   ? process.argv[process.argv.indexOf("--exe") + 1]
@@ -44,91 +52,10 @@ if (exe === undefined || !existsSync(exe)) {
 }
 
 const workDir = mkdtempSync(join(tmpdir(), "uriel-shell-smoke-"));
-const results = [];
+const report = createReporter();
+const { check, info } = report;
 const spawned = new Set();
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-function check(name, ok, detail = "") {
-  results.push({ name, ok, detail });
-  process.stdout.write(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}\n`);
-}
-
-function info(name, detail) {
-  process.stdout.write(`INFO  ${name}  (${detail})\n`);
-}
-
-function powershell(args) {
-  return execFileSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", ...args],
-    { encoding: "utf8", windowsHide: true },
-  ).trim();
-}
-
-function win32(action, extra = []) {
-  const out = powershell(["-File", windowScript, "-Action", action, ...extra]);
-  return JSON.parse(out === "" ? "null" : out);
-}
-
-function processTable() {
-  const out = powershell([
-    "-Command",
-    "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress",
-  ]);
-  const rows = JSON.parse(out);
-  return Array.isArray(rows) ? rows : [rows];
-}
-
-function descendants(rootPid) {
-  const rows = processTable();
-  const found = new Set([rootPid]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const row of rows) {
-      if (found.has(row.ParentProcessId) && !found.has(row.ProcessId)) {
-        found.add(row.ProcessId);
-        grew = true;
-      }
-    }
-  }
-  return rows.filter((row) => found.has(row.ProcessId));
-}
-
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function waitFor(label, produce, timeoutMs = 20_000, everyMs = 100) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await produce();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await sleep(everyMs);
-  }
-}
-
-function freePort() {
-  return new Promise((resolvePort, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address();
-      probe.close(() => resolvePort(port));
-    });
-  });
-}
-
-function mainWindow(pid) {
-  const windows = win32("list", ["-Pids", String(pid)]);
-  return windows.find((window) => window.title === "Uriel" && window.class !== "") ?? null;
-}
+let restoreWindowState = () => {};
 
 async function launchShell(label, { serverEntry } = {}) {
   const debugPort = await freePort();
@@ -157,50 +84,8 @@ async function waitForWindow(shell) {
   return { window: found, ms: Date.now() - shell.startedAt };
 }
 
-async function connectPage(shell) {
-  const browser = await waitFor(
-    "the WebView2 debugging port",
-    async () => {
-      try {
-        return await chromium.connectOverCDP(`http://127.0.0.1:${shell.debugPort}`);
-      } catch {
-        return null;
-      }
-    },
-    20_000,
-    300,
-  );
-  const page = await waitFor("the app page", async () => {
-    for (const context of browser.contexts()) {
-      for (const candidate of context.pages()) {
-        if (candidate.url().startsWith("http://127.0.0.1:")) return candidate;
-      }
-    }
-    return null;
-  });
-  await page.waitForLoadState("load");
-  return { browser, page };
-}
-
-function killTree(pid) {
-  try {
-    execFileSync("taskkill", ["/T", "/F", "/PID", String(pid)], { stdio: "ignore" });
-  } catch {
-    // already gone
-  }
-}
-
-function backUpState() {
-  if (existsSync(stateFile)) renameSync(stateFile, stateBackup);
-}
-
-function restoreState() {
-  rmSync(stateFile, { force: true });
-  if (existsSync(stateBackup)) renameSync(stateBackup, stateFile);
-}
-
 async function main() {
-  backUpState();
+  restoreWindowState = setAsideWindowState();
   info("shell", exe);
 
   // 1. Start, 9. no console window, 8. the data folder, and the page loads from the real server.
@@ -239,7 +124,7 @@ async function main() {
     nodeRows.map((r) => r.ProcessId).join(","),
   );
 
-  const { browser, page } = await connectPage(first);
+  const { browser, page } = await connectPage(first.debugPort);
   const appUrl = new URL(page.url());
   check(
     "the window loads the real server page",
@@ -441,7 +326,7 @@ try {
   for (const child of spawned)
     if (child.pid !== undefined && isAlive(child.pid)) killTree(child.pid);
   await sleep(500);
-  restoreState();
+  restoreWindowState();
   try {
     rmSync(workDir, { recursive: true, force: true, maxRetries: 30, retryDelay: 500 });
   } catch (error) {
@@ -452,6 +337,4 @@ try {
   }
 }
 
-const failed = results.filter((result) => !result.ok);
-process.stdout.write(`\n${results.length - failed.length} passed, ${failed.length} failed\n`);
-process.exitCode = failed.length === 0 ? 0 : 1;
+process.exitCode = report.summarize();

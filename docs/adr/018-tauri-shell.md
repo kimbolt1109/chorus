@@ -44,16 +44,18 @@ Built today:
 
 - The server side of the protocol: `apps/server/src/infrastructure/process/shellStdio.ts`, enabled
   by `APP_SHELL_STDIO` (read in `apps/server/src/config.ts`), with its tests.
-
-Not in the tree yet:
-
-- The `apps/shell` package. It does not exist at this commit, so no shell code is recorded here as
-  built.
+- The `apps/shell` package and its NSIS installer, which carries its own Node.
+  `pnpm run package:shell` runs `scripts/package-shell.mjs`, which copies the `node.exe` that runs it (Node 24
+  only), the server bundled by esbuild, the web UI and node-pty's JS and native files into
+  `apps/shell/src-tauri/resources/`, and `tauri build` maps that folder whole onto the install
+  folder. The shell runs `node/node.exe server/index.js` from there and falls back to `node` on PATH
+  when it runs from a checkout. `apps/shell/tests/smoke/installer.mjs` installs it silently with no
+  Node on PATH and checks it end to end (parity item 10; measured numbers are in
+  `docs/research/tauri-spike.md`).
 
 Still open:
 
 - Removing Electron (D2) waits for the parity list in spec section 12.3 and the owner's go-ahead.
-- Bundling `node.exe` into the installer.
 - The updater and its signing key, which stays outside the repository.
 - Proof that a click on a Windows notification reaches the app. Spec section 12.3 says the shell
   cannot ship without it, and the spike in section 12.5 must settle it first.

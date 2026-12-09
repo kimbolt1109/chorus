@@ -15,9 +15,13 @@ times are noisy and only memory is steady.
   `job.rs` (the Windows job object), `tray.rs`, `notify.rs`, `window.rs`, plus `config.rs` (the only
   reader of the environment), `protocol.rs` (the stdout and stdin messages), `navigation.rs` (where
   the window may go), `state.rs` and `app.rs` (wiring, quit, errors).
-- 49 unit tests and 11 integration tests (`tests/server_link.rs`, run against a stand-in server that
+- 57 unit tests and 11 integration tests (`tests/server_link.rs`, run against a stand-in server that
   speaks the same stdio protocol) pass. `tests/smoke/shell.mjs` drives the built shell against the
-  real built server: 21 checks, 21 passed.
+  real built server: 21 checks, 21 passed (before the installer work below).
+- The self-contained installer (added 2026-12-09): `scripts/package-shell.mjs` stages `node.exe`,
+  the server bundle, the web UI and node-pty into `apps/shell/src-tauri/resources/`, `layout.rs`
+  tells the shell where they are, and `tests/smoke/installer.mjs` installs, runs and removes the
+  result (see "The self-contained installer" below).
 - Spec 12.5 step 1 (pin the plugins): the table below, with `Cargo.lock` and `pnpm-lock.yaml`
   committed. Tauri 3 is still an alpha (`3.0.0-alpha.x`) and is not used.
 
@@ -45,9 +49,8 @@ apart, because they are the same Chorus server in both.
 
 | Measure                                    | Electron v0.1.2                              | Tauri shell                                                                     |
 | ------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------- |
-| Installer, as released                     | 123,179,960 B (117.5 MiB) zip                | 1,429,727 B (1.36 MiB) NSIS setup, **without** node.exe, server and web UI         |
-| Installer, if it carried what the zip does | same                                         | 26,119,301 B (24.91 MiB), measured with a throwaway build that added node.exe, the bundled server, the web UI and node-pty |
-| Installed size                             | 291.6 MiB (139 files)                        | 4,116,967 B in 2 files (Uriel.exe 4,036,096 B + uninstall.exe 80,871 B); with the same extras about 103.6 MB (98.8 MiB) |
+| Installer, as released                     | 123,179,960 B (117.5 MiB) zip                | 26,223,243 B (25.01 MiB) NSIS setup, self-contained: node.exe, the bundled server, the web UI and node-pty are in it (measured 2026-12-09 from `pnpm run package:shell`; the first spike build without them was 1,429,727 B) |
+| Installed size                             | 291.6 MiB (139 files)                        | 104,221,323 B (99.4 MiB) in 81 files (79 staged files + Uriel.exe + uninstall.exe), measured by the installer smoke test after a silent install |
 | Idle memory, the shell process alone       | 112.4 to 113.2 MB working set, 81.6 to 83.5 MB private | 26.3 to 26.4 MB working set, 4.5 to 4.6 MB private                      |
 | Idle memory, the whole window side         | 370 to 373 MB working set, 270 to 274 MB private (4 processes) | 388 to 392 MB working set, 274 to 279 MB private (7 processes: shell, WebView2 browser, gpu, renderer, 2 utility, crashpad) |
 | Idle memory, the server (same code)        | 72 to 76 MB (Electron's Node 22)             | 77 to 80 MB (Node 24)                                                            |
@@ -60,10 +63,11 @@ What the numbers say:
   WebView2's browser, gpu, renderer and utility processes cost what Electron's Chromium costs, so the
   whole window side is not smaller (about 5 percent larger by working set, 1 to 2 percent by private
   memory, in these runs).
-- The installer is small only because node.exe, the bundled server, the web UI and node-pty are not
-  in it yet. With them it is 24.9 MiB, about a fifth of the 117.5 MiB zip. The spec's estimate of
-  "about 30 MB compressed" for Node is in line (node.exe is 92.3 MB; the whole extra payload,
-  99.5 MB, compresses to about 24.7 MB). Installed size would be about a third of Electron's.
+- The installer now carries everything and is 25.01 MiB, about a fifth (21 percent) of the
+  117.5 MiB zip; installed it is 99.4 MiB, about a third (34 percent) of Electron's 291.6 MiB. The
+  spec's estimate of "about 30 MB compressed" for Node was in line: node.exe is 92.3 MB and the whole
+  95.5 MB staged payload compresses to about 24.8 MB inside the setup. Both figures are measured, not
+  projected.
 - Start is not faster. With the same server bundle the Tauri shell showed its window about 2 to 3
   seconds after Electron at similar load, and on the repo's unbundled server it was slower still.
   Two causes are suspected and not isolated: WebView2 creates its environment and profile on first
@@ -106,7 +110,7 @@ Unproven by a person. What was checked:
 | 7   | Notifications, click opens the item               | Display verified (see above). The click is unverified (a person). Route handling unit-tested.                                                                                         |
 | 8   | The data folder v0.1.x used, passed explicitly    | Verified: the server created its database in the `APP_DATA_DIR` it was given. The default (`%APPDATA%\chorus`, or `<home>\chorus`) is unit-tested; the real folder was not opened.   |
 | 9   | No console window at start                        | Verified for the release build (sampled the shell's tree during start: no console window). The shell uses the Windows GUI subsystem in release; a debug build shows a console.        |
-| 10  | Runs with Node removed from PATH                  | **Not met and not testable**: node.exe is not bundled (out of scope for this task), so the shell runs `node` from PATH.                                                              |
+| 10  | Runs with Node removed from PATH                  | **Verified by the installer smoke test** (`tests/smoke/installer.mjs`, 29 checks, 29 passed): the NSIS setup was installed silently for the current user into a temporary folder, the app was started with a PATH of Windows system folders only (`where node` finds nothing), its server answered `/api/health` 1.1 s after launch, ran on `<install>\node\node.exe server\index.js`, and the window rendered the bundled web UI. The installed node-pty spawned a terminal. Quitting left no process behind; the silent uninstall removed the install folder, the Start menu and Desktop shortcuts and the uninstall registry entry. |
 
 Also verified:
 
@@ -135,8 +139,20 @@ Also verified:
   and the window opened.
 - **A `resources` map entry like `"dir/**/*": "dest/"` flattened nested folders** in the throwaway
   installer build: node-pty's `lib/*.js` files landed directly in `node-pty/` and
-  `./shared/conout` could not be found. The packaging task should map whole folders, or verify the
-  installed layout.
+  `./shared/conout` could not be found. Resolved: `tauri.conf.json` maps the whole staged folder
+  (`"resources": { "resources/": "./" }`), which keeps the layout, and both the staging script and
+  the installer smoke test check for `node-pty/lib/shared/conout.js` and `lib/worker/` after copying
+  and after installing.
+- **esbuild's default for a node bundle picked jsonc-parser's UMD build**, which `require()`s its own
+  parts by relative path at run time (`Cannot find module './impl/format'`). The staging script
+  bundles with `mainFields: ["module", "main"]`. `scripts/package-windows.mjs` (Electron) bundles the
+  same server without that option and was not run or changed here: it would very likely hit the same
+  error, which is unverified.
+- **The server takes 7 to 12 s to stop**, bundled or not (10.2 s and 7.4 s for the staged bundle,
+  11.8 s for `apps/server/dist` on the same PC at idle, after `chorus.shutdown` or a closed stdin;
+  one staged run took more than 30 s under load). The shell waits `STOP_GRACE` (8 s) and then ends
+  the job, so every quit costs about 8 s and the server's own teardown (`store.close()`) may be cut
+  short. The cause is in the server's `close()` and is not investigated.
 - **The web app does not recognise the Tauri shell.** `isDesktopApp()` and `newThreadBinding()` in
   `apps/web/src/lib` look for `Electron/` in the user agent or `display-mode: standalone`, so in this
   window the New thread chord is Ctrl+Alt+N (the page showed "New thread Ctrl Alt N") and F6 region
@@ -145,17 +161,62 @@ Also verified:
 - **The server does not send `chorus.notify` or `chorus.busy` yet** (it sends `chorus.ready` only), so
   no real notification reaches the shell until the server side is wired. The shell handles both and
   is tested against the stand-in server.
-- **Repo-wide commands and Rust.** The installer build is the package's `bundle` script (root
-  `pnpm run bundle:shell`), so `pnpm run build` stays JavaScript only. `pnpm run lint` runs
+- **Repo-wide commands and Rust.** The installer build is root `pnpm run package:shell` (stage, then
+  the package's `bundle` script; `bundle:shell` is an alias), so `pnpm run build` stays JavaScript
+  only. `pnpm run lint` runs
   `cargo clippy` and `cargo fmt`; `pnpm run test` runs `cargo test` after the JavaScript packages.
   Both need a Rust toolchain.
 - The window's caption is not coloured to match the page (spec 12.1); it uses the normal frame.
 
+## The self-contained installer
+
+`pnpm run package:shell` builds the workspace, runs `scripts/package-shell.mjs` and then
+`tauri build --bundles nsis`. The script is separate from `package-windows.mjs` because that one
+recreates `release/`, assembles an Electron folder, sets exe resources and zips; the two share only
+the esbuild options and the node-pty file list. The script refuses to run unless the Node running it
+is Windows x64 Node 24, copies that `node.exe`, bundles the server for Node 24, builds and copies
+`win-console-helper.exe`, copies the web UI and node-pty (JS with `shared/` and `worker/`, and
+`prebuilds/win32-x64` without `.pdb` files), and then checks the staged folder before the slow
+installer build: a node-pty terminal spawns under the staged `node.exe` with no Node on PATH, and the
+staged server starts, answers `/api/health` and serves the web UI. Nothing is downloaded.
+
+The installed layout (the resource folder is the install folder):
+
+```
+Uriel.exe  uninstall.exe  LICENSE
+node/node.exe  node/LICENSE
+server/index.js  server/native/win-console-helper.exe
+web/index.html ...
+node_modules/node-pty/{package.json, lib/..., prebuilds/win32-x64/...}
+```
+
+At run time `layout.rs` starts `<install>/node/node.exe <install>/server/index.js` with
+`APP_WEB_DIR=<install>/web` when they exist, and otherwise (a checkout, `cargo run`) `node` from PATH
+with `apps/server/dist/index.js` and `apps/web/dist`. `APP_SERVER_ENTRY` and `APP_WEB_DIR` still win
+for their own piece; the bundled `node.exe` still runs an explicit entry.
+
+Measured on 2026-12-09: setup 26,223,243 B (25.01 MiB); installed 104,221,323 B (99.4 MiB) in 81
+files; a silent install took 6.9 to 8.6 s on a busy PC.
+
+Things the installer smoke test does so it is safe on a PC with real data: it waits while another
+`Uriel.exe` runs (the single-instance guard would hand its launch over), refuses to run when a real
+Uriel install, Start menu or Desktop shortcut exists, saves and restores the install-location value
+(`HKCU\Software\Uriel\Uriel`) that the installer overwrites, moves the remembered window state aside
+as `shell.mjs` does, gives the app a temporary `APP_DATA_DIR` and WebView2 profile, and ends only
+processes it started.
+
+Still open for a release: the Node license file is a pointer, not the full text (the official build
+ships none beside `node.exe`); nothing is code-signed; the `win-console-helper.exe` is built with
+the .NET Framework compiler of the build PC and the staged folder simply lacks it without one (the
+Electron zip does not carry it either, which is unverified for this commit).
+
 ## How to run
 
 ```
-pnpm run build                                   # server and web UI
-pnpm --filter @chorus/shell run bundle            # Uriel.exe and the NSIS installer
+pnpm run package:shell                           # build, stage and the self-contained NSIS installer
+pnpm --filter @chorus/shell run test:smoke:installer  # install it silently, run it with no Node on PATH, uninstall
+pnpm run build                                   # server and web UI only
+pnpm --filter @chorus/shell run bundle            # tauri build alone (needs the staged folder)
 pnpm --filter @chorus/shell run test:smoke       # drives the built window
 pnpm --filter @chorus/shell run test
 pnpm --filter @chorus/shell run lint
