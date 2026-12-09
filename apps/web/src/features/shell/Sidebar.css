@@ -48,15 +48,10 @@
 }
 
 .brand__mark {
-  display: inline-flex;
+  display: block;
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 50%;
-}
-
-.brand .brand__mark {
-  box-shadow: none;
 }
 
 .brand__name {

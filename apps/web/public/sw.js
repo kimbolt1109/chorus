@@ -2,11 +2,11 @@
 // API, WebSocket, and MCP routes bypass the cache; navigation falls back to cached "/".
 
 const CACHE_PREFIX = "chorus-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
-  "/chorus.svg",
-  "/chorus-maskable.svg",
+  "/uriel.svg",
+  "/uriel-maskable.svg",
   "/icon-192.png",
   "/icon-512.png",
   "/icon-maskable-512.png",

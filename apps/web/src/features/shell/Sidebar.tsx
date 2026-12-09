@@ -7,7 +7,7 @@ import { useAutomation } from "@/features/sync/useAutomation";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { bindingForCommand } from "@/lib/keybindings";
-import { DotCharacter } from "@/ui/display/DotCharacter";
+import { UrielMark } from "@/ui/display/UrielMark";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { needsYouCount } from "./needsYou";
@@ -210,7 +210,7 @@ export function Sidebar({
     >
       <div className="sidebar__head">
         <Link className="brand" href="/" aria-label="Uriel home">
-          <DotCharacter sprite="uriel" size={28} decorative className="brand__mark" />
+          <UrielMark size={28} decorative className="brand__mark" />
           <span className="brand__name">Uriel</span>
         </Link>
         <span className="spacer" />
