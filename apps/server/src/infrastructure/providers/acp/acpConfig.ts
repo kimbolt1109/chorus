@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SessionSetup } from "@/infrastructure/providers/acp/acpMessages.js";
 import type { Logger } from "@/lib/logger.js";
 
-type ConfigSlot = "model" | "effort" | "mode";
+export type ConfigSlot = "model" | "effort" | "mode";
 
 interface SelectOption {
   value: string;
@@ -102,16 +102,22 @@ export function withCurrent(config: SessionConfig, slot: ConfigSlot, value: stri
 
 /**
  * The next call that moves the session towards `desired`, or null when it already matches.
- * Model first (the effort choices depend on it), then effort, then mode. Throws ValidationError
- * when the requested model or mode does not exist on the agent.
+ * Model first (the effort choices depend on it), then effort, then mode. A slot named in `resend`
+ * is sent even when the agent already reports the wanted value. Throws ValidationError when the
+ * requested model or mode does not exist on the agent.
  */
 export function nextConfigCall(
   config: SessionConfig,
   desired: DesiredSelection,
   log: Logger,
+  resend: ReadonlySet<ConfigSlot> = NO_SLOTS,
 ): ConfigCall | null {
   const model = resolveModel(config.model, desired.model.model);
-  if (config.model !== null && model !== null && model.value !== config.model.current) {
+  if (
+    config.model !== null &&
+    model !== null &&
+    (model.value !== config.model.current || resend.has("model"))
+  ) {
     return buildCall("model", config.model, model.value);
   }
   const effort = chooseEffort(config.effort, desired.model.effort ?? model?.effort, log);
@@ -119,11 +125,17 @@ export function nextConfigCall(
     return buildCall("effort", config.effort, effort);
   }
   const mode = chooseMode(config.mode, desired.sessionModes, log);
-  if (config.mode !== null && mode !== null && mode !== config.mode.current) {
+  if (
+    config.mode !== null &&
+    mode !== null &&
+    (mode !== config.mode.current || resend.has("mode"))
+  ) {
     return buildCall("mode", config.mode, mode);
   }
   return null;
 }
+
+const NO_SLOTS: ReadonlySet<ConfigSlot> = new Set();
 
 /**
  * Throws ValidationError when `desired` names a model or modes the agent does not offer, without

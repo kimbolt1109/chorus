@@ -65,6 +65,7 @@ export const opencodeFlavor: AcpFlavor = {
   id: "opencode",
   clientName: "chorus",
   reapplyOnResume: true,
+  confirmSelection: true,
   repliesEndWithUsageUpdate: false,
   acceptsUnadvertisedHttpMcp: false,
   supportsStdioMcp: true,

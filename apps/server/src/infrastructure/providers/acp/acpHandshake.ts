@@ -85,6 +85,7 @@ export async function performHandshake(input: HandshakeInput): Promise<Handshake
     desired,
     input.mapping,
     reapply,
+    flavor.confirmSelection === true,
   );
   await selection.apply((m, p) => sendRequest(request, m, p, input.requestMs), sessionId, log);
   return {
