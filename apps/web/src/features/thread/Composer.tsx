@@ -25,9 +25,7 @@ import { useShell } from "@/features/sync/useShell";
 import { platformModifier } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
-import { Kbd } from "@/ui/controls/Kbd";
 import { Pill } from "@/ui/controls/Pill";
-import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
@@ -43,15 +41,24 @@ import {
   buildModelOptions,
   detectComposerTrigger,
   formatContextUsage,
+  modelDisplayName,
   SLASH_COMMANDS,
   usageLimitsSummary,
   type SlashCommand,
 } from "./composerMenus";
 import { ComposerPopover, type PopoverEntry } from "./ComposerPopover";
-import { canCycleModes, modeHint, modeLabel, modeTone, nextMode } from "./permissionModes";
+import {
+  canCycleModes,
+  modeHint,
+  modeLabel,
+  modeSentence,
+  modeTone,
+  nextMode,
+} from "./permissionModes";
+import { Voice } from "./Voice";
 import "./Composer.css";
 
-const MIN_HEIGHT = 52;
+const MIN_HEIGHT = 48;
 const MAX_HEIGHT = 240;
 
 type DeliveryMode = "queue" | "steer" | "interrupt";
@@ -554,7 +561,11 @@ export function Composer({
               ? `${popoverId}-opt-${clampedActive}`
               : undefined
           }
-          placeholder={busy ? "Queue a message for when this turn finishes" : "Describe a task"}
+          placeholder={
+            busy
+              ? "Queue a message for when this turn finishes"
+              : `Message ${providerEntry?.profile.label ?? "the agent"}`
+          }
           value={text}
           rows={1}
           disabled={sending}
@@ -581,24 +592,17 @@ export function Composer({
               void draftFiles.addFiles(selected);
             }}
           />
-          <IconButton
-            icon="paperclip"
-            label={draftFiles.uploading > 0 ? "Uploading attachment…" : "Attach file"}
-            disabled={sending || draftFiles.uploading > 0}
-            onClick={() => fileInputRef.current?.click()}
-          />
-          <IconButton
-            icon="at-sign"
-            label="Mention file or model"
-            disabled={sending}
-            onClick={() => triggerInsert("@")}
-          />
-          <IconButton
-            icon="slash"
-            label="Slash commands"
-            disabled={sending}
-            onClick={() => triggerInsert("/")}
-          />
+          <Pill
+            tone={modeTone(mode)}
+            chevron={cycleEnabled}
+            title={modeDisabledReason}
+            aria-label={"Permission mode: " + modeLabel(mode) + ". " + modeHint(mode)}
+            aria-keyshortcuts={cycleEnabled ? "Shift+Tab" : undefined}
+            disabled={!cycleEnabled}
+            onClick={() => applyMode(nextMode(mode, capabilities?.permissionModes))}
+          >
+            {modeSentence(mode)}
+          </Pill>
 
           <Pill
             chevron={canSwitchModel}
@@ -618,93 +622,83 @@ export function Composer({
               setActiveOption(0);
             }}
           >
-            {providerEntry && (
-              <ProviderBadge {...badgeForProfile(providerEntry.profile)} markOnly />
+            {providerEntry && <Voice profile={providerEntry.profile} size={18} />}
+            <span className="truncate">{modelDisplayName(providerEntry, model.model)}</span>
+          </Pill>
+
+          <IconButton
+            icon="plus"
+            label={draftFiles.uploading > 0 ? "Uploading attachment…" : "Attach file"}
+            disabled={sending || draftFiles.uploading > 0}
+            onClick={() => fileInputRef.current?.click()}
+          />
+          <IconButton
+            icon="at-sign"
+            label="Mention file or model"
+            title="Mention a file or model (@)"
+            disabled={sending}
+            onClick={() => triggerInsert("@")}
+          />
+          <IconButton
+            icon="slash"
+            label="Slash commands"
+            title="Slash commands (/)"
+            disabled={sending}
+            onClick={() => triggerInsert("/")}
+          />
+
+          <div className="composer__end">
+            {contextUsage && (
+              <span
+                className="composer__context num"
+                data-tone={contextUsage.tone}
+                title={contextUsage.title}
+              >
+                {contextUsage.text}
+              </span>
             )}
-            <span className="truncate">{model.model}</span>
-          </Pill>
 
-          <Pill
-            tone={modeTone(mode)}
-            title={modeDisabledReason}
-            aria-label={"Permission mode: " + modeLabel(mode) + ". " + modeHint(mode)}
-            aria-keyshortcuts={cycleEnabled ? "Shift+Tab" : undefined}
-            disabled={!cycleEnabled}
-            onClick={() => applyMode(nextMode(mode, capabilities?.permissionModes))}
-          >
-            <Icon name="shield" size="sm" />
-            <span>{modeLabel(mode)}</span>
-            {cycleEnabled && <Kbd keys="Shift+Tab" />}
-          </Pill>
+            {busy && (
+              <>
+                <select
+                  className="composer__delivery"
+                  aria-label="Delivery mode"
+                  value={delivery}
+                  onChange={(event) => setDelivery(event.target.value as DeliveryMode)}
+                >
+                  <option value="queue">Queue</option>
+                  {capabilities?.supportsSteer && <option value="steer">Steer</option>}
+                  <option value="interrupt">Interrupt</option>
+                </select>
+                <Button
+                  variant="danger"
+                  className="btn--mini"
+                  aria-label="Stop the running turn"
+                  aria-keyshortcuts="Escape"
+                  title="Stop the running turn (Esc)"
+                  onClick={() => void stop()}
+                >
+                  Stop
+                </Button>
+              </>
+            )}
 
-          <span className="spacer" />
-
-          {contextUsage && (
-            <span
-              className="composer__context num"
-              data-tone={contextUsage.tone}
-              title={contextUsage.title}
+            <Button
+              variant="primary"
+              className="btn--mini"
+              aria-label={busy ? "Queue message" : "Send message"}
+              aria-keyshortcuts={sendShortcut}
+              title={`${busy ? "Queue" : "Send"} (${sendShortcut}), ${
+                sendKey === "mod-enter" ? "Enter" : "Shift+Enter"
+              } for a new line`}
+              disabled={empty || sending || draftFiles.uploading > 0}
+              onClick={() => void send()}
             >
-              {contextUsage.text}
-            </span>
-          )}
-
-          {busy && (
-            <>
-              <select
-                className="composer__delivery"
-                aria-label="Delivery mode"
-                value={delivery}
-                onChange={(event) => setDelivery(event.target.value as DeliveryMode)}
-              >
-                <option value="queue">Queue</option>
-                {capabilities?.supportsSteer && <option value="steer">Steer</option>}
-                <option value="interrupt">Interrupt</option>
-              </select>
-              <Button
-                variant="danger"
-                className="composer__stop"
-                aria-label="Stop the running turn"
-                aria-keyshortcuts="Escape"
-                onClick={() => void stop()}
-              >
-                Stop
-                <Kbd keys="Esc" />
-              </Button>
-            </>
-          )}
-
-          <button
-            type="button"
-            className="icon-btn icon-btn--send"
-            aria-label={busy ? "Queue message" : "Send message"}
-            aria-keyshortcuts={sendShortcut}
-            disabled={empty || sending || draftFiles.uploading > 0}
-            onClick={() => void send()}
-          >
-            <Icon name="arrow-up" />
-          </button>
+              {busy ? "Queue" : "Send"}
+              <Icon name="arrow-up" />
+            </Button>
+          </div>
         </div>
-      </div>
-
-      <div className="composer__hint" aria-hidden="true">
-        <span className="composer__hint-item">
-          <Kbd keys="@" /> files and models
-        </span>
-        <span className="composer__hint-item">
-          <Kbd keys="/" /> commands
-        </span>
-        <span className="composer__hint-item">
-          <Kbd keys="Mod+V" /> paste image
-        </span>
-        <span className="composer__hint-right">
-          <span className="composer__hint-item">
-            <Kbd keys={sendShortcut} /> {busy ? delivery : "send"}
-          </span>
-          <span className="composer__hint-item">
-            <Kbd keys={sendKey === "mod-enter" ? "Enter" : "Shift+Enter"} /> new line
-          </span>
-        </span>
       </div>
     </div>
   );

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { canCycleModes, modeHint, modeLabel, modeTone, nextMode } from "./permissionModes";
+import {
+  canCycleModes,
+  modeHint,
+  modeLabel,
+  modeSentence,
+  modeTone,
+  nextMode,
+} from "./permissionModes";
 
 describe("permission modes", () => {
   it("cycles through the supported modes in order and wraps", () => {
@@ -56,5 +63,15 @@ describe("permission modes", () => {
     expect(canCycleModes({ ...base, permissionModes: ["ask"] })).toBe(false);
     expect(canCycleModes({ ...base, permissionModes: ["plan", "ask"] })).toBe(true);
     expect(canCycleModes(undefined)).toBe(false);
+  });
+});
+
+describe("modeSentence", () => {
+  it("words every mode for the header and the picker, and keeps the short label inside it", () => {
+    expect(modeSentence("ask")).toBe("Ask before changes");
+    expect(modeSentence("plan")).toBe("Plan only");
+    for (const mode of ["plan", "ask", "edits", "auto", "full"] as const) {
+      expect(modeSentence(mode)).toContain(modeLabel(mode));
+    }
   });
 });

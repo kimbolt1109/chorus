@@ -1,301 +1,237 @@
-/* Turn items: tool rows, running command cards, file edits, todos, subagents, attachments. */
+/*
+  Turn items: the work log, its steps, commands with live output, changed files, todos, subagents,
+  plans and attachments. Values come from docs/design/v2/LEDGER.md and prototype/thread.html.
+*/
 
 .user-attachments {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-3);
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .user-attachment {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 6px;
   max-width: 280px;
-  padding: var(--sp-2) var(--sp-4);
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface-1);
-  color: var(--text-2);
-  font-size: var(--fs-1);
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font: var(--text-caption);
 }
 
 .user-attachment--image {
   flex-direction: column;
   align-items: flex-start;
-  padding: var(--sp-2);
+  padding: 6px;
+  border-radius: var(--radius-control);
 }
 
 .user-attachment__img {
   max-width: 240px;
   max-height: 160px;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--image-outline);
+  border-radius: var(--radius-small);
   object-fit: cover;
 }
 
-.tools {
+/* The work log: one line for a stretch of steps, and the steps under it */
+.worklog {
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 36px;
+  margin-left: -10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-2);
+  font: var(--text-small);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+.worklog:hover {
+  background: var(--blue-tint);
+}
+
+.worklog .icon {
+  transition: transform var(--dur-press) var(--ease-out-soft);
+}
+
+.worklog[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
+}
+
+.tools,
+.tool--standalone,
+.todo,
+.subagent {
+  display: grid;
+  padding: 6px;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
 }
 
 .tool {
-  border-bottom: 1px solid var(--line-subtle);
-  font-size: var(--fs-2);
+  min-width: 0;
 }
 
-.tool:last-child {
-  border-bottom: 0;
-}
-
-.tool--standalone {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.tool > summary {
+.tool__row {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
-  min-height: 32px;
-  padding: var(--sp-2) var(--sp-5);
-  color: var(--text-2);
-  cursor: pointer;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-small);
+  color: var(--ink-2);
+  font: var(--text-small);
   list-style: none;
-  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.tool > summary::-webkit-details-marker {
+summary.tool__row {
+  cursor: pointer;
+  transition: background var(--dur-hover) var(--ease-out-soft);
+}
+
+summary.tool__row::-webkit-details-marker {
   display: none;
 }
 
-.tool > summary:hover {
-  background: var(--surface-3);
-}
-
-.tool__icon {
-  flex: none;
-  color: var(--text-3);
+summary.tool__row:hover {
+  background: var(--blue-tint);
 }
 
 .tool__verb {
   flex: none;
-  color: var(--text);
-  font-weight: var(--fw-medium);
 }
 
 .tool__target {
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-code);
+  color: var(--ink);
+  font: var(--text-code);
 }
 
-.tool__live {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  margin-left: auto;
+.tool__cwd {
+  min-width: 0;
+  color: var(--ink-3);
+  font: var(--text-code);
 }
 
 .tool__meta {
   flex: none;
   margin-left: auto;
-  color: var(--text-3);
-  font-size: var(--fs-1);
-  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  font: var(--text-caption);
 }
 
-.tool__live + .tool__meta {
+.tool__row .spinner {
+  margin-left: auto;
+}
+
+.tool__row .spinner + .tool__meta {
   margin-left: 0;
 }
 
-.tool__chev {
-  flex: none;
-  color: var(--text-3);
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-
-.tool[open] > summary .tool__chev {
-  transform: rotate(90deg);
-}
-
 .tool__body {
-  padding: 0 var(--sp-5) var(--sp-5);
+  display: grid;
+  gap: 8px;
+  padding: 4px 10px 10px;
 }
 
-.tool[data-status="error"] > summary {
-  color: var(--danger);
-}
-
-.tool[data-status="error"] .tool__icon {
-  color: var(--danger);
-}
-
-.tool--reasoning > summary .tool__target {
-  color: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: var(--fs-1);
+.tool--reasoning .tool__target {
+  color: var(--ink-3);
+  font: var(--text-small);
 }
 
 .snippet--reasoning {
-  color: var(--text-3);
+  color: var(--ink-3);
 }
 
-/* Command card with live output */
-.cmdcard {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--inset);
-}
-
-.cmdcard[data-status="running"] {
-  border-color: var(--accent-line);
-}
-
-.cmdcard[data-status="error"] {
-  border-color: var(--danger-line);
-}
-
-.cmdcard__progress {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  overflow: hidden;
-  background: var(--accent-subtle);
-}
-
-.cmdcard__progress::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 35%;
-  background: var(--accent);
-  animation: cmd-progress-slide 1.6s var(--ease-in-out) infinite;
-}
-
-@keyframes cmd-progress-slide {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(290%);
-  }
-}
-
-.cmdcard__head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  min-height: 44px;
-  padding: 0 var(--sp-4) 0 var(--sp-5);
-  border-bottom: 1px solid var(--line-subtle);
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-
-.cmdcard__cmd {
-  min-width: 0;
-  color: var(--text);
-}
-
-.cmdcard__prompt {
-  color: var(--text-3);
-  margin-right: var(--sp-2);
-  user-select: none;
-}
-
-.cmdcard__timer {
-  flex: none;
-  color: var(--accent-text);
-  font-size: var(--fs-1);
-}
-
+/* A command's output, shown while it runs and when it failed */
 .cmdcard__out {
-  margin: 0;
   max-height: 260px;
+  margin: 0;
   overflow: auto;
-  padding: var(--sp-4) var(--sp-5);
-  background: var(--inset);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-code);
-  line-height: var(--lh-code);
+  padding: 10px 12px;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: var(--text-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* File edit card */
-.editcard {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--inset);
+.cmdcard__stop {
+  justify-self: start;
 }
 
-.editcard__head {
+/* Changed files: one line of chips with their counts */
+.editcard {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-3);
-  min-height: 44px;
-  padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-5);
-  border-bottom: 1px solid var(--line-subtle);
-  background: var(--surface-2);
-  color: var(--text-3);
+  gap: 8px;
 }
 
-.path {
-  color: var(--text);
-  overflow-wrap: anywhere;
+.editcard__add,
+.editcard__del {
+  font-weight: 700;
+}
+
+.editcard__add {
+  color: var(--green);
+}
+
+.editcard__del {
+  color: var(--red);
+}
+
+.editcard__kind {
+  color: var(--ink-3);
+}
+
+.tool__row .editcard__add,
+.tool__row .editcard__del {
+  flex: none;
 }
 
 /* Todo list */
-.todo {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
 .todo__head {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
+  gap: 8px;
   min-height: 36px;
-  padding: 0 var(--sp-5);
-  border-bottom: 1px solid var(--line-subtle);
-  font-weight: var(--fw-medium);
+  padding: 0 10px;
+  color: var(--ink-2);
+  font: var(--text-small);
 }
 
-.todo__head .muted {
+.todo__count {
   margin-left: auto;
+  color: var(--ink-3);
+  font: var(--text-caption);
 }
 
 .todo__item {
   display: flex;
   align-items: flex-start;
-  gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-5);
-  border-bottom: 1px solid var(--line-subtle);
-  font-size: var(--fs-3);
-}
-
-.todo__item:last-child {
-  border-bottom: 0;
+  gap: 10px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: var(--radius-small);
+  color: var(--ink);
+  font: var(--text-small);
 }
 
 .todo__item[data-state="in_progress"] {
-  background: var(--accent-subtle);
+  background: var(--blue-tint);
 }
 
 .todo__check {
@@ -305,83 +241,72 @@
   flex: none;
   width: 16px;
   height: 16px;
-  margin-top: 3px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-xs);
+  margin-top: 2px;
+  border: 2px solid var(--line-2);
+  border-radius: 6px;
+}
+
+.todo__check .icon {
+  width: 12px;
+  height: 12px;
 }
 
 .todo__item[data-state="in_progress"] .todo__check {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 3px var(--accent-subtle);
+  border-color: var(--blue);
 }
 
 .todo__item[data-state="done"] .todo__check {
-  border-color: var(--success);
-  background: var(--success-subtle);
-  color: var(--success);
+  border-color: var(--green);
+  background: var(--green-tint);
+  color: var(--green);
 }
 
 .todo__item[data-state="done"] .todo__text {
-  color: var(--text-3);
+  color: var(--ink-3);
   text-decoration: line-through;
 }
 
-/* Subagent card */
-.subagent {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.subagent > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  min-height: 44px;
-  padding: 0 var(--sp-5);
-  cursor: pointer;
-  list-style: none;
-}
-
-.subagent > summary::-webkit-details-marker {
-  display: none;
-}
-
-.subagent > summary:hover {
-  background: var(--surface-3);
-}
-
-.subagent[open] > summary .tool__chev {
-  transform: rotate(90deg);
-}
-
+/* Subagent: a step that holds steps of its own */
 .subagent__name {
   flex: none;
-  font-weight: var(--fw-medium);
-  color: var(--text);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.subagent__what {
+  min-width: 0;
+  color: var(--ink-3);
 }
 
 .subagent__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-  margin: 0 var(--sp-5) var(--sp-5) var(--sp-8);
-  padding-left: var(--sp-5);
-  border-left: 1px solid var(--line-strong);
-  color: var(--text-2);
+  display: grid;
+  gap: 8px;
+  margin: 4px 10px 6px 18px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-2);
+  color: var(--ink-2);
+}
+
+/* A plan the agent proposes */
+.plan-card {
+  padding: 18px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+}
+
+.plan-card__title {
+  margin: 0 0 8px;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.plan-card .card__body {
+  padding: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cmdcard__progress::after {
-    animation: none;
-    width: 40%;
-  }
-}
-
-@media (max-width: 819px) {
-  .tool > summary,
-  .subagent > summary {
-    min-height: var(--h-touch);
+  .worklog .icon {
+    transition: none;
   }
 }
