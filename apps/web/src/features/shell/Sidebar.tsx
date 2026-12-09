@@ -377,7 +377,7 @@ export function Sidebar({
         providers={providers}
         cutoffPercent={preferences.teamDefaults?.usageCutoffPercent}
       />
-      <div className="rail-foot">
+      <div className={preferences.grokBotEnabled ? "rail-foot rail-foot--dense" : "rail-foot"}>
         <RailLink
           href="/workflows"
           icon="flow"
@@ -391,6 +391,9 @@ export function Sidebar({
           label="Councils"
           current={route.name === "council" || route.name === "councilRoom"}
         />
+        {preferences.grokBotEnabled && (
+          <RailLink href="/layers" icon="layers" label="Layers" current={route.name === "layers"} />
+        )}
         <RailLink href="/timers" icon="clock" label="Timers" current={route.name === "timers"} />
         <RailLink
           href="/usage"

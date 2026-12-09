@@ -6,6 +6,7 @@ import { CouncilList } from "@/features/council/CouncilList";
 import { CouncilRoom } from "@/features/council/CouncilRoom";
 import { GettingStarted } from "@/features/onboarding/GettingStarted";
 import { PairView } from "@/features/pair/PairView";
+import { LayersView } from "@/features/layers/LayersView";
 import { Link } from "@/features/routing/Link";
 import type { Route } from "@/features/routing/routes";
 import { SettingsView } from "@/features/settings/SettingsView";
@@ -57,6 +58,8 @@ export function RouteContent({
       return (
         <CouncilRoom key={route.councilId} councilId={route.councilId} onOpenPanel={onOpenPanel} />
       );
+    case "layers":
+      return <LayersView />;
     case "timers":
       return <TimersPage />;
     case "widget":
@@ -87,6 +90,7 @@ export function fillsOutlet(route: Route): boolean {
     route.name === "usage" ||
     route.name === "council" ||
     route.name === "councilRoom" ||
+    route.name === "layers" ||
     route.name === "timers" ||
     route.name === "settings"
   );

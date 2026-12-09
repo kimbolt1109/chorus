@@ -58,6 +58,7 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   usage: "Usage",
   council: "Councils",
   councilRoom: "Council",
+  layers: "Layers",
   timers: "Timers",
   widget: "Orb",
   settings: "Settings",
@@ -198,6 +199,9 @@ export function AppShell({
         break;
       case "usage":
         base = "Usage — Uriel";
+        break;
+      case "layers":
+        base = "Layers — Uriel";
         break;
       case "pair":
         base = "Pair device — Uriel";
