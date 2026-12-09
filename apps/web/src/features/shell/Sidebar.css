@@ -502,6 +502,15 @@
   transform: none;
 }
 
+/* The top bar's buttons sit at the top right of the window, so their tips open below, right-aligned. */
+.topbar .rail-tip {
+  bottom: auto;
+  top: calc(100% + 6px);
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 .rail-foot .rail-btn:first-child .rail-tip {
   left: 0;
   transform: none;

@@ -6,6 +6,8 @@
   position: relative;
   display: grid;
   height: 100dvh;
+  /* The frame is the window: hidden rail tips and tall routes never make the page itself scroll. */
+  overflow: clip;
   padding: 12px;
   background: var(--paper);
   --visible-sidebar: calc(var(--sidebar-w) + 16px);
