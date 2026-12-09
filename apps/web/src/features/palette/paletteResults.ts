@@ -33,6 +33,17 @@ interface MatchedResult extends PaletteResult {
 
 export type ModelSwitchHandler = (profileId: string, model: ModelSelection) => void;
 
+/** The palette draws this many model rows; typing still searches every model. */
+export const MODEL_ROW_LIMIT = 50;
+
+/** The rows to draw (the first `limit`, so the ranking is kept) and how many were left out. */
+export function capModelRows<T>(
+  rows: readonly T[],
+  limit: number = MODEL_ROW_LIMIT,
+): { shown: T[]; hidden: number } {
+  return { shown: rows.slice(0, limit), hidden: Math.max(0, rows.length - limit) };
+}
+
 const connectingWords = new Set([
   "a",
   "an",

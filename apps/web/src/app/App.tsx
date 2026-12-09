@@ -199,6 +199,16 @@ function Workspace() {
       shortcut: bindingForCommand("usage.open", preferences.keybindings) ?? undefined,
       run: openUsage,
     },
+    ...(preferences.grokBotEnabled
+      ? [
+          {
+            id: "layers",
+            title: "Go to Layers",
+            icon: "list",
+            run: () => navigate("/layers"),
+          } satisfies PaletteAction,
+        ]
+      : []),
     {
       id: "sidebar",
       title: "Toggle sidebar",
