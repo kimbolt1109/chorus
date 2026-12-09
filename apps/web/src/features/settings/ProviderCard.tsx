@@ -21,6 +21,8 @@ import {
 } from "./settingsModel";
 
 const BUILTIN_PROFILE_IDS = new Set(["claude", "codex", "agy"]);
+/** A long catalogue (OpenCode lists about 460 models) shows this many chips until asked for all. */
+const MODEL_CHIP_LIMIT = 12;
 
 const MODE_LABEL: Record<PermissionMode, string> = {
   plan: "Plan",
@@ -36,6 +38,7 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
   const toast = useToast();
   const [busy, setBusy] = useState<"probe" | "quota" | "save" | "remove" | "signin" | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [showAllModels, setShowAllModels] = useState(false);
   const profile = entry.profile;
   const [binaryDraft, setBinaryDraft] = useState(profile.binaryPath ?? "");
   const [launchArgsDraft, setLaunchArgsDraft] = useState((profile.launchArgs ?? []).join(" "));
@@ -207,20 +210,38 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
               </div>
             )}
             {entry.status && entry.status.models.length > 0 ? (
-              <div className="models">
-                {entry.status.models.map((model) => {
-                  const effortRange =
-                    model.efforts.length >= 2
-                      ? `${model.efforts[0]} to ${model.efforts.at(-1)}`
-                      : (model.efforts[0] ?? model.quotaPool);
-                  return (
-                    <span className="mchip" key={model.id}>
-                      <span>{model.group === undefined ? model.label || model.id : model.id}</span>
-                      {effortRange && <small>{effortRange}</small>}
-                    </span>
-                  );
-                })}
-              </div>
+              <>
+                <div className="models">
+                  {(showAllModels
+                    ? entry.status.models
+                    : entry.status.models.slice(0, MODEL_CHIP_LIMIT)
+                  ).map((model) => {
+                    const effortRange =
+                      model.efforts.length >= 2
+                        ? `${model.efforts[0]} to ${model.efforts.at(-1)}`
+                        : (model.efforts[0] ?? model.quotaPool);
+                    return (
+                      <span className="mchip" key={model.id}>
+                        <span>
+                          {model.group === undefined ? model.label || model.id : model.id}
+                        </span>
+                        {effortRange && <small>{effortRange}</small>}
+                      </span>
+                    );
+                  })}
+                </div>
+                {entry.status.models.length > MODEL_CHIP_LIMIT && (
+                  <Button
+                    variant="ghost"
+                    size="mini"
+                    onClick={() => setShowAllModels((open) => !open)}
+                  >
+                    {showAllModels
+                      ? "Show fewer models"
+                      : `Show all ${entry.status.models.length} models`}
+                  </Button>
+                )}
+              </>
             ) : (
               <p className="faint">No models discovered yet. Run Check to inspect this CLI.</p>
             )}

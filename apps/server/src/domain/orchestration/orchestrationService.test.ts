@@ -223,6 +223,25 @@ describe("OrchestrationService", () => {
     store.close();
   });
 
+  it("leaves the development replay provider out of the connectors", () => {
+    providers.push(
+      makeProvider({ id: "replay", kind: "replay", label: "Replay (dev)" }, { planMode: true }),
+    );
+
+    const snapshot = service.getTopologySnapshot();
+
+    expect(snapshot.connectedConnectors.map((connector) => connector.profileId)).toEqual([
+      "claude",
+      "qwen",
+      "hermes",
+      "tui-aider",
+      "opencode",
+    ]);
+    expect(snapshot.layers.find((layer) => layer.layer === "connector")?.detail).toBe(
+      "3/5 connector(s) ready",
+    );
+  });
+
   it("computes live 4-layer topology snapshots from providers and active work", () => {
     store.transaction((tx) => {
       tx.putProject(aProject({ id: "proj-1", path: "C:/repo" }));

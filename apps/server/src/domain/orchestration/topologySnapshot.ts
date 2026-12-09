@@ -34,14 +34,17 @@ export function buildTopologySnapshot(
   const activeWorkflows = store.listWorkflowRuns({ activeOnly: true });
   const threads = store.listThreads({ includeArchived: false });
 
-  const connectedConnectors = entries.map((entry) => ({
-    profileId: entry.profile.id,
-    label: entry.profile.label,
-    kind: entry.profile.kind,
-    sprite: dotSpriteForProfile(entry.profile).sprite,
-    connected: isProviderConnected(entry),
-    readOnlyCapable: entry.capabilities.permissionModes.includes("plan"),
-  }));
+  // The replay provider is a development fixture, not a tool the owner connects.
+  const connectedConnectors = entries
+    .filter((entry) => entry.profile.kind !== "replay")
+    .map((entry) => ({
+      profileId: entry.profile.id,
+      label: entry.profile.label,
+      kind: entry.profile.kind,
+      sprite: dotSpriteForProfile(entry.profile).sprite,
+      connected: isProviderConnected(entry),
+      readOnlyCapable: entry.capabilities.permissionModes.includes("plan"),
+    }));
   const connectedCount = connectedConnectors.filter((c) => c.connected).length;
 
   let activeTasks = 0;

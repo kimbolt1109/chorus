@@ -352,6 +352,37 @@ describe("SettingsView", () => {
     }
   });
 
+  it("shows a dozen model chips of a long catalogue until asked for all of them", async () => {
+    const [claude, codex] = makeProviders();
+    const long: ProviderEntry = {
+      ...claude!,
+      profile: { ...claude!.profile, id: "long", label: "Long list" },
+      status: {
+        ...claude!.status!,
+        profileId: "long",
+        models: Array.from({ length: 30 }, (_, index) => ({
+          id: `model-${index + 1}`,
+          label: `model-${index + 1}`,
+          efforts: [],
+          quotaPool: null,
+        })),
+      },
+    };
+    const { user, client } = await mountSettings({ providers: [claude!, codex!, long] });
+    try {
+      const card = screen.getByRole("article", { name: "Long list" });
+      expect(card.querySelectorAll(".mchip")).toHaveLength(12);
+
+      await user.click(within(card).getByRole("button", { name: "Show all 30 models" }));
+      expect(card.querySelectorAll(".mchip")).toHaveLength(30);
+
+      await user.click(within(card).getByRole("button", { name: "Show fewer models" }));
+      expect(card.querySelectorAll(".mchip")).toHaveLength(12);
+    } finally {
+      client.close();
+    }
+  });
+
   it("supports 6-tier RoutingTableEditor reorder, add, and remove with single-item protection", async () => {
     const prefs = makePreferences();
     const { user, frames, socket, client } = await mountSettings({ prefs });
