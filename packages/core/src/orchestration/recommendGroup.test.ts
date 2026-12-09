@@ -194,6 +194,15 @@ describe("recommendGroup", () => {
     expect(group.policy.reviewIsolation).toBe("native_only");
   });
 
+  it("keeps the reviewer's provider from also supplying the second builder when a third exists", () => {
+    const agy = entry({ id: "agy", label: "Antigravity", models: [model("gemini-4-neon-high")] });
+    const group = groupOf(recommendGroup({ providers: [claude(), codex(), agy] }));
+
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).toContain("reviewer");
+    expect(seatsOf(group, "codex", "gpt-6.2-sol")).not.toContain("builder");
+    expect(seatsOf(group, "agy", "gemini-4-neon-high")).toContain("builder");
+  });
+
   it("puts the provider with the better track record in the lead seat", () => {
     const result = recommendGroup({
       providers: [claude(), codex()],

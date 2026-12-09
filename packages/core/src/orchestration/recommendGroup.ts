@@ -98,7 +98,13 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
   notes.push(`Lead and builder: ${describe(lead)}, the strongest connected model.`);
 
   const otherProviders = providerIds.filter((id) => id !== leadProvider);
-  const second = firstBest(candidates, otherProviders, ["heavy", "standard"]);
+  const reviewer = pickReviewer(candidates, otherProviders);
+  // With a third provider the second builder comes from outside the reviewer's, so the provider
+  // that reviews a task is not the one that built it; with only two they cannot be kept apart.
+  const apartFromReviewer = otherProviders.filter((id) => id !== reviewer?.entry.profile.id);
+  const second =
+    firstBest(candidates, apartFromReviewer, ["heavy", "standard"]) ??
+    firstBest(candidates, otherProviders, ["heavy", "standard"]);
   if (second !== null) {
     add(second, "builder");
     notes.push(`Builder on a second provider: ${describe(second)}.`);
@@ -110,7 +116,6 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
     notes.push(`Easy tasks: ${describe(cheap)}, a light model.`);
   }
 
-  const reviewer = pickReviewer(candidates, otherProviders);
   let reviewIsolation: "native_only" | "allow_isolated" = "allow_isolated";
   if (reviewer === null) {
     notes.push("Connect a second provider so a different model can review the work.");

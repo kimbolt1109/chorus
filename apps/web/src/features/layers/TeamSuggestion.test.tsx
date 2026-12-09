@@ -100,9 +100,11 @@ describe("Suggest a team", () => {
     const codex = rows.find(
       (row) => within(row).queryByText("gpt-6.2-sol") !== null,
     ) as HTMLElement;
-    for (const seat of ["Builder", "Reviewer", "Judge", "Voice"]) {
+    for (const seat of ["Reviewer", "Judge", "Voice"]) {
       expect(within(codex).getByText(seat)).toBeTruthy();
     }
+    // A third provider builds, so the provider that reviews is not also a builder.
+    expect(within(codex).queryByText("Builder")).toBeNull();
 
     const why = within(card).getByRole("list", { name: "Why this team" });
     expect(within(why).getAllByRole("listitem").length).toBeGreaterThanOrEqual(4);
