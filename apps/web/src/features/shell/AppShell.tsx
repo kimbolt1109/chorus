@@ -51,6 +51,8 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   team: "Team run",
   workflows: "Workflows",
   usage: "Usage",
+  timers: "Timers",
+  widget: "Orb",
   settings: "Settings",
   pair: "Pair device",
   components: "Components",

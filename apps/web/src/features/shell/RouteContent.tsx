@@ -9,6 +9,8 @@ import type { Route } from "@/features/routing/routes";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { TeamView } from "@/features/team/TeamView";
 import { ThreadView } from "@/features/thread/ThreadView";
+import { TimersPage } from "@/features/timers/TimersPage";
+import { WidgetPage } from "@/features/timers/WidgetPage";
 import { UsageView } from "@/features/usage/UsageView";
 import { EmptyState } from "@/ui/display/EmptyState";
 
@@ -47,6 +49,10 @@ export function RouteContent({
       return <AutomationView tab={route.tab} />;
     case "usage":
       return <UsageView />;
+    case "timers":
+      return <TimersPage />;
+    case "widget":
+      return <WidgetPage />;
     case "settings":
       return <SettingsView section={route.section} />;
     case "pair":
@@ -71,6 +77,7 @@ export function fillsOutlet(route: Route): boolean {
     route.name === "team" ||
     route.name === "workflows" ||
     route.name === "usage" ||
+    route.name === "timers" ||
     route.name === "settings"
   );
 }

@@ -1,0 +1,172 @@
+/* Timers page: the lists on the left, the new-timer form 440 wide on the right (LEDGER, Frame). */
+
+.tm-scroll {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tm-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  width: min(1000px, 100%);
+  margin: 0 auto;
+  padding: 12px 8px 96px;
+}
+
+.tm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 8px 0 4px;
+}
+
+.tm-title {
+  margin-right: 6px;
+  font: var(--text-title-2);
+  letter-spacing: -0.01em;
+}
+
+.tm-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  align-items: start;
+  gap: 16px;
+}
+
+.tm-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.tm-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 20px 20px 12px;
+}
+
+.tm-block__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.tm-empty {
+  padding: 4px 0 14px;
+  color: var(--ink-3);
+  font: 500 14px/20px var(--font-sans);
+}
+
+/* A timer in a list: ring, then time + state + actions, message, and the sub line or the results */
+.tm-titem {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px 14px;
+  padding: 14px 0;
+}
+
+.tm-titem + .tm-titem {
+  border-top: 1px solid var(--line);
+}
+
+.tm-titem__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+}
+
+.tm-titem__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.tm-titem__msg {
+  display: -webkit-box;
+  overflow: hidden;
+  font: 700 15px/22px var(--font-sans);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.tm-titem .tm-steps {
+  grid-column: 2;
+}
+
+/* The new-timer form */
+.tm-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: 20px;
+}
+
+.tm-form__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font: var(--text-title-3);
+  letter-spacing: -0.01em;
+}
+
+.tm-form__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* An error that blocks the page, and the inline "cancel all" question */
+.tm-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--warning-tint);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.tm-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.tm-confirm__ask {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+@media (max-width: 1023px) {
+  .tm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .tm-block {
+    padding: 16px 16px 8px;
+  }
+
+  .tm-form {
+    padding: 16px;
+  }
+}

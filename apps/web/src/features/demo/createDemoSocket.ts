@@ -5,6 +5,7 @@ import { createMemoryTransport } from "@/lib/rpc/memoryTransport";
 
 import { createDemoData } from "./demoData";
 import { demoThreadSnapshot } from "./demoThread";
+import { demoTimersCall } from "./demoTimers";
 import { demoUsageHistory } from "./demoUsage";
 
 export function createDemoSocket() {
@@ -254,7 +255,7 @@ function demoCall(method: string, params: unknown, state: DemoState): unknown | 
     case "maintenance.stopChild":
       return { ok: true };
     default:
-      return undefined;
+      return demoTimersCall(method, args, state.shell);
   }
 }
 
