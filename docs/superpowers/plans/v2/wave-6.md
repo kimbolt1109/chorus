@@ -20,7 +20,7 @@
 - Keep every accessible name that an e2e test or unit test uses unless the task changes it; if a
   test asserted old structure that this port intentionally replaces, update the test and say so.
 - Visual check (required): run the web app in demo mode (`pnpm --filter @chorus/web exec vite
-  --port <free port>` and open `/?demo` plus your route with `?demo`), capture 1440x900 screenshots
+--port <free port>` and open `/?demo` plus your route with `?demo`), capture 1440x900 screenshots
   in light and dark with Playwright from a script outside the repo (for example in `%TEMP%`), put
   them next to the matching prototype shot, and fix differences until they match. Save your final
   shots in `docs/design/v2/shots/app/<page>-<theme>.png` and list them in your report.

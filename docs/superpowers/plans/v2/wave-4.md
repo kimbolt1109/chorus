@@ -122,8 +122,8 @@ create `apps/server/src/infrastructure/persistence/sqliteCouncilStore.ts` (+ int
 Ports are in `apps/server/src/domain/council/councilPorts.ts` (already merged; do not change them).
 
 1. Migration 7: `councils (id TEXT PRIMARY KEY, project_id TEXT, state_json TEXT NOT NULL,
-   created_at TEXT NOT NULL, updated_at TEXT NOT NULL)` and `council_events (council_id TEXT NOT NULL,
-   seq INTEGER NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (council_id, seq))`. Pin migration
+created_at TEXT NOT NULL, updated_at TEXT NOT NULL)` and `council_events (council_id TEXT NOT NULL,
+seq INTEGER NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (council_id, seq))`. Pin migration
    tests the way `ba56e08` did (no `MIGRATIONS.slice(0, -1)`).
 2. `SqliteCouncilStore implements CouncilStore`: `appendEvent` writes the event and the new state in
    one transaction; `listCouncils(projectId?)` newest first; states parse through `CouncilSchema`.

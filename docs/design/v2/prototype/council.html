@@ -82,7 +82,6 @@
                 <button class="btn btn--secondary btn--mini" data-when="running">Cancel</button>
               </div>
 
-
               <section class="card decision" data-when="decided" aria-labelledby="decision-h">
                 <div class="decision__main">
                   <h2 class="eyebrow" id="decision-h">Chair's decision</h2>
@@ -283,7 +282,9 @@
               <section class="section" aria-labelledby="cross-h">
                 <h2 class="section__head" id="cross-h">
                   Cross-check
-                  <span class="section__count">Each voice ranked the others without seeing names</span>
+                  <span class="section__count"
+                    >Each voice ranked the others without seeing names</span
+                  >
                 </h2>
                 <div class="card">
                   <div class="item">
@@ -336,7 +337,9 @@
                         Answer B passed with 91 of 100
                       </div>
                       <div class="item__title" data-when="running">Checking answer B</div>
-                      <div class="item__sub">DeepSeek V4.1 Flash, the verifier, read it against 3 checks</div>
+                      <div class="item__sub">
+                        DeepSeek V4.1 Flash, the verifier, read it against 3 checks
+                      </div>
                     </div>
                     <span class="chip chip--ok" data-when="decided">Passed</span>
                     <span class="chip chip--blue" data-when="running">2 of 3 checked</span>
@@ -362,7 +365,9 @@
                     <span></span>
                   </div>
                   <div class="item">
-                    <span class="voice voice--ok" data-when="decided"><i data-icon="check"></i></span>
+                    <span class="voice voice--ok" data-when="decided"
+                      ><i data-icon="check"></i
+                    ></span>
                     <span class="voice voice--group" data-when="running"
                       ><i data-icon="clock"></i
                     ></span>
@@ -386,12 +391,8 @@
                 Ask the same voices a follow-up. They will see this decision.
               </div>
               <div class="composer__row">
-                <button class="pill-select">
-                  Fugu<i data-icon="down" data-size="sm"></i>
-                </button>
-                <button class="pill-select">
-                  Balanced<i data-icon="down" data-size="sm"></i>
-                </button>
+                <button class="pill-select">Fugu<i data-icon="down" data-size="sm"></i></button>
+                <button class="pill-select">Balanced<i data-icon="down" data-size="sm"></i></button>
                 <span class="spacer"></span>
                 <button class="btn btn--primary btn--mini">
                   Send<i data-icon="up" data-size="sm"></i>
@@ -405,7 +406,14 @@
 
     <!-- New council: the sheet state (?sheet=new). -->
     <div class="scrim" id="scrim" hidden></div>
-    <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-h" hidden>
+    <section
+      class="sheet"
+      id="sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sheet-h"
+      hidden
+    >
       <header class="sheet__head">
         <h2 class="thread__title" id="sheet-h">New council</h2>
         <button class="icon-btn" aria-label="Close" data-close>
@@ -415,8 +423,7 @@
       <div class="field">
         <label class="field__label" for="q">Question</label>
         <textarea class="input input--area" id="q">
-Should the event store move to WAL mode? Writes stall for about 400 ms during compaction, and the nightly job copies the database file for backup.</textarea
-        >
+Should the event store move to WAL mode? Writes stall for about 400 ms during compaction, and the nightly job copies the database file for backup.</textarea>
       </div>
       <div class="field">
         <span class="field__label">Context</span>
@@ -435,8 +442,8 @@ Should the event store move to WAL mode? Writes stall for about 400 ms during co
           <button class="seg__item" aria-pressed="true" data-format="fugu">Fugu</button>
         </div>
         <p class="field__hint" id="format-hint">
-          Splits the question, collects blind answers, cross-checks them, verifies the best one, then
-          the chair decides.
+          Splits the question, collects blind answers, cross-checks them, verifies the best one,
+          then the chair decides.
         </p>
       </div>
       <div class="field">
@@ -446,7 +453,9 @@ Should the event store move to WAL mode? Writes stall for about 400 ms during co
             <span class="check check--radio"><i data-icon="check"></i></span>
             <span class="pick__body">
               <span class="pick__title">Balanced</span>
-              <span class="pick__sub">Chair Claude Opus 5.5 · 3 voices · verifier DeepSeek V4.1 Flash</span>
+              <span class="pick__sub"
+                >Chair Claude Opus 5.5 · 3 voices · verifier DeepSeek V4.1 Flash</span
+              >
             </span>
             <span class="chip chip--ok">Ready</span>
           </button>

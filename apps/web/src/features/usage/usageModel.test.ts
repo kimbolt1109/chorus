@@ -12,7 +12,7 @@ import {
 } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { createDemoData } from "../demo/demoData";
+import { createDemoData } from "@/features/demo/demoData";
 
 import {
   chartLabels,

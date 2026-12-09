@@ -1,7 +1,7 @@
 import { UsageSummarySchema, type UsageSummaryRange } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { demoUsageRange, demoUsageSummary } from "../demo/demoUsage";
+import { demoUsageRange, demoUsageSummary } from "@/features/demo/demoUsage";
 
 const RANGES: readonly UsageSummaryRange[] = ["today", "7d", "30d", "90d", "all"];
 
