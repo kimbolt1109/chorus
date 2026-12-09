@@ -16,6 +16,13 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import type { TeamBridge } from "./teamBridge.js";
 import {
+  completeWithChanges,
+  NOOP_HANDOFF_RECORDER,
+  readOnlyHandoff,
+  workerHandoff,
+  type ChangeScope,
+} from "./teamHandoffs.js";
+import {
   resolveSoloAssignee,
   resolveVariantActions,
   TeamJudgeRunner,
@@ -24,6 +31,7 @@ import {
 } from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import { TeamPipelineRunner } from "./teamPipelineRunner.js";
+import type { HandoffRecorderPort } from "./teamPorts.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
@@ -36,6 +44,8 @@ export interface TeamWorkerRunnerDeps {
   bridge: TeamBridge;
   pool: TeamSessionPool;
   getGlobalActiveSessions: () => Record<string, number>;
+  /** Records each dispatch as a GrokBot handoff; omitted means nothing is recorded. */
+  handoffs?: HandoffRecorderPort;
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
@@ -46,8 +56,10 @@ export class TeamWorkerRunner {
   private readonly variants = new Map<string, VariantTracker>();
   private readonly judges: TeamJudgeRunner;
   private readonly pipeline: TeamPipelineRunner;
+  private readonly handoffs: HandoffRecorderPort;
 
   constructor(private readonly deps: TeamWorkerRunnerDeps) {
+    this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
     this.judges = new TeamJudgeRunner({
       persistence: deps.persistence,
       threads: deps.threads,
@@ -57,6 +69,7 @@ export class TeamWorkerRunner {
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
       runImplementer: (run, project, task, assignee, opts) =>
         this.runImplementer(run, project, task, assignee, opts),
+      handoffs: this.handoffs,
     });
     this.pipeline = new TeamPipelineRunner({
       persistence: deps.persistence,
@@ -66,6 +79,7 @@ export class TeamWorkerRunner {
       bridge: deps.bridge,
       pool: deps.pool,
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
+      handoffs: this.handoffs,
     });
   }
 
@@ -192,6 +206,8 @@ export class TeamWorkerRunner {
     assignee: ModelRef,
     opts: ImplementerRequest,
   ): Promise<void> {
+    const handoff = this.handoffs.open(workerHandoff(task, assignee, opts.title));
+    let scope: ChangeScope | null = null;
     try {
       const worktree = await this.deps.pool.createWorkerWorktree(
         run,
@@ -204,6 +220,7 @@ export class TeamWorkerRunner {
         await this.deps.pool.removeWorktreeSafely(project.path, worktree.path);
         return;
       }
+      scope = { cwd: worktree.path, ref: worktree.baseRef };
       const opened = this.deps.pool.openAgentThread({
         runId: run.id,
         projectId: project.id,
@@ -256,6 +273,8 @@ export class TeamWorkerRunner {
           `${opts.failPrefix} failed: ${describeError(error)}`,
         );
       }
+    } finally {
+      await completeWithChanges(handoff, this.deps.git, scope);
     }
   }
 
@@ -272,6 +291,17 @@ export class TeamWorkerRunner {
     if (variant === null) return;
     const isProposal = variant.mode === "proposal";
     const label = String.fromCharCode(65 + variant.index);
+    const handoff = this.handoffs.open(
+      isProposal
+        ? readOnlyHandoff(
+            task,
+            action.assignee,
+            "thinker",
+            `Proposal ${label}: ${task.planned.title}`,
+          )
+        : workerHandoff(task, action.assignee, `Attempt ${label}: ${task.planned.title}`),
+    );
+    let scope: ChangeScope | null = null;
     let threadId: string | null = null;
     let worktreePath: string | null = null;
     try {
@@ -290,6 +320,7 @@ export class TeamWorkerRunner {
           await this.deps.pool.removeWorktreeSafely(project.path, worktreePath);
         return;
       }
+      if (worktree !== null) scope = { cwd: worktree.path, ref: worktree.baseRef };
       const opened = this.deps.pool.openAgentThread({
         runId: run.id,
         projectId: project.id,
@@ -320,6 +351,7 @@ export class TeamWorkerRunner {
         }
         await this.deps.pool.closeThread(opened.thread.id);
         if (worktreePath !== null) {
+          scope = null;
           await this.deps.pool.removeWorktreeSafely(project.path, worktreePath);
         }
         return;
@@ -351,8 +383,11 @@ export class TeamWorkerRunner {
       tracker.errors.push(`${label}: ${describeError(error)}`);
       if (threadId !== null) await this.deps.pool.closeThread(threadId);
       if (worktreePath !== null) {
+        scope = null;
         await this.deps.pool.removeWorktreeSafely(project.path, worktreePath);
       }
+    } finally {
+      await completeWithChanges(handoff, this.deps.git, scope);
     }
   }
 

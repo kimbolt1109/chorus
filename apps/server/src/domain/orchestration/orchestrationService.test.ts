@@ -12,7 +12,10 @@ import {
 } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
+import {
+  OrchestrationService,
+  RECENT_HANDOFF_LIMIT,
+} from "@/domain/orchestration/orchestrationService.js";
 import type { Store } from "@/domain/persistence/store.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { aProject, aRun, aThread } from "@tests/support/entities.js";
@@ -422,6 +425,137 @@ describe("OrchestrationService", () => {
     ]);
     expect(completed.id).toBe(scoped.id);
     expect(service.listHandoffs()).toEqual([]);
+  });
+
+  describe("GrokBot switch and finished handoffs", () => {
+    function setGrokBot(enabled: boolean): void {
+      store.transaction((tx) => {
+        tx.setValue("preferences", { ...DEFAULT_PREFERENCES, grokBotEnabled: enabled });
+      });
+    }
+
+    function openCoderHandoff(objective: string) {
+      return service.recordHandoff({
+        fromLayer: "chief",
+        toLayer: "specialist",
+        fromRole: "chief",
+        toRole: "coder",
+        assignee: { profileId: "qwen", model: "qwen3-coder-plus" },
+        objective,
+        writeBoundary: { mode: "isolated_worktree", allowedPaths: [], forbiddenPaths: [".git/"] },
+      });
+    }
+
+    it("is on by default and reports itself enabled with no recent handoffs", () => {
+      expect(service.isEnabled()).toBe(true);
+      const snapshot = service.getTopologySnapshot();
+      expect(snapshot.enabled).toBe(true);
+      expect(snapshot.recentHandoffs).toEqual([]);
+      expect(snapshot.layers).toHaveLength(4);
+    });
+
+    it("returns an empty snapshot and records nothing while GrokBot is off", () => {
+      const live = openCoderHandoff("Built before the switch");
+      setGrokBot(false);
+
+      expect(service.isEnabled()).toBe(false);
+      expect(service.getTopologySnapshot()).toEqual({
+        enabled: false,
+        layers: [],
+        activeHandoffs: [],
+        connectedConnectors: [],
+        recentHandoffs: [],
+      });
+
+      const ignored = openCoderHandoff("Dropped while off");
+      expect(ignored.objective).toBe("Dropped while off");
+      expect(service.listHandoffs().map((h) => h.id)).toEqual([live.id]);
+
+      expect(service.completeHandoff(live.id, ["packages/core/src/index.ts"])).toEqual(live);
+      expect(service.listHandoffs().map((h) => h.id)).toEqual([live.id]);
+      expect(service.listRecentHandoffs()).toEqual([]);
+    });
+
+    it("drops an open handoff without recording it when GrokBot is switched off mid-run", () => {
+      const live = openCoderHandoff("Open when the switch flips");
+      setGrokBot(false);
+      expect(service.finishHandoff(live.id, [])).toBeNull();
+      expect(service.listHandoffs()).toEqual([]);
+      expect(service.listRecentHandoffs()).toEqual([]);
+    });
+
+    it("resumes recording once GrokBot is switched back on", () => {
+      setGrokBot(false);
+      openCoderHandoff("Ignored");
+      setGrokBot(true);
+      const live = openCoderHandoff("Recorded");
+      expect(service.getTopologySnapshot().activeHandoffs.map((h) => h.id)).toEqual([live.id]);
+    });
+
+    it("records boundary violations on the finished handoff instead of throwing", () => {
+      const reviewer = service.recordHandoff({
+        fromLayer: "chief",
+        toLayer: "specialist",
+        fromRole: "chief",
+        toRole: "verifier",
+        objective: "Review the change",
+        writeBoundary: { mode: "read_only", allowedPaths: [], forbiddenPaths: [] },
+      });
+
+      const finished = service.finishHandoff(reviewer.id, ["apps\\server\\notes.md"]);
+
+      expect(finished?.handoff.id).toBe(reviewer.id);
+      expect(finished?.completedAt).toBe("2026-12-09T02:30:00.000Z");
+      expect(finished?.violations).toEqual([{ path: "apps/server/notes.md", reason: "read_only" }]);
+      expect(service.listHandoffs()).toEqual([]);
+      const snapshot = service.getTopologySnapshot();
+      expect(snapshot.activeHandoffs).toEqual([]);
+      expect(snapshot.recentHandoffs).toEqual([finished]);
+    });
+
+    it("records a clean finished handoff when the specialist stayed inside its boundary", () => {
+      const coder = openCoderHandoff("Edit in the worktree");
+      const finished = service.finishHandoff(coder.id, ["apps/server/src/a.ts"]);
+      expect(finished?.violations).toEqual([]);
+
+      const forbidden = openCoderHandoff("Touch git internals");
+      expect(service.finishHandoff(forbidden.id, [".git/config"])?.violations).toEqual([
+        { path: ".git/config", reason: "forbidden" },
+      ]);
+    });
+
+    it("lists a handoff finished through completeHandoff as clean", () => {
+      const coder = openCoderHandoff("Edit in the worktree");
+      service.completeHandoff(coder.id, ["apps/server/src/a.ts"]);
+      const [recent] = service.listRecentHandoffs();
+      expect(recent?.handoff.id).toBe(coder.id);
+      expect(recent?.violations).toEqual([]);
+    });
+
+    it("returns null for an unknown handoff id", () => {
+      expect(service.finishHandoff("missing", ["a.ts"])).toBeNull();
+      expect(service.listRecentHandoffs()).toEqual([]);
+    });
+
+    it("keeps the 20 newest finished handoffs, newest first", () => {
+      for (let i = 1; i <= 25; i += 1) {
+        const handoff = openCoderHandoff(`Task ${i}`);
+        service.finishHandoff(handoff.id, []);
+      }
+      const recent = service.listRecentHandoffs();
+      expect(recent).toHaveLength(RECENT_HANDOFF_LIMIT);
+      expect(recent[0]?.handoff.objective).toBe("Task 25");
+      expect(recent.at(-1)?.handoff.objective).toBe("Task 6");
+    });
+
+    it("discards every active handoff but keeps the finished ones", () => {
+      const done = openCoderHandoff("Finished");
+      service.finishHandoff(done.id, []);
+      openCoderHandoff("Orphaned");
+      service.discardActiveHandoffs();
+      expect(service.listHandoffs()).toEqual([]);
+      expect(service.listRecentHandoffs()).toHaveLength(1);
+    });
   });
 
   it("manages saved Groups (save/list/delete/defaultGroup/compile/readiness)", () => {

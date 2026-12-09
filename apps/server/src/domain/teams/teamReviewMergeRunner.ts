@@ -18,8 +18,16 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import type { TeamBridge } from "./teamBridge.js";
+import {
+  completeWithChanges,
+  NOOP_HANDOFF_RECORDER,
+  readOnlyHandoff,
+  workerHandoff,
+  type ChangeScope,
+} from "./teamHandoffs.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { TeamPersistence } from "./teamPersistence.js";
+import type { HandoffRecorderPort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -32,6 +40,8 @@ export interface TeamReviewMergeRunnerDeps {
   integration: TeamIntegration;
   pool: TeamSessionPool;
   logger?: Logger;
+  /** Records each reviewer and fix turn as a GrokBot handoff; omitted means nothing is recorded. */
+  handoffs?: HandoffRecorderPort;
 }
 
 type StartReviewsAction = Extract<TeamAction, { type: "start_reviews" }>;
@@ -39,9 +49,11 @@ type StartReviewsAction = Extract<TeamAction, { type: "start_reviews" }>;
 /** Executes review rounds, worker fix turns (`send_back`), and task branch merges. */
 export class TeamReviewMergeRunner {
   private readonly logger: Logger;
+  private readonly handoffs: HandoffRecorderPort;
 
   constructor(private readonly deps: TeamReviewMergeRunnerDeps) {
     this.logger = deps.logger ?? getLogger("teams.reviewMerge");
+    this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
   }
 
   dispatchReviews(
@@ -167,6 +179,14 @@ export class TeamReviewMergeRunner {
       const errors: string[] = [];
       await Promise.all(
         action.reviewers.map(async (reviewer, index) => {
+          const handoff = this.handoffs.open(
+            readOnlyHandoff(
+              task,
+              reviewer.ref,
+              "verifier",
+              `Review round ${action.round}: ${task.planned.title}`,
+            ),
+          );
           let threadId: string | null = null;
           try {
             const thread = this.deps.threads.createTeamThread({
@@ -229,6 +249,12 @@ export class TeamReviewMergeRunner {
           } finally {
             releaseSlot(index);
             if (threadId !== null) await this.deps.pool.closeThread(threadId);
+            // The worker committed before review, so a dirty worktree now is the reviewers' doing.
+            await completeWithChanges(
+              handoff,
+              this.deps.git,
+              reviewWorktree === null ? null : { cwd: reviewWorktree.path, ref: "HEAD" },
+            );
           }
         }),
       );
@@ -282,8 +308,19 @@ export class TeamReviewMergeRunner {
     issues: ReviewIssue[],
     signal: AbortSignal,
   ): Promise<void> {
+    const handoff = this.handoffs.open(
+      workerHandoff(
+        task,
+        task.assignee,
+        `Fix review round ${task.reviewRound}: ${task.planned.title}`,
+      ),
+    );
+    let scope: ChangeScope | null = null;
     try {
       const workerThread = this.deps.store.getThread(threadId);
+      if (workerThread?.worktree != null) {
+        scope = { cwd: workerThread.worktree.path, ref: workerThread.worktree.baseRef };
+      }
       const mcp = this.deps.pool.mcpForThread({
         runId: run.id,
         taskId: task.id,
@@ -332,6 +369,8 @@ export class TeamReviewMergeRunner {
       if (!signal.aborted) {
         this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${describeError(error)}`);
       }
+    } finally {
+      await completeWithChanges(handoff, this.deps.git, scope);
     }
   }
 

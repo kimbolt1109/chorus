@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  CompletedHandoffSchema,
   compileGroup,
   computeModelScorecard,
   DEFAULT_PREFERENCES,
@@ -11,6 +12,7 @@ import {
   PreferencesSchema,
   TypedHandoffSchema,
   ValidationError,
+  type CompletedHandoff,
   type Group,
   type GroupReadiness,
   type HandoffBudget,
@@ -32,8 +34,12 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { buildTopologySnapshot } from "./topologySnapshot.js";
 
 export const ORCHESTRATION_HANDOFFS_KEY = "orchestration.handoffs";
+export const ORCHESTRATION_RECENT_KEY = "orchestration.recentHandoffs";
+/** How many finished handoffs the service keeps, newest first. */
+export const RECENT_HANDOFF_LIMIT = 20;
 const PREFERENCES_KEY = "preferences";
 const HANDOFFS_SCHEMA = z.array(TypedHandoffSchema);
+const RECENT_HANDOFFS_SCHEMA = z.array(CompletedHandoffSchema);
 
 export interface OrchestrationServiceDeps {
   store: Store;
@@ -92,8 +98,32 @@ export class OrchestrationService {
     this.logger = deps.logger ?? getLogger("orchestration.service");
   }
 
+  /** False when the user turned GrokBot off in Settings; every recording call then does nothing. */
+  isEnabled(): boolean {
+    return this.readPreferences().grokBotEnabled;
+  }
+
   getTopologySnapshot(): OrchestrationTopologySnapshot {
-    return buildTopologySnapshot(this.store, this.providers.listEntries(), this.listHandoffs());
+    if (!this.isEnabled()) {
+      return {
+        enabled: false,
+        layers: [],
+        activeHandoffs: [],
+        connectedConnectors: [],
+        recentHandoffs: [],
+      };
+    }
+    return buildTopologySnapshot(
+      this.store,
+      this.providers.listEntries(),
+      this.listHandoffs(),
+      this.listRecentHandoffs(),
+    );
+  }
+
+  /** The latest finished handoffs, newest first. */
+  listRecentHandoffs(): CompletedHandoff[] {
+    return this.store.getValue(ORCHESTRATION_RECENT_KEY, RECENT_HANDOFFS_SCHEMA) ?? [];
   }
 
   listHandoffs(): TypedHandoff[] {
@@ -104,8 +134,9 @@ export class OrchestrationService {
     return this.listHandoffs().find((h) => h.id === handoffId) ?? null;
   }
 
+  /** With GrokBot off this returns the handoff it would have recorded and stores nothing. */
   recordHandoff(input: RecordHandoffInput): TypedHandoff {
-    const candidate = {
+    const candidate: TypedHandoff = {
       id: input.id ?? this.newId(),
       fromLayer: input.fromLayer,
       toLayer: input.toLayer,
@@ -123,6 +154,7 @@ export class OrchestrationService {
       },
       createdAt: input.createdAt ?? this.clock(),
     };
+    if (!this.isEnabled()) return candidate;
 
     const parsed = TypedHandoffSchema.safeParse(candidate);
     if (!parsed.success) {
@@ -156,19 +188,53 @@ export class OrchestrationService {
     assertWriteBoundary(handoff.writeBoundary, touchedPaths);
   }
 
+  /**
+   * Completes a handoff and throws `ValidationError` when `touchedPaths` break its write boundary,
+   * leaving it active. With GrokBot off it changes nothing and returns the stored handoff.
+   */
   completeHandoff(handoffId: string, touchedPaths: readonly string[] = []): TypedHandoff {
     const handoff = this.requireHandoff(handoffId);
+    if (!this.isEnabled()) return handoff;
     if (touchedPaths.length > 0) {
       assertWriteBoundary(handoff.writeBoundary, touchedPaths);
     }
-    this.store.transaction((tx) => {
-      const existing = tx.getValue(ORCHESTRATION_HANDOFFS_KEY, HANDOFFS_SCHEMA) ?? [];
+    this.finishHandoff(handoffId, touchedPaths);
+    return handoff;
+  }
+
+  /**
+   * Completes a handoff for the team engine: boundary violations are recorded on the finished
+   * handoff, never thrown. Returns null for an unknown id or when GrokBot is off; in the off case an
+   * active handoff opened before the switch is still dropped, so a toggle never strands one.
+   */
+  finishHandoff(handoffId: string, touchedPaths: readonly string[] = []): CompletedHandoff | null {
+    const enabled = this.isEnabled();
+    const completedAt = this.clock();
+    return this.store.transaction((tx) => {
+      const active = tx.getValue(ORCHESTRATION_HANDOFFS_KEY, HANDOFFS_SCHEMA) ?? [];
+      const handoff = active.find((entry) => entry.id === handoffId);
+      if (handoff === undefined) return null;
       tx.setValue(
         ORCHESTRATION_HANDOFFS_KEY,
-        existing.filter((entry) => entry.id !== handoffId),
+        active.filter((entry) => entry.id !== handoffId),
       );
+      if (!enabled) return null;
+      const completed: CompletedHandoff = {
+        handoff,
+        completedAt,
+        violations: evaluateWriteBoundary(handoff.writeBoundary, touchedPaths),
+      };
+      const recent = tx.getValue(ORCHESTRATION_RECENT_KEY, RECENT_HANDOFFS_SCHEMA) ?? [];
+      tx.setValue(ORCHESTRATION_RECENT_KEY, [completed, ...recent].slice(0, RECENT_HANDOFF_LIMIT));
+      return completed;
     });
-    return handoff;
+  }
+
+  /** Drops every active handoff. A restarted server has no team driver left to finish them. */
+  discardActiveHandoffs(): void {
+    this.store.transaction((tx) => {
+      tx.setValue(ORCHESTRATION_HANDOFFS_KEY, []);
+    });
   }
 
   listGroups(): Group[] {

@@ -1,4 +1,11 @@
-import type { RpcParams, RpcResult, TeamRun } from "@chorus/core";
+import type {
+  ModelRef,
+  RpcParams,
+  RpcResult,
+  SpecialistRole,
+  TeamRun,
+  WriteBoundary,
+} from "@chorus/core";
 
 export interface TeamToolDescriptor {
   name: string;
@@ -38,6 +45,30 @@ export interface CheckCommandRunner {
     command: string,
     optionsOrSignal?: AbortSignal | CheckRunOptions,
   ): Promise<CheckRunResult>;
+}
+
+/** One dispatch from the Chief of Staff (the team engine) to a specialist, as GrokBot records it. */
+export interface TeamHandoffRequest {
+  toRole: SpecialistRole;
+  assignee: ModelRef | null;
+  objective: string;
+  acceptanceChecks: readonly string[];
+  writeBoundary: WriteBoundary;
+}
+
+/** Closes one recorded handoff when the specialist's work settles. */
+export interface HandoffTicket {
+  /**
+   * Completes the handoff against the paths `touchedPaths` reports. The supplier only runs while
+   * GrokBot is on. A boundary violation is recorded, never thrown; this never throws or rejects.
+   */
+  complete(touchedPaths: () => Promise<readonly string[]>): Promise<void>;
+}
+
+/** Records typed handoffs for GrokBot's layers; implemented in domain/orchestration. */
+export interface HandoffRecorderPort {
+  /** Never throws; with GrokBot off the returned ticket does nothing. */
+  open(request: TeamHandoffRequest): HandoffTicket;
 }
 
 export interface TeamServicePort {

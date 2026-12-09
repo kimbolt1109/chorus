@@ -23,7 +23,14 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import type { TeamBridge } from "./teamBridge.js";
+import {
+  completeWithChanges,
+  NOOP_HANDOFF_RECORDER,
+  workerHandoff,
+  type ChangeScope,
+} from "./teamHandoffs.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import type { HandoffRecorderPort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -35,6 +42,8 @@ export interface TeamPipelineRunnerDeps {
   bridge: TeamBridge;
   pool: TeamSessionPool;
   getGlobalActiveSessions: () => Record<string, number>;
+  /** Records each stage as a GrokBot handoff; omitted means nothing is recorded. */
+  handoffs?: HandoffRecorderPort;
 }
 
 type StartPipelineStageAction = Extract<TeamAction, { type: "start_pipeline_stage" }>;
@@ -46,7 +55,11 @@ type StageWorktree = { path: string; branch: string; baseRef: string };
  * a stage fails or the server restarts.
  */
 export class TeamPipelineRunner {
-  constructor(private readonly deps: TeamPipelineRunnerDeps) {}
+  private readonly handoffs: HandoffRecorderPort;
+
+  constructor(private readonly deps: TeamPipelineRunnerDeps) {
+    this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
+  }
 
   dispatchPipelineStage(
     run: TeamRun,
@@ -104,6 +117,15 @@ export class TeamPipelineRunner {
     assignee: ModelRef,
     signal: AbortSignal,
   ): Promise<void> {
+    const handoff = this.handoffs.open(
+      workerHandoff(
+        task,
+        assignee,
+        `Stage ${action.stageIndex + 1}/${stages.length} (${stage.title}): ${task.planned.title}`,
+        stage.kind,
+      ),
+    );
+    let scope: ChangeScope | null = null;
     let openedThreadId: string | null = null;
     try {
       const { worktree, created } = await this.resolveWorktree(run, project, task);
@@ -111,6 +133,7 @@ export class TeamPipelineRunner {
         if (created) await this.deps.pool.removeWorktreeSafely(project.path, worktree.path);
         return;
       }
+      scope = { cwd: worktree.path, ref: worktree.baseRef };
       // Persist the shared branch and worktree before opening the stage thread so recovery and
       // cleanup always know where stage commits live even if thread creation fails.
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
@@ -237,6 +260,8 @@ export class TeamPipelineRunner {
           `Pipeline stage "${stage.id}" (${action.stageIndex + 1}/${stages.length}) failed: ${describeError(error)}`,
         );
       }
+    } finally {
+      await completeWithChanges(handoff, this.deps.git, scope);
     }
   }
 

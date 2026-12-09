@@ -262,8 +262,17 @@ export function deriveConnectorList(providers: readonly ProviderEntry[]): Connec
   return connectors;
 }
 
-/** Derives GrokBot 4-layer orchestration statuses from topology or active shell/team state. */
+/** True once the server reports that the user turned GrokBot off. */
+export function isGrokBotOff(state: TuiState): boolean {
+  return state.topology?.enabled === false;
+}
+
+/**
+ * Derives GrokBot 4-layer orchestration statuses from topology or active shell/team state; none
+ * while GrokBot is off.
+ */
 export function deriveTeamLayers(state: TuiState): DerivedLayerRow[] {
+  if (isGrokBotOff(state)) return [];
   if (state.topology !== null && state.topology.layers.length > 0) {
     return state.topology.layers;
   }
