@@ -35,7 +35,7 @@ export type UsageSummaryStore = Pick<
 export interface UsageSummaryServiceDeps {
   store: UsageSummaryStore;
   /** The existing scanner; it feeds the stored rows this service summarises. */
-  scanner: { scan(): Promise<UsageScanReport[]> };
+  scanner: { scan(): Promise<UsageScanReport[]>; cancel?(): void };
   getPreferences: () => Preferences;
   now: () => Date;
   logger?: Logger;
@@ -104,7 +104,9 @@ export class UsageSummaryService implements UsageSummaryServicePort {
     this.generation += 1;
     this.clearTimer();
     const running = this.current;
-    if (running !== null) await running.catch(() => undefined);
+    if (running === null) return;
+    this.deps.scanner.cancel?.();
+    await running.catch(() => undefined);
   }
 
   private async runScan(): Promise<UsageScanState> {

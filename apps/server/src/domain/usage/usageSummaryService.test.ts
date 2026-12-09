@@ -99,7 +99,7 @@ function gatedScanner(): { scanner: { scan: Gate["scan"] }; gate: Gate } {
 }
 
 function build(options: {
-  scanner: { scan: () => Promise<UsageScanReport[]> };
+  scanner: { scan: () => Promise<UsageScanReport[]>; cancel?: () => void };
   store?: UsageSummaryStore;
   preferences?: Preferences;
 }) {
@@ -338,6 +338,38 @@ describe("UsageSummaryService timers", () => {
 
     expect(stopped).toBe(true);
     expect(gate.started()).toBe(1);
+  });
+
+  it("stop asks the running scan to cancel before it waits, so shutting down is quick", async () => {
+    const { scanner, gate } = gatedScanner();
+    let cancels = 0;
+    const { service } = build({
+      scanner: {
+        ...scanner,
+        cancel: () => {
+          cancels += 1;
+          gate.release();
+        },
+      },
+    });
+    service.start({ intervalMs: 100, firstDelayMs: 100 });
+    await vi.advanceTimersByTimeAsync(100);
+
+    await service.stop();
+
+    expect(cancels).toBe(1);
+    expect(gate.started()).toBe(1);
+  });
+
+  it("stop cancels nothing when no scan is running", async () => {
+    const { scanner } = gatedScanner();
+    let cancels = 0;
+    const { service } = build({ scanner: { ...scanner, cancel: () => (cancels += 1) } });
+    service.start({ intervalMs: 100, firstDelayMs: 100 });
+
+    await service.stop();
+
+    expect(cancels).toBe(0);
   });
 
   it("uses a ten minute interval and a five second first delay by default", async () => {

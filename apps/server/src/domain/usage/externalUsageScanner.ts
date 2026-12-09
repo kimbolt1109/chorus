@@ -36,6 +36,7 @@ export interface ExternalUsageScannerDeps {
 /** Feeds the stored external usage from any set of readers, one file at a time. */
 export class ExternalUsageScanner {
   private running: Promise<UsageScanReport[]> | null = null;
+  private cancelRequested = false;
   private readonly pause: () => Promise<void>;
   private readonly logger: Logger;
 
@@ -47,6 +48,7 @@ export class ExternalUsageScanner {
   /** One pass over every reader. A second call while one is running returns the running pass. */
   scan(): Promise<UsageScanReport[]> {
     if (this.running !== null) return this.running;
+    this.cancelRequested = false;
     const pass = this.runPass().finally(() => {
       this.running = null;
     });
@@ -54,10 +56,20 @@ export class ExternalUsageScanner {
     return pass;
   }
 
+  /**
+   * Ends the running pass after the file it is reading, so shutting down never waits for a first
+   * scan of gigabytes of transcripts. Finished files keep their cursors; the next pass goes on
+   * from them.
+   */
+  cancel(): void {
+    if (this.running !== null) this.cancelRequested = true;
+  }
+
   private async runPass(): Promise<UsageScanReport[]> {
     const reports: UsageScanReport[] = [];
     let first = true;
     for (const reader of this.deps.readers) {
+      if (this.cancelRequested) break;
       const report = emptyReport(reader.source);
       reports.push(report);
       const paths = await this.listFiles(reader);
@@ -65,6 +77,7 @@ export class ExternalUsageScanner {
       for (const path of paths) {
         if (!first) await this.pause();
         first = false;
+        if (this.cancelRequested) break;
         await this.scanFile(reader, path, report);
       }
     }

@@ -273,6 +273,44 @@ describe("ExternalUsageScanner", () => {
     expect(pauses).toBeGreaterThanOrEqual(2);
   });
 
+  it("stops after the file it is reading when cancelled, and the next pass goes on from the saved cursors", async () => {
+    const store = memoryStore();
+    const claude = fakeReader("claude_code", { "a.jsonl": {}, "b.jsonl": {}, "c.jsonl": {} });
+    const codex = fakeReader("codex", { "s.jsonl": {} });
+    let scanner: ExternalUsageScanner | null = null;
+    scanner = makeScanner([claude.reader, codex.reader], store, () => {
+      scanner?.cancel();
+      return Promise.resolve();
+    });
+
+    await scanner.scan();
+
+    expect(claude.received.map(([path]) => path)).toEqual(["a.jsonl"]);
+    expect(codex.listCalls()).toBe(0);
+    expect(store.cursors.has("claude_code|a.jsonl")).toBe(true);
+
+    const resumed = makeScanner([claude.reader, codex.reader], store);
+    await resumed.scan();
+    expect(claude.received.slice(1).map(([path]) => path)).toEqual([
+      "a.jsonl",
+      "b.jsonl",
+      "c.jsonl",
+    ]);
+    expect(claude.received[1]?.[1]).toEqual(aCursor("a.jsonl", 100));
+    expect(codex.listCalls()).toBe(1);
+  });
+
+  it("does nothing when cancelled with no pass running, so the next pass reads everything", async () => {
+    const store = memoryStore();
+    const reader = fakeReader("claude_code", { "a.jsonl": {}, "b.jsonl": {} });
+    const scanner = makeScanner([reader.reader], store);
+
+    scanner.cancel();
+    await scanner.scan();
+
+    expect(reader.received.map(([path]) => path)).toEqual(["a.jsonl", "b.jsonl"]);
+  });
+
   it("returns the running pass when scan is called again before it ends", async () => {
     const store = memoryStore();
     let release: () => void = () => undefined;
