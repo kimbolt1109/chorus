@@ -3,9 +3,10 @@
 - **Team live check (two real providers).** Still blocked on 2026-12-09: Uriel's usage panel
   showed Codex at 100% of its weekly window, and Antigravity reports no Plan mode (Uriel does not
   claim a read-only guarantee agy does not provide). OpenCode now offers a read-only `plan` mode
-  (OpenCode 2.4.6 or newer), proven in a live turn on 2026-12-09: a plan-mode turn told to create a
-  file left none, and the same prompt in `auto` created it. So OpenCode can take the read-only
-  review seat; it has not yet done so in a real team run. After the Codex week resets, run
+  (OpenCode 2.4.6 up to, not including, 3.0.0), proven in live turns on 2026-12-09: a plan-mode
+  turn told to create a file left none, the same prompt in `auto` created it, and a plan-mode
+  session could still call the team bridge's `submit_result` over MCP. So OpenCode can take the
+  read-only review seat; it has not yet done so in a real team run. After the Codex week resets, run
   `pnpm --filter @chorus/server run smoke:team` and record its output. A real cross-provider team
   turn with a read-only review is unverified.
 - **A separate phone on LAN or Tailscale.** The Chromium smoke checks pairing, token reuse after

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { readOnlyConfigContent } from "@/infrastructure/providers/acp/opencodeReadOnly.js";
+import { TeamBridge } from "@/domain/teams/teamBridge.js";
+import type { TeamSessionPoolDeps } from "@/domain/teams/teamSessionPool.js";
+import { TeamSessionPool } from "@/domain/teams/teamSessionPool.js";
+import {
+  TEAM_BRIDGE_SERVER,
+  TEAM_BRIDGE_TOOLS,
+  readOnlyConfigContent,
+} from "@/infrastructure/providers/acp/opencodeReadOnly.js";
+import { createStreamRig } from "@tests/support/streams.js";
 
 interface Rule {
   action: string;
@@ -41,6 +49,75 @@ describe("readOnlyConfigContent", () => {
     expect(effectOf(list, "subagent", "general")).toBe("deny");
     expect(effectOf(list, "external_directory", "C:\\other")).toBe("deny");
     expect(effectOf(list, "some_future_tool", "x")).toBe("deny");
+  });
+
+  describe("the team bridge's own tools", () => {
+    const bridgeActions = TEAM_BRIDGE_TOOLS.map((tool) => `${TEAM_BRIDGE_SERVER}_${tool}`);
+
+    it("allows exactly the five bridge tools, by their `<server>_<tool>` action", () => {
+      expect(bridgeActions).toEqual([
+        "chorus-team_team_post",
+        "chorus-team_team_inbox",
+        "chorus-team_ask_agent",
+        "chorus-team_report_status",
+        "chorus-team_submit_result",
+      ]);
+      for (const action of bridgeActions) expect(effectOf(list, action, "*")).toBe("allow");
+      const allowed = list.filter(
+        (entry) => entry.effect === "allow" && entry.action.startsWith("chorus-team"),
+      );
+      expect(allowed.map((entry) => entry.action)).toEqual(bridgeActions);
+      expect(allowed.every((entry) => entry.resource === "*")).toBe(true);
+    });
+
+    it("keeps every other MCP server and tool, and Code Mode's execute, denied", () => {
+      for (const action of [
+        "chorus-team_unknown_tool",
+        "chorus-team",
+        "chorus-team_*",
+        "chorus-teams_submit_result",
+        "other-mcp_submit_result",
+        "execute",
+        "opencode_read_mcp_resource",
+        "opencode_list_mcp_resources",
+        "skill",
+        "generate_image",
+        "question",
+      ]) {
+        expect(effectOf(list, action, "*")).toBe("deny");
+      }
+    });
+
+    it("leaves edit, shell, webfetch, websearch and subagent denied after the allows", () => {
+      const lastAllow = Math.max(
+        ...bridgeActions.map((a) => list.findIndex((r) => r.action === a)),
+      );
+      for (const action of ["edit", "shell", "webfetch", "websearch", "subagent"]) {
+        const at = list.findIndex((entry) => entry.action === action);
+        expect(at).toBeGreaterThan(lastAllow);
+        expect(list[at]?.effect).toBe("deny");
+        expect(effectOf(list, action, "*")).toBe("deny");
+      }
+    });
+
+    it("matches the tools and the server name the real bridge exposes", () => {
+      const rig = createStreamRig();
+      const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+      expect(bridge.listTools().map((tool) => tool.name)).toEqual([...TEAM_BRIDGE_TOOLS]);
+
+      const pool = new TeamSessionPool({
+        bridge,
+        bridgeBaseUrl: () => "http://127.0.0.1:1",
+      } as unknown as TeamSessionPoolDeps);
+      const { mcpServers } = pool.mcpForThread({
+        runId: "run-1",
+        taskId: null,
+        threadId: "thread-1",
+        role: "reviewer",
+        label: "Reviewer",
+      });
+      expect(mcpServers?.map((server) => server.name)).toEqual([TEAM_BRIDGE_SERVER]);
+    });
   });
 
   it("keeps secrets files unreadable but leaves the example file readable", () => {

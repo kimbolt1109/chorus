@@ -26,7 +26,11 @@ import {
 import { readOnlyConfigContent } from "@/infrastructure/providers/acp/opencodeReadOnly.js";
 import { failureText } from "@/infrastructure/providers/acp/redact.js";
 
-/** The OpenCode release the read-only rules were checked on; older ones are not trusted with it. */
+/**
+ * The OpenCode releases the read-only rules are trusted on: 2.4.6, which they were checked on,
+ * and later 2.x. The rule format is 2.x's, so 3.0.0 and above are refused until checked.
+ */
+const READ_ONLY_MAJOR = 2;
 const MIN_READ_ONLY_VERSION = [2, 4, 6] as const;
 
 const CAPABILITIES: ProviderCapabilities = {
@@ -77,8 +81,8 @@ export const opencodeFlavor: AcpFlavor = {
   mapMode: (mode) => MODES[mode] ?? null,
   refuseMode: (agent, mapping) => {
     if (mapping.readOnly !== true) return null;
-    if (agent.version !== null && isAtLeast(agent.version, MIN_READ_ONLY_VERSION)) return null;
-    return `read-only mode needs OpenCode ${MIN_READ_ONLY_VERSION.join(".")} or newer (this one reports ${agent.version ?? "no version"})`;
+    if (agent.version !== null && isReadOnlyVersion(agent.version)) return null;
+    return `read-only mode needs OpenCode ${MIN_READ_ONLY_VERSION.join(".")} or newer, below ${READ_ONLY_MAJOR + 1}.0.0 (this one reports ${agent.version ?? "no version"})`;
   },
   launch: ({ binary, deps, mode }) => ({
     command: binary,
@@ -192,12 +196,13 @@ function noVendorConnectedWarning(credentialCount: number): string {
   return `opencode auth list shows ${credentialCount} credential${credentialCount === 1 ? "" : "s"}, but none matches a vendor in the model catalog`;
 }
 
-function isAtLeast(version: string, minimum: readonly number[]): boolean {
-  const parts = version.split(/[.+-]/).slice(0, minimum.length).map(Number);
-  for (const [index, need] of minimum.entries()) {
-    const have = parts[index];
-    if (have === undefined || Number.isNaN(have)) return false;
-    if (have !== need) return have > need;
-  }
-  return true;
+function isReadOnlyVersion(version: string): boolean {
+  const [major, minor, patch] = version
+    .split(/[.+-]/)
+    .slice(0, 3)
+    .map((part) => Number(part));
+  if (major !== READ_ONLY_MAJOR || minor === undefined || patch === undefined) return false;
+  if (Number.isNaN(minor) || Number.isNaN(patch)) return false;
+  const [, minMinor, minPatch] = MIN_READ_ONLY_VERSION;
+  return minor !== minMinor ? minor > minMinor : patch >= minPatch;
 }
