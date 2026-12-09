@@ -208,6 +208,10 @@ describe("describeRecipients", () => {
   it("falls back to the handle for a target that is gone", () => {
     expect(describeRecipients(["chorus_terminal:gone"], TARGETS).short).toBe("gone");
   });
+
+  it("calls a console that is gone by its process number, not the bare number", () => {
+    expect(describeRecipients(["universal:23692"], TARGETS).short).toBe("console 23692");
+  });
 });
 
 describe("describeTimer", () => {

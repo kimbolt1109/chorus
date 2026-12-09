@@ -160,7 +160,10 @@ export function canFocusTarget(target: TimerTarget | undefined): boolean {
 
 function fallbackLabel(handle: string): string {
   const colon = handle.indexOf(":");
-  return colon > 0 && colon < handle.length - 1 ? handle.slice(colon + 1) : handle;
+  if (colon <= 0 || colon >= handle.length - 1) return handle;
+  const id = handle.slice(colon + 1);
+  // Another Windows console is known by its shell's process number once it has closed.
+  return handle.slice(0, colon) === "universal" ? `console ${id}` : id;
 }
 
 /** What a result row or a sentence calls a target: "Terminal 1 in uriel", "feat/export in Orca". */

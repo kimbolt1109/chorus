@@ -486,7 +486,7 @@
   gap: 10px;
   width: 100%;
   min-height: 36px;
-  padding: 0 10px;
+  padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-small);
   background: none;
@@ -501,15 +501,23 @@ button.tm-step:hover {
 }
 
 .tm-step > :first-child {
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* A failure reason can be a long sentence: it wraps inside the row instead of widening the card. */
 .tm-step__note {
+  flex: 1 1 0;
+  min-width: 0;
   margin-left: auto;
   color: var(--ink-3);
   font: var(--text-caption);
+  overflow-wrap: anywhere;
+  text-align: right;
+  white-space: normal;
 }
 
 /* The countdown ring: 44 box, stroke 5, starts at 12 o'clock */
