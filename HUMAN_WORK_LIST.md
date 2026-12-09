@@ -47,7 +47,8 @@
   2. _Tray (parity 3)._ With the real server (no `APP_SERVER_ENTRY`), right-click the tray icon: the
      menu must read Open Uriel, New thread, Settings, Quit Uriel. Close the window with its X: Uriel
      stays in the tray; Open Uriel brings the window back. New thread must open the new-thread dialog
-     (note: it presses Ctrl+N inside the page, so it needs the web app to bind Mod+N or Mod+Alt+N).
+     (it presses Ctrl+N inside the page; since commit 086f547 the web app treats the shell's WebView2
+     window as the desktop app and binds New thread to Ctrl+N there).
      Settings must open Settings. Quit Uriel must end `Uriel.exe` and its `node.exe`.
   3. _Quit prompt (parity 4)._ Start with `$env:APP_QUIT_MODE = "confirm"`; Quit Uriel from the tray must
      ask "Quit Uriel and stop the local server?"; Cancel keeps it running, Quit Uriel ends it.
@@ -58,6 +59,19 @@
      `apps/shell/src-tauri/target/release/bundle/nsis/Uriel_0.1.2_x64-setup.exe` for the current user,
      start Uriel from the Start menu and repeat step 1. Expected: the toast says "Uriel" as its sender
      (installed builds register an app id; the run from `target\release` shows as PowerShell).
+- **Backends with your own token (spec 19, ADR 024).** Tests cover the vault, the masked results and
+  the settings-file edits with fake files; a real endpoint and a real token are yours. In
+  **Settings → Providers and backends**, add a backend for a tool you use with a key you own, press
+  **Test** (it must report the endpoint answering), then **Use everywhere**. Start that tool from a
+  terminal and confirm it talks to the new endpoint. The first edit left a copy of the tool's settings
+  file next to it, named `<file>.switchboard.bak`; restore it, or pick the tool's default in
+  Settings, to undo. Also confirm the token never shows in full except after **Reveal** on this PC.
+- **A timer typed into another Windows console (spec 20, ADR 025).** Open a PowerShell window, then
+  in **Timers → New timer** pick that console as the target, set "After a delay" of 1 minute with the
+  message `echo uriel-timer-ok`, and save. After a minute the line must appear in that console and
+  run, and the timer must move to History as delivered. Repeat with the console closed before it
+  fires: the timer must land in **Needs a look** with a reason, and **Retry** must not type into any
+  other window.
 
 Resolved: the Claude Code live turn. On 2026-12-08 after the weekly reset,
 `smoke:provider claude` reported 2% of the seven-day window used, and
