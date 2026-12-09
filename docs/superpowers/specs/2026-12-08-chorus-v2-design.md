@@ -929,9 +929,11 @@ Chorus.exe (Tauri 2, Rust, small)
   |- tray icon, single instance, window memory, notifications, updates
 ```
 
-- `apps/desktop` becomes the Tauri app: Rust in `apps/desktop/src-tauri/`, with one module per
-  job (`server.rs`, `tray.rs`, `notify.rs`, `window.rs`). `src-tauri` is Tauri's fixed folder name
-  and a recorded exception to the `src/` rule.
+- The Tauri app is a new package, `apps/shell` (amended 2026-12-09, ADR 018: `apps/desktop` keeps
+  the Electron app until the parity list passes and the owner approves its removal). Rust lives in
+  `apps/shell/src-tauri/`, with one module per job (`server.rs`, `tray.rs`, `notify.rs`,
+  `window.rs` and others). `src-tauri` is Tauri's fixed folder name and a recorded exception to
+  the `src/` rule. The spike's measured numbers are in `docs/research/tauri-spike.md`.
 - The server runs on a bundled copy of Node 24 (88 MB unpacked, about 30 MB compressed,
   estimate), no longer on Electron's Node. The server bundle targets Node 24.
 - The window uses the normal Windows frame with its caption coloured to match the page. A custom
