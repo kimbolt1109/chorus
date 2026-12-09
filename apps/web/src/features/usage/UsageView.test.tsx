@@ -230,39 +230,100 @@ describe("UsageView", () => {
     expect(chart.children).toHaveLength(2);
   });
 
-  it("shows older Claude Code history known only as daily totals, with its note and a chip", async () => {
-    const note =
+  describe("tokens a tool only keeps as totals", () => {
+    const claudeNote =
       "Includes 300,000 tokens from Sep 23 to Sep 23 that Claude Code has since deleted, taken from its own daily totals.";
-    const base = summaryFixture("90d");
-    const [claude, ...others] = base.bySource;
-    if (claude === undefined) throw new Error("the fixture has a Claude Code entry");
-    const older = { ...emptyUsageAmounts(), totalTokens: 300_000 };
-    const summary: UsageSummary = {
-      ...base,
-      totals: {
-        ...base.totals,
-        totalTokens: base.totals.totalTokens + 300_000,
-        activeDays: 3,
-      },
-      bySource: [
-        {
-          ...claude,
-          amounts: { ...claude.amounts, totalTokens: claude.amounts.totalTokens + 300_000 },
-          coverage: { ...claude.coverage, since: "2026-09-23", detail: "daily_summary", note },
+    const codexNote =
+      "Includes 500,000 tokens from 40 threads whose records Codex has since deleted or cut short, taken from its own per-thread totals and counted on the day each thread began: no input, output or cache split and no dollar value.";
+
+    /** The fixture plus older Claude Code days and Codex threads, each known only as a total. */
+    function withTotalsOnly(): UsageSummary {
+      const base = summaryFixture("90d");
+      const [claude, ...others] = base.bySource;
+      if (claude === undefined) throw new Error("the fixture has a Claude Code entry");
+      const coverage = { since: null, lastReadAt: null, viaChorusExactSince: null };
+      return {
+        ...base,
+        totals: {
+          ...base.totals,
+          totalTokens: base.totals.totalTokens + 800_000,
+          sessions: base.totals.sessions + 40,
+          activeDays: 4,
         },
-        ...others,
-      ],
-      byDay: [{ date: "2026-09-23", bySource: { claude_code: older } }, ...base.byDay],
-    };
+        bySource: [
+          {
+            ...claude,
+            amounts: { ...claude.amounts, totalTokens: claude.amounts.totalTokens + 300_000 },
+            coverage: {
+              ...claude.coverage,
+              since: "2026-09-23",
+              detail: "daily_summary",
+              note: claudeNote,
+            },
+          },
+          {
+            source: "codex",
+            amounts: { ...emptyUsageAmounts(), totalTokens: 500_000 },
+            viaChorus: emptyUsageAmounts(),
+            sessions: 40,
+            coverage: {
+              ...coverage,
+              since: "2026-10-02",
+              detail: "daily_summary",
+              note: codexNote,
+            },
+          },
+          ...others,
+        ],
+        byDay: [
+          {
+            date: "2026-09-23",
+            bySource: { claude_code: { ...emptyUsageAmounts(), totalTokens: 300_000 } },
+          },
+          {
+            date: "2026-10-02",
+            bySource: { codex: { ...emptyUsageAmounts(), totalTokens: 500_000 } },
+          },
+          ...base.byDay,
+        ],
+      };
+    }
 
-    await mountUsage(summary);
+    it("shows the total, one chip for both tools' totals-only tokens, and a column for each day", async () => {
+      await mountUsage(withTotalsOnly());
 
-    const hero = await screen.findByRole("region", { name: "Everything on this PC" });
-    expect(within(hero).getByText("1,300,000")).toBeTruthy();
-    expect(within(hero).getByText("daily totals only 300,000")).toBeTruthy();
-    const tools = screen.getByRole("region", { name: "By tool" });
-    expect(within(tools).getByText(note)).toBeTruthy();
-    const chart = screen.getByRole("img", { name: /Tokens per day for last 90 days/ });
-    expect(chart.children).toHaveLength(3);
+      const hero = await screen.findByRole("region", { name: "Everything on this PC" });
+      expect(within(hero).getByText("1,800,000")).toBeTruthy();
+      expect(within(hero).getByText("totals only 800,000")).toBeTruthy();
+      const chart = screen.getByRole("img", { name: /Tokens per day for last 90 days/ });
+      expect(chart.children).toHaveLength(4);
+    });
+
+    it("shows each tool's own note on its row", async () => {
+      await mountUsage(withTotalsOnly());
+
+      const tools = await screen.findByRole("region", { name: "By tool" });
+      expect(within(tools).getByText(claudeNote)).toBeTruthy();
+      expect(within(tools).getByText(codexNote)).toBeTruthy();
+      expect(within(tools).getByText("40 sessions", { exact: false })).toBeTruthy();
+    });
+
+    it("says in the list of sources how each tool's older tokens are known", async () => {
+      const rig = await mountUsage(withTotalsOnly());
+      await screen.findByRole("region", { name: "By tool" });
+
+      await rig.user.click(screen.getByRole("button", { name: /Where these numbers come from/ }));
+
+      expect(
+        screen.getByText(
+          `Claude Code: its own totals for the older days, records since Sep 23. ${claudeNote}`,
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          `Codex: its own totals for the older days, records since Oct 2. ${codexNote}`,
+        ),
+      ).toBeTruthy();
+    });
   });
 });
