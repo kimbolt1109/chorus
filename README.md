@@ -257,6 +257,20 @@ then zips the folder as `release/Chorus-win-x64.zip`. `smoke:packaged` runs the 
 against the packaged `Chorus.exe`. Publish a release with the zip and `scripts/install.ps1` as
 assets, for example `gh release create v0.1.0 release/Chorus-win-x64.zip scripts/install.ps1`.
 
+The Tauri shell that will replace the Electron app ([ADR 018](docs/adr/018-tauri-shell.md)) has its
+own installer:
+
+```powershell
+pnpm run package:shell
+pnpm run smoke:installer
+```
+
+`package:shell` builds the workspace, stages the Node 24 that runs it, the bundled server, the web UI
+and node-pty into `apps/shell/src-tauri/resources/`, and builds a per-user NSIS installer in
+`apps/shell/src-tauri/target/release/bundle/nsis/`. It needs a Rust toolchain. `smoke:installer`
+installs it silently into a temp folder with no Node on PATH, checks the server and window, then
+uninstalls it. The one-line installer still downloads the Electron zip until the Tauri app replaces it.
+
 ## License
 
 [MIT](LICENSE)
