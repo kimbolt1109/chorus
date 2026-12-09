@@ -102,6 +102,7 @@ import { resolveOrcaCliPath } from "@/infrastructure/timers/orcaCliPath.js";
 import { OrcaTerminalAdapter } from "@/infrastructure/timers/orcaTerminal.js";
 import { UniversalTerminalAdapter } from "@/infrastructure/timers/universalTerminal.js";
 import { ClaudeCodeUsageReader } from "@/infrastructure/usage/claudeCodeUsageReader.js";
+import { ClaudeStatsCacheReader } from "@/infrastructure/usage/claudeStatsCacheReader.js";
 import { CodexUsageReader } from "@/infrastructure/usage/codexUsageReader.js";
 import { OpencodeUsageReader } from "@/infrastructure/usage/opencodeUsageReader.js";
 import { logBuffer } from "@/lib/logBuffer.js";
@@ -349,6 +350,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     }),
     getPreferences: () => projects.getPreferences(),
     now: () => new Date(),
+    claudeLifetime: new ClaudeStatsCacheReader({ configDir: join(homeDir, ".claude") }),
   });
   const maintenance = new MaintenanceService({
     store,
