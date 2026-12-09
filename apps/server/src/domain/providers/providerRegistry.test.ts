@@ -15,7 +15,12 @@ import { z } from "zod";
 import { recordingLogger } from "@tests/support/loggers.js";
 import { createStreamRig, RecordingSink, type StreamRig } from "@tests/support/streams.js";
 
-import { PROVIDER_PROFILES_KEY, ProviderRegistry } from "./providerRegistry.js";
+import {
+  PROVIDER_CLOSE_GRACE_MS,
+  PROVIDER_PROFILES_KEY,
+  PROVIDER_STATUSES_KEY,
+  ProviderRegistry,
+} from "./providerRegistry.js";
 
 const BASE_CAPABILITIES: ProviderCapabilities = {
   permissionModes: ["ask"],
@@ -451,6 +456,102 @@ describe("ProviderRegistry", () => {
     release?.();
     await closing;
     expect(closeSettled).toBe(true);
+    expect(registry.getEntry("claude")?.status).toBeNull();
+  });
+
+  it("shows the last known status at once after a restart, then replaces it with the next probe", async () => {
+    const first = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) => createFakeAdapter(profile),
+    });
+    await first.probe("claude");
+    await first.close();
+
+    let answer: (status: ProviderStatus) => void = () => undefined;
+    const second = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) =>
+        createFakeAdapter(profile, {
+          probe: () =>
+            new Promise<ProviderStatus>((resolve) => {
+              answer = resolve;
+            }),
+        }),
+    });
+
+    expect(second.getEntry("claude")?.status?.version).toBe("1.0.0");
+    expect(second.getEntry("codex")?.status).toBeNull();
+
+    const probing = second.probe("claude");
+    answer(makeStatus("claude", "2.0.0"));
+    await probing;
+    expect(second.getEntry("claude")?.status?.version).toBe("2.0.0");
+    await second.close();
+  });
+
+  it("forgets the stored status of a profile that is removed or whose binary changes", async () => {
+    const first = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) => createFakeAdapter(profile),
+    });
+    await first.probe("claude");
+    await first.probe("codex");
+    const claude = first.getEntry("claude")?.profile;
+    if (claude === undefined) throw new Error("the claude profile is missing");
+    await first.saveProfile({ ...claude, binaryPath: "/elsewhere/claude" });
+    await first.removeProfile("codex");
+    await first.close();
+
+    const second = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) => createFakeAdapter(profile),
+    });
+    expect(second.getEntry("claude")?.status).toBeNull();
+    expect(second.getEntry("codex")).toBeNull();
+    await second.close();
+  });
+
+  it("starts without a status when the stored ones cannot be read", async () => {
+    rig.store.transaction((tx) => {
+      tx.setValue(PROVIDER_STATUSES_KEY, { claude: { nonsense: true } });
+    });
+    const { logger, entries: logs } = recordingLogger();
+    const registry = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      logger,
+      adapterFactory: (profile) => createFakeAdapter(profile),
+    });
+
+    expect(registry.getEntry("claude")?.status).toBeNull();
+    expect(logs.some((entry) => entry.level === "warn")).toBe(true);
+    await registry.close();
+  });
+
+  it("closes within the grace period even when a probe never answers", async () => {
+    vi.useFakeTimers();
+    const registry = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) =>
+        createFakeAdapter(profile, { probe: () => new Promise<ProviderStatus>(() => undefined) }),
+    });
+    void registry.probe("claude").catch(() => undefined);
+
+    let closed = false;
+    const closing = registry.close().then(() => {
+      closed = true;
+    });
+    await vi.advanceTimersByTimeAsync(PROVIDER_CLOSE_GRACE_MS - 1);
+    expect(closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    await closing;
+
+    expect(closed).toBe(true);
     expect(registry.getEntry("claude")?.status).toBeNull();
   });
 });

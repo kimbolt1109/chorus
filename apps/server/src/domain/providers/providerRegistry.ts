@@ -1,6 +1,7 @@
 import {
   NotFoundError,
   ProviderProfileSchema,
+  ProviderStatusSchema,
   ValidationError,
   type ProviderAdapter,
   type ProviderEntry,
@@ -19,8 +20,13 @@ import { defaultProviderProfiles } from "./defaultProfiles.js";
 import type { AdapterFactory, ProviderRegistryPort } from "./providerPorts.js";
 
 export const PROVIDER_PROFILES_KEY = "providers.profiles";
+/** The last probe result per profile, so the next start shows models before the CLIs answer. */
+export const PROVIDER_STATUSES_KEY = "providers.statuses";
+/** How long `close()` waits for probes still running; slower CLIs are left to finish unheard. */
+export const PROVIDER_CLOSE_GRACE_MS = 1_000;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const PROFILES_SCHEMA = z.array(ProviderProfileSchema);
+const STATUSES_SCHEMA = z.record(z.string(), ProviderStatusSchema);
 
 export interface ProviderRegistryDeps {
   store: Store;
@@ -64,6 +70,9 @@ export class ProviderRegistry implements ProviderRegistryPort {
     }
     for (const profile of initial) {
       this.profiles.set(profile.id, profile);
+    }
+    for (const [profileId, status] of Object.entries(this.readStoredStatuses())) {
+      if (this.profiles.has(profileId)) this.statuses.set(profileId, status);
     }
   }
 
@@ -150,7 +159,10 @@ export class ProviderRegistry implements ProviderRegistryPort {
 
     this.profiles.set(valid.id, valid);
     this.adapters.set(valid.id, nextAdapter);
-    if (statusCleared) this.statuses.delete(valid.id);
+    if (statusCleared) {
+      this.statuses.delete(valid.id);
+      this.persistStatuses();
+    }
     return entry;
   }
 
@@ -170,6 +182,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.profiles.delete(profileId);
     this.adapters.delete(profileId);
     this.statuses.delete(profileId);
+    this.persistStatuses();
     this.quotas.delete(profileId);
     return { ok: true };
   }
@@ -202,8 +215,38 @@ export class ProviderRegistry implements ProviderRegistryPort {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
-    while (this.inFlight.size > 0) {
-      await Promise.allSettled([...this.inFlight]);
+    if (this.inFlight.size === 0) return;
+    // A CLI that is slow to answer must not hold the whole app open: work still running after the
+    // grace period is left to finish unheard (it checks `closed` before it touches anything).
+    let graceTimer: NodeJS.Timeout | undefined;
+    const grace = new Promise<"grace">((resolve) => {
+      graceTimer = setTimeout(() => resolve("grace"), PROVIDER_CLOSE_GRACE_MS);
+      graceTimer.unref();
+    });
+    const pending = this.inFlight.size;
+    const outcome = await Promise.race([Promise.allSettled([...this.inFlight]), grace]);
+    clearTimeout(graceTimer);
+    if (outcome === "grace") {
+      this.logger.debug("left provider work running at shutdown", { count: pending });
+    }
+  }
+
+  private readStoredStatuses(): Record<string, ProviderStatus> {
+    try {
+      return this.store.getValue(PROVIDER_STATUSES_KEY, STATUSES_SCHEMA) ?? {};
+    } catch (error) {
+      this.logger.warn("ignored unreadable stored provider statuses", { error });
+      return {};
+    }
+  }
+
+  private persistStatuses(): void {
+    try {
+      this.store.transaction((tx) => {
+        tx.setValue(PROVIDER_STATUSES_KEY, Object.fromEntries(this.statuses));
+      });
+    } catch (error) {
+      this.logger.warn("could not save provider statuses", { error });
     }
   }
 
@@ -219,6 +262,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     const profile = this.profiles.get(profileId);
     if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
     this.statuses.set(profileId, status);
+    this.persistStatuses();
     const entry = this.buildEntry(profile);
     this.emitUpserted(entry);
     return entry;
