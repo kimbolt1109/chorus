@@ -19,6 +19,7 @@ import type {
 } from "@/domain/automation/automationPorts.js";
 import type { BackendServicePort } from "@/domain/backends/backendServicePort.js";
 import type { CouncilServicePort, CreateCouncilInput } from "@/domain/council/councilPorts.js";
+import type { FolderServicePort } from "@/domain/folders/folderPorts.js";
 import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePort.js";
 import type { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
@@ -54,6 +55,7 @@ export interface RpcRouterDeps {
     "list" | "create" | "sendNow" | "retry" | "cancel" | "cancelAll" | "targets" | "focusTarget"
   >;
   councils: Pick<CouncilServicePort, "start" | "list" | "get" | "followUp" | "cancel">;
+  folders: FolderServicePort;
 }
 
 export interface RpcRouter {
@@ -73,6 +75,16 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "projects.add": (params) => deps.projects.addProject(params),
     "projects.update": (params) => deps.projects.updateProject(params),
     "projects.remove": (params) => deps.projects.removeProject(params),
+
+    "folders.browse": (params, caller) => {
+      requireHostSession(caller);
+      return deps.folders.browse(params);
+    },
+    "folders.search": (params, caller) => {
+      requireHostSession(caller);
+      // Only the host gets here, so every search shares one key: a newer one replaces an older one.
+      return deps.folders.search(params, "host");
+    },
 
     "threads.create": (params) => deps.threads.create(params),
     "threads.send": (params) => deps.threads.send(params),
@@ -290,6 +302,12 @@ function toCreateCouncilInput(params: CouncilStartParams): CreateCouncilInput {
  * Backend changes handle the owner's tokens and rewrite other tools' settings files on this
  * computer, so a paired device may list and test backends but never change them.
  */
+function requireHostSession(caller: RpcCallerContext): void {
+  if (caller.deviceId !== null) {
+    throw new ConflictError("Only the host session can browse folders");
+  }
+}
+
 function requireThisComputer(caller: RpcCallerContext): void {
   if (caller.deviceId !== null) {
     throw new ConflictError("Only this computer can change backends");
