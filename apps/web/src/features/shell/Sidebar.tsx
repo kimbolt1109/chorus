@@ -385,7 +385,13 @@ export function Sidebar({
           current={route.name === "workflows"}
           count={openQuestions}
         />
-        <RailLink href="/timers" icon="clock" label="Timers" />
+        <RailLink
+          href="/council"
+          icon="council"
+          label="Councils"
+          current={route.name === "council" || route.name === "councilRoom"}
+        />
+        <RailLink href="/timers" icon="clock" label="Timers" current={route.name === "timers"} />
         <RailLink
           href="/usage"
           icon="usage"

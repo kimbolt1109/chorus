@@ -37,11 +37,14 @@ it("puts the new-thread plus on the first project's label and the creation entri
   for (const name of labels) expect(within(rail).getByRole("button", { name })).toBeTruthy();
 });
 
-it("lists the subscription limits, Workflows, Timers, Usage and Settings below the threads", async () => {
+it("lists the subscription limits, Workflows, Councils, Timers, Usage and Settings below the threads", async () => {
   demo();
   const rail = screen.getByRole("complementary", { name: "Projects and runs" });
 
   expect(await within(rail).findAllByRole("meter")).toHaveLength(3);
+  expect(within(rail).getByRole("link", { name: "Councils" }).getAttribute("href")).toContain(
+    "/council",
+  );
   expect(within(rail).getByRole("link", { name: "Workflows" }).getAttribute("href")).toContain(
     "/workflows",
   );
