@@ -70,24 +70,6 @@
   font-size: var(--fs-1);
 }
 
-.icon-btn.is-hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.icon-btn.is-active {
-  scale: var(--press-scale);
-}
-
-.pill.is-hover {
-  background: var(--surface-3);
-  border-color: var(--line-strong);
-}
-
-.input.is-hover {
-  background: var(--surface-3);
-}
-
 .is-focus {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -95,10 +77,6 @@
 
 .input.is-focus {
   outline-offset: -2px;
-}
-
-.pill.is-active {
-  scale: var(--press-scale);
 }
 
 .sheet__bar {

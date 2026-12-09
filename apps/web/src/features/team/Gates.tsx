@@ -171,7 +171,6 @@ export function FinalGate({
               </Button>
               <Button
                 variant="primary"
-                size="lg"
                 icon="branch"
                 aria-keyshortcuts={`${platformModifier()}+Enter`}
                 disabled={busy}

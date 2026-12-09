@@ -1,50 +1,43 @@
 /*
   Segmented control: `<div class="seg" role="group">` holding buttons that mark the current
   choice with aria-pressed (or aria-selected for tab-like scopes). Shared by the palette, panels,
-  settings, the team board and usage, so it lives here once instead of in each feature.
+  the team board and usage, so it lives here once instead of in each feature.
 */
 
 .seg {
   display: inline-flex;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: var(--inset);
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
 }
 
 .seg > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-3);
-  height: var(--h-control);
-  padding: 0 var(--sp-5);
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 16px;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--text-2);
-  font-size: var(--fs-2);
-  font-weight: var(--fw-medium);
+  color: var(--ink-2);
+  font: var(--text-small);
   white-space: nowrap;
   transition:
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    background var(--dur-hover) var(--ease-out-soft),
+    color var(--dur-hover) var(--ease-out-soft);
 }
 
 .seg > button:hover {
-  color: var(--text);
+  color: var(--ink);
 }
 
 .seg > button[aria-pressed="true"],
 .seg > button[aria-selected="true"] {
-  background: var(--surface-4);
-  color: var(--text);
-  box-shadow: 0 0 0 1px var(--line-strong);
-}
-
-@media (max-width: 819px) {
-  .seg > button {
-    min-height: var(--h-touch);
-  }
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink);
+  font-weight: 700;
 }

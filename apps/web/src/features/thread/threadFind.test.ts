@@ -48,6 +48,44 @@ describe("findMatches", () => {
     expect(findMatches(tree, "ledger")).toEqual([]);
   });
 
+  it("finds the work-log line and counts each step row once, not its verb and target apart", () => {
+    const tree = root(
+      '<button class="worklog">Worked 42 seconds: read 1 file, ran 1 command</button>' +
+        '<div class="tools">' +
+        '<details class="tool"><summary class="tool__row"><span class="tool__verb">Ran</span><code class="tool__target">pnpm run test</code></summary><div class="tool__body">full output</div></details>' +
+        '<div class="tool tool__row"><span class="tool__verb">Read</span><code class="tool__target">README.md</code></div>' +
+        "</div>",
+    );
+    expect(findMatches(tree, "read").map((element) => element.className)).toEqual([
+      "worklog",
+      "tool tool__row",
+    ]);
+    expect(findMatches(tree, "pnpm").map((element) => element.className)).toEqual(["tool__row"]);
+    expect(findMatches(tree, "full output")).toEqual([]);
+  });
+
+  it("finds a changed-file chip by its path and leaves the Failed chip and the button alone", () => {
+    const tree = root(
+      '<div class="editcard" role="group" aria-label="Changed files">' +
+        '<span class="thread-chip thread-chip--mono"><span class="truncate">apps/server/src/api/wsSession.ts</span><span class="editcard__add">+7</span></span>' +
+        '<span class="thread-chip thread-chip--warn">Failed</span>' +
+        '<button class="btn btn--ghost btn--chip">Review changes</button>' +
+        "</div>",
+    );
+    expect(findMatches(tree, "wssession").map((element) => element.className)).toEqual([
+      "thread-chip thread-chip--mono",
+    ]);
+    expect(findMatches(tree, "failed")).toEqual([]);
+    expect(findMatches(tree, "review")).toEqual([]);
+  });
+
+  it("finds a resolved approval line", () => {
+    const tree = root(
+      '<div class="resolved"><span class="resolved__verdict">Allowed</span><code class="resolved__what">pnpm run test</code></div>',
+    );
+    expect(findMatches(tree, "pnpm").map((element) => element.className)).toEqual(["resolved"]);
+  });
+
   it("returns nothing for a blank term or no root", () => {
     const tree = root('<div class="user-msg">Hello</div>');
     expect(findMatches(tree, "   ")).toEqual([]);

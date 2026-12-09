@@ -7,7 +7,7 @@ import "./Button.css";
 
 type ButtonProps = ComponentPropsWithRef<"button"> & {
   variant?: "primary" | "secondary" | "ghost" | "danger" | "danger-solid";
-  size?: "lg" | "touch";
+  size?: "mini" | "chip";
   block?: boolean;
   icon?: IconName;
   loading?: boolean;

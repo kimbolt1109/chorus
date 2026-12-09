@@ -6,7 +6,6 @@
   height: var(--dot-char-size, 22px);
   border-radius: 50%;
   background: linear-gradient(135deg, var(--dot-char-from), var(--dot-char-to));
-  box-shadow: inset 0 0 0 1px rgb(20 27 45 / 0.08);
 }
 
 .dot-char--xs {
