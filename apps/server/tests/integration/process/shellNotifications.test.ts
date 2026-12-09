@@ -186,7 +186,7 @@ afterEach(async () => {
 });
 
 describe("the desktop shell link through createChorusApp", () => {
-  it("tells the shell once when a thread waits for approval, and counts it as working", async () => {
+  it("tells the shell once when a thread waits for approval, counts it as working, and says when it finishes", async () => {
     const rig = await startRig();
     await vi.waitFor(() => expect(rig.busyCounts()).toEqual([0]), WAIT);
 
@@ -205,10 +205,17 @@ describe("the desktop shell link through createChorusApp", () => {
 
     await rig.approve(threadId, requestId);
     await vi.waitFor(() => expect(rig.busyCounts()).toEqual([0, 1, 0]), WAIT);
-    expect(rig.notifies()).toHaveLength(1);
+    await vi.waitFor(() => expect(rig.notifies()).toHaveLength(2), WAIT);
+    expect(rig.notifies()[1]).toEqual({
+      type: "chorus.notify",
+      id: expect.stringMatching(/^thread-idle:/),
+      title: "Uriel — Thread finished",
+      body: "Ship the build",
+      route: `/t/${threadId}`,
+    });
   });
 
-  it("changes the busy count when a thread starts and when it finishes", async () => {
+  it("changes the busy count when a thread starts and when it finishes, and says it finished", async () => {
     const rig = await startRig();
     await vi.waitFor(() => expect(rig.busyCounts()).toEqual([0]), WAIT);
 
@@ -216,7 +223,12 @@ describe("the desktop shell link through createChorusApp", () => {
     await rig.send(threadId, "say hello");
 
     await vi.waitFor(() => expect(rig.busyCounts()).toEqual([0, 1, 0]), WAIT);
-    expect(rig.notifies()).toEqual([]);
+    await vi.waitFor(() => expect(rig.notifies()).toHaveLength(1), WAIT);
+    expect(rig.notifies()[0]).toMatchObject({
+      title: "Uriel — Thread finished",
+      body: "Say hello",
+      route: `/t/${threadId}`,
+    });
   });
 
   it("stays quiet while the window has focus, then speaks for the next event once it has not", async () => {
@@ -239,10 +251,20 @@ describe("the desktop shell link through createChorusApp", () => {
 
     await rig.approve(seen, seenRequest);
     await vi.waitFor(() => expect(rig.busyCounts()).toEqual([0, 1, 2, 1]), WAIT);
-    expect(rig.notifies()).toHaveLength(1);
+    await vi.waitFor(() => expect(rig.notifies()).toHaveLength(2), WAIT);
+    expect(rig.notifies()[1]).toMatchObject({
+      title: "Uriel — Thread finished",
+      body: "Seen on screen",
+      route: `/t/${seen}`,
+    });
 
     await rig.approve(missed, missedRequest);
     await vi.waitFor(() => expect(rig.busyCounts().at(-1)).toBe(0), WAIT);
+    await vi.waitFor(() => expect(rig.notifies()).toHaveLength(3), WAIT);
+    expect(rig.notifies()[2]).toMatchObject({
+      title: "Uriel — Thread finished",
+      route: `/t/${missed}`,
+    });
   });
 
   it("stays quiet when the owner has turned notifications off", async () => {

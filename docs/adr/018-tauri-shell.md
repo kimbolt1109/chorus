@@ -47,8 +47,9 @@ Built today:
 
 - The server's notification rules and working-agent count
   (`apps/server/src/domain/notifications/`), sent as `chorus.notify` and `chorus.busy` when the
-  shell is attached. They keep the Electron watcher's three cases: a thread waiting for the owner,
-  a team plan ready, a team run ready for review.
+  shell is attached. They keep the Electron watcher's three cases (a thread waiting for the owner,
+  a team plan ready, a team run ready for review) and add the one spec section 12.3 lists that
+  Electron never had: a solo thread whose turn finished or failed.
 - The `apps/shell` package: single instance, window memory, close to tray, the server-stopped box,
   no console window, the stdio link, and the notification display. Its spike measurements are in
   `docs/research/tauri-spike.md`.

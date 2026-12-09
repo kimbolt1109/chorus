@@ -181,6 +181,53 @@ describe("buildNotificationForShellEvent", () => {
     }
   });
 
+  it("tells the owner when a solo thread's turn ends on its own (spec 12.3 item 7)", () => {
+    const ledger = createStatusLedger();
+    const upsert = (id: string, status: Thread["status"], seq: number, overrides = {}) =>
+      buildNotificationForShellEvent(
+        { type: "thread.upserted", thread: thread(id, status, overrides) },
+        seq,
+        ledger,
+      );
+
+    upsert("t-1", "running", 1);
+    expect(upsert("t-1", "idle", 2)).toEqual({
+      id: "thread-idle:t-1:2",
+      title: "Uriel — Thread finished",
+      body: "Fix auth flow",
+      route: "/t/t-1",
+    });
+    expect(upsert("t-1", "idle", 3)).toBeNull();
+
+    upsert("t-2", "waiting", 4);
+    expect(upsert("t-2", "error", 5)).toEqual({
+      id: "thread-error:t-2:5",
+      title: "Uriel — Thread stopped with an error",
+      body: "Fix auth flow",
+      route: "/t/t-2",
+    });
+  });
+
+  it("stays quiet when the owner stopped the turn, for team members and for archived threads", () => {
+    const ledger = createStatusLedger();
+    const upsert = (id: string, status: Thread["status"], seq: number, overrides = {}) =>
+      buildNotificationForShellEvent(
+        { type: "thread.upserted", thread: thread(id, status, overrides) },
+        seq,
+        ledger,
+      );
+
+    upsert("t-1", "running", 1);
+    expect(upsert("t-1", "stopped", 2)).toBeNull();
+
+    const team = { runId: "run-1", taskId: "task-1", role: "worker" } as const;
+    upsert("t-2", "running", 3, { team });
+    expect(upsert("t-2", "idle", 4, { team })).toBeNull();
+
+    upsert("t-3", "running", 5);
+    expect(upsert("t-3", "idle", 6, { archived: true })).toBeNull();
+  });
+
   it("forgets a removed thread or run, so one that comes back notifies afresh", () => {
     const ledger = createStatusLedger();
     const waiting = { type: "thread.upserted", thread: thread("t-1", "waiting") } as const;

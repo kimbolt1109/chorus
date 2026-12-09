@@ -48,6 +48,18 @@ function recordThread(ledger: ShellStatusLedger, thread: Thread): void {
   else ledger.working.delete(thread.id);
 }
 
+/**
+ * A solo thread whose turn ended on its own: back to idle, or failed. A thread the owner stopped
+ * says nothing, and team members stay quiet because their run notifies at its gates.
+ */
+function finishedTitle(previous: ThreadStatus | undefined, thread: Thread): string | null {
+  if (previous === undefined || !WORKING_STATUSES.has(previous)) return null;
+  if (thread.team !== null || thread.archived) return null;
+  if (thread.status === "idle") return "Uriel — Thread finished";
+  if (thread.status === "error") return "Uriel — Thread stopped with an error";
+  return null;
+}
+
 function teamGateTitle(status: TeamRunStatus): string | null {
   if (status === "awaiting_plan_approval") return "Uriel — Team plan ready";
   if (status === "awaiting_final_approval") return "Uriel — Team run ready for review";
@@ -56,8 +68,9 @@ function teamGateTitle(status: TeamRunStatus): string | null {
 
 /**
  * Applies one shell event to the ledger and returns the notification it earns, if any. A thread
- * notifies when it enters "waiting" (an approval or a question), a team run when it enters a
- * gate; staying in the same status never notifies again. `seq` is the event's place in the shell
+ * notifies when it enters "waiting" (an approval or a question) and when a solo thread's turn ends
+ * (finished or failed); a team run notifies when it enters a gate. Staying in the same status
+ * never notifies again. `seq` is the event's place in the shell
  * stream, which makes the notification id unique to this event.
  */
 export function buildNotificationForShellEvent(
@@ -68,13 +81,23 @@ export function buildNotificationForShellEvent(
   if (event.type === "thread.upserted") {
     const previous = ledger.threads.get(event.thread.id);
     recordThread(ledger, event.thread);
-    if (event.thread.status !== "waiting" || previous === "waiting") return null;
     const title = event.thread.title.trim();
+    const route = `/t/${encodeURIComponent(event.thread.id)}`;
+    if (event.thread.status === "waiting" && previous !== "waiting") {
+      return {
+        id: `thread-waiting:${event.thread.id}:${seq}`,
+        title: "Uriel — Approval needed",
+        body: title.length > 0 ? title : "A thread is waiting for your input.",
+        route,
+      };
+    }
+    const ended = finishedTitle(previous, event.thread);
+    if (ended === null) return null;
     return {
-      id: `thread-waiting:${event.thread.id}:${seq}`,
-      title: "Uriel — Approval needed",
-      body: title.length > 0 ? title : "A thread is waiting for your input.",
-      route: `/t/${encodeURIComponent(event.thread.id)}`,
+      id: `thread-${event.thread.status}:${event.thread.id}:${seq}`,
+      title: ended,
+      body: title.length > 0 ? title : "A thread has finished its turn.",
+      route,
     };
   }
   if (event.type === "thread.removed") {
