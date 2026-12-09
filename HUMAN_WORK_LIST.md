@@ -5,21 +5,6 @@
   claim a read-only guarantee agy does not provide), so no second provider can take the read-only
   review seat. After the Codex week resets, run `pnpm --filter @chorus/server run smoke:team` and
   record its output. A real cross-provider team turn with a read-only review is unverified.
-- **OpenCode live turn.** Chorus discovered OpenCode `2.4.5` and its model catalog. On
-  2026-12-08 the free model `opencode/deepseek-v4.1-flash-free` returned
-  `Free usage limit reached` (classified `usage_limit`), and the connected token plan
-  `alibaba-token-plan/deepseek-v4.1-flash` returned "Your token-plan 1-month quota has been
-  exhausted. The quota will reset at 12-21 16:00:00 UTC." After a model has quota, run
-  `pnpm --filter @chorus/server run smoke:provider opencode MODEL --without-quota-report`,
-  replacing `MODEL` with a model ID from `opencode models --standalone` that your account covers.
-  Retried 2026-12-09: the free model still answers `Free usage limit reached` (Uriel classifies it
-  `usage_limit`). Also on 2026-12-09, with Muse Ember as asked: `opencode/muse-ember-1.1-free` answers
-  `Free usage limit reached`, and `openrouter/meta/muse-ember-1.1:free` answers "provider
-  authentication required". `opencode run` outside Uriel fails the same two ways, so both are
-  account limits, not Uriel faults. To finish: run `opencode auth login`, choose OpenRouter and paste
-  a current key (or wait for the free limit to reset), then run the smoke with
-  `openrouter/meta/muse-ember-1.1:free`. A completed OpenCode reply remains unverified.
-  [OpenCode model catalog and pricing](https://opencode.ai/docs/console/models/)
 - **A separate phone on LAN or Tailscale.** The Chromium smoke checks pairing, token reuse after
   reload, and revocation in a mobile browser context. On the host, open **Settings → Remote
   access**, bind the LAN or Tailscale address, and generate a code. On the phone, open the pairing
@@ -38,6 +23,11 @@
   terminal and confirm it talks to the new endpoint. The first edit left a copy of the tool's settings
   file next to it, named `<file>.switchboard.bak`; restore it, or pick the tool's default in
   Settings, to undo. Also confirm the token never shows in full except after **Reveal** on this PC.
+
+Resolved on 2026-12-09: the OpenCode live turn. `smoke:provider opencode
+opencode-go/muse-ember-1.1-free --without-quota-report` completed a real turn through the built
+server (OpenCode 2.4.6). The OpenCode free route and OpenRouter were at their limit or unsigned that
+day; the OpenCode Go route answered.
 
 Resolved on 2026-12-09: a timer typed `echo uriel-timer-ok` into a separate PowerShell console and
 it ran; with that console closed first, the timer landed in Needs a look with the reason, and Retry
