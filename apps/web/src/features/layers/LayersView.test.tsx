@@ -77,7 +77,7 @@ describe("Layers page (demo)", () => {
 
     const items = within(recent).getAllByRole("listitem", {});
     const flagged = items.find((item) =>
-      within(item).queryByText("2 paths outside the boundary"),
+      within(item).queryByText("Touched 2 paths outside it"),
     ) as HTMLElement;
     expect(within(flagged).getByRole("img", { name: "Boundary warning" })).toBeTruthy();
     const paths = within(flagged).getByRole("list", { name: "Paths outside the boundary" });
@@ -96,7 +96,7 @@ describe("Layers page (demo)", () => {
     const user = await openLayers();
     const recent = await screen.findByRole("region", { name: /Recent handoffs/ });
     const countRows = () =>
-      within(recent).getAllByText(/^(Stayed inside|\d+ paths? outside)/).length;
+      within(recent).getAllByText(/^(Stayed inside|Touched \d+ paths? outside)/).length;
     expect(countRows()).toBe(5);
     await user.click(within(recent).getByRole("button", { name: "Show all 6" }));
     expect(countRows()).toBe(6);
@@ -113,6 +113,54 @@ describe("Layers page (demo)", () => {
     expect(rows.length).toBeLessThanOrEqual(6);
     expect(within(board).getByText("opus-5.5")).toBeTruthy();
     expect(within(board).getByText("91.2")).toBeTruthy();
+  });
+
+  it("suggests a team from the demo tools: Claude leads, Codex reviews, OpenCode takes easy work", async () => {
+    await openLayers();
+    const card = await screen.findByRole("region", { name: /^Suggest a team/ });
+    // The scorecard arrives after the first paint; the notes name the scores once it has.
+    await within(card).findByText(/scores 91 on past tasks/);
+    const table = within(card).getByRole("table", { name: "Suggested seats" });
+    const [, lead, ...others] = within(table).getAllByRole("row") as HTMLElement[];
+    expect(within(lead as HTMLElement).getByText("opus-5.5")).toBeTruthy();
+    expect(within(lead as HTMLElement).getByText("Lead")).toBeTruthy();
+    const reviewer = others.find((row) => within(row).queryByText("Reviewer") !== null);
+    expect(within(reviewer as HTMLElement).getByText("gpt-6.2-sol")).toBeTruthy();
+    expect(within(reviewer as HTMLElement).getByText(/^Codex/)).toBeTruthy();
+    expect(within(table).getByText("muse-ember-1.1-free")).toBeTruthy();
+    expect(within(card).getByText("Ready for a team run, a council and fugu.")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Use this team" })).toBeTruthy();
+  });
+
+  it("saves the suggested team as the default group and then says it is in use", async () => {
+    const user = await openLayers();
+    const card = await screen.findByRole("region", { name: /^Suggest a team/ });
+    await within(card).findByText(/scores 91 on past tasks/);
+
+    await user.click(within(card).getByRole("button", { name: "Use this team" }));
+
+    expect(await screen.findByText("Chief's suggestion saved")).toBeTruthy();
+    expect(await within(card).findByText("In use")).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "Use this team" })).toBeNull();
+  });
+
+  it("shows each handoff as the Chief's message with the specialist's reply under a finished one", async () => {
+    await openLayers();
+    const active = await screen.findByRole("region", { name: /Active handoffs/ });
+    const [coder] = within(active).getAllByRole("listitem") as HTMLElement[];
+    // A running handoff has the Chief's message and no reply yet.
+    expect(within(coder as HTMLElement).queryByRole("img", { name: "Clean" })).toBeNull();
+
+    const recent = await screen.findByRole("region", { name: /Recent handoffs/ });
+    const thread = within(recent)
+      .getAllByRole("listitem")
+      .find((item) => within(item).queryByText(/Normalize import currency codes/) !== null);
+    expect(within(thread as HTMLElement).getByText("Chief")).toBeTruthy();
+    expect(within(thread as HTMLElement).getByText("Coder")).toBeTruthy();
+    expect(
+      within(thread as HTMLElement).getByText("gemini-4-neon-high on Antigravity"),
+    ).toBeTruthy();
+    expect(within(thread as HTMLElement).getByText("Touched 2 paths outside it")).toBeTruthy();
   });
 
   it("turns GrokBot off from the switch: the page explains it and the rail entry goes", async () => {

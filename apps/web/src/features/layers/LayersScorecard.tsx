@@ -1,50 +1,19 @@
-import type { ModelScorecardEntry, ProviderEntry } from "@chorus/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ProviderEntry } from "@chorus/core";
 
-import { useConnectionState } from "@/features/sync/useConnectionState";
-import { useRpc } from "@/features/sync/useRpc";
 import { DotCharacter } from "@/ui/display/DotCharacter";
 
 import { SCORECARD_ROWS, scorecardRows } from "./assignees";
+import type { ScorecardReading } from "./useScorecard";
 
-/**
- * The top of the model scorecard (`orchestration.scorecard`, the same read Settings uses). It
- * reads again when `refreshKey` changes, which the page ties to the newest finished handoff.
- */
+/** The top of the model scorecard, from the reading the page shares with the team suggestion. */
 export function LayersScorecard({
   providers,
-  refreshKey,
+  scorecard,
 }: {
   providers: readonly ProviderEntry[];
-  refreshKey: string;
+  scorecard: ScorecardReading;
 }) {
-  const { client } = useRpc();
-  const connection = useConnectionState();
-  const [entries, setEntries] = useState<ModelScorecardEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const latest = useRef(0);
-
-  const load = useCallback(async () => {
-    const mine = ++latest.current;
-    try {
-      const result = await client.call("orchestration.scorecard", {});
-      if (mine !== latest.current) return;
-      setEntries(result.entries);
-      setError(null);
-    } catch (failure) {
-      if (mine !== latest.current) return;
-      setError(failure instanceof Error ? failure.message : "Could not read the scorecard.");
-    }
-  }, [client]);
-
-  useEffect(() => {
-    if (connection !== "open") return;
-    void load();
-    return () => {
-      latest.current += 1;
-    };
-  }, [connection, load, refreshKey]);
-
+  const { entries, error, reload: load } = scorecard;
   const rows = entries === null ? [] : scorecardRows(entries, providers);
 
   return (

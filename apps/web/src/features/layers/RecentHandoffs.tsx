@@ -1,13 +1,10 @@
 import type { CompletedHandoff, ProviderEntry } from "@chorus/core";
 import { useState } from "react";
 
-import { Icon } from "@/ui/icons/Icon";
-
-import { HandoffAge, HandoffAssignee, HandoffChips, HandoffRoute } from "./HandoffParts";
-import { PATHS_VISIBLE, VIOLATION_LABELS, violationHeadline } from "./handoffLabels";
+import { ChiefMessage, SpecialistReply } from "./HandoffThread";
 import { countOf, RECENT_VISIBLE } from "./layersModel";
 
-/** The latest finished handoffs: a clean tick, or the paths that went outside the boundary. */
+/** The latest finished handoffs, each as the Chief's message and the specialist's reply to it. */
 export function RecentHandoffs({
   handoffs,
   providers,
@@ -35,26 +32,9 @@ export function RecentHandoffs({
       ) : (
         <ul className="layers-list">
           {shown.map((entry) => (
-            <li className="layers-row" key={entry.handoff.id}>
-              <RecentGlyph clean={entry.violations.length === 0} />
-              <div className="layers-row__body">
-                <HandoffRoute handoff={entry.handoff} />
-                <HandoffAssignee handoff={entry.handoff} providers={providers} />
-                <p className="layers-objective">{entry.handoff.objective}</p>
-                <HandoffChips handoff={entry.handoff}>
-                  <span
-                    className={
-                      entry.violations.length === 0
-                        ? "layers-chip layers-chip--ok"
-                        : "layers-chip layers-chip--warn"
-                    }
-                  >
-                    {violationHeadline(entry.violations)}
-                  </span>
-                </HandoffChips>
-                {entry.violations.length > 0 && <Violations entry={entry} />}
-              </div>
-              <HandoffAge at={entry.completedAt} now={now} />
+            <li className="layers-thread" key={entry.handoff.id}>
+              <ChiefMessage handoff={entry.handoff} providers={providers} now={now} />
+              <SpecialistReply entry={entry} providers={providers} now={now} />
             </li>
           ))}
         </ul>
@@ -70,32 +50,5 @@ export function RecentHandoffs({
         </button>
       )}
     </section>
-  );
-}
-
-function RecentGlyph({ clean }: { clean: boolean }) {
-  return (
-    <span
-      className={clean ? "layers-glyph layers-glyph--ok" : "layers-glyph layers-glyph--warn"}
-      role="img"
-      aria-label={clean ? "Clean" : "Boundary warning"}
-    >
-      <Icon name={clean ? "check" : "alert-triangle"} size="sm" />
-    </span>
-  );
-}
-
-function Violations({ entry }: { entry: CompletedHandoff }) {
-  const hidden = entry.violations.length - PATHS_VISIBLE;
-  return (
-    <ul className="layers-well" aria-label="Paths outside the boundary">
-      {entry.violations.slice(0, PATHS_VISIBLE).map((violation) => (
-        <li className="layers-path" key={`${violation.reason}:${violation.path}`}>
-          <code className="layers-code">{violation.path}</code>
-          <span className="layers-sub">{VIOLATION_LABELS[violation.reason]}</span>
-        </li>
-      ))}
-      {hidden > 0 && <li className="layers-sub">{countOf(hidden, "more path")}</li>}
-    </ul>
   );
 }

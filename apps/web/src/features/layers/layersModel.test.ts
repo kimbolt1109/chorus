@@ -83,13 +83,13 @@ describe("violationHeadline", () => {
 
   it("counts the paths that went outside it", () => {
     expect(violationHeadline([{ path: "a.ts", reason: "forbidden" }])).toBe(
-      "1 path outside the boundary",
+      "Touched 1 path outside it",
     );
     expect(
       violationHeadline([
         { path: "a.ts", reason: "forbidden" },
         { path: "b.ts", reason: "read_only" },
       ]),
-    ).toBe("2 paths outside the boundary");
+    ).toBe("Touched 2 paths outside it");
   });
 });

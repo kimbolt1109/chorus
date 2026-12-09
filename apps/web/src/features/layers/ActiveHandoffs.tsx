@@ -1,10 +1,8 @@
 import type { ProviderEntry, TypedHandoff } from "@chorus/core";
 
-import { Icon } from "@/ui/icons/Icon";
+import { ChiefMessage } from "./HandoffThread";
 
-import { HandoffAge, HandoffAssignee, HandoffChips, HandoffRoute } from "./HandoffParts";
-
-/** Work a specialist holds right now: who gave it to whom, the objective and the write boundary. */
+/** Work a specialist holds right now: the Chief's message with the objective and the write boundary. */
 export function ActiveHandoffs({
   handoffs,
   providers,
@@ -28,17 +26,8 @@ export function ActiveHandoffs({
       ) : (
         <ul className="layers-list">
           {handoffs.map((handoff) => (
-            <li className="layers-row" key={handoff.id}>
-              <span className="layers-glyph layers-glyph--live" aria-hidden="true">
-                <Icon name="play" size="sm" />
-              </span>
-              <div className="layers-row__body">
-                <HandoffRoute handoff={handoff} />
-                <HandoffAssignee handoff={handoff} providers={providers} />
-                <p className="layers-objective">{handoff.objective}</p>
-                <HandoffChips handoff={handoff} />
-              </div>
-              <HandoffAge at={handoff.createdAt} now={now} />
+            <li className="layers-thread" key={handoff.id}>
+              <ChiefMessage handoff={handoff} providers={providers} now={now} live />
             </li>
           ))}
         </ul>
