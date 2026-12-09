@@ -8,7 +8,9 @@ import {
 import {
   CANCELLED_OUTCOME,
   isInteractionRequest,
+  isReadOnlyToolKind,
   offeredOptions,
+  outcomeForDecision,
   type PermissionOutcome,
 } from "@/infrastructure/providers/acp/acpPermissions.js";
 import type { IdleGuard, TurnLedger } from "@/infrastructure/providers/acp/acpTurn.js";
@@ -34,6 +36,8 @@ export interface InboundOptions {
   onConfigUpdate: (update: { sessionUpdate: string; [key: string]: unknown }) => void;
   /** The agent printed a sign-in link instead of a JSON-RPC frame. */
   onSignInLink: () => void;
+  /** True while the session is held read-only: a request for any tool that is not a read is declined. */
+  readOnly?: () => boolean;
 }
 
 const CONFIG_UPDATES: ReadonlySet<string> = new Set([
@@ -115,6 +119,12 @@ export class InboundRouter {
     }
     turn.guard.touch();
     turn.ledger.upsertToolCall(parsed.data.toolCall);
+    if (this.options.readOnly?.() === true && !isReadOnlyToolKind(parsed.data.toolCall.kind)) {
+      log.warn("declining a permission request: the session is read-only", {
+        kind: parsed.data.toolCall.kind,
+      });
+      return Promise.resolve({ outcome: outcomeForDecision({ type: "decline" }, options) });
+    }
     const facts = flavor.normalizeToolCall(parsed.data.toolCall);
     return desk.ask(parsed.data, options, facts).then((outcome) => ({ outcome }));
   }

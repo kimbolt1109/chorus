@@ -12,7 +12,13 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { formatReset, offeredModes, providerHealth, withProfilePatch } from "./settingsModel";
+import {
+  formatReset,
+  offeredModes,
+  providerHealth,
+  vendorSummary,
+  withProfilePatch,
+} from "./settingsModel";
 
 const BUILTIN_PROFILE_IDS = new Set(["claude", "codex", "agy"]);
 
@@ -28,7 +34,7 @@ const MODE_LABEL: Record<PermissionMode, string> = {
 export function ProviderCard({ entry }: { entry: ProviderEntry }) {
   const { client } = useRpc();
   const toast = useToast();
-  const [busy, setBusy] = useState<"probe" | "quota" | "save" | "remove" | null>(null);
+  const [busy, setBusy] = useState<"probe" | "quota" | "save" | "remove" | "signin" | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const profile = entry.profile;
   const [binaryDraft, setBinaryDraft] = useState(profile.binaryPath ?? "");
@@ -43,11 +49,13 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
   }, [profile.launchArgs]);
 
   const health = providerHealth(entry.status);
+  const vendors = vendorSummary(entry.status);
+  const canConnectVendor = profile.flavor === "opencode" && entry.status?.installed === true;
   const isCustom = !BUILTIN_PROFILE_IDS.has(profile.id);
   const isGenericAcp = profile.kind === "acp" && profile.flavor === "generic";
 
   async function runAction(
-    kind: "probe" | "quota" | "save" | "remove",
+    kind: "probe" | "quota" | "save" | "remove" | "signin",
     work: () => Promise<unknown>,
     failure: string,
     success?: string,
@@ -93,6 +101,17 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
     const current = (profile.launchArgs ?? []).join(" ");
     if ((next ?? []).join(" ") === current) return;
     void saveProfile({ launchArgs: next });
+  }
+
+  function connectVendor() {
+    void runAction(
+      "signin",
+      async () => {
+        const result = await client.call("backends.signIn", { cli: "opencode" });
+        toast({ kind: result.launched ? "info" : "warning", title: result.message });
+      },
+      "Could not start sign-in",
+    );
   }
 
   async function handleRemove() {
@@ -169,6 +188,24 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
         <div className="pcard__col">
           <div>
             <div className="pcard__label">Models</div>
+            {vendors !== null && (
+              <div className="pcard__vendors">
+                <span className="faint">{vendors.label}</span>
+                {canConnectVendor && (
+                  <Button
+                    variant="ghost"
+                    icon="plus"
+                    size="mini"
+                    loading={busy === "signin"}
+                    loadingLabel="Opening…"
+                    disabled={busy !== null}
+                    onClick={connectVendor}
+                  >
+                    Connect another
+                  </Button>
+                )}
+              </div>
+            )}
             {entry.status && entry.status.models.length > 0 ? (
               <div className="models">
                 {entry.status.models.map((model) => {
@@ -178,7 +215,7 @@ export function ProviderCard({ entry }: { entry: ProviderEntry }) {
                       : (model.efforts[0] ?? model.quotaPool);
                   return (
                     <span className="mchip" key={model.id}>
-                      <span>{model.label || model.id}</span>
+                      <span>{model.group === undefined ? model.label || model.id : model.id}</span>
                       {effortRange && <small>{effortRange}</small>}
                     </span>
                   );

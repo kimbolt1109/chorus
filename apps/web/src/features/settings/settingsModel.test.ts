@@ -8,6 +8,7 @@ import {
   providerHealth,
   routingQuotaWarnings,
   validateIntInRange,
+  vendorSummary,
   withProfilePatch,
 } from "./settingsModel";
 
@@ -102,6 +103,52 @@ describe("providerHealth", () => {
         checkedAt: "",
       }).tone,
     ).toBe("success");
+  });
+});
+
+describe("vendorSummary", () => {
+  const status = (
+    groups: Array<{ id: string; label: string; connected: boolean }> | undefined,
+  ) => ({
+    profileId: "opencode",
+    installed: true,
+    version: "2.4.6",
+    signedIn: "yes" as const,
+    binaryPath: null,
+    models: [],
+    warnings: [],
+    checkedAt: "",
+    ...(groups === undefined ? {} : { groups }),
+  });
+
+  it("counts connected vendors out of all vendors", () => {
+    expect(
+      vendorSummary(
+        status([
+          { id: "opencode", label: "OpenCode", connected: true },
+          { id: "openrouter", label: "OpenRouter", connected: true },
+          { id: "deeprelay", label: "Deeprelay", connected: false },
+        ]),
+      ),
+    ).toEqual({ connected: 2, total: 3, label: "2 of 3 vendors connected" });
+  });
+
+  it("uses the singular for one vendor", () => {
+    expect(vendorSummary(status([{ id: "zai", label: "Z.AI", connected: false }]))?.label).toBe(
+      "0 of 1 vendor connected",
+    );
+  });
+
+  it("has nothing to say for a CLI with no vendor groups, or before a first check", () => {
+    expect(vendorSummary(status(undefined))).toBeNull();
+    expect(vendorSummary(status([]))).toBeNull();
+    expect(vendorSummary(null)).toBeNull();
+  });
+
+  it("leaves the health chip at Ready when sign-in is read as yes", () => {
+    expect(
+      providerHealth(status([{ id: "opencode", label: "OpenCode", connected: true }])).label,
+    ).toBe("Ready");
   });
 });
 

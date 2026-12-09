@@ -70,6 +70,8 @@ export function createAcpAdapter(
         status.version = result.version;
         status.models = result.models;
         status.warnings.push(...result.warnings);
+        if (result.signedIn !== undefined) status.signedIn = result.signedIn;
+        if (result.groups !== undefined) status.groups = result.groups;
       } catch (error) {
         status.warnings.push(failureText(`the probe failed: ${describe(error)}`, 400));
       }

@@ -64,6 +64,8 @@ export async function performHandshake(input: HandshakeInput): Promise<Handshake
   const parsedInit = InitializeResultSchema.safeParse(initialized);
   if (!parsedInit.success) throw providerFailure("the agent sent an unreadable initialize result");
   const agent = readAgentFacts(parsedInit.data);
+  const refusal = flavor.refuseMode?.(agent, input.mapping) ?? null;
+  if (refusal !== null) throw providerFailure(refusal);
 
   const { method, params } = sessionRequest(input, agent);
   const setupResult = SessionSetupSchema.safeParse(
