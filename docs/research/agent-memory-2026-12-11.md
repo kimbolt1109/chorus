@@ -123,3 +123,17 @@ function costPerPassedTask(input: {
 
 One judgment call is left in that signature: a task whose workers used two models would count
 once under each, unless the caller instead attributes the whole task to its assignee's model.
+
+## Quota reads, before and after (Task 14, measured 2026-12-11)
+
+Before: the poll read every enabled tool every 60 s, starting a CLI process per read — 12
+starts per tool in 12 minutes (1,440 a day), around the clock. That figure is from the code
+(the 60 s poll in `index.ts` calling `readQuota` unconditionally); it was not re-measured
+with the old build.
+
+After: the built server was booted on a temp data dir with background work on and its child
+processes were sampled every 2 s for 12 minutes. Distinct `claude.exe` children: 2 — the
+startup probe at 2 s and one quota read at 60 s. Distinct `codex.exe` children: 1 — one quota
+read at 63 s. No further starts in the remaining eleven minutes: the next reads fall to the
+ten-minute idle rule (and immediately after any turn settles). A quota read itself peaks at
+197 MB (table above), so this also removes twelve 200 MB spikes per tool per twelve minutes.
