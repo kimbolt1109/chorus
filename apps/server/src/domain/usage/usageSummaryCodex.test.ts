@@ -431,6 +431,7 @@ describe("summarizeUsage with Codex's own per-thread totals: coverage", () => {
           byModel: { m1: { input: 500, output: 0, cacheRead: 0, cacheWrite: 0 } },
           daily: [],
           firstSessionDate: null,
+          totalSessions: null,
         },
         codexThreads: [thread({ tokens: 4000 })],
       }),

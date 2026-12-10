@@ -63,7 +63,20 @@ describe("parseClaudeStatsCache", () => {
         { date: "2026-12-07", byModel: { "claude-a": 1000, "claude-b": 50 } },
       ],
       firstSessionDate: "2026-05-19T14:12:51.528Z",
+      totalSessions: 9,
     });
+  });
+
+  it("reads the session count, and a fraction as a whole count", () => {
+    expect(parseClaudeStatsCache(statsCache({ totalSessions: 149 }))?.totalSessions).toBe(149);
+    expect(parseClaudeStatsCache(statsCache({ totalSessions: 0 }))?.totalSessions).toBe(0);
+    expect(parseClaudeStatsCache(statsCache({ totalSessions: 41.6 }))?.totalSessions).toBe(42);
+  });
+
+  it("reads a missing, negative or non-number session count as null, not zero", () => {
+    for (const totalSessions of [undefined, null, -3, "149", Number.NaN, {}, [149]]) {
+      expect(parseClaudeStatsCache(statsCache({ totalSessions }))?.totalSessions).toBeNull();
+    }
   });
 
   it("returns null for text that is not JSON", () => {
@@ -152,7 +165,13 @@ describe("parseClaudeStatsCache", () => {
   it("reads a file with only the version and the last day", () => {
     expect(
       parseClaudeStatsCache(JSON.stringify({ version: 5, lastComputedDate: "2026-12-08" })),
-    ).toEqual({ computedThrough: "2026-12-08", byModel: {}, daily: [], firstSessionDate: null });
+    ).toEqual({
+      computedThrough: "2026-12-08",
+      byModel: {},
+      daily: [],
+      firstSessionDate: null,
+      totalSessions: null,
+    });
   });
 });
 

@@ -30,6 +30,11 @@ export interface ClaudeLifetime {
   daily: readonly ClaudeLifetimeDay[];
   /** When Claude Code's first session began (an ISO instant), or null when it is not recorded. */
   firstSessionDate: string | null;
+  /**
+   * How many sessions Claude Code counted before `computedThrough`, or null when the cache names
+   * no usable count. Its transcripts for the older ones are gone, so the stored rows hold fewer.
+   */
+  totalSessions: number | null;
 }
 
 export interface ClaudeLifetimePort {

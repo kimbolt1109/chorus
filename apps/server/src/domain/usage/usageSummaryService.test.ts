@@ -186,6 +186,7 @@ describe("UsageSummaryService.summary", () => {
           byModel: { m1: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0 } },
           daily: [],
           firstSessionDate: null,
+          totalSessions: null,
         }),
       },
     });
@@ -206,6 +207,7 @@ describe("UsageSummaryService.summary", () => {
       byModel: { m1: { input: lifetimeInput, output: 0, cacheRead: 0, cacheWrite: 0 } },
       daily: [],
       firstSessionDate: null,
+      totalSessions: null,
     }));
     const { service } = build({ scanner, claudeLifetime: { read } });
 

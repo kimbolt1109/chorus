@@ -15,12 +15,14 @@ import { describe, expect, it } from "vitest";
 import { createDemoData } from "@/features/demo/demoData";
 
 import {
+  chartGap,
   chartLabels,
   coverageLine,
   dayColumns,
   dayLabel,
   EMPTY_PRICE,
   folderName,
+  formatCompact,
   formatCount,
   formatShare,
   formatUsd,
@@ -32,10 +34,12 @@ import {
   modelLines,
   monthDay,
   newestRead,
+  partialValueNote,
   priceForModel,
   projectLines,
   shareOf,
   toolRows,
+  unsplitTokens,
   withModelPrice,
 } from "./usageModel";
 
@@ -144,6 +148,111 @@ describe("day labels", () => {
   });
 });
 
+describe("day chart gap", () => {
+  it("leaves a week to the stylesheet's wide gap", () => {
+    expect(chartGap(1)).toBeNull();
+    expect(chartGap(7)).toBeNull();
+  });
+
+  it("keeps a month at the 4 px gap and thins it as days are added", () => {
+    expect(chartGap(30)).toBe("min(4px, 1%)");
+    expect(chartGap(120)).toBe("min(4px, 0.25%)");
+    expect(chartGap(90)).toBe("min(4px, 0.333%)");
+  });
+
+  it("never lets the gaps take more than 30 percent of the width", () => {
+    for (const days of [8, 45, 120, 400, 1500]) {
+      const percent = Number(/, ([\d.]+)%\)/.exec(chartGap(days) ?? "")?.[1]);
+      expect((days - 1) * percent).toBeLessThanOrEqual(30);
+    }
+  });
+});
+
+describe("compact counts", () => {
+  it.each([
+    [0, "0"],
+    [950, "950"],
+    [1_000, "1.00k"],
+    [12_345, "12.3k"],
+    [117_030_774, "117m"],
+    [462_000_000, "462m"],
+    [3_166_335_840, "3.17b"],
+    [5_804_475_601, "5.80b"],
+    [25_400_000_000, "25.4b"],
+  ])("writes %d with three significant digits as %s", (count, text) => {
+    expect(formatCompact(count)).toBe(text);
+  });
+
+  it("rounds up into the next unit instead of writing 1000m", () => {
+    expect(formatCompact(999_600_000)).toBe("1.00b");
+    expect(formatCompact(999_600)).toBe("1.00m");
+  });
+});
+
+describe("rows whose dollar value prices only part of the tokens", () => {
+  function amounts(overrides: Partial<UsageAmounts>): UsageAmounts {
+    return { ...emptyUsageAmounts(), ...overrides };
+  }
+
+  it("counts the tokens that have no split into input, output and cache", () => {
+    expect(
+      unsplitTokens(
+        amounts({
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 100,
+          cacheWriteTokens: 2,
+          totalTokens: 3117,
+        }),
+      ),
+    ).toBe(3000);
+  });
+
+  it("is zero when the kinds add up to the total, and never negative", () => {
+    expect(unsplitTokens(amounts({ inputTokens: 10, totalTokens: 10 }))).toBe(0);
+    expect(unsplitTokens(amounts({ inputTokens: 10, totalTokens: 4 }))).toBe(0);
+  });
+
+  it("says how many of the row's tokens the dollar value prices", () => {
+    const row = amounts({
+      inputTokens: 50_000_000,
+      outputTokens: 7_030_774,
+      cacheReadTokens: 40_000_000,
+      cacheWriteTokens: 20_000_000,
+      totalTokens: 3_166_335_840,
+      valueUsd: 24.05,
+    });
+
+    expect(partialValueNote(row)).toBe("for 117m of 3.17b tokens");
+  });
+
+  it("says nothing when every token is split", () => {
+    const row = amounts({ inputTokens: 90, outputTokens: 10, totalTokens: 100, valueUsd: 1.5 });
+
+    expect(partialValueNote(row)).toBeNull();
+  });
+
+  it("puts the note on tool, model and project rows alike", () => {
+    const partial = amounts({ inputTokens: 100, totalTokens: 1_000, valueUsd: 2 });
+    const entry = { ...sourceOf("codex", 1_000, 0), amounts: partial };
+
+    expect(toolRows([entry])[0]?.valueNote).toBe("for 100 of 1.00k tokens");
+    expect(
+      modelLines([{ source: "codex", model: "gpt-6.1-sol", amounts: partial }], [])[0]?.valueNote,
+    ).toBe("for 100 of 1.00k tokens");
+    expect(
+      projectLines([{ path: "C:/work/a", projectId: null, amounts: partial }], [])[0]?.valueNote,
+    ).toBe("for 100 of 1.00k tokens");
+  });
+
+  it("says nothing when no dollar value is shown", () => {
+    const unsplit = { inputTokens: 10, totalTokens: 1_000_000 };
+
+    expect(partialValueNote(amounts({ ...unsplit, valueUsd: null }))).toBeNull();
+    expect(partialValueNote(amounts({ ...unsplit, valueUsd: 0 }))).toBeNull();
+  });
+});
+
 describe("hero chips", () => {
   it("shows the share through Uriel, sessions and the token parts", () => {
     const summary = summaryOf({
@@ -162,6 +271,20 @@ describe("hero chips", () => {
       "in 1,000",
     ]);
     expect(heroChips(summary)[0]?.tone).toBe("blue");
+  });
+
+  it("leaves out the share chip when nothing, or too little to read as 1%, ran through Uriel", () => {
+    const totals = {
+      ...emptyUsageAmounts(),
+      inputTokens: 1_000_000_000,
+      totalTokens: 1_000_000_000,
+      sessions: 3,
+      activeDays: 1,
+    };
+    const none = summaryOf({ totals: { ...totals, viaChorus: emptyUsageAmounts() } });
+    const sliver = summaryOf({ totals: { ...totals, viaChorus: amountsOf(1_000) } });
+    expect(heroChips(none).map((chip) => chip.id)).not.toContain("via");
+    expect(heroChips(sliver).map((chip) => chip.id)).not.toContain("via");
   });
 
   it("leaves out zero parts and uses the singular for one session", () => {
@@ -243,6 +366,30 @@ describe("tool rows", () => {
     });
   });
 
+  it("leaves the share out of a tool that ran nothing through Uriel", () => {
+    const rows = toolRows([sourceOf("claude_code", 1000, 0, {}, 50)]);
+    expect(rows[0]?.sub).toBe("50 sessions");
+    expect(rows[0]?.share).toBeNull();
+  });
+
+  it("leaves the share out when it would only read 0%", () => {
+    const rows = toolRows([sourceOf("codex", 1_000_000_000, 1_000, {}, 1)]);
+    expect(rows[0]?.sub).toBe("1 session");
+    expect(rows[0]?.share).toBeNull();
+  });
+
+  it("has no second line for a tool with no share and no sessions", () => {
+    const rows = toolRows([sourceOf("opencode", 500, 0)]);
+    expect(rows[0]?.sub).toBeNull();
+    expect(rows[0]?.share).toBeNull();
+  });
+
+  it("still shows a 12% share with its sessions", () => {
+    const rows = toolRows([sourceOf("codex", 1000, 120, {}, 50)]);
+    expect(rows[0]?.sub).toBe("12% through Uriel · 50 sessions");
+    expect(rows[0]?.share).toBe(0.12);
+  });
+
   it("drops a tool with no tokens and no note", () => {
     expect(toolRows([sourceOf("opencode", 0, 0)])).toEqual([]);
   });
@@ -314,6 +461,7 @@ describe("model and project lines", () => {
         model: "deepseek-v4-flash",
         tokens: "900",
         value: null,
+        valueNote: null,
         unpriced: true,
       },
       {
@@ -321,6 +469,7 @@ describe("model and project lines", () => {
         model: "claude-opus-4-5",
         tokens: "500",
         value: "$1.50",
+        valueNote: null,
         unpriced: false,
       },
     ]);
@@ -342,17 +491,22 @@ describe("model and project lines", () => {
 });
 
 describe("coverage text", () => {
-  it("describes how a tool is read and when its records start", () => {
+  it("describes how a tool is read and when its records start, without the note its row shows", () => {
     const line = coverageLine(
       sourceOf("claude_code", 10, 4, {
         detail: "daily_summary",
-        since: "2026-12-01",
+        since: "2026-05-19",
         note: "Some days are summaries.",
       }),
     );
-    expect(line).toBe(
-      "Claude Code: its own totals for the older days, records since Dec 1. Some days are summaries.",
-    );
+    expect(line).toBe("Claude Code: its own totals for the older days, records since May 19.");
+  });
+
+  it("never adds the note, whatever way the tool is read, because its row shows it", () => {
+    for (const detail of ["per_message", "daily_summary", "chorus_only", "limits_only"] as const) {
+      const line = coverageLine(sourceOf("codex", 10, 4, { detail, note: "A long note." }));
+      expect(line).not.toContain("A long note.");
+    }
   });
 
   it("does not repeat a note that the tool row already shows", () => {

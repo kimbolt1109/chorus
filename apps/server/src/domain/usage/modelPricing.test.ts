@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { estimateCostUsd, findModelPrice, priceForModel } from "@/domain/usage/modelPricing.js";
+import { valueStep, type TokenCounts } from "@/domain/usage/usageStepValue.js";
 
 const NO_CUSTOM_PRICES = {};
 
@@ -115,6 +116,91 @@ describe("findModelPrice", () => {
       outputPerMillion: 0,
       cachedInputPerMillion: 0,
     });
+  });
+});
+
+describe("the Claude Fable models", () => {
+  const MILLION_IN_AND_OUT: TokenCounts = {
+    input: 1_000_000,
+    output: 1_000_000,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+  };
+
+  it.each([
+    ["claude-fable-5-2", { in: 8, out: 40, read: 0.2, write: 10 }],
+    ["claude-fable-5-1", { in: 10, out: 50, read: 0.25, write: 12.5 }],
+    ["claude-fable-5", { in: 10, out: 50, read: 1, write: 12.5 }],
+  ])("prices %s at its published rates", (model, rate) => {
+    expect(findModelPrice(model, "claude", NO_CUSTOM_PRICES)).toEqual({
+      inputPerMillion: rate.in,
+      outputPerMillion: rate.out,
+      cachedInputPerMillion: rate.read,
+      cacheWritePerMillion: rate.write,
+    });
+  });
+
+  it("values a million input and a million output tokens of Fable 5.2 at the sum of its two rates", () => {
+    const unpriced = new Set<string>();
+    const price = findModelPrice("claude-fable-5-2", "claude", NO_CUSTOM_PRICES);
+    const step = valueStep(
+      MILLION_IN_AND_OUT,
+      "claude-fable-5-2",
+      "claude_code",
+      null,
+      NO_CUSTOM_PRICES,
+      unpriced,
+    );
+
+    expect(price).not.toBeNull();
+    expect(step.valueUsd).toBe((price?.inputPerMillion ?? NaN) + (price?.outputPerMillion ?? NaN));
+    expect(step.valueUsd).toBe(48);
+  });
+
+  it("bills cache writes at the cache-write rate and cache reads at the read rate", () => {
+    const step = valueStep(
+      { input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 1_000_000, reasoning: 0 },
+      "claude-fable-5-2",
+      "claude_code",
+      null,
+      NO_CUSTOM_PRICES,
+      new Set<string>(),
+    );
+
+    expect(step.valueUsd).toBeCloseTo(0.2 + 10, 10);
+  });
+
+  it("lists neither Fable model as unpriced", () => {
+    const unpriced = new Set<string>();
+    for (const model of ["claude-fable-5", "claude-fable-5-2"]) {
+      const step = valueStep(MILLION_IN_AND_OUT, model, "claude_code", null, {}, unpriced);
+      expect(step.valueUsd).toBeGreaterThan(0);
+    }
+
+    expect([...unpriced]).toEqual([]);
+  });
+
+  it("lets a custom price for Fable 5.2 win over the table", () => {
+    const custom = { inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.5 };
+    const step = valueStep(
+      MILLION_IN_AND_OUT,
+      "claude-fable-5-2",
+      "claude_code",
+      null,
+      { "claude-fable-5-2": custom },
+      new Set<string>(),
+    );
+
+    expect(findModelPrice("claude-fable-5-2", "claude", { "claude-fable-5-2": custom })).toEqual(
+      custom,
+    );
+    expect(step.valueUsd).toBe(3);
+  });
+
+  it("leaves a later Fable release unpriced instead of pricing it as Fable 5", () => {
+    expect(findModelPrice("claude-fable-5-3", "claude", NO_CUSTOM_PRICES)).toBeNull();
+    expect(findModelPrice("claude-fable-6", "claude", NO_CUSTOM_PRICES)).toBeNull();
   });
 });
 

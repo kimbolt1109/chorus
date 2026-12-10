@@ -24,6 +24,36 @@ const PRICE_TABLE: ReadonlyArray<{ readonly match: RegExp; readonly price: Model
     match: /haiku/i,
     price: { inputPerMillion: 0.8, outputPerMillion: 4, cachedInputPerMillion: 0.08 },
   },
+  // Claude Fable, from Anthropic's published prices (the claude-api skill's model table, 2026-11).
+  // Cache writes are the 5-minute rate. Each release has its own entry, newest first; a later
+  // release (fable-5-3, fable-6) matches none and is listed as unpriced until it is added here.
+  {
+    match: /fable-5[-.]2/i,
+    price: {
+      inputPerMillion: 8,
+      outputPerMillion: 40,
+      cachedInputPerMillion: 0.2,
+      cacheWritePerMillion: 10,
+    },
+  },
+  {
+    match: /fable-5[-.]1/i,
+    price: {
+      inputPerMillion: 10,
+      outputPerMillion: 50,
+      cachedInputPerMillion: 0.25,
+      cacheWritePerMillion: 12.5,
+    },
+  },
+  {
+    match: /fable-5(?![-.]\d{1,2}\b)/i,
+    price: {
+      inputPerMillion: 10,
+      outputPerMillion: 50,
+      cachedInputPerMillion: 1,
+      cacheWritePerMillion: 12.5,
+    },
+  },
   {
     match: /gpt|codex/i,
     price: { inputPerMillion: 1.25, outputPerMillion: 10, cachedInputPerMillion: 0.125 },

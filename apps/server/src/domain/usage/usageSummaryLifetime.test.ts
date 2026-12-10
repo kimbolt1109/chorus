@@ -66,6 +66,7 @@ function lifetime(overrides: Partial<ClaudeLifetime> = {}): ClaudeLifetime {
     byModel: {},
     daily: [],
     firstSessionDate: null,
+    totalSessions: null,
     ...overrides,
   };
 }
@@ -633,5 +634,97 @@ describe("summarizeUsage with Claude Code's own totals: coverage", () => {
 
     const codex = summary.bySource.find((entry) => entry.source === "codex");
     expect(codex?.coverage).toMatchObject({ detail: "per_message", note: null });
+  });
+});
+
+describe("summarizeUsage with Claude Code's own totals: its session count", () => {
+  /** `count` stored sessions, each with one row on `day`, named `${name}-${n}`. */
+  function sessionsOn(name: string, count: number, day: string) {
+    return Array.from({ length: count }, (_, index) =>
+      row({
+        sessionId: `${name}-${index}`,
+        at: `${day}T10:00:00.000Z`,
+        model: "m1",
+        inputTokens: 1,
+      }),
+    );
+  }
+
+  /**
+   * 50 stored sessions. 46 began before 2026-12-08, the day the totals name; one of those carries
+   * on into it. 4 began on or after it.
+   */
+  const STORED_ROWS = [
+    ...sessionsOn("old", 45, "2026-12-01"),
+    ...sessionsOn("carried", 1, "2026-12-05"),
+    row({ sessionId: "old-0", at: "2026-12-08T11:00:00.000Z", model: "m1", inputTokens: 1 }),
+    ...sessionsOn("on-the-day", 1, "2026-12-08"),
+    ...sessionsOn("later", 3, "2026-12-09"),
+  ];
+
+  const withSessions = (totalSessions: number | null) =>
+    lifetime({ byModel: { m1: kinds(1000) }, totalSessions });
+
+  it("starts from 50 stored sessions", () => {
+    const summary = summarizeUsage(input({ rows: STORED_ROWS }));
+
+    expect(claudeAmounts(summary)?.sessions).toBe(50);
+  });
+
+  it("adds the sessions that began on or after the totals' last day to the totals' count", () => {
+    const summary = summarizeUsage(input({ rows: STORED_ROWS, lifetime: withSessions(149) }));
+
+    expect(claudeAmounts(summary)?.sessions).toBe(153);
+    expect(summary.totals.sessions).toBe(153);
+  });
+
+  it("moves the grand total by the same difference, other tools' sessions included", () => {
+    const summary = summarizeUsage(
+      input({
+        rows: [...STORED_ROWS, row({ source: "codex", sessionId: "cx", inputTokens: 3 })],
+        lifetime: withSessions(149),
+      }),
+    );
+
+    expect(summary.totals.sessions).toBe(154);
+  });
+
+  it("leaves the stored count when the totals name no session count", () => {
+    const summary = summarizeUsage(input({ rows: STORED_ROWS, lifetime: withSessions(null) }));
+
+    expect(claudeAmounts(summary)?.sessions).toBe(50);
+    expect(summary.totals.sessions).toBe(50);
+  });
+
+  it("never lowers the count: totals that hold fewer sessions than are stored change nothing", () => {
+    const summary = summarizeUsage(input({ rows: STORED_ROWS, lifetime: withSessions(20) }));
+
+    expect(claudeAmounts(summary)?.sessions).toBe(50);
+    expect(summary.totals.sessions).toBe(50);
+  });
+
+  it("gives the totals' count when no session is stored at all", () => {
+    const summary = summarizeUsage(input({ lifetime: withSessions(149) }));
+
+    expect(claudeAmounts(summary)?.sessions).toBe(149);
+    expect(summary.totals.sessions).toBe(149);
+  });
+
+  it("leaves a shorter range alone, because the totals' count has no days", () => {
+    const rows = [
+      ...sessionsOn("recent", 50, "2026-12-01"),
+      ...sessionsOn("later", 4, "2026-12-09"),
+    ];
+    const without = summarizeUsage(input({ range: "30d", rows }));
+    const summary = summarizeUsage(input({ range: "30d", rows, lifetime: withSessions(149) }));
+
+    expect(claudeAmounts(summary)?.sessions).toBe(54);
+    expect(summary.totals.sessions).toBe(without.totals.sessions);
+  });
+
+  it("stays a valid summary", () => {
+    const summary = summarizeUsage(input({ rows: STORED_ROWS, lifetime: withSessions(149) }));
+
+    expect(() => UsageSummarySchema.parse(summary)).not.toThrow();
   });
 });

@@ -42,7 +42,10 @@ export function UsageTools({
               {row.note !== null && <div className="usage-tool__sub">{row.note}</div>}
             </div>
             <div className="usage-num">{row.tokens}</div>
-            <div className="usage-num usage-num--soft">{row.value ?? ""}</div>
+            <div className="usage-num usage-num--soft">
+              {row.value ?? ""}
+              {row.valueNote !== null && <span className="usage-num__note">{row.valueNote}</span>}
+            </div>
             <div className="usage-tool__limits">
               {limitChips(providers, row.sprite, now).map((chip) => (
                 <span
