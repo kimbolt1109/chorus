@@ -258,6 +258,12 @@ export function demoUsageSummary(range: UsageSummaryRange, now = Date.now()): Us
   };
 }
 
+/** Two notes as long as the real ones (about 200 characters), so the page is tried against them. */
+const CLAUDE_NOTE =
+  "Includes 412m tokens from Nov 11 to Dec 2 that Claude Code has since deleted, taken from its own daily totals: one total per day, with no input, output or cache split, no per-message detail and no dollar value.";
+const OPENCODE_NOTE =
+  "Includes 58m tokens from before Nov 20 that OpenCode keeps only as a running total in its newer tables: one figure per model, with no per-day detail and no per-message split.";
+
 function coverageFor(now: number): Record<UsageSourceId, UsageCoverage> {
   const lastRead = isoAt(now - 2 * MINUTE_MS);
   return {
@@ -266,7 +272,7 @@ function coverageFor(now: number): Record<UsageSourceId, UsageCoverage> {
       lastReadAt: lastRead,
       detail: "per_message",
       viaChorusExactSince: dateKey(now - 14 * DAY_MS),
-      note: null,
+      note: CLAUDE_NOTE,
     },
     codex: {
       since: dateKey(now - 14 * DAY_MS),
@@ -280,7 +286,7 @@ function coverageFor(now: number): Record<UsageSourceId, UsageCoverage> {
       lastReadAt: lastRead,
       detail: "daily_summary",
       viaChorusExactSince: dateKey(now - 7 * DAY_MS),
-      note: null,
+      note: OPENCODE_NOTE,
     },
     antigravity: {
       since: null,

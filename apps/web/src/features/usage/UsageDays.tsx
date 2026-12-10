@@ -1,6 +1,6 @@
 import type { UsageSummary } from "@chorus/core";
 
-import { chartLabels, dayColumns, legendSources, periodLabel } from "./usageModel";
+import { chartGap, chartLabels, dayColumns, legendSources, periodLabel } from "./usageModel";
 
 /** Tokens per day, stacked by tool. Hidden when no day has tokens. */
 export function UsageDays({ summary, todayKey }: { summary: UsageSummary; todayKey: string }) {
@@ -11,8 +11,11 @@ export function UsageDays({ summary, todayKey }: { summary: UsageSummary; todayK
     columns.map((column) => column.date),
     todayKey,
   );
-  const dense = columns.length > 7 ? " usage-chart--dense" : "";
-  const template = { gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` };
+  const gap = chartGap(columns.length);
+  const template = {
+    gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
+    ...(gap === null ? {} : { columnGap: gap }),
+  };
   return (
     <section className="usage-card usage-block" aria-labelledby="usage-by-day">
       <h2 className="usage-block__head" id="usage-by-day">
@@ -27,7 +30,7 @@ export function UsageDays({ summary, todayKey }: { summary: UsageSummary; todayK
         </span>
       </h2>
       <div
-        className={"usage-chart" + dense}
+        className="usage-chart"
         role="img"
         aria-label={`Tokens per day for ${periodLabel(summary.range)}, by tool`}
         style={template}
@@ -44,7 +47,7 @@ export function UsageDays({ summary, todayKey }: { summary: UsageSummary; todayK
           </div>
         ))}
       </div>
-      <div className={"usage-chart__labels" + dense} style={template}>
+      <div className="usage-chart__labels" style={template}>
         {columns.map((column, index) => (
           <span key={column.date}>{labels[index]}</span>
         ))}

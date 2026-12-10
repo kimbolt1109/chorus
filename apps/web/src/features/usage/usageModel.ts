@@ -114,6 +114,21 @@ export function chartLabels(dates: readonly string[], todayKey: string): string[
   });
 }
 
+/** Past this many days the chart uses `chartGap` instead of the stylesheet's wide gap. */
+const WEEK_DAYS = 7;
+
+/**
+ * The gap between day columns (and between their labels) for a chart of more than a week: 4 px
+ * while that leaves room, and a share of the width that shrinks with the day count so the gaps
+ * never take more than 30 percent of it, whatever the width or the number of days. Null for a
+ * week or less: the stylesheet's gap applies.
+ */
+export function chartGap(days: number): string | null {
+  if (days <= WEEK_DAYS) return null;
+  const percent = Math.floor((30 / days) * 1000) / 1000;
+  return `min(4px, ${percent}%)`;
+}
+
 export interface HeroChip {
   id: string;
   text: string;

@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { createDemoData } from "@/features/demo/demoData";
 
 import {
+  chartGap,
   chartLabels,
   coverageLine,
   dayColumns,
@@ -141,6 +142,26 @@ describe("day labels", () => {
     expect(labels[29]).toBe("Today");
     expect(labels[4]).toBe(monthDay(dates[4] ?? ""));
     expect(labels[0]).toBe("");
+  });
+});
+
+describe("day chart gap", () => {
+  it("leaves a week to the stylesheet's wide gap", () => {
+    expect(chartGap(1)).toBeNull();
+    expect(chartGap(7)).toBeNull();
+  });
+
+  it("keeps a month at the 4 px gap and thins it as days are added", () => {
+    expect(chartGap(30)).toBe("min(4px, 1%)");
+    expect(chartGap(120)).toBe("min(4px, 0.25%)");
+    expect(chartGap(90)).toBe("min(4px, 0.333%)");
+  });
+
+  it("never lets the gaps take more than 30 percent of the width", () => {
+    for (const days of [8, 45, 120, 400, 1500]) {
+      const percent = Number(/, ([\d.]+)%\)/.exec(chartGap(days) ?? "")?.[1]);
+      expect((days - 1) * percent).toBeLessThanOrEqual(30);
+    }
   });
 });
 
