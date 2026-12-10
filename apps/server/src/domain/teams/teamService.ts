@@ -19,6 +19,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import type { MemoryProbe } from "./memoryCap.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, canKeepPipelineStages, TeamPersistence } from "./teamPersistence.js";
@@ -42,6 +43,8 @@ export interface TeamServiceDeps {
   logger?: Logger;
   /** Records each dispatch to a specialist as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** Free-memory source for the drivers' parallel cap; omitted means no cap. */
+  memory?: MemoryProbe;
 }
 
 const TERMINAL_RUN_STATUSES = new Set<TeamRun["status"]>(["completed", "failed", "cancelled"]);

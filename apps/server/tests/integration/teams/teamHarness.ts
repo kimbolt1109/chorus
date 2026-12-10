@@ -15,6 +15,7 @@ import {
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import type { CheckCommandRunner, HandoffRecorderPort } from "@/domain/teams/teamPorts.js";
 import { TeamService } from "@/domain/teams/teamService.js";
@@ -157,6 +158,7 @@ export interface CreateHarnessOptions {
   bridgeBaseUrl?: string | null;
   projectDefaultMode?: Project["defaultMode"];
   handoffs?: HandoffRecorderPort;
+  memory?: MemoryProbe;
 }
 
 const activeServices = new Set<TeamService>();
@@ -290,6 +292,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       worktreesDir,
       bridgeBaseUrl: () => bridgeUrl,
       handoffs: options.handoffs,
+      memory: options.memory,
     });
     activeServices.add(svc);
     return svc;

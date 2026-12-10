@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  AGENT_MEMORY_BYTES,
+  MEMORY_RESERVE_BYTES,
+} from "@/domain/teams/memoryCap.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import {
@@ -532,6 +536,83 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     expect(harness.repo.read("first.txt")).toContain("content for first");
     expect(harness.repo.read("followup.txt")).toContain("content for followup");
 
+    await harness.service.shutdown();
+  });
+
+  it("runs one agent at a time when memory is short, says so once, and completes", async () => {
+    let runningWorkers = 0;
+    let maxRunningWorkers = 0;
+    const harness = createTeamHarness({
+      memory: {
+        freeBytes: () => MEMORY_RESERVE_BYTES + AGENT_MEMORY_BYTES,
+      },
+      script: async (turn) => {
+        const role = turn.thread.team?.role;
+        const taskId = turn.thread.team?.taskId;
+        if (role === "conductor") {
+          if (turn.prompt.includes("Write the summary")) return "## Summary\nDone.";
+          return fencedBlock("chorus-plan", {
+            summary: "Three independent tasks",
+            tasks: ["one", "two", "three"].map((id) => ({
+              id,
+              title: `Task ${id}`,
+              brief: `Write ${id}.txt`,
+              dependsOn: [],
+              area: [`${id}.txt`],
+              kind: "implement",
+              difficulty: "easy",
+              topology: "solo",
+              acceptance: [`${id}.txt exists`],
+            })),
+            risks: [],
+          });
+        }
+        if (role === "worker" && taskId !== null && taskId !== undefined) {
+          runningWorkers += 1;
+          maxRunningWorkers = Math.max(maxRunningWorkers, runningWorkers);
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            writeFileSync(join(turn.thread.worktree!.path, `${taskId}.txt`), `${taskId}\n`);
+            return fencedBlock("chorus-result", {
+              summary: `Done ${taskId}`,
+              filesChanged: [`${taskId}.txt`],
+              checks: [],
+              openQuestions: [],
+            });
+          } finally {
+            runningWorkers -= 1;
+          }
+        }
+        throw new Error(`Unexpected turn: ${role}/${taskId}`);
+      },
+    });
+
+    const created = await harness.service.create({
+      projectId: harness.project.id,
+      goal: "Three tasks, little memory",
+      options: defaultTeamOptions({
+        maxParallel: 3,
+        reviewersPerTask: 0,
+        requirePlanApproval: true,
+        requireFinalApproval: false,
+      }),
+    });
+    await harness.waitForRun(created.id, (r) => r.status === "awaiting_plan_approval");
+    await harness.service.approvePlan({ runId: created.id });
+    const completed = await harness.waitForRun(created.id, (r) => r.status === "completed");
+
+    expect(completed.status).toBe("completed");
+    expect(maxRunningWorkers).toBe(1);
+    expect(harness.rig.store.listTeamTasks(created.id).every((t) => t.status === "merged")).toBe(
+      true,
+    );
+    const shortNotices = harness.rig.store
+      .listTeamMessages(created.id, { limit: 100 })
+      .filter((message) => message.text.startsWith("Memory is short:"));
+    expect(shortNotices).toHaveLength(1);
+    expect(shortNotices[0]?.text).toBe(
+      "Memory is short: running 1 agent at a time instead of 3.",
+    );
     await harness.service.shutdown();
   });
 });

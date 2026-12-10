@@ -13,6 +13,11 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import {
+  AGENT_MEMORY_BYTES,
+  memoryParallelCap,
+  type MemoryProbe,
+} from "./memoryCap.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
@@ -39,6 +44,8 @@ export interface TeamRunDriverDeps {
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
   onTerminal?: (runId: string) => void;
+  /** Free-memory source for the parallel cap; without one there is no cap. */
+  memory?: MemoryProbe;
   logger?: Logger;
   /** Records each dispatch to a specialist as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
@@ -67,6 +74,14 @@ export class TeamRunDriver {
   private scheduling = false;
   private scheduleRequested = false;
   private integrating = false;
+  /** The last memory cap posted for this run, so each change is announced once. */
+  private lastPostedMemoryCap: number | null = null;
+  /**
+   * The last free-memory reading and how many agents were open then. Agents dispatched since
+   * (in the same scheduling loop) have not shown up in the operating system's free memory yet,
+   * so each one is charged a full agent's worth against the reading.
+   */
+  private memoryBaseline: { freeBytes: number; openAgents: number } | null = null;
 
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
@@ -215,7 +230,7 @@ export class TeamRunDriver {
           ctx.run.options.usageCutoffPercent,
         );
         const actions = nextTeamActions({
-          run: ctx.run,
+          run: this.memoryCappedRun(ctx.run),
           tasks,
           active: this.pool.snapshotActive(),
           routing,
@@ -226,6 +241,56 @@ export class TeamRunDriver {
     } finally {
       this.scheduling = false;
     }
+  }
+
+  /**
+   * The run with its parallel limit reduced while free memory is short. The cap counts the
+   * agents already open, is never below one, and each change is posted to the run once.
+   */
+  private memoryCappedRun(run: TeamRun): TeamRun {
+    if (this.deps.memory === undefined) return run;
+    const active = this.pool.snapshotActive();
+    const openAgents =
+      Object.values(active.workers).reduce((sum, count) => sum + count, 0) +
+      Object.values(active.reviewers).reduce((sum, count) => sum + count, 0) +
+      Object.values(active.judges).reduce((sum, count) => sum + count, 0);
+    const maxParallel = run.options.maxParallel;
+    const cap = memoryParallelCap({
+      maxParallel,
+      openAgents,
+      freeBytes: this.effectiveFreeBytes(openAgents),
+    });
+    if (cap < maxParallel && cap !== this.lastPostedMemoryCap) {
+      this.lastPostedMemoryCap = cap;
+      this.deps.persistence.postSystem(
+        run.id,
+        `Memory is short: running ${cap} agent${cap === 1 ? "" : "s"} at a time instead of ${maxParallel}.`,
+      );
+    } else if (
+      cap === maxParallel &&
+      this.lastPostedMemoryCap !== null &&
+      this.lastPostedMemoryCap < maxParallel
+    ) {
+      this.lastPostedMemoryCap = maxParallel;
+      this.deps.persistence.postSystem(
+        run.id,
+        `Memory is back: running ${maxParallel} agents at a time.`,
+      );
+    }
+    if (cap === maxParallel) return run;
+    return { ...run, options: { ...run.options, maxParallel: cap } };
+  }
+
+  /** Free memory with agents dispatched since the reading charged against it; re-reads afresh once agents have settled below the reading's count. */
+  private effectiveFreeBytes(openAgents: number): number {
+    const memory = this.deps.memory;
+    if (memory === undefined) return 0;
+    if (this.memoryBaseline === null || openAgents < this.memoryBaseline.openAgents) {
+      this.memoryBaseline = { freeBytes: memory.freeBytes(), openAgents };
+      return this.memoryBaseline.freeBytes;
+    }
+    const dispatchedSince = openAgents - this.memoryBaseline.openAgents;
+    return Math.max(0, this.memoryBaseline.freeBytes - dispatchedSince * AGENT_MEMORY_BYTES);
   }
 
   private dispatchActions(
