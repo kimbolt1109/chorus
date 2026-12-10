@@ -131,6 +131,33 @@ describe("Suggest a team", () => {
     );
   });
 
+  it("leaves out a tool that is at its usage limit and says why", () => {
+    const atLimit = (entry: ProviderEntry): ProviderEntry =>
+      entry.quota === null
+        ? entry
+        : {
+            ...entry,
+            quota: {
+              ...entry.quota,
+              windows: entry.quota.windows.map((window) => ({ ...window, usedPercent: 100 })),
+            },
+          };
+    mount({
+      scorecard: SCORECARD,
+      providers: PROVIDERS.map((entry) => (entry.profile.id === "codex" ? atLimit(entry) : entry)),
+    });
+    const card = screen.getByRole("region", { name: /^Suggest a team/ });
+
+    const why = within(card).getByRole("list", { name: "Why this team" });
+    expect(
+      within(why).getByText("Codex is at 100% of its Weekly window, so it is left out."),
+    ).toBeTruthy();
+    const table = within(card).getByRole("table", { name: "Suggested seats" });
+    expect(table.textContent).not.toContain("Codex");
+    expect(table.textContent).not.toContain("gpt-6.2-sol");
+    expect(within(table).getByText("opus-5.5")).toBeTruthy();
+  });
+
   it("saves the group and makes it the default when you use the team", async () => {
     const existing = { ...suggestion(), id: "mine", name: "Mine" };
     existing.members = existing.members.slice(0, 1);
