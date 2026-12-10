@@ -878,4 +878,146 @@ describe("ProviderRegistry", () => {
       await registry.close();
     });
   });
+
+  describe("reading a quota only when it can have changed", () => {
+    const START = Date.parse("2026-12-10T10:00:00.000Z");
+
+    /** A registry with only Codex left, so poll ticks count one tool's reads. */
+    async function singleToolRegistry(
+      readQuota: () => Promise<UsageSnapshot | null>,
+    ): Promise<ProviderRegistry> {
+      const registry = new ProviderRegistry({
+        store: rig.store,
+        unitOfWork: rig.unitOfWork,
+        adapterFactory: (profile) => createFakeAdapter(profile, { readQuota }),
+      });
+      for (const id of ["agy", "claude", "hermes", "opencode", "qwen", "replay"]) {
+        await registry.removeProfile(id);
+      }
+      return registry;
+    }
+
+    function liveSnapshot(atMs: number, resetsAt: string | null = null): UsageSnapshot {
+      return {
+        profileId: "codex",
+        windows: [{ id: "weekly", label: "Weekly", usedPercent: 10, resetsAt, pool: null }],
+        readAt: new Date(atMs).toISOString(),
+        source: "live-event",
+      };
+    }
+
+    it("reads on the first tick, then not again for ten minutes of ticks", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      let calls = 0;
+      const registry = await singleToolRegistry(async () => {
+        calls += 1;
+        return liveSnapshot(Date.now());
+      });
+      registry.startPolling(60_000);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(2);
+      await registry.close();
+    });
+
+    it("reads on the next tick after a turn settles past the slack, and ignores an empty id", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      let calls = 0;
+      const registry = await singleToolRegistry(async () => {
+        calls += 1;
+        return liveSnapshot(Date.now());
+      });
+      registry.startPolling(60_000);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(1);
+      registry.noteTurnSettled("");
+      await vi.advanceTimersByTimeAsync(31_000);
+      registry.noteTurnSettled("codex");
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(calls).toBe(2);
+      await registry.close();
+    });
+
+    it("does not re-read when a live quota and a settled turn fall within the slack", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      let calls = 0;
+      const registry = await singleToolRegistry(async () => {
+        calls += 1;
+        return liveSnapshot(Date.now());
+      });
+      registry.startPolling(60_000);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      registry.recordLiveQuota("codex", liveSnapshot(Date.now()));
+      await vi.advanceTimersByTimeAsync(10_000);
+      registry.noteTurnSettled("codex");
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(calls).toBe(1);
+      await registry.close();
+    });
+
+    it("reads on the next tick after a stored window's reset time passes", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      let calls = 0;
+      const resetsAt = new Date(START + 150_000).toISOString();
+      const registry = await singleToolRegistry(async () => {
+        calls += 1;
+        return liveSnapshot(Date.now(), resetsAt);
+      });
+      registry.startPolling(60_000);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(2);
+      await registry.close();
+    });
+
+    it("reads at once from refreshQuota, whatever the poll decided", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      let calls = 0;
+      const registry = await singleToolRegistry(async () => {
+        calls += 1;
+        return liveSnapshot(Date.now());
+      });
+      registry.startPolling(60_000);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(1);
+      await registry.refreshQuota("codex");
+      expect(calls).toBe(2);
+      await registry.close();
+    });
+
+    it("asks a tool that returns no quota again only after ten minutes", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      let calls = 0;
+      const registry = await singleToolRegistry(async () => {
+        calls += 1;
+        return null;
+      });
+      registry.startPolling(60_000);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toBe(2);
+      await registry.close();
+    });
+  });
 });

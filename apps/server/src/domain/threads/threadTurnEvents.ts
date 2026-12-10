@@ -190,6 +190,7 @@ export function settleActiveTurn(
   active.openAbort = null;
   active.cleanupAbort?.();
   active.cleanupAbort = null;
+  ctx.providers.noteTurnSettled(ctx.sessionProfileId);
 
   if (outcome.skipPersist === true) {
     ctx.paragraphBuffer.clear();

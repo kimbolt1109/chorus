@@ -18,7 +18,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { defaultProviderProfiles } from "./defaultProfiles.js";
 import type { AdapterFactory, ProviderRegistryPort } from "./providerPorts.js";
-import { hasSameWindows } from "./quotaWindows.js";
+import { hasSameWindows, isQuotaReadDue, type QuotaReadFacts } from "./quotaWindows.js";
 
 export const PROVIDER_PROFILES_KEY = "providers.profiles";
 /** The last probe result per profile, so the next start shows models before the CLIs answer. */
@@ -52,6 +52,10 @@ export class ProviderRegistry implements ProviderRegistryPort {
   private readonly statuses = new Map<string, ProviderStatus>();
   private readonly quotas = new Map<string, UsageSnapshot>();
   private readonly lastEmittedAt = new Map<string, number>();
+  /** When a quota read last started per profile, stamped even when it returns nothing or throws. */
+  private readonly lastReadAttemptAt = new Map<string, number>();
+  /** When a turn last settled per profile, so the next poll re-reads a quota the turn spent. */
+  private readonly turnSettledAt = new Map<string, number>();
   private readonly inFlight = new Set<Promise<unknown>>();
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -189,6 +193,8 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.persistStatuses();
     this.quotas.delete(profileId);
     this.lastEmittedAt.delete(profileId);
+    this.lastReadAttemptAt.delete(profileId);
+    this.turnSettledAt.delete(profileId);
     return { ok: true };
   }
 
@@ -199,6 +205,11 @@ export class ProviderRegistry implements ProviderRegistryPort {
     if (!this.storeQuota(profileId, usage)) return;
     this.emitUpserted(this.buildEntry(profile));
     this.notifyQuotaUpdated();
+  }
+
+  noteTurnSettled(profileId: string): void {
+    if (profileId === "" || this.closed) return;
+    this.turnSettledAt.set(profileId, Date.now());
   }
 
   startPolling(intervalMs: number = DEFAULT_POLL_INTERVAL_MS): void {
@@ -279,6 +290,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     if (initial === undefined) throw new NotFoundError("Provider profile", profileId);
     if (this.closed) return this.buildEntry(initial);
 
+    this.lastReadAttemptAt.set(profileId, Date.now());
     const quota = await adapter.readQuota();
     if (this.closed) return this.buildEntry(initial);
 
@@ -314,6 +326,8 @@ export class ProviderRegistry implements ProviderRegistryPort {
         .map((profile) => profile.id);
       for (const profileId of targets) {
         if (this.closed) break;
+        // A read starts a CLI process; only read when the quota can have changed.
+        if (!isQuotaReadDue(this.quotaReadFacts(profileId), Date.now())) continue;
         try {
           await this.refreshQuota(profileId);
         } catch (error) {
@@ -325,6 +339,29 @@ export class ProviderRegistry implements ProviderRegistryPort {
     } finally {
       this.pollingInFlight = false;
     }
+  }
+
+  /**
+   * What the poll decides from: the later of the last read attempt and the stored snapshot's
+   * own read time (which covers quotas reported live by a running turn), when a turn last
+   * settled, and the stored windows' reset times.
+   */
+  private quotaReadFacts(profileId: string): QuotaReadFacts {
+    const quota = this.quotas.get(profileId);
+    const snapshotReadAt = quota === undefined ? null : Date.parse(quota.readAt);
+    const candidates = [
+      this.lastReadAttemptAt.get(profileId) ?? null,
+      snapshotReadAt !== null && Number.isFinite(snapshotReadAt) ? snapshotReadAt : null,
+    ].filter((value): value is number => value !== null);
+    return {
+      lastReadAtMs: candidates.length === 0 ? null : Math.max(...candidates),
+      turnSettledAtMs: this.turnSettledAt.get(profileId) ?? null,
+      resetsAtMs: (quota?.windows ?? []).flatMap((window) => {
+        if (window.resetsAt === null) return [];
+        const resetMs = Date.parse(window.resetsAt);
+        return Number.isFinite(resetMs) ? [resetMs] : [];
+      }),
+    };
   }
 
   private trackInFlight<T>(promise: Promise<T>): Promise<T> {

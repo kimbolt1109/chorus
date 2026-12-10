@@ -67,6 +67,7 @@ function createStubDeps(): RpcRouterDeps {
     saveProfile: vi.fn(async () => provider),
     removeProfile: vi.fn(async () => ({ ok: true as const })),
     recordLiveQuota: vi.fn(),
+    noteTurnSettled: vi.fn(),
     startPolling: vi.fn(),
     close: vi.fn(async () => undefined),
   };
