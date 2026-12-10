@@ -25,6 +25,8 @@ export const PROVIDER_STATUSES_KEY = "providers.statuses";
 /** How long `close()` waits for probes still running; slower CLIs are left to finish unheard. */
 export const PROVIDER_CLOSE_GRACE_MS = 1_000;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
+/** A quota that has not changed is still sent this often, so a client that missed one catches up. */
+export const QUOTA_HEARTBEAT_MS = 10 * 60_000;
 const PROFILES_SCHEMA = z.array(ProviderProfileSchema);
 const STATUSES_SCHEMA = z.record(z.string(), ProviderStatusSchema);
 
@@ -48,6 +50,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
   private readonly adapters = new Map<string, ProviderAdapter>();
   private readonly statuses = new Map<string, ProviderStatus>();
   private readonly quotas = new Map<string, UsageSnapshot>();
+  private readonly lastEmittedAt = new Map<string, number>();
   private readonly inFlight = new Set<Promise<unknown>>();
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -184,6 +187,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.statuses.delete(profileId);
     this.persistStatuses();
     this.quotas.delete(profileId);
+    this.lastEmittedAt.delete(profileId);
     return { ok: true };
   }
 
@@ -191,7 +195,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     if (this.closed) return;
     const profile = this.profiles.get(profileId);
     if (profile === undefined) return;
-    this.quotas.set(profileId, usage);
+    if (!this.storeQuota(profileId, usage)) return;
     this.emitUpserted(this.buildEntry(profile));
     this.notifyQuotaUpdated();
   }
@@ -279,13 +283,25 @@ export class ProviderRegistry implements ProviderRegistryPort {
 
     const profile = this.profiles.get(profileId);
     if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
-    if (quota !== null) {
-      this.quotas.set(profileId, quota);
-    }
+    const changed = quota !== null && this.storeQuota(profileId, quota);
     const entry = this.buildEntry(profile);
-    this.emitUpserted(entry);
-    if (quota !== null) this.notifyQuotaUpdated();
+    if (changed) {
+      this.emitUpserted(entry);
+      this.notifyQuotaUpdated();
+    }
     return entry;
+  }
+
+  /**
+   * Keeps the newest snapshot (so `readAt` stays fresh) and says whether clients need to hear
+   * about it: the first quota, different windows, or none sent for a heartbeat.
+   */
+  private storeQuota(profileId: string, usage: UsageSnapshot): boolean {
+    const previous = this.quotas.get(profileId);
+    this.quotas.set(profileId, usage);
+    if (previous === undefined || !hasSameWindows(previous, usage)) return true;
+    const lastEmittedAt = this.lastEmittedAt.get(profileId);
+    return lastEmittedAt === undefined || Date.now() - lastEmittedAt >= QUOTA_HEARTBEAT_MS;
   }
 
   private async pollOnce(): Promise<void> {
@@ -353,7 +369,22 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.unitOfWork.run((tx) => {
       tx.appendEvent("shell", event);
     });
+    this.lastEmittedAt.set(entry.profile.id, Date.now());
   }
+}
+
+/** What a client shows: id, label, used percent, reset time and pool. `readAt` and `source` do not count. */
+function hasSameWindows(a: UsageSnapshot, b: UsageSnapshot): boolean {
+  if (a.windows.length !== b.windows.length) return false;
+  const left = windowKeys(a);
+  const right = windowKeys(b);
+  return left.every((key, index) => key === right[index]);
+}
+
+function windowKeys(snapshot: UsageSnapshot): string[] {
+  return snapshot.windows
+    .map((w) => JSON.stringify([w.id, w.label, w.usedPercent, w.resetsAt, w.pool]))
+    .sort();
 }
 
 function compareEntries(a: ProviderEntry, b: ProviderEntry): number {
