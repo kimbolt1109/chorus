@@ -29,6 +29,10 @@ unit instead: one named set of members, each with seats and a strength.
 - `describeGroup` returns what a group can do. When it cannot do something, it returns one sentence
   naming what is missing.
 - Each group comes with a readiness report. The model scorecard is served as `orchestration.scorecard`.
+- The New team run dialog offers the saved groups (the default first) beside "Team defaults". A
+  group that cannot run a team shows why and cannot be started; a runnable group is sent as
+  compiled team options, keeping the team defaults check command. The Layers suggestion card's
+  "Start a team run" opens the same dialog.
 
 ## Consequences
 

@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoBackendCall } from "@/features/demo/demoBackends";
 import { createDemoData } from "@/features/demo/demoData";
 import { withDemoOpenCode } from "@/features/demo/demoModels";
+import { NewTeamRunOpenerContext } from "@/features/shell/creation/useNewTeamRunOpener";
 import { PreferencesContext, type PreferencesContextValue } from "@/features/sync/usePreferences";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
@@ -33,6 +34,7 @@ function mount(options: {
   scorecard?: readonly ModelScorecardEntry[] | null;
   preferences?: Partial<Preferences>;
   update?: Update;
+  openNewTeamRun?: () => void;
 }) {
   const preferences = { ...DEFAULT_PREFERENCES, ...options.preferences };
   const update: Update = options.update ?? vi.fn(async (patch) => ({ ...preferences, ...patch }));
@@ -44,7 +46,7 @@ function mount(options: {
     updatePreferences: update,
   };
   const tree = (providers: readonly ProviderEntry[], scorecard: typeof options.scorecard) => (
-    <Wrap value={value}>
+    <Wrap value={value} openNewTeamRun={options.openNewTeamRun}>
       <TeamSuggestion providers={providers} scorecard={scorecard ?? null} />
     </Wrap>
   );
@@ -57,10 +59,20 @@ function mount(options: {
   };
 }
 
-function Wrap({ value, children }: { value: PreferencesContextValue; children: ReactNode }) {
+function Wrap({
+  value,
+  children,
+  openNewTeamRun,
+}: {
+  value: PreferencesContextValue;
+  children: ReactNode;
+  openNewTeamRun?: () => void;
+}) {
   return (
     <PreferencesContext value={value}>
-      <ToastProvider>{children}</ToastProvider>
+      <NewTeamRunOpenerContext value={openNewTeamRun ?? null}>
+        <ToastProvider>{children}</ToastProvider>
+      </NewTeamRunOpenerContext>
     </PreferencesContext>
   );
 }
@@ -215,5 +227,19 @@ describe("Suggest a team", () => {
       ).toBe(false),
     );
     expect(screen.queryByText("In use")).toBeNull();
+  });
+
+  it("opens a new team run next to In use", async () => {
+    const openNewTeamRun = vi.fn();
+    const saved = { ...suggestion(), id: "saved-twin", name: "Renamed in Settings" };
+    const view = mount({
+      scorecard: SCORECARD,
+      preferences: { groups: [saved], defaultGroupId: "saved-twin" },
+      openNewTeamRun,
+    });
+    const card = screen.getByRole("region", { name: /^Suggest a team/ });
+    expect(within(card).getByText("In use")).toBeTruthy();
+    await view.user.click(within(card).getByRole("button", { name: "Start a team run" }));
+    expect(openNewTeamRun).toHaveBeenCalledTimes(1);
   });
 });
