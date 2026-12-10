@@ -18,6 +18,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { defaultProviderProfiles } from "./defaultProfiles.js";
 import type { AdapterFactory, ProviderRegistryPort } from "./providerPorts.js";
+import { hasSameWindows } from "./quotaWindows.js";
 
 export const PROVIDER_PROFILES_KEY = "providers.profiles";
 /** The last probe result per profile, so the next start shows models before the CLIs answer. */
@@ -371,20 +372,6 @@ export class ProviderRegistry implements ProviderRegistryPort {
     });
     this.lastEmittedAt.set(entry.profile.id, Date.now());
   }
-}
-
-/** What a client shows: id, label, used percent, reset time and pool. `readAt` and `source` do not count. */
-function hasSameWindows(a: UsageSnapshot, b: UsageSnapshot): boolean {
-  if (a.windows.length !== b.windows.length) return false;
-  const left = windowKeys(a);
-  const right = windowKeys(b);
-  return left.every((key, index) => key === right[index]);
-}
-
-function windowKeys(snapshot: UsageSnapshot): string[] {
-  return snapshot.windows
-    .map((w) => JSON.stringify([w.id, w.label, w.usedPercent, w.resetsAt, w.pool]))
-    .sort();
 }
 
 function compareEntries(a: ProviderEntry, b: ProviderEntry): number {

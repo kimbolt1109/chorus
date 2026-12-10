@@ -661,6 +661,57 @@ describe("ProviderRegistry", () => {
       },
     );
 
+    it("stays quiet while an unstarted window's reset time rolls forward with every read", async () => {
+      let reads = 0;
+      const { registry, sink } = openRegistry(async () => {
+        reads += 1;
+        const resetsAt = new Date(Date.UTC(2026, 11, 10, 15, reads)).toISOString();
+        return snapshot([{ ...FIVE_HOUR, usedPercent: 0, resetsAt }]);
+      });
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      await registry.close();
+    });
+
+    it("stays quiet when a started window's reset time differs by less than a minute", async () => {
+      const resets = [
+        "2026-12-14T00:00:00.436Z",
+        "2026-12-14T00:00:00.478Z",
+        "2026-12-14T00:00:00.101Z",
+      ];
+      let reads = 0;
+      const { registry, sink } = openRegistry(async () => {
+        const resetsAt = resets[reads++] ?? null;
+        return snapshot([{ ...WEEKLY, resetsAt }]);
+      });
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      await registry.close();
+    });
+
+    it("appends another provider.upserted once a started window's reset time moves a minute", async () => {
+      const resets = ["2026-12-14T00:00:00.000Z", "2026-12-14T00:01:00.000Z"];
+      let reads = 0;
+      const { registry, sink } = openRegistry(async () => {
+        const resetsAt = resets[reads++] ?? null;
+        return snapshot([{ ...WEEKLY, resetsAt }]);
+      });
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(2);
+      await registry.close();
+    });
+
     it("appends another provider.upserted when a window is added or dropped", async () => {
       let windows: QuotaWindow[] = [WEEKLY];
       const { registry, sink } = openRegistry(async () => snapshot(windows));
