@@ -4,6 +4,7 @@ import {
   type ModelPrice,
   type ProviderEntry,
   type QuotaWindow,
+  type UsageAmounts,
   type UsageDay,
   type UsageModelRow,
   type UsageProjectRow,
@@ -67,6 +68,28 @@ export function formatCount(value: number): string {
   return COUNT_FORMAT.format(value);
 }
 
+const COMPACT_UNITS: readonly (readonly [size: number, suffix: string])[] = [
+  [1_000_000_000, "b"],
+  [1_000_000, "m"],
+  [1_000, "k"],
+];
+
+/** A count with three significant digits: 117_030_774 is "117m", 5_804_475_601 is "5.80b". */
+export function formatCompact(count: number): string {
+  const whole = Math.max(0, Math.round(count));
+  for (const [index, [size, suffix]] of COMPACT_UNITS.entries()) {
+    if (whole < size) continue;
+    const text = (whole / size).toPrecision(3);
+    // 999,600,000 reads 1.00e+3 in millions; say 1.00b instead.
+    if (Number(text) >= 1000 && index > 0) {
+      const [larger, largerSuffix] = COMPACT_UNITS[index - 1] ?? [size, suffix];
+      return `${(whole / larger).toPrecision(3)}${largerSuffix}`;
+    }
+    return `${text}${suffix}`;
+  }
+  return String(whole);
+}
+
 /** "$1,284.00", or "<$0.01" for a sliver. Callers hide zero before they get here. */
 export function formatUsd(value: number): string {
   if (value > 0 && value < 0.01) return "<$0.01";
@@ -112,6 +135,28 @@ export function chartLabels(dates: readonly string[], todayKey: string): string[
     if ((dates.length - 1 - index) % step !== 0) return "";
     return monthDay(date);
   });
+}
+
+/**
+ * Tokens known only as a total, with no split into input, output and cache (an older day of
+ * Claude Code, a Codex thread whose records are gone). They carry no dollar value.
+ */
+export function unsplitTokens(amounts: UsageAmounts): number {
+  const split =
+    amounts.inputTokens + amounts.outputTokens + amounts.cacheReadTokens + amounts.cacheWriteTokens;
+  return Math.max(0, amounts.totalTokens - split);
+}
+
+/**
+ * The second line under a dollar value that prices only part of its row: "for 117m of 3.17b
+ * tokens". Null when no dollar value is shown or every token is split and so priced.
+ */
+export function partialValueNote(amounts: UsageAmounts): string | null {
+  if (amounts.valueUsd === null || amounts.valueUsd <= 0) return null;
+  const unsplit = unsplitTokens(amounts);
+  if (unsplit === 0) return null;
+  const priced = formatCompact(amounts.totalTokens - unsplit);
+  return `for ${priced} of ${formatCompact(amounts.totalTokens)} tokens`;
 }
 
 /** Past this many days the chart uses `chartGap` instead of the stylesheet's wide gap. */
@@ -179,6 +224,8 @@ export interface ToolRow {
   sprite: DotSpriteId;
   tokens: string;
   value: string | null;
+  /** Under the value: which part of the row's tokens it prices, when it prices only part. */
+  valueNote: string | null;
   /** The second line: the share through Uriel, or the coverage note for a tool with no records. */
   sub: string | null;
   /** 0 to 1 for the share bar, or null when the tool has no share to show. */
@@ -214,6 +261,7 @@ export function toolRows(sources: readonly UsageSourceSummary[]): ToolRow[] {
           entry.amounts.valueUsd !== null && entry.amounts.valueUsd > 0
             ? formatUsd(entry.amounts.valueUsd)
             : null,
+        valueNote: partialValueNote(entry.amounts),
         sub: shows ? `${formatShare(share)} through Uriel${sessions}` : entry.coverage.note,
         share: shows && entry.amounts.totalTokens > 0 ? share : null,
         note: shows ? entry.coverage.note : null,
@@ -296,6 +344,7 @@ export interface ModelLine {
   model: string;
   tokens: string;
   value: string | null;
+  valueNote: string | null;
   unpriced: boolean;
 }
 
@@ -315,6 +364,7 @@ export function modelLines(
         row.amounts.valueUsd !== null && row.amounts.valueUsd > 0
           ? formatUsd(row.amounts.valueUsd)
           : null,
+      valueNote: partialValueNote(row.amounts),
       unpriced: unpricedModels.includes(row.model),
     }));
 }
@@ -324,6 +374,7 @@ export interface ProjectLine {
   label: string;
   tokens: string;
   value: string | null;
+  valueNote: string | null;
 }
 
 /** The last folder name of a recorded path, for a folder that is not a Uriel project. */
@@ -349,6 +400,7 @@ export function projectLines(
           row.amounts.valueUsd !== null && row.amounts.valueUsd > 0
             ? formatUsd(row.amounts.valueUsd)
             : null,
+        valueNote: partialValueNote(row.amounts),
       };
     });
 }

@@ -22,6 +22,7 @@ import {
   dayLabel,
   EMPTY_PRICE,
   folderName,
+  formatCompact,
   formatCount,
   formatShare,
   formatUsd,
@@ -33,10 +34,12 @@ import {
   modelLines,
   monthDay,
   newestRead,
+  partialValueNote,
   priceForModel,
   projectLines,
   shareOf,
   toolRows,
+  unsplitTokens,
   withModelPrice,
 } from "./usageModel";
 
@@ -162,6 +165,91 @@ describe("day chart gap", () => {
       const percent = Number(/, ([\d.]+)%\)/.exec(chartGap(days) ?? "")?.[1]);
       expect((days - 1) * percent).toBeLessThanOrEqual(30);
     }
+  });
+});
+
+describe("compact counts", () => {
+  it.each([
+    [0, "0"],
+    [950, "950"],
+    [1_000, "1.00k"],
+    [12_345, "12.3k"],
+    [117_030_774, "117m"],
+    [462_000_000, "462m"],
+    [3_166_335_840, "3.17b"],
+    [5_804_475_601, "5.80b"],
+    [25_400_000_000, "25.4b"],
+  ])("writes %d with three significant digits as %s", (count, text) => {
+    expect(formatCompact(count)).toBe(text);
+  });
+
+  it("rounds up into the next unit instead of writing 1000m", () => {
+    expect(formatCompact(999_600_000)).toBe("1.00b");
+    expect(formatCompact(999_600)).toBe("1.00m");
+  });
+});
+
+describe("rows whose dollar value prices only part of the tokens", () => {
+  function amounts(overrides: Partial<UsageAmounts>): UsageAmounts {
+    return { ...emptyUsageAmounts(), ...overrides };
+  }
+
+  it("counts the tokens that have no split into input, output and cache", () => {
+    expect(
+      unsplitTokens(
+        amounts({
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 100,
+          cacheWriteTokens: 2,
+          totalTokens: 3117,
+        }),
+      ),
+    ).toBe(3000);
+  });
+
+  it("is zero when the kinds add up to the total, and never negative", () => {
+    expect(unsplitTokens(amounts({ inputTokens: 10, totalTokens: 10 }))).toBe(0);
+    expect(unsplitTokens(amounts({ inputTokens: 10, totalTokens: 4 }))).toBe(0);
+  });
+
+  it("says how many of the row's tokens the dollar value prices", () => {
+    const row = amounts({
+      inputTokens: 50_000_000,
+      outputTokens: 7_030_774,
+      cacheReadTokens: 40_000_000,
+      cacheWriteTokens: 20_000_000,
+      totalTokens: 3_166_335_840,
+      valueUsd: 24.05,
+    });
+
+    expect(partialValueNote(row)).toBe("for 117m of 3.17b tokens");
+  });
+
+  it("says nothing when every token is split", () => {
+    const row = amounts({ inputTokens: 90, outputTokens: 10, totalTokens: 100, valueUsd: 1.5 });
+
+    expect(partialValueNote(row)).toBeNull();
+  });
+
+  it("puts the note on tool, model and project rows alike", () => {
+    const partial = amounts({ inputTokens: 100, totalTokens: 1_000, valueUsd: 2 });
+    const entry = { ...sourceOf("codex", 1_000, 0), amounts: partial };
+
+    expect(toolRows([entry])[0]?.valueNote).toBe("for 100 of 1.00k tokens");
+    expect(
+      modelLines([{ source: "codex", model: "gpt-6.1-sol", amounts: partial }], [])[0]?.valueNote,
+    ).toBe("for 100 of 1.00k tokens");
+    expect(
+      projectLines([{ path: "C:/work/a", projectId: null, amounts: partial }], [])[0]?.valueNote,
+    ).toBe("for 100 of 1.00k tokens");
+  });
+
+  it("says nothing when no dollar value is shown", () => {
+    const unsplit = { inputTokens: 10, totalTokens: 1_000_000 };
+
+    expect(partialValueNote(amounts({ ...unsplit, valueUsd: null }))).toBeNull();
+    expect(partialValueNote(amounts({ ...unsplit, valueUsd: 0 }))).toBeNull();
   });
 });
 
@@ -335,6 +423,7 @@ describe("model and project lines", () => {
         model: "deepseek-v4-flash",
         tokens: "900",
         value: null,
+        valueNote: null,
         unpriced: true,
       },
       {
@@ -342,6 +431,7 @@ describe("model and project lines", () => {
         model: "claude-opus-4-5",
         tokens: "500",
         value: "$1.50",
+        valueNote: null,
         unpriced: false,
       },
     ]);

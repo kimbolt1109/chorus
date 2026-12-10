@@ -231,6 +231,14 @@
   font-weight: 600;
 }
 
+/* Under a dollar value that prices only part of its row: "for 117m of 3.17b tokens" */
+.usage-num__note {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font: 500 12px/16px var(--font-sans);
+}
+
 /* By day */
 .usage-legend {
   display: flex;

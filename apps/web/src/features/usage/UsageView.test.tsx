@@ -230,6 +230,76 @@ describe("UsageView", () => {
     expect(chart.children).toHaveLength(2);
   });
 
+  describe("a dollar value that prices only part of a row", () => {
+    /** Codex: 5.80b tokens, of which only 462m are split into kinds; the dollars cover those. */
+    const partlyPriced = {
+      ...emptyUsageAmounts(),
+      inputTokens: 262_000_000,
+      outputTokens: 30_000_000,
+      cacheReadTokens: 160_000_000,
+      cacheWriteTokens: 10_000_000,
+      totalTokens: 5_804_475_601,
+      valueUsd: 88.77,
+    };
+
+    function withPartlyPricedCodex(): UsageSummary {
+      const base = summaryFixture("all");
+      return {
+        ...base,
+        bySource: [
+          ...base.bySource,
+          {
+            source: "codex",
+            amounts: partlyPriced,
+            viaChorus: emptyUsageAmounts(),
+            sessions: 447,
+            coverage: {
+              since: null,
+              lastReadAt: null,
+              viaChorusExactSince: null,
+              note: null,
+              detail: "per_message",
+            },
+          },
+        ],
+        byModel: [
+          ...base.byModel,
+          { source: "codex", model: "gpt-6.1-sol", amounts: partlyPriced },
+        ],
+        byProject: [
+          ...base.byProject,
+          { path: "C:/work/ledgerline", projectId: null, amounts: partlyPriced },
+        ],
+      };
+    }
+
+    it("shows the dollar value with a line saying how many tokens it covers, on a tool row", async () => {
+      await mountUsage(withPartlyPricedCodex());
+
+      const tools = await screen.findByRole("region", { name: "By tool" });
+      expect(within(tools).getByText("5,804,475,601")).toBeTruthy();
+      expect(within(tools).getByText("$88.77")).toBeTruthy();
+      expect(within(tools).getByText("for 462m of 5.80b tokens")).toBeTruthy();
+    });
+
+    it("shows the same line on a model row and on a project row", async () => {
+      await mountUsage(withPartlyPricedCodex());
+
+      const models = await screen.findByRole("region", { name: "By model" });
+      expect(within(models).getByText("for 462m of 5.80b tokens")).toBeTruthy();
+      const projects = screen.getByRole("region", { name: "By project" });
+      expect(within(projects).getByText("for 462m of 5.80b tokens")).toBeTruthy();
+    });
+
+    it("adds no line to a row whose tokens are all split", async () => {
+      await mountUsage();
+
+      const tools = await screen.findByRole("region", { name: "By tool" });
+      expect(within(tools).getByText("$12.50")).toBeTruthy();
+      expect(within(tools).queryByText(/^for .* tokens$/)).toBeNull();
+    });
+  });
+
   describe("tokens a tool only keeps as totals", () => {
     const claudeNote =
       "Includes 300,000 tokens from Sep 23 to Sep 23 that Claude Code has since deleted, taken from its own daily totals.";
