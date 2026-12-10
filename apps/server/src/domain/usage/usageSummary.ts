@@ -76,7 +76,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
     const at = new Date(row.at);
     if (Number.isNaN(at.getTime())) continue;
     noteOldest(oldest, row.source, at);
-    if (row.source === "claude_code") {
+    if (row.source === "claude_code" && lifetime !== null && input.range === "all") {
       const day = dayOf(at);
       const known = claudeSessionStart.get(row.sessionId);
       if (known === undefined || day < known) claudeSessionStart.set(row.sessionId, day);

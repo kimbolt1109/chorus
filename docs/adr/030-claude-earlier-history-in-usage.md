@@ -26,8 +26,8 @@ tokens of Claude Code history survive only in `~/.claude/stats-cache.json`. The 
   never deletes rows it has read.
 - **Where it goes.** In range "all" the earlier amounts, split by kind and model, join the totals,
   the Claude Code row and the models, and are priced by the same table. They do not touch the days,
-  the active-day count, the sessions, the projects or the "through Uriel" share, because they have no
-  date. Days that Claude Code recorded only as a total (its daily list, from Sep 23 here) are drawn
+  the active-day count, the projects or the "through Uriel" share, because they have no date.
+  Sessions are the one exception (see Consequences). Days that Claude Code recorded only as a total (its daily list, from Sep 23 here) are drawn
   on the chart as totals only and are not added again. In the 7, 30 and 90 day ranges those days are
   added as totals only, with no input, output or cache split and no dollar value.
 - **Told plainly.** Claude Code's coverage becomes `daily_summary`, with a sentence that says how
@@ -51,5 +51,9 @@ from the raw files, and exits 0 only when both it and the per-message figures ma
 
 Models that appear only in Claude Code's totals and have no price are listed as unpriced, so the page
 offers to set a price for them and their dollar value is missing, as it is for any unpriced model.
-Sessions are not backfilled. If Claude Code changes the file's format the reader returns nothing and
-Uriel falls back to what is on disk.
+Sessions: the file also holds Claude Code's own `totalSessions`, which covers the days before
+`lastComputedDate`. In range "all" the Claude Code session count is that figure plus the stored
+sessions that began on or after that day, and never less than the stored count (so 50 became 164
+here against Claude Code's 153 plus newer ones). Ranges with a start have no such count and keep the
+stored one. If Claude Code changes the file's format the reader returns nothing and Uriel falls back
+to what is on disk.

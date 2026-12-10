@@ -347,8 +347,60 @@ describe("recommendGroup and usage limits", () => {
     expect(group.members.some((m) => m.ref.model === "gemini-4-pro")).toBe(false);
     expect(seatsOf(group, "agy", "agy-sonnet-4")).toContain("reviewer");
     expect(result.notes.filter((note) => note.startsWith("Antigravity is at"))).toEqual([
-      "Antigravity is at 93% of its Gemini pool window, so it is left out.",
+      "Antigravity is at 93% of its Gemini pool window, so some of its models are left out.",
     ]);
+  });
+
+  it("does not say window twice when the window's own name already ends in limit", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      models: [model("gemini-4-pro")],
+      windows: [window("Gemini Models weekly limit", 93)],
+    });
+    const result = recommendGroup({ providers: [claude(), agy] });
+
+    expect(result.notes).toContain(
+      "Antigravity is at 93% of its Gemini Models weekly limit, so it is left out.",
+    );
+  });
+
+  it("spends every model of a tool when the window belongs to no pool", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      models: [pooled("gemini-4-pro", "gemini"), pooled("agy-sonnet-4", "3p")],
+      windows: [window("Quota", 95)],
+    });
+    const result = recommendGroup({ providers: [claude(), agy] });
+
+    expect(groupOf(result).members.some((m) => m.ref.profileId === "agy")).toBe(false);
+    expect(result.notes).toContain("Antigravity is at 95% of its Quota window, so it is left out.");
+  });
+
+  it("leaves out only the Claude models a model-scoped window names", () => {
+    const result = recommendGroup({
+      providers: [claude([window("Weekly Opus", 100, "Opus")]), codex()],
+    });
+    const group = groupOf(result);
+
+    expect(group.members.some((m) => m.ref.model === "claude-opus-5-5")).toBe(false);
+    expect(seatsOf(group, "claude", "claude-sonnet-5-5")).toContain("reviewer");
+    expect(result.notes).toContain(
+      "Claude Code is at 100% of its Weekly Opus window, so some of its models are left out.",
+    );
+  });
+
+  it("does not tell the user to connect a provider that is connected but at its limit", () => {
+    const result = recommendGroup({
+      providers: [claude(), codex([window("Weekly", 100)])],
+    });
+
+    expect(result.notes).toContain("Codex is at 100% of its Weekly window, so it is left out.");
+    expect(result.notes.some((note) => note.includes("Connect a second provider"))).toBe(false);
+    expect(result.notes).toContain(
+      "No other connected tool has room left to review the work until a limit resets.",
+    );
   });
 
   it("names the worst window of a tool that is left out", () => {

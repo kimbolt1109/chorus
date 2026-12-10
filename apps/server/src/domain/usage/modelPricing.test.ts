@@ -198,6 +198,15 @@ describe("the Claude Fable models", () => {
     expect(step.valueUsd).toBe(3);
   });
 
+  it("does not read a longer number after 5.1 or 5.2 as that release", () => {
+    for (const id of ["claude-fable-5-12", "claude-fable-5-10", "claude-fable-5-21"]) {
+      expect(findModelPrice(id, "claude", NO_CUSTOM_PRICES)).toBeNull();
+    }
+    expect(findModelPrice("claude-fable-5-20261101", "claude", NO_CUSTOM_PRICES)).toEqual(
+      findModelPrice("claude-fable-5", "claude", NO_CUSTOM_PRICES),
+    );
+  });
+
   it("leaves a later Fable release unpriced instead of pricing it as Fable 5", () => {
     expect(findModelPrice("claude-fable-5-3", "claude", NO_CUSTOM_PRICES)).toBeNull();
     expect(findModelPrice("claude-fable-6", "claude", NO_CUSTOM_PRICES)).toBeNull();

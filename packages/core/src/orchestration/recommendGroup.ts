@@ -1,5 +1,4 @@
 import type { Effort, ModelInfo } from "../provider/models.js";
-import type { QuotaWindow } from "../provider/profiles.js";
 import type { ProviderEntry } from "../sync/streams.js";
 import {
   GroupPolicySchema,
@@ -9,6 +8,7 @@ import {
   type Strength,
 } from "./groups.js";
 import type { ModelScorecardEntry } from "./layers.js";
+import { withoutSpent } from "./spentModels.js";
 
 /**
  * The Chief of Staff's team suggestion: looks across the connected providers and proposes a
@@ -72,7 +72,7 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
 
   const scorecard = input.scorecard ?? [];
   const cutoffPercent = input.cutoffPercent ?? GroupPolicySchema.parse({}).usageCutoffPercent;
-  const candidates = withoutSpent(
+  const { kept: candidates, droppedAny: leftOutForLimit } = withoutSpent(
     usable.flatMap((entry) => candidatesOf(entry, scorecard, notes)),
     cutoffPercent,
     notes,
@@ -129,7 +129,11 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
 
   let reviewIsolation: "native_only" | "allow_isolated" = "allow_isolated";
   if (reviewer === null) {
-    notes.push("Connect a second provider so a different model can review the work.");
+    notes.push(
+      leftOutForLimit
+        ? "No other connected tool has room left to review the work until a limit resets."
+        : "Connect a second provider so a different model can review the work.",
+    );
   } else {
     add(reviewer, "reviewer");
     const native = reviewer.entry.capabilities.permissionModes.includes("plan");
@@ -205,54 +209,6 @@ function candidatesOf(
     });
   });
   return result;
-}
-
-/** The fullest window of the candidate's provider that is at the cutoff and covers its model. */
-function spentWindow(candidate: Candidate, cutoffPercent: number): QuotaWindow | null {
-  let worst: QuotaWindow | null = null;
-  for (const window of candidate.entry.quota?.windows ?? []) {
-    if (window.usedPercent < cutoffPercent) continue;
-    if (window.pool !== null && window.pool !== candidate.info.quotaPool) continue;
-    if (worst === null || window.usedPercent > worst.usedPercent) worst = window;
-  }
-  return worst;
-}
-
-/**
- * Drops the models whose quota is at the cutoff, one note per provider that lost any. When that
- * would leave nothing, it keeps them all: a team that waits for a reset beats no team.
- */
-function withoutSpent(
-  candidates: readonly Candidate[],
-  cutoffPercent: number,
-  notes: string[],
-): Candidate[] {
-  const worstByProvider = new Map<string, { label: string; window: QuotaWindow }>();
-  const kept: Candidate[] = [];
-  for (const candidate of candidates) {
-    const window = spentWindow(candidate, cutoffPercent);
-    if (window === null) {
-      kept.push(candidate);
-      continue;
-    }
-    const id = candidate.entry.profile.id;
-    const known = worstByProvider.get(id);
-    if (known === undefined || window.usedPercent > known.window.usedPercent) {
-      worstByProvider.set(id, { label: candidate.entry.profile.label, window });
-    }
-  }
-  if (kept.length === 0) {
-    if (candidates.length > 0) {
-      notes.push("Every connected tool is at its usage limit, so the team will wait for a reset.");
-    }
-    return [...candidates];
-  }
-  for (const { label, window } of worstByProvider.values()) {
-    notes.push(
-      `${label} is at ${Math.round(window.usedPercent)}% of its ${window.label} window, so it is left out.`,
-    );
-  }
-  return kept;
 }
 
 /** Providers strongest first: by the best tier they offer, then their best score, then list order. */

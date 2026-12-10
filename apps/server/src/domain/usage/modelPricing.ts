@@ -28,7 +28,7 @@ const PRICE_TABLE: ReadonlyArray<{ readonly match: RegExp; readonly price: Model
   // Cache writes are the 5-minute rate. Each release has its own entry, newest first; a later
   // release (fable-5-3, fable-6) matches none and is listed as unpriced until it is added here.
   {
-    match: /fable-5[-.]2/i,
+    match: /fable-5[-.]2\b/i,
     price: {
       inputPerMillion: 8,
       outputPerMillion: 40,
@@ -37,7 +37,7 @@ const PRICE_TABLE: ReadonlyArray<{ readonly match: RegExp; readonly price: Model
     },
   },
   {
-    match: /fable-5[-.]1/i,
+    match: /fable-5[-.]1\b/i,
     price: {
       inputPerMillion: 10,
       outputPerMillion: 50,

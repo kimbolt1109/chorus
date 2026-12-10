@@ -187,6 +187,11 @@ describe("compact counts", () => {
     expect(formatCompact(999_600_000)).toBe("1.00b");
     expect(formatCompact(999_600)).toBe("1.00m");
   });
+
+  it("keeps counting in billions past a thousand billion instead of writing an exponent", () => {
+    expect(formatCompact(999_999_999_999)).toBe("1000b");
+    expect(formatCompact(1_500_000_000_000)).toBe("1500b");
+  });
 });
 
 describe("rows whose dollar value prices only part of the tokens", () => {

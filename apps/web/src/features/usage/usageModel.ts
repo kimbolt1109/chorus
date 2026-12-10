@@ -85,7 +85,8 @@ export function formatCompact(count: number): string {
       const [larger, largerSuffix] = COMPACT_UNITS[index - 1] ?? [size, suffix];
       return `${(whole / larger).toPrecision(3)}${largerSuffix}`;
     }
-    return `${text}${suffix}`;
+    // The largest unit has nothing to roll into: past 999b write the whole number, not 1.00e+3.
+    return text.includes("e") ? `${Math.round(whole / size)}${suffix}` : `${text}${suffix}`;
   }
   return String(whole);
 }
@@ -211,12 +212,7 @@ export function heroChips(summary: UsageSummary): HeroChip[] {
   for (const [id, label, count] of parts) {
     if (count > 0) chips.push({ id, text: `${label} ${formatCount(count)}`, tone: "plain" });
   }
-  const unsplit =
-    totals.totalTokens -
-    totals.inputTokens -
-    totals.outputTokens -
-    totals.cacheReadTokens -
-    totals.cacheWriteTokens;
+  const unsplit = unsplitTokens(totals);
   if (unsplit > 0) {
     chips.push({ id: "unsplit", text: `totals only ${formatCount(unsplit)}`, tone: "plain" });
   }
