@@ -14,7 +14,7 @@ interface Fit {
   rightOutside: number;
   /** The widest descendants of the page that stick out of it, for the failure message. */
   offenders: string[];
-  /** Limit chips drawn over a token or dollar figure. */
+  /** Text drawn over other text: limit chips over a figure, a model id under its figures. */
   overlaps: string[];
 }
 
@@ -47,6 +47,24 @@ async function measureFit(page: Page): Promise<Fit> {
           const b = number.getBoundingClientRect();
           if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
             overlaps.push(`"${chip.textContent ?? ""}" over "${number.textContent ?? ""}"`);
+          }
+        }
+      }
+    }
+    // A long model id must wrap inside its own column, not run under the figures beside it.
+    for (const row of usage.querySelectorAll<HTMLElement>(".usage-kv")) {
+      const cells = [...row.children].filter((cell) => cell.textContent !== "");
+      const boxes = cells.map((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return { cell, rect: range.getBoundingClientRect() };
+      });
+      for (const [index, a] of boxes.entries()) {
+        for (const b of boxes.slice(index + 1)) {
+          const crossesX = a.rect.left < b.rect.right && b.rect.left < a.rect.right;
+          const crossesY = a.rect.top < b.rect.bottom && b.rect.top < a.rect.bottom;
+          if (crossesX && crossesY) {
+            overlaps.push(`"${a.cell.textContent ?? ""}" over "${b.cell.textContent ?? ""}"`);
           }
         }
       }

@@ -124,7 +124,7 @@ const DEMO_MODELS: readonly DemoModel[] = [
   { source: "claude_code", model: "claude-opus-4-5", share: 0.83, usdPerMillion: 3.4 },
   { source: "claude_code", model: "claude-sonnet-4-5", share: 0.17, usdPerMillion: 2.1 },
   { source: "codex", model: "gpt-5-codex", share: 1, usdPerMillion: 2.43 },
-  { source: "opencode", model: "deepseek-v4-flash", share: 0.62, usdPerMillion: null },
+  { source: "opencode", model: "deepseek/deepseek-v4.1-flash", share: 0.62, usdPerMillion: null },
   { source: "opencode", model: "glm-5.1", share: 0.38, usdPerMillion: 2.5 },
   { source: "antigravity", model: "gemini-4-neon-high", share: 1, usdPerMillion: null },
 ];

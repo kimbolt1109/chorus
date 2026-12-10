@@ -318,8 +318,11 @@
 }
 
 .usage-kv code {
+  min-width: 0;
   color: var(--ink);
   font: var(--text-code);
+  /* A long id ("deepseek/deepseek-v4.1-flash") breaks inside its column, not under the figures. */
+  overflow-wrap: anywhere;
 }
 
 .usage-price-action {
