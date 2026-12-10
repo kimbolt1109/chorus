@@ -22,8 +22,6 @@ export function memoryParallelCap(input: {
   openAgents: number;
   freeBytes: number;
 }): number {
-  const room = Math.floor(
-    Math.max(0, input.freeBytes - MEMORY_RESERVE_BYTES) / AGENT_MEMORY_BYTES,
-  );
+  const room = Math.floor(Math.max(0, input.freeBytes - MEMORY_RESERVE_BYTES) / AGENT_MEMORY_BYTES);
   return Math.min(input.maxParallel, Math.max(1, input.openAgents + room));
 }

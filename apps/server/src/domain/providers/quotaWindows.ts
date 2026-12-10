@@ -24,7 +24,10 @@ export function isQuotaReadDue(facts: QuotaReadFacts, nowMs: number): boolean {
   const { lastReadAtMs } = facts;
   if (lastReadAtMs === null) return true;
   if (nowMs - lastReadAtMs >= QUOTA_IDLE_READ_MS) return true;
-  if (facts.turnSettledAtMs !== null && facts.turnSettledAtMs - lastReadAtMs > QUOTA_SETTLE_SLACK_MS) {
+  if (
+    facts.turnSettledAtMs !== null &&
+    facts.turnSettledAtMs - lastReadAtMs > QUOTA_SETTLE_SLACK_MS
+  ) {
     return true;
   }
   return facts.resetsAtMs.some((reset) => lastReadAtMs < reset && reset <= nowMs);

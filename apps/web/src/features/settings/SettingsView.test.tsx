@@ -418,10 +418,7 @@ describe("SettingsView", () => {
       const addButtons = within(table).getAllByRole("button", { name: "Add" });
       await user.click(addButtons[1]!);
       await user.click(screen.getByRole("button", { name: "Model for Medium" }));
-      await user.type(
-        screen.getByRole("combobox", { name: "Search models" }),
-        "gpt-6.2-sol",
-      );
+      await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
       await user.keyboard("{Enter}");
       // The picker also saves the pick as a recent model; answer that save so the queued
       // team-defaults save behind it can go out.
@@ -584,10 +581,7 @@ describe("SettingsView", () => {
       const trigger = await screen.findByRole("button", { name: /Conductor/ });
       expect(trigger.textContent).toContain("opus-5.5");
       await user.click(trigger);
-      await user.type(
-        screen.getByRole("combobox", { name: "Search models" }),
-        "gpt-6.2-sol",
-      );
+      await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
       await user.keyboard("{Enter}");
 
       await waitFor(() => {
@@ -604,8 +598,8 @@ describe("SettingsView", () => {
         (f) =>
           f.t === "req" &&
           f.method === "preferences.update" &&
-          (f.params as { patch: Partial<Preferences> }).patch.teamDefaults?.conductor
-            ?.profileId === "codex",
+          (f.params as { patch: Partial<Preferences> }).patch.teamDefaults?.conductor?.profileId ===
+            "codex",
       );
       if (req?.t !== "req") throw new Error("expected a conductor save request");
       const patch = (req.params as { patch: Partial<Preferences> }).patch;

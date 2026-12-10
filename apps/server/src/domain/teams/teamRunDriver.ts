@@ -13,11 +13,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
-import {
-  AGENT_MEMORY_BYTES,
-  memoryParallelCap,
-  type MemoryProbe,
-} from "./memoryCap.js";
+import { AGENT_MEMORY_BYTES, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";

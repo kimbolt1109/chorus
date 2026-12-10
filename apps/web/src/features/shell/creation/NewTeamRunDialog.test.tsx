@@ -93,7 +93,9 @@ async function mountDialog() {
   await act(async () => {
     for (const entry of fixture.frames) {
       if (entry.t === "req" && entry.method === "preferences.get") {
-        fixture.socket().receive({ t: "res", id: entry.id, ok: true, result: preferencesFixture() });
+        fixture
+          .socket()
+          .receive({ t: "res", id: entry.id, ok: true, result: preferencesFixture() });
       }
     }
   });

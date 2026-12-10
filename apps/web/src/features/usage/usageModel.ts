@@ -286,11 +286,7 @@ export function toolRows(sources: readonly UsageSourceSummary[]): ToolRow[] {
         valueNote: partialValueNote(entry.amounts),
         sub: !shows
           ? entry.coverage.note
-          : [
-              shown ? withShare : null,
-              sessions,
-              cachedText(entry.amounts, "cached"),
-            ]
+          : [shown ? withShare : null, sessions, cachedText(entry.amounts, "cached")]
               .filter((part) => part !== null)
               .join(" · ") || null,
         share: shown && entry.amounts.totalTokens > 0 ? share : null,

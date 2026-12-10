@@ -37,14 +37,12 @@ export function teamChoices(
     ...preferences.groups.filter((group) => group.id !== defaultGroup?.id),
   ];
   return [
-    ...ordered.map(
-      (group): TeamChoice => ({
-        id: group.id,
-        label: group.name,
-        group,
-        reason: describeGroup(group, providers).teamReason,
-      }),
-    ),
+    ...ordered.map((group): TeamChoice => ({
+      id: group.id,
+      label: group.name,
+      group,
+      reason: describeGroup(group, providers).teamReason,
+    })),
     DEFAULTS_CHOICE,
   ];
 }

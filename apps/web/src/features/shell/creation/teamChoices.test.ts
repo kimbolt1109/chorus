@@ -16,7 +16,15 @@ const CODEX = { profileId: "codex", model: "gpt-6.2-sol" };
 
 function provider(id: string): ProviderEntry {
   return {
-    profile: { id, kind: "claude", label: id, binaryPath: null, enabled: true, lean: false, maxConcurrentSessions: 2 },
+    profile: {
+      id,
+      kind: "claude",
+      label: id,
+      binaryPath: null,
+      enabled: true,
+      lean: false,
+      maxConcurrentSessions: 2,
+    },
     capabilities: {
       permissionModes: ["plan", "ask"],
       supportsInterrupt: true,

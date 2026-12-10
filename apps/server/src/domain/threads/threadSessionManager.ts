@@ -19,11 +19,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
-import {
-  canRest,
-  isIdleSessionDue,
-  type SessionRestFacts,
-} from "./idleSession.js";
+import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
 import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
@@ -303,7 +299,10 @@ export class ThreadSessionManager {
   async restIdleSessions(nowMs: number, idleMs: number): Promise<string[]> {
     const due: string[] = [];
     for (const runtime of this.runtimes.values()) {
-      const facts = { ...this.restFacts(runtime, runtime.threadId), lastActivityMs: runtime.lastActivityMs };
+      const facts = {
+        ...this.restFacts(runtime, runtime.threadId),
+        lastActivityMs: runtime.lastActivityMs,
+      };
       if (isIdleSessionDue(facts, nowMs, idleMs)) due.push(runtime.threadId);
     }
     const rested: string[] = [];

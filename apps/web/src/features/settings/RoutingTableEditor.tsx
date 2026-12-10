@@ -370,9 +370,7 @@ export function RoutingTableEditor({
                                 item.profileId === profileId && item.model === selected.model,
                             );
                             setSelectedChoice(nextChoice?.key ?? `${profileId}|${selected.model}`);
-                            setSelectedEffort(
-                              selected.effort ?? nextChoice?.efforts[0] ?? "",
-                            );
+                            setSelectedEffort(selected.effort ?? nextChoice?.efforts[0] ?? "");
                           }}
                           trigger={(triggerProps) => (
                             <div className="select-wrap">

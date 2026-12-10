@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  AGENT_MEMORY_BYTES,
-  MEMORY_RESERVE_BYTES,
-  memoryParallelCap,
-} from "./memoryCap.js";
+import { AGENT_MEMORY_BYTES, MEMORY_RESERVE_BYTES, memoryParallelCap } from "./memoryCap.js";
 
 describe("memoryParallelCap", () => {
   it("starts two agents when free memory holds the reserve plus two agents and a byte", () => {

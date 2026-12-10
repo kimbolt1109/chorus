@@ -583,7 +583,12 @@ describe("cached share", () => {
 
     const summary = summaryOf({
       totals: {
-        ...amounts({ inputTokens: 340, cacheReadTokens: 7518, cacheWriteTokens: 23, totalTokens: 7881 }),
+        ...amounts({
+          inputTokens: 340,
+          cacheReadTokens: 7518,
+          cacheWriteTokens: 23,
+          totalTokens: 7881,
+        }),
         sessions: 3,
         activeDays: 1,
         viaChorus: emptyUsageAmounts(),
