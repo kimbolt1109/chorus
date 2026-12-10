@@ -154,10 +154,6 @@ export function unsplitTokens(amounts: UsageAmounts): number {
 }
 
 /**
- * The second line under a dollar value that prices only part of its row: "for 117m of 3.17b
- * tokens". Null when no dollar value is shown or every token is split and so priced.
- */
-/**
  * The share of input that came from the prompt cache: cache reads over everything that could have
  * been cached. Null when that divisor is zero, which includes a row known only as a total.
  */
@@ -173,6 +169,10 @@ function cachedText(amounts: UsageAmounts, word: string): string | null {
   return `${formatShare(share)} ${word}`;
 }
 
+/**
+ * The second line under a dollar value that prices only part of its row: "for 117m of 3.17b
+ * tokens". Null when no dollar value is shown or every token is split and so priced.
+ */
 export function partialValueNote(amounts: UsageAmounts): string | null {
   if (amounts.valueUsd === null || amounts.valueUsd <= 0) return null;
   const unsplit = unsplitTokens(amounts);
