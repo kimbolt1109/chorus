@@ -19,6 +19,11 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
+import {
+  canRest,
+  isIdleSessionDue,
+  type SessionRestFacts,
+} from "./idleSession.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
 import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
@@ -283,6 +288,44 @@ export class ThreadSessionManager {
     if (runtime !== undefined) await this.runner.closeSession(runtime);
   }
 
+  /**
+   * Puts a thread's session to rest when it safely can: the process closes and the next message
+   * resumes it. Says whether it did.
+   */
+  async restSession(threadId: string): Promise<boolean> {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined || !canRest(this.restFacts(runtime, threadId))) return false;
+    await this.runner.closeSession(runtime);
+    return true;
+  }
+
+  /** Rests every session quiet for at least `idleMs`; returns the ids it put to rest. */
+  async restIdleSessions(nowMs: number, idleMs: number): Promise<string[]> {
+    const due: string[] = [];
+    for (const runtime of this.runtimes.values()) {
+      const facts = { ...this.restFacts(runtime, runtime.threadId), lastActivityMs: runtime.lastActivityMs };
+      if (isIdleSessionDue(facts, nowMs, idleMs)) due.push(runtime.threadId);
+    }
+    const rested: string[] = [];
+    for (const threadId of due) {
+      if (await this.restSession(threadId)) rested.push(threadId);
+    }
+    return rested;
+  }
+
+  private restFacts(runtime: ThreadRuntime, threadId: string): SessionRestFacts {
+    const thread = this.store.getThread(threadId);
+    return {
+      hasSession: runtime.session !== null,
+      busy: this.isBusy(threadId) || runtime.starting !== null,
+      backgroundPending: runtime.backgroundPending,
+      canResume:
+        runtime.session?.capabilities.supportsResume === true &&
+        thread !== null &&
+        thread.nativeSessionId !== null,
+    };
+  }
+
   async deleteThreadRuntime(threadId: string): Promise<void> {
     const runtime = this.runtimes.get(threadId);
     if (runtime === undefined) return;
@@ -349,6 +392,8 @@ export class ThreadSessionManager {
         }),
         starting: null,
         deleted: false,
+        backgroundPending: 0,
+        lastActivityMs: 0,
       };
       this.runtimes.set(threadId, runtime);
     }

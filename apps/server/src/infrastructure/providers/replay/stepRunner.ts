@@ -4,7 +4,7 @@ import { runQuestion } from "./requestFlow.js";
 import type { ReplayStep } from "./scenarios.js";
 import type { StepContext, StepOutcome } from "./stepContext.js";
 import { runSubagent, streamMessage } from "./streamingSteps.js";
-import { reportTokens, runTodo, runToolCall, waitDelay } from "./simpleSteps.js";
+import { reportBackground, reportTokens, runTodo, runToolCall, waitDelay } from "./simpleSteps.js";
 
 /** Plays one scripted step against the turn context. */
 export async function runStep(step: ReplayStep, ctx: StepContext): Promise<StepOutcome> {
@@ -33,5 +33,7 @@ export async function runStep(step: ReplayStep, ctx: StepContext): Promise<StepO
       return failTurn(ctx, step.failure);
     case "usage_limit":
       return failTurn(ctx, usageLimitFailure(step.resetsAt));
+    case "background":
+      return reportBackground(ctx, step);
   }
 }

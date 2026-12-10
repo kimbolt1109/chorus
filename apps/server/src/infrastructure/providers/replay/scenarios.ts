@@ -74,6 +74,10 @@ const UsageLimitStepSchema = z.object({
   type: z.literal("usage_limit"),
   resetsAt: z.iso.datetime(),
 });
+const BackgroundStepSchema = z.object({
+  type: z.literal("background"),
+  pendingCount: z.number().int().nonnegative(),
+});
 
 export const ReplayStepSchema = z.discriminatedUnion("type", [
   TextStepSchema,
@@ -88,6 +92,7 @@ export const ReplayStepSchema = z.discriminatedUnion("type", [
   TokensStepSchema,
   FailStepSchema,
   UsageLimitStepSchema,
+  BackgroundStepSchema,
 ]);
 export type ReplayStep = z.infer<typeof ReplayStepSchema>;
 

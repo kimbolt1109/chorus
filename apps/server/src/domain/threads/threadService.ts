@@ -128,6 +128,7 @@ export class ThreadService implements ThreadServicePort {
       preferences: () => deps.projects.getPreferences(),
       isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
       closeSession: (threadId) => this.sessions.closeSession(threadId),
+      restIdleSessions: (nowMs, idleMs) => this.sessions.restIdleSessions(nowMs, idleMs),
       ...(deps.onThreadSettled === undefined ? {} : { onThreadSettled: deps.onThreadSettled }),
       clock: this.clock,
       logger,
@@ -559,6 +560,10 @@ export class ThreadService implements ThreadServicePort {
 
   closeThreadSession(threadId: string): Promise<void> {
     return this.sessions.closeSession(threadId);
+  }
+
+  restThreadSession(threadId: string): Promise<boolean> {
+    return this.sessions.restSession(threadId);
   }
 
   listActiveSessions(): ActiveThreadSession[] {

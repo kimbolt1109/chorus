@@ -4,6 +4,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { IDLE_SESSION_CLOSE_MS } from "./idleSession.js";
 import {
   awakeThread,
   isSnoozeDue,
@@ -21,6 +22,8 @@ export interface ThreadLifecycleSweepDeps {
   preferences: () => Preferences;
   isSessionBusy: (threadId: string) => boolean;
   closeSession: (threadId: string) => Promise<void>;
+  /** Puts sessions quiet for at least `idleMs` to rest; returns the ids it rested. */
+  restIdleSessions: (nowMs: number, idleMs: number) => Promise<string[]>;
   /** Wired in the composition root to close the thread's open terminals on settle. */
   onThreadSettled?: (threadId: string) => void;
   clock: () => string;
@@ -70,6 +73,8 @@ export class ThreadLifecycleSweep {
           await this.settle(thread.id, preferences, nowMs);
         }
       }
+      const idleMs = IDLE_SESSION_CLOSE_MS[this.deps.preferences().performanceProfile];
+      await this.deps.restIdleSessions(nowMs, idleMs);
     } finally {
       this.sweeping = false;
     }

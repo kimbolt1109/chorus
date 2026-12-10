@@ -1,6 +1,7 @@
 import type { ReplayStep } from "./scenarios.js";
 import type { StepContext, StepOutcome } from "./stepContext.js";
 
+type BackgroundStep = Extract<ReplayStep, { type: "background" }>;
 type ToolCallStep = Extract<ReplayStep, { type: "tool_call" }>;
 type TodoStep = Extract<ReplayStep, { type: "todo" }>;
 type TokensStep = Extract<ReplayStep, { type: "tokens" }>;
@@ -38,6 +39,12 @@ export function runTodo(ctx: StepContext, step: TodoStep): StepOutcome {
 export async function waitDelay(ctx: StepContext, ms: number): Promise<StepOutcome> {
   await ctx.scheduler.delay(ms, ctx.signal);
   return ctx.signal.aborted ? { kind: "stopped" } : { kind: "continue" };
+}
+
+/** Reports background work still running, the way a real CLI does while a turn runs. */
+export function reportBackground(ctx: StepContext, step: BackgroundStep): StepOutcome {
+  ctx.emit({ type: "background.updated", pendingCount: step.pendingCount });
+  return { kind: "continue" };
 }
 
 /** Reports token usage the way a real CLI does mid-turn, before the turn settles. */
