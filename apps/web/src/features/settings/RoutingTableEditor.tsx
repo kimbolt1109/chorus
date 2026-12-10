@@ -8,6 +8,7 @@ import type {
 } from "@chorus/core";
 import { useState } from "react";
 
+import { ModelPicker } from "@/features/models/ModelPicker";
 import { Button } from "@/ui/controls/Button";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
@@ -345,42 +346,52 @@ export function RoutingTableEditor({
                         role="group"
                         aria-label={`Add model to ${tier.label}`}
                       >
-                        <select
-                          className="select"
-                          aria-label={`Model for ${tier.label}`}
-                          value={activeChoice?.key ?? ""}
-                          onChange={(event) => {
+                        <ModelPicker
+                          className="model-picker--block"
+                          providers={providers}
+                          disabled={busy}
+                          value={
+                            activeChoice === undefined
+                              ? null
+                              : {
+                                  profileId: activeChoice.profileId,
+                                  model: {
+                                    model: activeChoice.model,
+                                    ...(selectedEffort !== "" &&
+                                    activeChoice.efforts.includes(selectedEffort as Effort)
+                                      ? { effort: selectedEffort as Effort }
+                                      : {}),
+                                  },
+                                }
+                          }
+                          onSelect={(profileId, selected) => {
                             const nextChoice = modelChoices.find(
-                              (item) => item.key === event.target.value,
+                              (item) =>
+                                item.profileId === profileId && item.model === selected.model,
                             );
-                            setSelectedChoice(event.target.value);
+                            setSelectedChoice(nextChoice?.key ?? `${profileId}|${selected.model}`);
                             setSelectedEffort(
-                              nextChoice?.defaultEffort ?? nextChoice?.efforts[0] ?? "",
+                              selected.effort ?? nextChoice?.efforts[0] ?? "",
                             );
                           }}
-                        >
-                          {modelChoices.map((choice) => (
-                            <option key={choice.key} value={choice.key}>
-                              {choice.providerLabel} · {choice.model}
-                            </option>
-                          ))}
-                        </select>
-
-                        {activeChoice && activeChoice.efforts.length > 0 && (
-                          <select
-                            className="select route__effort"
-                            aria-label={`Effort for ${tier.label}`}
-                            value={selectedEffort}
-                            onChange={(event) => setSelectedEffort(event.target.value)}
-                          >
-                            <option value="">Default effort</option>
-                            {activeChoice.efforts.map((effort) => (
-                              <option key={effort} value={effort}>
-                                {effort}
-                              </option>
-                            ))}
-                          </select>
-                        )}
+                          trigger={(triggerProps) => (
+                            <div className="select-wrap">
+                              <button
+                                {...triggerProps}
+                                type="button"
+                                className="select model-picker__field"
+                                aria-label={`Model for ${tier.label}`}
+                              >
+                                <span className="truncate">
+                                  {activeChoice === undefined
+                                    ? "Choose a model"
+                                    : `${activeChoice.providerLabel} · ${activeChoice.model}`}
+                                </span>
+                              </button>
+                              <Icon name="chevron-down" size="sm" />
+                            </div>
+                          )}
+                        />
 
                         <Button
                           variant="primary"
