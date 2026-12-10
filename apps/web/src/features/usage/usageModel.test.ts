@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { createDemoData } from "@/features/demo/demoData";
 
 import {
+  cachedShare,
   chartGap,
   chartLabels,
   coverageLine,
@@ -322,6 +323,7 @@ describe("hero chips", () => {
       "2 sessions",
       "in 1,000",
       "cache read 4,000",
+      "80% of input cached",
       "totals only 1,000,000",
     ]);
   });
@@ -545,6 +547,66 @@ describe("coverage text", () => {
     expect(newestRead(summary)).toBe(newer);
     const scanned = summaryOf({ scan: { running: false, lastFinishedAt: older } });
     expect(newestRead(scanned)).toBe(older);
+  });
+});
+
+describe("cached share", () => {
+  function amounts(overrides: Partial<UsageAmounts>): UsageAmounts {
+    return { ...emptyUsageAmounts(), ...overrides };
+  }
+
+  it("is the cache read share of everything that could be cached", () => {
+    const share = cachedShare(
+      amounts({ inputTokens: 340, cacheReadTokens: 7518, cacheWriteTokens: 23, totalTokens: 7881 }),
+    );
+    expect(share).toBeCloseTo(7518 / 7881, 10);
+    expect(share).toBeGreaterThan(0.9539);
+    expect(share).toBeLessThan(0.954);
+  });
+
+  it("is null when nothing could be cached, including a totals-only row", () => {
+    expect(cachedShare(amounts({}))).toBeNull();
+    expect(cachedShare(amounts({ totalTokens: 500_000 }))).toBeNull();
+  });
+
+  it("reads 95% cached on a tool row after its sessions, and as a hero chip", () => {
+    const entry = {
+      ...sourceOf("claude_code", 7881, 0, {}, 3),
+      amounts: amounts({
+        inputTokens: 340,
+        cacheReadTokens: 7518,
+        cacheWriteTokens: 23,
+        totalTokens: 7881,
+      }),
+    };
+    expect(toolRows([entry])[0]?.sub).toBe("3 sessions · 95% cached");
+
+    const summary = summaryOf({
+      totals: {
+        ...amounts({ inputTokens: 340, cacheReadTokens: 7518, cacheWriteTokens: 23, totalTokens: 7881 }),
+        sessions: 3,
+        activeDays: 1,
+        viaChorus: emptyUsageAmounts(),
+      },
+    });
+    expect(heroChips(summary).map((chip) => chip.text)).toContain("95% of input cached");
+  });
+
+  it("hides the cached share when no input came from cache", () => {
+    const entry = {
+      ...sourceOf("claude_code", 100, 0, {}, 2),
+      amounts: amounts({ inputTokens: 100, totalTokens: 100 }),
+    };
+    expect(toolRows([entry])[0]?.sub).toBe("2 sessions");
+    const summary = summaryOf({
+      totals: {
+        ...amounts({ inputTokens: 100, totalTokens: 100 }),
+        sessions: 2,
+        activeDays: 1,
+        viaChorus: emptyUsageAmounts(),
+      },
+    });
+    expect(heroChips(summary).map((chip) => chip.id)).not.toContain("cached");
   });
 });
 

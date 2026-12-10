@@ -157,6 +157,22 @@ export function unsplitTokens(amounts: UsageAmounts): number {
  * The second line under a dollar value that prices only part of its row: "for 117m of 3.17b
  * tokens". Null when no dollar value is shown or every token is split and so priced.
  */
+/**
+ * The share of input that came from the prompt cache: cache reads over everything that could have
+ * been cached. Null when that divisor is zero, which includes a row known only as a total.
+ */
+export function cachedShare(amounts: UsageAmounts): number | null {
+  const divisor = amounts.inputTokens + amounts.cacheReadTokens + amounts.cacheWriteTokens;
+  return divisor > 0 ? amounts.cacheReadTokens / divisor : null;
+}
+
+/** The cached share as the page words it, hidden when there is none or it would read 0%. */
+function cachedText(amounts: UsageAmounts, word: string): string | null {
+  const share = cachedShare(amounts);
+  if (share === null || readsZero(share)) return null;
+  return `${formatShare(share)} ${word}`;
+}
+
 export function partialValueNote(amounts: UsageAmounts): string | null {
   if (amounts.valueUsd === null || amounts.valueUsd <= 0) return null;
   const unsplit = unsplitTokens(amounts);
@@ -212,6 +228,8 @@ export function heroChips(summary: UsageSummary): HeroChip[] {
   for (const [id, label, count] of parts) {
     if (count > 0) chips.push({ id, text: `${label} ${formatCount(count)}`, tone: "plain" });
   }
+  const cached = cachedText(totals, "of input cached");
+  if (cached !== null) chips.push({ id: "cached", text: cached, tone: "plain" });
   const unsplit = unsplitTokens(totals);
   if (unsplit > 0) {
     chips.push({ id: "unsplit", text: `totals only ${formatCount(unsplit)}`, tone: "plain" });
@@ -268,9 +286,13 @@ export function toolRows(sources: readonly UsageSourceSummary[]): ToolRow[] {
         valueNote: partialValueNote(entry.amounts),
         sub: !shows
           ? entry.coverage.note
-          : shown
-            ? [withShare, sessions].filter((part) => part !== null).join(" · ")
-            : sessions,
+          : [
+              shown ? withShare : null,
+              sessions,
+              cachedText(entry.amounts, "cached"),
+            ]
+              .filter((part) => part !== null)
+              .join(" · ") || null,
         share: shown && entry.amounts.totalTokens > 0 ? share : null,
         note: shows ? entry.coverage.note : null,
         totalTokens: entry.amounts.totalTokens,

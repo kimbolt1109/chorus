@@ -173,12 +173,13 @@ describe("UsageView", () => {
     expect(within(hero).getByText("$12.50")).toBeTruthy();
     expect(within(hero).getByText("25% through Uriel")).toBeTruthy();
     expect(within(hero).getByText("14 sessions")).toBeTruthy();
+    expect(within(hero).getByText("74% of input cached")).toBeTruthy();
   });
 
   it("lists each tool with its share through Uriel and the note for one that keeps no records", async () => {
     await mountUsage();
     const tools = await screen.findByRole("region", { name: "By tool" });
-    expect(within(tools).getByText("25% through Uriel · 10 sessions")).toBeTruthy();
+    expect(within(tools).getByText("25% through Uriel · 10 sessions · 74% cached")).toBeTruthy();
     expect(within(tools).getByText("Keeps no records: only what ran through Uriel.")).toBeTruthy();
   });
 
