@@ -4,10 +4,7 @@ import { join } from "node:path";
 import { ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  AGENT_MEMORY_BYTES,
-  MEMORY_RESERVE_BYTES,
-} from "@/domain/teams/memoryCap.js";
+import { AGENT_MEMORY_BYTES, MEMORY_RESERVE_BYTES } from "@/domain/teams/memoryCap.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import {
@@ -610,9 +607,7 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
       .listTeamMessages(created.id, { limit: 100 })
       .filter((message) => message.text.startsWith("Memory is short:"));
     expect(shortNotices).toHaveLength(1);
-    expect(shortNotices[0]?.text).toBe(
-      "Memory is short: running 1 agent at a time instead of 3.",
-    );
+    expect(shortNotices[0]?.text).toBe("Memory is short: running 1 agent at a time instead of 3.");
     await harness.service.shutdown();
   });
 });
