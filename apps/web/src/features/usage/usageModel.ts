@@ -104,6 +104,11 @@ export function formatShare(share: number): string {
   return `${Math.round(share * 100)}%`;
 }
 
+/** A share that would be written "0%": none at all, or too little to reach a whole percent. */
+function readsZero(share: number): boolean {
+  return Math.round(share * 100) === 0;
+}
+
 /** The calendar day a local timestamp falls on, as YYYY-MM-DD. */
 export function localDateKey(time: number): string {
   const date = new Date(time);
@@ -189,9 +194,9 @@ export interface HeroChip {
 export function heroChips(summary: UsageSummary): HeroChip[] {
   const { totals } = summary;
   const chips: HeroChip[] = [];
-  if (totals.totalTokens > 0 && totals.viaChorus.totalTokens > 0) {
-    const share = shareOf(totals.viaChorus.totalTokens, totals.totalTokens);
-    chips.push({ id: "via", text: `${formatShare(share)} through Uriel`, tone: "blue" });
+  const via = shareOf(totals.viaChorus.totalTokens, totals.totalTokens);
+  if (!readsZero(via)) {
+    chips.push({ id: "via", text: `${formatShare(via)} through Uriel`, tone: "blue" });
   }
   if (totals.sessions > 0) {
     const noun = totals.sessions === 1 ? "session" : "sessions";
@@ -248,10 +253,13 @@ export function toolRows(sources: readonly UsageSourceSummary[]): ToolRow[] {
       const meta = SOURCE_META[entry.source];
       const shows = hasShare(entry.coverage.detail);
       const share = shareOf(entry.viaChorus.totalTokens, entry.amounts.totalTokens);
+      // A share that reads 0% is left out like any other zero value; the sessions stay.
+      const shown = shows && !readsZero(share);
       const sessions =
         entry.sessions > 0
-          ? ` · ${formatCount(entry.sessions)} ${entry.sessions === 1 ? "session" : "sessions"}`
-          : "";
+          ? `${formatCount(entry.sessions)} ${entry.sessions === 1 ? "session" : "sessions"}`
+          : null;
+      const withShare = `${formatShare(share)} through Uriel`;
       return {
         source: entry.source,
         label: meta.label,
@@ -262,8 +270,12 @@ export function toolRows(sources: readonly UsageSourceSummary[]): ToolRow[] {
             ? formatUsd(entry.amounts.valueUsd)
             : null,
         valueNote: partialValueNote(entry.amounts),
-        sub: shows ? `${formatShare(share)} through Uriel${sessions}` : entry.coverage.note,
-        share: shows && entry.amounts.totalTokens > 0 ? share : null,
+        sub: !shows
+          ? entry.coverage.note
+          : shown
+            ? [withShare, sessions].filter((part) => part !== null).join(" · ")
+            : sessions,
+        share: shown && entry.amounts.totalTokens > 0 ? share : null,
         note: shows ? entry.coverage.note : null,
         totalTokens: entry.amounts.totalTokens,
       };
@@ -412,12 +424,11 @@ const DETAIL_TEXT: Record<UsageSourceSummary["coverage"]["detail"], string> = {
   limits_only: "limits only",
 };
 
-/** One line of the "where these numbers come from" list. A note already shown on the tool row is left out. */
+/** One line of the "where these numbers come from" list. The note is not here: the tool's row shows it. */
 export function coverageLine(entry: UsageSourceSummary): string {
   const { coverage } = entry;
   const since = coverage.since ? `, records since ${monthDay(coverage.since)}` : "";
-  const note = coverage.note && hasShare(coverage.detail) ? ` ${coverage.note}` : "";
-  return `${SOURCE_META[entry.source].label}: ${DETAIL_TEXT[coverage.detail]}${since}.${note}`;
+  return `${SOURCE_META[entry.source].label}: ${DETAIL_TEXT[coverage.detail]}${since}.`;
 }
 
 /** "last read 2 minutes ago", from the newest read across the tools. Null when nothing was read. */

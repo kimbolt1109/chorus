@@ -385,15 +385,14 @@ describe("UsageView", () => {
       await rig.user.click(screen.getByRole("button", { name: /Where these numbers come from/ }));
 
       expect(
-        screen.getByText(
-          `Claude Code: its own totals for the older days, records since Sep 23. ${claudeNote}`,
-        ),
+        screen.getByText("Claude Code: its own totals for the older days, records since Sep 23."),
       ).toBeTruthy();
       expect(
-        screen.getByText(
-          `Codex: its own totals for the older days, records since Oct 2. ${codexNote}`,
-        ),
+        screen.getByText("Codex: its own totals for the older days, records since Oct 2."),
       ).toBeTruthy();
+      // Each note is shown once, on its tool's row, and not repeated in this list.
+      expect(screen.getAllByText(claudeNote)).toHaveLength(1);
+      expect(screen.getAllByText(codexNote)).toHaveLength(1);
     });
   });
 });

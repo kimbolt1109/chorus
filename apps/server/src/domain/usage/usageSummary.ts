@@ -69,12 +69,18 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
   const seen: SeenCounts = new Map();
   const codexThreads = input.codexThreads ?? null;
   const seenInCodexSessions = new Map<string, number>();
+  const claudeSessionStart = new Map<string, string>();
   const steps: Step[] = [];
 
   for (const row of input.rows) {
     const at = new Date(row.at);
     if (Number.isNaN(at.getTime())) continue;
     noteOldest(oldest, row.source, at);
+    if (row.source === "claude_code") {
+      const day = dayOf(at);
+      const known = claudeSessionStart.get(row.sessionId);
+      if (known === undefined || day < known) claudeSessionStart.set(row.sessionId, day);
+    }
     if (codexThreads !== null && row.source === "codex") {
       const total = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
       seenInCodexSessions.set(row.sessionId, (seenInCodexSessions.get(row.sessionId) ?? 0) + total);
@@ -186,7 +192,38 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
     };
   }
 
-  return assemble(input, steps, oldest, unpriced, dayOf, earlier, summaryCoverage);
+  const summary = assemble(input, steps, oldest, unpriced, dayOf, earlier, summaryCoverage);
+  return lifetime !== null && input.range === "all"
+    ? withClaudeLifetimeSessions(summary, lifetime, claudeSessionStart)
+    : summary;
+}
+
+/**
+ * Claude Code's session count for the whole history. Its transcripts for the older sessions are
+ * deleted, so the stored rows hold fewer sessions than it counted. Its own count covers the days
+ * before `computedThrough`; the stored sessions that began on or after that day are added to it.
+ * The stored count is never lowered. A range with a start has no such count, so it is not used.
+ */
+function withClaudeLifetimeSessions(
+  summary: UsageSummary,
+  lifetime: ClaudeLifetime,
+  startDays: ReadonlyMap<string, string>,
+): UsageSummary {
+  const claude = summary.bySource.find((entry) => entry.source === "claude_code");
+  if (lifetime.totalSessions === null || claude === undefined) return summary;
+  let afterCache = 0;
+  for (const day of startDays.values()) {
+    if (day >= lifetime.computedThrough) afterCache += 1;
+  }
+  const sessions = Math.max(claude.sessions, lifetime.totalSessions + afterCache);
+  if (sessions === claude.sessions) return summary;
+  return {
+    ...summary,
+    bySource: summary.bySource.map((entry) =>
+      entry.source === "claude_code" ? { ...entry, sessions } : entry,
+    ),
+    totals: { ...summary.totals, sessions: summary.totals.sessions + sessions - claude.sessions },
+  };
 }
 
 /**

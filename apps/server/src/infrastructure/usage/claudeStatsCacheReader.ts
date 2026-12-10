@@ -40,6 +40,8 @@ const StatsCacheSchema = z.object({
   version: z.number(),
   lastComputedDate: z.string().regex(DAY_PATTERN),
   firstSessionDate: z.string().catch(""),
+  /** Missing, negative or not a number is null: a session count of 0 would be a claim. */
+  totalSessions: z.number().finite().nonnegative().transform(Math.round).nullable().catch(null),
   modelUsage: z.record(z.string(), ModelUsageSchema).catch({}),
   dailyModelTokensVersion: z.number().catch(0),
   dailyModelTokens: z.array(z.unknown()).catch([]),
@@ -146,5 +148,6 @@ function readClaudeStatsLayout(json: unknown): ClaudeLifetime | null {
     firstSessionDate: Number.isNaN(Date.parse(file.firstSessionDate))
       ? null
       : file.firstSessionDate,
+    totalSessions: file.totalSessions,
   };
 }

@@ -26,9 +26,10 @@ function claudeRow(id: string, usage: Record<string, number>): string {
   });
 }
 
-function statsCache(lifetimeInput: number): string {
+function statsCache(lifetimeInput: number, totalSessions?: number): string {
   return JSON.stringify({
     version: 5,
+    totalSessions,
     lastComputedDate: "2026-12-08",
     dailyModelTokensVersion: 5,
     dailyModelTokens: [{ date: "2026-11-01", tokensByModel: { "demo-claude": 999 } }],
@@ -125,6 +126,20 @@ describe("Claude Code's older history in the usage summary (integration)", () =>
     expect(coverage?.note).toBe(
       "Includes 1.3k tokens from before Dec 1 that Claude Code has since deleted, taken from its own totals: the daily total for Nov 1 and one lump before that, with no per-message detail.",
     );
+  });
+
+  it("counts Claude Code's own session total in the all-time range, and in no other", async () => {
+    await writeFile(join(claudeDir, "stats-cache.json"), statsCache(100, 149));
+    await service.rescan();
+
+    const all = service.summary({ range: "all" });
+    const thirty = service.summary({ range: "30d" });
+
+    expect(all.bySource[0]?.sessions).toBe(149);
+    expect(all.totals.sessions).toBe(149);
+    expect(thirty.bySource[0]?.sessions).toBe(1);
+    expect(thirty.totals.sessions).toBe(1);
+    expect(() => UsageSummarySchema.parse(all)).not.toThrow();
   });
 
   it("draws the day only the cache knows in a window that holds it, as a total", async () => {

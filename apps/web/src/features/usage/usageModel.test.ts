@@ -273,6 +273,20 @@ describe("hero chips", () => {
     expect(heroChips(summary)[0]?.tone).toBe("blue");
   });
 
+  it("leaves out the share chip when nothing, or too little to read as 1%, ran through Uriel", () => {
+    const totals = {
+      ...emptyUsageAmounts(),
+      inputTokens: 1_000_000_000,
+      totalTokens: 1_000_000_000,
+      sessions: 3,
+      activeDays: 1,
+    };
+    const none = summaryOf({ totals: { ...totals, viaChorus: emptyUsageAmounts() } });
+    const sliver = summaryOf({ totals: { ...totals, viaChorus: amountsOf(1_000) } });
+    expect(heroChips(none).map((chip) => chip.id)).not.toContain("via");
+    expect(heroChips(sliver).map((chip) => chip.id)).not.toContain("via");
+  });
+
   it("leaves out zero parts and uses the singular for one session", () => {
     const summary = summaryOf({
       totals: {
@@ -350,6 +364,30 @@ describe("tool rows", () => {
       share: null,
       note: null,
     });
+  });
+
+  it("leaves the share out of a tool that ran nothing through Uriel", () => {
+    const rows = toolRows([sourceOf("claude_code", 1000, 0, {}, 50)]);
+    expect(rows[0]?.sub).toBe("50 sessions");
+    expect(rows[0]?.share).toBeNull();
+  });
+
+  it("leaves the share out when it would only read 0%", () => {
+    const rows = toolRows([sourceOf("codex", 1_000_000_000, 1_000, {}, 1)]);
+    expect(rows[0]?.sub).toBe("1 session");
+    expect(rows[0]?.share).toBeNull();
+  });
+
+  it("has no second line for a tool with no share and no sessions", () => {
+    const rows = toolRows([sourceOf("opencode", 500, 0)]);
+    expect(rows[0]?.sub).toBeNull();
+    expect(rows[0]?.share).toBeNull();
+  });
+
+  it("still shows a 12% share with its sessions", () => {
+    const rows = toolRows([sourceOf("codex", 1000, 120, {}, 50)]);
+    expect(rows[0]?.sub).toBe("12% through Uriel · 50 sessions");
+    expect(rows[0]?.share).toBe(0.12);
   });
 
   it("drops a tool with no tokens and no note", () => {
@@ -453,17 +491,22 @@ describe("model and project lines", () => {
 });
 
 describe("coverage text", () => {
-  it("describes how a tool is read and when its records start", () => {
+  it("describes how a tool is read and when its records start, without the note its row shows", () => {
     const line = coverageLine(
       sourceOf("claude_code", 10, 4, {
         detail: "daily_summary",
-        since: "2026-12-01",
+        since: "2026-05-19",
         note: "Some days are summaries.",
       }),
     );
-    expect(line).toBe(
-      "Claude Code: its own totals for the older days, records since Dec 1. Some days are summaries.",
-    );
+    expect(line).toBe("Claude Code: its own totals for the older days, records since May 19.");
+  });
+
+  it("never adds the note, whatever way the tool is read, because its row shows it", () => {
+    for (const detail of ["per_message", "daily_summary", "chorus_only", "limits_only"] as const) {
+      const line = coverageLine(sourceOf("codex", 10, 4, { detail, note: "A long note." }));
+      expect(line).not.toContain("A long note.");
+    }
   });
 
   it("does not repeat a note that the tool row already shows", () => {
