@@ -238,7 +238,7 @@ describe("OrchestrationService", () => {
       "opencode",
     ]);
     expect(snapshot.layers.find((layer) => layer.layer === "connector")?.detail).toBe(
-      "3/5 connector(s) ready",
+      "3 of 5 connectors ready",
     );
   });
 
@@ -280,28 +280,28 @@ describe("OrchestrationService", () => {
         label: "Chief of Staff",
         healthy: true,
         activeCount: 2,
-        detail: "1 team run(s), 0 workflow(s), 1 handoff(s)",
+        detail: "1 team run, 0 workflows, 1 handoff",
       },
       {
         layer: "specialist",
         label: "Specialists",
         healthy: true,
         activeCount: 2,
-        detail: "1 active task(s), 1 handoff(s)",
+        detail: "1 active task, 1 handoff",
       },
       {
         layer: "runtime",
         label: "Execution Runtime",
         healthy: true,
         activeCount: 1,
-        detail: "1 running thread(s), 1 worktree(s)",
+        detail: "1 running thread, 1 worktree",
       },
       {
         layer: "connector",
         label: "CLI / TUI Connectors",
         healthy: true,
         activeCount: 3,
-        detail: "3/5 connector(s) ready",
+        detail: "3 of 5 connectors ready",
       },
     ]);
 

@@ -291,7 +291,7 @@ const GROKBOT_ON: OrchestrationTopologySnapshot = {
       label: "Chief of Staff",
       healthy: true,
       activeCount: 2,
-      detail: "1 team run(s), 0 workflow(s), 1 handoff(s)",
+      detail: "1 team run, 0 workflows, 1 handoff",
     },
   ],
   activeHandoffs: [],

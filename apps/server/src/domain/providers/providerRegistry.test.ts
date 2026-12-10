@@ -6,6 +6,7 @@ import {
   type ProviderCapabilities,
   type ProviderProfile,
   type ProviderStatus,
+  type QuotaWindow,
   type ShellEvent,
   type UsageSnapshot,
 } from "@chorus/core";
@@ -20,6 +21,7 @@ import {
   PROVIDER_PROFILES_KEY,
   PROVIDER_STATUSES_KEY,
   ProviderRegistry,
+  QUOTA_HEARTBEAT_MS,
 } from "./providerRegistry.js";
 
 const BASE_CAPABILITIES: ProviderCapabilities = {
@@ -216,7 +218,7 @@ describe("ProviderRegistry", () => {
     const events = sink.frames
       .filter((frame) => frame.kind === "event")
       .map((frame) => frame.event as ShellEvent);
-    expect(events).toHaveLength(2);
+    expect(events).toHaveLength(1);
     expect(events[0]?.type).toBe("provider.upserted");
     await registry.close();
   });
@@ -553,5 +555,276 @@ describe("ProviderRegistry", () => {
 
     expect(closed).toBe(true);
     expect(registry.getEntry("claude")?.status).toBeNull();
+  });
+
+  describe("sending a tool's quota only when it changed", () => {
+    function openRegistry(
+      readQuota: () => Promise<UsageSnapshot | null>,
+      onQuotaUpdated: () => void = () => undefined,
+    ): { registry: ProviderRegistry; sink: RecordingSink } {
+      const registry = new ProviderRegistry({
+        store: rig.store,
+        unitOfWork: rig.unitOfWork,
+        onQuotaUpdated,
+        adapterFactory: (profile) => createFakeAdapter(profile, { readQuota }),
+      });
+      const sink = new RecordingSink();
+      rig.hub.subscribe("shell", null, sink);
+      return { registry, sink };
+    }
+
+    function upsertedEvents(sink: RecordingSink): ShellEvent[] {
+      return sink.frames
+        .filter((frame) => frame.kind === "event")
+        .map((frame) => frame.event as ShellEvent)
+        .filter((event) => event.type === "provider.upserted");
+    }
+
+    const WEEKLY: QuotaWindow = {
+      id: "weekly",
+      label: "Weekly",
+      usedPercent: 25,
+      resetsAt: "2026-12-14T00:00:00.000Z",
+      pool: null,
+    };
+    const FIVE_HOUR: QuotaWindow = {
+      id: "5h",
+      label: "5-hour",
+      usedPercent: 10,
+      resetsAt: null,
+      pool: null,
+    };
+
+    function snapshot(
+      windows: QuotaWindow[],
+      readAt = "2026-12-10T10:00:00.000Z",
+      source: UsageSnapshot["source"] = "cli-call",
+    ): UsageSnapshot {
+      return { profileId: "codex", windows, readAt, source };
+    }
+
+    it("appends one provider.upserted for three quota reads with the same windows", async () => {
+      const onQuotaUpdated = vi.fn();
+      let reads = 0;
+      const { registry, sink } = openRegistry(async () => {
+        reads += 1;
+        return snapshot([WEEKLY], `2026-12-10T10:0${reads}:00.000Z`);
+      }, onQuotaUpdated);
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+      const third = await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      expect(onQuotaUpdated).toHaveBeenCalledTimes(1);
+      expect(third.quota?.windows[0]?.usedPercent).toBe(25);
+      expect(registry.getEntry("codex")?.quota?.readAt).toBe("2026-12-10T10:03:00.000Z");
+      await registry.close();
+    });
+
+    it("appends another provider.upserted when a used percentage changes", async () => {
+      let usedPercent = 25;
+      const { registry, sink } = openRegistry(async () => snapshot([{ ...WEEKLY, usedPercent }]));
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+      usedPercent = 40;
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+
+      const events = upsertedEvents(sink);
+      expect(events).toHaveLength(2);
+      const last = events[1];
+      expect(last?.type === "provider.upserted" && last.entry.quota?.windows[0]?.usedPercent).toBe(
+        40,
+      );
+      await registry.close();
+    });
+
+    it.each([
+      ["id", { id: "week" }],
+      ["label", { label: "Weekly limit" }],
+      ["resetsAt", { resetsAt: "2026-12-15T00:00:00.000Z" }],
+      ["pool", { pool: "gemini" }],
+    ] as const)(
+      "appends another provider.upserted when a window's %s changes",
+      async (_, change) => {
+        let current: QuotaWindow = WEEKLY;
+        const { registry, sink } = openRegistry(async () => snapshot([current]));
+
+        await registry.refreshQuota("codex");
+        current = { ...WEEKLY, ...change };
+        await registry.refreshQuota("codex");
+
+        expect(upsertedEvents(sink)).toHaveLength(2);
+        await registry.close();
+      },
+    );
+
+    it("appends another provider.upserted when a window is added or dropped", async () => {
+      let windows: QuotaWindow[] = [WEEKLY];
+      const { registry, sink } = openRegistry(async () => snapshot(windows));
+
+      await registry.refreshQuota("codex");
+      windows = [WEEKLY, FIVE_HOUR];
+      await registry.refreshQuota("codex");
+      windows = [FIVE_HOUR];
+      await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(3);
+      await registry.close();
+    });
+
+    it("ignores readAt, source and the order of the windows", async () => {
+      const reads = [
+        snapshot([WEEKLY, FIVE_HOUR], "2026-12-10T10:00:00.000Z", "cli-call"),
+        snapshot([FIVE_HOUR, WEEKLY], "2026-12-10T10:01:00.000Z", "live-event"),
+      ];
+      const { registry, sink } = openRegistry(async () => reads.shift() ?? null);
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      await registry.close();
+    });
+
+    it("appends nothing when readQuota returns null and keeps the last quota", async () => {
+      const onQuotaUpdated = vi.fn();
+      let next: UsageSnapshot | null = null;
+      const { registry, sink } = openRegistry(async () => next, onQuotaUpdated);
+
+      const nothingYet = await registry.refreshQuota("codex");
+      expect(nothingYet.quota).toBeNull();
+      expect(upsertedEvents(sink)).toHaveLength(0);
+      expect(onQuotaUpdated).not.toHaveBeenCalled();
+
+      next = snapshot([WEEKLY]);
+      await registry.refreshQuota("codex");
+      next = null;
+      const kept = await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      expect(onQuotaUpdated).toHaveBeenCalledTimes(1);
+      expect(kept.quota?.windows).toEqual([WEEKLY]);
+      await registry.close();
+    });
+
+    it("appends nothing when readQuota throws and keeps the last quota", async () => {
+      let failing = false;
+      const { registry, sink } = openRegistry(async () => {
+        if (failing) throw new Error("quota read timed out");
+        return snapshot([WEEKLY]);
+      });
+
+      await registry.refreshQuota("codex");
+      failing = true;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(registry.refreshQuota("codex")).rejects.toThrow("quota read timed out");
+      }
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      expect(registry.getEntry("codex")?.quota?.windows).toEqual([WEEKLY]);
+      await registry.close();
+    });
+
+    it("appends one provider.upserted when a tool keeps reporting no windows", async () => {
+      const { registry, sink } = openRegistry(async () => snapshot([]));
+
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+      await registry.refreshQuota("codex");
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      await registry.close();
+    });
+
+    it("appends an unchanged quota again once the heartbeat has passed", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-10T10:00:00.000Z"));
+      const onQuotaUpdated = vi.fn();
+      const { registry, sink } = openRegistry(async () => snapshot([WEEKLY]), onQuotaUpdated);
+
+      await registry.refreshQuota("codex");
+      expect(upsertedEvents(sink)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(QUOTA_HEARTBEAT_MS - 1);
+      await registry.refreshQuota("codex");
+      expect(upsertedEvents(sink)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await registry.refreshQuota("codex");
+      expect(upsertedEvents(sink)).toHaveLength(2);
+      expect(onQuotaUpdated).toHaveBeenCalledTimes(2);
+
+      await registry.refreshQuota("codex");
+      expect(upsertedEvents(sink)).toHaveLength(2);
+
+      await vi.advanceTimersByTimeAsync(QUOTA_HEARTBEAT_MS);
+      registry.recordLiveQuota(
+        "codex",
+        snapshot([WEEKLY], "2026-12-10T10:20:00.000Z", "live-event"),
+      );
+      expect(upsertedEvents(sink)).toHaveLength(3);
+      await registry.close();
+    });
+
+    it("appends one provider.upserted for two live quota events with the same windows", () => {
+      const onQuotaUpdated = vi.fn();
+      const { registry, sink } = openRegistry(async () => null, onQuotaUpdated);
+
+      registry.recordLiveQuota(
+        "codex",
+        snapshot([WEEKLY], "2026-12-10T10:00:00.000Z", "live-event"),
+      );
+      registry.recordLiveQuota(
+        "codex",
+        snapshot([WEEKLY], "2026-12-10T10:00:05.000Z", "live-event"),
+      );
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      expect(onQuotaUpdated).toHaveBeenCalledTimes(1);
+      expect(registry.getEntry("codex")?.quota?.readAt).toBe("2026-12-10T10:00:05.000Z");
+
+      registry.recordLiveQuota(
+        "codex",
+        snapshot([{ ...WEEKLY, usedPercent: 30 }], "2026-12-10T10:00:10.000Z", "live-event"),
+      );
+      expect(upsertedEvents(sink)).toHaveLength(2);
+      expect(onQuotaUpdated).toHaveBeenCalledTimes(2);
+    });
+
+    it("treats a live event with the same windows as a polled read as unchanged", async () => {
+      const { registry, sink } = openRegistry(async () => snapshot([WEEKLY]));
+
+      await registry.refreshQuota("codex");
+      registry.recordLiveQuota(
+        "codex",
+        snapshot([WEEKLY], "2026-12-10T10:00:05.000Z", "live-event"),
+      );
+
+      expect(upsertedEvents(sink)).toHaveLength(1);
+      await registry.close();
+    });
+
+    it("appends one event per tool over five polls with unchanged quotas", async () => {
+      vi.useFakeTimers();
+      const registry = new ProviderRegistry({
+        store: rig.store,
+        unitOfWork: rig.unitOfWork,
+        adapterFactory: (profile) =>
+          createFakeAdapter(profile, { readQuota: async () => makeQuota(profile.id, 25) }),
+      });
+      const sink = new RecordingSink();
+      rig.hub.subscribe("shell", null, sink);
+      registry.startPolling(1000);
+
+      await vi.advanceTimersByTimeAsync(5000);
+
+      const tools = upsertedEvents(sink).map((event) =>
+        event.type === "provider.upserted" ? event.entry.profile.id : "",
+      );
+      expect(tools.sort()).toEqual(["agy", "claude", "codex", "hermes", "opencode", "qwen"]);
+      await registry.close();
+    });
   });
 });
