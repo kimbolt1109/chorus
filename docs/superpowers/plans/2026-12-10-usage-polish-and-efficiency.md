@@ -4,7 +4,7 @@
 
 **Goal:** Fix the clipped Usage page and its dollar figures, stop re-sending unchanged provider status, make the Chief's team suggestion respect usage limits and actually drive team runs, and measure two further efficiency ideas.
 
-**Architecture:** Small, independent changes on top of branch `fix/usage-earlier-history` (version 0.2.4, unpushed). Wave 1 ships in 0.2.4; wave 2 ships as 0.2.5; two tasks are measurements that produce a report and no product code. Pure logic stays in `domain/` or `packages/core`, I/O in `infrastructure/`, UI in `apps/web/src/features/<name>/`.
+**Architecture:** Small, independent changes on top of branch `fix/usage-earlier-history` (version 0.2.4, unpushed). Wave 1 ships in 0.2.4; wave 2 ships as 0.2.5; two tasks are measurements that produce a report and no product code; wave 3 ships as 0.2.6 and lowers the memory the app and its agents hold. Pure logic stays in `domain/` or `packages/core`, I/O in `infrastructure/`, UI in `apps/web/src/features/<name>/`.
 
 **Tech Stack:** TypeScript strict, pnpm workspace (`@chorus/core`, `@chorus/server`, `@chorus/web`, `@chorus/tui`), Vitest, Playwright, React 19, plain CSS with the v2 tokens.
 
@@ -195,6 +195,212 @@ Team workers, reviewers and judges start with the owner's full hooks, plugins an
 
 - [ ] Trace a team task to its tokens: `TeamTask.workerThreadIds`, the thread's native session id, `ProviderSessionLedger` in `apps/server/src/domain/usage/usageSummaryService.ts`, and `external_usage.session_id`.
 - [ ] Report whether the join is exact for Claude Code, Codex and OpenCode, what is lost when a tool deletes its records, and the signature of a pure function that would return, per model, tasks passed, tokens and dollars per passed task. Change no product code.
+
+---
+
+# Wave 3 (0.2.6, after 0.2.5 ships): memory
+
+One worker at a time, each starting from the branch with the previous worker's work merged: V does Tasks 11, 12, 13 and 16 in order, then W does Task 14, then X does Task 15. Start from the released `main`.
+
+## What was measured, and the model
+
+Private bytes on the owner's PC (16 GB, 4.8 GB free) on 2026-12-11:
+
+| What                                                                                     | Memory           |
+| ---------------------------------------------------------------------------------------- | ---------------- |
+| Uriel idle: shell 4 MB, Node server 94 MB, WebView2's six processes 261 MB, conhost 1 MB | about 360 MB     |
+| One Claude Code process (two of the owner's own sessions, the process alone)             | 884 and 1,099 MB |
+| One OpenCode process (two of the owner's own sessions, the process alone)                | 712 and 1,030 MB |
+
+`RAM = 360 MB + the live agent processes + short spikes`. One agent holds about three times what the whole app holds, so the number of live agent processes decides the total. Read from the code, the app keeps more of them alive than it needs:
+
+1. **A thread's process outlives its turn.** After a turn the session stays on `runtime.session` for reuse (`canReuseSession` in `threadSessionRunner.ts`). It is closed only when the thread is archived, deleted, moved, fails, or is settled after `autoSettleDays` (default 7, `threadLifecycleSweep.ts`). Every thread used since the app started holds a process.
+2. **A team worker's process outlives its work.** `teamWorkerRunner.ts` sets the task to `awaiting_review`, gives its slot back (`pool.decrement("workers", ...)`) and returns; the thread is closed only after the merge (`teamReviewMergeRunner.ts`). `maxParallel` counts running turns only (`createSessionBudget` in `packages/core/src/team/scheduling/sessionBudget.ts`), so a run can hold `1 conductor + maxParallel + the tasks waiting between work and merge`.
+3. **Every quota poll starts a process.** `claudeAdapter.readQuota` starts `claude` and `codexAdapter.readQuota` starts `codex app-server`, for every enabled tool, every 60 s (`QUOTA_POLL_INTERVAL_MS` in `index.ts`): 1,440 process starts a day per tool, with the window hidden or not.
+4. **The hidden window keeps its memory.** Closing to the tray only calls `window.hide()` (`window.rs`).
+
+Worked example (a model, not a measurement; every agent Claude Code at 1.0 GB): five threads used during a day plus a six-task team run at `maxParallel` 3 can hold up to 5 + (1 + 3 + 5) = 14 processes, about 14 GB. With Tasks 12 and 13 the same day holds the threads used in the last ten minutes plus 1 + 3: about 5 to 6 GB.
+
+Not measured: the helper processes a Claude Code agent starts for the owner's plugins and MCP servers, the size and duration of one quota read, Codex's footprint, and what the hidden window gives back. Task 11 and the measuring steps below supply them. Every expected saving in this wave is a model until its step has measured it.
+
+Checked and left alone:
+
+- The web UI drops a thread's or a team's data 30 s after its last view closes (`IDLE_RETENTION_MS` in `createTopicStore.ts`).
+- The usage scan streams transcript files (`jsonlTail.ts`); it does not load them whole.
+- `sqliteStore.ts` sets no `cache_size`, so SQLite's default applies (about 2 MB).
+- V8 flags for the server (`server.rs` passes none): the server's 94 MB is not profiled, and a heap cap turns a slow leak into a crash. No flag is added blind.
+- WebView2 browser flags (`--disable-gpu`, `--in-process-gpu`): the GPU process holds 137 MB, but both flags trade away smooth drawing or crash isolation and need trials on the installed app. Not now.
+- Suspending the hidden WebView (`TrySuspend`): a frozen page stops reading its socket while the server keeps sending. Not now.
+- `usageSummaryService.ts` loads every stored row for each summary (`listExternalUsage(null)`): short-lived, size unmeasured, and the totals were verified in 0.2.4. Measure before touching.
+
+## Wave 3 rules (on top of the Global Constraints)
+
+- No task in this wave changes `packages/core`.
+- A measurement starts one heavy process at a time, only when `os.freemem()` is at least 3 GB, and ends by killing the process tree it started, by pid. Never stop a process you did not start: the owner's own Claude Code, OpenCode and Uriel are running on this PC.
+- A new method on `ThreadServicePort` or `ProviderRegistryPort` is added to every fake of that port in the tests.
+
+## Review Focus (wave 3)
+
+1. A thread waiting on an approval, or holding a background task, is never put to rest. Test in Task 12.
+2. A tool that cannot resume is never put to rest (it would lose its context). Test in Task 12.
+3. A review sends work back to a rested worker: the fix turn reaches the same thread and the run still merges. Test in Task 13.
+4. A tool whose quota read fails or returns nothing is not asked again every tick, and the "Quota" button still reads at once. Test in Task 14.
+5. Free memory is under the reserve and no agent is open: the run still starts one agent. Test in Task 16.
+
+### Task 11: What a live agent costs (a report and one script)
+
+**Files:**
+
+- Create: `scripts/measure-process-tree.mjs`
+
+**Interface:** `node scripts/measure-process-tree.mjs <pid>` prints one JSON line for the process and all its descendants: `{ "pid": 123, "processes": 4, "privateMb": 1210, "workingSetMb": 640, "byName": { "claude.exe": { "count": 1, "privateMb": 990 } } }`. It runs `powershell -NoProfile -Command` once to read `ProcessId`, `ParentProcessId`, `Name`, `PrivatePageCount` and `WorkingSetSize` from `Get-CimInstance Win32_Process`, and walks `ParentProcessId` from the given pid. A pid that is not running prints a message and exits 1.
+
+- [ ] **Step 1:** Write the script. Check it on its own `process.pid` (`processes` at least 1, `privateMb` above 0) and on a pid that does not exist (exit 1).
+- [ ] **Step 2: Each tool at rest, one at a time.** Start the CLI directly with the arguments Uriel uses, in a fresh empty temp folder, with stdin kept open and no prompt sent, so no tokens are spent. Wait 45 s, run the script on the child's pid three times 5 s apart, keep the median, then `taskkill /PID <pid> /T /F` and confirm the tree is gone.
+  - Claude Code, full. The server build is one bundle, so copy the values from `apps/server/src/infrastructure/providers/claude/claudeLaunch.ts`; do not import it. Binary: the native `claude.exe` that `resolveClaude` picks (`%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe` on this PC). Arguments: `STREAM_ARGS`, then `--model haiku --permission-mode default --forward-subagent-text` (what `sessionArgs` builds for mode "ask"). Environment: `process.env` without the names in `SCRUBBED`, plus `CLAUDE_CODE_ENTRYPOINT=chorus` (what `claudeEnv` does; the worker's own shell runs inside Claude Code, so this matters). Write the line `{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}` to stdin. This start runs the owner's session hooks, as every thread Uriel opens does.
+  - Claude Code, lean: the same plus `LEAN_ARGS` and `--mcp-config <file>`, the file holding `{"mcpServers":{}}` (what `prepareSessionArgs` writes).
+  - Claude Code, one quota read: the arguments `passiveArgs()` builds; send `initialize`, then a second control request with `{"subtype":"get_usage","skip_behaviors":true}`. Sample every second and record the peak, and the seconds from start to the answer.
+  - Codex: the command and arguments `codexProcess.ts` starts. At rest only.
+  - OpenCode: the command and arguments `opencodeFlavor.ts` starts. At rest only.
+- [ ] **Step 3: Report** a table (tool, variant, processes, private MB, working set MB, names of the child processes) and two derived figures: `AGENT_MEMORY_MB`, the largest full session's private MB rounded up to the next 100 (Task 16 uses it), and what lean saves on Claude Code in MB and in processes. Whether team agents run lean stays the owner's decision; change no product code.
+- [ ] **Step 4: Commit** `chore(scripts): measure a process tree's memory`.
+
+### Task 12: A quiet thread lets its process go
+
+Expected: each thread that has been quiet for ten minutes gives back one agent (about 1 GB for Claude Code). The next message starts the process again with the tool's own resume, which is what every thread already does after the app restarts.
+
+**Files:**
+
+- Create: `apps/server/src/domain/threads/idleSession.ts`, `idleSession.test.ts`
+- Modify: `apps/server/src/domain/threads/threadSessionRunner.ts`, `threadSessionManager.ts`, `threadLifecycleSweep.ts`, `threadService.ts`, `threadPorts.ts`
+- Test: `apps/server/tests/integration/threads/threadLifecycle.test.ts`
+
+**Interfaces:**
+
+- In `idleSession.ts`:
+  - `export const IDLE_SESSION_CLOSE_MS: Record<PerformanceProfile, number> = { performance: 30 * 60_000, balanced: 10 * 60_000, battery: 5 * 60_000 }`
+  - `export interface SessionRestFacts { hasSession: boolean; busy: boolean; backgroundPending: number; canResume: boolean }`
+  - `export function canRest(facts: SessionRestFacts): boolean`: has a session, not busy, `backgroundPending` is 0, can resume.
+  - `export function isIdleSessionDue(facts: SessionRestFacts & { lastActivityMs: number }, nowMs: number, idleMs: number): boolean` = `canRest(facts) && nowMs - facts.lastActivityMs >= idleMs`
+- `ThreadRuntime` gains `backgroundPending: number` (starts at 0, set from every `background.updated` adapter event in `consumeEvents`, back to 0 in `detachSession`) and `lastActivityMs: number` (set when a session opens and on every adapter event, from `Date.parse(deps.clock())`).
+- `ThreadSessionManager.restSession(threadId: string): Promise<boolean>`: closes the session through `runner.closeSession` when `canRest`, and says whether it did. `busy` is `isBusy(threadId) || runtime.starting !== null`. `canResume` is `runtime.session.capabilities.supportsResume` and a stored `nativeSessionId` that is not null on the thread.
+- `ThreadSessionManager.restIdleSessions(nowMs: number, idleMs: number): Promise<string[]>`: the ids it put to rest.
+- `ThreadServicePort.restThreadSession(threadId: string): Promise<boolean>` (Task 13 uses it).
+- `ThreadLifecycleSweepDeps.restIdleSessions: (nowMs: number, idleMs: number) => Promise<string[]>`. `sweep()` calls it last, with `IDLE_SESSION_CLOSE_MS[preferences().performanceProfile]`. Wire it in `threadService.ts` next to `closeSession`.
+
+- [ ] **Step 1: Failing unit tests** in `idleSession.test.ts`: due at exactly `idleMs` and not at `idleMs - 1`; never due when busy, when `backgroundPending` is 1, when it cannot resume, or with no session.
+- [ ] **Step 2: Failing integration tests** in `threadLifecycle.test.ts`, with the rig and adapter the file already uses. No test drives the sweep today: use `restThreadSession` for the safety cases, and `ThreadService.sweepLifecycle()` after moving the rig's clock for the timing cases. If the rig's clock cannot be moved, cover the timing in `idleSession.test.ts` only and say so in the report.
+  - after a completed turn and ten quiet minutes, the sweep puts the thread to rest: the session's `close` ran once and `listActiveSessions()` no longer lists the thread;
+  - the next `send` opens a session whose `resume.nativeSessionId` is the first session's id, and the turn completes;
+  - nothing is put to rest while a turn runs, while an approval is pending, with a queued message, after a `background.updated` event with `pendingCount: 1` (and it is put to rest once a later event says 0), or with an adapter whose `supportsResume` is false;
+  - an adapter event at minute 9 moves the due time to minute 19.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Real check** (two tiny turns on the cheapest Claude model, twice). Through the built server on a temp data dir (pattern: `apps/server/tests/smoke/provider.mjs`): send "Reply with exactly OK.", record the tree with Task 11's script on the server's pid, close the thread's session with the RPC the Maintenance panel's stop uses (find it in `rpcRouter.ts`; it reaches `closeThreadSession`), record the tree again, send "Reply with exactly OK again." and record that turn's input, cache read and cache write tokens. Then the control: the same two turns with no close between them. Report both rows. Expected: the tree shrinks by one agent, and cache read is the same in both rows, because the provider's prompt cache is keyed by the prompt's content and not by the local process. If the rested row reads less than half of the control's from cache, say so first in the report: the owner then chooses between memory and tokens.
+- [ ] **Step 5: Verify** `pnpm --filter @chorus/server exec vitest run src/domain/threads tests/integration/threads --maxWorkers=2`, `tsc`, eslint. **Commit** `feat(server): a quiet thread lets its process go and resumes on the next message`.
+
+### Task 13: A team worker rests while its work is reviewed
+
+Expected: a run holds `1 + maxParallel` agents in place of `1 + maxParallel + waiting tasks`.
+
+**Files:**
+
+- Modify: `apps/server/src/domain/teams/teamSessionPool.ts`, `teamWorkerRunner.ts`
+- Test: `apps/server/tests/integration/teams/teamPipeline.test.ts`
+
+**Interfaces:**
+
+- Consumes: `ThreadServicePort.restThreadSession(threadId): Promise<boolean>` from Task 12.
+- Produces: `TeamSessionPool.restThread(threadId: string): Promise<void>`, which calls `restThreadSession` and swallows its error the way `closeThread` does. The thread and its bridge token stay (`bridge.revokeToken` is not called).
+
+Call `pool.restThread` in two places in `teamWorkerRunner.ts`: after the implementer's task is set to `awaiting_review`, and after a variant candidate that keeps its worktree is kept for the judge. The conductor is left to Task 12's sweep. A send-back already goes to the same thread (`runSendBack` in `teamReviewMergeRunner.ts`), so it reopens with resume.
+
+- [ ] **Step 1: Failing tests** in `teamPipeline.test.ts`: after a worker's result, `restThreadSession` was called with the worker's thread id and `revokeToken` was not; a review that fails sends the fix turn to the same thread id and the run still merges; the run's final state is what it is today (the existing assertions do not change).
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Verify** `pnpm --filter @chorus/server exec vitest run src/domain/teams tests/integration/teams --maxWorkers=2`, `tsc`, eslint. **Commit** `feat(team): a worker's process rests while its work is reviewed`.
+
+### Task 14: Read a quota when it can have changed
+
+Expected: process starts for quota fall from 1,440 a day per tool to about 144 while nothing runs. A quota changes only when tokens are spent or a window resets; ten minutes covers tokens spent outside Uriel.
+
+**Files:**
+
+- Modify: `apps/server/src/domain/providers/quotaWindows.ts` (and its test file; create `quotaWindows.test.ts` if there is none), `providerRegistry.ts`, `providerRegistry.test.ts`, `providerPorts.ts`
+- Modify: `apps/server/src/domain/threads/threadTurnEvents.ts`
+
+`providerRegistry.ts` is 393 lines: the rule lives in `quotaWindows.ts`, and the registry only keeps the two timestamps and asks.
+
+**Interfaces (in `quotaWindows.ts`):**
+
+- `export const QUOTA_IDLE_READ_MS = 10 * 60_000` and `export const QUOTA_SETTLE_SLACK_MS = 30_000`
+- `export interface QuotaReadFacts { lastReadAtMs: number | null; turnSettledAtMs: number | null; resetsAtMs: readonly number[] }`
+- `export function isQuotaReadDue(facts: QuotaReadFacts, nowMs: number): boolean`, true when any of these holds:
+  - `lastReadAtMs` is null;
+  - `nowMs - lastReadAtMs >= QUOTA_IDLE_READ_MS`;
+  - `turnSettledAtMs !== null && turnSettledAtMs - lastReadAtMs > QUOTA_SETTLE_SLACK_MS`;
+  - some reset `r` has `lastReadAtMs < r && r <= nowMs`.
+- `ProviderRegistryPort.noteTurnSettled(profileId: string): void` (an empty id is ignored).
+
+`resetsAtMs` holds the stored windows' `resetsAt` values, parsed, without the null ones. `lastReadAtMs` is the later of the poll's last attempt (stamped when `runRefreshQuota` starts, also when the read returns null or throws) and the stored snapshot's `readAt`, which covers `recordLiveQuota`. `pollOnce` skips a profile that is not due. `refreshQuota` (the RPC behind the Settings "Quota" button) always reads. `settleActiveTurn` in `threadTurnEvents.ts` calls `ctx.providers.noteTurnSettled(ctx.sessionProfileId)`.
+
+- [ ] **Step 1: Measure before** (12 minutes). Boot the built server on a temp data dir with background work on (pattern: `C:\Users\user\AppData\Local\Temp\claude\s\355054497602\scratchpad\measure-provider-events.mjs`) and, every 2 s, list the server's child processes named `claude.exe` or `codex.exe`. Report the count of distinct pids per name.
+- [ ] **Step 2: Failing unit tests** for `isQuotaReadDue`: 9 min 59 s after a read is not due and 10 min is; a turn settled 30 s after the read is not due and 31 s is; a reset at the read's own time is not due, a reset 1 ms after the read with now past it is, a reset still ahead is not.
+- [ ] **Step 3: Failing registry tests** (the existing rig, fake timers, polling at 60 s): after the first read, nine more ticks call `readQuota` zero times and the tick at ten minutes calls it once; `noteTurnSettled` makes the next tick read once; `recordLiveQuota` followed within 30 s by `noteTurnSettled` makes the next tick read zero times; a window whose `resetsAt` passes makes the next tick read once; `refreshQuota` reads at once; an adapter whose `readQuota` returns null is asked again only after ten minutes. A polling test that expects a read on every tick is updated (requested behaviour change) and named in the report.
+- [ ] **Step 4: Implement.**
+- [ ] **Step 5: Measure after** (repeat Step 1) and report both rows.
+- [ ] **Step 6: Verify** `pnpm --filter @chorus/server exec vitest run src/domain/providers src/domain/threads tests/integration/threads --maxWorkers=2`, `tsc`, eslint. **Commit** `perf(server): read a tool's quota when it can have changed, not every minute`.
+
+### Task 15: The hidden window gives its memory back
+
+Expected: lower physical memory for the WebView2 processes while the window sits in the tray. `MemoryUsageTargetLevel` Low is WebView2's documented signal that the app is inactive; it may page memory out and make the next show slower. The size of the saving is unmeasured.
+
+**Files:**
+
+- Modify: `apps/shell/src-tauri/Cargo.toml`, `apps/shell/src-tauri/src/lib.rs`, `apps/shell/src-tauri/src/window.rs`
+- Create: `apps/shell/src-tauri/src/webview_memory.rs`
+
+**Dependencies** (under `[target.'cfg(windows)'.dependencies]`; both are already in `Cargo.lock` at these versions, so nothing new is downloaded): `webview2-com = "=0.39.1"`, `windows-core = "=0.62.2"`.
+
+**Interface (in `webview_memory.rs`):**
+
+- `pub enum MemoryLevel { Low, Normal }`
+- `pub fn set_memory_level<R: Runtime>(window: &WebviewWindow<R>, level: MemoryLevel)`. On Windows: `window.with_webview`, then `webview.controller().CoreWebView2()`, cast to `ICoreWebView2_19` (`windows_core::Interface::cast`), then `SetMemoryUsageTargetLevel` with `COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW` or `_NORMAL` (types under `webview2_com::Microsoft::Web::WebView2::Win32`). Every error is logged with `log::warn!` and dropped: the release profile aborts on panic, so no `unwrap` and no `expect`. On other systems the function does nothing.
+- A private `fn target_level(level: MemoryLevel) -> COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL` with a test for both values.
+
+Call it in `window.rs`: with `Low` right after `window.hide()` in the `CloseRequested` branch, and with `Normal` at the top of `show()`.
+
+- [ ] **Step 1:** Write `target_level` and its test, then the function and the two calls.
+- [ ] **Step 2: Verify** `pnpm --dir apps/shell run lint` and `pnpm --dir apps/shell run test`. Do not run `test:smoke:installer`.
+- [ ] **Step 3: Commit** `perf(shell): lower the WebView's memory target while the window is hidden`.
+- [ ] **Step 4: Measure on the installed build** (only after the owner agrees to install 0.2.6). With the window open, run Task 11's script on the pid of `Uriel.exe`; close to the tray, wait 60 s, run it again; open the window, confirm a thread's stream still updates, run it a third time. Report the three working-set figures. If hiding gives back less than 50 MB, say so and let the owner decide whether the call stays.
+
+### Task 16: A team run starts fewer agents when memory is short
+
+Expected: a run slows down in place of pushing the PC out of memory. With 4.8 GB free and 1.2 GB an agent, a run at `maxParallel` 3 starts two agents at a time.
+
+**Files:**
+
+- Create: `apps/server/src/domain/teams/memoryCap.ts`, `memoryCap.test.ts`, `apps/server/src/infrastructure/process/systemMemory.ts`
+- Modify: `apps/server/src/domain/teams/teamRunDriver.ts`, the module that builds the driver's deps, `apps/server/src/index.ts`
+- Test: `apps/server/tests/integration/teams/teamPipeline.test.ts`
+
+**Interfaces:**
+
+- In `memoryCap.ts`:
+  - `export interface MemoryProbe { freeBytes(): number }`
+  - `export const AGENT_MEMORY_BYTES` = Task 11's `AGENT_MEMORY_MB` in bytes (1,200 MB if Task 11 could not measure) and `export const MEMORY_RESERVE_BYTES = 1_500 * 1024 * 1024`
+  - `export function memoryParallelCap(input: { maxParallel: number; openAgents: number; freeBytes: number }): number` = `min(maxParallel, max(1, openAgents + floor(max(0, freeBytes - MEMORY_RESERVE_BYTES) / AGENT_MEMORY_BYTES)))`
+- In `systemMemory.ts`: `export const systemMemory: MemoryProbe`, reading `os.freemem()`.
+- `TeamRunDriverDeps.memory?: MemoryProbe`. Without it there is no cap, so the existing tests do not change.
+
+In the driver, before `nextTeamActions`: `openAgents` is the sum of workers, reviewers and judges in `pool.snapshotActive()`; pass `run: { ...ctx.run, options: { ...ctx.run.options, maxParallel: cap } }`. When the cap is below `maxParallel` and differs from the last one posted for this run, post `"Memory is short: running 2 agents at a time instead of 3."` with `persistence.postSystem`; when it returns to `maxParallel` after a lower value, post `"Memory is back: running 3 agents at a time."`.
+
+It cannot stall a run: the cap is never under 1, the scheduler already runs at `maxParallel` 1 (`packages/core/src/team/scheduler.test.ts`), and with agents open, each one ending triggers the next scheduling pass.
+
+- [ ] **Step 1: Check the assumption.** Print `os.freemem()` next to `(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory` (kB). They should agree within 5%. If they do not, stop and report.
+- [ ] **Step 2: Failing unit tests**, written with the constants so they hold when the figure changes: `maxParallel` 3, no agent open, free = reserve + 2 agents + 1 byte gives 2; `maxParallel` 3, 2 open, free under the reserve gives 2; `maxParallel` 3, none open, free under the reserve gives 1; `maxParallel` 3, 1 open, free = reserve + 5 agents gives 3.
+- [ ] **Step 3: Failing integration test** in `teamPipeline.test.ts`: with a probe that reports the reserve plus one agent, a three-task run never has more than one agent turn running at once, posts the "Memory is short" line once, and completes; with no probe the run behaves as today.
+- [ ] **Step 4: Implement and wire** `systemMemory` in `index.ts`.
+- [ ] **Step 5: Verify** `pnpm --filter @chorus/server exec vitest run src/domain/teams tests/integration/teams --maxWorkers=2`, `tsc`, eslint. **Commit** `feat(team): start fewer agents at a time when memory is short`.
 
 ---
 
