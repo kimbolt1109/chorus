@@ -44,6 +44,10 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
   it("runs plan -> approval gate -> parallel workers -> review round 1 fail -> send_back -> round 2 pass -> dependency merge -> check -> summary -> final merge", async () => {
     const workerThreadByTask = new Map<string, string>();
     const fixRoundThreads: string[] = [];
+    const revokeCallsAtFixTurn: string[][] = [];
+    const revokeTokenSpy: {
+      current: { mock: { calls: Array<readonly [string]> } } | undefined;
+    } = { current: undefined };
     const reviewerProfilesByTask = new Map<string, string[]>();
     let checkCalls = 0;
 
@@ -132,6 +136,9 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
           // Round 2 send_back fix turn on the SAME worker thread
           fixRoundThreads.push(turn.thread.id);
+          revokeCallsAtFixTurn.push(
+            revokeTokenSpy.current?.mock.calls.map(([token]) => token) ?? [],
+          );
           expect(turn.prompt).toContain("Missing final marker");
           writeFileSync(join(wt, "alpha.txt"), "final alpha\n");
           return fencedBlock("chorus-result", {
@@ -175,6 +182,8 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
       },
     });
 
+    revokeTokenSpy.current = vi.spyOn(harness.bridge, "revokeToken");
+
     const created = await harness.service.create({
       projectId: harness.project.id,
       goal: "Ship alpha, beta and combined",
@@ -201,6 +210,17 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
     // Verify send_back went to the EXACT same worker thread for alpha!
     expect(fixRoundThreads).toEqual([workerThreadByTask.get("alpha")]);
+
+    // Each worker rested while reviewed, without losing its bridge token.
+    for (const taskId of ["alpha", "beta", "combine"]) {
+      expect(harness.restedThreads).toContain(workerThreadByTask.get(taskId));
+    }
+    const alphaWorkerToken = harness.turns.find(
+      (turn) => turn.thread.id === workerThreadByTask.get("alpha") && turn.turnIndex === 1,
+    )?.mcpToken;
+    expect(alphaWorkerToken).toBeTruthy();
+    // At the fix turn, the rested worker's token had not been revoked.
+    expect(revokeCallsAtFixTurn[0]).not.toContain(alphaWorkerToken);
 
     // Verify cross-provider review (alpha worker was claude-main; reviewers must not be claude-main!)
     const alphaReviewers = reviewerProfilesByTask.get("alpha") ?? [];

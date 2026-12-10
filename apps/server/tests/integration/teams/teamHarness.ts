@@ -131,6 +131,7 @@ export interface TeamTestHarness {
   turns: RecordedTurn[];
   createdThreads: Thread[];
   closedThreads: string[];
+  restedThreads: string[];
   waitForRun(
     runId: string,
     predicate: (run: TeamRun) => boolean,
@@ -205,6 +206,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const turns: RecordedTurn[] = [];
   const createdThreads: Thread[] = [];
   const closedThreads: string[] = [];
+  const restedThreads: string[] = [];
   const turnCounts = new Map<string, number>();
 
   const buildThreads = (script: TurnScript): ThreadServicePort =>
@@ -260,6 +262,10 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       },
       async closeThreadSession(threadId: string): Promise<void> {
         closedThreads.push(threadId);
+      },
+      async restThreadSession(threadId: string): Promise<boolean> {
+        restedThreads.push(threadId);
+        return true;
       },
     }) as unknown as ThreadServicePort;
 
@@ -375,6 +381,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     turns,
     createdThreads,
     closedThreads,
+    restedThreads,
     waitForRun,
     waitForTask,
     rebuildService: (nextScript, opts) =>

@@ -265,6 +265,7 @@ export class TeamWorkerRunner {
         status: "awaiting_review",
         escalation: null,
       }));
+      await this.deps.pool.restThread(opened.thread.id);
     } catch (error) {
       if (!opts.signal.aborted) {
         this.deps.pool.escalateTask(
@@ -379,6 +380,8 @@ export class TeamWorkerRunner {
         result: outcome.value,
         diffStat,
       });
+      // A candidate that keeps its worktree waits for the judge without holding its process.
+      if (worktree !== null) await this.deps.pool.restThread(opened.thread.id);
     } catch (error) {
       tracker.errors.push(`${label}: ${describeError(error)}`);
       if (threadId !== null) await this.deps.pool.closeThread(threadId);
