@@ -13,6 +13,10 @@ import {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+function countOf(n: number, noun: string): string {
+  return `${n} ${n === 1 ? noun : `${noun}s`}`;
+}
+
 interface HandoffBook {
   active: TypedHandoff[];
   recent: CompletedHandoff[];
@@ -219,28 +223,28 @@ function topology(shell: ShellSnapshot, book: HandoffBook): OrchestrationTopolog
         label: "Chief of Staff",
         healthy: true,
         activeCount: runningRuns + specialistHandoffs,
-        detail: `${runningRuns} team run(s), 0 workflow(s), ${specialistHandoffs} handoff(s)`,
+        detail: `${countOf(runningRuns, "team run")}, 0 workflows, ${countOf(specialistHandoffs, "handoff")}`,
       },
       {
         layer: "specialist",
         label: "Specialists",
         healthy: true,
         activeCount: specialistHandoffs,
-        detail: `${specialistHandoffs} active task(s), ${specialistHandoffs} handoff(s)`,
+        detail: `${countOf(specialistHandoffs, "active task")}, ${countOf(specialistHandoffs, "handoff")}`,
       },
       {
         layer: "runtime",
         label: "Execution Runtime",
         healthy: true,
         activeCount: runningThreads,
-        detail: `${runningThreads} running thread(s), ${worktrees} worktree(s)`,
+        detail: `${countOf(runningThreads, "running thread")}, ${countOf(worktrees, "worktree")}`,
       },
       {
         layer: "connector",
         label: "CLI / TUI Connectors",
         healthy: connected > 0,
         activeCount: connected,
-        detail: `${connected}/${connectors.length} connector(s) ready`,
+        detail: `${connected} of ${countOf(connectors.length, "connector")} ready`,
       },
     ],
     activeHandoffs: book.active,

@@ -74,28 +74,32 @@ export function buildTopologySnapshot(
       label: "Chief of Staff",
       healthy: connectedCount > 0,
       activeCount: activeRuns.length + activeWorkflows.length + chiefHandoffs,
-      detail: `${activeRuns.length} team run(s), ${activeWorkflows.length} workflow(s), ${chiefHandoffs} handoff(s)`,
+      detail: [
+        countOf(activeRuns.length, "team run"),
+        countOf(activeWorkflows.length, "workflow"),
+        countOf(chiefHandoffs, "handoff"),
+      ].join(", "),
     },
     {
       layer: "specialist",
       label: "Specialists",
       healthy: connectedCount > 0,
       activeCount: activeTasks + specialistHandoffs,
-      detail: `${activeTasks} active task(s), ${specialistHandoffs} handoff(s)`,
+      detail: `${countOf(activeTasks, "active task")}, ${countOf(specialistHandoffs, "handoff")}`,
     },
     {
       layer: "runtime",
       label: "Execution Runtime",
       healthy: errorThreads.length === 0,
       activeCount: runningThreads.length + runtimeHandoffs,
-      detail: `${runningThreads.length} running thread(s), ${worktreeThreads.length} worktree(s)`,
+      detail: `${countOf(runningThreads.length, "running thread")}, ${countOf(worktreeThreads.length, "worktree")}`,
     },
     {
       layer: "connector",
       label: "CLI / TUI Connectors",
       healthy: connectedCount > 0,
       activeCount: connectedCount,
-      detail: `${connectedCount}/${connectedConnectors.length} connector(s) ready`,
+      detail: `${connectedCount} of ${countOf(connectedConnectors.length, "connector")} ready`,
     },
   ];
 
@@ -106,6 +110,10 @@ export function buildTopologySnapshot(
     recentHandoffs,
     connectedConnectors,
   });
+}
+
+function countOf(n: number, noun: string): string {
+  return `${n} ${n === 1 ? noun : `${noun}s`}`;
 }
 
 function isProviderConnected(entry: ProviderEntry): boolean {
