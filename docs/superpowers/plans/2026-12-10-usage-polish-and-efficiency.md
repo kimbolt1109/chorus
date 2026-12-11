@@ -1,5 +1,7 @@
 # Usage polish and efficiency Implementation Plan
 
+**Status:** shipped in 0.2.6 on 2026-12-11 (PR #5). The next and last plan is 2026-12-11-final-release-0.2.7.md.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Fix the clipped Usage page and its dollar figures, stop re-sending unchanged provider status, make the Chief's team suggestion respect usage limits and actually drive team runs, and measure two further efficiency ideas.

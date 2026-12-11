@@ -331,6 +331,7 @@ describe("TeamIntegration", () => {
         { path: "/wt/int", branch: "chorus/team/pr-1", head: "abc123" },
       ]),
       push: vi.fn(async () => undefined),
+      removeWorktree: vi.fn(async () => undefined),
       headCommit: vi.fn(async () => "abc123"),
       openPullRequest: vi.fn(async () => ({ url: "https://github.com/org/repo/pull/42" })),
     } as unknown as ReturnType<typeof createWorkspaceForTests>;
