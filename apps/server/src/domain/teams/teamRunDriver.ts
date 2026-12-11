@@ -13,7 +13,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
-import { AGENT_MEMORY_BYTES, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
+import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
@@ -72,15 +72,11 @@ export class TeamRunDriver {
   private integrating = false;
   /** The last memory cap posted for this run, so each change is announced once. */
   private lastPostedMemoryCap: number | null = null;
-  /**
-   * The last free-memory reading and how many agents were open then. Agents dispatched since
-   * (in the same scheduling loop) have not shown up in the operating system's free memory yet,
-   * so each one is charged a full agent's worth against the reading.
-   */
-  private memoryBaseline: { freeBytes: number; openAgents: number } | null = null;
+  private readonly freeMemory: FreeMemoryTracker | null;
 
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
+    this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool });
     this.reviewMerge = new TeamReviewMergeRunner({ ...deps, pool: this.pool, logger: this.logger });
@@ -244,7 +240,7 @@ export class TeamRunDriver {
    * agents already open, is never below one, and each change is posted to the run once.
    */
   private memoryCappedRun(run: TeamRun): TeamRun {
-    if (this.deps.memory === undefined) return run;
+    if (this.freeMemory === null) return run;
     const active = this.pool.snapshotActive();
     const openAgents =
       Object.values(active.workers).reduce((sum, count) => sum + count, 0) +
@@ -254,7 +250,7 @@ export class TeamRunDriver {
     const cap = memoryParallelCap({
       maxParallel,
       openAgents,
-      freeBytes: this.effectiveFreeBytes(openAgents),
+      freeBytes: this.freeMemory.freeBytes(openAgents),
     });
     if (cap < maxParallel && cap !== this.lastPostedMemoryCap) {
       this.lastPostedMemoryCap = cap;
@@ -275,18 +271,6 @@ export class TeamRunDriver {
     }
     if (cap === maxParallel) return run;
     return { ...run, options: { ...run.options, maxParallel: cap } };
-  }
-
-  /** Free memory with agents dispatched since the reading charged against it; re-reads afresh once agents have settled below the reading's count. */
-  private effectiveFreeBytes(openAgents: number): number {
-    const memory = this.deps.memory;
-    if (memory === undefined) return 0;
-    if (this.memoryBaseline === null || openAgents < this.memoryBaseline.openAgents) {
-      this.memoryBaseline = { freeBytes: memory.freeBytes(), openAgents };
-      return this.memoryBaseline.freeBytes;
-    }
-    const dispatchedSince = openAgents - this.memoryBaseline.openAgents;
-    return Math.max(0, this.memoryBaseline.freeBytes - dispatchedSince * AGENT_MEMORY_BYTES);
   }
 
   private dispatchActions(
