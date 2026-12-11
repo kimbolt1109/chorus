@@ -5,6 +5,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -201,6 +202,10 @@ describe("WorkspaceFiles", () => {
   });
 
   it("refuses a save when the file changed on disk since it was opened", async () => {
+    // Opened some time after it was written: the checks compare whole milliseconds, and a rewrite
+    // in the same millisecond or clock tick as the file's creation would not move its mtime.
+    const earlier = new Date(Date.now() - 60_000);
+    utimesSync(join(root, "README.md"), earlier, earlier);
     const opened = await files.readFile(root, "README.md");
     await files.writeFile(root, "README.md", "# Chorus v2\n", {
       expectedMtimeMs: opened.mtimeMs,
