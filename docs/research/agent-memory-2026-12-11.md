@@ -161,18 +161,26 @@ tree: shell, server, WebView2). No thread was running.
   not separated. A thread was not streamed after showing the window again; the window is
   visible and all six WebView2 processes are alive.
 
-## A real team run, lean and full (not measured 2026-12-11)
+## A real team run, lean and full (measured 2026-12-11)
 
-`pnpm --filter @chorus/server run smoke:lean` was run on the Task 1 build. It exited before any
-prompt with `claude_unavailable`: Claude Code was signed in, listed models including
-`claude-haiku-4-5-20251001`, and its busiest quota window was at 97% used (the script requires
-under 95%). A second attempt later the same evening reported 99% used and also exited before
-any prompt. No team run happened, so no lean-versus-full team numbers exist for this plan; the
-owner entry in `HUMAN_WORK_LIST.md` says to rerun it under the limit. The script itself is
-`apps/server/tests/smoke/leanTeam.mjs`: it boots the built server on a temporary data folder,
-runs the same one-file goal twice on one Haiku-class model (switch on, then off), samples
-`claude.exe` command lines and the server tree's private memory every 2 s, and prints one JSON
-object with each run's status, lean and full process counts and peak private MB.
+`pnpm --filter @chorus/server run smoke:lean` is `apps/server/tests/smoke/leanTeam.mjs`: it boots
+the built server on a temporary data folder, runs the same one-file goal twice on one Haiku-class
+model (switch on, then off), samples `claude.exe` command lines and the server tree's private
+memory every 2 s, and prints one JSON object with each run's status, lean and full process counts
+and peak private MB.
+
+Its first two attempts, on the Task 1 build, exited before any prompt with `claude_unavailable`:
+Claude Code was signed in and its busiest quota window was at 97% used, then 99% (the script
+requires under 95%). A third attempt on the built 0.2.7 server, later the same day with 6,361 MB
+free, ran both team runs to `completed` (exit 0, `ok: true`, model `haiku`):
+
+| Switch | Lean processes | Full processes | Peak private memory |
+| ------ | -------------- | -------------- | ------------------- |
+| on     | 1 (the worker) | 1 (Conductor)  | 1,135 MB            |
+| off    | 0              | 2              | 1,843 MB            |
+
+One goal, one worker, one run each, so the 708 MB difference in peak is one sample of one worker,
+not an average.
 
 ## The usage summary, before and after (measured 2026-12-11)
 

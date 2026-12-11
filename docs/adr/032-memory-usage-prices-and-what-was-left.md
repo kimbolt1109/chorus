@@ -46,12 +46,13 @@ source is named each time.
   works. At rest a full Claude Code session measured 691 MB in 17 processes and a lean one
   178 MB in 1, a saving of 513 MB and 16 processes per agent, and a cold first turn saved 32,191
   cache-write tokens lean
-  (`docs/research/agent-memory-2026-12-11.md`, opening table and "Lean first turns"). A real lean
-  team run was not measured for this release: `smoke:lean` exited `claude_unavailable` on
-  2026-12-11 with Claude Code's busiest quota window at 97% used (99% on a second attempt the
-  same evening), before any prompt was sent, so the owner's rerun entry is in
-  `HUMAN_WORK_LIST.md`. The per-role lean flags are proven by integration tests with the Replay
-  adapter (Task 1 of the 0.2.7 plan).
+  (`docs/research/agent-memory-2026-12-11.md`, opening table and "Lean first turns"). The per-role
+  lean flags are proven by integration tests with the Replay adapter (Task 1 of the 0.2.7 plan).
+  A real lean team run was measured after the release with `smoke:lean` on 2026-12-11 (its first
+  two attempts exited `claude_unavailable` with the quota window at 97% and 99%, before any
+  prompt): two team runs on Claude Code's `haiku`, both completed. With the switch on, the run
+  used 1 lean process (the worker) and 1 full process (the Conductor) and peaked at 1,135 MB
+  private; with it off, it used 2 full processes and peaked at 1,843 MB.
 - **The usage summary is reused until an input changes or 10 minutes pass.** `usage.summary`
   reloads every stored row (110,995 rows in the before measurement) when its inputs change: the
   local day, a store version raised by the writers of `external_usage`, `usage_records` and
@@ -118,6 +119,5 @@ its own version), a **Lean team agents** switch in Settings where team defaults 
 agents on Claude Code starting without the owner's own hooks, plugins and MCP servers (the
 Conductor and the owner's own threads keep them), and a Usage page that answers a repeat request
 in milliseconds until something changes. A future model version the table does not know shows as
-unpriced until a price is set for it. One real lean team run and the tray-restored streaming
-check still need the owner's quota window and a quit from the tray to run; both are listed in
-`HUMAN_WORK_LIST.md`, and neither blocks this release.
+unpriced until a price is set for it. The tray-restored streaming check still needs a quit from
+the tray to run; it is listed in `HUMAN_WORK_LIST.md` and does not block this release.

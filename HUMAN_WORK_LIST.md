@@ -10,13 +10,6 @@
   and `.claude/worktrees/` from earlier builds. To remove one whose work is merged: check
   `git -C <path> status --porcelain` prints nothing, then `git worktree remove <path>` (its
   branch is kept). The ones under your Orca workspaces are yours and in use.
-- **Run the lean team smoke when Claude Code is under its limit.** On 2026-12-11 the probe
-  reported Claude Code signed in with its busiest quota window at 97% used (99% on a second
-  attempt that evening), so `pnpm --filter @chorus/server run smoke:lean` exited with
-  `claude_unavailable` before sending any prompt. Run `pnpm --filter @chorus/server run smoke:lean` when Claude Code is signed in
-  and under its limit; expected `ok: true` (both team runs completed, the lean-on run used lean
-  worker processes and a full Conductor, and the lean-off run used no lean processes).
-
 - **Quit Uriel from the tray and run the shell smoke (your install).** The check "a thread
   streams after the window comes back from the tray" is written in
   `apps/shell/tests/smoke/shell.mjs` (Task 5 of the 0.2.7 plan) but was not run on 2026-12-11
