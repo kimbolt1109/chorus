@@ -1,5 +1,12 @@
 # Checks that need the owner's account or device
 
+- **Run the lean team smoke when Claude Code is under its limit.** On 2026-12-11 the probe
+  reported Claude Code signed in with its busiest quota window at 97% used, so
+  `pnpm --filter @chorus/server run smoke:lean` exited with `claude_unavailable` before sending
+  any prompt. Run `pnpm --filter @chorus/server run smoke:lean` when Claude Code is signed in
+  and under its limit; expected `ok: true` (both team runs completed, the lean-on run used lean
+  worker processes and a full Conductor, and the lean-off run used no lean processes).
+
 - **A thread still streams after the window comes back from the tray (your install).** Wave 3's
   Task 15 lowers the WebView2 memory target while the window is hidden. Measured on the
   installed 0.2.6 on 2026-12-11 (`docs/research/agent-memory-2026-12-11.md`): hiding for 60 s
