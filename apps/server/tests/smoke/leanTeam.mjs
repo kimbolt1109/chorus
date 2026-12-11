@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { freemem, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { promisify } from "node:util";
@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 const MAX_USED_PERCENT = 95;
 const MIN_FREE_MB = 3072;
 const DEADLINE_MS = 15 * 60 * 1000;
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const MEASURE_SCRIPT = join(REPO_ROOT, "scripts", "measure-process-tree.mjs");
 
 const dataDir = await mkdtemp(join(tmpdir(), "chorus-lean-smoke-"));

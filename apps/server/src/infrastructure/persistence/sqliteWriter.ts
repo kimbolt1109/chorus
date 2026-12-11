@@ -22,13 +22,23 @@ import type {
 } from "@/domain/persistence/store.js";
 
 import { encodePayload } from "./rowCodec.js";
+import type { SqliteEventFeed } from "./sqliteEventFeed.js";
 import { SqliteUsageReader } from "./sqliteUsageReader.js";
+import type { StatementCache } from "./statementCache.js";
 
 /**
  * Every put is an upsert that updates in place. Do not use INSERT OR REPLACE here: replacing a
  * parent row fires its ON DELETE CASCADE and would wipe the children.
  */
 export class SqliteWriter extends SqliteUsageReader implements StoreWriter {
+  constructor(
+    statements: StatementCache,
+    feed: SqliteEventFeed,
+    private readonly noteUsageDataWritten: () => void = () => undefined,
+  ) {
+    super(statements, feed);
+  }
+
   putProject(project: Project): void {
     this.statements.run(
       `INSERT INTO projects (id, created_at, payload_json) VALUES (?, ?, ?)
@@ -204,12 +214,14 @@ export class SqliteWriter extends SqliteUsageReader implements StoreWriter {
         record.cachedInputTokens,
       ],
     );
+    this.noteUsageDataWritten();
   }
 
   pruneUsageRecords(olderThanIso: string): number {
     const result = this.statements.run("DELETE FROM usage_records WHERE recorded_at < ?", [
       olderThanIso,
     ]);
+    this.noteUsageDataWritten();
     return Number(result.changes);
   }
 

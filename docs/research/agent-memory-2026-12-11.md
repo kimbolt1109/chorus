@@ -172,3 +172,38 @@ owner entry in `HUMAN_WORK_LIST.md` says to rerun it under the limit. The script
 runs the same one-file goal twice on one Haiku-class model (switch on, then off), samples
 `claude.exe` command lines and the server tree's private memory every 2 s, and prints one JSON
 object with each run's status, lean and full process counts and peak private MB.
+
+## The usage summary, before and after (measured 2026-12-11)
+
+`node --expose-gc scripts/measure-usage-summary.mjs` on the built server, before the memo
+(Task 3) and after it. The script boots on a temporary data folder, rescans the tools' own
+records, then calls `usage.summary` for `7d`, `all` and `7d` again; the third call repeats the
+first. Totals between the two runs differ because the owner's tools kept writing records
+(110,995 stored rows before, 111,246 after).
+
+Before:
+
+```
+booted, before any scan: rss 93 MB, heapUsed 19 MB, process peak 94 MB
+full first scan took 74 s
+after the first scan, collected: rss 1134 MB, heapUsed 18 MB, process peak 2053 MB
+usage.summary 7d: 2916 ms, heapUsed 18 -> 174 MB, rss 1134 -> 1136 MB, total tokens 12271973335
+usage.summary all: 2108 ms, heapUsed 18 -> 81 MB, rss 1134 -> 1135 MB, total tokens 57462943567
+usage.summary 7d: 1189 ms, heapUsed 18 -> 81 MB, rss 1133 -> 1134 MB, total tokens 12271749888
+external_usage rows 110995 (claude_code 46817, codex 2191, opencode 61987)
+```
+
+After:
+
+```
+booted, before any scan: rss 90 MB, heapUsed 19 MB, process peak 91 MB
+full first scan took 49 s
+after the first scan, collected: rss 1131 MB, heapUsed 18 MB, process peak 2047 MB
+usage.summary 7d: 1633 ms, heapUsed 18 -> 212 MB, rss 1131 -> 1134 MB, total tokens 12305027831
+usage.summary all: 900 ms, heapUsed 19 -> 221 MB, rss 1131 -> 1134 MB, total tokens 57541676210
+usage.summary 7d: 4 ms, heapUsed 19 -> 19 MB, rss 1131 -> 1131 MB, total tokens 12305027831
+external_usage rows 111246 (claude_code 46853, codex 2191, opencode 62202)
+```
+
+The repeated `7d` call went from 1,189 ms to 4 ms, with no heap growth. The first call for each
+range still loads every row, as before (Inventory 12 in the 0.2.7 plan).

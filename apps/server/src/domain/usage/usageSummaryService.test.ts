@@ -7,6 +7,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Store } from "@/domain/persistence/store.js";
+import { USAGE_SUMMARY_MAX_AGE_MS } from "@/domain/usage/usageSummaryMemo.js";
 import type { ClaudeLifetimePort } from "@/domain/usage/claudeLifetime.js";
 import type { CodexThreadTotalsPort } from "@/domain/usage/codexThreadTotals.js";
 import type { ExternalUsageRow, ExternalUsageSource } from "@/domain/usage/externalUsage.js";
@@ -45,6 +46,7 @@ interface FakeStoreState {
   rows: ExternalUsageRow[];
   sessions: Record<ExternalUsageSource, string[]>;
   earliestSession: string | null;
+  version: number;
 }
 
 function fakeStore(state: Partial<FakeStoreState> = {}): UsageSummaryStore {
@@ -55,6 +57,7 @@ function fakeStore(state: Partial<FakeStoreState> = {}): UsageSummaryStore {
     listProjects: () => [],
     listProviderSessionIds: (source) => sessions[source],
     earliestProviderSessionAt: () => state.earliestSession ?? null,
+    usageDataVersion: () => state.version ?? 0,
   };
 }
 
@@ -262,6 +265,83 @@ describe("UsageSummaryService.summary", () => {
     const withPort = build({ scanner, store, codexThreads: { read: () => null } }).service;
 
     expect(withPort.summary({ range: "all" })).toEqual(plain);
+  });
+
+  it("reuses an unchanged summary instead of reloading the rows", () => {
+    const { scanner } = gatedScanner();
+    const base = fakeStore({ rows: [aRow()] });
+    const load = vi.fn(base.listExternalUsage);
+    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+
+    const first = service.summary({ range: "7d" });
+    const second = service.summary({ range: "7d" });
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(second).toBe(first);
+  });
+
+  it("reloads and includes a new row after the store version rises", () => {
+    const { scanner } = gatedScanner();
+    const state: FakeStoreState = {
+      rows: [aRow()],
+      sessions: { claude_code: [], codex: [], opencode: [] },
+      earliestSession: null,
+      version: 0,
+    };
+    const base = fakeStore(state);
+    const load = vi.fn(base.listExternalUsage);
+    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+
+    expect(service.summary({ range: "7d" }).totals.totalTokens).toBe(370);
+    state.rows = [...state.rows, aRow({ messageKey: "m2" })];
+    state.version += 1;
+    expect(service.summary({ range: "7d" }).totals.totalTokens).toBe(740);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads when the custom prices change", () => {
+    const { scanner } = gatedScanner();
+    const preferences: Preferences = { ...DEFAULT_PREFERENCES, customPrices: {} };
+    const base = fakeStore({ rows: [aRow()] });
+    const load = vi.fn(base.listExternalUsage);
+    const { service } = build({
+      scanner,
+      store: { ...base, listExternalUsage: load },
+      preferences,
+    });
+
+    expect(service.summary({ range: "7d" }).unpricedModels).toEqual(["made-up-model-9"]);
+    preferences.customPrices = { "made-up-model-9": PRICE };
+    const priced = service.summary({ range: "7d" });
+    expect(priced.unpricedModels).toEqual([]);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads once the reused summary reaches the max age", () => {
+    const { scanner } = gatedScanner();
+    const base = fakeStore({ rows: [aRow()] });
+    const load = vi.fn(base.listExternalUsage);
+    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+
+    service.summary({ range: "7d" });
+    vi.advanceTimersByTime(USAGE_SUMMARY_MAX_AGE_MS);
+    service.summary({ range: "7d" });
+
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a separate reused summary per range", () => {
+    const { scanner } = gatedScanner();
+    const base = fakeStore({ rows: [aRow()] });
+    const load = vi.fn(base.listExternalUsage);
+    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+
+    service.summary({ range: "7d" });
+    service.summary({ range: "all" });
+    expect(load).toHaveBeenCalledTimes(2);
+    service.summary({ range: "7d" });
+    service.summary({ range: "all" });
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it("reports no scan before the first one has finished", () => {

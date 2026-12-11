@@ -159,6 +159,45 @@ describe.each(BACKENDS)("sqlite external usage (%s)", (_name, createBackend) => 
     );
   });
 
+  it("raises the usage data version on each usage writer and never on a reader", () => {
+    expect(store.usageDataVersion()).toBe(0);
+
+    store.upsertExternalUsage([aRow()]);
+    expect(store.usageDataVersion()).toBe(1);
+
+    store.transaction((tx) =>
+      tx.putUsageRecord({
+        id: "run-1",
+        recordedAt: "2026-12-06T12:00:00.000Z",
+        profileId: "p1",
+        providerKind: "claude",
+        model: "opus",
+        threadId: "t1",
+        runId: "run-1",
+        inputTokens: 1,
+        outputTokens: 2,
+        cachedInputTokens: 0,
+      }),
+    );
+    expect(store.usageDataVersion()).toBe(2);
+
+    store.transaction((tx) => tx.pruneUsageRecords("2027-01-01T00:00:00.000Z"));
+    expect(store.usageDataVersion()).toBe(3);
+
+    store.recordProviderSession({
+      source: "claude_code",
+      sessionId: "session-1",
+      threadId: "t1",
+      at: "2026-12-06T12:00:00.000Z",
+    });
+    expect(store.usageDataVersion()).toBe(4);
+
+    store.listExternalUsage(null);
+    store.listUsageRecords("2026-01-01T00:00:00.000Z");
+    store.listProviderSessionIds("claude_code");
+    expect(store.usageDataVersion()).toBe(4);
+  });
+
   it("keeps the cursor of the same path under different sources apart", () => {
     store.saveUsageFileCursor("claude_code", aCursor({ offset: 1 }));
     store.saveUsageFileCursor("codex", aCursor({ offset: 2 }));

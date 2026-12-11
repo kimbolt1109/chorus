@@ -303,7 +303,7 @@ function noteOldest(oldest: Map<UsageSourceId, number>, source: UsageSourceId, a
 }
 
 /** The calendar day of an instant in this machine's time zone. */
-function localDay(at: Date): string {
+export function localDay(at: Date): string {
   const month = String(at.getMonth() + 1).padStart(2, "0");
   const day = String(at.getDate()).padStart(2, "0");
   return `${at.getFullYear()}-${month}-${day}`;

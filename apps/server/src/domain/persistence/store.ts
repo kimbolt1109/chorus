@@ -205,6 +205,12 @@ export interface Store extends StoreReader {
   /** When the first session was recorded, or null when none was. */
   earliestProviderSessionAt(): string | null;
 
+  /**
+   * Raised by one in every store method that inserts, updates or deletes a row of
+   * `external_usage`, `usage_records` or `provider_sessions`; reading never raises it.
+   */
+  usageDataVersion(): number;
+
   /** Oldest first. */
   listBackends(): StoredBackend[];
   getBackend(id: string): StoredBackend | null;
