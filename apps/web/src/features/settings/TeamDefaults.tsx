@@ -79,11 +79,15 @@ export function TeamDefaults({
   defaults,
   providers,
   busy,
+  leanTeamAgents,
+  onLeanChange,
   onSave,
 }: {
   defaults: TeamOptions | null;
   providers: readonly ProviderEntry[];
   busy: boolean;
+  leanTeamAgents: boolean;
+  onLeanChange(next: boolean): Promise<boolean>;
   onSave(next: TeamOptions): Promise<boolean>;
 }) {
   const [checkDraft, setCheckDraft] = useState(defaults?.checkCommand ?? "");
@@ -103,6 +107,16 @@ export function TeamDefaults({
     })),
   );
   const first = models[0];
+
+  const leanSwitch = (
+    <Switch
+      label="Lean team agents"
+      description="Workers, reviewers and judges on Claude Code start without your hooks, plugins and MCP servers, about 500 MB less each. The Conductor and your own threads keep them."
+      checked={leanTeamAgents}
+      disabled={busy}
+      onChange={(next) => void onLeanChange(next)}
+    />
+  );
 
   if (defaults === null) {
     return (
@@ -148,6 +162,7 @@ export function TeamDefaults({
               models first.
             </p>
           )}
+          {leanSwitch}
         </div>
       </Card>
     );
@@ -278,6 +293,7 @@ export function TeamDefaults({
             disabled={busy}
             onChange={(requireFinalApproval) => void onSave({ ...defaults, requireFinalApproval })}
           />
+          {leanSwitch}
         </div>
 
         <Input

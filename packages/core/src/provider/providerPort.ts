@@ -29,6 +29,8 @@ export interface OpenSessionOptions {
   mcpServers?: McpServerSpec[];
   /** Aborts a slow startup; open() then rejects and leaves no child process behind. */
   signal?: AbortSignal;
+  /** Start without the user's own settings layer. Adapters with no lean mode ignore it. */
+  lean?: boolean;
 }
 
 export interface TurnInput {

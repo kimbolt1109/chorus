@@ -71,6 +71,8 @@ export const PreferencesSchema = z.object({
   recentModels: z.array(RecentModelSchema).max(MAX_RECENT_MODELS).default([]),
   /** GrokBot layers (Chief of Staff, specialists, runtime, connectors): off runs plain teams. */
   grokBotEnabled: z.boolean().default(true),
+  /** Team agents other than the Conductor start lean on Claude Code. */
+  leanTeamAgents: z.boolean().default(true),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
@@ -104,6 +106,7 @@ export const PreferencesPatchSchema = z
     favoriteModels: fields.favoriteModels.unwrap(),
     recentModels: fields.recentModels.unwrap(),
     grokBotEnabled: fields.grokBotEnabled.unwrap(),
+    leanTeamAgents: fields.leanTeamAgents.unwrap(),
   })
   .partial();
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
@@ -137,4 +140,5 @@ export const DEFAULT_PREFERENCES: Preferences = {
   favoriteModels: [],
   recentModels: [],
   grokBotEnabled: true,
+  leanTeamAgents: true,
 };

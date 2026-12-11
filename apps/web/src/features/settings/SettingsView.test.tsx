@@ -718,6 +718,27 @@ describe("SettingsView", () => {
     }
   });
 
+  it("renders Lean team agents checked by default and saves exactly that key when switched off", async () => {
+    const { user, frames, client } = await mountSettings({});
+    try {
+      const control = await screen.findByRole("switch", { name: /Lean team agents/ });
+      expect(control.getAttribute("aria-checked")).toBe("true");
+      await user.click(control);
+      const req = frames.findLast(
+        (f) =>
+          f.t === "req" &&
+          f.method === "preferences.update" &&
+          (f.params as { patch: Partial<Preferences> }).patch.leanTeamAgents !== undefined,
+      );
+      expect(req?.t).toBe("req");
+      if (req?.t === "req") {
+        expect(req.params).toEqual({ patch: { leanTeamAgents: false } });
+      }
+    } finally {
+      client.close();
+    }
+  });
+
   it("renders every settings section, updates route on click, and shows EmptyState with zero providers", async () => {
     const { user, client } = await mountSettings({ providers: [], section: "routing" });
     try {
