@@ -137,3 +137,26 @@ startup probe at 2 s and one quota read at 60 s. Distinct `codex.exe` children: 
 read at 63 s. No further starts in the remaining eleven minutes: the next reads fall to the
 ten-minute idle rule (and immediately after any turn settles). A quota read itself peaks at
 197 MB (table above), so this also removes twelve 200 MB spikes per tool per twelve minutes.
+
+## The installed 0.2.6 build, at rest and hidden (Task 15, measured 2026-12-11)
+
+Measured on the installed release build with `scripts/measure-process-tree.mjs` (the Uriel.exe
+tree: shell, server, WebView2). No thread was running.
+
+| State | Private MB | Working set MB |
+| --- | --- | --- |
+| 20 s after launch (providers probing) | 953 (server 610) | 1,011 |
+| Settled, about 1 to 3 minutes after launch (three samples) | 383 | not recorded |
+| Window open, before closing | 383 | 513 |
+| Hidden to the tray for 60 s | 379 | 153 |
+| Shown again, 12 s later | 380 | 218 |
+
+- Hiding keeps the process and its private bytes and drops the working set by 360 MB (513 to
+  153): the memory WebView2 lets Windows page out. Showing the window brings it back lazily.
+- The server's own start-up peak is real: 610 MB at 20 s, then 82 MB once the first probes and
+  reads finish. At rest the whole app is 383 MB, in line with the 360 MB measured on 0.2.3. The
+  start-up peak was not measured on 0.2.3, so it is not known to be new.
+- Limits: one run, and no control. The same close was not measured on 0.2.3, so how much of the
+  360 MB is the Low memory target and how much is Windows trimming a hidden window anyway is
+  not separated. A thread was not streamed after showing the window again; the window is
+  visible and all six WebView2 processes are alive.
