@@ -166,7 +166,8 @@ tree: shell, server, WebView2). No thread was running.
 `pnpm --filter @chorus/server run smoke:lean` was run on the Task 1 build. It exited before any
 prompt with `claude_unavailable`: Claude Code was signed in, listed models including
 `claude-haiku-4-5-20251001`, and its busiest quota window was at 97% used (the script requires
-under 95%). No team run happened, so no lean-versus-full team numbers exist for this plan; the
+under 95%). A second attempt later the same evening reported 99% used and also exited before
+any prompt. No team run happened, so no lean-versus-full team numbers exist for this plan; the
 owner entry in `HUMAN_WORK_LIST.md` says to rerun it under the limit. The script itself is
 `apps/server/tests/smoke/leanTeam.mjs`: it boots the built server on a temporary data folder,
 runs the same one-file goal twice on one Haiku-class model (switch on, then off), samples

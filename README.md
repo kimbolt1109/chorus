@@ -81,6 +81,11 @@ The routing table supports role-specific preferences for implementation, researc
 and documentation. A review that the run requires must come from a different provider with
 read-only Plan mode. The task shows a blocker when Chorus cannot staff that review.
 
+**Settings → Team defaults** has a **Lean team agents** switch, on by default. Workers,
+reviewers and judges on Claude Code then start without your hooks, plugins and MCP servers,
+about 500 MB less each; the Conductor and your own threads keep them. Turn it off and team
+sessions start exactly as before. See [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
+
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's
 thread.
@@ -222,7 +227,9 @@ records for tools that keep none, such as Antigravity. Pick **Today**, **7 days*
 **90 days**, or **All** (Ctrl+Shift+1 to 4). The page shows the token total, its value at API
 prices, and the part of it that ran through Uriel, which is a share of the total and is never
 added on top. Each tool has its own row, each day its own bar, and each model its own price,
-which you can override. **Rescan** reads the records again. Set `APP_HOME_DIR` to read the records
+which you can override. Claude prices are Anthropic's list prices as of 2026-12-11, per model
+version, and a version the table does not know is shown as unpriced until you set a price for
+it. **Rescan** reads the records again. Set `APP_HOME_DIR` to read the records
 under another home folder. The rail shows each subscription's limits; **Settings → Providers**
 refreshes them. How the totals are counted is in [ADR 019](docs/adr/019-usage-across-tools.md).
 
