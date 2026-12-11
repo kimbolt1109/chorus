@@ -124,7 +124,7 @@ const DEMO_MODELS: readonly DemoModel[] = [
   { source: "claude_code", model: "claude-opus-4-5", share: 0.83, usdPerMillion: 3.4 },
   { source: "claude_code", model: "claude-sonnet-4-5", share: 0.17, usdPerMillion: 2.1 },
   { source: "codex", model: "gpt-5-codex", share: 1, usdPerMillion: 2.43 },
-  { source: "opencode", model: "deepseek-v4-flash", share: 0.62, usdPerMillion: null },
+  { source: "opencode", model: "deepseek/deepseek-v4.1-flash", share: 0.62, usdPerMillion: null },
   { source: "opencode", model: "glm-5.1", share: 0.38, usdPerMillion: 2.5 },
   { source: "antigravity", model: "gemini-4-neon-high", share: 1, usdPerMillion: null },
 ];
@@ -258,6 +258,12 @@ export function demoUsageSummary(range: UsageSummaryRange, now = Date.now()): Us
   };
 }
 
+/** Two notes as long as the real ones (about 200 characters), so the page is tried against them. */
+const CLAUDE_NOTE =
+  "Includes 412m tokens from Nov 11 to Dec 2 that Claude Code has since deleted, taken from its own daily totals: one total per day, with no input, output or cache split, no per-message detail and no dollar value.";
+const OPENCODE_NOTE =
+  "Includes 58m tokens from before Nov 20 that OpenCode keeps only as a running total in its newer tables: one figure per model, with no per-day detail and no per-message split.";
+
 function coverageFor(now: number): Record<UsageSourceId, UsageCoverage> {
   const lastRead = isoAt(now - 2 * MINUTE_MS);
   return {
@@ -266,7 +272,7 @@ function coverageFor(now: number): Record<UsageSourceId, UsageCoverage> {
       lastReadAt: lastRead,
       detail: "per_message",
       viaChorusExactSince: dateKey(now - 14 * DAY_MS),
-      note: null,
+      note: CLAUDE_NOTE,
     },
     codex: {
       since: dateKey(now - 14 * DAY_MS),
@@ -280,7 +286,7 @@ function coverageFor(now: number): Record<UsageSourceId, UsageCoverage> {
       lastReadAt: lastRead,
       detail: "daily_summary",
       viaChorusExactSince: dateKey(now - 7 * DAY_MS),
-      note: null,
+      note: OPENCODE_NOTE,
     },
     antigravity: {
       since: null,

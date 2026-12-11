@@ -1,11 +1,12 @@
 import type { ProviderEntry, TeamOptions } from "@chorus/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
+import { ModelPicker } from "@/features/models/ModelPicker";
 import { Button } from "@/ui/controls/Button";
 import { Input } from "@/ui/controls/Input";
-import { Select } from "@/ui/controls/Select";
 import { Switch } from "@/ui/controls/Switch";
 import { Card } from "@/ui/display/Card";
+import { Icon } from "@/ui/icons/Icon";
 
 import { validateIntInRange } from "./settingsModel";
 
@@ -86,6 +87,8 @@ export function TeamDefaults({
   onSave(next: TeamOptions): Promise<boolean>;
 }) {
   const [checkDraft, setCheckDraft] = useState(defaults?.checkCommand ?? "");
+  const conductorLabelId = useId();
+  const conductorValueId = useId();
 
   useEffect(() => {
     setCheckDraft(defaults?.checkCommand ?? "");
@@ -150,8 +153,10 @@ export function TeamDefaults({
     );
   }
 
-  const conductorValue = `${defaults.conductor.profileId}|${defaults.conductor.model}`;
-  const hasConductor = models.some((item) => `${item.profileId}|${item.model}` === conductorValue);
+  const conductorProvider = providers.find(
+    (entry) => entry.profile.id === defaults.conductor.profileId,
+  );
+  const conductorLabel = `${conductorProvider?.profile.label ?? defaults.conductor.profileId} · ${defaults.conductor.model}`;
 
   function commitCheckCommand() {
     if (defaults === null) return;
@@ -165,30 +170,46 @@ export function TeamDefaults({
     <Card>
       <div className="team-defaults">
         <div className="form-grid">
-          <Select
-            label="Conductor"
-            disabled={busy}
-            value={conductorValue}
-            onChange={(event) => {
-              const [profileId, model] = event.target.value.split("|");
-              if (!profileId || !model) return;
-              void onSave({ ...defaults, conductor: { profileId, model } });
-            }}
-          >
-            {!hasConductor && (
-              <option value={conductorValue}>
-                {defaults.conductor.profileId} · {defaults.conductor.model}
-              </option>
-            )}
-            {models.map((item) => (
-              <option
-                key={`${item.profileId}|${item.model}`}
-                value={`${item.profileId}|${item.model}`}
-              >
-                {item.label}
-              </option>
-            ))}
-          </Select>
+          <div className="field">
+            <span className="field__label" id={conductorLabelId}>
+              Conductor
+            </span>
+            <ModelPicker
+              className="model-picker--block"
+              providers={providers}
+              disabled={busy}
+              value={{
+                profileId: defaults.conductor.profileId,
+                model: {
+                  model: defaults.conductor.model,
+                  ...(defaults.conductor.effort === undefined
+                    ? {}
+                    : { effort: defaults.conductor.effort }),
+                },
+              }}
+              onSelect={(profileId, selected) =>
+                void onSave({
+                  ...defaults,
+                  conductor: { profileId, model: selected.model },
+                })
+              }
+              trigger={(triggerProps) => (
+                <div className="select-wrap">
+                  <button
+                    {...triggerProps}
+                    type="button"
+                    className="select model-picker__field"
+                    aria-labelledby={`${conductorLabelId} ${conductorValueId}`}
+                  >
+                    <span id={conductorValueId} className="truncate">
+                      {conductorLabel}
+                    </span>
+                  </button>
+                  <Icon name="chevron-down" size="sm" />
+                </div>
+              )}
+            />
+          </div>
 
           <NumericSettingInput
             label="Max parallel"

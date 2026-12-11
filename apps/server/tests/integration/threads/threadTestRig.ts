@@ -31,6 +31,8 @@ export interface ThreadTestRigOptions {
   replay?: ReplayAdapterOptions;
   adapterFactory?: (profile: ProviderProfile, defaultReplay: ProviderAdapter) => ProviderAdapter;
   git?: WorkspaceGit;
+  /** Overrides the step clock, so a test can move time forward between phases. */
+  clock?: () => string;
 }
 
 export interface ThreadTestRig {
@@ -52,7 +54,7 @@ export interface ThreadTestRig {
 
 /** Full Wave 3 Stream A server graph over real SQLite :memory:, StreamHub, LiveOutputHub, Replay, and Git. */
 export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadTestRig {
-  const clock = createStepClock();
+  const clock = options.clock ?? createStepClock();
   let idSeq = 0;
   const newId = (): string => `id-${(idSeq += 1)}`;
   const { logger, entries: logs } = recordingLogger();

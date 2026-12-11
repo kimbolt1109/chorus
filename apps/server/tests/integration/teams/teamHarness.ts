@@ -15,6 +15,7 @@ import {
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import type { CheckCommandRunner, HandoffRecorderPort } from "@/domain/teams/teamPorts.js";
 import { TeamService } from "@/domain/teams/teamService.js";
@@ -131,6 +132,7 @@ export interface TeamTestHarness {
   turns: RecordedTurn[];
   createdThreads: Thread[];
   closedThreads: string[];
+  restedThreads: string[];
   waitForRun(
     runId: string,
     predicate: (run: TeamRun) => boolean,
@@ -156,6 +158,7 @@ export interface CreateHarnessOptions {
   bridgeBaseUrl?: string | null;
   projectDefaultMode?: Project["defaultMode"];
   handoffs?: HandoffRecorderPort;
+  memory?: MemoryProbe;
 }
 
 const activeServices = new Set<TeamService>();
@@ -198,6 +201,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     saveProfile: async () => entries[0]!,
     removeProfile: async () => ({ ok: true }),
     recordLiveQuota: () => undefined,
+    noteTurnSettled: () => undefined,
     startPolling: () => undefined,
     close: async () => undefined,
   };
@@ -205,6 +209,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const turns: RecordedTurn[] = [];
   const createdThreads: Thread[] = [];
   const closedThreads: string[] = [];
+  const restedThreads: string[] = [];
   const turnCounts = new Map<string, number>();
 
   const buildThreads = (script: TurnScript): ThreadServicePort =>
@@ -261,6 +266,10 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       async closeThreadSession(threadId: string): Promise<void> {
         closedThreads.push(threadId);
       },
+      async restThreadSession(threadId: string): Promise<boolean> {
+        restedThreads.push(threadId);
+        return true;
+      },
     }) as unknown as ThreadServicePort;
 
   const defaultCheckRunner: CheckCommandRunner = options.checkRunner ?? {
@@ -284,6 +293,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       worktreesDir,
       bridgeBaseUrl: () => bridgeUrl,
       handoffs: options.handoffs,
+      memory: options.memory,
     });
     activeServices.add(svc);
     return svc;
@@ -375,6 +385,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     turns,
     createdThreads,
     closedThreads,
+    restedThreads,
     waitForRun,
     waitForTask,
     rebuildService: (nextScript, opts) =>

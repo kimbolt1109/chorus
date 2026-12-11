@@ -57,6 +57,10 @@ export interface ThreadRuntime {
   paragraphBuffer: ParagraphBuffer;
   starting: Promise<void> | null;
   deleted: boolean;
+  /** Background work the provider last reported still running; blocks resting the session. */
+  backgroundPending: number;
+  /** When the session last opened or produced an event, so the sweep can rest a quiet one. */
+  lastActivityMs: number;
 }
 
 export interface SessionRunnerDeps {
@@ -293,6 +297,7 @@ export class ThreadSessionRunner {
     };
 
     const session = await adapter.open(openOptions);
+    runtime.lastActivityMs = Date.parse(this.deps.clock());
     runtime.session = session;
     runtime.sessionProfileId = thread.profileId;
     runtime.sessionCwd = cwd;
@@ -337,6 +342,9 @@ export class ThreadSessionRunner {
     try {
       for await (const event of session.events) {
         if (runtime.deleted || runtime.session !== session) break;
+        const activityMs = Date.parse(this.deps.clock());
+        if (Number.isFinite(activityMs)) runtime.lastActivityMs = activityMs;
+        if (event.type === "background.updated") runtime.backgroundPending = event.pendingCount;
         const active = runtime.active?.session === session ? runtime.active : null;
         const ctx = this.eventContext(runtime, sessionProfileId);
         const terminal = applyAdapterEvent(ctx, active, event);
@@ -467,6 +475,7 @@ export async function interruptLiveSession(session: ProviderSession): Promise<vo
 }
 
 function detachSession(runtime: ThreadRuntime): void {
+  runtime.backgroundPending = 0;
   runtime.session = null;
   runtime.sessionProfileId = null;
   runtime.sessionCwd = null;

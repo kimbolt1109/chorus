@@ -36,7 +36,12 @@ export function UsageBreakdown({
                   Set a price
                 </button>
               ) : (
-                <span className="usage-num usage-num--soft">{line.value ?? ""}</span>
+                <span className="usage-num usage-num--soft">
+                  {line.value ?? ""}
+                  {line.valueNote !== null && (
+                    <span className="usage-num__note">{line.valueNote}</span>
+                  )}
+                </span>
               )}
             </div>
           ))}
@@ -51,7 +56,12 @@ export function UsageBreakdown({
             <div className="usage-kv" key={line.key}>
               <span>{line.label}</span>
               <span className="usage-num">{line.tokens}</span>
-              <span className="usage-num usage-num--soft">{line.value ?? ""}</span>
+              <span className="usage-num usage-num--soft">
+                {line.value ?? ""}
+                {line.valueNote !== null && (
+                  <span className="usage-num__note">{line.valueNote}</span>
+                )}
+              </span>
             </div>
           ))}
         </section>

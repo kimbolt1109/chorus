@@ -148,6 +148,14 @@ export class TeamSessionPool {
     );
   }
 
+  /**
+   * Puts a worker's process to rest while its work is reviewed: the thread and its bridge token
+   * stay, so a send-back reopens the same thread with resume.
+   */
+  async restThread(threadId: string): Promise<void> {
+    await this.deps.threads.restThreadSession(threadId).catch(() => undefined);
+  }
+
   async closeThread(threadId: string): Promise<void> {
     const token = this.threadTokens.get(threadId);
     if (token !== undefined) {

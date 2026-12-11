@@ -1,5 +1,17 @@
 # Checks that need the owner's account or device
 
+- **Hidden-window memory saving, measured on the installed build (your install).** Wave 3's
+  Task 15 lowers the WebView2 memory target while the window is hidden in the tray. The saving
+  is unmeasured until you have run 0.2.6: with the window open run
+  `node scripts/measure-process-tree.mjs <pid of Uriel.exe>`, close to the tray, wait 60 s,
+  run it again, then open the window, confirm a thread still streams, and run it a third time.
+  If hiding gives back less than 50 MB, the call to keep it is open.
+- **Whether team agents run lean (your decision).** Measured 2026-12-11
+  (`docs/research/agent-memory-2026-12-11.md`): lean saves 513 MB and 16 processes per Claude
+  Code agent at rest and about 32,000 cache-write tokens on its first turn, and the team bridge
+  MCP still works lean by construction. It also removes your user hooks, plugins and MCP
+  servers from worker sessions. Nothing was changed; say the word and team agents can start lean.
+
 - **Team live check (two real providers).** Still blocked on 2026-12-09: Uriel's usage panel
   showed Codex at 100% of its weekly window, and Antigravity reports no Plan mode (Uriel does not
   claim a read-only guarantee agy does not provide). OpenCode now offers a read-only `plan` mode

@@ -100,6 +100,8 @@ export interface ThreadServicePort {
     options?: TeamTurnOptions,
   ): Promise<TeamTurnOutcome>;
   closeThreadSession(threadId: string): Promise<void>;
+  /** Puts a quiet thread's session to rest when it can safely resume later; says whether it did. */
+  restThreadSession(threadId: string): Promise<boolean>;
   /** Threads holding a live provider session right now, for the Maintenance panel. */
   listActiveSessions(): ActiveThreadSession[];
 

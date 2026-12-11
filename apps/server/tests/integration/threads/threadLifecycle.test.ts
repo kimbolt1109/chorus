@@ -1,6 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import type { ShellEvent, TurnItem } from "@chorus/core";
+import type { ProviderSession, ShellEvent, TurnItem } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { outputKey, type LiveOutputEndReason } from "@/domain/streams/liveOutput.js";
@@ -551,5 +551,277 @@ describe("ThreadService lifecycle (integration)", () => {
         .threadEvents(childSink)
         .some((event) => event.type === "thread.removed" && event.threadId === child.id),
     ).toBe(true);
+  });
+
+  /** A session delegating to the replay one, counting closes and optionally swapping capabilities. */
+  function wrapSession(
+    session: ProviderSession,
+    onClose: () => void,
+    capabilities: ProviderSession["capabilities"] = session.capabilities,
+  ): ProviderSession {
+    return {
+      capabilities,
+      events: session.events,
+      nativeSessionId: () => session.nativeSessionId(),
+      startTurn: (input) => session.startTurn(input),
+      steer: (input) => session.steer(input),
+      interrupt: () => session.interrupt(),
+      respond: (id, decision) => session.respond(id, decision),
+      setModel: (model) => session.setModel(model),
+      setMode: (mode) => session.setMode(mode),
+      close: async () => {
+        onClose();
+        await session.close();
+      },
+    };
+  }
+
+  async function createIdleThread(
+    rig: ThreadTestRig,
+    projectId: string,
+    text = "ping chorus",
+  ): Promise<string> {
+    const thread = await rig.threads.create({
+      projectId,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "full",
+      worktree: null,
+      message: { text, attachments: [] },
+    });
+    await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "idle");
+    return thread.id;
+  }
+
+  it("rests a thread quiet for ten minutes and resumes it on the next message", async () => {
+    let nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+    let closes = 0;
+    const rig = makeRig({
+      clock: () => new Date(nowMs).toISOString(),
+      adapterFactory: (profile, replay) => ({
+        ...replay,
+        open: async (openOptions) =>
+          wrapSession(await replay.open(openOptions), () => {
+            closes += 1;
+          }),
+      }),
+    });
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const threadId = await createIdleThread(rig, project.id);
+    const firstNativeId = rig.store.getThread(threadId)?.nativeSessionId;
+    expect(firstNativeId).toBeTruthy();
+    expect(rig.threads.listActiveSessions().map((entry) => entry.id)).toEqual([threadId]);
+
+    nowMs += 9 * 60_000;
+    await rig.threads.sweepLifecycle();
+    expect(closes).toBe(0);
+    expect(rig.threads.listActiveSessions().map((entry) => entry.id)).toEqual([threadId]);
+
+    nowMs += 60_000;
+    await rig.threads.sweepLifecycle();
+    expect(closes).toBe(1);
+    expect(rig.threads.listActiveSessions()).toEqual([]);
+
+    const sent = await rig.threads.send({
+      threadId,
+      text: "are you still there",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => rig.store.getRun(sent.runId)?.status === "completed");
+    expect(rig.openCalls.at(-1)?.options.resume).toEqual({
+      nativeSessionId: firstNativeId,
+      fork: false,
+    });
+    expect(rig.store.getThread(threadId)?.status).toBe("idle");
+    expect(closes).toBe(1);
+  });
+
+  it("an adapter event at minute nine moves the rest time to minute nineteen", async () => {
+    let nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+    const rig = makeRig({ clock: () => new Date(nowMs).toISOString() });
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const threadId = await createIdleThread(rig, project.id);
+
+    nowMs += 9 * 60_000;
+    const second = await rig.threads.send({
+      threadId,
+      text: "one more thing",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => rig.store.getRun(second.runId)?.status === "completed");
+
+    nowMs += 9 * 60_000 + 59_000;
+    await rig.threads.sweepLifecycle();
+    expect(rig.threads.listActiveSessions().map((entry) => entry.id)).toEqual([threadId]);
+
+    nowMs += 1_000;
+    await rig.threads.sweepLifecycle();
+    expect(rig.threads.listActiveSessions()).toEqual([]);
+  });
+
+  it("never rests a thread while a turn runs, a message is queued, or an approval waits", async () => {
+    let closes = 0;
+    const rig = makeRig({
+      replay: {
+        stepDelayMs: 20,
+        scenarios: [
+          {
+            id: "rest-slow",
+            title: "Slow rest turn",
+            match: "slow rest turn",
+            steps: [
+              { type: "delay", ms: 800 },
+              { type: "text", text: "Slow finished." },
+            ],
+          },
+          {
+            id: "rest-approval",
+            title: "Rest approval",
+            match: "needs approval rest",
+            steps: [
+              { type: "command", command: "pnpm test", output: "ok\n", exitCode: 0 },
+              { type: "text", text: "Approved and done." },
+            ],
+          },
+        ],
+      },
+      adapterFactory: (profile, replay) => ({
+        ...replay,
+        open: async (openOptions) =>
+          wrapSession(await replay.open(openOptions), () => {
+            closes += 1;
+          }),
+      }),
+    });
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const thread = await rig.threads.create({
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "full",
+      worktree: null,
+    });
+    const first = await rig.threads.send({
+      threadId: thread.id,
+      text: "slow rest turn",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "running");
+    const queued = await rig.threads.send({
+      threadId: thread.id,
+      text: "queued behind slow",
+      attachments: [],
+      delivery: "queue",
+    });
+    expect(await rig.threads.restThreadSession(thread.id)).toBe(false);
+    expect(closes).toBe(0);
+    await rig.waitFor(
+      () =>
+        rig.store.getRun(first.runId)?.status === "completed" &&
+        rig.store.getRun(queued.runId)?.status === "completed",
+    );
+
+    const approvalThread = await rig.threads.create({
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "ask",
+      worktree: null,
+    });
+    await rig.threads.send({
+      threadId: approvalThread.id,
+      text: "needs approval rest",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(
+      () => rig.store.listRequests(approvalThread.id, { status: "open" }).length === 1,
+    );
+    expect(await rig.threads.restThreadSession(approvalThread.id)).toBe(false);
+    const approval = rig.store.listRequests(approvalThread.id, { status: "open" })[0]!;
+    await rig.threads.respond({
+      threadId: approvalThread.id,
+      requestId: approval.request.id,
+      decision: { type: "option", optionId: "allow_once" },
+    });
+    await rig.waitFor(() => rig.store.getThread(approvalThread.id)?.status === "idle");
+  });
+
+  it("never rests a thread with background work pending, and rests it once that clears", async () => {
+    let closes = 0;
+    const rig = makeRig({
+      replay: {
+        scenarios: [
+          {
+            id: "rest-background",
+            title: "Background work",
+            match: "background work rest",
+            steps: [
+              { type: "background", pendingCount: 1 },
+              { type: "text", text: "Done, with background work running." },
+            ],
+          },
+          {
+            id: "rest-background-clear",
+            title: "Background cleared",
+            match: "background clear rest",
+            steps: [
+              { type: "background", pendingCount: 0 },
+              { type: "text", text: "Background cleared." },
+            ],
+          },
+        ],
+      },
+      adapterFactory: (profile, replay) => ({
+        ...replay,
+        open: async (openOptions) =>
+          wrapSession(await replay.open(openOptions), () => {
+            closes += 1;
+          }),
+      }),
+    });
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const threadId = await createIdleThread(rig, project.id, "background work rest");
+    expect(await rig.threads.restThreadSession(threadId)).toBe(false);
+    expect(closes).toBe(0);
+
+    const cleared = await rig.threads.send({
+      threadId,
+      text: "background clear rest",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => rig.store.getRun(cleared.runId)?.status === "completed");
+    expect(await rig.threads.restThreadSession(threadId)).toBe(true);
+    expect(closes).toBe(1);
+    expect(rig.threads.listActiveSessions()).toEqual([]);
+  });
+
+  it("never rests a thread whose tool cannot resume", async () => {
+    let closes = 0;
+    const rig = makeRig({
+      adapterFactory: (profile, replay) => ({
+        ...replay,
+        capabilities: () => ({ ...replay.capabilities(), supportsResume: false }),
+        open: async (openOptions) => {
+          const session = await replay.open(openOptions);
+          return wrapSession(
+            session,
+            () => {
+              closes += 1;
+            },
+            { ...session.capabilities, supportsResume: false },
+          );
+        },
+      }),
+    });
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const threadId = await createIdleThread(rig, project.id);
+    expect(await rig.threads.restThreadSession(threadId)).toBe(false);
+    expect(closes).toBe(0);
+    expect(rig.threads.listActiveSessions().map((entry) => entry.id)).toEqual([threadId]);
   });
 });

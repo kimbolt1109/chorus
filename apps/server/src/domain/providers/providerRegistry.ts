@@ -18,6 +18,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { defaultProviderProfiles } from "./defaultProfiles.js";
 import type { AdapterFactory, ProviderRegistryPort } from "./providerPorts.js";
+import { hasSameWindows, isQuotaReadDue, type QuotaReadFacts } from "./quotaWindows.js";
 
 export const PROVIDER_PROFILES_KEY = "providers.profiles";
 /** The last probe result per profile, so the next start shows models before the CLIs answer. */
@@ -25,6 +26,8 @@ export const PROVIDER_STATUSES_KEY = "providers.statuses";
 /** How long `close()` waits for probes still running; slower CLIs are left to finish unheard. */
 export const PROVIDER_CLOSE_GRACE_MS = 1_000;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
+/** A quota that has not changed is still sent this often, so a client that missed one catches up. */
+export const QUOTA_HEARTBEAT_MS = 10 * 60_000;
 const PROFILES_SCHEMA = z.array(ProviderProfileSchema);
 const STATUSES_SCHEMA = z.record(z.string(), ProviderStatusSchema);
 
@@ -48,6 +51,11 @@ export class ProviderRegistry implements ProviderRegistryPort {
   private readonly adapters = new Map<string, ProviderAdapter>();
   private readonly statuses = new Map<string, ProviderStatus>();
   private readonly quotas = new Map<string, UsageSnapshot>();
+  private readonly lastEmittedAt = new Map<string, number>();
+  /** When a quota read last started per profile, stamped even when it returns nothing or throws. */
+  private readonly lastReadAttemptAt = new Map<string, number>();
+  /** When a turn last settled per profile, so the next poll re-reads a quota the turn spent. */
+  private readonly turnSettledAt = new Map<string, number>();
   private readonly inFlight = new Set<Promise<unknown>>();
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -184,6 +192,9 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.statuses.delete(profileId);
     this.persistStatuses();
     this.quotas.delete(profileId);
+    this.lastEmittedAt.delete(profileId);
+    this.lastReadAttemptAt.delete(profileId);
+    this.turnSettledAt.delete(profileId);
     return { ok: true };
   }
 
@@ -191,9 +202,14 @@ export class ProviderRegistry implements ProviderRegistryPort {
     if (this.closed) return;
     const profile = this.profiles.get(profileId);
     if (profile === undefined) return;
-    this.quotas.set(profileId, usage);
+    if (!this.storeQuota(profileId, usage)) return;
     this.emitUpserted(this.buildEntry(profile));
     this.notifyQuotaUpdated();
+  }
+
+  noteTurnSettled(profileId: string): void {
+    if (profileId === "" || this.closed) return;
+    this.turnSettledAt.set(profileId, Date.now());
   }
 
   startPolling(intervalMs: number = DEFAULT_POLL_INTERVAL_MS): void {
@@ -274,18 +290,31 @@ export class ProviderRegistry implements ProviderRegistryPort {
     if (initial === undefined) throw new NotFoundError("Provider profile", profileId);
     if (this.closed) return this.buildEntry(initial);
 
+    this.lastReadAttemptAt.set(profileId, Date.now());
     const quota = await adapter.readQuota();
     if (this.closed) return this.buildEntry(initial);
 
     const profile = this.profiles.get(profileId);
     if (profile === undefined) throw new NotFoundError("Provider profile", profileId);
-    if (quota !== null) {
-      this.quotas.set(profileId, quota);
-    }
+    const changed = quota !== null && this.storeQuota(profileId, quota);
     const entry = this.buildEntry(profile);
-    this.emitUpserted(entry);
-    if (quota !== null) this.notifyQuotaUpdated();
+    if (changed) {
+      this.emitUpserted(entry);
+      this.notifyQuotaUpdated();
+    }
     return entry;
+  }
+
+  /**
+   * Keeps the newest snapshot (so `readAt` stays fresh) and says whether clients need to hear
+   * about it: the first quota, different windows, or none sent for a heartbeat.
+   */
+  private storeQuota(profileId: string, usage: UsageSnapshot): boolean {
+    const previous = this.quotas.get(profileId);
+    this.quotas.set(profileId, usage);
+    if (previous === undefined || !hasSameWindows(previous, usage)) return true;
+    const lastEmittedAt = this.lastEmittedAt.get(profileId);
+    return lastEmittedAt === undefined || Date.now() - lastEmittedAt >= QUOTA_HEARTBEAT_MS;
   }
 
   private async pollOnce(): Promise<void> {
@@ -297,6 +326,8 @@ export class ProviderRegistry implements ProviderRegistryPort {
         .map((profile) => profile.id);
       for (const profileId of targets) {
         if (this.closed) break;
+        // A read starts a CLI process; only read when the quota can have changed.
+        if (!isQuotaReadDue(this.quotaReadFacts(profileId), Date.now())) continue;
         try {
           await this.refreshQuota(profileId);
         } catch (error) {
@@ -308,6 +339,29 @@ export class ProviderRegistry implements ProviderRegistryPort {
     } finally {
       this.pollingInFlight = false;
     }
+  }
+
+  /**
+   * What the poll decides from: the later of the last read attempt and the stored snapshot's
+   * own read time (which covers quotas reported live by a running turn), when a turn last
+   * settled, and the stored windows' reset times.
+   */
+  private quotaReadFacts(profileId: string): QuotaReadFacts {
+    const quota = this.quotas.get(profileId);
+    const snapshotReadAt = quota === undefined ? null : Date.parse(quota.readAt);
+    const candidates = [
+      this.lastReadAttemptAt.get(profileId) ?? null,
+      snapshotReadAt !== null && Number.isFinite(snapshotReadAt) ? snapshotReadAt : null,
+    ].filter((value): value is number => value !== null);
+    return {
+      lastReadAtMs: candidates.length === 0 ? null : Math.max(...candidates),
+      turnSettledAtMs: this.turnSettledAt.get(profileId) ?? null,
+      resetsAtMs: (quota?.windows ?? []).flatMap((window) => {
+        if (window.resetsAt === null) return [];
+        const resetMs = Date.parse(window.resetsAt);
+        return Number.isFinite(resetMs) ? [resetMs] : [];
+      }),
+    };
   }
 
   private trackInFlight<T>(promise: Promise<T>): Promise<T> {
@@ -353,6 +407,7 @@ export class ProviderRegistry implements ProviderRegistryPort {
     this.unitOfWork.run((tx) => {
       tx.appendEvent("shell", event);
     });
+    this.lastEmittedAt.set(entry.profile.id, Date.now());
   }
 }
 

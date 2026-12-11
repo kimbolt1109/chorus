@@ -108,7 +108,7 @@ function emptySummary(range: UsageSummaryRange): UsageSummary {
   };
 }
 
-async function mountUsage() {
+async function mountUsage(first: UsageSummary = summaryFixture("7d")) {
   const fixture = rpcFixture();
   render(
     <RpcProvider client={fixture.client}>
@@ -122,7 +122,7 @@ async function mountUsage() {
   await act(async () => {
     fixture.socket().open();
   });
-  await respondToLatest(fixture, "usage.summary", summaryFixture("7d"));
+  await respondToLatest(fixture, "usage.summary", first);
   return { ...fixture, user: userEvent.setup() };
 }
 
@@ -173,12 +173,13 @@ describe("UsageView", () => {
     expect(within(hero).getByText("$12.50")).toBeTruthy();
     expect(within(hero).getByText("25% through Uriel")).toBeTruthy();
     expect(within(hero).getByText("14 sessions")).toBeTruthy();
+    expect(within(hero).getByText("74% of input cached")).toBeTruthy();
   });
 
   it("lists each tool with its share through Uriel and the note for one that keeps no records", async () => {
     await mountUsage();
     const tools = await screen.findByRole("region", { name: "By tool" });
-    expect(within(tools).getByText("25% through Uriel · 10 sessions")).toBeTruthy();
+    expect(within(tools).getByText("25% through Uriel · 10 sessions · 74% cached")).toBeTruthy();
     expect(within(tools).getByText("Keeps no records: only what ran through Uriel.")).toBeTruthy();
   });
 
@@ -228,5 +229,171 @@ describe("UsageView", () => {
     await mountUsage();
     const chart = await screen.findByRole("img", { name: /Tokens per day for last 7 days/ });
     expect(chart.children).toHaveLength(2);
+  });
+
+  describe("a dollar value that prices only part of a row", () => {
+    /** Codex: 5.80b tokens, of which only 462m are split into kinds; the dollars cover those. */
+    const partlyPriced = {
+      ...emptyUsageAmounts(),
+      inputTokens: 262_000_000,
+      outputTokens: 30_000_000,
+      cacheReadTokens: 160_000_000,
+      cacheWriteTokens: 10_000_000,
+      totalTokens: 5_804_475_601,
+      valueUsd: 88.77,
+    };
+
+    function withPartlyPricedCodex(): UsageSummary {
+      const base = summaryFixture("all");
+      return {
+        ...base,
+        bySource: [
+          ...base.bySource,
+          {
+            source: "codex",
+            amounts: partlyPriced,
+            viaChorus: emptyUsageAmounts(),
+            sessions: 447,
+            coverage: {
+              since: null,
+              lastReadAt: null,
+              viaChorusExactSince: null,
+              note: null,
+              detail: "per_message",
+            },
+          },
+        ],
+        byModel: [
+          ...base.byModel,
+          { source: "codex", model: "gpt-6.1-sol", amounts: partlyPriced },
+        ],
+        byProject: [
+          ...base.byProject,
+          { path: "C:/work/ledgerline", projectId: null, amounts: partlyPriced },
+        ],
+      };
+    }
+
+    it("shows the dollar value with a line saying how many tokens it covers, on a tool row", async () => {
+      await mountUsage(withPartlyPricedCodex());
+
+      const tools = await screen.findByRole("region", { name: "By tool" });
+      expect(within(tools).getByText("5,804,475,601")).toBeTruthy();
+      expect(within(tools).getByText("$88.77")).toBeTruthy();
+      expect(within(tools).getByText("for 462m of 5.80b tokens")).toBeTruthy();
+    });
+
+    it("shows the same line on a model row and on a project row", async () => {
+      await mountUsage(withPartlyPricedCodex());
+
+      const models = await screen.findByRole("region", { name: "By model" });
+      expect(within(models).getByText("for 462m of 5.80b tokens")).toBeTruthy();
+      const projects = screen.getByRole("region", { name: "By project" });
+      expect(within(projects).getByText("for 462m of 5.80b tokens")).toBeTruthy();
+    });
+
+    it("adds no line to a row whose tokens are all split", async () => {
+      await mountUsage();
+
+      const tools = await screen.findByRole("region", { name: "By tool" });
+      expect(within(tools).getByText("$12.50")).toBeTruthy();
+      expect(within(tools).queryByText(/^for .* tokens$/)).toBeNull();
+    });
+  });
+
+  describe("tokens a tool only keeps as totals", () => {
+    const claudeNote =
+      "Includes 300,000 tokens from Sep 23 to Sep 23 that Claude Code has since deleted, taken from its own daily totals.";
+    const codexNote =
+      "Includes 500,000 tokens from 40 threads whose records Codex has since deleted or cut short, taken from its own per-thread totals and counted on the day each thread began: no input, output or cache split and no dollar value.";
+
+    /** The fixture plus older Claude Code days and Codex threads, each known only as a total. */
+    function withTotalsOnly(): UsageSummary {
+      const base = summaryFixture("90d");
+      const [claude, ...others] = base.bySource;
+      if (claude === undefined) throw new Error("the fixture has a Claude Code entry");
+      const coverage = { since: null, lastReadAt: null, viaChorusExactSince: null };
+      return {
+        ...base,
+        totals: {
+          ...base.totals,
+          totalTokens: base.totals.totalTokens + 800_000,
+          sessions: base.totals.sessions + 40,
+          activeDays: 4,
+        },
+        bySource: [
+          {
+            ...claude,
+            amounts: { ...claude.amounts, totalTokens: claude.amounts.totalTokens + 300_000 },
+            coverage: {
+              ...claude.coverage,
+              since: "2026-09-23",
+              detail: "daily_summary",
+              note: claudeNote,
+            },
+          },
+          {
+            source: "codex",
+            amounts: { ...emptyUsageAmounts(), totalTokens: 500_000 },
+            viaChorus: emptyUsageAmounts(),
+            sessions: 40,
+            coverage: {
+              ...coverage,
+              since: "2026-10-02",
+              detail: "daily_summary",
+              note: codexNote,
+            },
+          },
+          ...others,
+        ],
+        byDay: [
+          {
+            date: "2026-09-23",
+            bySource: { claude_code: { ...emptyUsageAmounts(), totalTokens: 300_000 } },
+          },
+          {
+            date: "2026-10-02",
+            bySource: { codex: { ...emptyUsageAmounts(), totalTokens: 500_000 } },
+          },
+          ...base.byDay,
+        ],
+      };
+    }
+
+    it("shows the total, one chip for both tools' totals-only tokens, and a column for each day", async () => {
+      await mountUsage(withTotalsOnly());
+
+      const hero = await screen.findByRole("region", { name: "Everything on this PC" });
+      expect(within(hero).getByText("1,800,000")).toBeTruthy();
+      expect(within(hero).getByText("totals only 800,000")).toBeTruthy();
+      const chart = screen.getByRole("img", { name: /Tokens per day for last 90 days/ });
+      expect(chart.children).toHaveLength(4);
+    });
+
+    it("shows each tool's own note on its row", async () => {
+      await mountUsage(withTotalsOnly());
+
+      const tools = await screen.findByRole("region", { name: "By tool" });
+      expect(within(tools).getByText(claudeNote)).toBeTruthy();
+      expect(within(tools).getByText(codexNote)).toBeTruthy();
+      expect(within(tools).getByText("40 sessions", { exact: false })).toBeTruthy();
+    });
+
+    it("says in the list of sources how each tool's older tokens are known", async () => {
+      const rig = await mountUsage(withTotalsOnly());
+      await screen.findByRole("region", { name: "By tool" });
+
+      await rig.user.click(screen.getByRole("button", { name: /Where these numbers come from/ }));
+
+      expect(
+        screen.getByText("Claude Code: its own totals for the older days, records since Sep 23."),
+      ).toBeTruthy();
+      expect(
+        screen.getByText("Codex: its own totals for the older days, records since Oct 2."),
+      ).toBeTruthy();
+      // Each note is shown once, on its tool's row, and not repeated in this list.
+      expect(screen.getAllByText(claudeNote)).toHaveLength(1);
+      expect(screen.getAllByText(codexNote)).toHaveLength(1);
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Effort, ModelInfo } from "../provider/models.js";
-import type { ProviderGroup } from "../provider/profiles.js";
+import type { ProviderGroup, QuotaWindow } from "../provider/profiles.js";
 import type { ProviderEntry } from "../sync/streams.js";
 import { GroupSchema, type Group } from "./groups.js";
 import type { ModelScorecardEntry } from "./layers.js";
@@ -23,6 +23,16 @@ interface EntrySpec {
   installed?: boolean;
   enabled?: boolean;
   checked?: boolean;
+  /** The tool's last quota reading; omitted means it never reported one. */
+  windows?: QuotaWindow[];
+}
+
+function window(label: string, usedPercent: number, pool: string | null = null): QuotaWindow {
+  return { id: label.toLowerCase(), label, usedPercent, resetsAt: null, pool };
+}
+
+function pooled(id: string, quotaPool: string): ModelInfo {
+  return { ...model(id), quotaPool };
 }
 
 function entry(spec: EntrySpec): ProviderEntry {
@@ -67,11 +77,19 @@ function entry(spec: EntrySpec): ProviderEntry {
             checkedAt: "2026-12-09T00:00:00.000Z",
             ...(spec.groups === undefined ? {} : { groups: spec.groups }),
           },
-    quota: null,
+    quota:
+      spec.windows === undefined
+        ? null
+        : {
+            profileId: spec.id,
+            windows: spec.windows,
+            readAt: "2026-12-09T00:00:00.000Z",
+            source: "cli-call",
+          },
   };
 }
 
-const claude = (): ProviderEntry =>
+const claude = (windows?: QuotaWindow[]): ProviderEntry =>
   entry({
     id: "claude",
     label: "Claude Code",
@@ -81,14 +99,24 @@ const claude = (): ProviderEntry =>
       model("claude-sonnet-5-5", ALL_EFFORTS),
       model("claude-haiku-5-5"),
     ],
+    windows,
   });
 
-const codex = (): ProviderEntry =>
+const codex = (windows?: QuotaWindow[]): ProviderEntry =>
   entry({
     id: "codex",
     label: "Codex",
     plan: true,
     models: [model("gpt-6.2-sol", ALL_EFFORTS), model("gpt-6.2-mini", ["low", "medium"])],
+    windows,
+  });
+
+const antigravity = (windows?: QuotaWindow[]): ProviderEntry =>
+  entry({
+    id: "agy",
+    label: "Antigravity",
+    models: [model("gemini-4-pro")],
+    windows,
   });
 
 function scored(profileId: string, modelId: string, averageScore: number, tasks: number) {
@@ -287,6 +315,140 @@ describe("recommendGroup", () => {
     });
 
     expect(groupOf(result).members.map((m) => m.ref.model)).toEqual(["openai/chat-standard"]);
+  });
+});
+
+describe("recommendGroup and usage limits", () => {
+  const EVERY_TOOL_SPENT =
+    "Every connected tool is at its usage limit, so the team will wait for a reset.";
+
+  it("leaves a tool out of every seat while its window is at the limit, and says so", () => {
+    const result = recommendGroup({
+      providers: [claude(), codex([window("Weekly", 100)]), antigravity()],
+    });
+    const group = groupOf(result);
+
+    expect(group.members.some((m) => m.ref.profileId === "codex")).toBe(false);
+    expect(seatsOf(group, "claude", "claude-opus-5-5")).toContain("lead");
+    expect(seatsOf(group, "agy", "gemini-4-pro")).toContain("reviewer");
+    expect(result.notes).toContain("Codex is at 100% of its Weekly window, so it is left out.");
+  });
+
+  it("spends only the models in the pool of a pooled window", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      models: [pooled("gemini-4-pro", "gemini"), pooled("agy-sonnet-4", "3p")],
+      windows: [window("Gemini pool", 93, "gemini")],
+    });
+    const result = recommendGroup({ providers: [claude(), agy] });
+    const group = groupOf(result);
+
+    expect(group.members.some((m) => m.ref.model === "gemini-4-pro")).toBe(false);
+    expect(seatsOf(group, "agy", "agy-sonnet-4")).toContain("reviewer");
+    expect(result.notes.filter((note) => note.startsWith("Antigravity is at"))).toEqual([
+      "Antigravity is at 93% of its Gemini pool window, so some of its models are left out.",
+    ]);
+  });
+
+  it("does not say window twice when the window's own name already ends in limit", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      models: [model("gemini-4-pro")],
+      windows: [window("Gemini Models weekly limit", 93)],
+    });
+    const result = recommendGroup({ providers: [claude(), agy] });
+
+    expect(result.notes).toContain(
+      "Antigravity is at 93% of its Gemini Models weekly limit, so it is left out.",
+    );
+  });
+
+  it("spends every model of a tool when the window belongs to no pool", () => {
+    const agy = entry({
+      id: "agy",
+      label: "Antigravity",
+      models: [pooled("gemini-4-pro", "gemini"), pooled("agy-sonnet-4", "3p")],
+      windows: [window("Quota", 95)],
+    });
+    const result = recommendGroup({ providers: [claude(), agy] });
+
+    expect(groupOf(result).members.some((m) => m.ref.profileId === "agy")).toBe(false);
+    expect(result.notes).toContain("Antigravity is at 95% of its Quota window, so it is left out.");
+  });
+
+  it("leaves out only the Claude models a model-scoped window names", () => {
+    const result = recommendGroup({
+      providers: [claude([window("Weekly Opus", 100, "Opus")]), codex()],
+    });
+    const group = groupOf(result);
+
+    expect(group.members.some((m) => m.ref.model === "claude-opus-5-5")).toBe(false);
+    expect(seatsOf(group, "claude", "claude-sonnet-5-5")).toContain("reviewer");
+    expect(result.notes).toContain(
+      "Claude Code is at 100% of its Weekly Opus window, so some of its models are left out.",
+    );
+  });
+
+  it("does not tell the user to connect a provider that is connected but at its limit", () => {
+    const result = recommendGroup({
+      providers: [claude(), codex([window("Weekly", 100)])],
+    });
+
+    expect(result.notes).toContain("Codex is at 100% of its Weekly window, so it is left out.");
+    expect(result.notes.some((note) => note.includes("Connect a second provider"))).toBe(false);
+    expect(result.notes).toContain(
+      "No other connected tool has room left to review the work until a limit resets.",
+    );
+  });
+
+  it("names the worst window of a tool that is left out", () => {
+    const result = recommendGroup({
+      providers: [claude(), codex([window("Weekly", 90), window("5-hour", 96.6)])],
+    });
+
+    expect(result.notes.filter((note) => note.startsWith("Codex is at"))).toEqual([
+      "Codex is at 97% of its 5-hour window, so it is left out.",
+    ]);
+  });
+
+  it("still suggests a team when every connected tool is at its limit", () => {
+    const result = recommendGroup({
+      providers: [claude([window("5-hour", 90)]), codex([window("Weekly", 100)])],
+    });
+
+    expect(result.group).toEqual(recommendGroup({ providers: [claude(), codex()] }).group);
+    expect(result.notes.filter((note) => note === EVERY_TOOL_SPENT)).toHaveLength(1);
+    expect(result.notes.some((note) => note.includes("left out"))).toBe(false);
+  });
+
+  it("keeps a tool at 84% of a window and leaves it out at 85%", () => {
+    const at84 = groupOf(recommendGroup({ providers: [claude(), codex([window("Weekly", 84)])] }));
+    const at85 = groupOf(recommendGroup({ providers: [claude(), codex([window("Weekly", 85)])] }));
+
+    expect(seatsOf(at84, "codex", "gpt-6.2-sol")).toContain("reviewer");
+    expect(at85.members.some((m) => m.ref.profileId === "codex")).toBe(false);
+  });
+
+  it("uses the cutoff it is given instead of the default", () => {
+    const providers = [claude(), codex([window("Weekly", 89)])];
+
+    const lenient = groupOf(recommendGroup({ providers, cutoffPercent: 90 }));
+    const strict = groupOf(recommendGroup({ providers, cutoffPercent: 80 }));
+
+    expect(seatsOf(lenient, "codex", "gpt-6.2-sol")).toContain("reviewer");
+    expect(strict.members.some((m) => m.ref.profileId === "codex")).toBe(false);
+  });
+
+  it("treats a tool with no quota reading, or no windows, as having room", () => {
+    const unread = recommendGroup({ providers: [claude(), codex()] });
+    const empty = recommendGroup({ providers: [claude([]), codex([])] });
+
+    expect(empty).toEqual(unread);
+    expect(seatsOf(groupOf(unread), "codex", "gpt-6.2-sol")).toContain("reviewer");
+    expect(unread.notes.some((note) => note.includes("usage limit"))).toBe(false);
+    expect(unread.notes.some((note) => note.includes("left out"))).toBe(false);
   });
 });
 

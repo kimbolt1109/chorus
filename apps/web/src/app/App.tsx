@@ -14,6 +14,7 @@ import { ConnectionAnnouncement } from "@/features/shell/ConnectionNotice";
 import { AddProjectDialog } from "@/features/shell/creation/AddProjectDialog";
 import { WidgetPage } from "@/features/shell/lazyRoutes";
 import { NewTeamRunDialog } from "@/features/shell/creation/NewTeamRunDialog";
+import { NewTeamRunOpenerContext } from "@/features/shell/creation/useNewTeamRunOpener";
 import { NewThreadDialog } from "@/features/shell/NewThreadDialog";
 import { RouteBoundary } from "@/features/shell/RouteBoundary";
 import { ThreadUndoProvider } from "@/features/shell/useThreadUndo";
@@ -225,7 +226,7 @@ function Workspace() {
         : undefined;
 
   return (
-    <>
+    <NewTeamRunOpenerContext value={newTeamRun}>
       {route.name === "components" ? (
         <Showcase theme={theme} toggleTheme={toggleTheme} />
       ) : route.name === "widget" ? (
@@ -282,7 +283,7 @@ function Workspace() {
           close={close}
         />
       )}
-    </>
+    </NewTeamRunOpenerContext>
   );
 }
 

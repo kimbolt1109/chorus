@@ -11,6 +11,7 @@ pub mod protocol;
 pub mod server;
 pub mod state;
 pub mod tray;
+pub mod webview_memory;
 pub mod window;
 
 pub use app::run;

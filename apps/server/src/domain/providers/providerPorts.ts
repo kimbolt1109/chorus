@@ -11,6 +11,8 @@ export interface ProviderRegistryPort {
   saveProfile(profile: ProviderProfile): Promise<ProviderEntry>;
   removeProfile(profileId: string): Promise<{ ok: true }>;
   recordLiveQuota(profileId: string, usage: UsageSnapshot): void;
+  /** Notes that a turn on this tool settled, so the next quota poll re-reads it. Empty ids are ignored. */
+  noteTurnSettled(profileId: string): void;
   startPolling(intervalMs?: number): void;
   close(): Promise<void>;
 }

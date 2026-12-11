@@ -8,6 +8,7 @@ import {
   type Strength,
 } from "./groups.js";
 import type { ModelScorecardEntry } from "./layers.js";
+import { withoutSpent } from "./spentModels.js";
 
 /**
  * The Chief of Staff's team suggestion: looks across the connected providers and proposes a
@@ -20,6 +21,11 @@ export interface RecommendInput {
   readonly scorecard?: readonly ModelScorecardEntry[];
   readonly id?: string;
   readonly name?: string;
+  /**
+   * A model whose quota window is at or past this percent is left out. Defaults to the group
+   * policy's own `usageCutoffPercent`.
+   */
+  readonly cutoffPercent?: number;
 }
 
 export interface RecommendedGroup {
@@ -65,7 +71,12 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
   }
 
   const scorecard = input.scorecard ?? [];
-  const candidates = usable.flatMap((entry) => candidatesOf(entry, scorecard, notes));
+  const cutoffPercent = input.cutoffPercent ?? GroupPolicySchema.parse({}).usageCutoffPercent;
+  const { kept: candidates, droppedAny: leftOutForLimit } = withoutSpent(
+    usable.flatMap((entry) => candidatesOf(entry, scorecard, notes)),
+    cutoffPercent,
+    notes,
+  );
   const providerIds = rankedProviderIds(candidates, usable);
   const leadProvider = providerIds[0];
   const lead =
@@ -118,7 +129,11 @@ export function recommendGroup(input: RecommendInput): RecommendedGroup {
 
   let reviewIsolation: "native_only" | "allow_isolated" = "allow_isolated";
   if (reviewer === null) {
-    notes.push("Connect a second provider so a different model can review the work.");
+    notes.push(
+      leftOutForLimit
+        ? "No other connected tool has room left to review the work until a limit resets."
+        : "Connect a second provider so a different model can review the work.",
+    );
   } else {
     add(reviewer, "reviewer");
     const native = reviewer.entry.capabilities.permissionModes.includes("plan");

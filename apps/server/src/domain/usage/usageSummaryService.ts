@@ -7,6 +7,8 @@ import type {
 } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
+import type { ClaudeLifetimePort } from "@/domain/usage/claudeLifetime.js";
+import type { CodexThreadTotalsPort } from "@/domain/usage/codexThreadTotals.js";
 import type { ExternalUsageSource } from "@/domain/usage/externalUsage.js";
 import type { UsageScanReport } from "@/domain/usage/externalUsageScanner.js";
 import { summarizeUsage } from "@/domain/usage/usageSummary.js";
@@ -38,6 +40,10 @@ export interface UsageSummaryServiceDeps {
   scanner: { scan(): Promise<UsageScanReport[]>; cancel?(): void };
   getPreferences: () => Preferences;
   now: () => Date;
+  /** Claude Code's own running totals, which hold the history of transcripts it has deleted. */
+  claudeLifetime?: ClaudeLifetimePort;
+  /** Codex's own per-thread totals, which hold the threads whose rollout files it has deleted. */
+  codexThreads?: CodexThreadTotalsPort;
   logger?: Logger;
 }
 
@@ -77,6 +83,8 @@ export class UsageSummaryService implements UsageSummaryServicePort {
       projects: store.listProjects().map(({ id, path }) => ({ id, path })),
       lastReadAt: { ...this.lastReadAt },
       scan: this.scanState(),
+      lifetime: this.deps.claudeLifetime?.read() ?? null,
+      codexThreads: this.deps.codexThreads?.read() ?? null,
     });
   }
 

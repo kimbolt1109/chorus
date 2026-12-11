@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AGENT_MEMORY_BYTES, MEMORY_RESERVE_BYTES } from "@/domain/teams/memoryCap.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import {
@@ -44,6 +45,10 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
   it("runs plan -> approval gate -> parallel workers -> review round 1 fail -> send_back -> round 2 pass -> dependency merge -> check -> summary -> final merge", async () => {
     const workerThreadByTask = new Map<string, string>();
     const fixRoundThreads: string[] = [];
+    const revokeCallsAtFixTurn: string[][] = [];
+    const revokeTokenSpy: {
+      current: { mock: { calls: Array<readonly [string]> } } | undefined;
+    } = { current: undefined };
     const reviewerProfilesByTask = new Map<string, string[]>();
     let checkCalls = 0;
 
@@ -132,6 +137,9 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
           // Round 2 send_back fix turn on the SAME worker thread
           fixRoundThreads.push(turn.thread.id);
+          revokeCallsAtFixTurn.push(
+            revokeTokenSpy.current?.mock.calls.map(([token]) => token) ?? [],
+          );
           expect(turn.prompt).toContain("Missing final marker");
           writeFileSync(join(wt, "alpha.txt"), "final alpha\n");
           return fencedBlock("chorus-result", {
@@ -175,6 +183,8 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
       },
     });
 
+    revokeTokenSpy.current = vi.spyOn(harness.bridge, "revokeToken");
+
     const created = await harness.service.create({
       projectId: harness.project.id,
       goal: "Ship alpha, beta and combined",
@@ -201,6 +211,17 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
     // Verify send_back went to the EXACT same worker thread for alpha!
     expect(fixRoundThreads).toEqual([workerThreadByTask.get("alpha")]);
+
+    // Each worker rested while reviewed, without losing its bridge token.
+    for (const taskId of ["alpha", "beta", "combine"]) {
+      expect(harness.restedThreads).toContain(workerThreadByTask.get(taskId));
+    }
+    const alphaWorkerToken = harness.turns.find(
+      (turn) => turn.thread.id === workerThreadByTask.get("alpha") && turn.turnIndex === 1,
+    )?.mcpToken;
+    expect(alphaWorkerToken).toBeTruthy();
+    // At the fix turn, the rested worker's token had not been revoked.
+    expect(revokeCallsAtFixTurn[0]).not.toContain(alphaWorkerToken);
 
     // Verify cross-provider review (alpha worker was claude-main; reviewers must not be claude-main!)
     const alphaReviewers = reviewerProfilesByTask.get("alpha") ?? [];
@@ -512,6 +533,81 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     expect(harness.repo.read("first.txt")).toContain("content for first");
     expect(harness.repo.read("followup.txt")).toContain("content for followup");
 
+    await harness.service.shutdown();
+  });
+
+  it("runs one agent at a time when memory is short, says so once, and completes", async () => {
+    let runningWorkers = 0;
+    let maxRunningWorkers = 0;
+    const harness = createTeamHarness({
+      memory: {
+        freeBytes: () => MEMORY_RESERVE_BYTES + AGENT_MEMORY_BYTES,
+      },
+      script: async (turn) => {
+        const role = turn.thread.team?.role;
+        const taskId = turn.thread.team?.taskId;
+        if (role === "conductor") {
+          if (turn.prompt.includes("Write the summary")) return "## Summary\nDone.";
+          return fencedBlock("chorus-plan", {
+            summary: "Three independent tasks",
+            tasks: ["one", "two", "three"].map((id) => ({
+              id,
+              title: `Task ${id}`,
+              brief: `Write ${id}.txt`,
+              dependsOn: [],
+              area: [`${id}.txt`],
+              kind: "implement",
+              difficulty: "easy",
+              topology: "solo",
+              acceptance: [`${id}.txt exists`],
+            })),
+            risks: [],
+          });
+        }
+        if (role === "worker" && taskId !== null && taskId !== undefined) {
+          runningWorkers += 1;
+          maxRunningWorkers = Math.max(maxRunningWorkers, runningWorkers);
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            writeFileSync(join(turn.thread.worktree!.path, `${taskId}.txt`), `${taskId}\n`);
+            return fencedBlock("chorus-result", {
+              summary: `Done ${taskId}`,
+              filesChanged: [`${taskId}.txt`],
+              checks: [],
+              openQuestions: [],
+            });
+          } finally {
+            runningWorkers -= 1;
+          }
+        }
+        throw new Error(`Unexpected turn: ${role}/${taskId}`);
+      },
+    });
+
+    const created = await harness.service.create({
+      projectId: harness.project.id,
+      goal: "Three tasks, little memory",
+      options: defaultTeamOptions({
+        maxParallel: 3,
+        reviewersPerTask: 0,
+        requirePlanApproval: true,
+        requireFinalApproval: false,
+      }),
+    });
+    await harness.waitForRun(created.id, (r) => r.status === "awaiting_plan_approval");
+    await harness.service.approvePlan({ runId: created.id });
+    const completed = await harness.waitForRun(created.id, (r) => r.status === "completed");
+
+    expect(completed.status).toBe("completed");
+    expect(maxRunningWorkers).toBe(1);
+    expect(harness.rig.store.listTeamTasks(created.id).every((t) => t.status === "merged")).toBe(
+      true,
+    );
+    const shortNotices = harness.rig.store
+      .listTeamMessages(created.id, { limit: 100 })
+      .filter((message) => message.text.startsWith("Memory is short:"));
+    expect(shortNotices).toHaveLength(1);
+    expect(shortNotices[0]?.text).toBe("Memory is short: running 1 agent at a time instead of 3.");
     await harness.service.shutdown();
   });
 });

@@ -44,7 +44,7 @@ describe("Layers page (demo)", () => {
     ]);
     expect(within(cards[0] as HTMLElement).getByText("Layer 1")).toBeTruthy();
     expect(within(cards[0] as HTMLElement).getByText("Healthy")).toBeTruthy();
-    expect(within(cards[3] as HTMLElement).getByText("4/5 connector(s) ready")).toBeTruthy();
+    expect(within(cards[3] as HTMLElement).getByText("4 of 5 connectors ready")).toBeTruthy();
   });
 
   it("lists every connector with whether it is connected and which can review read-only", async () => {

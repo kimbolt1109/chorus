@@ -5,6 +5,8 @@
 
 .usage-page {
   display: grid;
+  /* One column that never grows past the page: a wide child scrolls or wraps inside its card. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   width: min(1000px, 100%);
   margin: 0 auto;
@@ -137,13 +139,16 @@
   align-content: start;
   gap: 6px;
   padding: 20px 20px 12px;
+  /* The card's own width, not the window's, decides how its rows lay out (see .usage-tool). */
+  container-type: inline-size;
 }
 
 .usage-block__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   padding-bottom: 6px;
   font: var(--text-title-3);
   letter-spacing: -0.01em;
@@ -175,6 +180,28 @@
   gap: 6px;
 }
 
+/* A tool with no limits leaves no empty row when the chips move below the name. */
+.usage-tool__limits:empty {
+  display: none;
+}
+
+/*
+  A card narrower than the five columns need (a window under about 1200 px, or the sidebar and
+  the panel both open): the limit chips drop to a line of their own under the name, so they never
+  overlap the dollar value beside them.
+*/
+@container (max-width: 800px) {
+  .usage-tool {
+    grid-template-columns: 32px minmax(0, 1fr) 150px 96px;
+  }
+
+  .usage-tool__limits {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+    padding-bottom: 12px;
+  }
+}
+
 .usage-share {
   display: grid;
   gap: 4px;
@@ -204,10 +231,19 @@
   font-weight: 600;
 }
 
+/* Under a dollar value that prices only part of its row: "for 117m of 3.17b tokens" */
+.usage-num__note {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font: 500 12px/16px var(--font-sans);
+}
+
 /* By day */
 .usage-legend {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
   color: var(--ink-2);
   font: var(--text-caption);
 }
@@ -232,10 +268,6 @@
     linear-gradient(var(--line), var(--line)) 0 66% / 100% 1px no-repeat;
 }
 
-.usage-chart--dense {
-  gap: 4px;
-}
-
 .usage-chart__day {
   display: flex;
   flex-direction: column-reverse;
@@ -258,6 +290,16 @@
   white-space: nowrap;
 }
 
+/*
+  A label wider than its day column spills equally to both sides, so it stays over its day.
+  (Plain centred text that overflows starts at the left edge and runs off the right.)
+  The gap of a chart of many days is set in the markup, the same for columns and labels.
+*/
+.usage-chart__labels > span {
+  display: flex;
+  justify-content: center;
+}
+
 /* By model and by project */
 .usage-cols {
   display: grid;
@@ -276,8 +318,11 @@
 }
 
 .usage-kv code {
+  min-width: 0;
   color: var(--ink);
   font: var(--text-code);
+  /* A long id ("deepseek/deepseek-v4.1-flash") breaks inside its column, not under the figures. */
+  overflow-wrap: anywhere;
 }
 
 .usage-price-action {
@@ -363,6 +408,15 @@
 @media (max-width: 767px) {
   .usage-page {
     padding: 8px 12px 96px;
+  }
+
+  /* Five periods at 16 px a side are wider than a phone column. */
+  .usage-range {
+    max-width: 100%;
+  }
+
+  .usage-range__item {
+    padding: 0 10px;
   }
 
   .usage-tool {

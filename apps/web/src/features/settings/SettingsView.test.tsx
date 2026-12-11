@@ -417,13 +417,38 @@ describe("SettingsView", () => {
       const table = screen.getByRole("table", { name: "Routing table" });
       const addButtons = within(table).getAllByRole("button", { name: "Add" });
       await user.click(addButtons[1]!);
+      await user.click(screen.getByRole("button", { name: "Model for Medium" }));
+      await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
+      await user.keyboard("{Enter}");
+      // The picker also saves the pick as a recent model; answer that save so the queued
+      // team-defaults save behind it can go out.
+      const recentReq = frames.findLast(
+        (f) =>
+          f.t === "req" &&
+          f.method === "preferences.update" &&
+          (f.params as { patch: Partial<Preferences> }).patch.recentModels !== undefined,
+      );
+      if (recentReq?.t === "req") {
+        const recentPatch = (recentReq.params as { patch: Partial<Preferences> }).patch;
+        act(() =>
+          socket().receive({
+            t: "res",
+            id: recentReq.id,
+            ok: true,
+            result: { ...prefs, ...recentPatch },
+          }),
+        );
+      }
       await user.click(screen.getByRole("button", { name: "Add model" }));
 
       const addReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
       expect(addReq?.t).toBe("req");
       if (addReq?.t === "req") {
         const patch = (addReq.params as { patch: Partial<Preferences> }).patch;
-        expect(patch.teamDefaults?.routing.medium).toHaveLength(2);
+        expect(patch.teamDefaults?.routing.medium).toEqual([
+          { profileId: "claude", model: "opus-5.5" },
+          { profileId: "codex", model: "gpt-6.2-sol", effort: "medium" },
+        ]);
       }
     } finally {
       client.close();
@@ -462,6 +487,26 @@ describe("SettingsView", () => {
       );
 
       await user.click(await within(easyRow).findByRole("button", { name: "Add" }));
+      await user.click(within(easyRow).getByRole("button", { name: "Model for Easy" }));
+      await user.type(screen.getByRole("combobox", { name: "Search models" }), "opus-5.5");
+      await user.keyboard("{Enter}");
+      const recentReq = frames.findLast(
+        (f) =>
+          f.t === "req" &&
+          f.method === "preferences.update" &&
+          (f.params as { patch: Partial<Preferences> }).patch.recentModels !== undefined,
+      );
+      if (recentReq?.t === "req") {
+        const recentPatch = (recentReq.params as { patch: Partial<Preferences> }).patch;
+        act(() =>
+          socket().receive({
+            t: "res",
+            id: recentReq.id,
+            ok: true,
+            result: { ...prefs, ...recentPatch },
+          }),
+        );
+      }
       await user.click(within(easyRow).getByRole("button", { name: "Add model" }));
       const addReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
       if (addReq?.t !== "req" || addReq.id === customizeReq.id) {
@@ -524,6 +569,52 @@ describe("SettingsView", () => {
           }),
         );
       }
+    } finally {
+      client.close();
+    }
+  });
+
+  it("picks the conductor with the model picker and saves the same patch as the old select", async () => {
+    const prefs = makePreferences();
+    const { user, frames, socket, client } = await mountSettings({ prefs });
+    try {
+      const trigger = await screen.findByRole("button", { name: /Conductor/ });
+      expect(trigger.textContent).toContain("opus-5.5");
+      await user.click(trigger);
+      await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => {
+        const req = frames.findLast(
+          (f) =>
+            f.t === "req" &&
+            f.method === "preferences.update" &&
+            (f.params as { patch: Partial<Preferences> }).patch.teamDefaults?.conductor
+              ?.profileId === "codex",
+        );
+        expect(req).toBeTruthy();
+      });
+      const req = frames.findLast(
+        (f) =>
+          f.t === "req" &&
+          f.method === "preferences.update" &&
+          (f.params as { patch: Partial<Preferences> }).patch.teamDefaults?.conductor?.profileId ===
+            "codex",
+      );
+      if (req?.t !== "req") throw new Error("expected a conductor save request");
+      const patch = (req.params as { patch: Partial<Preferences> }).patch;
+      expect(patch.teamDefaults?.conductor).toEqual({
+        profileId: "codex",
+        model: "gpt-6.2-sol",
+      });
+      act(() =>
+        socket().receive({
+          t: "res",
+          id: req.id,
+          ok: true,
+          result: { ...prefs, ...patch },
+        }),
+      );
     } finally {
       client.close();
     }

@@ -7,13 +7,35 @@
  *     request id, keeping the last row seen.
  *   - Codex: each rollout file under <home>/.codex/sessions and archived_sessions, taking the
  *     file's FINAL total_token_usage (the app adds up growth step by step instead).
- *   - OpenCode: <home>/.local/share/opencode/opencode.db, opened read-only, summed per message.
+ *   - OpenCode: <home>/.local/share/opencode/opencode.db, opened read-only, summed per message:
+ *     the assistant rows of session_message (OpenCode 2.x) plus the assistant rows of the early
+ *     message table whose id is not among them, because OpenCode copied the early messages into
+ *     session_message under the same ids.
  *   - Antigravity keeps no token records on this PC, so it is skipped.
  * Route two boots the built server in-process (apps/server/dist) on an empty temporary data
  * directory, asks it to rescan, and reads the all-time summary per tool.
  *
  * Only numbers are printed: no message text, prompt, path, id or key ever leaves this script. The
- * home folder is only read. <home>/.claude/stats-cache.json is shown as reported, not enforced.
+ * home folder is only read.
+ *
+ * Claude Code deletes transcripts after about a month, and the app adds the older history from
+ * <home>/.claude/stats-cache.json (its own running totals). So Claude Code is proved twice:
+ *   - per message ("pairs"): the transcripts recomputed above against the per-message amounts the
+ *     app holds, read from the app's per-day figures, which never include the older history;
+ *   - all time ("allTimePairs"): the app's all-time total against a second route that needs no
+ *     app code: per model and kind, the larger of the cache's lifetime count and the transcript
+ *     rows from before the day the cache names (<lastComputedDate>), plus the rows from that day
+ *     on. Claude Code reads its transcripts again from that day on, and so does the app. With no
+ *     usable cache (missing, or a layout other than version 5) there is nothing to add.
+ *
+ * Codex also deletes old rollout files but keeps each thread's total in <home>/.codex/state_N.sqlite
+ * (the highest N), which has no split into kinds. What the app adds from it ("allTimePairs", kind
+ * total only: its total minus its four kinds) is proved per thread as how far `tokens_used`
+ * exceeds the rollout's final total, so a thread with no file adds all of its total, a thread the
+ * file covers adds nothing, and a file with no thread adds nothing. With the four kinds proved
+ * above, that makes the larger of the thread's total and the rollout's the all-time count.
+ *
+ * The cache's own totals are also shown beside the all-time rows, as reported.
  *
  * The recompute runs before the app scan and, when a record file changed in between (a tool was
  * still writing), again after it. The app's total must then fall between the two, because the
@@ -27,7 +49,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { mkdtemp, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -40,8 +62,15 @@ const KIND_LABELS = {
   outputTokens: "output",
   cacheReadTokens: "cache read",
   cacheWriteTokens: "cache write",
+  totalOnlyTokens: "total only",
 };
 const TOOLS = ["claude_code", "codex", "opencode"];
+/** The key of Claude Code's all-time recompute, which adds the older history of stats-cache.json. */
+const ALL_TIME = "claude_code_all_time";
+/** The layout of stats-cache.json the app reads; any other version adds nothing. */
+const STATS_CACHE_VERSION = 5;
+/** The key of Codex's all-time recompute, which adds the threads whose rollout files are gone. */
+const CODEX_ALL_TIME = "codex_all_time";
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
 const BUSY_RETRIES = 3;
@@ -74,7 +103,7 @@ async function main() {
 
   const report = buildReport({ recomputedBefore, recomputedAfter, app, changed });
   report.reported = await readStatsCache(home);
-  const differing = report.pairs.filter((pair) => !pair.match).length;
+  const differing = [...report.pairs, ...report.allTimePairs].filter((pair) => !pair.match).length;
   const output = options.json ? `${JSON.stringify(report, null, 2)}\n` : renderTable(report);
   return { output, code: differing === 0 ? 0 : 1 };
 }
@@ -117,9 +146,13 @@ function finish(text, code) {
 // Route one: recompute from each tool's own files.
 
 async function recomputeAll(home) {
+  const claude = await recomputeClaude(home);
+  const codex = await recomputeCodex(home);
   return {
-    claude_code: await recomputeClaude(home),
-    codex: await recomputeCodex(home),
+    claude_code: claude,
+    [ALL_TIME]: await recomputeClaudeAllTime(home, claude),
+    codex,
+    [CODEX_ALL_TIME]: await recomputeCodexAllTime(home, codex),
     opencode: await recomputeOpencode(home),
   };
 }
@@ -158,17 +191,23 @@ async function recomputeClaude(home) {
         continue;
       }
       const requestId = typeof record.requestId === "string" ? record.requestId : "";
-      counted.set(`${message.id}:${requestId}`, [
-        countOf(usage.input_tokens),
-        countOf(usage.output_tokens),
-        countOf(usage.cache_read_input_tokens),
-        countOf(usage.cache_creation_input_tokens),
-      ]);
+      counted.set(`${message.id}:${requestId}`, {
+        model:
+          typeof message.model === "string" && message.model !== "" ? message.model : "unknown",
+        day: localDay(new Date(record.timestamp)),
+        kinds: [
+          countOf(usage.input_tokens),
+          countOf(usage.output_tokens),
+          countOf(usage.cache_read_input_tokens),
+          countOf(usage.cache_creation_input_tokens),
+        ],
+      });
     }
   }
 
   const totals = zeroTotals();
-  for (const [input, output, cacheRead, cacheWrite] of counted.values()) {
+  for (const { kinds } of counted.values()) {
+    const [input, output, cacheRead, cacheWrite] = kinds;
     totals.inputTokens += input;
     totals.outputTokens += output;
     totals.cacheReadTokens += cacheRead;
@@ -176,6 +215,7 @@ async function recomputeClaude(home) {
   }
   return {
     totals,
+    messages: [...counted.values()],
     notes: {
       ...notes,
       messagesCounted: counted.size,
@@ -183,6 +223,90 @@ async function recomputeClaude(home) {
       filesWithoutFinalNewline: withoutFinalNewline,
     },
   };
+}
+
+/**
+ * Claude Code's all-time counts by the second route. Per model and kind: the larger of the cache's
+ * lifetime count and the transcript rows from before the cache's last day, plus the rows from that
+ * day on. A model the cache does not know has only rows; a model with no rows has only its
+ * lifetime count. Without a usable cache this is just the transcripts.
+ */
+async function recomputeClaudeAllTime(home, claude) {
+  const lifetime = await readLifetime(home);
+  if (lifetime === null) {
+    return { totals: { ...claude.totals }, notes: { cache: "none" } };
+  }
+  const byModel = new Map();
+  let rowsBefore = 0;
+  let rowsFrom = 0;
+  for (const { model, day, kinds } of claude.messages) {
+    const entry = byModel.get(model) ?? { before: [0, 0, 0, 0], from: [0, 0, 0, 0] };
+    const isBefore = day < lifetime.computedThrough;
+    if (isBefore) rowsBefore += 1;
+    else rowsFrom += 1;
+    const bucket = isBefore ? entry.before : entry.from;
+    for (let index = 0; index < KINDS.length; index += 1) bucket[index] += kinds[index];
+    byModel.set(model, entry);
+  }
+
+  const totals = zeroTotals();
+  for (const model of new Set([...byModel.keys(), ...lifetime.byModel.keys()])) {
+    const entry = byModel.get(model) ?? { before: [0, 0, 0, 0], from: [0, 0, 0, 0] };
+    const life = lifetime.byModel.get(model) ?? [0, 0, 0, 0];
+    KINDS.forEach((kind, index) => {
+      totals[kind] += Math.max(life[index], entry.before[index]) + entry.from[index];
+    });
+  }
+  return {
+    totals,
+    notes: {
+      cache: "used",
+      computedThrough: lifetime.computedThrough,
+      modelsInCache: lifetime.byModel.size,
+      rowsBefore,
+      rowsFrom,
+    },
+  };
+}
+
+/** The lifetime counts per model in stats-cache.json, or null when it is missing or not version 5. */
+async function readLifetime(home) {
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(join(home, ".claude", "stats-cache.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  if (
+    !isObject(parsed) ||
+    parsed.version !== STATS_CACHE_VERSION ||
+    typeof parsed.lastComputedDate !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(parsed.lastComputedDate)
+  ) {
+    return null;
+  }
+  const byModel = new Map();
+  const usageByModel = isObject(parsed.modelUsage) ? Object.entries(parsed.modelUsage) : [];
+  for (const [model, entry] of usageByModel) {
+    if (!isObject(entry)) continue;
+    byModel.set(
+      model,
+      [
+        entry.inputTokens,
+        entry.outputTokens,
+        entry.cacheReadInputTokens,
+        entry.cacheCreationInputTokens,
+      ].map((value) => Math.round(countOf(value))),
+    );
+  }
+  return { computedThrough: parsed.lastComputedDate, byModel };
+}
+
+/** The calendar day of an instant in this machine's time zone, as YYYY-MM-DD. */
+function localDay(at) {
+  const month = String(at.getMonth() + 1).padStart(2, "0");
+  const day = String(at.getDate()).padStart(2, "0");
+  return `${at.getFullYear()}-${month}-${day}`;
 }
 
 async function recomputeCodex(home) {
@@ -195,12 +319,15 @@ async function recomputeCodex(home) {
   const files = [...new Set(folders.flat())].sort();
   const totals = zeroTotals();
   const notes = { files: files.length, sessionsCounted: 0, sessionsWithCounterReset: 0 };
+  /** Each session's final total, by the id its first session_meta gives (the file name if none). */
+  const sessions = new Map();
   let withoutFinalNewline = 0;
 
   for (const file of files) {
     if (await lacksFinalNewline(file)) withoutFinalNewline += 1;
     let last = null;
     let reset = false;
+    let sessionId = null;
     for await (const text of linesOf(file)) {
       let record;
       try {
@@ -209,6 +336,15 @@ async function recomputeCodex(home) {
         continue;
       }
       const payload = isObject(record) ? record.payload : null;
+      if (
+        sessionId === null &&
+        isObject(payload) &&
+        record.type === "session_meta" &&
+        typeof payload.id === "string" &&
+        payload.id !== ""
+      ) {
+        sessionId = payload.id;
+      }
       if (!isObject(payload) || record.type !== "event_msg" || payload.type !== "token_count") {
         continue;
       }
@@ -227,12 +363,91 @@ async function recomputeCodex(home) {
     if (last === null) continue;
     notes.sessionsCounted += 1;
     if (reset) notes.sessionsWithCounterReset += 1;
-    totals.inputTokens += Math.max(0, last.input - last.cached);
+    const fresh = Math.max(0, last.input - last.cached);
+    totals.inputTokens += fresh;
     totals.outputTokens += last.output;
     totals.cacheReadTokens += last.cached;
     totals.cacheWriteTokens += last.cacheWrite;
+    const id = sessionId ?? basename(file, ".jsonl");
+    sessions.set(id, (sessions.get(id) ?? 0) + fresh + last.output + last.cached + last.cacheWrite);
   }
-  return { totals, notes: { ...notes, filesWithoutFinalNewline: withoutFinalNewline } };
+  return {
+    totals,
+    sessions,
+    notes: { ...notes, filesWithoutFinalNewline: withoutFinalNewline },
+  };
+}
+
+/**
+ * The tokens Codex's own thread list adds beyond the rollout files, by the second route. Codex
+ * deletes old rollout files but keeps each thread's total in state_N.sqlite (the highest N), with
+ * no split into kinds. Per session id the larger of the thread's total and the rollout's final
+ * total counts, so a thread adds how far its total exceeds the rollout's (all of it with no file).
+ * The four kinds are the rollouts' own, proved above; only this part has no kinds.
+ */
+async function recomputeCodexAllTime(home, codex) {
+  const threads = await readCodexThreads(home);
+  const totals = { totalOnlyTokens: 0 };
+  if (threads === null) return { totals, notes: { state: "none" } };
+  let withoutRollout = 0;
+  let withoutThread = 0;
+  for (const id of new Set([...threads.keys(), ...codex.sessions.keys()])) {
+    const thread = threads.get(id) ?? 0;
+    const rollout = codex.sessions.get(id) ?? 0;
+    if (thread > 0 && rollout === 0) withoutRollout += 1;
+    if (thread === 0 && rollout > 0) withoutThread += 1;
+    totals.totalOnlyTokens += Math.max(0, thread - rollout);
+  }
+  return {
+    totals,
+    notes: {
+      state: "used",
+      threadsWithTokens: threads.size,
+      threadsWithoutRollout: withoutRollout,
+      rolloutsWithoutThread: withoutThread,
+    },
+  };
+}
+
+/** Each thread's `tokens_used` by id from the highest-numbered state_N.sqlite, or null if unusable. */
+async function readCodexThreads(home) {
+  const folder = join(home, ".codex");
+  let names;
+  try {
+    names = (await readdir(folder)).filter((name) => /^state_\d+\.sqlite$/.test(name));
+  } catch {
+    return null;
+  }
+  const newest = names.sort((a, b) => Number(b.match(/\d+/)[0]) - Number(a.match(/\d+/)[0]))[0];
+  if (newest === undefined) return null;
+  const { DatabaseSync } = await import("node:sqlite");
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const db = new DatabaseSync(join(folder, newest), { readOnly: true });
+      try {
+        const columns = new Set(
+          db
+            .prepare("PRAGMA table_info(threads)")
+            .all()
+            .map((column) => column.name),
+        );
+        if (!["id", "tokens_used"].every((column) => columns.has(column))) return null;
+        const threads = new Map();
+        for (const row of db.prepare("SELECT id, tokens_used FROM threads").iterate()) {
+          if (typeof row.id === "string" && typeof row.tokens_used === "number") {
+            if (row.tokens_used > 0) threads.set(row.id, Math.round(row.tokens_used));
+          }
+        }
+        return threads;
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      if (attempt >= BUSY_RETRIES || !isBusy(error)) throw error;
+      await delay(BUSY_RETRY_DELAY_MS);
+    }
+  }
 }
 
 function isLower(current, last) {
@@ -244,6 +459,12 @@ function isLower(current, last) {
   );
 }
 
+/**
+ * OpenCode's counts: every assistant row of `session_message` (OpenCode 2.x), plus the assistant
+ * rows of the early `message` table whose id is not among them. OpenCode copied the early messages
+ * into the newer table under the same ids, so a message found in both is counted once, from the
+ * newer row. Reasoning is part of the output count, as in both generations of the app's reader.
+ */
 async function recomputeOpencode(home) {
   const path = join(home, ".local", "share", "opencode", "opencode.db");
   if (!(await isFile(path))) {
@@ -256,31 +477,62 @@ async function recomputeOpencode(home) {
 
   for (let attempt = 0; ; attempt += 1) {
     const totals = zeroTotals();
-    let counted = 0;
     let skipped = 0;
     try {
       const db = new DatabaseSync(path, { readOnly: true });
       try {
-        const statement = db.prepare(
-          "SELECT id, session_id, time_created, time_updated, data FROM message",
+        const tables = new Set(
+          db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .all()
+            .map((table) => table.name),
         );
-        for (const row of statement.iterate()) {
-          const parsed = opencodeTokens(row);
-          if (parsed === "ignored") continue;
-          if (parsed === "unreadable") {
-            skipped += 1;
-            continue;
+        const newer = new Map();
+        if (tables.has("session_message")) {
+          const statement = db.prepare(
+            "SELECT id, session_id, time_created, time_updated, data FROM session_message WHERE type = 'assistant'",
+          );
+          for (const row of statement.iterate()) {
+            const parsed = opencodeTokens(row, { needsRole: false });
+            if (parsed === "ignored") continue;
+            if (parsed === "unreadable") {
+              skipped += 1;
+              continue;
+            }
+            newer.set(row.id, parsed);
           }
-          counted += 1;
-          for (const kind of KINDS) totals[kind] += parsed[kind];
         }
+        let earlyOnly = 0;
+        if (tables.has("message")) {
+          const statement = db.prepare(
+            "SELECT id, session_id, time_created, time_updated, data FROM message",
+          );
+          for (const row of statement.iterate()) {
+            const parsed = opencodeTokens(row, { needsRole: true });
+            if (parsed === "ignored") continue;
+            if (parsed === "unreadable") {
+              skipped += 1;
+              continue;
+            }
+            if (newer.has(row.id)) continue;
+            earlyOnly += 1;
+            for (const kind of KINDS) totals[kind] += parsed[kind];
+          }
+        }
+        for (const parsed of newer.values()) for (const kind of KINDS) totals[kind] += parsed[kind];
+        return {
+          totals,
+          notes: {
+            databases: 1,
+            messagesCounted: newer.size + earlyOnly,
+            messagesInNewerTable: newer.size,
+            messagesInEarlyTableOnly: earlyOnly,
+            messagesSkipped: skipped,
+          },
+        };
       } finally {
         db.close();
       }
-      return {
-        totals,
-        notes: { databases: 1, messagesCounted: counted, messagesSkipped: skipped },
-      };
     } catch (error) {
       if (attempt >= BUSY_RETRIES || !isBusy(error)) throw error;
       await delay(BUSY_RETRY_DELAY_MS);
@@ -288,8 +540,11 @@ async function recomputeOpencode(home) {
   }
 }
 
-/** The four counts of one OpenCode message row, or why the row does not count. */
-function opencodeTokens(row) {
+/**
+ * The four counts of one OpenCode message row, or why the row does not count. The early table's
+ * rows say `role`; the newer table's rows are chosen by their `type` column instead.
+ */
+function opencodeTokens(row, { needsRole }) {
   const { id, session_id: sessionId, time_created: created, time_updated: updated, data } = row;
   if (typeof id !== "string" || typeof sessionId !== "string" || typeof data !== "string") {
     return "unreadable";
@@ -301,7 +556,7 @@ function opencodeTokens(row) {
   } catch {
     return "unreadable";
   }
-  if (!isObject(record) || record.role !== "assistant" || !isObject(record.tokens)) {
+  if (!isObject(record) || (needsRole && record.role !== "assistant") || !isObject(record.tokens)) {
     return "ignored";
   }
   if (Number.isNaN(new Date(created).getTime())) return "unreadable";
@@ -386,6 +641,26 @@ async function readAppTotals(home) {
       const amounts = bySource.get(tool);
       tools[tool] = { totals: zeroTotals(), notes: {} };
       for (const kind of KINDS) tools[tool].totals[kind] = amounts?.[kind] ?? 0;
+    }
+    // Codex's all-time total also holds threads whose rollout files are gone, which are a total with
+    // no split, so it exceeds its four kinds by exactly that part.
+    const codexAmounts = bySource.get("codex");
+    tools[CODEX_ALL_TIME] = {
+      totals: {
+        totalOnlyTokens:
+          (codexAmounts?.totalTokens ?? 0) -
+          KINDS.reduce((sum, kind) => sum + (codexAmounts?.[kind] ?? 0), 0),
+      },
+      notes: {},
+    };
+    // The tool's all-time amounts also hold Claude Code's older history, which has no messages.
+    // The days the app draws hold only messages it read, so they are what the transcripts must match.
+    tools[ALL_TIME] = { totals: { ...tools.claude_code.totals }, notes: {} };
+    for (const kind of KINDS) {
+      tools.claude_code.totals[kind] = summary.byDay.reduce(
+        (sum, day) => sum + (day.bySource.claude_code?.[kind] ?? 0),
+        0,
+      );
     }
     return { tools, appWarnings: logs.count() };
   } finally {
@@ -477,17 +752,13 @@ function call(socket, method, params) {
 // Comparing and printing.
 
 function buildReport({ recomputedBefore, recomputedAfter, app, changed }) {
-  const pairs = [];
-  for (const tool of TOOLS) {
-    for (const kind of KINDS) {
-      const low = Math.min(recomputedBefore[tool].totals[kind], recomputedAfter[tool].totals[kind]);
-      const high = Math.max(
-        recomputedBefore[tool].totals[kind],
-        recomputedAfter[tool].totals[kind],
-      );
-      const appValue = app.tools[tool].totals[kind];
+  const pairsFor = (tool, key, kinds = KINDS) =>
+    kinds.map((kind) => {
+      const low = Math.min(recomputedBefore[key].totals[kind], recomputedAfter[key].totals[kind]);
+      const high = Math.max(recomputedBefore[key].totals[kind], recomputedAfter[key].totals[kind]);
+      const appValue = app.tools[key].totals[kind];
       const offBy = appValue < low ? appValue - low : appValue > high ? appValue - high : 0;
-      pairs.push({
+      return {
         tool,
         kind,
         recomputedLow: low,
@@ -495,17 +766,24 @@ function buildReport({ recomputedBefore, recomputedAfter, app, changed }) {
         app: appValue,
         offBy,
         match: offBy === 0,
-      });
-    }
-  }
+      };
+    });
+  const pairs = TOOLS.flatMap((tool) => pairsFor(tool, tool));
+  const allTimePairs = [
+    ...pairsFor("claude_code", ALL_TIME),
+    ...pairsFor("codex", CODEX_ALL_TIME, ["totalOnlyTokens"]),
+  ];
   return {
-    ok: pairs.every((pair) => pair.match),
+    ok: [...pairs, ...allTimePairs].every((pair) => pair.match),
     homeChangedDuringCheck: changed,
     pairs,
+    allTimePairs,
     skipped: ["antigravity"],
     notes: {
       claude_code: recomputedAfter.claude_code.notes,
+      claude_code_all_time: recomputedAfter[ALL_TIME].notes,
       codex: recomputedAfter.codex.notes,
+      codex_all_time: recomputedAfter[CODEX_ALL_TIME].notes,
       opencode: recomputedAfter.opencode.notes,
       appWarnings: app.appWarnings,
     },
@@ -543,6 +821,22 @@ function renderTable(report) {
       .trimEnd();
 
   const lines = [line(header), line(widths.map((width) => "-".repeat(width))), ...rows.map(line)];
+  const allTime = report.notes.claude_code_all_time;
+  if (allTime.cache === "used") {
+    lines.push(
+      "",
+      `claude_code all time: per model, the larger of the lifetime in stats-cache.json and the rows before ${allTime.computedThrough}, plus the rows from that day on`,
+      ...renderAllTime(report, "claude_code"),
+    );
+  }
+  const codexAllTime = report.notes.codex_all_time;
+  if (codexAllTime.state === "used") {
+    lines.push(
+      "",
+      "codex all time: per thread, how far tokens_used in state_N.sqlite exceeds the rollout's final total (tokens with no split)",
+      ...renderAllTime(report, "codex"),
+    );
+  }
   if (report.reported !== null) {
     lines.push(
       "",
@@ -553,8 +847,18 @@ function renderTable(report) {
   lines.push(
     "",
     `claude_code: ${claude.files} files, ${claude.messagesCounted} messages counted, ${claude.repeatedRowsDropped} repeated rows dropped, ${claude.rowsUnattributable} rows without id/session/time, ${claude.unparseableLines} unparseable lines`,
+    ...(allTime.cache === "used"
+      ? [
+          `claude_code all time: ${allTime.modelsInCache} models in stats-cache.json, ${allTime.rowsBefore} rows before ${allTime.computedThrough}, ${allTime.rowsFrom} rows from that day on`,
+        ]
+      : ["claude_code all time: no usable stats-cache.json, so it equals the per-message figures"]),
     `codex: ${codex.files} files, ${codex.sessionsCounted} sessions counted, ${codex.sessionsWithCounterReset} with a counter reset`,
-    `opencode: ${opencode.databases} database, ${opencode.messagesCounted} messages counted, ${opencode.messagesSkipped} unreadable`,
+    ...(codexAllTime.state === "used"
+      ? [
+          `codex all time: ${codexAllTime.threadsWithTokens} threads with tokens in state_N.sqlite, ${codexAllTime.threadsWithoutRollout} without a rollout file, ${codexAllTime.rolloutsWithoutThread} rollouts without a thread`,
+        ]
+      : ["codex all time: no usable state_N.sqlite, so it equals the rollouts' totals"]),
+    `opencode: ${opencode.databases} database, ${opencode.messagesCounted} messages counted${opencode.messagesInNewerTable === undefined ? "" : ` (${opencode.messagesInNewerTable} in the newer table, ${opencode.messagesInEarlyTableOnly} only in the early one)`}, ${opencode.messagesSkipped} unreadable`,
     `antigravity: no local token records, skipped`,
     `app log warnings during the scan: ${appWarnings}`,
   );
@@ -563,11 +867,42 @@ function renderTable(report) {
       "a tool wrote to its records during the check, so the app's total only has to fall between the two recomputes",
     );
   }
-  const differing = report.pairs.filter((pair) => !pair.match).length;
+  const differing = [...report.pairs, ...report.allTimePairs].filter((pair) => !pair.match).length;
   lines.push(
     differing === 0 ? "result: every pair matches" : `result: ${differing} pair(s) differ`,
   );
   return `${lines.join("\n")}\n`;
+}
+
+/** One tool's all-time rows as a small table; Claude Code's has the cache's own lifetime beside it. */
+function renderAllTime(report, tool) {
+  const lifetime = tool === "claude_code" ? report.reported?.claude_code : undefined;
+  const header = ["tokens", "recomputed", "app", "off by"];
+  if (lifetime !== undefined) header.push("lifetime in cache");
+  const rows = report.allTimePairs
+    .filter((pair) => pair.tool === tool)
+    .map((pair) => {
+      const cells = [
+        KIND_LABELS[pair.kind],
+        pair.recomputedLow === pair.recomputedHigh
+          ? String(pair.recomputedLow)
+          : `${pair.recomputedLow}-${pair.recomputedHigh}`,
+        String(pair.app),
+        String(pair.offBy),
+      ];
+      return lifetime === undefined ? cells : [...cells, String(lifetime[pair.kind])];
+    });
+  const widths = header.map((title, column) =>
+    Math.max(title.length, ...rows.map((row) => (row[column] ?? "").length)),
+  );
+  const line = (cells) =>
+    cells
+      .map((cell, column) =>
+        column === 0 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]),
+      )
+      .join("  ")
+      .trimEnd();
+  return [line(header), line(widths.map((width) => "-".repeat(width))), ...rows.map(line)];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -645,8 +980,12 @@ async function fingerprint(home) {
     ...(await listFiles(join(home, ".codex", "archived_sessions"), rollout)),
   ];
   const database = join(home, ".local", "share", "opencode", "opencode.db");
+  const statsCache = join(home, ".claude", "stats-cache.json");
+  const states = (await readdir(join(home, ".codex")).catch(() => []))
+    .filter((name) => /^state_\d+\.sqlite$/.test(name))
+    .flatMap((name) => [join(home, ".codex", name), join(home, ".codex", `${name}-wal`)]);
   const hash = createHash("sha1");
-  for (const file of [...claude, ...codex, database, `${database}-wal`]) {
+  for (const file of [...claude, ...codex, statsCache, ...states, database, `${database}-wal`]) {
     try {
       const { size, mtimeMs } = await stat(file);
       hash.update(`${file}\0${size}\0${mtimeMs}\n`);

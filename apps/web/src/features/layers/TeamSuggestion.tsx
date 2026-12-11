@@ -6,6 +6,7 @@ import {
 } from "@chorus/core";
 import { useMemo, useState } from "react";
 
+import { useOpenNewTeamRun } from "@/features/shell/creation/useNewTeamRunOpener";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { DotCharacter } from "@/ui/display/DotCharacter";
 import { Icon } from "@/ui/icons/Icon";
@@ -33,6 +34,7 @@ export function TeamSuggestion({
   scorecard: readonly ModelScorecardEntry[] | null;
 }) {
   const { preferences, ready, updatePreferences } = usePreferences();
+  const openNewTeamRun = useOpenNewTeamRun();
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   const { group, notes } = useMemo(
@@ -160,6 +162,11 @@ export function TeamSuggestion({
               onClick={() => void saveTeam()}
             >
               Use this team
+            </button>
+          )}
+          {openNewTeamRun !== null && (
+            <button type="button" className="layers-btn" onClick={openNewTeamRun}>
+              Start a team run
             </button>
           )}
           <span className="layers-sub">

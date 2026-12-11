@@ -7,6 +7,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Store } from "@/domain/persistence/store.js";
+import type { ClaudeLifetimePort } from "@/domain/usage/claudeLifetime.js";
+import type { CodexThreadTotalsPort } from "@/domain/usage/codexThreadTotals.js";
 import type { ExternalUsageRow, ExternalUsageSource } from "@/domain/usage/externalUsage.js";
 import type { UsageScanReport } from "@/domain/usage/externalUsageScanner.js";
 import {
@@ -102,6 +104,8 @@ function build(options: {
   scanner: { scan: () => Promise<UsageScanReport[]>; cancel?: () => void };
   store?: UsageSummaryStore;
   preferences?: Preferences;
+  claudeLifetime?: ClaudeLifetimePort;
+  codexThreads?: CodexThreadTotalsPort;
 }) {
   const { logger, entries } = recordingLogger();
   const service = new UsageSummaryService({
@@ -109,6 +113,8 @@ function build(options: {
     scanner: options.scanner,
     getPreferences: () => options.preferences ?? DEFAULT_PREFERENCES,
     now: () => new Date(),
+    ...(options.claudeLifetime === undefined ? {} : { claudeLifetime: options.claudeLifetime }),
+    ...(options.codexThreads === undefined ? {} : { codexThreads: options.codexThreads }),
     logger,
   });
   return { service, logs: entries };
@@ -165,6 +171,97 @@ describe("UsageSummaryService.summary", () => {
     expect(summary.totals.totalTokens).toBe(740);
     expect(summary.totals.viaChorus.totalTokens).toBe(370);
     expect(summary.bySource[0]?.coverage.viaChorusExactSince).toBe("2026-12-08T09:00:00.000Z");
+  });
+
+  it("adds the totals Claude Code keeps itself, minus the rows it has stored", () => {
+    const { scanner } = gatedScanner();
+    const { service } = build({
+      scanner,
+      store: fakeStore({
+        rows: [aRow({ model: "m1", inputTokens: 10, at: "2026-12-01T10:00:00Z" })],
+      }),
+      claudeLifetime: {
+        read: () => ({
+          computedThrough: "2026-12-08",
+          byModel: { m1: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0 } },
+          daily: [],
+          firstSessionDate: null,
+          totalSessions: null,
+        }),
+      },
+    });
+
+    const summary = service.summary({ range: "all" });
+
+    // 90 more input than the row holds, on top of the row's own 10.
+    expect(summary.totals.inputTokens).toBe(100);
+    expect(summary.totals.totalTokens).toBe(100 + 20 + 300 + 40);
+    expect(summary.bySource[0]?.coverage.detail).toBe("daily_summary");
+  });
+
+  it("reads the totals again on every summary, so a changed file shows at once", () => {
+    const { scanner } = gatedScanner();
+    let lifetimeInput = 100;
+    const read = vi.fn(() => ({
+      computedThrough: "2026-12-08",
+      byModel: { m1: { input: lifetimeInput, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      daily: [],
+      firstSessionDate: null,
+      totalSessions: null,
+    }));
+    const { service } = build({ scanner, claudeLifetime: { read } });
+
+    expect(service.summary({ range: "all" }).totals.inputTokens).toBe(100);
+    lifetimeInput = 250;
+    expect(service.summary({ range: "all" }).totals.inputTokens).toBe(250);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the summary as it was when the port has no totals", () => {
+    const { scanner } = gatedScanner();
+    const store = fakeStore({ rows: [aRow()] });
+    const plain = build({ scanner, store }).service.summary({ range: "all" });
+
+    const withPort = build({ scanner, store, claudeLifetime: { read: () => null } }).service;
+
+    expect(withPort.summary({ range: "all" })).toEqual(plain);
+  });
+
+  it("adds the threads Codex lists that the stored rows do not cover", () => {
+    const { scanner } = gatedScanner();
+    const read = vi.fn(() => [
+      {
+        id: "gone",
+        createdAtMs: Date.parse("2026-11-01T10:00:00.000Z"),
+        updatedAtMs: Date.parse("2026-11-01T11:00:00.000Z"),
+        model: "m1",
+        cwd: null,
+        tokens: 4000,
+      },
+    ]);
+    const { service } = build({
+      scanner,
+      store: fakeStore({ rows: [aRow({ source: "codex", sessionId: "other" })] }),
+      codexThreads: { read },
+    });
+
+    const summary = service.summary({ range: "all" });
+
+    expect(summary.totals.totalTokens).toBe(370 + 4000);
+    expect(summary.totals.sessions).toBe(2);
+    expect(summary.bySource[0]?.coverage.detail).toBe("daily_summary");
+    service.summary({ range: "all" });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the summary as it was when the port has no threads", () => {
+    const { scanner } = gatedScanner();
+    const store = fakeStore({ rows: [aRow({ source: "codex" })] });
+    const plain = build({ scanner, store }).service.summary({ range: "all" });
+
+    const withPort = build({ scanner, store, codexThreads: { read: () => null } }).service;
+
+    expect(withPort.summary({ range: "all" })).toEqual(plain);
   });
 
   it("reports no scan before the first one has finished", () => {

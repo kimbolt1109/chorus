@@ -17,6 +17,7 @@ use url::Url;
 use crate::navigation::{build_route_url, decide_navigation, NavigationAction};
 use crate::state::AppState;
 use crate::tray::PRODUCT_NAME;
+use crate::webview_memory::{set_memory_level, MemoryLevel};
 
 pub const MAIN_LABEL: &str = "main";
 
@@ -84,6 +85,7 @@ pub fn create_main<R: Runtime>(
                 let _ = events_app.save_window_state(remembered_state());
                 if let Some(window) = events_app.get_webview_window(MAIN_LABEL) {
                     let _ = window.hide();
+                    set_memory_level(&window, MemoryLevel::Low);
                 }
                 tell_server_about_focus(&events_app, false);
             }
@@ -109,6 +111,7 @@ fn route_navigation(url: &Url, app_origin: &Url) -> bool {
 }
 
 fn show<R: Runtime>(window: &WebviewWindow<R>) {
+    set_memory_level(window, MemoryLevel::Normal);
     let _ = window.show();
     let _ = window.set_focus();
 }

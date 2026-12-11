@@ -186,7 +186,7 @@ bridge, so OpenCode can take a team's read-only review seat. See
 [ADR 026](docs/adr/026-opencode-connected-and-read-only.md).
 
 **Settings → Groups** saves sets of models with seats (lead, builder, reviewer, judge, voice) and a
-strength for each. Councils use the default group unless you pick another; team runs do not use groups yet. Each group shows whether it is ready for a team, a council, and Fugu. See
+strength for each. Councils and new team runs use the default group unless you pick another in the dialog. Each group shows whether it is ready for a team, a council, and Fugu. See
 [ADR 022](docs/adr/022-groups.md).
 
 ## Models, folders, and the Layers page

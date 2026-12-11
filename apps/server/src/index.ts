@@ -43,6 +43,7 @@ import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
@@ -83,6 +84,7 @@ import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
+import { systemMemory } from "@/infrastructure/process/systemMemory.js";
 import {
   connectShellNotifications,
   type ShellNotificationLink,
@@ -102,6 +104,8 @@ import { resolveOrcaCliPath } from "@/infrastructure/timers/orcaCliPath.js";
 import { OrcaTerminalAdapter } from "@/infrastructure/timers/orcaTerminal.js";
 import { UniversalTerminalAdapter } from "@/infrastructure/timers/universalTerminal.js";
 import { ClaudeCodeUsageReader } from "@/infrastructure/usage/claudeCodeUsageReader.js";
+import { ClaudeStatsCacheReader } from "@/infrastructure/usage/claudeStatsCacheReader.js";
+import { CodexThreadTotalsReader } from "@/infrastructure/usage/codexThreadTotalsReader.js";
 import { CodexUsageReader } from "@/infrastructure/usage/codexUsageReader.js";
 import { OpencodeUsageReader } from "@/infrastructure/usage/opencodeUsageReader.js";
 import { logBuffer } from "@/lib/logBuffer.js";
@@ -128,6 +132,8 @@ export interface CreateAppOptions {
   tokenVault?: TokenVault;
   /** Test seam: replaces the Orca and Windows-console adapters that timers send through. */
   timerConsoles?: MessageDispatcherPort & TerminalListerPort & TerminalFocusPort;
+  /** Test seam: replaces the free-memory source for the team drivers' parallel cap. */
+  memory?: MemoryProbe;
 }
 
 /** What a desktop shell gives the server to talk to it. */
@@ -258,6 +264,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     idGenerator: newId,
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
     handoffs: new OrchestrationHandoffRecorder(orchestration),
+    memory: options.memory ?? systemMemory,
   });
   teamsRef.current = teams;
 
@@ -349,6 +356,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     }),
     getPreferences: () => projects.getPreferences(),
     now: () => new Date(),
+    claudeLifetime: new ClaudeStatsCacheReader({ configDir: join(homeDir, ".claude") }),
+    codexThreads: new CodexThreadTotalsReader({ codexHome: join(homeDir, ".codex") }),
   });
   const maintenance = new MaintenanceService({
     store,

@@ -10,10 +10,16 @@ import type {
 } from "@/domain/usage/externalUsage.js";
 
 const DATABASE_FILE = "opencode.db";
-const MESSAGES_SQL = `SELECT m.id AS id, m.session_id AS session_id, m.time_created AS time_created,
-  m.time_updated AS time_updated, m.data AS data, s.directory AS directory
-  FROM message m LEFT JOIN session s ON s.id = m.session_id`;
-const SINCE_CLAUSE = " WHERE m.time_updated > ?";
+
+/**
+ * OpenCode keeps two generations of tables. The first (`message`, `session`) holds the early
+ * sessions. Version 2 writes new sessions to `session_message` and `session_v2`, and the early
+ * messages were copied there under the same ids, so a message found in both is one message.
+ */
+const LEGACY_COLUMNS = ["id", "session_id", "time_created", "time_updated", "data"] as const;
+const V2_COLUMNS = ["id", "session_id", "type", "time_created", "time_updated", "data"] as const;
+const SESSION_COLUMNS = ["id", "directory"] as const;
+
 const ORDER_CLAUSE = " ORDER BY m.time_updated, m.id";
 
 /** Extra attempts after the first one when the database is busy or locked. */
@@ -39,8 +45,30 @@ interface StoredMessage {
   directory: string | null;
 }
 
+/** How far each table has been read: the newest `time_updated` seen, or null when never read. */
+interface Watermarks {
+  legacy: number | null;
+  v2: number | null;
+}
+
+interface TableRows {
+  legacy: Row[];
+  v2: Row[];
+}
+
 type ParsedMessage =
   { kind: "row"; row: ExternalUsageRow } | { kind: "ignored" } | { kind: "unreadable" };
+
+/** How one generation of tables spells an assistant message. */
+interface Spelling {
+  /** The model id: `modelID` in the early rows, `model.id` in the newer ones. */
+  modelOf: (record: Record<string, unknown>) => unknown;
+  /** Early rows say `role`; newer rows are selected by their `type` column instead. */
+  checksRole: boolean;
+}
+
+const LEGACY: Spelling = { modelOf: (record) => record.modelID, checksRole: true };
+const V2: Spelling = { modelOf: (record) => asObject(record.model)?.id, checksRole: false };
 
 /**
  * Reads the token counts OpenCode keeps in its own SQLite database. The database is opened
@@ -65,33 +93,35 @@ export class OpencodeUsageReader implements ExternalUsageReader {
     const { size, mtimeMs } = await stat(path);
     const usable = previous !== null && previous.path === path ? previous : null;
     const since = parseCarry(usable?.carry ?? null);
-    const rows = await queryWithRetry(path, since);
+    const tables = await queryWithRetry(path, since);
 
-    const usageRows: ExternalUsageRow[] = [];
+    // Early messages first, so the copy in the newer table replaces the same message.
+    const rows = new Map<string, ExternalUsageRow>();
+    const newest = { ...since };
     let skippedLines = 0;
-    let newest = since;
 
-    for (const row of rows) {
-      const message = toStoredMessage(row);
-      if (message === null) {
-        skippedLines += 1;
-        continue;
+    for (const [generation, stored, spelling] of [
+      ["legacy", tables.legacy, LEGACY],
+      ["v2", tables.v2, V2],
+    ] as const) {
+      for (const row of stored) {
+        const message = toStoredMessage(row);
+        if (message === null) {
+          skippedLines += 1;
+          continue;
+        }
+        const known = newest[generation];
+        newest[generation] =
+          known === null ? message.timeUpdated : Math.max(known, message.timeUpdated);
+        const parsed = parseMessage(message, spelling);
+        if (parsed.kind === "row") rows.set(parsed.row.messageKey, parsed.row);
+        else if (parsed.kind === "unreadable") skippedLines += 1;
       }
-      newest = newest === null ? message.timeUpdated : Math.max(newest, message.timeUpdated);
-      const parsed = parseMessage(message);
-      if (parsed.kind === "row") usageRows.push(parsed.row);
-      else if (parsed.kind === "unreadable") skippedLines += 1;
     }
 
     return {
-      rows: usageRows,
-      cursor: {
-        path,
-        size,
-        mtimeMs,
-        offset: 0,
-        carry: newest === null ? (usable?.carry ?? null) : String(newest),
-      },
+      rows: [...rows.values()],
+      cursor: { path, size, mtimeMs, offset: 0, carry: JSON.stringify(newest) },
       skippedLines,
     };
   }
@@ -101,24 +131,57 @@ export class OpencodeUsageReader implements ExternalUsageReader {
   }
 }
 
-function queryMessages(path: string, since: number | null): Row[] {
+/** Reads what changed in each table since its watermark. A table that is not there is skipped. */
+function queryTables(path: string, since: Watermarks): TableRows {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const statement = db.prepare(
-      since === null
-        ? `${MESSAGES_SQL}${ORDER_CLAUSE}`
-        : `${MESSAGES_SQL}${SINCE_CLAUSE}${ORDER_CLAUSE}`,
-    );
-    return since === null ? statement.all() : statement.all(since);
+    const legacy = hasColumns(db, "message", LEGACY_COLUMNS)
+      ? db
+          .prepare(legacySql(hasColumns(db, "session", SESSION_COLUMNS), since.legacy !== null))
+          .all(...(since.legacy === null ? [] : [since.legacy]))
+      : [];
+    const v2 = hasColumns(db, "session_message", V2_COLUMNS)
+      ? db
+          .prepare(v2Sql(hasColumns(db, "session_v2", SESSION_COLUMNS), since.v2 !== null))
+          .all(...(since.v2 === null ? [] : [since.v2]))
+      : [];
+    return { legacy, v2 };
   } finally {
     db.close();
   }
 }
 
-async function queryWithRetry(path: string, since: number | null): Promise<Row[]> {
+function legacySql(joinsSessions: boolean, isIncremental: boolean): string {
+  const directory = joinsSessions ? "s.directory" : "NULL";
+  const join = joinsSessions ? " LEFT JOIN session s ON s.id = m.session_id" : "";
+  return `SELECT m.id AS id, m.session_id AS session_id, m.time_created AS time_created,
+  m.time_updated AS time_updated, m.data AS data, ${directory} AS directory
+  FROM message m${join}${isIncremental ? " WHERE m.time_updated > ?" : ""}${ORDER_CLAUSE}`;
+}
+
+function v2Sql(joinsSessions: boolean, isIncremental: boolean): string {
+  const directory = joinsSessions ? "s.directory" : "NULL";
+  const join = joinsSessions ? " LEFT JOIN session_v2 s ON s.id = m.session_id" : "";
+  return `SELECT m.id AS id, m.session_id AS session_id, m.time_created AS time_created,
+  m.time_updated AS time_updated, m.data AS data, ${directory} AS directory
+  FROM session_message m${join} WHERE m.type = 'assistant'${isIncremental ? " AND m.time_updated > ?" : ""}${ORDER_CLAUSE}`;
+}
+
+/** Whether the table exists with every one of these columns. An older OpenCode has no v2 tables. */
+function hasColumns(db: DatabaseSync, table: string, columns: readonly string[]): boolean {
+  const found = new Set(
+    db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map((column) => column.name),
+  );
+  return columns.every((column) => found.has(column));
+}
+
+async function queryWithRetry(path: string, since: Watermarks): Promise<TableRows> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return queryMessages(path, since);
+      return queryTables(path, since);
     } catch (error: unknown) {
       if (attempt >= BUSY_RETRIES || !isBusy(error)) throw error;
       await delay(BUSY_RETRY_DELAY_MS);
@@ -138,10 +201,27 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function parseCarry(carry: string | null): number | null {
-  if (carry === null) return null;
-  const value = Number(carry);
-  return Number.isFinite(value) ? value : null;
+/**
+ * The watermarks kept in a cursor's `carry`. A carry from before the newer tables was read is a
+ * plain number: the early table was read up to it and the newer table never, so it is read once.
+ */
+function parseCarry(carry: string | null): Watermarks {
+  const none: Watermarks = { legacy: null, v2: null };
+  if (carry === null) return none;
+  if (carry.trimStart().startsWith("{")) {
+    try {
+      const value = asObject(JSON.parse(carry) as unknown);
+      return { legacy: watermark(value?.legacy), v2: watermark(value?.v2) };
+    } catch {
+      return none;
+    }
+  }
+  const legacy = Number(carry);
+  return { legacy: carry.trim() !== "" && Number.isFinite(legacy) ? legacy : null, v2: null };
+}
+
+function watermark(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function toStoredMessage(row: Row): StoredMessage | null {
@@ -160,7 +240,8 @@ function toStoredMessage(row: Row): StoredMessage | null {
   };
 }
 
-function parseMessage(message: StoredMessage): ParsedMessage {
+/** Both generations count a message the same way: reasoning is part of the output tokens. */
+function parseMessage(message: StoredMessage, spelling: Spelling): ParsedMessage {
   let value: unknown;
   try {
     value = JSON.parse(message.data);
@@ -169,7 +250,9 @@ function parseMessage(message: StoredMessage): ParsedMessage {
   }
 
   const record = asObject(value);
-  if (record === null || record.role !== "assistant") return { kind: "ignored" };
+  if (record === null || (spelling.checksRole && record.role !== "assistant")) {
+    return { kind: "ignored" };
+  }
   const tokens = asObject(record.tokens);
   if (tokens === null) return { kind: "ignored" };
 
@@ -178,6 +261,7 @@ function parseMessage(message: StoredMessage): ParsedMessage {
 
   const cache = asObject(tokens.cache) ?? {};
   const reasoningTokens = countOf(tokens.reasoning);
+  const model = spelling.modelOf(record);
   return {
     kind: "row",
     row: {
@@ -185,8 +269,7 @@ function parseMessage(message: StoredMessage): ParsedMessage {
       sessionId: message.sessionId,
       messageKey: message.id,
       at: at.toISOString(),
-      model:
-        typeof record.modelID === "string" && record.modelID !== "" ? record.modelID : "unknown",
+      model: typeof model === "string" && model !== "" ? model : "unknown",
       projectPath: message.directory,
       inputTokens: countOf(tokens.input),
       outputTokens: countOf(tokens.output) + reasoningTokens,
