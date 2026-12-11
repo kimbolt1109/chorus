@@ -93,7 +93,7 @@ function aggregate(
   for (const record of records) {
     const cost = estimateCostUsd(
       record,
-      priceForModel(record.model, record.providerKind, customPrices),
+      priceForModel(record.model, record.providerKind, customPrices, record.inputTokens),
     );
     totalInputTokens += record.inputTokens;
     totalOutputTokens += record.outputTokens;
