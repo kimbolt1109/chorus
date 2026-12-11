@@ -213,6 +213,44 @@ async function main() {
     `${shellsRunning.length}`,
   );
 
+  // The window came back from the tray; a thread created now still streams (Wave 3 Task 15 lowers
+  // the WebView2 memory target while hidden, so coming back must not wedge the page).
+  {
+    let streams = false;
+    let detail = "";
+    let trayBrowser = null;
+    try {
+      const connected = await connectPage(first.debugPort);
+      trayBrowser = connected.browser;
+      const trayPage = connected.page;
+      await trayPage.getByRole("button", { name: "New scratch thread" }).click();
+      const dialog = trayPage.getByRole("dialog", { name: "New thread" });
+      await dialog.getByLabel("Project").selectOption({ label: "Scratch (no project)" });
+      await dialog.getByLabel("Provider").selectOption("replay");
+      await dialog.getByLabel("Title").fill("After tray");
+      await dialog.getByRole("button", { name: "Create thread" }).click();
+      await dialog.waitFor({ state: "detached", timeout: 15_000 });
+      await trayPage.getByRole("log", { name: "Conversation transcript" }).waitFor({
+        state: "visible",
+        timeout: 15_000,
+      });
+      await trayPage
+        .getByRole("textbox", { name: "Message", exact: true })
+        .fill("hello after the tray");
+      await trayPage.getByRole("button", { name: "Send message" }).click();
+      await trayPage.getByText(/Replay echo\. You wrote:/).waitFor({
+        state: "visible",
+        timeout: 15_000,
+      });
+      streams = true;
+    } catch (error) {
+      detail = error instanceof Error ? error.message : String(error);
+    } finally {
+      await trayBrowser?.close().catch(() => undefined);
+    }
+    check("a thread streams after the window comes back from the tray", streams, detail);
+  }
+
   win32("show", ["-Hwnd", String(restored.hwnd), "-Cmd", "minimize"]);
   await waitFor("the window to minimise", () => mainWindow(first.child.pid)?.iconic === true, 5000);
   const third = spawn(exe, [], { env: first.env, stdio: "ignore" });

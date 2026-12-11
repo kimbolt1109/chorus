@@ -7,13 +7,11 @@
   and under its limit; expected `ok: true` (both team runs completed, the lean-on run used lean
   worker processes and a full Conductor, and the lean-off run used no lean processes).
 
-- **A thread still streams after the window comes back from the tray (your install).** Wave 3's
-  Task 15 lowers the WebView2 memory target while the window is hidden. Measured on the
-  installed 0.2.6 on 2026-12-11 (`docs/research/agent-memory-2026-12-11.md`): hiding for 60 s
-  dropped the working set from 513 to 153 MB, and showing it again worked. Not checked: that a
-  thread streams after that, and a 0.2.3 control for how much of the drop is the memory target
-  and how much is Windows trimming a hidden window anyway. Close to the tray, reopen, send a
-  message in a Replay thread and see it stream.
+- **Quit Uriel from the tray and run the shell smoke (your install).** The check "a thread
+  streams after the window comes back from the tray" is written in
+  `apps/shell/tests/smoke/shell.mjs` (Task 5 of the 0.2.7 plan) but was not run on 2026-12-11
+  because Uriel was running and must never be stopped by an agent. Quit Uriel from the tray,
+  run `pnpm --filter @chorus/shell run test:smoke`, expect every check ok.
 - **Whether team agents run lean (your decision).** Measured 2026-12-11
   (`docs/research/agent-memory-2026-12-11.md`): lean saves 513 MB and 16 processes per Claude
   Code agent at rest and about 32,000 cache-write tokens on its first turn, and the team bridge
