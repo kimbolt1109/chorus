@@ -1,11 +1,12 @@
 # Checks that need the owner's account or device
 
-- **Hidden-window memory saving, measured on the installed build (your install).** Wave 3's
-  Task 15 lowers the WebView2 memory target while the window is hidden in the tray. The saving
-  is unmeasured until you have run 0.2.6: with the window open run
-  `node scripts/measure-process-tree.mjs <pid of Uriel.exe>`, close to the tray, wait 60 s,
-  run it again, then open the window, confirm a thread still streams, and run it a third time.
-  If hiding gives back less than 50 MB, the call to keep it is open.
+- **A thread still streams after the window comes back from the tray (your install).** Wave 3's
+  Task 15 lowers the WebView2 memory target while the window is hidden. Measured on the
+  installed 0.2.6 on 2026-12-11 (`docs/research/agent-memory-2026-12-11.md`): hiding for 60 s
+  dropped the working set from 513 to 153 MB, and showing it again worked. Not checked: that a
+  thread streams after that, and a 0.2.3 control for how much of the drop is the memory target
+  and how much is Windows trimming a hidden window anyway. Close to the tray, reopen, send a
+  message in a Replay thread and see it stream.
 - **Whether team agents run lean (your decision).** Measured 2026-12-11
   (`docs/research/agent-memory-2026-12-11.md`): lean saves 513 MB and 16 processes per Claude
   Code agent at rest and about 32,000 cache-write tokens on its first turn, and the team bridge
