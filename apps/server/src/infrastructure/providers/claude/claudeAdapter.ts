@@ -14,6 +14,7 @@ import { claudeFailure } from "./claudeFailure.js";
 import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
+  isLeanSession,
   passiveArgs,
   prepareSessionArgs,
   resolveClaude,
@@ -151,7 +152,11 @@ export function createClaudeAdapter(
         throw new ProviderError(
           claudeFailure("transport_error", "Claude executable was not found."),
         );
-      const launch = await prepareSessionArgs(options, profile.lean, deps.dataDir);
+      const launch = await prepareSessionArgs(
+        options,
+        isLeanSession(profile.lean, options),
+        deps.dataDir,
+      );
       cleanup = launch.cleanup;
       options.signal?.throwIfAborted();
       session = new ClaudeSession(

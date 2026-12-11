@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   claudeEnv,
+  isLeanSession,
   mcpConfig,
   passiveArgs,
   permissionMode,
@@ -107,6 +108,20 @@ describe("Claude launch configuration", () => {
       "--mcp-config",
       '{"mcpServers":{}}',
     ]);
+  });
+
+  it("combines the profile lean setting with a session lean request, never removing leanness", () => {
+    expect(isLeanSession(false, {})).toBe(false);
+    expect(isLeanSession(false, { lean: true })).toBe(true);
+    expect(isLeanSession(true, {})).toBe(true);
+    expect(isLeanSession(true, { lean: false })).toBe(true);
+    const args = sessionArgs(
+      { cwd: "fixture", model: { model: "haiku" }, mode: "ask" },
+      isLeanSession(false, { lean: true }),
+    );
+    expect(args).toContain("--setting-sources");
+    expect(args).toContain("project,local");
+    expect(args).toContain("--strict-mcp-config");
   });
 
   it("writes scoped launch files below dataDir and removes them after use", async () => {

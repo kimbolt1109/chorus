@@ -20,6 +20,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { startsLean } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
@@ -294,6 +295,9 @@ export class ThreadSessionRunner {
         : { systemPromptAppend: teamOptions.systemPromptAppend }),
       ...(teamOptions?.mcpServers === undefined ? {} : { mcpServers: teamOptions.mcpServers }),
       ...(active.openAbort === null ? {} : { signal: active.openAbort.signal }),
+      ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
+        ? { lean: true }
+        : {}),
     };
 
     const session = await adapter.open(openOptions);

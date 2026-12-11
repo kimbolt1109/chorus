@@ -1,6 +1,6 @@
 {
   "name": "@chorus/server",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -16,6 +16,7 @@
     "test": "vitest run",
     "smoke:provider": "node tests/smoke/provider.mjs",
     "smoke:team": "node tests/smoke/teamLive.mjs",
+    "smoke:lean": "node tests/smoke/leanTeam.mjs",
     "lint": "eslint . && tsc --noEmit"
   },
   "devDependencies": {

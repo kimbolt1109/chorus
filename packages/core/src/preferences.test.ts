@@ -32,6 +32,7 @@ describe("PreferencesSchema", () => {
     expect(decoded.usageRetentionDays).toBe(92);
     expect(decoded.keybindings).toEqual({});
     expect(decoded.customPrices).toEqual({});
+    expect(decoded.leanTeamAgents).toBe(true);
   });
 
   it("keeps the persisted keybindings, prices and new preference values", () => {
@@ -67,6 +68,9 @@ describe("PreferencesPatchSchema", () => {
       sendKey: "mod-enter",
     });
     expect(PreferencesPatchSchema.parse({})).toEqual({});
+    expect(PreferencesPatchSchema.parse({ leanTeamAgents: false })).toEqual({
+      leanTeamAgents: false,
+    });
   });
 
   it("keeps the preferences.update params to the keys the caller sent", () => {

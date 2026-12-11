@@ -1,0 +1,123 @@
+# ADR 032: Memory, the usage summary, per-version prices, and what was left as it is
+
+Date: 2026-12-11
+Status: accepted.
+
+## Context
+
+0.2.6 measured what a live agent costs on this PC and lowered the memory the app and its agents
+hold (`docs/research/agent-memory-2026-12-11.md`). 0.2.7 is the last planned upgrade: it finishes
+the measured items, prices Claude models at the current list, and writes down every remaining
+item as decided or as the owner's. Every number below is from that research document or from the
+0.2.7 plan's measured table (`docs/superpowers/plans/2026-12-11-final-release-0.2.7.md`), and the
+source is named each time.
+
+## Decision
+
+- **A quiet thread rests and resumes.** A session that has been quiet for its performance
+  profile's idle time (5, 10 or 30 minutes) has its process closed and reopens on the next
+  message. Measured through the built server, resting one thread dropped the server tree from
+  1,033 MB in 19 processes to 159 MB in 3, and the next turn's cache read was identical rested
+  and not rested (40,826 tokens), so resting costs no cache reads
+  (`docs/research/agent-memory-2026-12-11.md`, "Resting a thread").
+- **A team worker rests while its work is reviewed.** The worker's thread and bridge token stay,
+  so a send-back reopens the same thread with resume; only the process goes away.
+- **Quota is read when it can have changed.** A read starts a CLI process, so the poll reads a
+  tool only when it was never read, ten idle minutes passed, a turn settled after the last read,
+  or a window reset since. Before this, the poll read every enabled tool every 60 s (12 starts
+  per tool in 12 minutes, 1,440 a day, from the code); after it, a 12-minute sample saw 2
+  `claude.exe` starts and 1 `codex.exe` start
+  (`docs/research/agent-memory-2026-12-11.md`, "Quota reads, before and after"). Two reset times
+  within 60 s are the same reset (`RESET_DRIFT_MS` in `quotaWindows.ts`), because a tool's own
+  clock jitters when a 0%-used window rolls forward.
+- **A team run caps its agents by free memory.** One live agent is budgeted at 700 MB (the
+  largest full session measured at rest, Claude Code at 691 MB in 17 processes, rounded up) and
+  1,500 MB is reserved for the app and everything else, so a run starts fewer agents in parallel
+  when memory is short, never below one
+  (`docs/research/agent-memory-2026-12-11.md`, opening table and derived figures;
+  `memoryCap.ts`).
+- **The hidden window lowers its memory target.** Closing the window to the tray sets WebView2's
+  memory target to Low and showing it restores Normal. On the installed 0.2.6, hiding for 60 s
+  dropped the working set from 513 MB to 153 MB while the process stayed at about 380 MB private
+  (`docs/research/agent-memory-2026-12-11.md`, "The installed 0.2.6 build").
+- **Team agents other than the Conductor start lean behind one switch.** With `Lean team agents`
+  on (the default), worker, reviewer, judge, resolver and fixer sessions on Claude Code start
+  with only project and local settings and an explicit MCP config, so the team bridge still
+  works. At rest a full Claude Code session measured 691 MB in 17 processes and a lean one
+  178 MB in 1, a saving of 513 MB and 16 processes per agent, and a cold first turn saved 32,191
+  cache-write tokens lean
+  (`docs/research/agent-memory-2026-12-11.md`, opening table and "Lean first turns"). A real lean
+  team run was not measured for this release: `smoke:lean` exited `claude_unavailable` on
+  2026-12-11 with Claude Code's busiest quota window at 97% used (99% on a second attempt the
+  same evening), before any prompt was sent, so the owner's rerun entry is in
+  `HUMAN_WORK_LIST.md`. The per-role lean flags are proven by integration tests with the Replay
+  adapter (Task 1 of the 0.2.7 plan).
+- **The usage summary is reused until an input changes or 10 minutes pass.** `usage.summary`
+  reloads every stored row (110,995 rows in the before measurement) when its inputs change: the
+  local day, a store version raised by the writers of `external_usage`, `usage_records` and
+  `provider_sessions`, the custom prices, the projects, the last-read times, the scan state and
+  the Claude lifetime and Codex thread reads. Until then, and for at most 10 minutes
+  (`USAGE_SUMMARY_MAX_AGE_MS`, the scan interval), a repeat request returns the stored summary.
+  Measured with `scripts/measure-usage-summary.mjs`, the repeated `7d` call went from 1,189 ms
+  to 4 ms with no heap growth, and no total changed
+  (`docs/research/agent-memory-2026-12-11.md`, "The usage summary, before and after").
+- **Claude models are priced per version from the 2026-12-11 list.** Each Claude version has its
+  own entry from Anthropic's price list of 2026-12-11, cache write at the 5-minute rate, with
+  Haiku 5.5's long-prompt tier over 100,000 prompt tokens (0.10/0.50 per million input/output at
+  or under, 0.50/2.50 over). Every Opus was previously priced at the retired $15/$75 and every
+  Sonnet at $3/$15, so the Usage page's dollar values went down: Opus 5.5 is 4/20 and Sonnet 5.5
+  is 2/10. The GPT and Gemini models in the owner's records were priced the same day from their
+  vendors' own pages (OpenAI's Standard short-context rates and Google's Paid Standard rates,
+  fetched 2026-12-11; see `modelPricing.ts`). A version no entry matches is unpriced, never
+  priced as a neighbour.
+
+## Left as it is
+
+One entry per remaining item, with its reason.
+
+- **Lean chosen per task by the Conductor: not built.** The Conductor cannot see the owner's
+  hooks, plugins or MCP servers, so its choice would be a guess, and a rule safe enough to bound
+  it (research and docs tasks only) saves nothing on a run of implement tasks.
+- **Lean per session for Codex: not built.** Codex at rest measured 24 MB in 1 process
+  (`docs/research/agent-memory-2026-12-11.md`, opening table), and its lean setting is wired per
+  tool, not per session.
+- **The Conductor stays full.** It is one process per run, and its plan decides the run's
+  quality.
+- **More than 40 source files over the roughly 400-line guide: not split.** Splitting working
+  files for a line count risks regressions and helps no user.
+- **The first summary after a change still loads every row.** About 58% of a summary call is
+  loading rows from SQLite (0.7 to 2.2 s and 130 to 195 MB heap on 108,823 rows, in the 0.2.7
+  plan's measured table). Loading fewer rows, totals in SQL or a worker thread would each change
+  logic whose totals are verified, or the packaging.
+- **The server peaks near 610 MB in its first 20 s after launch: explained, left.** The peak is
+  the first scan plus the one summary the Today page asks for; at rest the installed server
+  measured 82 to 101 MB over 10 minutes including a periodic scan (0.2.7 plan's measured table).
+- **The save check cannot see an edit made in the same millisecond as the file's last write:
+  accepted.** That is the usual limit of a check by modified time.
+- **Cost per passed task: traced, not built.** The join from a task to its tokens exists through
+  the session ledger and is traced in the research document ("Cost per passed task"); nobody
+  asked for the feature.
+- **A failed quota read is retried after 10 minutes or after the next turn: accepted.** The next
+  turn or a manual read refreshes it sooner.
+- **How much of the hidden-window saving is the memory target: not measured.** Separating it
+  would need a 0.2.3 control installed again.
+- **Team worktrees live under the data folder, so agents read instruction files in the folders
+  above it: the product does not move worktrees.** The file concerned is the owner's; see
+  `HUMAN_WORK_LIST.md`.
+- **Built-in prices that step 7 of Task 4 could not verify, by name:** `gemini-3.5-flash`, which
+  is not on Google's price page (only Gemini 3.5 Flash-Lite is), so the generic Gemini entry
+  still prices it unverified; OpenAI's long-context rates (over 272K tokens), which a single
+  price per model does not express, so the Standard short-context rate is used; and every other
+  GPT or Gemini model the generic entries match but the vendors' pages fetched on 2026-12-11 do
+  not list.
+
+## Consequences
+
+The owner will notice lower dollar values on the Usage page (every Opus and Sonnet repriced to
+its own version), a **Lean team agents** switch in Settings where team defaults live, team
+agents on Claude Code starting without the owner's own hooks, plugins and MCP servers (the
+Conductor and the owner's own threads keep them), and a Usage page that answers a repeat request
+in milliseconds until something changes. A future model version the table does not know shows as
+unpriced until a price is set for it. One real lean team run and the tray-restored streaming
+check still need the owner's quota window and a quit from the tray to run; both are listed in
+`HUMAN_WORK_LIST.md`, and neither blocks this release.

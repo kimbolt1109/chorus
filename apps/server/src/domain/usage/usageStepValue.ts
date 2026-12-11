@@ -33,7 +33,12 @@ export function valueStep(
     // OpenCode records a cost of 0 on every message here, so only a positive cost is trusted.
     valueUsd = reportedCostUsd;
   } else {
-    const price = findModelPrice(model, PRICE_KIND[source], customPrices);
+    const price = findModelPrice(
+      model,
+      PRICE_KIND[source],
+      customPrices,
+      counts.input + counts.cacheRead + counts.cacheWrite,
+    );
     if (price !== null) {
       valueUsd =
         (counts.input * price.inputPerMillion +

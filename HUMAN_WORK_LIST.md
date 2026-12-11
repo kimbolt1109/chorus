@@ -1,18 +1,27 @@
 # Checks that need the owner's account or device
 
-- **A thread still streams after the window comes back from the tray (your install).** Wave 3's
-  Task 15 lowers the WebView2 memory target while the window is hidden. Measured on the
-  installed 0.2.6 on 2026-12-11 (`docs/research/agent-memory-2026-12-11.md`): hiding for 60 s
-  dropped the working set from 513 to 153 MB, and showing it again worked. Not checked: that a
-  thread streams after that, and a 0.2.3 control for how much of the drop is the memory target
-  and how much is Windows trimming a hidden window anyway. Close to the tray, reopen, send a
-  message in a Replay thread and see it stream.
-- **Whether team agents run lean (your decision).** Measured 2026-12-11
-  (`docs/research/agent-memory-2026-12-11.md`): lean saves 513 MB and 16 processes per Claude
-  Code agent at rest and about 32,000 cache-write tokens on its first turn, and the team bridge
-  MCP still works lean by construction. It also removes your user hooks, plugins and MCP
-  servers from worker sessions. Nothing was changed; say the word and team agents can start lean.
+- **A file in your home folder is read by every team agent.** `%USERPROFILE%\CLAUDE.md` is a
+  Ruflo (claude-flow) configuration dated 2026-06-23. Claude Code reads instruction files in the
+  folders above its working folder, and Uriel's team worktrees are under `%APPDATA%\chorus`, so
+  every team agent reads it, lean or not. It tells agents to start swarms of up to 8 background
+  agents. If you do not use Ruflo: `Rename-Item "$env:USERPROFILE\CLAUDE.md" CLAUDE.ruflo.md`.
+  Uriel never touches that file.
+- **Old git worktrees in this repo.** `git worktree list` shows the ones under `.worktrees/`
+  and `.claude/worktrees/` from earlier builds. To remove one whose work is merged: check
+  `git -C <path> status --porcelain` prints nothing, then `git worktree remove <path>` (its
+  branch is kept). The ones under your Orca workspaces are yours and in use.
+- **Run the lean team smoke when Claude Code is under its limit.** On 2026-12-11 the probe
+  reported Claude Code signed in with its busiest quota window at 97% used (99% on a second
+  attempt that evening), so `pnpm --filter @chorus/server run smoke:lean` exited with
+  `claude_unavailable` before sending any prompt. Run `pnpm --filter @chorus/server run smoke:lean` when Claude Code is signed in
+  and under its limit; expected `ok: true` (both team runs completed, the lean-on run used lean
+  worker processes and a full Conductor, and the lean-off run used no lean processes).
 
+- **Quit Uriel from the tray and run the shell smoke (your install).** The check "a thread
+  streams after the window comes back from the tray" is written in
+  `apps/shell/tests/smoke/shell.mjs` (Task 5 of the 0.2.7 plan) but was not run on 2026-12-11
+  because Uriel was running and must never be stopped by an agent. Quit Uriel from the tray,
+  run `pnpm --filter @chorus/shell run test:smoke`, expect every check ok.
 - **Team live check (two real providers).** Still blocked on 2026-12-09: Uriel's usage panel
   showed Codex at 100% of its weekly window, and Antigravity reports no Plan mode (Uriel does not
   claim a read-only guarantee agy does not provide). OpenCode now offers a read-only `plan` mode

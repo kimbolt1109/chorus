@@ -11,7 +11,8 @@ import type { ClaudeLifetimePort } from "@/domain/usage/claudeLifetime.js";
 import type { CodexThreadTotalsPort } from "@/domain/usage/codexThreadTotals.js";
 import type { ExternalUsageSource } from "@/domain/usage/externalUsage.js";
 import type { UsageScanReport } from "@/domain/usage/externalUsageScanner.js";
-import { summarizeUsage } from "@/domain/usage/usageSummary.js";
+import { UsageSummaryMemo } from "@/domain/usage/usageSummaryMemo.js";
+import { localDay, summarizeUsage } from "@/domain/usage/usageSummary.js";
 import type {
   ProviderSessionLedgerPort,
   ProviderSessionNote,
@@ -32,6 +33,7 @@ export type UsageSummaryStore = Pick<
   | "listProjects"
   | "listProviderSessionIds"
   | "earliestProviderSessionAt"
+  | "usageDataVersion"
 >;
 
 export interface UsageSummaryServiceDeps {
@@ -59,6 +61,7 @@ export class UsageSummaryService implements UsageSummaryServicePort {
   private lastFinishedAt: string | null = null;
   private readonly lastReadAt: Partial<Record<ExternalUsageSource, string>> = {};
   private timer: NodeJS.Timeout | null = null;
+  private readonly memo = new UsageSummaryMemo();
   /** Bumped by `start` and `stop`, so a pass that ends after either one does not re-arm a timer. */
   private generation = 0;
 
@@ -68,9 +71,29 @@ export class UsageSummaryService implements UsageSummaryServicePort {
 
   summary(params: { range: UsageSummaryRange }): UsageSummary {
     const { store } = this.deps;
-    return summarizeUsage({
+    const now = this.deps.now();
+    const customPrices = this.deps.getPreferences().customPrices;
+    const projects = store.listProjects().map(({ id, path }) => ({ id, path }));
+    const lastReadAt = { ...this.lastReadAt };
+    const scan = this.scanState();
+    const lifetime = this.deps.claudeLifetime?.read() ?? null;
+    const codexThreads = this.deps.codexThreads?.read() ?? null;
+    const inputsKey = JSON.stringify([
+      localDay(now),
+      store.usageDataVersion(),
+      customPrices,
+      projects,
+      lastReadAt,
+      scan,
+      lifetime,
+      codexThreads,
+    ]);
+    const nowMs = now.getTime();
+    const reused = this.memo.read(params.range, inputsKey, nowMs);
+    if (reused !== null) return reused;
+    const summary = summarizeUsage({
       range: params.range,
-      now: this.deps.now(),
+      now,
       rows: store.listExternalUsage(null),
       chorusRecords: store.listUsageRecords(FROM_THE_START),
       chorusSessionIds: {
@@ -79,13 +102,15 @@ export class UsageSummaryService implements UsageSummaryServicePort {
         opencode: new Set(store.listProviderSessionIds("opencode")),
       },
       ledgerSince: store.earliestProviderSessionAt(),
-      customPrices: this.deps.getPreferences().customPrices,
-      projects: store.listProjects().map(({ id, path }) => ({ id, path })),
-      lastReadAt: { ...this.lastReadAt },
-      scan: this.scanState(),
-      lifetime: this.deps.claudeLifetime?.read() ?? null,
-      codexThreads: this.deps.codexThreads?.read() ?? null,
+      customPrices,
+      projects,
+      lastReadAt,
+      scan,
+      lifetime,
+      codexThreads,
     });
+    this.memo.write(params.range, inputsKey, nowMs, summary);
+    return summary;
   }
 
   /** One scan; a call made while a scan runs waits for that scan and shares its outcome. */

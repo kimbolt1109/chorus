@@ -326,7 +326,7 @@ describe("summarizeUsage amounts and value", () => {
       }),
     );
 
-    expect(summary.totals.valueUsd).toBeCloseTo(1.25, 10);
+    expect(summary.totals.valueUsd).toBeCloseTo(2, 10);
     expect(summary.unpricedModels).toEqual([]);
   });
 

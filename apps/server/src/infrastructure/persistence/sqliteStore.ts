@@ -75,6 +75,7 @@ function configure(db: DatabaseSync, path: string): void {
 
 class SqliteStore extends SqliteUsageReader implements Store {
   private readonly writer: SqliteWriter;
+  private usageVersion = 0;
 
   constructor(
     private readonly db: DatabaseSync,
@@ -83,7 +84,13 @@ class SqliteStore extends SqliteUsageReader implements Store {
     private readonly clock: () => string,
   ) {
     super(statements, feed);
-    this.writer = new SqliteWriter(statements, feed);
+    this.writer = new SqliteWriter(statements, feed, () => {
+      this.usageVersion += 1;
+    });
+  }
+
+  usageDataVersion(): number {
+    return this.usageVersion;
   }
 
   transaction<T>(fn: (tx: StoreWriter) => T): T {
@@ -112,6 +119,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
     this.atomically(() => {
       for (const row of rows) writeExternalUsageRow(this.statements, row);
     });
+    this.usageVersion += 1;
   }
 
   listExternalUsage(sinceIso: string | null): ExternalUsageRow[] {
@@ -128,6 +136,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
 
   recordProviderSession(entry: ProviderSessionEntry): void {
     writeProviderSession(this.statements, entry);
+    this.usageVersion += 1;
   }
 
   listProviderSessionIds(source: ExternalUsageSource): string[] {

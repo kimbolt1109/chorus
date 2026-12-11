@@ -181,6 +181,13 @@ function isNative(path: string, windows: boolean): boolean {
   }
 }
 
+export function isLeanSession(
+  profileLean: boolean,
+  options: Pick<OpenSessionOptions, "lean">,
+): boolean {
+  return profileLean || options.lean === true;
+}
+
 export function permissionMode(mode: PermissionMode): string {
   return PERMISSION_MODES[mode];
 }

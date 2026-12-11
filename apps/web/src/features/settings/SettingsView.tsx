@@ -279,6 +279,10 @@ export function SettingsView({ section }: { section?: string }) {
                       defaults={preferences.teamDefaults}
                       providers={providers}
                       busy={busy}
+                      leanTeamAgents={preferences.leanTeamAgents}
+                      onLeanChange={(leanTeamAgents) =>
+                        save({ leanTeamAgents }, "Could not save lean team agents")
+                      }
                       onSave={(teamDefaults) =>
                         save(
                           { teamDefaults },
