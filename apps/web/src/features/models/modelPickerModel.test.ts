@@ -1,9 +1,11 @@
-import type { ModelUse, RecentModel } from "@chorus/core";
+import type { ModelUse, ProviderEntry, RecentModel } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { fuzzyMatch } from "./fuzzyMatch";
 import { bigCatalogue, demoProvider, demoProviders } from "./modelPicker.fixtures";
 import {
+  listCheckingTools,
+  listOffTools,
   listPickerModels,
   modelKey,
   nextEffort,
@@ -350,5 +352,62 @@ describe("effort helpers", () => {
   it("selects the model alone when no effort applies", () => {
     expect(selectionFor(claude, undefined)).toEqual({ model: "opus-5.5" });
     expect(selectionFor(claude, "max")).toEqual({ model: "opus-5.5", effort: "max" });
+  });
+});
+
+describe("tools that are turned off or still being checked", () => {
+  const off = (id: string): ProviderEntry => {
+    const entry = demoProvider(id);
+    return { ...entry, profile: { ...entry.profile, enabled: false } };
+  };
+  const unchecked = (id: string): ProviderEntry => ({ ...demoProvider(id), status: null });
+  const replayOff: ProviderEntry = {
+    ...off("claude"),
+    profile: { ...off("claude").profile, id: "replay", kind: "replay", label: "Replay (dev)" },
+  };
+
+  it("lists a turned-off tool, never the Replay test tool, and only among the allowed tools", () => {
+    const providers = [demoProvider("claude"), off("opencode"), replayOff];
+    expect(listOffTools(providers).map((profile) => profile.label)).toEqual(["OpenCode"]);
+    expect(listOffTools(providers, ["claude"])).toEqual([]);
+    expect(listOffTools(undefined)).toEqual([]);
+  });
+
+  it("lists a tool that is on but has not been checked yet", () => {
+    const providers = [demoProvider("claude"), unchecked("opencode"), off("codex")];
+    expect(listCheckingTools(providers).map((profile) => profile.label)).toEqual(["OpenCode"]);
+    expect(listCheckingTools(providers, ["claude"])).toEqual([]);
+  });
+
+  it("ends the list with the tools still being checked, then the turned-off ones", () => {
+    const rows = buildPickerRows(
+      input(listPickerModels([demoProvider("claude")]), {
+        checkingTools: [demoProvider("codex").profile],
+        offTools: [off("opencode").profile],
+      }),
+    );
+    expect(labels(rows).slice(-3)).toEqual([
+      "note:Checking Codex for its models…",
+      "heading:Turned off",
+      "off:OpenCode",
+    ]);
+    expect(rows.filter(isNavigableRow).at(-1)?.kind).toBe("off");
+  });
+
+  it("shows only the turned-off tools when no tool lists a model", () => {
+    const rows = buildPickerRows(input([], { offTools: [off("opencode").profile] }));
+    expect(labels(rows)).toEqual(["heading:Turned off", "off:OpenCode"]);
+  });
+
+  it("finds a turned-off tool when its name is searched, and leaves it out otherwise", () => {
+    const models = listPickerModels([demoProvider("claude")]);
+    const offTools = [off("opencode").profile];
+    expect(labels(buildPickerRows(input(models, { query: "opencode", offTools })))).toEqual([
+      "heading:Turned off",
+      "off:OpenCode",
+    ]);
+    expect(labels(buildPickerRows(input(models, { query: "opus", offTools })))).not.toContain(
+      "off:OpenCode",
+    );
   });
 });

@@ -1,10 +1,17 @@
-import { DEFAULT_PREFERENCES, type ModelSelection, type Preferences } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  type ModelSelection,
+  type Preferences,
+  type ProviderEntry,
+} from "@chorus/core";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useMemo, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PreferencesContext } from "@/features/sync/usePreferences";
+import { RpcContext } from "@/features/sync/useRpc";
+import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { ModelPicker } from "./ModelPicker";
@@ -393,5 +400,125 @@ describe("ModelPicker", () => {
     const text = screen.getByRole("listbox", { name: "Models" }).textContent ?? "";
     expect(text).toContain("gpt-6.2-sol");
     expect(text).not.toContain("opus-5.5");
+  });
+
+  it("points to Settings for a turned-off tool when it cannot turn it on itself", async () => {
+    const { open } = mount({ providers: withOpenCode({ enabled: false }) });
+    await open();
+    const row = screen.getByRole("option", { name: /OpenCode is turned off/ });
+    expect(row.textContent).toContain("Turn it on in Settings, Providers");
+    expect(within(row).queryByRole("button", { name: "Turn on OpenCode" })).toBeNull();
+  });
+});
+
+function withOpenCode(change: { enabled: boolean; checked?: boolean }): ProviderEntry[] {
+  return demoProviders().map((entry) =>
+    entry.profile.id !== "opencode"
+      ? entry
+      : {
+          ...entry,
+          profile: { ...entry.profile, enabled: change.enabled },
+          status: change.checked === false ? null : entry.status,
+        },
+  );
+}
+
+describe("ModelPicker with OpenCode turned off", () => {
+  function mountWithServer(start: ProviderEntry[], failSave = false) {
+    const calls: { method: string; params: unknown }[] = [];
+    const client = {
+      call: vi.fn(async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        if (failSave) throw new Error("The server is offline");
+        return {};
+      }),
+    } as unknown as RpcClient;
+    const control: { setProviders(next: ProviderEntry[]): void } = {
+      setProviders: () => undefined,
+    };
+
+    function Harness() {
+      const [providers, setProviders] = useState(start);
+      control.setProviders = setProviders;
+      const preferences = useMemo(
+        () => ({
+          preferences: DEFAULT_PREFERENCES,
+          ready: true,
+          error: null,
+          reload: async () => undefined,
+          updatePreferences: async () => DEFAULT_PREFERENCES,
+        }),
+        [],
+      );
+      const rpc = useMemo(() => ({ client, stores: {} as never }), []);
+      return (
+        <RpcContext value={rpc}>
+          <PreferencesContext value={preferences}>
+            <ToastProvider>
+              <ModelPicker
+                providers={providers}
+                value={null}
+                onSelect={() => undefined}
+                trigger={(props) => (
+                  <button type="button" {...props}>
+                    Pick a model
+                  </button>
+                )}
+              />
+            </ToastProvider>
+          </PreferencesContext>
+        </RpcContext>
+      );
+    }
+
+    render(<Harness />);
+    const user = userEvent.setup();
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: "Pick a model" }));
+      return screen.getByRole("combobox", { name: "Search models" }) as HTMLInputElement;
+    };
+    return { calls, control, user, open };
+  }
+
+  const listText = () => screen.getByRole("listbox", { name: "Models" }).textContent ?? "";
+
+  it("lists OpenCode as turned off, turns it on, then shows its models once it is checked", async () => {
+    const { calls, control, user, open } = mountWithServer(withOpenCode({ enabled: false }));
+    await open();
+    expect(listText()).toContain("Turned off");
+    expect(listText()).not.toContain("muse-ember-1.1-free");
+
+    await user.click(screen.getByRole("button", { name: "Turn on OpenCode" }));
+    const opencode = demoProviders().find((entry) => entry.profile.id === "opencode");
+    expect(calls).toEqual([
+      {
+        method: "providers.saveProfile",
+        params: { profile: { ...opencode?.profile, enabled: true } },
+      },
+    ]);
+
+    act(() => control.setProviders(withOpenCode({ enabled: true, checked: false })));
+    expect(listText()).toContain("Checking OpenCode for its models…");
+    expect(listText()).not.toContain("Turned off");
+
+    act(() => control.setProviders(withOpenCode({ enabled: true })));
+    expect(listText()).toContain("muse-ember-1.1-free");
+    expect(listText()).not.toContain("Checking OpenCode");
+  });
+
+  it("turns the active turned-off tool on with Enter", async () => {
+    const { calls, user, open } = mountWithServer(withOpenCode({ enabled: false }));
+    await user.type(await open(), "opencode");
+    await user.keyboard("{Enter}");
+    expect(calls.map((call) => call.method)).toEqual(["providers.saveProfile"]);
+  });
+
+  it("says so when a tool could not be turned on", async () => {
+    const { user, open } = mountWithServer(withOpenCode({ enabled: false }), true);
+    await open();
+    await user.click(screen.getByRole("button", { name: "Turn on OpenCode" }));
+    expect(
+      await screen.findByText("Could not turn on OpenCode: The server is offline"),
+    ).toBeTruthy();
   });
 });
