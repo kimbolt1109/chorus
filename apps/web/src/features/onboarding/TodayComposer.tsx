@@ -1,13 +1,20 @@
 import type { ShellSnapshot } from "@chorus/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
+import { NewCouncilSheet } from "@/features/council/NewCouncilSheet";
+import { initialCouncilSeats } from "@/features/council/councilSeats";
+import { councilSeatsBlocker, councilSummary } from "@/features/council/councilStart";
+import { useRecentCouncils } from "@/features/council/useRecentCouncils";
 import { ModelPicker } from "@/features/models/ModelPicker";
 import { Link } from "@/features/routing/Link";
 import { navigate } from "@/features/routing/routes";
 import { RailIcon } from "@/features/shell/RailIcon";
+import { useOpenNewTeamRun } from "@/features/shell/creation/useNewTeamRunOpener";
 import { GroupVoice, Voice } from "@/features/shell/Voice";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
+import { initialTeamSetup } from "@/features/team-setup/teamSetupDefaults";
+import { teamSetupBlocker, teamSummary } from "@/features/team-setup/teamSetupReadiness";
 import { modelDisplayName } from "@/features/thread/composerMenus";
 import { platformModifier } from "@/lib/keyboard";
 import { ariaKeyShortcuts } from "@/lib/keybindings";
@@ -20,7 +27,6 @@ import {
   type ModelChoice,
   type TodayMode,
 } from "./todayComposerModel";
-import { groupRows, groupSub, pickGroupRow } from "./todayGroups";
 import { councilRequest, soloRequest, teamRequest } from "./todayRequests";
 import { TodayPicker, type PickerOption } from "./TodayPicker";
 import "./TodayComposer.css";
@@ -32,8 +38,9 @@ const SCRATCH = "";
 
 /**
  * Today's one composer: write the request, choose how it runs (Solo, Council or Team), what runs
- * it and where, and Send starts it and opens it. There is no dialog; the New thread dialog stays
- * one click away under "More options" for a worktree or a branch.
+ * it and where, and Send starts it and opens it. A council sits the last council's seats and a
+ * team run uses the last run's team; their pill opens the full setup to change who takes part.
+ * The New thread dialog stays one click away under "More options" for a worktree or a branch.
  */
 export function TodayComposer({
   shell,
@@ -51,7 +58,7 @@ export function TodayComposer({
   const [mode, setMode] = useState<TodayMode>("solo");
   const [text, setText] = useState("");
   const [modelChoice, setModelChoice] = useState<ModelChoice | null>(null);
-  const [groupChoice, setGroupChoice] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [projectChoice, setProjectChoice] = useState<string | null | undefined>(undefined);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,12 +70,25 @@ export function TodayComposer({
   const entry = providers.find(({ profile }) => profile.id === choice?.profileId);
   const permission = soloPermissionMode(entry, project, preferences.defaultMode);
   const grouped = mode === "solo" ? null : mode;
-  const rows = useMemo(
-    () => (grouped === null ? [] : groupRows(preferences.groups, grouped, providers)),
-    [grouped, preferences.groups, providers],
+  const openTeamRun = useOpenNewTeamRun();
+  const recentCouncils = useRecentCouncils();
+  const teamSetup = useMemo(
+    () =>
+      initialTeamSetup({
+        teamRuns: shell.teamRuns,
+        teamDefaults: preferences.teamDefaults,
+        providers,
+      }),
+    [shell.teamRuns, preferences.teamDefaults, providers],
   );
-  const row = pickGroupRow(rows, preferences.defaultGroupId, groupChoice);
-  const noGroups = grouped !== null && preferences.groups.length === 0;
+  const councilSeats = useMemo(
+    () => initialCouncilSeats(recentCouncils ?? [], providers),
+    [recentCouncils, providers],
+  );
+  const setupSummary =
+    grouped === "team"
+      ? teamSummary(teamSetup, providers)
+      : councilSummary(councilSeats, providers);
 
   const blocker = sendBlocker();
   const body = text.trim();
@@ -94,11 +114,25 @@ export function TodayComposer({
         ? "Turn on a tool in Settings to start a thread."
         : null;
     }
-    if (mode === "team" && project === null) return "A team run needs a project. Add one first.";
-    if (!noGroups && row === undefined) {
-      return `No saved group can run a ${mode} right now. Open the group list to see why.`;
+    if (mode === "team") {
+      if (project === null) return "A team run needs a project. Add one first.";
+      const problem = teamSetupBlocker(teamSetup, providers);
+      return problem === null ? null : `${problem} Change the team to start.`;
     }
-    return null;
+    const problem = councilSeatsBlocker(councilSeats, "council", providers);
+    return problem === null ? null : `${problem} Change the seats to start.`;
+  }
+
+  function changeSetup() {
+    if (grouped === "council") {
+      setSheetOpen(true);
+      return;
+    }
+    openTeamRun?.({
+      projectId: project?.id,
+      goal: text.trim() === "" ? undefined : text,
+      setup: teamSetup,
+    });
   }
 
   async function send() {
@@ -116,15 +150,13 @@ export function TodayComposer({
       } else if (mode === "council") {
         const council = await client.call(
           "councils.start",
-          councilRequest({ text, project, group: row?.group }),
+          councilRequest({ text, project, seats: councilSeats }),
         );
         navigate("/council/" + encodeURIComponent(council.id));
       } else {
-        if (project === null) return;
-        const run = await client.call(
-          "teams.create",
-          teamRequest({ text, project, group: row?.group }),
-        );
+        const request = project === null ? null : teamRequest({ text, project, setup: teamSetup });
+        if (request === null) return;
+        const run = await client.call("teams.create", request);
         navigate("/team/" + encodeURIComponent(run.id));
       }
       setText("");
@@ -162,13 +194,6 @@ export function TodayComposer({
     },
     ...projects.map(({ id, name, path }) => ({ id, title: name, sub: path })),
   ];
-  const groupOptions: PickerOption[] = rows.map((entryRow) => ({
-    id: entryRow.group.id,
-    title: entryRow.group.name,
-    sub: grouped === null ? undefined : groupSub(entryRow, grouped, providers),
-    disabled: !entryRow.ready,
-    mark: <GroupVoice icon={grouped === "team" ? "team" : "council"} size={18} />,
-  }));
   const modeLabel = TODAY_MODES.find(({ id }) => id === mode)?.label ?? "Solo";
   const projectName = project?.name ?? "Scratch";
 
@@ -178,7 +203,7 @@ export function TodayComposer({
         ref={input}
         className="today-composer__input"
         aria-label="What do you want done?"
-        aria-describedby={blocker === null && !noGroups ? undefined : noteId}
+        aria-describedby={blocker === null ? undefined : noteId}
         placeholder="Describe a task, ask a question, or set a goal for a team"
         rows={1}
         value={text}
@@ -222,17 +247,26 @@ export function TodayComposer({
             )}
           />
         ) : (
-          <TodayPicker
-            label="Group"
-            valueName={row?.group.name ?? "none"}
-            selectedId={row?.group.id ?? null}
-            options={groupOptions}
-            emptyText="No group is saved yet."
-            onSelect={setGroupChoice}
+          <button
+            type="button"
+            className="today-pill"
+            aria-label={
+              grouped === "team"
+                ? `Team: ${setupSummary}. Change the team`
+                : `Council: ${setupSummary}. Change the seats`
+            }
+            title={
+              grouped === "team"
+                ? "Choose who works on this run"
+                : "Choose who sits on this council"
+            }
+            disabled={grouped === "team" && openTeamRun === null}
+            onClick={changeSetup}
           >
             <GroupVoice icon={grouped === "team" ? "team" : "council"} size={18} />
-            {row?.group.name ?? (noGroups ? "No group" : "No group is ready")}
-          </TodayPicker>
+            {setupSummary}
+            <RailIcon name="chevron" small />
+          </button>
         )}
         <TodayPicker
           label="Project"
@@ -278,19 +312,18 @@ export function TodayComposer({
           {error}
         </p>
       )}
-      {blocker !== null ? (
+      {blocker !== null && (
         <p className="today-composer__note" id={noteId}>
           {blocker}
         </p>
-      ) : (
-        noGroups && (
-          <p className="today-composer__note" id={noteId}>
-            {mode === "team"
-              ? "No group is saved yet, so the team defaults apply. "
-              : "No group is saved yet, so the models that are available now answer. "}
-            <Link href="/settings/groups">Set one up in Settings → Groups</Link>
-          </p>
-        )
+      )}
+      {sheetOpen && (
+        <NewCouncilSheet
+          initialProjectId={project?.id ?? null}
+          initialQuestion={text}
+          initialSeats={councilSeats}
+          onClose={() => setSheetOpen(false)}
+        />
       )}
     </div>
   );

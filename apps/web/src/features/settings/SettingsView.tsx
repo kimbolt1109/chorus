@@ -12,41 +12,29 @@ import { useToast } from "@/ui/overlays/useToast";
 import { AboutSection } from "./AboutSection";
 import { AddProviderDialog } from "./AddProviderDialog";
 import { providersNeedAttention } from "./backendsModel";
-import { GrokBotSetting } from "./GrokBotSetting";
-import { GROUPS_DESCRIPTION, GroupsSection } from "./GroupsSection";
 import { KeybindingsSection } from "./KeybindingsSection";
 import { MaintenanceSection } from "./MaintenanceSection";
-import { PairingSection } from "./PairingSection";
+import { PhoneSection } from "./PhoneSection";
 import { PreferencesSection } from "./PreferencesSection";
 import { ProviderCard } from "./ProviderCard";
 import { ProvidersSection } from "./ProvidersSection";
-import { RoutingTableEditor } from "./RoutingTableEditor";
 import { preferencesPatch } from "./settingsModel";
 import { SettingsSection } from "./SettingsSection";
-import { TeamDefaults } from "./TeamDefaults";
 import { useBackends } from "./useBackends";
 import "./Settings.css";
 
-type SectionId =
-  | "providers"
-  | "groups"
-  | "routing"
-  | "team"
-  | "preferences"
-  | "keybindings"
-  | "remote"
-  | "maintenance"
-  | "about";
+type SectionId = "providers" | "preferences" | "keybindings" | "remote" | "maintenance" | "about";
 
-/** Nav order follows the prototype; Routing and Team defaults stay reachable after Groups. */
+/**
+ * Nav order follows the prototype. Teams and councils are set up when each one starts, so
+ * there is no Groups, Routing or Team defaults section. The phone keeps the "remote" id, so
+ * /settings/remote still opens it.
+ */
 const SECTIONS: readonly { id: SectionId; label: string }[] = [
   { id: "providers", label: "Providers and backends" },
-  { id: "groups", label: "Groups" },
-  { id: "routing", label: "Routing" },
-  { id: "team", label: "Team defaults" },
   { id: "preferences", label: "Appearance and behaviour" },
   { id: "keybindings", label: "Shortcuts" },
-  { id: "remote", label: "Remote access" },
+  { id: "remote", label: "Phone" },
   { id: "maintenance", label: "Data and maintenance" },
   { id: "about", label: "About and updates" },
 ];
@@ -144,8 +132,8 @@ export function SettingsView({ section }: { section?: string }) {
       await updatePreferences(patch);
       return null;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not update remote access.";
-      toast({ kind: "danger", title: "Could not save remote access", message });
+      const message = error instanceof Error ? error.message : "Could not change phone access.";
+      toast({ kind: "danger", title: "Could not change phone access", message });
       return message;
     } finally {
       setBusyCount((count) => Math.max(0, count - 1));
@@ -226,76 +214,6 @@ export function SettingsView({ section }: { section?: string }) {
                 )}
               </ProvidersSection>
 
-              {ready ? (
-                <GroupsSection
-                  preferences={preferences}
-                  providers={providers}
-                  busy={busy}
-                  sectionRef={setSectionRef("groups")}
-                  onSave={save}
-                />
-              ) : (
-                <SettingsSection
-                  id="groups"
-                  title="Groups"
-                  description={GROUPS_DESCRIPTION}
-                  sectionRef={setSectionRef("groups")}
-                >
-                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-                </SettingsSection>
-              )}
-
-              <SettingsSection
-                id="routing"
-                title="Routing"
-                description="For each tier, the first model with remaining quota and a free session slot wins. Reviewers use Plan mode on a different provider from the worker."
-                sectionRef={setSectionRef("routing")}
-              >
-                {!ready ? (
-                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-                ) : (
-                  <RoutingTableEditor
-                    defaults={preferences.teamDefaults}
-                    providers={providers}
-                    busy={busy}
-                    onSave={(teamDefaults) =>
-                      save({ teamDefaults }, "Could not save routing table", "Routing table saved")
-                    }
-                  />
-                )}
-              </SettingsSection>
-
-              <SettingsSection
-                id="team"
-                title="Team defaults"
-                description="Applied to every new team run. Individual runs can still override them at the plan gate."
-                sectionRef={setSectionRef("team")}
-              >
-                {!ready ? (
-                  <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
-                ) : (
-                  <div className="set-stack">
-                    <TeamDefaults
-                      defaults={preferences.teamDefaults}
-                      providers={providers}
-                      busy={busy}
-                      leanTeamAgents={preferences.leanTeamAgents}
-                      onLeanChange={(leanTeamAgents) =>
-                        save({ leanTeamAgents }, "Could not save lean team agents")
-                      }
-                      onSave={(teamDefaults) =>
-                        save(
-                          { teamDefaults },
-                          "Could not save team defaults",
-                          "Team defaults saved",
-                        )
-                      }
-                    />
-                    <GrokBotSetting />
-                  </div>
-                )}
-              </SettingsSection>
-
               <SettingsSection
                 id="preferences"
                 title="Appearance and behaviour"
@@ -328,14 +246,14 @@ export function SettingsView({ section }: { section?: string }) {
 
               <SettingsSection
                 id="remote"
-                title="Remote access"
-                description="Off by default. Turn it on to reach Uriel from a phone or another device over LAN or Tailscale."
+                title="Phone"
+                description="Use Uriel from your phone on the same Wi-Fi. Phone access stays off until you connect one."
                 sectionRef={setSectionRef("remote")}
               >
                 {!ready ? (
                   <PreferencesPlaceholder error={prefsError} onRetry={loadPreferences} />
                 ) : (
-                  <PairingSection
+                  <PhoneSection
                     remote={preferences.remote}
                     savingRemote={busy}
                     onSaveRemote={saveRemote}

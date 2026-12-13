@@ -6,7 +6,6 @@ import {
   offeredModes,
   preferencesPatch,
   providerHealth,
-  routingQuotaWarnings,
   validateIntInRange,
   vendorSummary,
   withProfilePatch,
@@ -214,7 +213,7 @@ describe("withProfilePatch", () => {
   });
 });
 
-describe("validateIntInRange and routingQuotaWarnings", () => {
+describe("validateIntInRange", () => {
   it("validates integer drafts against inclusive bounds without silent clamping", () => {
     expect(validateIntInRange("80", 0, 100, "Pass score")).toEqual({ ok: true, value: 80 });
     expect(validateIntInRange("", 0, 100, "Pass score").ok).toBe(false);
@@ -222,19 +221,5 @@ describe("validateIntInRange and routingQuotaWarnings", () => {
     expect(validateIntInRange("101", 0, 100, "Pass score").ok).toBe(false);
     expect(validateIntInRange("0", 1, 65535, "Port").ok).toBe(false);
     expect(validateIntInRange("4317", 1, 65535, "Port")).toEqual({ ok: true, value: 4317 });
-  });
-
-  it("warns when an enabled provider is near or above the usage cutoff", () => {
-    const entry = anEntry({
-      quota: {
-        profileId: "claude",
-        windows: [{ id: "w", label: "5h window", usedPercent: 84, resetsAt: null, pool: null }],
-        readAt: "2026-12-06T12:00:00.000Z",
-        source: "cli-call",
-      },
-    });
-    expect(routingQuotaWarnings([entry], 85)[0]).toContain("84%");
-    expect(routingQuotaWarnings([entry], 80)[0]).toContain("skip it");
-    expect(routingQuotaWarnings([entry], 95)).toEqual([]);
   });
 });

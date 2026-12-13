@@ -69,6 +69,37 @@ export function listPickerModels(
   return models;
 }
 
+/** The Replay test tool never earns a row of its own: it only answers scripted turns. */
+function offersRealModels(entry: ProviderEntry): boolean {
+  return entry.profile.kind !== "replay";
+}
+
+function allowed(entry: ProviderEntry, profileIds: readonly string[] | undefined): boolean {
+  return profileIds === undefined || profileIds.includes(entry.profile.id);
+}
+
+/** Tools that are turned off, so their models are hidden until the owner turns them on. */
+export function listOffTools(
+  providers: readonly ProviderEntry[] | undefined,
+  profileIds?: readonly string[],
+): ProviderProfile[] {
+  return (providers ?? [])
+    .filter((entry) => !entry.profile.enabled && offersRealModels(entry))
+    .filter((entry) => allowed(entry, profileIds))
+    .map((entry) => entry.profile);
+}
+
+/** Tools that are on but have not answered a check yet, so their models are still on the way. */
+export function listCheckingTools(
+  providers: readonly ProviderEntry[] | undefined,
+  profileIds?: readonly string[],
+): ProviderProfile[] {
+  return (providers ?? [])
+    .filter((entry) => entry.profile.enabled && entry.status === null && offersRealModels(entry))
+    .filter((entry) => allowed(entry, profileIds))
+    .map((entry) => entry.profile);
+}
+
 /** The effort a row starts on: the current one on the current model, else the model's own default. */
 export function startingEffort(
   model: PickerModel,

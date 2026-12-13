@@ -9,6 +9,65 @@ import type { PickerRow } from "./modelPickerRows";
 type ModelRowData = Extract<PickerRow, { kind: "model" }>;
 type ToggleRowData = Extract<PickerRow, { kind: "toggle" }>;
 type HeadingRowData = Extract<PickerRow, { kind: "heading" }>;
+type OffRowData = Extract<PickerRow, { kind: "off" }>;
+
+/** A tool that is turned off: one press turns it on, and its models follow once it is checked. */
+export function OffToolRow({
+  row,
+  id,
+  active,
+  canTurnOn,
+  busy,
+  onHover,
+  onActivate,
+}: {
+  row: OffRowData;
+  id: string;
+  active: boolean;
+  /** False where no server is connected: the row then says where to turn it on. */
+  canTurnOn: boolean;
+  busy: boolean;
+  onHover(): void;
+  onActivate(): void;
+}) {
+  const where = canTurnOn ? "Press Enter to turn it on." : "Turn it on in Settings, Providers.";
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={false}
+      aria-disabled={canTurnOn ? undefined : true}
+      aria-label={`${row.label} is turned off, so its models are hidden. ${where}`}
+      className="model-picker__row model-picker__row--off"
+      data-active={active || undefined}
+      onMouseMove={onHover}
+      onClick={canTurnOn ? onActivate : undefined}
+    >
+      <Voice profile={row.profile} size={18} />
+      <span className="model-picker__text">
+        <span className="model-picker__title">{row.label}</span>
+        <span className="model-picker__sub">
+          {canTurnOn ? "Turned off, so its models are hidden" : "Turn it on in Settings, Providers"}
+        </span>
+      </span>
+      {canTurnOn && (
+        <button
+          type="button"
+          tabIndex={-1}
+          className="model-picker__turn-on"
+          aria-label={`Turn on ${row.label}`}
+          disabled={busy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onActivate();
+          }}
+        >
+          {busy ? "Turning on…" : "Turn on"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** The text with the matched characters marked, for what the search found. */
 export function Highlighted({ text, positions }: { text: string; positions: readonly number[] }) {

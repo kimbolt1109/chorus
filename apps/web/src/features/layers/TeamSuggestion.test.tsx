@@ -6,7 +6,7 @@ import {
   type Preferences,
   type ProviderEntry,
 } from "@chorus/core";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import { createDemoData } from "@/features/demo/demoData";
 import { withDemoOpenCode } from "@/features/demo/demoModels";
 import { NewTeamRunOpenerContext } from "@/features/shell/creation/useNewTeamRunOpener";
 import { PreferencesContext, type PreferencesContextValue } from "@/features/sync/usePreferences";
+import { setupFromGroup } from "@/features/team-setup/teamSetup";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { TeamSuggestion } from "./TeamSuggestion";
@@ -122,7 +123,6 @@ describe("Suggest a team", () => {
     expect(within(why).getAllByRole("listitem").length).toBeGreaterThanOrEqual(4);
     expect(within(why).getByText(/Lead and builder: opus-5.5 on Claude/)).toBeTruthy();
     expect(within(card).getByText("Ready for a team run, a council and fugu.")).toBeTruthy();
-    expect(within(card).getByRole("button", { name: "Use this team" })).toBeTruthy();
   });
 
   it("weighs past scores once the scorecard arrives, and again when a provider goes", () => {
@@ -170,76 +170,20 @@ describe("Suggest a team", () => {
     expect(within(table).getByText("opus-5.5")).toBeTruthy();
   });
 
-  it("saves the group and makes it the default when you use the team", async () => {
-    const existing = { ...suggestion(), id: "mine", name: "Mine" };
-    existing.members = existing.members.slice(0, 1);
-    const view = mount({
-      scorecard: SCORECARD,
-      preferences: { groups: [existing], defaultGroupId: "mine" },
-    });
-
-    await view.user.click(screen.getByRole("button", { name: "Use this team" }));
-
-    expect(view.update).toHaveBeenCalledTimes(1);
-    const patch = (view.update as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Pick<
-      Preferences,
-      "groups" | "defaultGroupId"
-    >;
-    expect(Object.keys(patch).sort()).toEqual(["defaultGroupId", "groups"]);
-    expect(patch.groups).toHaveLength(2);
-    expect(patch.groups[0]).toEqual(existing);
-    const saved = patch.groups[1] as Group;
-    expect(saved.name).toBe("Chief's suggestion");
-    expect(saved.id).not.toBe("chief-suggestion");
-    expect(patch.defaultGroupId).toBe(saved.id);
-    const wanted = suggestion();
-    expect(saved.members.map((member) => [member.ref, member.seats, member.strength])).toEqual(
-      wanted.members.map((member) => [member.ref, member.seats, member.strength]),
-    );
-    expect(saved.policy).toEqual(wanted.policy);
-    expect(new Set(saved.members.map((member) => member.id)).size).toBe(saved.members.length);
-
-    expect(await screen.findByText("Chief's suggestion saved")).toBeTruthy();
-    expect(screen.getByText("It is now your default team.")).toBeTruthy();
-  });
-
-  it("says In use instead of the button when a saved group already has these models and seats", () => {
-    const saved = { ...suggestion(), id: "saved-twin", name: "Renamed in Settings" };
-    mount({ scorecard: SCORECARD, preferences: { groups: [saved], defaultGroupId: "saved-twin" } });
-    const card = screen.getByRole("region", { name: /^Suggest a team/ });
-    expect(within(card).getByText("In use")).toBeTruthy();
-    expect(within(card).queryByRole("button", { name: "Use this team" })).toBeNull();
-    expect(within(card).getByRole("table", { name: "Suggested seats" })).toBeTruthy();
-  });
-
-  it("keeps the card and offers the button again when the save fails", async () => {
-    const update = vi.fn<Update>().mockRejectedValueOnce(new Error("Disk is full"));
-    const view = mount({ scorecard: SCORECARD, update });
-
-    await view.user.click(screen.getByRole("button", { name: "Use this team" }));
-
-    expect(await screen.findByText("Could not save the team")).toBeTruthy();
-    expect(screen.getByText("Disk is full")).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Suggested seats" })).toBeTruthy();
-    await waitFor(() =>
-      expect(
-        (screen.getByRole("button", { name: "Use this team" }) as HTMLButtonElement).disabled,
-      ).toBe(false),
-    );
-    expect(screen.queryByText("In use")).toBeNull();
-  });
-
-  it("opens a new team run next to In use", async () => {
+  it("opens the New team run window with the suggested team filled in", async () => {
     const openNewTeamRun = vi.fn();
-    const saved = { ...suggestion(), id: "saved-twin", name: "Renamed in Settings" };
-    const view = mount({
-      scorecard: SCORECARD,
-      preferences: { groups: [saved], defaultGroupId: "saved-twin" },
-      openNewTeamRun,
-    });
+    const view = mount({ scorecard: SCORECARD, openNewTeamRun });
+
+    await view.user.click(screen.getByRole("button", { name: "Start a team run with this team" }));
+
+    expect(openNewTeamRun).toHaveBeenCalledWith({ setup: setupFromGroup(suggestion()) });
+    expect(view.update).not.toHaveBeenCalled();
+  });
+
+  it("offers no button where the New team run window cannot open", () => {
+    mount({ scorecard: SCORECARD });
     const card = screen.getByRole("region", { name: /^Suggest a team/ });
-    expect(within(card).getByText("In use")).toBeTruthy();
-    await view.user.click(within(card).getByRole("button", { name: "Start a team run" }));
-    expect(openNewTeamRun).toHaveBeenCalledTimes(1);
+    expect(within(card).queryByRole("button")).toBeNull();
+    expect(within(card).getByRole("table", { name: "Suggested seats" })).toBeTruthy();
   });
 });

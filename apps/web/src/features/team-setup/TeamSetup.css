@@ -1,0 +1,87 @@
+.team-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.team-setup__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.team-setup__row > .field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The strength choice sits beside a model field, on the same paper-2 recipe, as a pill */
+.team-setup__strength {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 48px;
+  border-radius: var(--radius-control);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.team-setup__strength:hover {
+  background: var(--surface-3);
+}
+
+.team-setup__strength select {
+  appearance: none;
+  height: 100%;
+  padding: 0 36px 0 16px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.team-setup__strength select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.team-setup__strength .icon {
+  position: absolute;
+  right: 14px;
+  pointer-events: none;
+}
+
+.team-setup__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-small);
+  background: var(--warning-tint);
+  color: var(--warning);
+  font: var(--text-small);
+}
+
+.team-setup__warning .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.team-setup__more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.team-setup__numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+}

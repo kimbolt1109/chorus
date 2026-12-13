@@ -1,7 +1,11 @@
-import { GroupSchema, compileGroup } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
+import {
+  DEFAULT_TEAM_RULES,
+  setupToOptions,
+  type TeamSetup,
+} from "@/features/team-setup/teamSetup";
 
 import { councilRequest, soloRequest, teamRequest } from "./todayRequests";
 
@@ -9,26 +13,8 @@ const { shell } = createDemoData();
 const chorus = shell.projects[0];
 if (chorus === undefined) throw new Error("The demo has no projects");
 
-const group = (id: string) =>
-  GroupSchema.parse({
-    id,
-    name: id,
-    policy: {},
-    members: [
-      {
-        id: `${id}-1`,
-        ref: { profileId: "claude", model: "opus-5.5" },
-        seats: ["lead", "voice"],
-        strength: "standard",
-      },
-      {
-        id: `${id}-2`,
-        ref: { profileId: "codex", model: "gpt-6.2-sol" },
-        seats: ["voice", "builder"],
-        strength: "standard",
-      },
-    ],
-  });
+const CLAUDE = { profileId: "claude", model: "opus-5.5" };
+const CODEX = { profileId: "codex", model: "gpt-6.2-sol" };
 
 describe("requests", () => {
   it("builds a thread whose first message is the text and whose title is its first sentence", () => {
@@ -50,25 +36,36 @@ describe("requests", () => {
     });
   });
 
-  it("builds a council with the default format and no group when none is saved", () => {
-    expect(councilRequest({ text: "Which queue?", project: null, group: undefined })).toEqual({
+  it("builds a council in the default format on the seats given", () => {
+    expect(
+      councilRequest({
+        text: " Which queue? ",
+        project: null,
+        seats: { voices: [CLAUDE, CODEX], chair: CLAUDE, verifier: CODEX },
+      }),
+    ).toEqual({
       question: "Which queue?",
       projectId: null,
-      groupId: null,
       format: "council",
+      voices: [{ model: CLAUDE }, { model: CODEX }],
+      chair: CLAUDE,
     });
   });
 
-  it("builds a team run from the group and leaves the options to the server without one", () => {
-    const saved = group("a");
-    expect(teamRequest({ text: "Ship it", project: chorus, group: saved })).toEqual({
+  it("builds a team run with the team given, and nothing for a team with no builder", () => {
+    const setup: TeamSetup = {
+      lead: CLAUDE,
+      builders: [{ ref: CODEX, strength: "standard" }],
+      reviewers: [CLAUDE],
+      rules: DEFAULT_TEAM_RULES,
+    };
+    expect(teamRequest({ text: "Ship it", project: chorus, setup })).toEqual({
       projectId: "chorus",
       goal: "Ship it",
-      options: compileGroup(saved),
+      options: setupToOptions(setup),
     });
-    expect(teamRequest({ text: "Ship it", project: chorus, group: undefined })).toEqual({
-      projectId: "chorus",
-      goal: "Ship it",
-    });
+    expect(
+      teamRequest({ text: "Ship it", project: chorus, setup: { ...setup, builders: [] } }),
+    ).toBeNull();
   });
 });

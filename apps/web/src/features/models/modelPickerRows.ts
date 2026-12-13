@@ -41,12 +41,16 @@ export type PickerRow =
       connected: boolean;
     }
   | { kind: "note"; key: string; text: string }
-  | { kind: "custom"; key: string; model: string };
+  | { kind: "custom"; key: string; model: string }
+  /** A tool that is turned off: choosing the row turns it on, and its models follow. */
+  | { kind: "off"; key: string; label: string; profile: ProviderProfile };
 
-export type NavigableRow = Extract<PickerRow, { kind: "model" | "toggle" | "custom" }>;
+export type NavigableRow = Extract<PickerRow, { kind: "model" | "toggle" | "custom" | "off" }>;
 
 export function isNavigableRow(row: PickerRow): row is NavigableRow {
-  return row.kind === "model" || row.kind === "toggle" || row.kind === "custom";
+  return (
+    row.kind === "model" || row.kind === "toggle" || row.kind === "custom" || row.kind === "off"
+  );
 }
 
 export const ROW_CAP = 50;
@@ -130,6 +134,10 @@ export interface PickerInput {
   /** Offer the typed text itself as a model id when nothing matches exactly. */
   allowCustom: boolean;
   rowCap?: number;
+  /** Tools that are turned off: listed last, each with a way to turn it on. */
+  offTools?: readonly ProviderProfile[];
+  /** Tools that are on but still being checked, so their models are not listed yet. */
+  checkingTools?: readonly ProviderProfile[];
 }
 
 /** What a model row says under its name, when no heading above it already says it. */
@@ -183,7 +191,32 @@ function pushCapped(
 
 export function buildPickerRows(input: PickerInput): PickerRow[] {
   const terms = splitTerms(input.query);
-  return terms.length === 0 ? browseRows(input) : searchRows(input, terms);
+  const rows = terms.length === 0 ? browseRows(input) : searchRows(input, terms);
+  if (terms.length === 0) {
+    for (const profile of input.checkingTools ?? []) {
+      rows.push({
+        kind: "note",
+        key: `checking:${profile.id}`,
+        text: `Checking ${profile.label} for its models…`,
+      });
+    }
+  }
+  const off = (input.offTools ?? []).filter((profile) =>
+    terms.every((term) => fuzzyMatch(term, profile.label) !== null),
+  );
+  if (off.length > 0) {
+    rows.push({
+      kind: "heading",
+      key: "off",
+      label: "Turned off",
+      count: undefined,
+      profile: undefined,
+    });
+    for (const profile of off) {
+      rows.push({ kind: "off", key: `off:${profile.id}`, label: profile.label, profile });
+    }
+  }
+  return rows;
 }
 
 function searchRows(input: PickerInput, terms: readonly string[]): PickerRow[] {

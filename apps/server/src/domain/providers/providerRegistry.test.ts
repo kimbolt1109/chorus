@@ -252,6 +252,7 @@ describe("ProviderRegistry", () => {
     expect(saved.profile.label).toBe("Claude Max");
     expect(registry.getAdapter("claude")).not.toBe(firstAdapter);
     expect(buildCount).toBe(2);
+    await vi.waitFor(() => expect(registry.getEntry("claude")?.status).not.toBeNull());
 
     // Invalid profile is rejected with ValidationError.
     await expect(registry.saveProfile({ ...updatedProfile, id: "" })).rejects.toThrow(
@@ -266,13 +267,85 @@ describe("ProviderRegistry", () => {
     const events = sink.frames
       .filter((frame) => frame.kind === "event")
       .map((frame) => frame.event as ShellEvent);
-    expect(events.map((event) => event.type)).toEqual(["provider.upserted", "provider.removed"]);
+    expect(events.map((event) => event.type)).toEqual([
+      "provider.upserted",
+      "provider.upserted",
+      "provider.removed",
+    ]);
     expect(
       rig.store
         .getValue(PROVIDER_PROFILES_KEY, z.array(ProviderProfileSchema))
         ?.some((item) => item.id === "claude"),
     ).toBe(false);
     await registry.close();
+  });
+
+  it("checks a tool as soon as it is switched on, so its models arrive without pressing Check", async () => {
+    const probed: string[] = [];
+    const registry = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) =>
+        createFakeAdapter(profile, {
+          probe: async () => {
+            probed.push(profile.id);
+            return {
+              ...makeStatus(profile.id),
+              models: [
+                { id: "opencode-go/muse-ember", label: "muse-ember", efforts: [], quotaPool: null },
+              ],
+            };
+          },
+        }),
+    });
+    const opencode = registry.getEntry("opencode")?.profile;
+    if (opencode === undefined) throw new Error("OpenCode is a default profile");
+
+    await registry.saveProfile({ ...opencode, enabled: false });
+    await registry.saveProfile({ ...opencode, enabled: false, maxConcurrentSessions: 6 });
+    expect(probed).toEqual([]);
+
+    await registry.saveProfile({ ...opencode, enabled: true, maxConcurrentSessions: 6 });
+    await vi.waitFor(() =>
+      expect(registry.getEntry("opencode")?.status?.models.map((model) => model.id)).toEqual([
+        "opencode-go/muse-ember",
+      ]),
+    );
+
+    await registry.saveProfile({ ...opencode, enabled: true, label: "OpenCode at work" });
+    await registry.close();
+    expect(probed).toEqual(["opencode"]);
+  });
+
+  it("checks a tool added switched on, and leaves one added switched off alone", async () => {
+    const probed: string[] = [];
+    const registry = new ProviderRegistry({
+      store: rig.store,
+      unitOfWork: rig.unitOfWork,
+      adapterFactory: (profile) =>
+        createFakeAdapter(profile, {
+          probe: async () => {
+            probed.push(profile.id);
+            return makeStatus(profile.id);
+          },
+        }),
+    });
+    const added = (id: string, enabled: boolean): ProviderProfile => ({
+      id,
+      kind: "acp",
+      flavor: "generic",
+      label: id,
+      binaryPath: null,
+      enabled,
+      lean: false,
+      maxConcurrentSessions: 2,
+    });
+
+    await registry.saveProfile(added("kimi", false));
+    await registry.saveProfile(added("goose", true));
+    await vi.waitFor(() => expect(registry.getEntry("goose")?.status).not.toBeNull());
+    await registry.close();
+    expect(probed).toEqual(["goose"]);
   });
 
   it("records live quota events and emits provider.upserted", async () => {
@@ -493,11 +566,17 @@ describe("ProviderRegistry", () => {
     await second.close();
   });
 
-  it("forgets the stored status of a profile that is removed or whose binary changes", async () => {
+  it("keeps only the new binary's status when a binary changes, and forgets a removed profile's", async () => {
     const first = new ProviderRegistry({
       store: rig.store,
       unitOfWork: rig.unitOfWork,
-      adapterFactory: (profile) => createFakeAdapter(profile),
+      adapterFactory: (profile) =>
+        createFakeAdapter(profile, {
+          probe: async () => ({
+            ...makeStatus(profile.id),
+            binaryPath: profile.binaryPath ?? `/bin/${profile.id}`,
+          }),
+        }),
     });
     await first.probe("claude");
     await first.probe("codex");
@@ -512,7 +591,7 @@ describe("ProviderRegistry", () => {
       unitOfWork: rig.unitOfWork,
       adapterFactory: (profile) => createFakeAdapter(profile),
     });
-    expect(second.getEntry("claude")?.status).toBeNull();
+    expect(second.getEntry("claude")?.status?.binaryPath).toBe("/elsewhere/claude");
     expect(second.getEntry("codex")).toBeNull();
     await second.close();
   });

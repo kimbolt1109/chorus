@@ -1,4 +1,4 @@
-import type { Effort, ModelSelection, ProviderEntry } from "@chorus/core";
+import type { Effort, ModelSelection, ProviderEntry, ProviderProfile } from "@chorus/core";
 import {
   useEffect,
   useId,
@@ -15,6 +15,8 @@ import { platformModifier } from "@/lib/keyboard";
 import { Icon } from "@/ui/icons/Icon";
 
 import {
+  listCheckingTools,
+  listOffTools,
   listPickerModels,
   nextEffort,
   selectionFor,
@@ -27,9 +29,10 @@ import {
   type NavigableRow,
   type PickerInput,
 } from "./modelPickerRows";
-import { CustomRow, HeadingRow, ModelRow, NoteRow, ToggleRow } from "./ModelPickerRow";
+import { CustomRow, HeadingRow, ModelRow, NoteRow, OffToolRow, ToggleRow } from "./ModelPickerRow";
 import { panelPosition, type PanelPosition } from "./panelPosition";
 import { useModelUse } from "./useModelUse";
+import { useTurnOnTool } from "./useTurnOnTool";
 import "./ModelPicker.css";
 
 export interface ModelPickerTriggerProps {
@@ -105,6 +108,9 @@ export function ModelPicker({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [position, setPosition] = useState<PanelPosition | null>(null);
   const [openedAt, setOpenedAt] = useState(0);
+  const turnOn = useTurnOnTool();
+  const [turningOn, setTurningOn] = useState<ReadonlySet<string>>(() => new Set());
+  const [turnOnError, setTurnOnError] = useState<string | null>(null);
 
   const profileKey = profileIds?.join("\u0000");
   const only = useMemo(() => profileKey?.split("\u0000"), [profileKey]);
@@ -115,6 +121,14 @@ export function ModelPicker({
   const allowCustom = customProfileId !== undefined;
   const models = useMemo(
     () => (open ? listPickerModels(providers, only) : []),
+    [open, providers, only],
+  );
+  const offTools = useMemo(
+    () => (open ? listOffTools(providers, only) : []),
+    [open, providers, only],
+  );
+  const checkingTools = useMemo(
+    () => (open ? listCheckingTools(providers, only) : []),
     [open, providers, only],
   );
   const { favorites, recents } = modelUse;
@@ -144,9 +158,23 @@ export function ModelPicker({
             query,
             flipped,
             allowCustom,
+            offTools,
+            checkingTools,
           })
         : [],
-    [open, models, favorites, recents, openedAt, selected, query, flipped, allowCustom],
+    [
+      open,
+      models,
+      favorites,
+      recents,
+      openedAt,
+      selected,
+      query,
+      flipped,
+      allowCustom,
+      offTools,
+      checkingTools,
+    ],
   );
   const nav = useMemo(() => rows.filter(isNavigableRow), [rows]);
   const activeIndex = Math.max(
@@ -206,9 +234,28 @@ export function ModelPicker({
     });
   }
 
+  function turnOnTool(profile: ProviderProfile) {
+    if (turnOn === null || turningOn.has(profile.id)) return;
+    setTurnOnError(null);
+    setTurningOn((previous) => new Set(previous).add(profile.id));
+    turnOn(profile)
+      .catch((failure: unknown) => {
+        const reason = failure instanceof Error ? failure.message : "try again";
+        setTurnOnError(`Could not turn on ${profile.label}: ${reason}`);
+      })
+      .finally(() => {
+        setTurningOn((previous) => {
+          const next = new Set(previous);
+          next.delete(profile.id);
+          return next;
+        });
+      });
+  }
+
   function activate(row: NavigableRow | undefined) {
     if (row === undefined) return;
     if (row.kind === "toggle") flip(row.toggleKey);
+    else if (row.kind === "off") turnOnTool(row.profile);
     else if (row.kind === "custom") {
       if (customProfileId === undefined) return;
       close("select");
@@ -334,8 +381,9 @@ export function ModelPicker({
     hasEfforts ? ", Right arrow changes effort" : ""
   }`;
   const matchCount = rows.filter((row) => row.kind === "model").length;
+  const nothingListed = models.length === 0 && offTools.length === 0 && checkingTools.length === 0;
   const empty =
-    models.length === 0 && !allowCustom
+    nothingListed && !allowCustom
       ? emptyText
       : query.trim() !== "" && nav.length === 0
         ? `No model matches “${query.trim()}”.`
@@ -445,6 +493,20 @@ export function ModelPicker({
                   />
                 );
               }
+              if (row.kind === "off") {
+                return (
+                  <OffToolRow
+                    key={row.key}
+                    row={row}
+                    id={id}
+                    active={active}
+                    canTurnOn={turnOn !== null}
+                    busy={turningOn.has(row.profile.id)}
+                    onHover={hover}
+                    onActivate={() => activate(row)}
+                  />
+                );
+              }
               return (
                 <ModelRow
                   key={row.key}
@@ -461,6 +523,11 @@ export function ModelPicker({
             })}
           </div>
           {empty !== null && <p className="model-picker__empty">{empty}</p>}
+          {turnOnError !== null && (
+            <p className="model-picker__error" role="alert">
+              {turnOnError}
+            </p>
+          )}
           <p className="model-picker__hint" id={hintId}>
             {hint}
           </p>

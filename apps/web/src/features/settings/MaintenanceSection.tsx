@@ -10,10 +10,13 @@ import { useEffect, useState } from "react";
 import { useRpc } from "@/features/sync/useRpc";
 import { formatBytes } from "@/features/thread/composerMenus";
 import { Button } from "@/ui/controls/Button";
+import { Switch } from "@/ui/controls/Switch";
 import { Badge } from "@/ui/display/Badge";
 import { EmptyState } from "@/ui/display/EmptyState";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
+
+import { GrokBotSetting } from "./GrokBotSetting";
 
 import "./Maintenance.css";
 
@@ -146,6 +149,20 @@ export function MaintenanceSection({
           ))}
         </div>
       </div>
+
+      <div className="pref pref--single">
+        <Switch
+          label="Lean team agents"
+          description="Workers, reviewers and judges on Claude Code start without your hooks, plugins and MCP servers, about 500 MB less each. The lead and your own threads keep them."
+          checked={preferences.leanTeamAgents}
+          disabled={busy}
+          onChange={(leanTeamAgents) =>
+            void onSave({ leanTeamAgents }, "Could not save lean team agents")
+          }
+        />
+      </div>
+
+      <GrokBotSetting />
 
       <div className="maint__card" role="group" aria-label="Diagnostics">
         <header className="maint__head">

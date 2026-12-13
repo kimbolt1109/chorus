@@ -14,7 +14,11 @@ import { ConnectionAnnouncement } from "@/features/shell/ConnectionNotice";
 import { AddProjectDialog } from "@/features/shell/creation/AddProjectDialog";
 import { WidgetPage } from "@/features/shell/lazyRoutes";
 import { NewTeamRunDialog } from "@/features/shell/creation/NewTeamRunDialog";
-import { NewTeamRunOpenerContext } from "@/features/shell/creation/useNewTeamRunOpener";
+import {
+  NewTeamRunOpenerContext,
+  type NewTeamRunStart,
+  type OpenNewTeamRun,
+} from "@/features/shell/creation/useNewTeamRunOpener";
 import { NewThreadDialog } from "@/features/shell/NewThreadDialog";
 import { RouteBoundary } from "@/features/shell/RouteBoundary";
 import { ThreadUndoProvider } from "@/features/shell/useThreadUndo";
@@ -61,6 +65,7 @@ function Workspace() {
     "palette" | "newThread" | "addProject" | "newTeamRun" | null
   >(null);
   const [startScratch, setStartScratch] = useState(false);
+  const [teamRunStart, setTeamRunStart] = useState<NewTeamRunStart>();
   const [worktreeSource, setWorktreeSource] = useState<Thread>();
   const newThreadShortcut = bindingForCommand("chat.new", preferences.keybindings) ?? "";
   const close = () => setOverlay(null);
@@ -80,7 +85,11 @@ function Workspace() {
     setOverlay("newThread");
   };
   const addProject = () => setOverlay("addProject");
-  const newTeamRun = () => setOverlay("newTeamRun");
+  const openTeamRun: OpenNewTeamRun = (start) => {
+    setTeamRunStart(start);
+    setOverlay("newTeamRun");
+  };
+  const newTeamRun = () => openTeamRun();
   const openPalette = () => setOverlay("palette");
   const toggleSidebar = () => sidebar.setOpen((open) => !open);
   const closeSidebar = () => sidebar.setOpen(false);
@@ -226,7 +235,7 @@ function Workspace() {
         : undefined;
 
   return (
-    <NewTeamRunOpenerContext value={newTeamRun}>
+    <NewTeamRunOpenerContext value={openTeamRun}>
       {route.name === "components" ? (
         <Showcase theme={theme} toggleTheme={toggleTheme} />
       ) : route.name === "widget" ? (
@@ -279,7 +288,9 @@ function Workspace() {
       {overlay === "newTeamRun" && (
         <NewTeamRunDialog
           shell={shell}
-          preferredProjectId={preferredProjectId ?? undefined}
+          preferredProjectId={teamRunStart?.projectId ?? preferredProjectId ?? undefined}
+          initialGoal={teamRunStart?.goal}
+          initialSetup={teamRunStart?.setup}
           close={close}
         />
       )}

@@ -2,16 +2,19 @@ import type { CouncilFormat } from "@chorus/core";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { navigate } from "@/features/routing/routes";
-import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { groupSummary, limitRows, planSeats, readinessFor } from "./councilPlan";
+import { limitRows } from "./councilPlan";
+import { CouncilSeatFields } from "./CouncilSeatFields";
+import { initialCouncilSeats, type CouncilSeats } from "./councilSeats";
+import { councilSeatsBlocker, seatParams, seatPlanFor } from "./councilStart";
 import { FORMAT_HINTS, FORMAT_LABELS, FORMAT_ORDER } from "./councilView";
 import { Chip } from "./parts";
+import { useRecentCouncils } from "./useRecentCouncils";
 import "./Council.css";
 import "./NewCouncil.css";
 
@@ -35,28 +38,35 @@ function useScrimClose(onClose: () => void) {
 }
 
 /**
- * Ask a council: a question, optional context, a format and a group. Shows what the choice will
- * use before it starts, and which groups cannot run the chosen format.
+ * Ask a council: a question, optional context, a format and who sits on it. The seats are chosen
+ * here for this council only and start from the last council's; the sheet shows what they will
+ * use before it starts.
  */
 export function NewCouncilSheet({
   initialProjectId,
+  initialQuestion = "",
+  initialFormat = "council",
+  initialSeats,
   onClose,
 }: {
   /** The project the council starts in; undefined picks the first project. */
   initialProjectId?: string | null;
+  initialQuestion?: string;
+  initialFormat?: CouncilFormat;
+  initialSeats?: CouncilSeats;
   onClose(): void;
 }) {
   const { client } = useRpc();
   const { data: shell } = useShell();
-  const { preferences } = usePreferences();
   const toast = useToast();
   const ids = useId();
   const questionRef = useRef<HTMLTextAreaElement>(null);
-  const [question, setQuestion] = useState("");
+  const recent = useRecentCouncils();
+  const [question, setQuestion] = useState(initialQuestion);
   const [context, setContext] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
-  const [format, setFormat] = useState<CouncilFormat>("council");
-  const [choice, setChoice] = useState<string | null>(null);
+  const [format, setFormat] = useState<CouncilFormat>(initialFormat);
+  const [edited, setEdited] = useState<CouncilSeats | null>(initialSeats ?? null);
   const [projectChoice, setProjectChoice] = useState<string | null | undefined>(initialProjectId);
   const [starting, setStarting] = useState(false);
 
@@ -66,19 +76,15 @@ export function NewCouncilSheet({
   const providers = shell?.providers ?? [];
   const projects = shell?.projects ?? [];
   const projectId = projectChoice === undefined ? (projects[0]?.id ?? null) : projectChoice;
-  const groups = preferences.groups;
-  const rows = groups.map((group) => ({ group, ...readinessFor(group, format, providers) }));
-  const preferred =
-    rows.find((row) => row.group.id === preferences.defaultGroupId && row.ready) ??
-    rows.find((row) => row.ready);
-  const selected = rows.find((row) => row.group.id === choice && row.ready) ?? preferred;
-  const plan = selected === undefined ? null : planSeats(selected.group, format);
+  const seats = edited ?? initialCouncilSeats(recent ?? [], providers);
+  const blocker = councilSeatsBlocker(seats, format, providers);
+  const plan = seatPlanFor(seats, format);
   const limits = plan === null ? [] : limitRows(plan, format, providers);
   const contextLines = context
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  const canStart = question.trim() !== "" && (groups.length === 0 || selected !== undefined);
+  const canStart = question.trim() !== "" && blocker === null;
 
   async function start() {
     if (!canStart || starting) return;
@@ -88,8 +94,8 @@ export function NewCouncilSheet({
         question: question.trim(),
         ...(context.trim() === "" ? {} : { context: context.trim() }),
         projectId,
-        groupId: selected?.group.id ?? null,
         format,
+        ...seatParams(seats, format),
       });
       onClose();
       navigate(`/council/${encodeURIComponent(council.id)}`);
@@ -200,47 +206,12 @@ export function NewCouncilSheet({
         <p className="council-field__hint">{FORMAT_HINTS[format]}</p>
       </div>
 
-      <div className="council-field">
-        <span className="council-field__label" id={`${ids}-group`}>
-          Group
-        </span>
-        <div className="council-picklist" role="radiogroup" aria-labelledby={`${ids}-group`}>
-          {groups.length === 0 ? (
-            <button type="button" className="council-pick" role="radio" aria-checked="true">
-              <Check />
-              <span className="council-pick__body">
-                <span className="council-pick__title">Available models</span>
-                <span className="council-pick__sub">
-                  No group is saved yet, so the models that are available now answer.
-                </span>
-              </span>
-            </button>
-          ) : (
-            rows.map((row) => (
-              <button
-                key={row.group.id}
-                type="button"
-                className="council-pick"
-                role="radio"
-                aria-checked={selected?.group.id === row.group.id}
-                aria-disabled={row.ready ? undefined : true}
-                onClick={() => row.ready && setChoice(row.group.id)}
-              >
-                <Check />
-                <span className="council-pick__body">
-                  <span className="council-pick__title">{row.group.name}</span>
-                  <span className="council-pick__sub">
-                    {row.ready
-                      ? groupSummary(row.group, format, providers)
-                      : (row.reason ?? "This group cannot run this format.")}
-                  </span>
-                </span>
-                {row.ready && <Chip tone="ok">Ready</Chip>}
-              </button>
-            ))
-          )}
-        </div>
-      </div>
+      <CouncilSeatFields seats={seats} format={format} providers={providers} onChange={setEdited} />
+      {blocker !== null && (
+        <p className="council-field__hint" role="status">
+          {blocker}
+        </p>
+      )}
 
       {limits.length > 0 && (
         <div className="council-field">
@@ -294,13 +265,5 @@ export function NewCouncilSheet({
         </button>
       </footer>
     </Dialog>
-  );
-}
-
-function Check() {
-  return (
-    <span className="council-check council-check--radio" aria-hidden="true">
-      <Icon name="check" />
-    </span>
   );
 }

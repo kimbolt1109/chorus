@@ -327,6 +327,45 @@
   font: var(--text-small);
 }
 
+/* A turned-off tool: its name, why its models are missing, and the one button that fixes it */
+.model-picker__row--off[aria-disabled="true"] {
+  cursor: default;
+}
+
+.model-picker__turn-on {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--blue);
+  color: var(--on-blue);
+  font: var(--text-caption);
+  font-weight: 700;
+  transition:
+    background var(--dur-hover) var(--ease-out-soft),
+    scale var(--dur-press) var(--ease-out-soft);
+}
+
+.model-picker__turn-on:hover {
+  background: var(--blue-press);
+}
+
+.model-picker__turn-on:active {
+  scale: 0.97;
+}
+
+.model-picker__turn-on:disabled {
+  background: var(--paper-2);
+  color: var(--ink-3);
+}
+
+.model-picker__error {
+  padding: 8px 10px;
+  color: var(--danger);
+  font: var(--text-small);
+}
+
 .model-picker__hint {
   flex: none;
   padding: 2px 10px 0;

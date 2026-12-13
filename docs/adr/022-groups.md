@@ -1,7 +1,7 @@
 # ADR 022: Groups replace Routing and Team defaults as the main setting
 
 Date: 2026-12-09
-Status: accepted
+Status: accepted; its settings part is superseded by ADR 033 (teams and councils are set up per run)
 
 ## Context
 

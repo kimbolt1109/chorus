@@ -1,24 +1,28 @@
-import {
-  type DotSpriteId,
-  type Group,
-  type GroupReadiness,
-  type Preferences,
-  type ProviderEntry,
-  type Seat,
-  type Strength,
+import type {
+  DotSpriteId,
+  Group,
+  GroupReadiness,
+  ProviderEntry,
+  Seat,
+  Strength,
 } from "@chorus/core";
-
-import {
-  SEAT_LABELS,
-  SEATS,
-  STRENGTH_LABELS,
-  uniqueGroupName,
-} from "@/features/settings/groupsModel";
 
 import { describeAssignee } from "./assignees";
 
-/** What a saved suggestion is called; a second one becomes "Chief's suggestion 2" and so on. */
-export const SUGGESTED_TEAM_NAME = "Chief's suggestion";
+/** Seats in the order a row lists them: the lead first. */
+const SEATS: readonly Seat[] = ["lead", "builder", "reviewer", "judge", "voice"];
+const SEAT_LABELS: Record<Seat, string> = {
+  lead: "Lead",
+  builder: "Builder",
+  reviewer: "Reviewer",
+  judge: "Judge",
+  voice: "Voice",
+};
+const STRENGTH_LABELS: Record<Strength, string> = {
+  heavy: "Heavy",
+  standard: "Standard",
+  light: "Light",
+};
 
 export interface SuggestedSeat {
   seat: Seat;
@@ -37,12 +41,7 @@ export interface SuggestedRow {
   strengthLabel: string;
 }
 
-export interface TeamIds {
-  groupId: string;
-  memberId(): string;
-}
-
-/** One row per member, the lead first, each with its seats in the order Settings shows them. */
+/** One row per member, the lead first, each with its seats in lead-first order. */
 export function suggestedRows(group: Group, providers: readonly ProviderEntry[]): SuggestedRow[] {
   const rows = group.members.map((member, order) => {
     const assignee = describeAssignee(member.ref, providers);
@@ -104,54 +103,4 @@ export function readinessSentence(readiness: GroupReadiness): string {
     );
   }
   return parts.join(" ");
-}
-
-/** True when a saved group has the same models, strengths and seats as the suggestion. */
-export function isSameTeam(saved: Group, suggestion: Group): boolean {
-  return teamKey(saved) === teamKey(suggestion);
-}
-
-function teamKey(group: Group): string {
-  return group.members
-    .map((member) =>
-      [
-        member.ref.profileId,
-        member.ref.model,
-        member.ref.effort ?? "",
-        member.strength,
-        [...member.seats].sort().join("+"),
-      ].join("|"),
-    )
-    .sort()
-    .join("\n");
-}
-
-/** The saved group that already matches the suggestion, if there is one. */
-export function findSameTeam(groups: readonly Group[], suggestion: Group): Group | undefined {
-  return groups.find((saved) => isSameTeam(saved, suggestion));
-}
-
-/** The suggestion as a group of its own: fresh ids, and a name no saved group already has. */
-export function toSavedGroup(suggestion: Group, groups: readonly Group[], ids: TeamIds): Group {
-  return {
-    ...suggestion,
-    id: ids.groupId,
-    name: uniqueGroupName(groups, SUGGESTED_TEAM_NAME),
-    members: suggestion.members.map((member) => ({ ...member, id: ids.memberId() })),
-  };
-}
-
-/** `groups` with `next` in place of the group that has its id, or added when none does. */
-export function withGroup(groups: readonly Group[], next: Group): Group[] {
-  return groups.some((group) => group.id === next.id)
-    ? groups.map((group) => (group.id === next.id ? next : group))
-    : [...groups, next];
-}
-
-/** The `preferences.update` patch that saves `next` and makes it the default group. */
-export function teamPatch(
-  groups: readonly Group[],
-  next: Group,
-): Pick<Preferences, "groups" | "defaultGroupId"> {
-  return { groups: withGroup(groups, next), defaultGroupId: next.id };
 }

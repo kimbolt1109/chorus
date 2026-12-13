@@ -31,6 +31,7 @@ export const ATTRIBUTIONS: readonly Attribution[] = [
   },
   { name: "Zod", license: "MIT", url: "https://github.com/colinhacks/zod", use: "Schemas" },
   { name: "ws", license: "MIT", url: "https://github.com/websockets/ws", use: "Streams" },
+  { name: "uqr", license: "MIT", url: "https://github.com/unjs/uqr", use: "Phone pairing code" },
   {
     name: "node-pty",
     license: "MIT",

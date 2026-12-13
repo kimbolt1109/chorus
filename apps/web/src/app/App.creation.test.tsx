@@ -68,7 +68,9 @@ it("keeps the pending new thread dialog open through global palette and settings
   await user.keyboard(tabBinding);
   const dialog = screen.getByRole("dialog", { name: "New thread" });
   await user.selectOptions(within(dialog).getByLabelText("Project"), "ledgerline");
-  await user.selectOptions(within(dialog).getByLabelText("Provider"), "codex");
+  await user.click(within(dialog).getByRole("button", { name: /^Model/ }));
+  await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
+  await user.keyboard("{Enter}");
   await user.type(within(dialog).getByLabelText("Title"), "Review new ledger");
   await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
   const request = frame("req");

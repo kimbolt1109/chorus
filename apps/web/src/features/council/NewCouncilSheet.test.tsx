@@ -1,12 +1,32 @@
+import type { CouncilSeat, ModelRef, ShellSnapshot } from "@chorus/core";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createDemoData } from "@/features/demo/demoData";
+import { withDemoOpenCode } from "@/features/demo/demoModels";
 
 import { councilFixture, mountCouncil } from "./council.fixtures";
 import { NewCouncilSheet } from "./NewCouncilSheet";
 
 // These tests drive a dialog through several steps; a busy machine must not time them out.
 vi.setConfig({ testTimeout: 20_000 });
+
+const CODEX = { profileId: "codex", model: "gpt-6.2-sol" };
+const AGY = { profileId: "agy", model: "gemini-4-neon-high" };
+
+function seat(role: CouncilSeat["role"], model: ModelRef, label: string = role): CouncilSeat {
+  return {
+    seatId: `seat-${label}`,
+    label,
+    role,
+    model,
+    lens: null,
+    threadId: null,
+    status: "done",
+    absentReason: null,
+  };
+}
 
 beforeEach(() => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -18,10 +38,10 @@ afterEach(() => {
   history.replaceState(null, "", "/");
 });
 
-async function openSheet(onClose = vi.fn()) {
+async function openSheet(onClose = vi.fn(), shell?: ShellSnapshot) {
   const user = userEvent.setup();
   const room = await mountCouncil(<NewCouncilSheet onClose={onClose} />);
-  await room.feedShell();
+  await room.feedShell(shell);
   const sheet = screen.getByRole("dialog", { name: "New council" });
   return { user, room, sheet: within(sheet), onClose };
 }
@@ -57,31 +77,62 @@ describe("New council", () => {
     expect(sheet.getByText(/^Splits the question, collects blind answers/)).toBeTruthy();
   });
 
-  it("shows each group's readiness and gives the reason a group cannot run", async () => {
-    const { sheet } = await openSheet();
-    const groups = within(sheet.getByRole("radiogroup", { name: "Group" }));
-    const balanced = groups.getByRole("radio", { name: /Balanced/ });
-    expect(balanced.getAttribute("aria-checked")).toBe("true");
-    expect(within(balanced).getByText("Ready")).toBeTruthy();
-    expect(within(balanced).getByText("Chair Claude Opus 5.5 · 3 voices")).toBeTruthy();
+  it("starts from the last council's seats", async () => {
+    const { room, sheet } = await openSheet();
+    await room.respond("councils.list", {
+      councils: [
+        {
+          ...councilFixture("wal"),
+          createdAt: "2026-12-12T09:00:00Z",
+          seats: [seat("voice", CODEX, "A"), seat("voice", AGY, "B"), seat("chair", CODEX)],
+        },
+      ],
+    });
 
-    const economy = groups.getByRole("radio", { name: /Economy/ });
-    expect(economy.getAttribute("aria-disabled")).toBe("true");
-    expect(within(economy).getByText("Needs at least two available voice models.")).toBeTruthy();
-    expect(within(economy).queryByText("Ready")).toBeNull();
+    expect(sheet.getByRole("button", { name: /^Voice 1 gpt-6\.2-sol/ })).toBeTruthy();
+    expect(sheet.getByRole("button", { name: /^Voice 2 gemini-4-neon-high/ })).toBeTruthy();
+    expect(sheet.queryByRole("button", { name: /^Voice 3/ })).toBeNull();
+    expect(sheet.getByRole("button", { name: /^Chair gpt-6\.2-sol/ })).toBeTruthy();
   });
 
-  it("does not select a group that cannot run", async () => {
+  it("starts from the ready tools before any council, and asks for a verifier only for Fugu", async () => {
     const { user, sheet } = await openSheet();
-    const groups = within(sheet.getByRole("radiogroup", { name: "Group" }));
-    await user.click(groups.getByRole("radio", { name: /Economy/ }));
-    expect(groups.getByRole("radio", { name: /Balanced/ }).getAttribute("aria-checked")).toBe(
-      "true",
+    expect(sheet.getByRole("button", { name: /^Voice 1 opus-5\.5/ })).toBeTruthy();
+    expect(sheet.getByRole("button", { name: /^Voice 3 gemini-4-neon-high/ })).toBeTruthy();
+    expect(sheet.getByRole("button", { name: /^Chair opus-5\.5/ })).toBeTruthy();
+    expect(sheet.queryByRole("button", { name: /^Verifier/ })).toBeNull();
+
+    await user.click(sheet.getByRole("button", { name: "Fugu" }));
+    expect(sheet.getByRole("button", { name: /^Verifier gpt-6\.2-sol/ })).toBeTruthy();
+  });
+
+  it("will not start with fewer than two voices, and says why", async () => {
+    const { user, sheet } = await openSheet();
+    fireEvent.change(sheet.getByLabelText("Question"), { target: { value: "Which queue?" } });
+    await user.click(sheet.getByRole("button", { name: "Remove voice 1" }));
+    await user.click(sheet.getByRole("button", { name: "Remove voice 1" }));
+
+    expect(sheet.getByText("Add at least two voices.")).toBeTruthy();
+    expect(
+      (sheet.getByRole("button", { name: "Start council" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("seats an OpenCode model as a voice, picked from the full model list", async () => {
+    const { user, room, sheet } = await openSheet(
+      vi.fn(),
+      withDemoOpenCode(createDemoData().shell),
     );
-    await user.click(groups.getByRole("radio", { name: /Thorough/ }));
-    expect(groups.getByRole("radio", { name: /Thorough/ }).getAttribute("aria-checked")).toBe(
-      "true",
-    );
+    fireEvent.change(sheet.getByLabelText("Question"), { target: { value: "Which queue?" } });
+    await user.click(sheet.getByRole("button", { name: "Add voice" }));
+    await user.type(screen.getByRole("combobox", { name: "Search models" }), "muse");
+    await user.keyboard("{Enter}");
+    await user.click(sheet.getByRole("button", { name: "Start council" }));
+
+    const params = room.pending("councils.start").params as { voices: { model: unknown }[] };
+    expect(params.voices.at(-1)).toEqual({
+      model: { profileId: "opencode", model: "opencode-go/muse-ember-1.1-free" },
+    });
   });
 
   it("shows the turns each tool will spend, with its current limit", async () => {
@@ -92,14 +143,13 @@ describe("New council", () => {
     );
     expect(field.getByText("Claude · 4 turns")).toBeTruthy();
     expect(field.getByText("62%")).toBeTruthy();
-    expect(field.getByText("Codex · 2 turns")).toBeTruthy();
+    expect(field.getByText("Codex · 3 turns")).toBeTruthy();
     expect(field.getByText("Antigravity · 2 turns")).toBeTruthy();
     expect(field.getByText("84%").className).toContain("council-limit__pct");
-    expect(field.getByText("OpenCode · 1 turn")).toBeTruthy();
     expect(field.getByText("One pass. If verification fails, Fugu runs one more.")).toBeTruthy();
   });
 
-  it("starts the council with the question, format, group and project, then opens the room", async () => {
+  it("starts the council with the question, format, seats and project, then opens the room", async () => {
     const { user, room, sheet, onClose } = await openSheet();
     fireEvent.change(sheet.getByLabelText("Question"), {
       target: { value: "Which queue should we use?" },
@@ -110,12 +160,18 @@ describe("New council", () => {
     await user.click(sheet.getByRole("button", { name: "Debate" }));
     await user.click(sheet.getByRole("button", { name: "Start council" }));
 
+    const claude = { profileId: "claude", model: "opus-5.5", effort: "high" };
     expect(room.pending("councils.start").params).toEqual({
       question: "Which queue should we use?",
       context: "src/queue.ts",
       projectId: "ledgerline",
-      groupId: "balanced",
       format: "debate",
+      voices: [
+        { model: claude },
+        { model: { profileId: "codex", model: "gpt-6.2-sol", effort: "high" } },
+        { model: AGY },
+      ],
+      chair: claude,
     });
     await room.respond("councils.start", { ...councilFixture("wal-live"), id: "fresh" });
     await waitFor(() => expect(location.pathname).toBe("/council/fresh"));

@@ -137,19 +137,23 @@ describe("Layers page (demo)", () => {
     expect(within(reviewer as HTMLElement).getByText(/^Codex/)).toBeTruthy();
     expect(within(table).getByText("muse-ember-1.1-free")).toBeTruthy();
     expect(within(card).getByText("Ready for a team run, a council and fugu.")).toBeTruthy();
-    expect(within(card).getByRole("button", { name: "Use this team" })).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "Start a team run with this team" }),
+    ).toBeTruthy();
   });
 
-  it("saves the suggested team as the default group and then says it is in use", async () => {
+  it("starts a team run with the suggested team: the New team run window opens with it", async () => {
     const user = await openLayers();
     const card = await screen.findByRole("region", { name: /^Suggest a team/ });
     await within(card).findByText(/scores 91 on past tasks/);
 
-    await user.click(within(card).getByRole("button", { name: "Use this team" }));
+    await user.click(within(card).getByRole("button", { name: "Start a team run with this team" }));
 
-    expect(await screen.findByText("Chief's suggestion saved")).toBeTruthy();
-    expect(await within(card).findByText("In use")).toBeTruthy();
-    expect(within(card).queryByRole("button", { name: "Use this team" })).toBeNull();
+    const dialog = await screen.findByRole("dialog", { name: "New team run" });
+    expect(within(dialog).getByRole("button", { name: /^Lead opus-5\.5/ })).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", { name: /^Builder \d muse-ember-1\.1-free/ }),
+    ).toBeTruthy();
   });
 
   it("shows each handoff as the Chief's message with the specialist's reply under a finished one", async () => {

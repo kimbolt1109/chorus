@@ -31,12 +31,21 @@
   turns no longer fall back to that default; a plain `opencode` session you start yourself still
   does. Change `"model"` to a route that works (or remove the openscale provider), or pick a model
   in each OpenCode session. Uriel does not edit that file.
-- **A separate phone on LAN or Tailscale.** The Chromium smoke checks pairing, token reuse after
-  reload, and revocation in a mobile browser context. On the host, open **Settings → Remote
-  access**, bind the LAN or Tailscale address, and generate a code. On the phone, open the pairing
-  URL and enter the code. Open a Replay thread and send an echo, then revoke the device and
-  confirm it returns to pairing. Test PWA installation on the phone's HTTPS origin. The physical
-  device and its network path are unverified.
+- **A separate phone on your Wi-Fi or Tailscale (0.2.8 Phone section).** The Chromium e2e checks
+  Connect a phone, the link with the code filled in, pairing, token reuse after reload and
+  revocation, on a loopback address. On the host, open **Settings → Phone** and choose **Connect a
+  phone**. The first time, Windows asks whether Uriel (Node.js) may use the network: tick
+  **Public networks** as well as Private, then **Allow**. If you missed it: Windows Security →
+  Firewall & network protection → Allow an app through firewall → Change settings → tick Public
+  for Node.js. Scan the QR code with the phone's camera (same Wi-Fi), pair, open a thread and send
+  a message, then revoke the device and confirm it returns to pairing. Test PWA installation on
+  the phone's HTTPS origin. The physical device, the firewall prompt and the network path are
+  unverified.
+- **Qwen Code and Hermes are not installed, and Replay (dev) is on, in your install.** Seen in
+  your Uriel's providers on 2026-12-13. Qwen and Hermes show as not installed, so their models
+  cannot run until you install those tools. Replay (dev) is the free test tool; it is on, so it
+  appears in every model picker. Turn it off in **Settings → Providers and backends** if you do
+  not want it offered.
 - **Tauri shell: notification-centre clicks (optional engineering, not a check).** The five
   hands-on checks passed on 2026-12-09 with the installed build (results in ADR 018). One gap stays:
   clicking a Uriel notification after it has moved to the notification centre only dismisses it (the

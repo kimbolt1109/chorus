@@ -1,12 +1,9 @@
-import {
-  compileGroup,
-  type Group,
-  type PermissionMode,
-  type Project,
-  type RpcParams,
-} from "@chorus/core";
+import type { PermissionMode, Project, RpcParams } from "@chorus/core";
 
+import type { CouncilSeats } from "@/features/council/councilSeats";
+import { seatParams } from "@/features/council/councilStart";
 import { councilTitle } from "@/features/council/councilView";
+import { setupToOptions, type TeamSetup } from "@/features/team-setup/teamSetup";
 
 import type { ModelChoice } from "./todayComposerModel";
 
@@ -29,29 +26,28 @@ export function soloRequest(input: {
   };
 }
 
-/** A council in the format the New council sheet starts with. */
+/** A council in the format the New council sheet starts with, on the seats given. */
 export function councilRequest(input: {
   text: string;
   project: Project | null;
-  group: Group | undefined;
+  seats: CouncilSeats;
 }): RpcParams<"councils.start"> {
   return {
     question: input.text.trim(),
     projectId: input.project?.id ?? null,
-    groupId: input.group?.id ?? null,
     format: "council",
+    ...seatParams(input.seats, "council"),
   };
 }
 
-/** Without a saved group the server's team defaults apply, as in the New team run dialog. */
+/** A team run with the team given; null while that team has no lead or no builder. */
 export function teamRequest(input: {
   text: string;
   project: Project;
-  group: Group | undefined;
-}): RpcParams<"teams.create"> {
-  return {
-    projectId: input.project.id,
-    goal: input.text.trim(),
-    ...(input.group === undefined ? {} : { options: compileGroup(input.group) }),
-  };
+  setup: TeamSetup;
+}): RpcParams<"teams.create"> | null {
+  const options = setupToOptions(input.setup);
+  return options === null
+    ? null
+    : { projectId: input.project.id, goal: input.text.trim(), options };
 }

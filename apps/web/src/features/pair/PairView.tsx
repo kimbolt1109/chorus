@@ -61,7 +61,7 @@ async function submitPairing(code: string, deviceName: string): Promise<{ token:
         ? payload.error.message
         : response.status === 429
           ? "Too many pairing attempts. Wait a minute and try again."
-          : "Invalid or expired pairing code. Check Settings → Remote access and try again.";
+          : "Invalid or expired pairing code. Check Settings → Phone and try again.";
     throw new Error(serverMessage);
   }
 
@@ -97,7 +97,7 @@ export function PairView({ code: initialCode }: { code?: string }) {
     let invalid = false;
 
     if (normalized.length < 6) {
-      setCodeError("Enter the 6-character code from Settings → Remote access.");
+      setCodeError("Enter the 6-character code from Settings → Phone.");
       invalid = true;
     } else {
       setCodeError(undefined);
@@ -145,7 +145,7 @@ export function PairView({ code: initialCode }: { code?: string }) {
               Pair this device
             </h2>
             <p className="pair__desc">
-              Use the 6-character code shown in Uriel under Settings → Remote access.
+              Use the 6-character code shown in Uriel under Settings → Phone.
             </p>
           </div>
         </header>
