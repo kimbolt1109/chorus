@@ -159,108 +159,23 @@ dialog.council-sheet::backdrop {
   font-weight: 700;
 }
 
-/* Pick: a selectable row in a choice list */
-.council-picklist {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-}
-
-.council-pick {
+/* A seat on the council: a model field and its remove button */
+.council-seat-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
-  cursor: pointer;
-  text-align: left;
-  transition: background var(--dur-hover) var(--ease-out-soft);
+  gap: 8px;
+  min-width: 0;
 }
 
-.council-pick:hover {
-  background: var(--blue-tint);
-}
-
-.council-pick:active {
-  background: var(--blue-tint-2);
-}
-
-.council-pick[aria-checked="true"] {
-  background: var(--blue-tint);
-}
-
-.council-pick[aria-disabled="true"] {
-  cursor: default;
+.council-seat-row > .field {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .council-field__row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-}
-
-.council-pick[aria-disabled="true"]:hover {
-  background: none;
-}
-
-.council-pick__body {
-  flex: 1;
-  min-width: 0;
-}
-
-.council-pick__title {
-  display: block;
-  overflow: hidden;
-  font: 700 14px/20px var(--font-sans);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.council-pick__sub {
-  display: block;
-  overflow: hidden;
-  color: var(--ink-3);
-  font: 500 13px/18px var(--font-sans);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.council-pick[aria-disabled="true"] .council-pick__title {
-  color: var(--ink-3);
-}
-
-.council-check {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 2px var(--line-2);
-  color: var(--on-blue);
-}
-
-.council-check--radio {
-  border-radius: 50%;
-}
-
-.council-check .icon {
-  width: 14px;
-  height: 14px;
-  opacity: 0;
-}
-
-.council-pick[aria-checked="true"] .council-check {
-  background: var(--blue);
-  box-shadow: none;
-}
-
-.council-pick[aria-checked="true"] .council-check .icon {
-  opacity: 1;
 }
 
 /* What this will use */

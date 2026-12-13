@@ -1,8 +1,8 @@
 import {
   DEFAULT_PREFERENCES,
-  GroupSchema,
-  compileGroup,
-  type Group,
+  type Council,
+  type CouncilSeat,
+  type ModelRef,
   type Preferences,
   type ShellSnapshot,
 } from "@chorus/core";
@@ -13,9 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { demoCouncilCall } from "@/features/demo/demoCouncil";
 import { createDemoData } from "@/features/demo/demoData";
 import { withDemoOpenCode } from "@/features/demo/demoModels";
+import {
+  NewTeamRunOpenerContext,
+  type OpenNewTeamRun,
+} from "@/features/shell/creation/useNewTeamRunOpener";
 import { RpcProvider } from "@/features/sync/RpcProvider";
 import { PreferencesContext } from "@/features/sync/usePreferences";
+import { setupFromOptions, setupToOptions } from "@/features/team-setup/teamSetup";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { TodayComposer } from "./TodayComposer";
 
@@ -33,50 +39,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const member = (
-  id: string,
-  profileId: string,
-  model: string,
-  seats: Group["members"][number]["seats"],
-) => ({ id, ref: { profileId, model }, seats, strength: "standard" as const, lens: null });
+const CLAUDE = { profileId: "claude", model: "opus-5.5" };
+const AGY = { profileId: "agy", model: "gemini-4-neon-high" };
 
-/** Runs a council and a team: a lead, three voices, a builder and a reviewer on another tool. */
-const TRIO = GroupSchema.parse({
-  id: "trio",
-  name: "Trio",
-  policy: {},
-  members: [
-    member("trio-1", "claude", "opus-5.5", ["lead", "voice"]),
-    member("trio-2", "codex", "gpt-6.2-sol", ["voice", "builder"]),
-    member("trio-3", "agy", "gemini-4-neon-high", ["voice", "reviewer"]),
-  ],
-});
-
-/** Cannot run a council (one voice) or a team (nobody to review). */
-const DUO = GroupSchema.parse({
-  id: "duo",
-  name: "Duo",
-  policy: {},
-  members: [
-    member("duo-1", "claude", "opus-5.5", ["lead", "voice"]),
-    member("duo-2", "codex", "gpt-6.2-sol", ["builder"]),
-  ],
-});
-
-const COUNCIL_REASON = "Needs at least two available voice models.";
-const TEAM_REASON = "Needs an available reviewer on a different provider than a builder.";
+/** A past council that sat the given voices, the first one chairing. */
+function pastCouncil(voices: ModelRef[]): Council {
+  const seat = (role: CouncilSeat["role"], model: ModelRef, label: string): CouncilSeat => ({
+    seatId: `seat-${label}`,
+    label,
+    role,
+    model,
+    lens: null,
+    threadId: null,
+    status: "done",
+    absentReason: null,
+  });
+  const base = (demoCouncilCall("councils.get", { councilId: "wal" }, {}) as { council: Council })
+    .council;
+  return {
+    ...base,
+    createdAt: "2026-12-12T09:00:00Z",
+    seats: [
+      ...voices.map((voice, index) => seat("voice", voice, String.fromCharCode(65 + index))),
+      seat("chair", voices[0] ?? CLAUDE, "chair"),
+    ],
+  };
+}
 
 function mountComposer(
-  options: { preferences?: Partial<Preferences>; shell?: ShellSnapshot } = {},
+  options: {
+    preferences?: Partial<Preferences>;
+    shell?: ShellSnapshot;
+    openTeamRun?: OpenNewTeamRun;
+  } = {},
 ) {
   const rig = rpcFixture();
   const newThread = vi.fn();
-  const preferences: Preferences = {
-    ...DEFAULT_PREFERENCES,
-    groups: [TRIO, DUO],
-    defaultGroupId: "trio",
-    ...options.preferences,
-  };
+  const preferences: Preferences = { ...DEFAULT_PREFERENCES, ...options.preferences };
   act(() => rig.socket().open());
   render(
     <RpcProvider client={rig.client}>
@@ -89,11 +88,15 @@ function mountComposer(
           updatePreferences: async () => preferences,
         }}
       >
-        <TodayComposer
-          shell={options.shell ?? createDemoData().shell}
-          newThread={newThread}
-          newThreadShortcut="Mod+Alt+N"
-        />
+        <ToastProvider>
+          <NewTeamRunOpenerContext value={options.openTeamRun ?? null}>
+            <TodayComposer
+              shell={options.shell ?? createDemoData().shell}
+              newThread={newThread}
+              newThreadShortcut="Mod+Alt+N"
+            />
+          </NewTeamRunOpenerContext>
+        </ToastProvider>
       </PreferencesContext>
     </RpcProvider>,
   );
@@ -197,18 +200,24 @@ describe("Today composer", () => {
     });
   });
 
-  it("starts a council with the question, the default group and the Council format, then opens the room", async () => {
+  it("starts a council on the last council's seats, in the Council format, then opens the room", async () => {
     const mounted = mountComposer();
+    mounted.answer("councils.list", { councils: [pastCouncil([AGY, CLAUDE])] });
     await pick(mounted, "Mode", /^Council/);
-    expect(screen.getByRole("button", { name: "Group: Trio" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Council: 2 voices · chair Gemini 4 Neon High. Change the seats",
+      }),
+    ).toBeTruthy();
     await write(mounted, "Should the event store move to WAL mode?");
     await mounted.user.click(screen.getByRole("button", { name: "Send" }));
 
     expect(mounted.lastRequest("councils.start").params).toEqual({
       question: "Should the event store move to WAL mode?",
       projectId: "chorus",
-      groupId: "trio",
       format: "council",
+      voices: [{ model: AGY }, { model: CLAUDE }],
+      chair: AGY,
     });
     mounted.answer("councils.start", {
       ...(demoCouncilCall("councils.get", { councilId: "wal" }, {}) as { council: object }).council,
@@ -217,70 +226,72 @@ describe("Today composer", () => {
     await waitFor(() => expect(location.pathname).toBe("/council/fresh-council"));
   });
 
-  it("starts a team run with the goal and the group compiled to team options, then opens the run", async () => {
+  it("starts a team run with the last run's team, then opens the run", async () => {
     const mounted = mountComposer();
     await pick(mounted, "Mode", /^Team/);
+    expect(screen.getByRole("button", { name: /^Team: Lead Opus 5\.5 · 3 builders/ })).toBeTruthy();
     await write(mounted, "Resume and backpressure for the event stream");
     await mounted.user.click(screen.getByRole("button", { name: "Send" }));
 
+    const lastRun = createDemoData().shell.teamRuns[0];
+    if (lastRun === undefined) throw new Error("the demo shell has a team run");
     expect(mounted.lastRequest("teams.create").params).toEqual({
       projectId: "chorus",
       goal: "Resume and backpressure for the event stream",
-      options: compileGroup(TRIO),
+      options: setupToOptions(setupFromOptions(lastRun.options)),
     });
     const run = createDemoData().teams[0]?.run;
     mounted.answer("teams.create", { ...run, id: "fresh-run" });
     await waitFor(() => expect(location.pathname).toBe("/team/fresh-run"));
   });
 
-  it("shows a group that cannot run the mode, disabled with its reason, and does not choose it", async () => {
+  it("opens the New team run window with the goal, project and team to change who works", async () => {
+    const openTeamRun = vi.fn();
+    const mounted = mountComposer({ openTeamRun });
+    await pick(mounted, "Mode", /^Team/);
+    await write(mounted, "Ship the release notes");
+    await mounted.user.click(screen.getByRole("button", { name: /^Team: .*Change the team$/ }));
+
+    const lastRun = createDemoData().shell.teamRuns[0];
+    if (lastRun === undefined) throw new Error("the demo shell has a team run");
+    expect(openTeamRun).toHaveBeenCalledWith({
+      projectId: "chorus",
+      goal: "Ship the release notes",
+      setup: setupFromOptions(lastRun.options),
+    });
+  });
+
+  it("opens the New council sheet with the question to change the seats", async () => {
     const mounted = mountComposer();
     await pick(mounted, "Mode", /^Council/);
-    await mounted.user.click(screen.getByRole("button", { name: "Group: Trio" }));
-    const duo = within(screen.getByRole("listbox", { name: "Group" })).getByRole("option", {
-      name: /Duo/,
-    });
-    expect(duo.getAttribute("aria-disabled")).toBe("true");
-    expect(within(duo).getByText(COUNCIL_REASON)).toBeTruthy();
-    await mounted.user.click(duo);
-    expect(screen.getByRole("listbox", { name: "Group" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Group: Trio" })).toBeTruthy();
+    await write(mounted, "Which queue?");
+    await mounted.user.click(screen.getByRole("button", { name: /^Council: .*Change the seats$/ }));
+
+    const sheet = screen.getByRole("dialog", { name: "New council" });
+    expect((within(sheet).getByLabelText("Question") as HTMLTextAreaElement).value).toBe(
+      "Which queue?",
+    );
   });
 
-  it("gives a group's team reason in Team mode and falls back to the first ready group", async () => {
-    const mounted = mountComposer({ preferences: { defaultGroupId: "duo" } });
-    await pick(mounted, "Mode", /^Team/);
-    expect(screen.getByRole("button", { name: "Group: Trio" })).toBeTruthy();
-    await mounted.user.click(screen.getByRole("button", { name: "Group: Trio" }));
-    const duo = within(screen.getByRole("listbox", { name: "Group" })).getByRole("option", {
-      name: /Duo/,
-    });
-    expect(within(duo).getByText(TEAM_REASON)).toBeTruthy();
-  });
-
-  it("does not send while no group can run the mode, and says why", async () => {
-    const mounted = mountComposer({ preferences: { groups: [DUO], defaultGroupId: "duo" } });
+  it("does not send a council while a seat cannot answer, and says why", async () => {
+    const shell = createDemoData().shell;
+    const providers = shell.providers.map((entry) =>
+      entry.profile.id === "agy"
+        ? { ...entry, profile: { ...entry.profile, enabled: false } }
+        : entry,
+    );
+    const mounted = mountComposer({ shell: { ...shell, providers } });
+    mounted.answer("councils.list", { councils: [pastCouncil([CLAUDE, AGY])] });
     await pick(mounted, "Mode", /^Council/);
     await write(mounted, "Which queue?");
-    expect(screen.getByText(/No saved group can run a council right now/)).toBeTruthy();
+
+    expect(
+      screen.getByText(
+        "Voice 2 can't answer: Antigravity is turned off. Change the seats to start.",
+      ),
+    ).toBeTruthy();
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     expect(mounted.requests("councils.start")).toHaveLength(0);
-  });
-
-  it("says no group is saved and links to Settings, Groups, and still starts with the server's defaults", async () => {
-    const mounted = mountComposer({ preferences: { groups: [], defaultGroupId: null } });
-    await pick(mounted, "Mode", /^Council/);
-    const link = screen.getByRole("link", { name: /Settings → Groups/ });
-    expect(link.getAttribute("href")).toBe("/settings/groups");
-    expect(screen.getByText(/No group is saved yet/)).toBeTruthy();
-    await write(mounted, "Which queue?");
-    await mounted.user.click(screen.getByRole("button", { name: "Send" }));
-    expect(mounted.lastRequest("councils.start").params).toEqual({
-      question: "Which queue?",
-      projectId: "chorus",
-      groupId: null,
-      format: "council",
-    });
   });
 
   it("keeps a team run in a project: Scratch is shown but cannot be chosen", async () => {

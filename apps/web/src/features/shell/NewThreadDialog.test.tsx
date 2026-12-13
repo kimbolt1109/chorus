@@ -57,12 +57,14 @@ describe("New thread dialog model field", () => {
     });
   });
 
-  it("offers the models of the chosen provider only and creates the thread on the one picked", async () => {
+  it("offers every tool's models in one list and starts the thread on the tool of the one picked", async () => {
     const { dialog, created, user } = mount();
-    await user.selectOptions(within(dialog).getByLabelText("Provider"), "opencode");
+    expect(within(dialog).queryByLabelText("Provider")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: /^Model/ }));
     const search = screen.getByRole("combobox", { name: "Search models" });
-    expect(screen.getByRole("listbox", { name: "Models" }).textContent).not.toContain("opus-5.5");
+    const listed = screen.getByRole("listbox", { name: "Models" }).textContent ?? "";
+    expect(listed).toContain("opus-5.5");
+    expect(listed).toContain("gpt-6.2-sol");
 
     await user.type(search, "glm");
     await user.keyboard("{Enter}");

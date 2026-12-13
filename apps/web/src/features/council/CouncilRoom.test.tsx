@@ -1,11 +1,11 @@
-import { compileGroup, type Council } from "@chorus/core";
+import type { Council } from "@chorus/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { demoCouncilGroups } from "@/features/demo/demoCouncil";
 import { createDemoData } from "@/features/demo/demoData";
+import { NewTeamRunOpenerContext } from "@/features/shell/creation/useNewTeamRunOpener";
 import { closeFileDraft, useFileDraft } from "@/features/panel/fileDraftBus";
 
 import { cancelledFixture, councilFixture, mountCouncil, useQuietTimers } from "./council.fixtures";
@@ -287,42 +287,25 @@ function DraftProbe() {
 
 describe("acting on the decision", () => {
   async function decidedRoom(council: Council = councilFixture("wal"), onOpenPanel = vi.fn()) {
-    const room = await mountCouncil(<Harness onOpenPanel={onOpenPanel} />);
+    const openNewTeamRun = vi.fn();
+    const room = await mountCouncil(
+      <NewTeamRunOpenerContext value={openNewTeamRun}>
+        <Harness onOpenPanel={onOpenPanel} />
+      </NewTeamRunOpenerContext>,
+    );
     await room.respond("councils.get", { council });
-    return { room, user: userEvent.setup(), onOpenPanel };
+    return { room, user: userEvent.setup(), onOpenPanel, openNewTeamRun };
   }
 
-  it("starts a team run in the council's project with the decision as the goal, then opens it", async () => {
-    const { room, user } = await decidedRoom();
+  it("opens the New team run window in the council's project with the decision as the goal", async () => {
+    const { room, user, openNewTeamRun } = await decidedRoom();
     await user.click(screen.getByRole("button", { name: "Start a team run" }));
 
-    const balanced = demoCouncilGroups().find((group) => group.id === "balanced");
-    if (balanced === undefined) throw new Error("No demo group");
-    expect(room.pending("teams.create").params).toEqual({
+    expect(openNewTeamRun).toHaveBeenCalledWith({
       projectId: "ledgerline",
       goal: decisionGoalText(councilFixture("wal")),
-      options: compileGroup(balanced),
     });
-    const run = createDemoData().teams[0]?.run;
-    await room.respond("teams.create", { ...run, id: "from-council-run" });
-    await waitFor(() => expect(location.pathname).toBe("/team/from-council-run"));
-  });
-
-  it("falls back to the default group when the council's group was removed", async () => {
-    const { room, user } = await decidedRoom({ ...councilFixture("wal"), groupId: "removed" });
-    await user.click(screen.getByRole("button", { name: "Start a team run" }));
-    const balanced = demoCouncilGroups().find((group) => group.id === "balanced");
-    expect(room.pending("teams.create").params).toMatchObject({
-      options: balanced === undefined ? undefined : compileGroup(balanced),
-    });
-  });
-
-  it("tells the owner when the team run cannot start", async () => {
-    const { room, user } = await decidedRoom();
-    await user.click(screen.getByRole("button", { name: "Start a team run" }));
-    await room.fail("teams.create", "validation", "Pick a lead model.");
-    expect(await screen.findByText("Pick a lead model.")).toBeTruthy();
-    expect(location.pathname).toBe("/");
+    expect(room.requests("teams.create")).toHaveLength(0);
   });
 
   it("disables both actions with the reason for a council that has no project", async () => {

@@ -6,6 +6,7 @@ import {
   createGitRepo,
   createReplayThread,
   openApp,
+  pickReplayModel,
   proposeTeamPlan,
 } from "./support";
 
@@ -67,7 +68,7 @@ test("opens a new conversation in an existing worktree", async ({ page }, info) 
   await page.getByRole("menuitem", { name: "New thread in this worktree" }).click();
   const dialog = page.getByRole("dialog", { name: "New thread" });
   await expect(dialog.getByLabel("Shared worktree")).toHaveValue(branch);
-  await dialog.getByLabel("Provider").selectOption("replay");
+  await pickReplayModel(page, dialog);
   await dialog.getByLabel("Title").fill("Same worktree, new conversation");
   await dialog.getByRole("button", { name: "Create thread" }).click();
   await expect(
@@ -150,6 +151,7 @@ test("an unreviewed Replay rehearsal reaches both approval gates", async ({ page
     page,
     "Replay team workspace",
     "Write and verify a small outline",
+    0,
   );
   await expect(planGate).toBeVisible({ timeout: 45_000 });
   await expect(
@@ -183,6 +185,7 @@ test("escalates when the only reviewer shares the worker's provider", async ({ p
     page,
     "Review policy workspace",
     "Check the reviewer policy",
+    1,
   );
   await planGate.getByRole("button", { name: "Approve plan" }).click();
   await page.getByRole("button", { name: /Outline the change.*Working/ }).click();
@@ -207,6 +210,7 @@ test("runs a multi-stage pipeline task through plan and final gates", async ({ p
     page,
     "Pipeline workspace",
     "Write and verify the staged pipeline deliverable",
+    0,
   );
 
   await expect(planGate).toBeVisible({ timeout: 45_000 });

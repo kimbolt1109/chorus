@@ -1,4 +1,4 @@
-import type { Council, Group } from "@chorus/core";
+import type { Council } from "@chorus/core";
 
 import { bulletLines } from "./councilView";
 
@@ -18,18 +18,6 @@ export function decisionGoalText(council: Council): string | null {
   if (nextSteps.length > 0) lines.push("", "Next steps:", ...bulletLines(nextSteps));
   if (openQuestions.length > 0) lines.push("", "Open questions:", ...bulletLines(openQuestions));
   return lines.join("\n");
-}
-
-/** The group a team run from this council uses: the council's own, else the default group. */
-export function teamGroupFor(
-  council: Council,
-  groups: readonly Group[],
-  defaultGroupId: string | null,
-): Group | undefined {
-  return (
-    groups.find((group) => group.id === council.groupId) ??
-    groups.find((group) => group.id === defaultGroupId)
-  );
 }
 
 /** Why "Start a team run" and "Save as ADR" are unavailable, or null when they are available. */

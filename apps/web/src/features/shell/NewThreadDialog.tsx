@@ -3,8 +3,10 @@ import type { ModelSelection, ShellSnapshot, Thread } from "@chorus/core";
 
 import { ModelPicker } from "@/features/models/ModelPicker";
 import { navigate } from "@/features/routing/routes";
+import { Voice } from "@/features/shell/Voice";
 import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
+import { modelDisplayName } from "@/features/thread/composerMenus";
 import { Input } from "@/ui/controls/Input";
 import { Select } from "@/ui/controls/Select";
 import { Switch } from "@/ui/controls/Switch";
@@ -44,7 +46,8 @@ export function NewThreadDialog({
     : worktreeSource === undefined
       ? (projects.find(({ id }) => id === projectId) ?? projects[0])
       : projects.find(({ id }) => id === worktreeSource.projectId);
-  const providers = shell?.providers.filter(({ profile }) => profile.enabled) ?? [];
+  const allProviders = shell?.providers ?? [];
+  const providers = allProviders.filter(({ profile }) => profile.enabled);
   const provider =
     [profileId, project?.defaultModel?.profileId, preferences.defaultProfileId].flatMap((id) =>
       providers.filter(({ profile }) => profile.id === id),
@@ -70,7 +73,11 @@ export function NewThreadDialog({
   return (
     <CreationDialog
       title="New thread"
-      description={providers.length === 0 ? "Enable a provider to start a thread." : undefined}
+      description={
+        providers.length === 0
+          ? "Turn on a tool in Settings, Providers to start a thread."
+          : undefined
+      }
       submitLabel="Create thread"
       pendingLabel="Creating thread…"
       canSubmit={Boolean((scratch || project) && provider && modelName.trim() && mode)}
@@ -126,28 +133,13 @@ export function NewThreadDialog({
               </option>
             ))}
           </Select>
-          <Select
-            label="Provider"
-            value={provider?.profile.id ?? ""}
-            onChange={(event) => {
-              setProfileId(event.target.value);
-              setModel(undefined);
-            }}
-          >
-            {providers.map(({ profile }) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.label}
-              </option>
-            ))}
-          </Select>
           <div className="field">
             <span className="field__label" id={modelLabelId}>
               Model
             </span>
             <ModelPicker
               className="model-picker--block"
-              providers={providers}
-              profileIds={provider === undefined ? [] : [provider.profile.id]}
+              providers={allProviders}
               customProfileId={provider?.profile.id}
               value={
                 provider === undefined || modelName.trim() === ""
@@ -166,8 +158,11 @@ export function NewThreadDialog({
                     className="select model-picker__field"
                     aria-labelledby={`${modelLabelId} ${modelValueId}`}
                   >
+                    {provider !== undefined && <Voice profile={provider.profile} size={18} />}
                     <span id={modelValueId} className="truncate">
-                      {modelName.trim() === "" ? "Choose a model" : modelName}
+                      {modelName.trim() === ""
+                        ? "Choose a model"
+                        : modelDisplayName(provider, modelName)}
                     </span>
                     {effort !== undefined && (
                       <span className="model-picker__effort-tag">{effort}</span>

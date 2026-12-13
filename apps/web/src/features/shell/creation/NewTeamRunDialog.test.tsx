@@ -1,88 +1,47 @@
 import {
-  compileGroup,
   DEFAULT_PREFERENCES,
-  GroupPolicySchema,
   type ClientFrame,
-  type Group,
-  type Preferences,
+  type ModelRef,
+  type ShellSnapshot,
   type TeamOptions,
 } from "@chorus/core";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
+import { withDemoOpenCode } from "@/features/demo/demoModels";
 import { PreferencesProvider } from "@/features/sync/PreferencesProvider";
 import { RpcProvider } from "@/features/sync/RpcProvider";
+import {
+  DEFAULT_TEAM_RULES,
+  setupFromOptions,
+  setupToOptions,
+  type TeamSetup,
+} from "@/features/team-setup/teamSetup";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { NewTeamRunDialog } from "./NewTeamRunDialog";
 
-const CLAUDE = { profileId: "claude", model: "opus-5.5" };
-const CODEX = { profileId: "codex", model: "gpt-6.2-sol" };
-
-function group(id: string, name: string, leadProfileId: string): Group {
-  return {
-    id,
-    name,
-    members: [
-      {
-        id: `${id}-lead`,
-        ref: { profileId: leadProfileId, model: "opus-5.5" },
-        seats: ["lead", "builder"],
-        strength: "standard",
-        lens: null,
-      },
-      { id: `${id}-reviewer`, ref: CODEX, seats: ["reviewer"], strength: "standard", lens: null },
-    ],
-    policy: GroupPolicySchema.parse({}),
-    advancedRouting: null,
-  };
-}
-
-const RUNNABLE = group("g1", "Mine", "claude");
-const BROKEN = group("g2", "Broken", "ghost");
-
-const TEAM_DEFAULTS: TeamOptions = {
-  conductor: CLAUDE,
-  routing: {
-    easy: [CLAUDE],
-    medium: [CLAUDE],
-    hard: [CLAUDE],
-    hardest: [CLAUDE],
-    reviewers: [CODEX],
-    judges: [CLAUDE],
-  },
-  maxParallel: 3,
-  reviewersPerTask: 1,
-  maxReviewRounds: 3,
-  passScore: 80,
-  requirePlanApproval: true,
-  requireFinalApproval: true,
-  checkCommand: "pnpm run build",
-  usageCutoffPercent: 85,
-};
-
-function preferencesFixture(): Preferences {
-  return {
-    ...DEFAULT_PREFERENCES,
-    groups: [RUNNABLE, BROKEN],
-    defaultGroupId: "g1",
-    teamDefaults: TEAM_DEFAULTS,
-  };
-}
-
 type Request = Extract<ClientFrame, { t: "req" }>;
 
-async function mountDialog() {
+async function mountDialog({
+  shell = createDemoData().shell,
+  initialGoal,
+  initialSetup,
+}: { shell?: ShellSnapshot; initialGoal?: string; initialSetup?: TeamSetup } = {}) {
   const fixture = rpcFixture();
-  const shell = createDemoData().shell;
   render(
     <RpcProvider client={fixture.client}>
       <PreferencesProvider>
         <ToastProvider>
-          <NewTeamRunDialog shell={shell} close={() => undefined} />
+          <NewTeamRunDialog
+            shell={shell}
+            initialGoal={initialGoal}
+            initialSetup={initialSetup}
+            close={() => undefined}
+          />
         </ToastProvider>
       </PreferencesProvider>
     </RpcProvider>,
@@ -93,9 +52,7 @@ async function mountDialog() {
   await act(async () => {
     for (const entry of fixture.frames) {
       if (entry.t === "req" && entry.method === "preferences.get") {
-        fixture
-          .socket()
-          .receive({ t: "res", id: entry.id, ok: true, result: preferencesFixture() });
+        fixture.socket().receive({ t: "res", id: entry.id, ok: true, result: DEFAULT_PREFERENCES });
       }
     }
   });
@@ -103,13 +60,16 @@ async function mountDialog() {
   return { ...fixture, shell, dialog, user: userEvent.setup() };
 }
 
-function teamsCreateRequest(fixture: ReturnType<typeof rpcFixture>): Request {
+function sentOptions(fixture: ReturnType<typeof rpcFixture>): TeamOptions {
   const request = fixture.frames
     .filter((frame): frame is Request => frame.t === "req" && frame.method === "teams.create")
     .at(-1);
   if (request === undefined) throw new Error("no teams.create request was sent");
-  return request;
+  return (request.params as { options: TeamOptions }).options;
 }
+
+const createButton = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: "Create team run" });
 
 beforeEach(() => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -121,73 +81,127 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("NewTeamRunDialog team choice", () => {
-  it("preselects the default group", async () => {
-    const { dialog } = await mountDialog();
-    const team = within(dialog).getByLabelText("Team") as HTMLSelectElement;
-    await waitFor(() => expect(team.value).toBe("g1"));
-  });
+describe("New team run window", () => {
+  it("starts from the last run's team and creates the run with it", async () => {
+    const view = await mountDialog();
+    const { dialog, user } = view;
+    const lastRun = view.shell.teamRuns[0];
+    if (lastRun === undefined) throw new Error("the demo shell has a team run");
 
-  it("shows a group reason and disables Start until a runnable team is picked", async () => {
-    const { dialog, user } = await mountDialog();
-    await user.selectOptions(within(dialog).getByLabelText("Team"), "g2");
-    expect(within(dialog).getByText("Needs an available lead model.")).toBeTruthy();
-    await user.type(within(dialog).getByLabelText("Goal"), "Ship it");
+    expect(within(dialog).getByRole("button", { name: /^Lead opus-5\.5/ })).toBeTruthy();
     expect(
-      (within(dialog).getByRole("button", { name: "Create team run" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+      within(dialog).getByRole("button", { name: /^Builder 3 gemini-4-neon-high/ }),
+    ).toBeTruthy();
+    await user.type(within(dialog).getByLabelText("Goal"), "Tidy the settings page");
+    await user.click(createButton(dialog));
 
-    await user.selectOptions(within(dialog).getByLabelText("Team"), "g1");
-    expect(screen.queryByText("Needs an available lead model.")).toBeNull();
-    expect(
-      (within(dialog).getByRole("button", { name: "Create team run" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
-  });
-
-  it("sends the compiled group with the team defaults check command", async () => {
-    const rig = await mountDialog();
-    const template = rig.shell.teamRuns[0];
-    if (template === undefined) throw new Error("the demo shell has no team run");
-    await rig.user.type(within(rig.dialog).getByLabelText("Goal"), "Ship it");
-    await rig.user.click(within(rig.dialog).getByRole("button", { name: "Create team run" }));
-
-    const request = teamsCreateRequest(rig);
-    expect(request.params).toEqual({
-      projectId: "chorus",
-      goal: "Ship it",
-      options: { ...compileGroup(RUNNABLE), checkCommand: "pnpm run build" },
+    const options = sentOptions(view);
+    expect(options).toEqual(setupToOptions(setupFromOptions(lastRun.options)));
+    expect(options).toMatchObject({
+      conductor: { profileId: "claude", model: "opus-5.5" },
+      reviewersPerTask: 2,
+      checkCommand: "pnpm run test",
     });
-    act(() =>
-      rig.socket().receive({
-        t: "res",
-        id: request.id,
-        ok: true,
-        result: { ...template, id: "new-run" },
-      }),
-    );
-    await waitFor(() => expect(location.pathname).toBe("/team/new-run"));
   });
 
-  it("sends exactly the old request for Team defaults", async () => {
-    const rig = await mountDialog();
-    const template = rig.shell.teamRuns[0];
-    if (template === undefined) throw new Error("the demo shell has no team run");
-    await rig.user.selectOptions(within(rig.dialog).getByLabelText("Team"), "team-defaults");
-    await rig.user.type(within(rig.dialog).getByLabelText("Goal"), "Ship it");
-    await rig.user.click(within(rig.dialog).getByRole("button", { name: "Create team run" }));
+  it("lets OpenCode build and review, picked from the full model list", async () => {
+    const view = await mountDialog({ shell: withDemoOpenCode(createDemoData().shell) });
+    const { dialog, user } = view;
 
-    const request = teamsCreateRequest(rig);
-    expect(request.params).toEqual({ projectId: "chorus", goal: "Ship it" });
-    act(() =>
-      rig.socket().receive({
-        t: "res",
-        id: request.id,
-        ok: true,
-        result: { ...template, id: "defaults-run" },
-      }),
+    await user.click(within(dialog).getByRole("button", { name: "Add builder" }));
+    await user.type(screen.getByRole("combobox", { name: "Search models" }), "muse");
+    await user.keyboard("{Enter}");
+    expect(within(dialog).getByRole("button", { name: /^Builder 4 muse-ember/ })).toBeTruthy();
+
+    await user.click(within(dialog).getByRole("button", { name: "Add reviewer" }));
+    await user.type(screen.getByRole("combobox", { name: "Search models" }), "kimi");
+    await user.keyboard("{Enter}");
+    expect(within(dialog).getByRole("button", { name: /^Reviewer 4 kimi/ })).toBeTruthy();
+
+    await user.type(within(dialog).getByLabelText("Goal"), "Use the cheap models");
+    await user.click(createButton(dialog));
+
+    const options = sentOptions(view);
+    const muse: ModelRef = { profileId: "opencode", model: "opencode-go/muse-ember-1.1-free" };
+    expect(options.routing.medium).toContainEqual(muse);
+    expect(options.routing.reviewers.at(-1)?.profileId).toBe("opencode");
+  });
+
+  it("offers a turned-off OpenCode in the reviewer list, ready to turn on", async () => {
+    const shell = withDemoOpenCode(createDemoData().shell);
+    const providers = shell.providers.map((entry) =>
+      entry.profile.id === "opencode"
+        ? { ...entry, profile: { ...entry.profile, enabled: false } }
+        : entry,
     );
-    await waitFor(() => expect(location.pathname).toBe("/team/defaults-run"));
+    const { dialog, user } = await mountDialog({ shell: { ...shell, providers } });
+
+    await user.click(within(dialog).getByRole("button", { name: "Add reviewer" }));
+
+    expect(screen.getByRole("option", { name: /OpenCode is turned off/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn on OpenCode" })).toBeTruthy();
+  });
+
+  it("will not start a team with no builder, and says why", async () => {
+    const { dialog, user } = await mountDialog();
+    for (let left = 3; left > 0; left -= 1) {
+      await user.click(within(dialog).getByRole("button", { name: "Remove builder 1" }));
+    }
+    await user.type(within(dialog).getByLabelText("Goal"), "Anything");
+
+    expect(within(dialog).getByText("Add at least one builder.")).toBeTruthy();
+    expect((createButton(dialog) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("warns, without blocking, when no reviewer can check the work", async () => {
+    const { dialog, user } = await mountDialog();
+    for (let left = 3; left > 0; left -= 1) {
+      await user.click(within(dialog).getByRole("button", { name: "Remove reviewer 1" }));
+    }
+    await user.type(within(dialog).getByLabelText("Goal"), "Anything");
+
+    expect(within(dialog).getByText(/Add a reviewer, or set reviewers per task to 0/)).toBeTruthy();
+    expect((createButton(dialog) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("changes this run's rules under More options", async () => {
+    const view = await mountDialog();
+    const { dialog, user } = view;
+
+    expect(within(dialog).queryByLabelText("Reviewers per task")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "More options" }));
+    const reviewers = within(dialog).getByLabelText("Reviewers per task");
+    await user.clear(reviewers);
+    await user.type(reviewers, "0");
+    await user.click(within(dialog).getByRole("switch", { name: /Approve the plan first/ }));
+    await user.clear(within(dialog).getByLabelText("Check command"));
+    await user.type(within(dialog).getByLabelText("Check command"), "pnpm test");
+    await user.type(within(dialog).getByLabelText("Goal"), "Quick fix");
+    await user.click(createButton(dialog));
+
+    expect(sentOptions(view)).toMatchObject({
+      reviewersPerTask: 0,
+      requirePlanApproval: false,
+      checkCommand: "pnpm test",
+    });
+  });
+
+  it("opens on the goal and team it was given", async () => {
+    const codex = { profileId: "codex", model: "gpt-6.2-sol" };
+    const { dialog } = await mountDialog({
+      initialGoal: "Ship the release notes",
+      initialSetup: {
+        lead: codex,
+        builders: [{ ref: codex, strength: "standard" }],
+        reviewers: [],
+        rules: DEFAULT_TEAM_RULES,
+      },
+    });
+
+    expect((within(dialog).getByLabelText("Goal") as HTMLTextAreaElement).value).toBe(
+      "Ship the release notes",
+    );
+    expect(within(dialog).getByRole("button", { name: /^Lead gpt-6\.2-sol/ })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: /^Builder 2/ })).toBeNull();
   });
 });

@@ -2,8 +2,7 @@ import type { Council } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { adrDraft, adrSlug, chooseAdrFolder, nextAdrNumber, type FileEntry } from "./councilAdr";
-import { decisionGoalText, projectActionBlocker, teamGroupFor } from "./councilActions";
-import { demoCouncilGroups } from "@/features/demo/demoCouncil";
+import { decisionGoalText, projectActionBlocker } from "./councilActions";
 
 import { councilFixture } from "./council.fixtures";
 
@@ -172,15 +171,6 @@ describe("team run from a decision", () => {
     expect(goal).toContain("Reasons:\n- Readers no longer wait for the writer");
     expect(goal).toContain("Next steps:\n- ");
     expect(decisionGoalText({ ...council, decision: null })).toBeNull();
-  });
-
-  it("uses the council's group, else the default group, else none", () => {
-    const groups = demoCouncilGroups();
-    expect(teamGroupFor({ ...council, groupId: "thorough" }, groups, "balanced")?.id).toBe(
-      "thorough",
-    );
-    expect(teamGroupFor({ ...council, groupId: null }, groups, "economy")?.id).toBe("economy");
-    expect(teamGroupFor({ ...council, groupId: "gone" }, groups, "gone")).toBeUndefined();
   });
 
   it("is unavailable without a project, with the reason", () => {

@@ -204,8 +204,7 @@
 
 .council-btn:focus-visible,
 .council-icon-btn:focus-visible,
-.council-seg__item:focus-visible,
-.council-pick:focus-visible {
+.council-seg__item:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -217,10 +216,6 @@
 
 .council-icon-btn:focus-visible {
   border-radius: 50%;
-}
-
-.council-pick:focus-visible {
-  border-radius: var(--radius-control);
 }
 
 .council-icon-btn {

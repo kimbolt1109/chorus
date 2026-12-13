@@ -69,7 +69,7 @@ export function demoOpenCodeProvider(checkedAt: string): ProviderEntry {
       maxConcurrentSessions: 2,
     },
     capabilities: {
-      permissionModes: ["ask", "edits", "full"],
+      permissionModes: ["auto", "plan"],
       supportsInterrupt: true,
       supportsResume: true,
       supportsFork: false,

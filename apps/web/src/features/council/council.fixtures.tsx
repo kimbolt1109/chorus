@@ -1,4 +1,10 @@
-import { DEFAULT_PREFERENCES, type ClientFrame, type Council, type RpcMethod } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  type ClientFrame,
+  type Council,
+  type RpcMethod,
+  type ShellSnapshot,
+} from "@chorus/core";
 import { act, render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
@@ -59,14 +65,13 @@ export async function mountCouncil(ui: ReactElement) {
         fixture.socket().receive({ t: "res", id: request.id, ok: true, result });
       });
     },
-    /** Sends the demo shell (providers and projects) once something has asked for it. */
-    async feedShell() {
+    /** Sends the demo shell (providers and projects), or the one given, once something asked for it. */
+    async feedShell(shell: ShellSnapshot = createDemoData().shell) {
       const sub = fixture.frames.findLast(
         (frame): frame is Extract<ClientFrame, { t: "sub" }> =>
           frame.t === "sub" && frame.topic.kind === "shell",
       );
       if (sub === undefined) throw new Error("Nothing has subscribed to the shell");
-      const { shell } = createDemoData();
       await act(async () => {
         fixture.socket().receive({ t: "snap", sub: sub.id, seq: 1, data: shell });
         fixture.socket().receive({ t: "sync", sub: sub.id, seq: 1 });

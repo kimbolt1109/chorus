@@ -4,26 +4,20 @@ import {
   type ModelScorecardEntry,
   type ProviderEntry,
 } from "@chorus/core";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { useOpenNewTeamRun } from "@/features/shell/creation/useNewTeamRunOpener";
-import { usePreferences } from "@/features/sync/usePreferences";
+import { setupFromGroup } from "@/features/team-setup/teamSetup";
 import { DotCharacter } from "@/ui/display/DotCharacter";
 import { Icon } from "@/ui/icons/Icon";
-import { useToast } from "@/ui/overlays/useToast";
 
 import { countOf } from "./layersModel";
-import {
-  findSameTeam,
-  readinessSentence,
-  suggestedRows,
-  teamPatch,
-  toSavedGroup,
-} from "./suggestionModel";
+import { readinessSentence, suggestedRows } from "./suggestionModel";
 
 /**
  * The Chief of Staff's suggestion: `recommendGroup` over the connected tools and the scorecard.
- * It lists the seats, says why, says what the team can run, and saves it as the default group.
+ * It lists the seats, says why and what the team can run, and starts a team run with it: the
+ * New team run window opens with this team filled in. Nothing is saved.
  */
 export function TeamSuggestion({
   providers,
@@ -33,10 +27,7 @@ export function TeamSuggestion({
   /** Null while the scorecard is still being read: the suggestion then ignores past scores. */
   scorecard: readonly ModelScorecardEntry[] | null;
 }) {
-  const { preferences, ready, updatePreferences } = usePreferences();
   const openNewTeamRun = useOpenNewTeamRun();
-  const toast = useToast();
-  const [saving, setSaving] = useState(false);
   const { group, notes } = useMemo(
     () => recommendGroup({ providers, scorecard: scorecard ?? [] }),
     [providers, scorecard],
@@ -49,33 +40,6 @@ export function TeamSuggestion({
     () => (group === null ? null : describeGroup(group, providers)),
     [group, providers],
   );
-  const inUse = group !== null && findSameTeam(preferences.groups, group) !== undefined;
-
-  async function saveTeam() {
-    if (group === null || saving) return;
-    const saved = toSavedGroup(group, preferences.groups, {
-      groupId: crypto.randomUUID(),
-      memberId: () => crypto.randomUUID(),
-    });
-    setSaving(true);
-    try {
-      await updatePreferences(teamPatch(preferences.groups, saved));
-      toast({
-        kind: "success",
-        title: `${saved.name} saved`,
-        message: "It is now your default team.",
-      });
-    } catch (failure) {
-      toast({
-        kind: "danger",
-        title: "Could not save the team",
-        message: failure instanceof Error ? failure.message : "Try again.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <section className="layers-card layers-block" aria-labelledby="layers-team-h">
       <h2 className="layers-block__head" id="layers-team-h">
@@ -150,30 +114,16 @@ export function TeamSuggestion({
         </p>
       )}
 
-      {group !== null && (
+      {group !== null && openNewTeamRun !== null && (
         <div className="layers-team__foot">
-          {inUse ? (
-            <span className="layers-chip layers-chip--blue">In use</span>
-          ) : (
-            <button
-              type="button"
-              className="layers-btn layers-btn--primary"
-              disabled={!ready || saving}
-              onClick={() => void saveTeam()}
-            >
-              Use this team
-            </button>
-          )}
-          {openNewTeamRun !== null && (
-            <button type="button" className="layers-btn" onClick={openNewTeamRun}>
-              Start a team run
-            </button>
-          )}
-          <span className="layers-sub">
-            {inUse
-              ? "A saved group already has these models and seats."
-              : "Saves it as a group and makes it your default."}
-          </span>
+          <button
+            type="button"
+            className="layers-btn layers-btn--primary"
+            onClick={() => openNewTeamRun({ setup: setupFromGroup(group) })}
+          >
+            Start a team run with this team
+          </button>
+          <span className="layers-sub">Opens the New team run window with these models.</span>
         </div>
       )}
     </section>

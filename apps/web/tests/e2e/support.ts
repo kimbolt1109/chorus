@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 
 export interface E2EState {
   baseURL: string;
@@ -55,6 +55,14 @@ export async function addProject(page: Page, path: string, name: string): Promis
   await dialog.waitFor({ state: "detached" });
 }
 
+/** Picks the Replay test tool's model in a dialog's model field, through the model picker. */
+export async function pickReplayModel(page: Page, dialog: Locator): Promise<void> {
+  await dialog.getByRole("button", { name: /^Model/ }).click();
+  await page.getByRole("combobox", { name: "Search models" }).fill("replay-fast");
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: /^Model Replay fast/ }).waitFor();
+}
+
 export async function createReplayThread(
   page: Page,
   title: string,
@@ -66,7 +74,7 @@ export async function createReplayThread(
   if (project !== undefined) {
     await dialog.getByLabel("Project", { exact: true }).selectOption({ label: project });
   }
-  await dialog.getByLabel("Provider").selectOption("replay");
+  await pickReplayModel(page, dialog);
   await dialog.getByLabel("Title").fill(title);
   if (isolated) {
     await dialog.getByRole("switch", { name: /Use a separate worktree/ }).click();
@@ -80,7 +88,7 @@ export async function createScratchThread(page: Page, title: string): Promise<vo
   await page.getByRole("button", { name: "New scratch thread" }).click();
   const dialog = page.getByRole("dialog", { name: "New thread" });
   await dialog.getByLabel("Project").selectOption({ label: "Scratch (no project)" });
-  await dialog.getByLabel("Provider").selectOption("replay");
+  await pickReplayModel(page, dialog);
   await dialog.getByLabel("Title").fill(title);
   await dialog.getByRole("button", { name: "Create thread" }).click();
   await dialog.waitFor({ state: "detached" });
@@ -159,11 +167,24 @@ export async function configureReplayTeamDefaults(
   });
 }
 
-export async function proposeTeamPlan(page: Page, project: string, goal: string) {
+/**
+ * Starts a team run through the New team run window. Its team starts from the last run's, or
+ * from the Replay team defaults before the first run, so the lead is checked to be Replay; the
+ * number of reviewers per task is set in the window, as it changes from one test to the next.
+ */
+export async function proposeTeamPlan(
+  page: Page,
+  project: string,
+  goal: string,
+  reviewersPerTask: number,
+) {
   await page.getByRole("button", { name: "New team run" }).click();
   const dialog = page.getByRole("dialog", { name: "New team run" });
   await dialog.getByLabel("Project", { exact: true }).selectOption({ label: project });
   await dialog.getByLabel("Goal").fill(goal);
+  await dialog.getByRole("button", { name: /^Lead Replay fast/ }).waitFor();
+  await dialog.getByRole("button", { name: "More options" }).click();
+  await dialog.getByLabel("Reviewers per task").fill(String(reviewersPerTask));
   await dialog.getByRole("button", { name: "Create team run" }).click();
   await dialog.waitFor({ state: "detached" });
   return page.getByRole("region", { name: "Plan approval" });
