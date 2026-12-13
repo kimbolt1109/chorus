@@ -171,7 +171,21 @@ export class ProviderRegistry implements ProviderRegistryPort {
       this.statuses.delete(valid.id);
       this.persistStatuses();
     }
+    const switchedOn = previous === undefined || !previous.enabled || statusCleared;
+    if (valid.enabled && switchedOn) this.probeInBackground(valid.id);
     return entry;
+  }
+
+  /** Checks a tool that was just switched on or pointed at a new binary, so its models arrive. */
+  private probeInBackground(profileId: string): void {
+    if (this.closed) return;
+    void this.trackInFlight(
+      this.runProbe(profileId).catch((error: unknown) => {
+        if (!this.closed && this.profiles.has(profileId)) {
+          this.logger.warn("provider probe after saving failed", { profileId, error });
+        }
+      }),
+    );
   }
 
   async removeProfile(profileId: string): Promise<{ ok: true }> {
