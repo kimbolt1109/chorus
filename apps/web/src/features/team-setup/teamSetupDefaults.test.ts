@@ -6,6 +6,7 @@ import { demoProviders } from "@/features/models/modelPicker.fixtures";
 
 import { DEFAULT_TEAM_RULES, setupToOptions, type TeamSetup } from "./teamSetup";
 import { defaultTeamSetup, initialTeamSetup } from "./teamSetupDefaults";
+import { reviewWarning } from "./teamSetupReadiness";
 
 const CLAUDE = { profileId: "claude", model: "opus-5.5" };
 const CODEX = { profileId: "codex", model: "gpt-6.2-sol" };
@@ -51,7 +52,7 @@ describe("initialTeamSetup", () => {
 });
 
 describe("defaultTeamSetup", () => {
-  it("leads with Claude, builds with every ready tool and reviews on another Plan-mode tool", () => {
+  it("leads with Claude, builds with every ready tool and gives every builder a reviewer on another tool", () => {
     const fresh = defaultTeamSetup(demoProviders());
     expect(fresh.lead).toEqual({ ...CLAUDE, effort: "high" });
     expect(fresh.builders.map(({ ref }) => ref.profileId)).toEqual([
@@ -61,7 +62,8 @@ describe("defaultTeamSetup", () => {
       "opencode",
     ]);
     expect(fresh.builders.every(({ strength }) => strength === "standard")).toBe(true);
-    expect(fresh.reviewers.map((ref) => ref.profileId)).toEqual(["codex"]);
+    expect(fresh.reviewers.map((ref) => ref.profileId)).toEqual(["codex", "claude"]);
+    expect(reviewWarning(fresh, demoProviders())).toBeNull();
     expect(fresh.rules).toEqual(DEFAULT_TEAM_RULES);
   });
 

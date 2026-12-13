@@ -25,6 +25,7 @@ describe("AboutSection", () => {
     const licenses = screen.getByLabelText("Open-source licenses");
     expect(licenses.textContent).toContain("Tauri");
     expect(licenses.textContent).toContain("Node.js");
+    expect(licenses.textContent).toContain("uqr");
     expect(licenses.textContent).not.toContain("Electron");
   });
 });

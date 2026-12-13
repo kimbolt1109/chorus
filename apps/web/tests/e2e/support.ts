@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 
@@ -13,6 +14,19 @@ export function readE2EState(): E2EState {
   const { CHORUS_E2E_ORIGIN: baseURL, CHORUS_E2E_REPOS: repoRoot } = process.env;
   if (!baseURL || !repoRoot) throw new Error("Playwright E2E environment is incomplete");
   return { baseURL, repoRoot };
+}
+
+/** A port nothing listens on yet, on this computer only, for the phone listener in a test. */
+export function freeLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      probe.close(() => (port > 0 ? resolve(port) : reject(new Error("no free port"))));
+    });
+  });
 }
 
 export function createGitRepo(testInfo: TestInfo): string {
@@ -165,6 +179,9 @@ export async function configureReplayTeamDefaults(
       usageCutoffPercent: 100,
     },
   });
+  // The page reads preferences once when it connects, so it reloads to see the new defaults.
+  await page.reload();
+  await sidebarAddProject(page).waitFor({ state: "visible" });
 }
 
 /**

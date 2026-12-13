@@ -5,6 +5,7 @@ import {
   configureReplayTeamDefaults,
   createGitRepo,
   createReplayThread,
+  freeLoopbackPort,
   openApp,
   pickReplayModel,
   proposeTeamPlan,
@@ -79,19 +80,38 @@ test("opens a new conversation in an existing worktree", async ({ page }, info) 
   await expect(page).not.toHaveURL(originalUrl);
 });
 
-test("pairs a mobile browser and ends its open session on revocation", async ({
+test("connects a phone through phone access and ends its open session on revocation", async ({
   page,
   browser,
 }) => {
   const { baseURL } = await openApp(page);
   await page.goto(`${baseURL}/settings/remote`);
+
+  // Phone access listens on this computer only, on a free port, so the test opens nothing to
+  // the network and never meets the Windows firewall.
+  const phonePort = await freeLoopbackPort();
+  const phoneOrigin = `http://127.0.0.1:${phonePort}`;
+  await page.getByRole("button", { name: "Advanced" }).click();
+  const host = page.getByLabel("Host", { exact: true });
+  const port = page.getByLabel("Port", { exact: true });
+  await host.fill("127.0.0.1");
+  await port.fill(String(phonePort));
+  await port.press("Tab");
+  await expect(port).toHaveValue(String(phonePort));
+  await expect(host).toHaveValue("127.0.0.1");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+
   const pairing = page.getByRole("group", { name: "Pair a device" });
-  await pairing.getByRole("button", { name: "New pairing code" }).click();
+  await pairing.getByRole("button", { name: "Connect a phone" }).click();
+  await expect(
+    pairing.getByRole("img", { name: "Pairing link for your phone, as a QR code" }),
+  ).toBeVisible();
   const displayCode = pairing.locator(".pair-offer__code");
   await expect(displayCode).toHaveText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
   const code = await displayCode.innerText();
   const pairUrl = await pairing.getByRole("link").getAttribute("href");
-  if (!pairUrl) throw new Error("Chorus did not return a pairing URL");
+  if (!pairUrl) throw new Error("Uriel did not return a pairing URL");
+  expect(pairUrl).toBe(`${phoneOrigin}/pair?code=${code}`);
 
   const mobile = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -101,13 +121,15 @@ test("pairs a mobile browser and ends its open session on revocation", async ({
   try {
     const phone = await mobile.newPage();
     await phone.goto(pairUrl);
-    await phone.getByLabel("Pairing code", { exact: true }).fill(code);
+    await expect(phone.getByLabel("Pairing code", { exact: true })).toHaveValue(
+      code.replace("-", ""),
+    );
     await expect(phone.getByText("Reopen Uriel from its launcher")).toHaveCount(0);
     await phone.getByLabel("Device name", { exact: true }).fill("Replay phone");
     await phone.getByRole("button", { name: "Pair device" }).click();
     await expect(phone.getByText("Device paired", { exact: true })).toBeVisible();
     await phone.reload();
-    await expect(phone).toHaveURL(`${baseURL}/`);
+    await expect(phone).toHaveURL(`${phoneOrigin}/`);
 
     await page.reload();
     await expect(page.getByText("Replay phone", { exact: true })).toBeVisible();
@@ -117,6 +139,9 @@ test("pairs a mobile browser and ends its open session on revocation", async ({
       .getByRole("button", { name: "Revoke device" })
       .click();
     await expect(phone.getByRole("link", { name: "Pair this device" })).toBeVisible();
+
+    await pairing.getByRole("button", { name: "Turn off phone access" }).click();
+    await expect(pairing.getByRole("button", { name: "Connect a phone" })).toBeVisible();
   } finally {
     await mobile.close();
   }

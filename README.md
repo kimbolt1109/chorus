@@ -70,18 +70,22 @@ watch mode. See [.env.example](.env.example) for configuration and the location 
    project's current commit. From **Thread actions**, choose **New thread in this worktree** to
    start a separate conversation in the same checkout. Open the right panel for diffs, files, the
    pull request, a local preview, and the terminal.
-3. For a team run, use a Git project with at least one commit. Set the conductor, worker routing,
-   and reviewers under Settings. Review the proposed plan, approve it, then choose whether to
+3. For a team run, use a Git project with at least one commit. In the **New team run** window,
+   choose the lead, the builders and the reviewers, each with the model picker; the window starts
+   with the team of your last run. Review the proposed plan, approve it, then choose whether to
    merge, open a pull request, or keep the integration branch at the final gate.
 4. A task that needs several steps can use the `pipeline` topology: two to six ordered stages run
    in one shared worktree, commit after each stage, and pass their outputs forward before the
    usual cross-provider review.
 
-The routing table supports role-specific preferences for implementation, research, testing,
-and documentation. A review that the run requires must come from a different provider with
-read-only Plan mode. The task shows a blocker when Chorus cannot staff that review.
+The lead needs a tool with Plan mode. Each builder is light, standard or heavy, which decides how
+hard the tasks it gets may be. A review that the run requires must come from a different provider
+with read-only Plan mode; the window warns when no reviewer can check a builder's work, and such a
+task waits for you. The rarely used numbers (tasks at once, reviewers per task, review rounds, pass
+score, usage cutoff, approvals, check command) sit under **More options**. See
+[ADR 033](docs/adr/033-team-and-council-chosen-per-run-and-phone.md).
 
-**Settings → Team defaults** has a **Lean team agents** switch, on by default. Workers,
+**Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
 reviewers and judges on Claude Code then start without your hooks, plugins and MCP servers,
 about 500 MB less each; the Conductor and your own threads keep them. Turn it off and team
 sessions start exactly as before. See [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
@@ -160,7 +164,9 @@ A council asks several models the same question and has a chair decide. Open **C
 rail and pick a format: **Quick poll** (answers, then the chair's decision), **Council** (answers, an
 anonymous cross-check, then the decision), **Debate** (a second round in which each voice answers
 the others, then the decision), or **Fugu** (a thinker splits the question into lenses, the voices
-answer and cross-check, and a verifier sends the work back until it passes or the rounds run out). The decision
+answer and cross-check, and a verifier sends the work back until it passes or the rounds run out). Choose
+two to eight voices, the chair, and for Fugu the verifier, each with the model picker; the sheet
+starts with the seats of your last council. The decision
 keeps the dissent visible, lists open questions and next steps, and can start a thread. Voices run
 read-only, in Plan mode only. The same engines answer as the models `uriel/quick-poll`,
 `uriel/council`, `uriel/debate`, and `uriel/fugu` on an OpenAI-compatible endpoint
@@ -175,7 +181,7 @@ subscription limit resets. **Needs a look** lists timers where a target failed, 
 The `/widget` page is the orb: a small view of the next timer and of what needs you. See
 [ADR 025](docs/adr/025-timers-and-orb.md).
 
-## Providers, backends, and groups
+## Providers and backends
 
 **Settings → Providers and backends** lists each tool's sign-in state and its saved custom
 backends (an endpoint and a token). A token is stored encrypted for your Windows user, is never
@@ -190,9 +196,11 @@ OpenCode shows **Ready** when it has a connected vendor, lists its models by ven
 bridge, so OpenCode can take a team's read-only review seat. See
 [ADR 026](docs/adr/026-opencode-connected-and-read-only.md).
 
-**Settings → Groups** saves sets of models with seats (lead, builder, reviewer, judge, voice) and a
-strength for each. Councils and new team runs use the default group unless you pick another in the dialog. Each group shows whether it is ready for a team, a council, and Fugu. See
-[ADR 022](docs/adr/022-groups.md).
+Teams and councils are set up when each one starts, so Settings has no Groups, Routing or Team
+defaults section. Groups and team defaults saved by earlier versions stay stored. Every model
+picker lists turned-off tools with **Turn on**, so an OpenCode model can be chosen anywhere. See
+[ADR 033](docs/adr/033-team-and-council-chosen-per-run-and-phone.md), which replaces the settings
+part of [ADR 022](docs/adr/022-groups.md).
 
 ## Models, folders, and the Layers page
 
@@ -209,7 +217,7 @@ complete it, or use the folder button to browse. Only the host session can brows
 **Layers** (the rail icon) shows GrokBot: the Chief of Staff, the specialists, the runtime and the
 connectors, who each team task was handed to, and whether a specialist stayed inside its write
 boundary. The Chief can suggest a team from the tools you have connected. Turn GrokBot off at the
-top of the page or in **Settings → Team defaults**. See
+top of the page or in **Settings → Data and maintenance**. See
 [ADR 028](docs/adr/028-grokbot-layers-do-real-work.md).
 
 ## Terminal app
@@ -245,9 +253,12 @@ only those.
 
 ## Pair a device
 
-Open **Settings → Remote access** on the host. Enable a listener on a LAN or Tailscale address,
-create a pairing code, and open a listed pairing URL on the device. The code is single-use and
-expires after ten minutes. Only the host session can create pairing codes or change a device's
+Open **Settings → Phone** on the host and choose **Connect a phone**. Uriel turns on phone access
+and shows a QR code; scan it with the phone's camera, or open the link shown and enter the code.
+Keep the phone on the same Wi-Fi. The first time, Windows asks whether Uriel may use the network:
+tick public networks as well as private ones, then Allow. Away from home, use Tailscale on both
+devices. **Advanced** holds the host, the port and a switch to turn phone access off. The code is
+single-use and expires after ten minutes. Only the host session can create pairing codes or change a device's
 permissions. A paired device can revoke only itself; the host can revoke any device. Revoke a device
 in the same settings section to end its access. A paired device controls Chorus as the host does,
 apart from those limits and the file-write permission, so pair only devices you trust.

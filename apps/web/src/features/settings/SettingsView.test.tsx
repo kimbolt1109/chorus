@@ -383,243 +383,6 @@ describe("SettingsView", () => {
     }
   });
 
-  it("supports 6-tier RoutingTableEditor reorder, add, and remove with single-item protection", async () => {
-    const prefs = makePreferences();
-    const { user, frames, socket, client } = await mountSettings({ prefs });
-    try {
-      expect(await screen.findByText(/close to the 85% cutoff/)).toBeTruthy();
-
-      const moveLater = screen.getByRole("button", { name: "Move opus-5.5 later in Easy" });
-      await user.click(moveLater);
-      const reorderReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
-      expect(reorderReq?.t).toBe("req");
-      if (reorderReq?.t === "req") {
-        const patch = (reorderReq.params as { patch: Partial<Preferences> }).patch;
-        expect(patch.teamDefaults?.routing.easy.map((r) => r.profileId)).toEqual([
-          "codex",
-          "claude",
-        ]);
-        act(() =>
-          socket().receive({
-            t: "res",
-            id: reorderReq.id,
-            ok: true,
-            result: { ...prefs, ...patch },
-          }),
-        );
-      }
-
-      const lastMediumRemove = screen.getByRole("button", {
-        name: "Remove opus-5.5 from Medium",
-      }) as HTMLButtonElement;
-      expect(lastMediumRemove.disabled).toBe(true);
-
-      const table = screen.getByRole("table", { name: "Routing table" });
-      const addButtons = within(table).getAllByRole("button", { name: "Add" });
-      await user.click(addButtons[1]!);
-      await user.click(screen.getByRole("button", { name: "Model for Medium" }));
-      await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
-      await user.keyboard("{Enter}");
-      // The picker also saves the pick as a recent model; answer that save so the queued
-      // team-defaults save behind it can go out.
-      const recentReq = frames.findLast(
-        (f) =>
-          f.t === "req" &&
-          f.method === "preferences.update" &&
-          (f.params as { patch: Partial<Preferences> }).patch.recentModels !== undefined,
-      );
-      if (recentReq?.t === "req") {
-        const recentPatch = (recentReq.params as { patch: Partial<Preferences> }).patch;
-        act(() =>
-          socket().receive({
-            t: "res",
-            id: recentReq.id,
-            ok: true,
-            result: { ...prefs, ...recentPatch },
-          }),
-        );
-      }
-      await user.click(screen.getByRole("button", { name: "Add model" }));
-
-      const addReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
-      expect(addReq?.t).toBe("req");
-      if (addReq?.t === "req") {
-        const patch = (addReq.params as { patch: Partial<Preferences> }).patch;
-        expect(patch.teamDefaults?.routing.medium).toEqual([
-          { profileId: "claude", model: "opus-5.5" },
-          { profileId: "codex", model: "gpt-6.2-sol", effort: "medium" },
-        ]);
-      }
-    } finally {
-      client.close();
-    }
-  });
-
-  it("creates and reverts a worker role difficulty routing override", async () => {
-    const prefs = makePreferences();
-    const { user, frames, socket, client } = await mountSettings({ prefs });
-    try {
-      await user.selectOptions(
-        await screen.findByRole("combobox", { name: "Worker role" }),
-        "research",
-      );
-      const easyRow = within(screen.getByRole("table", { name: "Routing table" })).getAllByRole(
-        "row",
-      )[0]!;
-      await user.click(within(easyRow).getByRole("button", { name: "Customize" }));
-
-      const customizeReq = frames.findLast(
-        (f) => f.t === "req" && f.method === "preferences.update",
-      );
-      expect(customizeReq?.t).toBe("req");
-      if (customizeReq?.t !== "req") throw new Error("Expected routing override save request");
-      const patch = (customizeReq.params as { patch: Partial<Preferences> }).patch;
-      expect(patch.teamDefaults?.routing.byKind?.research?.easy).toEqual(
-        prefs.teamDefaults?.routing.easy,
-      );
-      act(() =>
-        socket().receive({
-          t: "res",
-          id: customizeReq.id,
-          ok: true,
-          result: { ...prefs, ...patch },
-        }),
-      );
-
-      await user.click(await within(easyRow).findByRole("button", { name: "Add" }));
-      await user.click(within(easyRow).getByRole("button", { name: "Model for Easy" }));
-      await user.type(screen.getByRole("combobox", { name: "Search models" }), "opus-5.5");
-      await user.keyboard("{Enter}");
-      const recentReq = frames.findLast(
-        (f) =>
-          f.t === "req" &&
-          f.method === "preferences.update" &&
-          (f.params as { patch: Partial<Preferences> }).patch.recentModels !== undefined,
-      );
-      if (recentReq?.t === "req") {
-        const recentPatch = (recentReq.params as { patch: Partial<Preferences> }).patch;
-        act(() =>
-          socket().receive({
-            t: "res",
-            id: recentReq.id,
-            ok: true,
-            result: { ...prefs, ...recentPatch },
-          }),
-        );
-      }
-      await user.click(within(easyRow).getByRole("button", { name: "Add model" }));
-      const addReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
-      if (addReq?.t !== "req" || addReq.id === customizeReq.id) {
-        throw new Error("Expected a request saving the added model");
-      }
-      const added = (addReq.params as { patch: Partial<Preferences> }).patch;
-      const defaultEasy = prefs.teamDefaults?.routing.easy ?? [];
-      expect(added.teamDefaults?.routing.easy).toEqual(defaultEasy);
-      expect(added.teamDefaults?.routing.byKind?.research?.easy).toHaveLength(
-        defaultEasy.length + 1,
-      );
-      act(() =>
-        socket().receive({ t: "res", id: addReq.id, ok: true, result: { ...prefs, ...added } }),
-      );
-
-      await user.click(await screen.findByRole("button", { name: "Revert to inherited" }));
-      const revertReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
-      expect(revertReq?.t).toBe("req");
-      if (revertReq?.t === "req") {
-        const revertPatch = (revertReq.params as { patch: Partial<Preferences> }).patch;
-        expect(revertPatch.teamDefaults?.routing.byKind?.research?.easy).toBeUndefined();
-      }
-    } finally {
-      client.close();
-    }
-  });
-
-  it("validates TeamDefaults numeric inputs on blur without mid-typing snapping", async () => {
-    const prefs = makePreferences();
-    const { user, frames, socket, client } = await mountSettings({ prefs });
-    try {
-      const passInput = (await screen.findByLabelText("Pass score")) as HTMLInputElement;
-      await user.clear(passInput);
-      expect(passInput.value).toBe("");
-      expect(frames.filter((f) => f.t === "req" && f.method === "preferences.update")).toHaveLength(
-        0,
-      );
-
-      await user.type(passInput, "150");
-      await user.tab();
-      expect(screen.getByText("Pass score must be between 0 and 100.")).toBeTruthy();
-      expect(frames.filter((f) => f.t === "req" && f.method === "preferences.update")).toHaveLength(
-        0,
-      );
-
-      await user.clear(passInput);
-      await user.type(passInput, "92");
-      await user.tab();
-      const updateReq = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
-      expect(updateReq?.t).toBe("req");
-      if (updateReq?.t === "req") {
-        const patch = (updateReq.params as { patch: Partial<Preferences> }).patch;
-        expect(patch.teamDefaults?.passScore).toBe(92);
-        act(() =>
-          socket().receive({
-            t: "res",
-            id: updateReq.id,
-            ok: true,
-            result: { ...prefs, ...patch },
-          }),
-        );
-      }
-    } finally {
-      client.close();
-    }
-  });
-
-  it("picks the conductor with the model picker and saves the same patch as the old select", async () => {
-    const prefs = makePreferences();
-    const { user, frames, socket, client } = await mountSettings({ prefs });
-    try {
-      const trigger = await screen.findByRole("button", { name: /Conductor/ });
-      expect(trigger.textContent).toContain("opus-5.5");
-      await user.click(trigger);
-      await user.type(screen.getByRole("combobox", { name: "Search models" }), "gpt-6.2-sol");
-      await user.keyboard("{Enter}");
-
-      await waitFor(() => {
-        const req = frames.findLast(
-          (f) =>
-            f.t === "req" &&
-            f.method === "preferences.update" &&
-            (f.params as { patch: Partial<Preferences> }).patch.teamDefaults?.conductor
-              ?.profileId === "codex",
-        );
-        expect(req).toBeTruthy();
-      });
-      const req = frames.findLast(
-        (f) =>
-          f.t === "req" &&
-          f.method === "preferences.update" &&
-          (f.params as { patch: Partial<Preferences> }).patch.teamDefaults?.conductor?.profileId ===
-            "codex",
-      );
-      if (req?.t !== "req") throw new Error("expected a conductor save request");
-      const patch = (req.params as { patch: Partial<Preferences> }).patch;
-      expect(patch.teamDefaults?.conductor).toEqual({
-        profileId: "codex",
-        model: "gpt-6.2-sol",
-      });
-      act(() =>
-        socket().receive({
-          t: "res",
-          id: req.id,
-          ok: true,
-          result: { ...prefs, ...patch },
-        }),
-      );
-    } finally {
-      client.close();
-    }
-  });
-
   it("updates document data-theme immediately and persists Theme preference including system", async () => {
     const prefs = makePreferences();
     const { user, frames, socket, client } = await mountSettings({ prefs });
@@ -649,8 +412,135 @@ describe("SettingsView", () => {
     }
   });
 
+  it("connects a phone: turns phone access on, then shows a code to scan and a link that carries it", async () => {
+    const prefs = makePreferences();
+    const { user, frames, socket, client } = await mountSettings({ prefs, section: "remote" });
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    try {
+      const pair = await screen.findByRole("group", { name: "Pair a device" });
+      await user.click(within(pair).getByRole("button", { name: "Connect a phone" }));
+
+      const save = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
+      if (save?.t !== "req") throw new Error("expected phone access to be saved");
+      const patch = (save.params as { patch: Partial<Preferences> }).patch;
+      expect(patch).toEqual({ remote: { enabled: true, host: "0.0.0.0", port: 4317 } });
+      expect(frames.some((f) => f.t === "req" && f.method === "devices.createPairingCode")).toBe(
+        false,
+      );
+      await act(async () => {
+        socket().receive({ t: "res", id: save.id, ok: true, result: { ...prefs, ...patch } });
+      });
+
+      await waitFor(() =>
+        expect(frames.some((f) => f.t === "req" && f.method === "devices.createPairingCode")).toBe(
+          true,
+        ),
+      );
+      const codeReq = frames.findLast(
+        (f) => f.t === "req" && f.method === "devices.createPairingCode",
+      );
+      if (codeReq?.t !== "req") throw new Error("expected a pairing code request");
+      act(() =>
+        socket().receive({
+          t: "res",
+          id: codeReq.id,
+          ok: true,
+          result: {
+            code: "K7Q-4XM",
+            expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+            urls: ["http://127.0.0.1:4317/pair", "http://192.168.1.20:4317/pair"],
+          },
+        }),
+      );
+
+      expect(
+        await within(pair).findByRole("img", { name: "Pairing link for your phone, as a QR code" }),
+      ).toBeTruthy();
+      expect(within(pair).getByText("K7Q-4XM")).toBeTruthy();
+      const link = within(pair).getByRole("link", { name: "http://192.168.1.20:4317/pair" });
+      expect(link.getAttribute("href")).toBe("http://192.168.1.20:4317/pair?code=K7Q-4XM");
+      expect(within(pair).queryByText(/only works on this computer/)).toBeNull();
+      await user.click(within(pair).getByRole("button", { name: "Copy link" }));
+      expect(writeText).toHaveBeenCalledWith("http://192.168.1.20:4317/pair?code=K7Q-4XM");
+      expect(within(pair).getByRole("button", { name: "Turn off phone access" })).toBeTruthy();
+    } finally {
+      client.close();
+    }
+  });
+
+  it("keeps phone access off and says why when it cannot be turned on", async () => {
+    const { user, frames, socket, client } = await mountSettings({ section: "remote" });
+    try {
+      const pair = await screen.findByRole("group", { name: "Pair a device" });
+      await user.click(within(pair).getByRole("button", { name: "Connect a phone" }));
+      const save = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
+      if (save?.t !== "req") throw new Error("expected phone access to be saved");
+      await act(async () => {
+        socket().receive({
+          t: "err",
+          id: save.id,
+          error: {
+            code: "INTERNAL",
+            message: "Cannot enable remote access on 0.0.0.0:4317: address already in use",
+          },
+        });
+      });
+
+      expect((await screen.findAllByText(/address already in use/)).length).toBeGreaterThan(0);
+      expect(within(pair).getByRole("button", { name: "Connect a phone" })).toBeTruthy();
+      expect(frames.some((f) => f.t === "req" && f.method === "devices.createPairingCode")).toBe(
+        false,
+      );
+    } finally {
+      client.close();
+    }
+  });
+
+  it("keeps a port typed while the host is still saving, then saves it", async () => {
+    const prefs = makePreferences();
+    const { user, frames, socket, client } = await mountSettings({ prefs, section: "remote" });
+    try {
+      await user.click(await screen.findByRole("button", { name: "Advanced" }));
+      const host = screen.getByLabelText("Host") as HTMLInputElement;
+      const port = screen.getByLabelText("Port") as HTMLInputElement;
+      await user.clear(host);
+      await user.type(host, "127.0.0.1");
+      await user.click(port);
+
+      const hostSave = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
+      if (hostSave?.t !== "req") throw new Error("expected the host to be saved");
+      expect(hostSave.params).toEqual({
+        patch: { remote: { enabled: false, host: "127.0.0.1", port: 4317 } },
+      });
+
+      await user.clear(port);
+      await user.type(port, "5000");
+      expect(port.value).toBe("5000");
+      await act(async () => {
+        socket().receive({
+          t: "res",
+          id: hostSave.id,
+          ok: true,
+          result: { ...prefs, remote: { enabled: false, host: "127.0.0.1", port: 4317 } },
+        });
+      });
+      expect(port.value).toBe("5000");
+
+      await user.tab();
+      await waitFor(() => {
+        const portSave = frames.findLast((f) => f.t === "req" && f.method === "preferences.update");
+        expect(portSave?.t === "req" ? portSave.params : null).toEqual({
+          patch: { remote: { enabled: false, host: "127.0.0.1", port: 5000 } },
+        });
+      });
+    } finally {
+      client.close();
+    }
+  });
+
   it("surfaces devices.list errors with Retry, copies pairing code, and confirms device revoke", async () => {
     const { user, frames, socket, client } = await mountSettings({
+      prefs: { ...makePreferences(), remote: { enabled: true, host: "0.0.0.0", port: 4317 } },
       devicesResult: { ok: false, message: "Keyring locked" },
     });
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -740,27 +630,39 @@ describe("SettingsView", () => {
   });
 
   it("renders every settings section, updates route on click, and shows EmptyState with zero providers", async () => {
-    const { user, client } = await mountSettings({ providers: [], section: "routing" });
+    const { user, client } = await mountSettings({ providers: [], section: "keybindings" });
     try {
       const nav = screen.getByRole("navigation", { name: "Settings sections" });
       const links = within(nav).getAllByRole("link");
       expect(links.map((link) => link.textContent)).toEqual([
         "Providers and backends",
-        "Groups",
-        "Routing",
-        "Team defaults",
         "Appearance and behaviour",
         "Shortcuts",
-        "Remote access",
+        "Phone",
         "Data and maintenance",
         "About and updates",
       ]);
-      expect(within(nav).getByRole("link", { name: "Routing" }).getAttribute("aria-current")).toBe(
-        "location",
-      );
-      await user.click(within(nav).getByRole("link", { name: "Remote access" }));
+      expect(
+        within(nav).getByRole("link", { name: "Shortcuts" }).getAttribute("aria-current"),
+      ).toBe("location");
+      await user.click(within(nav).getByRole("link", { name: "Phone" }));
       expect(location.pathname).toBe("/settings/remote");
       expect(screen.getByRole("heading", { name: "No providers configured" })).toBeTruthy();
+    } finally {
+      client.close();
+    }
+  });
+
+  it("opens Providers for an old Groups, Routing or Team defaults link", async () => {
+    const { client } = await mountSettings({ section: "groups" });
+    try {
+      const nav = screen.getByRole("navigation", { name: "Settings sections" });
+      expect(
+        within(nav)
+          .getByRole("link", { name: "Providers and backends" })
+          .getAttribute("aria-current"),
+      ).toBe("location");
+      expect(screen.queryByRole("heading", { name: "Groups" })).toBeNull();
     } finally {
       client.close();
     }

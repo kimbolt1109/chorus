@@ -102,30 +102,6 @@ export function validateIntInRange(
   return { ok: true, value };
 }
 
-/** Live quota notices for providers approaching or past the team usage cutoff. */
-export function routingQuotaWarnings(
-  providers: readonly ProviderEntry[],
-  cutoffPercent: number,
-): string[] {
-  const notices: string[] = [];
-  const nearThreshold = Math.max(1, cutoffPercent - 5);
-  for (const entry of providers) {
-    if (!entry.profile.enabled || entry.quota === null) continue;
-    for (const window of entry.quota.windows) {
-      if (window.usedPercent >= cutoffPercent) {
-        notices.push(
-          `${entry.profile.label} is at ${Math.round(window.usedPercent)}% of its ${window.label} window (cutoff ${cutoffPercent}%). The router will skip it until reset.`,
-        );
-      } else if (window.usedPercent >= nearThreshold) {
-        notices.push(
-          `${entry.profile.label} is at ${Math.round(window.usedPercent)}% of its ${window.label} window, close to the ${cutoffPercent}% cutoff.`,
-        );
-      }
-    }
-  }
-  return notices;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

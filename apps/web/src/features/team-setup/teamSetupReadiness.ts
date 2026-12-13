@@ -19,7 +19,8 @@ export function teamSetupBlocker(
   return null;
 }
 
-function routingContext(providers: readonly ProviderEntry[]): RoutingContext {
+/** What the engine's reviewer rule needs to know about the tools, with no quota or sessions. */
+export function reviewContext(providers: readonly ProviderEntry[]): RoutingContext {
   return {
     profiles: providers.map(({ profile, capabilities }) => ({ profile, capabilities })),
     quota: {},
@@ -41,7 +42,7 @@ export function reviewWarning(
   if (reviewers.length === 0) {
     return "Add a reviewer, or set reviewers per task to 0 under More options. Without one, every task waits for you.";
   }
-  const context = routingContext(providers);
+  const context = reviewContext(providers);
   const unchecked = new Set<string>();
   for (const { ref } of setup.builders) {
     if (modelIssue(ref, providers) !== null) continue;
