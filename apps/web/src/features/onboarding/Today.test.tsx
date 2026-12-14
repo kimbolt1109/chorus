@@ -179,5 +179,12 @@ describe("Today", () => {
     expect(screen.getByText("412,600,000 tokens")).toBeTruthy();
     expect(screen.getByText("$1,284 at API prices · 34% through Uriel")).toBeTruthy();
     expect(screen.getByText("Antigravity · Gemini pool")).toBeTruthy();
+    // The number and its caption share one stack, so the caption's line box never sits on the
+    // number (Today.css). Moving either line out of it brings the overlap back.
+    const stack = screen.getByText("412,600,000 tokens").parentElement;
+    expect(stack?.className).toBe("today-timer__text");
+    expect(stack?.querySelector(".today-item__sub")?.textContent).toBe(
+      "$1,284 at API prices · 34% through Uriel",
+    );
   });
 });
