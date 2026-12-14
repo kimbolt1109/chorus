@@ -3,6 +3,14 @@
   v2 tokens (ui/tokens.css) and the LEDGER sizes. Solid surfaces only, no blur.
 */
 
+/* The outlet never scrolls for a route that fills it (RouteContent.tsx), so the page scrolls here. */
+.usage-scroll {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
 .usage-page {
   display: grid;
   /* One column that never grows past the page: a wide child scrolls or wraps inside its card. */
