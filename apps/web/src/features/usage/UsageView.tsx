@@ -86,61 +86,63 @@ export function UsageView() {
   }
 
   return (
-    <div className="usage-page">
-      <header className="usage-page__head">
-        <h1 className="usage-page__title">Usage</h1>
-        <div className="usage-range" role="group" aria-label="Period">
-          {USAGE_RANGES.map((entry) => (
-            <button
-              key={entry.range}
-              type="button"
-              className="usage-range__item"
-              aria-pressed={range === entry.range}
-              onClick={() => setRange(entry.range)}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-      </header>
+    <div className="usage-scroll">
+      <div className="usage-page">
+        <header className="usage-page__head">
+          <h1 className="usage-page__title">Usage</h1>
+          <div className="usage-range" role="group" aria-label="Period">
+            {USAGE_RANGES.map((entry) => (
+              <button
+                key={entry.range}
+                type="button"
+                className="usage-range__item"
+                aria-pressed={range === entry.range}
+                onClick={() => setRange(entry.range)}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        </header>
 
-      {error !== null ? (
-        <EmptyState title="Can't read usage" description={error} icon="alert-circle">
-          <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
-        </EmptyState>
-      ) : summary === null ? (
-        <div
-          className="skeleton"
-          style={{ height: 220 }}
-          aria-busy="true"
-          aria-label="Loading usage"
-        />
-      ) : (
-        <>
-          <UsageHero summary={summary} />
-          <UsageTools summary={summary} providers={shell?.providers ?? []} now={now} />
-          <UsageDays summary={summary} todayKey={localDateKey(now)} />
-          <UsageBreakdown
-            summary={summary}
-            projects={shell?.projects ?? []}
-            onSetPrice={setEditing}
+        {error !== null ? (
+          <EmptyState title="Can't read usage" description={error} icon="alert-circle">
+            <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+          </EmptyState>
+        ) : summary === null ? (
+          <div
+            className="skeleton"
+            style={{ height: 220 }}
+            aria-busy="true"
+            aria-label="Loading usage"
           />
-          <UsageFoot
-            summary={summary}
-            now={now}
-            rescanning={rescanning}
-            onRescan={() => void rescan()}
-          />
-        </>
-      )}
+        ) : (
+          <>
+            <UsageHero summary={summary} />
+            <UsageTools summary={summary} providers={shell?.providers ?? []} now={now} />
+            <UsageDays summary={summary} todayKey={localDateKey(now)} />
+            <UsageBreakdown
+              summary={summary}
+              projects={shell?.projects ?? []}
+              onSetPrice={setEditing}
+            />
+            <UsageFoot
+              summary={summary}
+              now={now}
+              rescanning={rescanning}
+              onRescan={() => void rescan()}
+            />
+          </>
+        )}
 
-      {editing !== null && (
-        <EditPriceDialog
-          model={editing}
-          customPrices={preferences.customPrices}
-          close={() => setEditing(null)}
-        />
-      )}
+        {editing !== null && (
+          <EditPriceDialog
+            model={editing}
+            customPrices={preferences.customPrices}
+            close={() => setEditing(null)}
+          />
+        )}
+      </div>
     </div>
   );
 }

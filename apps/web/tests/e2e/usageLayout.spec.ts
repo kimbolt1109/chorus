@@ -120,3 +120,16 @@ for (const viewport of VIEWPORTS) {
     }
   });
 }
+
+test("the usage page scrolls to its footer", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${readE2EState().baseURL}/usage?demo`);
+  await expect(page.getByRole("heading", { name: "By tool" })).toBeVisible();
+  const rescan = page.getByRole("button", { name: /^(Rescan|Scanning…)$/ });
+  // The footer starts below the fold, and a wheel scroll has to bring it up: focusing it would
+  // scroll even a clipped page, which is not what a person with a mouse can do.
+  await expect(rescan).not.toBeInViewport();
+  await page.mouse.move(720, 450);
+  await page.mouse.wheel(0, 4000);
+  await expect(rescan).toBeInViewport({ ratio: 1 });
+});
