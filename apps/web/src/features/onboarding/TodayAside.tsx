@@ -84,7 +84,7 @@ function TimersCard({ now }: { now: number }) {
           <TimerRing
             remaining={timerRemaining(timer.createdAt, timer.fireAt ?? timer.createdAt, now)}
           />
-          <div>
+          <div className="today-timer__text">
             <div className="today-timer__when">{timerWhen(timer, now)}</div>
             <div className="today-item__sub">
               {'"' + timer.message + '" to ' + targetsLabel(timer.targets.length)}
@@ -136,7 +136,7 @@ function WeekCard({
           Usage
         </Link>
       </div>
-      <div>
+      <div className="today-timer__text">
         <div className="today-timer__when">{groupDigits(totals.totalTokens) + " tokens"}</div>
         {detail.length > 0 && <div className="today-item__sub">{detail.join(" · ")}</div>}
       </div>
