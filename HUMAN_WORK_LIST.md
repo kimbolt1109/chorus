@@ -1,5 +1,12 @@
 # Checks that need the owner's account or device
 
+- **Quit Uriel from the tray and run the 0.2.10 installer smoke (your install).** Uriel 0.2.10 was
+  built and published on 2026-12-14 without `pnpm run smoke:installer`: it refuses to run while a
+  real Uriel install is open, and Uriel was running (`%LOCALAPPDATA%\Uriel\Uriel.exe`, pid 11816),
+  which an agent must never stop. Quit Uriel from its tray icon, then run
+  `pnpm run smoke:installer`. Expect `the installer smoke run completed` and every check ok. The
+  installer was staged from `Uriel_0.2.10_x64-setup.exe` with SHA-256
+  `369e3aff3a4f90c9cd2f3617fff6fb5cc8129dcf48eb6a63a0a48d0b4acdd93d`.
 - **OpenCode Go, Muse Ember 1.1 (2026-12-14).** OpenCode 2.5.1 accepted Max during setup, then
   refused the prompt with a training-policy error. The [Go guide](https://opencode.ai/docs/console/go/)
   lists Muse Ember Free as excluded from training. Check the workspace policy with OpenCode before
