@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 
-import type { ModelInfo, ProviderGroup } from "@chorus/core";
+import { EffortSchema, type Effort, type ModelInfo, type ProviderGroup } from "@chorus/core";
+import { z } from "zod";
 
 /** One line of `opencode auth list`: a vendor the CLI holds a credential for. */
 export interface OpencodeCredential {
@@ -18,6 +19,13 @@ const MODEL_LINE = /^[\w.-]+\/\S+$/;
 const COLUMN_GAP = /\s{2,}/;
 const CREDENTIAL_SOURCES: ReadonlySet<string> = new Set(["stored", "environment"]);
 const GENERATED_SUFFIX = /[_-][0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const ModelListSchema = z.object({ data: z.array(z.unknown()) });
+const ModelMetadataSchema = z.object({
+  providerID: z.string(),
+  id: z.string(),
+  variants: z.array(z.unknown()).optional(),
+});
+const VariantSchema = z.object({ id: EffortSchema });
 
 /** The `provider/model` ids `opencode models` prints, in order, once each. */
 export function parseOpencodeModelIds(lines: readonly string[]): string[] {
@@ -47,6 +55,37 @@ export function parseOpencodeAuthList(lines: readonly string[]): OpencodeCredent
   return credentials;
 }
 
+/** Reads only the known variant ids for models from the plain catalogue. */
+export function parseOpencodeEfforts(
+  lines: readonly string[],
+  ids: ReadonlySet<string>,
+): Map<string, Effort[]> | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(lines.join("\n"));
+  } catch {
+    return null;
+  }
+  const result = ModelListSchema.safeParse(json);
+  if (!result.success) return null;
+
+  const byId = new Map<string, Effort[]>();
+  for (const entry of result.data.data) {
+    const parsed = ModelMetadataSchema.safeParse(entry);
+    if (!parsed.success) continue;
+    const { providerID, id, variants } = parsed.data;
+    const modelId = `${providerID}/${id}`;
+    if (!ids.has(modelId)) continue;
+    const efforts = new Set(byId.get(modelId));
+    for (const variant of variants ?? []) {
+      const effort = VariantSchema.safeParse(variant);
+      if (effort.success) efforts.add(effort.data.id);
+    }
+    byId.set(modelId, [...efforts]);
+  }
+  return byId;
+}
+
 /**
  * Splits model ids into vendor groups (the provider id before the first `/`) and marks a group
  * connected when a credential's vendor, lower-cased to letters and digits, equals the group id
@@ -57,6 +96,7 @@ export function parseOpencodeAuthList(lines: readonly string[]): OpencodeCredent
 export function buildOpencodeCatalog(
   ids: readonly string[],
   credentials: readonly OpencodeCredential[],
+  effortsById?: ReadonlyMap<string, Effort[]>,
 ): OpencodeCatalog {
   const order: string[] = [];
   const byGroup = new Map<string, ModelInfo[]>();
@@ -70,7 +110,13 @@ export function buildOpencodeCatalog(
       byGroup.set(groupId, models);
       order.push(groupId);
     }
-    models.push({ id, label, efforts: [], quotaPool: null, group: groupId });
+    models.push({
+      id,
+      label,
+      efforts: effortsById?.get(id) ?? [],
+      quotaPool: null,
+      group: groupId,
+    });
   }
 
   const groups = order.map((groupId): ProviderGroup => {
@@ -87,8 +133,11 @@ export function buildOpencodeCatalog(
 }
 
 /** The same models as one flat list, for when the credential list could not be read. */
-export function flatOpencodeModels(ids: readonly string[]): ModelInfo[] {
-  return ids.map((id) => ({ id, label: id, efforts: [], quotaPool: null }));
+export function flatOpencodeModels(
+  ids: readonly string[],
+  effortsById?: ReadonlyMap<string, Effort[]>,
+): ModelInfo[] {
+  return ids.map((id) => ({ id, label: id, efforts: effortsById?.get(id) ?? [], quotaPool: null }));
 }
 
 function matchingCredential(

@@ -151,7 +151,8 @@ export function TeamSetupFields({
           </div>
         ))}
         <span className="field__help">
-          Light builders get the easy tasks first; heavy ones are kept for the hardest.
+          Choose reasoning effort in the model picker when a model offers it. Light builders get the
+          easy tasks first, and heavy ones are kept for the hardest.
         </span>
         <div>
           <AddModelButton

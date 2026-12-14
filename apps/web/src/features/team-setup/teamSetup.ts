@@ -57,7 +57,7 @@ export const RULE_LIMITS = {
 const STRENGTH_ORDER: readonly Strength[] = ["heavy", "standard", "light"];
 
 function refKey(ref: ModelRef): string {
-  return `${ref.profileId}\u0001${ref.model}`;
+  return `${ref.profileId}\u0001${ref.model}\u0001${ref.effort ?? ""}`;
 }
 
 function unique(refs: readonly ModelRef[]): ModelRef[] {

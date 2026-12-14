@@ -337,6 +337,43 @@ describe("ModelPicker", () => {
     expect(onSelect).toHaveBeenCalledWith("claude", { model: "opus-5.5", effort: "medium" });
   });
 
+  it("cycles from OpenCode Max to the provider default and clears the explicit choice", async () => {
+    const model = "opencode-go/muse-ember-1.1-free";
+    const { user, onSelect, open } = mount({
+      value: { profileId: "opencode", model: { model, effort: "max" } },
+    });
+    await user.type(await open(), "muse");
+    const choice = (level: string) =>
+      screen.getByRole("button", { name: new RegExp(`muse-ember.*\\b${level} effort`, "i") });
+    expect(choice("max").getAttribute("aria-pressed")).toBe("true");
+    await user.keyboard("{ArrowRight}");
+    expect(choice("default").getAttribute("aria-pressed")).toBe("true");
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenLastCalledWith("opencode", { model });
+    await user.type(await open(), "muse");
+    await user.click(choice("default"));
+    expect(onSelect).toHaveBeenLastCalledWith("opencode", { model });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it("distinguishes explicit None from Default and hides controls on models with no variants", async () => {
+    const { user, onSelect, open } = mount();
+    await user.type(await open(), "qwen3.7-plus");
+    const row = within(screen.getByRole("option", { name: /qwen3\.7-plus.*OpenRouter/i }));
+    expect(row.getByRole("button", { name: /default effort/i }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(row.getByRole("button", { name: /thinking effort/i })).toBeTruthy();
+    await user.click(row.getByRole("button", { name: /none effort/i }));
+    expect(onSelect).toHaveBeenLastCalledWith("opencode", {
+      model: "openrouter/qwen/qwen3.7-plus",
+      effort: "none",
+    });
+    await user.type(await open(), "kimi");
+    const plain = screen.getByRole("option", { name: /kimi-k2\.5.*OpenCode Go/i });
+    expect(within(plain).queryByRole("group", { name: "Effort" })).toBeNull();
+  });
+
   it("keeps vendors that are not connected behind a counted row until asked", async () => {
     const { user, open } = mount();
     await open();

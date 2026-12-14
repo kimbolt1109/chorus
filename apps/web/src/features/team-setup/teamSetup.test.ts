@@ -62,6 +62,23 @@ describe("setupToOptions", () => {
 });
 
 describe("setupFromOptions", () => {
+  it("preserves separate builder and reviewer efforts for the same model across runs", () => {
+    const low = { ...OPENCODE, effort: "low" } as const;
+    const max = { ...OPENCODE, effort: "max" } as const;
+    const original = setup({
+      lead: max,
+      builders: [
+        { ref: max, strength: "heavy" },
+        { ref: OPENCODE, strength: "standard" },
+        { ref: low, strength: "light" },
+      ],
+      reviewers: [low, max, OPENCODE],
+    });
+    const options = setupToOptions(original);
+    if (options === null) throw new Error("expected a complete team");
+    expect(setupFromOptions(options)).toEqual(original);
+  });
+
   it("reads back the team a compiled setup came from", () => {
     const original = setup();
     const options = setupToOptions(original);

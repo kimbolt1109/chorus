@@ -29,6 +29,22 @@
   cursor: pointer;
 }
 
+.model-picker__field--detailed {
+  padding-block: var(--sp-3);
+}
+
+.model-picker__field-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.model-picker__field-detail {
+  color: var(--ink-3);
+  font: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+
 .model-picker__effort-tag {
   flex: none;
   color: var(--ink-3);
@@ -107,6 +123,8 @@
 
 .model-picker__list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   flex: 1 1 auto;
   align-content: start;
   gap: 2px;
@@ -216,6 +234,21 @@
   flex: none;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.model-picker__row--effort-line {
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+}
+
+.model-picker__row--effort-line .model-picker__text {
+  flex-basis: 0;
+}
+
+.model-picker__row--effort-line .model-picker__efforts {
+  order: 3;
+  width: 100%;
+  padding-bottom: var(--sp-2);
 }
 
 .model-picker__effort {

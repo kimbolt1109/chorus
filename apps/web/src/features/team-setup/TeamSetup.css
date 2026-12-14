@@ -57,6 +57,21 @@
   pointer-events: none;
 }
 
+@media (max-width: 480px) {
+  .team-setup__row:has(> .team-setup__strength) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .team-setup__row:has(> .team-setup__strength) > .field {
+    grid-column: 1 / -1;
+  }
+
+  .team-setup__strength {
+    justify-self: start;
+  }
+}
+
 .team-setup__warning {
   display: flex;
   align-items: flex-start;

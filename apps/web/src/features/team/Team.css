@@ -376,10 +376,12 @@
 }
 
 .agent__model {
+  min-width: 0;
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-1);
   font-weight: var(--fw-regular);
+  overflow-wrap: anywhere;
 }
 
 .agent__state {

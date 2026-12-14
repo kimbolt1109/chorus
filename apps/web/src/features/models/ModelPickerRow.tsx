@@ -3,7 +3,7 @@ import type { Effort } from "@chorus/core";
 import { Voice } from "@/features/shell/Voice";
 import { Icon } from "@/ui/icons/Icon";
 
-import type { PickerModel } from "./modelPickerModel";
+import { effortChoices, type PickerModel } from "./modelPickerModel";
 import type { PickerRow } from "./modelPickerRows";
 
 type ModelRowData = Extract<PickerRow, { kind: "model" }>;
@@ -215,9 +215,14 @@ export function ModelRow({
   onToggleFavorite(model: PickerModel): void;
 }) {
   const { item } = row;
+  const opencode = item.profile.flavor === "opencode";
+  const choices = effortChoices(item);
+  const vendor = opencode ? item.groupLabel : undefined;
+  const effortLine = opencode && choices.length > 0;
   const spoken = [
     item.label,
-    row.sub,
+    row.sub || vendor,
+    effortLine ? `${effort ?? "default"} effort` : null,
     row.favorite ? "favourite" : null,
     current ? "in use" : null,
     item.connected ? null : "not connected",
@@ -230,7 +235,7 @@ export function ModelRow({
       role="option"
       aria-selected={current}
       aria-label={spoken}
-      className="model-picker__row"
+      className={`model-picker__row${effortLine ? " model-picker__row--effort-line" : ""}`}
       data-active={active || undefined}
       data-current={current || undefined}
       onMouseMove={onHover}
@@ -247,22 +252,22 @@ export function ModelRow({
           </span>
         )}
       </span>
-      {item.efforts.length > 0 && (
+      {choices.length > 0 && (
         <span className="model-picker__efforts" role="group" aria-label="Effort">
-          {item.efforts.map((level) => (
+          {choices.map((level) => (
             <button
-              key={level}
+              key={level ?? "default"}
               type="button"
               tabIndex={-1}
               className="model-picker__effort"
               aria-pressed={level === effort}
-              aria-label={`${item.label}, ${level} effort`}
+              aria-label={`${item.label}${vendor === undefined ? "" : `, ${vendor}`}, ${level ?? "default"} effort`}
               onClick={(event) => {
                 event.stopPropagation();
                 onChoose(item, level);
               }}
             >
-              {level}
+              {level ?? "Default"}
             </button>
           ))}
         </span>

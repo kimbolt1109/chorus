@@ -3,6 +3,11 @@ import type { ModelInfo, Preferences, ProviderEntry, ShellSnapshot } from "@chor
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
+const DEMO_EFFORTS: Record<string, ModelInfo["efforts"]> = {
+  "opencode-go/muse-ember-1.1-free": ["minimal", "low", "medium", "high", "xhigh", "max"],
+  "openrouter/qwen/qwen3.7-plus": ["none", "thinking"],
+};
+
 /** OpenCode files its catalogue by vendor: two the demo is signed in to and one it is not. */
 const VENDORS = [
   {
@@ -52,7 +57,7 @@ export function demoOpenCodeProvider(checkedAt: string): ProviderEntry {
     vendor.models.map((name) => ({
       id: `${vendor.id}/${name}`,
       label: name,
-      efforts: [],
+      efforts: DEMO_EFFORTS[`${vendor.id}/${name}`] ?? [],
       quotaPool: null,
       group: vendor.id,
     })),
@@ -88,7 +93,7 @@ export function demoOpenCodeProvider(checkedAt: string): ProviderEntry {
     status: {
       profileId: "opencode",
       installed: true,
-      version: "2.4.6",
+      version: "2.5.1",
       signedIn: "yes",
       binaryPath: null,
       models,
