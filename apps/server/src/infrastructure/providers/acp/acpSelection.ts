@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@chorus/core";
+import { ProviderError, type ModelSelection } from "@chorus/core";
 import { z } from "zod";
 
 import {
@@ -8,6 +8,7 @@ import {
   withCurrent,
   type ConfigSlot,
   type DesiredSelection,
+  type EffortPolicy,
   type SessionConfig,
 } from "@/infrastructure/providers/acp/acpConfig.js";
 import type { ModeMapping } from "@/infrastructure/providers/acp/acpFlavor.js";
@@ -36,6 +37,7 @@ export class SelectionKeeper {
     private mapping: ModeMapping,
     private dirty: boolean,
     private readonly confirm = false,
+    private readonly effortPolicy: EffortPolicy = "fallback",
   ) {
     this.applied = desired;
     this.appliedMapping = mapping;
@@ -81,8 +83,13 @@ export class SelectionKeeper {
     if (this.applying) return;
     if (update.sessionUpdate === "config_option_update") {
       const options = ConfigOptionsResultSchema.safeParse(update);
-      if (options.success)
-        this.current = mergeConfigOptions(this.current, options.data.configOptions);
+      if (options.success) {
+        this.current = mergeConfigOptions(
+          this.current,
+          options.data.configOptions,
+          this.effortPolicy,
+        );
+      }
     } else if (update.sessionUpdate === "current_mode_update") {
       const mode = ModeUpdateSchema.safeParse(update);
       if (mode.success) this.current = withCurrent(this.current, "mode", mode.data.currentModeId);
@@ -111,6 +118,7 @@ export class SelectionKeeper {
             this.current = config;
           },
           this.confirm,
+          this.effortPolicy,
         );
       } catch (error) {
         if (generation === this.generation) {
@@ -143,15 +151,17 @@ export async function applySelection(
   log: Logger,
   onStep?: (config: SessionConfig) => void,
   confirm = false,
+  effortPolicy: EffortPolicy = "fallback",
 ): Promise<SessionConfig> {
   const attempted = new Set<string>();
   const unsent = new Set<ConfigSlot>(confirm ? ["model", "mode"] : []);
   let current = config;
   for (;;) {
-    const next = nextConfigCall(current, desired, log, unsent);
+    const next = nextConfigCall(current, desired, log, unsent, effortPolicy);
     if (next === null) return current;
     const key = `${next.slot}=${next.value}`;
     if (attempted.has(key)) {
+      if (effortPolicy === "exact") throw settingNotApplied(next.slot, next.value);
       log.warn("the agent did not apply a setting", { slot: next.slot, value: next.value });
       return current;
     }
@@ -159,10 +169,30 @@ export async function applySelection(
     unsent.delete(next.slot);
     const result = await call(next.method, { sessionId, ...next.params });
     const options = ConfigOptionsResultSchema.safeParse(result);
-    current =
-      next.method === "session/set_config_option" && options.success
-        ? mergeConfigOptions(current, options.data.configOptions)
-        : withCurrent(current, next.slot, next.value);
+    const confirmEffort = effortPolicy === "exact" && next.slot === "effort";
+    if (next.method === "session/set_config_option" && options.success) {
+      current = mergeConfigOptions(current, options.data.configOptions, effortPolicy);
+    } else if (!confirmEffort) {
+      if (
+        effortPolicy === "exact" &&
+        next.slot === "model" &&
+        current.model?.current !== next.value
+      ) {
+        current = { ...current, effort: null };
+      }
+      current = withCurrent(current, next.slot, next.value);
+    }
     onStep?.(current);
+    if (confirmEffort && current.effort?.current !== next.value) {
+      throw settingNotApplied("effort", next.value);
+    }
   }
+}
+
+function settingNotApplied(slot: ConfigSlot, value: string): ProviderError {
+  return new ProviderError({
+    class: "provider_error",
+    message: `the agent did not apply ${slot} "${value}"`,
+    retryable: false,
+  });
 }

@@ -6,6 +6,7 @@ import { modelDisplayName } from "@/features/thread/composerMenus";
 import { Icon } from "@/ui/icons/Icon";
 
 import { ModelPicker } from "./ModelPicker";
+import { describeOpencodeModel } from "./modelSelectionDisplay";
 import "@/ui/controls/Input.css";
 import "@/ui/controls/Button.css";
 
@@ -44,8 +45,13 @@ export function ModelField({
 }) {
   const labelId = useId();
   const valueId = useId();
+  const detailId = useId();
   const entry =
     value === null ? undefined : providers.find(({ profile }) => profile.id === value.profileId);
+  const description = value === null ? null : describeOpencodeModel(value, entry);
+  const name =
+    value === null ? placeholder : (description?.name ?? modelDisplayName(entry, value.model));
+  const detail = description?.detail ?? "";
 
   return (
     <div className="field">
@@ -67,15 +73,22 @@ export function ModelField({
             <button
               {...triggerProps}
               type="button"
-              className="select model-picker__field"
-              aria-labelledby={`${labelId} ${valueId}`}
+              className={`select model-picker__field${detail === "" ? "" : " model-picker__field--detailed"}`}
+              aria-labelledby={`${labelId} ${valueId}${detail === "" ? "" : ` ${detailId}`}`}
               aria-invalid={issue ? true : undefined}
             >
               {entry !== undefined && <Voice profile={entry.profile} size={18} />}
-              <span id={valueId} className="truncate">
-                {value === null ? placeholder : modelDisplayName(entry, value.model)}
+              <span className="model-picker__field-text">
+                <span id={valueId} className="truncate">
+                  {name}
+                </span>
+                {detail !== "" && (
+                  <span id={detailId} className="model-picker__field-detail">
+                    {detail}
+                  </span>
+                )}
               </span>
-              {value?.effort !== undefined && (
+              {description === null && value?.effort !== undefined && (
                 <span className="model-picker__effort-tag">{value.effort}</span>
               )}
             </button>

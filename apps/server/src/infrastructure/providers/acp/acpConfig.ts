@@ -5,6 +5,7 @@ import type { SessionSetup } from "@/infrastructure/providers/acp/acpMessages.js
 import type { Logger } from "@/lib/logger.js";
 
 export type ConfigSlot = "model" | "effort" | "mode";
+export type EffortPolicy = "fallback" | "exact";
 
 interface SelectOption {
   value: string;
@@ -53,11 +54,14 @@ const SlotById: Record<string, ConfigSlot> = {
 };
 const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh)$/;
 const EFFORT_FALLBACKS: Record<Effort, readonly string[]> = {
+  none: ["none"],
+  minimal: ["minimal"],
   low: ["low"],
   medium: ["medium"],
   high: ["high"],
   xhigh: ["xhigh", "high"],
-  max: ["xhigh", "high"],
+  max: ["max", "xhigh", "high"],
+  thinking: ["thinking"],
 };
 const MODEL_LIST_LIMIT = 20;
 
@@ -84,12 +88,16 @@ export function parseSessionConfig(setup: SessionSetup): SessionConfig {
   };
 }
 
-/** Replaces the slots present in `rawOptions` (the full list a set_config_option returns). */
-export function mergeConfigOptions(config: SessionConfig, rawOptions: unknown[]): SessionConfig {
+/** Updates the reported slots. An exact-effort agent's catalogue may drop the effort control. */
+export function mergeConfigOptions(
+  config: SessionConfig,
+  rawOptions: unknown[],
+  effortPolicy: EffortPolicy = "fallback",
+): SessionConfig {
   const fromOptions = readConfigOptions(rawOptions);
   return {
     model: fromOptions.model ?? config.model,
-    effort: fromOptions.effort ?? config.effort,
+    effort: effortPolicy === "exact" ? fromOptions.effort : (fromOptions.effort ?? config.effort),
     mode: fromOptions.mode ?? config.mode,
   };
 }
@@ -104,13 +112,14 @@ export function withCurrent(config: SessionConfig, slot: ConfigSlot, value: stri
  * The next call that moves the session towards `desired`, or null when it already matches.
  * Model first (the effort choices depend on it), then effort, then mode. A slot named in `resend`
  * is sent even when the agent already reports the wanted value. Throws ValidationError when the
- * requested model or mode does not exist on the agent.
+ * requested model or mode does not exist, or the exact effort is unavailable.
  */
 export function nextConfigCall(
   config: SessionConfig,
   desired: DesiredSelection,
   log: Logger,
   resend: ReadonlySet<ConfigSlot> = NO_SLOTS,
+  effortPolicy: EffortPolicy = "fallback",
 ): ConfigCall | null {
   const model = resolveModel(config.model, desired.model.model);
   if (
@@ -120,7 +129,11 @@ export function nextConfigCall(
   ) {
     return buildCall("model", config.model, model.value);
   }
-  const effort = chooseEffort(config.effort, desired.model.effort ?? model?.effort, log);
+  const requestedEffort = desired.model.effort ?? model?.effort;
+  const effort =
+    effortPolicy === "exact"
+      ? chooseExactEffort(config.effort, requestedEffort, desired.model.model)
+      : chooseEffort(config.effort, requestedEffort, log);
   if (config.effort !== null && effort !== null && effort !== config.effort.current) {
     return buildCall("effort", config.effort, effort);
   }
@@ -181,6 +194,17 @@ function chooseEffort(
     return null;
   }
   return pick;
+}
+
+function chooseExactEffort(
+  select: ConfigSelect | null,
+  requested: Effort | undefined,
+  model: string,
+): string | null {
+  const value = requested ?? "default";
+  if (select?.options.some((option) => option.value === value)) return value;
+  if (requested === undefined) return null;
+  throw new ValidationError(`effort "${requested}" is not offered for model "${model}"`);
 }
 
 function chooseMode(

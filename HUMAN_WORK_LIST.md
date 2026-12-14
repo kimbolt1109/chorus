@@ -1,5 +1,11 @@
 # Checks that need the owner's account or device
 
+- **OpenCode Go, Muse Ember 1.1 (2026-12-14).** OpenCode 2.5.1 accepted Max during setup, then
+  refused the prompt with a training-policy error. The [Go guide](https://opencode.ai/docs/console/go/)
+  lists Muse Ember Free as excluded from training. Check the workspace policy with OpenCode before
+  changing it. The service points owners to **Settings → Privacy → Allow paid endpoints that train on
+  request data**. This affects the whole workspace. To check access, run
+  `opencode run --model "opencode-go/muse-ember-1.1-free#max" "Reply with OK"`.
 - **A file in your home folder is read by every team agent.** `%USERPROFILE%\CLAUDE.md` is a
   Ruflo (claude-flow) configuration dated 2026-06-23. Claude Code reads instruction files in the
   folders above its working folder, and Uriel's team worktrees are under `%APPDATA%\chorus`, so

@@ -1,5 +1,6 @@
 import {
   DEFAULT_PREFERENCES,
+  TeamOptionsSchema,
   type ClientFrame,
   type ModelRef,
   type ShellSnapshot,
@@ -125,6 +126,37 @@ describe("New team run window", () => {
     const muse: ModelRef = { profileId: "opencode", model: "opencode-go/muse-ember-1.1-free" };
     expect(options.routing.medium).toContainEqual(muse);
     expect(options.routing.reviewers.at(-1)?.profileId).toBe("opencode");
+  });
+
+  it("sends the OpenCode effort selected independently for each team role", async () => {
+    const view = await mountDialog({
+      shell: withDemoOpenCode(createDemoData().shell),
+      initialGoal: "Review the status panel",
+    });
+    const { dialog, user } = view;
+    const muse = { profileId: "opencode", model: "opencode-go/muse-ember-1.1-free" };
+    async function pick(trigger: RegExp, level: string) {
+      await user.click(within(dialog).getByRole("button", { name: trigger }));
+      await user.type(screen.getByRole("combobox", { name: "Search models" }), "muse");
+      const row = screen.getByRole("option", { name: /muse-ember.*OpenCode Go/i });
+      await user.click(
+        within(row).getByRole("button", { name: new RegExp(`\\b${level} effort`, "i") }),
+      );
+    }
+    await pick(/^Lead /, "max");
+    await pick(/^Add builder$/, "minimal");
+    await pick(/^Add reviewer$/, "high");
+    const lead = within(dialog).getByRole("button", {
+      name: /^Lead muse-ember(?=.*OpenCode Go)(?=.*\bmax\b)/i,
+    });
+    expect(lead.textContent).toContain("OpenCode Go");
+    expect(lead.textContent).toMatch(/max/i);
+    await user.click(createButton(dialog));
+    const options = TeamOptionsSchema.parse(sentOptions(view));
+    expect(options.conductor).toEqual({ ...muse, effort: "max" });
+    expect(options.routing.judges).toEqual([{ ...muse, effort: "max" }]);
+    expect(options.routing.medium).toContainEqual({ ...muse, effort: "minimal" });
+    expect(options.routing.reviewers.at(-1)).toEqual({ ...muse, effort: "high" });
   });
 
   it("offers a turned-off OpenCode in the reviewer list, ready to turn on", async () => {

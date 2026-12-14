@@ -12,7 +12,7 @@ import type {
 
 import type { SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
 import type { AgentFacts, ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
-import type { SessionConfig } from "@/infrastructure/providers/acp/acpConfig.js";
+import type { EffortPolicy, SessionConfig } from "@/infrastructure/providers/acp/acpConfig.js";
 import {
   genericToolFacts,
   type ToolCallFacts,
@@ -81,6 +81,8 @@ export interface AcpFlavor {
    * that it later replaces with its configured default, which may be an unusable route.
    */
   readonly confirmSelection?: boolean;
+  /** Exact effort selection also treats a missing effort option as authoritative. */
+  readonly effortPolicy?: EffortPolicy;
   /** A `usage_update` marks the end of one model reply. */
   readonly repliesEndWithUsageUpdate: boolean;
   /** Pass HTTP MCP servers even though the agent does not advertise mcpCapabilities.http. */

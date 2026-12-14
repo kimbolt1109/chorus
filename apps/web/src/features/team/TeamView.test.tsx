@@ -472,6 +472,25 @@ describe("TeamView", () => {
     }
   });
 
+  it("includes the selected route and effort in the roster even for an offline profile", async () => {
+    const snapshot = makeSnapshot();
+    snapshot.run.options.conductor = {
+      profileId: "opencode",
+      model: "opencode-go/muse-ember-1.1-free",
+      effort: "max",
+    };
+    const { user, client } = mountTeam(snapshot);
+    try {
+      const lead = screen.getByRole("button", { name: /Conductor.*opencode-go.*muse-ember.*max/i });
+      expect(lead.getAttribute("title")).toMatch(/muse-ember.*max/i);
+      await user.click(lead);
+      const roster = screen.getByRole("list", { name: "Run agents" });
+      expect(roster.textContent).toMatch(/opencode-go\/muse-ember-1\.1-free.*max/i);
+    } finally {
+      client.close();
+    }
+  });
+
   it("supports expandable roster links, recipient selection, IME guard, and draft preservation in TeamFeed", async () => {
     const { user, frames, socket, client } = mountTeam(makeSnapshot("running"));
     try {

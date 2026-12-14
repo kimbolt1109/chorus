@@ -244,6 +244,104 @@ describe("opencode flavor", () => {
       "auth list --standalone": { lines: AUTH },
     };
 
+    const current = { ...HEALTHY, "--version": { lines: ["opencode v2.5.1"] } };
+    const metadata = () => `api model.list --param location[directory]=${dataDir}`;
+
+    it("reads only supported efforts for each exact vendor and model after a cold start", async () => {
+      const ids = ["opencode-go/muse", "opencode/muse", "openrouter/meta/muse", "opencode/plain"];
+      const data = [
+        { providerID: "opencode", id: "muse", variants: [{ id: "none" }, { id: "thinking" }] },
+        {
+          providerID: "opencode-go",
+          id: "muse",
+          variants: [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "max",
+            "custom",
+            "default",
+          ].map((id) => ({ id, settings: { secret: "private-config" } })),
+        },
+        { providerID: "openrouter", id: "meta/muse", variants: [{ id: "high" }] },
+        { providerID: "opencode", id: "plain", variants: [] },
+        { providerID: "opencode", id: "extra", variants: [{ id: "max" }] },
+      ];
+      let reads = 0;
+      const { context } = probeContext({
+        ...current,
+        "models --standalone": { lines: ids },
+        get [metadata()]() {
+          reads++;
+          return { lines: [JSON.stringify({ data: reads === 1 ? [] : data })] };
+        },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.warnings).toEqual([]);
+      expect(reads).toBe(2);
+      expect(result.models.map(({ id, efforts }) => [id, efforts])).toEqual([
+        [ids[0], ["minimal", "low", "medium", "high", "xhigh", "max"]],
+        [ids[1], ["none", "thinking"]],
+        [ids[3], []],
+        [ids[2], ["high"]],
+      ]);
+      expect(result.models.every((model) => model.defaultEffort === undefined)).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("private-config");
+    });
+
+    it("waits for the last vendor when a cold snapshot is only partly populated", async () => {
+      const model = (providerID: string, id: string) => ({
+        providerID,
+        id,
+        variants: [{ id: "low" }],
+      });
+      const data = [model("opencode-go", "a"), model("custom", "b")];
+      let reads = 0;
+      const { context } = probeContext({
+        ...current,
+        "models --standalone": { lines: ["opencode-go/a", "custom/b"] },
+        get [metadata()]() {
+          return { lines: [JSON.stringify({ data: data.slice(0, reads++) })] };
+        },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.models.map((model) => model.efforts)).toEqual([["low"], ["low"]]);
+      expect(reads).toBe(3);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("enriches flat model lists when auth fails, retaining IDs missing from metadata", async () => {
+      const data = [{ providerID: "zai", id: "glm-4.5", variants: [{ id: "max" }] }];
+      const { context } = probeContext({
+        ...current,
+        "auth list --standalone": { code: 1 },
+        [metadata()]: { lines: [JSON.stringify({ data })] },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.groups).toBeUndefined();
+      expect(result.models.map((model) => model.id)).toEqual(MODELS);
+      expect(result.models.map((model) => model.efforts)).toEqual([[], [], [], [], ["max"]]);
+    });
+
+    it.each([
+      { lines: ["private-config invalid json"] },
+      { lines: ['{"data":[]}'] },
+      { code: 1, stderr: "private-config" },
+      { throws: true },
+      { hang: true },
+    ])("keeps the usable catalogue and a safe warning on metadata failure %j", async (answer) => {
+      const { context } = probeContext({ ...current, [metadata()]: answer }, 150);
+      const result = await opencodeFlavor.probe(context);
+      expect(result.signedIn).toBe("yes");
+      expect(result.models).toHaveLength(MODELS.length);
+      expect(result.models.every((model) => model.efforts.length === 0)).toBe(true);
+      expect(result.warnings.join(" ")).toMatch(/effort|variant|model\.list/i);
+      expect(JSON.stringify(result)).not.toContain("private-config");
+    });
+
     it("starts the version, model and credential commands together, not one after another", async () => {
       const { context, spawned } = probeContext(HEALTHY);
       const pending = opencodeFlavor.probe(context);

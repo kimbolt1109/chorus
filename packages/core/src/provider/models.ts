@@ -13,7 +13,16 @@ export const ProviderKindSchema = z.enum([
 export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 
 /** Reasoning effort, mapped per adapter to the CLI's own levels. */
-export const EffortSchema = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export const EffortSchema = z.enum([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "thinking",
+]);
 export type Effort = z.infer<typeof EffortSchema>;
 
 /** The model a session runs, as the CLI names it (e.g. "opus", "gpt-6.2-sol", "gemini-4-neon-high"). */

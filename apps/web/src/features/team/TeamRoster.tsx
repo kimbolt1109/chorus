@@ -1,6 +1,7 @@
 import type { ModelRef, ProviderEntry, TeamRun, TeamTask } from "@chorus/core";
 import { useMemo, useState } from "react";
 
+import { describeOpencodeModel } from "@/features/models/modelSelectionDisplay";
 import { Link } from "@/features/routing/Link";
 import { Button } from "@/ui/controls/Button";
 import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
@@ -113,6 +114,12 @@ export function TeamRoster({
   const [expanded, setExpanded] = useState(false);
   const agents = useMemo(() => buildAgentEntries(run, tasks), [run, tasks]);
   const workingCount = agents.filter((agent) => agent.state === "working").length;
+  const roster = agents.map((agent) => {
+    const { ref } = agent;
+    const provider = providers.find((entry) => entry.profile.id === ref?.profileId);
+    const model = ref === null ? null : (describeOpencodeModel(ref, provider)?.label ?? ref.model);
+    return { agent, provider, model };
+  });
 
   return (
     <section className="roster" aria-labelledby="team-roster-heading">
@@ -136,10 +143,9 @@ export function TeamRoster({
 
       {!expanded && (
         <div className="roster__strip">
-          {agents.map((agent) => {
-            const provider = providers.find((entry) => entry.profile.id === agent.ref?.profileId);
+          {roster.map(({ agent, provider, model }) => {
             const providerName = provider?.profile.label ?? agent.ref?.profileId ?? "Unassigned";
-            const chipLabel = `${agent.role}${agent.taskLabel ? ` on ${agent.taskLabel}` : ""}, ${providerName}${agent.ref?.model ? ` ${agent.ref.model}` : ""}, ${agent.stateText}`;
+            const chipLabel = `${agent.role}${agent.taskLabel ? ` on ${agent.taskLabel}` : ""}, ${providerName}${model === null ? "" : ` ${model}`}, ${agent.stateText}`;
             return (
               <button
                 type="button"
@@ -182,8 +188,7 @@ export function TeamRoster({
 
       {expanded && (
         <ul className="roster__list" id="team-roster-list" aria-label="Run agents">
-          {agents.map((agent) => {
-            const provider = providers.find((entry) => entry.profile.id === agent.ref?.profileId);
+          {roster.map(({ agent, provider, model }) => {
             return (
               <li className="agent" key={agent.key}>
                 {provider ? (
@@ -199,7 +204,7 @@ export function TeamRoster({
                   <div className="agent__name">
                     <span>{agent.role}</span>
                     {agent.taskLabel && <span className="mono faint">{agent.taskLabel}</span>}
-                    {agent.ref?.model && <span className="agent__model">{agent.ref.model}</span>}
+                    {model !== null && <span className="agent__model">{model}</span>}
                   </div>
                   <div className="agent__state">{agent.stateText}</div>
                 </div>

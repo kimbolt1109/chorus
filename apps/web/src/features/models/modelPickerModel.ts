@@ -114,14 +114,21 @@ export function startingEffort(
   ) {
     return current.model.effort;
   }
-  return model.defaultEffort;
+  return model.profile.flavor === "opencode" ? undefined : model.defaultEffort;
+}
+
+/** OpenCode uses its own default variant when the selection has no explicit effort. */
+export function effortChoices(model: PickerModel): readonly (Effort | undefined)[] {
+  return model.profile.flavor === "opencode" && model.efforts.length > 0
+    ? [...model.efforts, undefined]
+    : model.efforts;
 }
 
 /** The next effort in a row's list, wrapping back to the first. */
 export function nextEffort(model: PickerModel, current: Effort | undefined): Effort | undefined {
-  if (model.efforts.length === 0) return undefined;
-  const index = current === undefined ? -1 : model.efforts.indexOf(current);
-  return model.efforts[(index + 1) % model.efforts.length];
+  const choices = effortChoices(model);
+  if (choices.length === 0) return undefined;
+  return choices[(choices.indexOf(current) + 1) % choices.length];
 }
 
 export function selectionFor(model: PickerModel, effort: Effort | undefined): ModelSelection {

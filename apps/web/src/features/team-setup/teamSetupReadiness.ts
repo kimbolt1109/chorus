@@ -2,6 +2,7 @@ import { isReviewCandidate, type ProviderEntry, type RoutingContext } from "@cho
 
 import { modelLabel } from "@/features/council/councilView";
 import { modelIssue } from "@/features/models/modelAvailability";
+import { describeOpencodeModel } from "@/features/models/modelSelectionDisplay";
 
 import type { TeamSetup } from "./teamSetup";
 
@@ -61,9 +62,14 @@ function count(amount: number, noun: string): string {
 
 /** The team in a few words, for the home composer's pill. */
 export function teamSummary(setup: TeamSetup, providers: readonly ProviderEntry[]): string {
-  if (setup.lead === null && setup.builders.length === 0) return "No team yet";
+  const { lead } = setup;
+  if (lead === null && setup.builders.length === 0) return "No team yet";
   const parts: string[] = [];
-  if (setup.lead !== null) parts.push(`Lead ${modelLabel(setup.lead, providers)}`);
+  if (lead !== null) {
+    const entry = providers.find(({ profile }) => profile.id === lead.profileId);
+    const label = describeOpencodeModel(lead, entry)?.label ?? modelLabel(lead, providers);
+    parts.push(`Lead ${label}`);
+  }
   parts.push(count(setup.builders.length, "builder"));
   if (setup.reviewers.length > 0) parts.push(count(setup.reviewers.length, "reviewer"));
   return parts.join(" · ");

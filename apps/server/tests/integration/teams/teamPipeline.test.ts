@@ -168,6 +168,29 @@ function countCommits(
 }
 
 describe("Team pipeline: one worktree, sequential stages, and stage recovery", () => {
+  it("keeps OpenCode effort choices through teams.create and the streamed run", async () => {
+    const harness = await pipelineHarness();
+    const muse = { profileId: "opencode", model: "opencode-go/muse-ember-1.1-free" };
+    const toggle = { profileId: "opencode", model: "opencode-go/minimax-m3" };
+    const options = teamOptions({
+      routing: {
+        easy: [
+          { ...muse, effort: "minimal" },
+          { ...toggle, effort: "none" },
+        ],
+        medium: [muse],
+        hard: [{ ...toggle, effort: "thinking" }],
+        hardest: [{ ...muse, effort: "max" }],
+        reviewers: [CODEX],
+        judges: [CLAUDE],
+      },
+    });
+    const created = await harness.createRun("Plan work for different effort levels", options);
+    expect(created.options).toEqual(options);
+    const run = await harness.waitForRun(created.id, (r) => r.status === "awaiting_plan_approval");
+    expect(run.options).toEqual(options);
+  });
+
   it("runs three stages in one shared worktree, commits each stage, and merges the task", async () => {
     const harness = await pipelineHarness();
     const run = await harness.createRun("Run the pipeline stages for the release", teamOptions());

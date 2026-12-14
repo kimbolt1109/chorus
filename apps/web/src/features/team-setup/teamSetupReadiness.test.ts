@@ -80,6 +80,13 @@ describe("reviewWarning", () => {
 });
 
 describe("teamSummary", () => {
+  it("identifies the lead's vendor and effort when models share a name", () => {
+    const summary = teamSummary(setup({ lead: { ...OPENCODE, effort: "max" } }), demoProviders());
+    expect(summary).toContain("OpenCode Go");
+    expect(summary).toContain("muse-ember-1.1-free");
+    expect(summary).toMatch(/\bmax\b/i);
+  });
+
   it("says who leads and how many build and review", () => {
     expect(teamSummary(setup(), demoProviders())).toBe("Lead Opus 5.5 · 2 builders · 1 reviewer");
     expect(teamSummary(setup({ lead: null, builders: [], reviewers: [] }), demoProviders())).toBe(
