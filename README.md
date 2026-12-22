@@ -222,10 +222,40 @@ top of the page or in **Settings → Data and maintenance**. See
 
 ## Terminal app
 
-`apps/tui` is a terminal client for a running server. Set `APP_URIEL_URL` (or `APP_SERVER_URL`) and
-`APP_SESSION_TOKEN`, then run `uriel` for the full-screen view, `uriel status`,
-`uriel council "<question>"`, `uriel fugu "<question>"`, or `uriel attach <opencode|claude|codex|qwen|hermes>`. `uriel --help` lists the
-options.
+`apps/tui` is a terminal client for a running server, or one it starts itself. Run `uriel` from any
+folder and it opens the workbench there: the folder becomes a project (registered once, or reused
+when it sits inside one), the transcript streams tool cards, a side panel shows context use and what
+else is running, and the composer takes `/` commands, approvals and questions in place (`y`/`a`/`n`
+or the arrow keys and Enter, or a choice number). It starts the built server on an ephemeral port
+when none answers and stops it on exit, so no browser is needed.
+
+The steps between two messages fold into one line, such as `+ 1 command, 5 edits, 3 reads`. Click it to
+see them and click again to fold them away; a step that is still running stays in view. Inside, long
+output, tool results and diffs start short and open in full on a click. From the keyboard, press Tab,
+then `z` for the last steps in view, or `Z` for all steps, then all of them in full, then closed. The app
+receives the mouse for this, so hold Shift while dragging to select text; `APP_TUI_MOUSE=0` gives the
+mouse back to the terminal.
+
+It looks its best in a truecolor terminal such as Windows Terminal. `APP_TUI_MOTION=0` stops every
+animation, `APP_TUI_ASCII=1` draws with plain ASCII, and `NO_COLOR=1` turns colour off.
+
+```powershell
+uriel                 # start a new thread in the current folder
+uriel --continue      # reopen the most recent thread in the current folder (also -c)
+uriel --resume        # pick a thread in this folder (also -r)
+uriel --resume <id>   # open a thread by id or unique prefix
+```
+
+Install the command into the npm global bin (on PATH) with `pnpm run build` then
+`pnpm run install:cli`; from a checkout you can also run `node apps/tui/dist/index.js`. `uriel
+dashboard` opens the six-tab supervision view instead.
+
+Set `APP_URIEL_URL` (or `APP_SERVER_URL`) and `APP_SESSION_TOKEN` to attach to a server you started,
+or pass `--url`/`--token`; `--no-start` forbids spawning one. `uriel status`,
+`uriel council "<question>"`, `uriel fugu "<question>"`, and
+`uriel attach <opencode|claude|codex|qwen|hermes>` behave as before. `uriel --help` lists the
+options, and `?` inside the workbench lists every key. See
+[ADR 035](docs/adr/035-terminal-workbench.md).
 
 ## Usage and maintenance
 

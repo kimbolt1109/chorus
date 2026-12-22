@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cleanText,
   clearScreen,
   createAnsiStyler,
   drawBox,
@@ -46,7 +47,7 @@ describe("ansi helpers", () => {
     const colored = fgHex("#F08A63", "Claude Code", false);
     expect(stripAnsi(colored)).toBe("Claude Code");
     expect(visibleWidth(colored)).toBe(11);
-    expect(truncateText(colored, 6)).toBe("Claud…");
+    expect(stripAnsi(truncateText(colored, 6))).toBe("Claud…");
     expect(wrapText("alpha beta gamma delta", 10)).toEqual(["alpha beta", "gamma", "delta"]);
   });
 
@@ -61,5 +62,15 @@ describe("ansi helpers", () => {
     }
 
     expect(renderMeterBar(50, 10, true)).toBe("[█████░░░░░] 50%");
+  });
+
+  it("removes escapes and control characters that would repaint the screen", () => {
+    expect(cleanText("\u001b[31mred\u001b[0m\tx\u001b]0;title\u0007\u0008!")).toBe("red  x!");
+  });
+
+  it("keeps the colour reset that follows a cut", () => {
+    const cut = truncateText("\u001b[31mlong red text\u001b[39m", 5);
+    expect(cut.endsWith("\u001b[39m")).toBe(true);
+    expect(visibleWidth(cut)).toBe(5);
   });
 });

@@ -18,6 +18,9 @@ function baseConfig(): TuiConfig {
     sessionToken: "tok",
     noColor: true,
     env: { PATH: "/usr/bin" },
+    explicitUrl: true,
+    autoStart: false,
+    serverEntry: null,
   };
 }
 
@@ -35,14 +38,37 @@ function captureStream() {
 }
 
 describe("parseCliArgs", () => {
-  it("parses default tui, tui subcommand, status, and --help", () => {
-    expect(parseCliArgs([])).toEqual({ kind: "tui" });
-    expect(parseCliArgs(["tui"])).toEqual({ kind: "tui" });
+  it("parses the workbench by default, the dashboard subcommand, status, and --help", () => {
+    expect(parseCliArgs([])).toEqual({ kind: "workbench" });
+    expect(parseCliArgs(["tui"])).toEqual({ kind: "workbench" });
+    expect(parseCliArgs(["dashboard"])).toEqual({ kind: "dashboard" });
+    expect(parseCliArgs(["workbench", "--no-start"])).toEqual({
+      kind: "workbench",
+      noStart: true,
+    });
     expect(parseCliArgs(["status", "--url", "http://127.0.0.1:3001/"])).toEqual({
       kind: "status",
       serverUrlOverride: "http://127.0.0.1:3001",
     });
     expect(parseCliArgs(["--help"])).toEqual({ kind: "help" });
+  });
+
+  it("parses --continue, --resume and rejects both at once", () => {
+    expect(parseCliArgs(["--continue"])).toEqual({ kind: "workbench", continueSession: true });
+    expect(parseCliArgs(["-c"])).toEqual({ kind: "workbench", continueSession: true });
+    expect(parseCliArgs(["--resume"])).toEqual({ kind: "workbench", resumePicker: true });
+    expect(parseCliArgs(["-r"])).toEqual({ kind: "workbench", resumePicker: true });
+    expect(parseCliArgs(["--resume", "abc123"])).toEqual({
+      kind: "workbench",
+      resumeThreadId: "abc123",
+    });
+    expect(parseCliArgs(["-r", "abc123", "--no-start"])).toEqual({
+      kind: "workbench",
+      noStart: true,
+      resumeThreadId: "abc123",
+    });
+    expect(() => parseCliArgs(["--continue", "--resume"])).toThrow(CliUsageError);
+    expect(() => parseCliArgs(["-c", "-r", "abc"])).toThrow(CliUsageError);
   });
 
   it("parses fugu and council prompts with --format and --group", () => {
@@ -165,6 +191,9 @@ describe("runCli", () => {
         },
       ]),
       runFuguCompletion: vi.fn(),
+      uploadAttachment: vi.fn(async () => {
+        throw new Error("not used in this test");
+      }),
     };
 
     const code = await runCli(["status"], baseConfig(), {
@@ -223,6 +252,9 @@ describe("runCli", () => {
       health: vi.fn(),
       listOpenAiModels: vi.fn(),
       runFuguCompletion,
+      uploadAttachment: vi.fn(async () => {
+        throw new Error("not used in this test");
+      }),
     };
 
     const code = await runCli(
@@ -248,7 +280,50 @@ describe("runCli", () => {
     expect(out).toContain("Check older runtimes");
   });
 
-  it("launches attach target directly and forwards tui to runTui", async () => {
+  it("passes the launch folder and mode through to the workbench", async () => {
+    const stdout = captureStream();
+    const stderr = captureStream();
+    const runWorkbench = vi.fn(async () => {});
+    const createClient = vi.fn(() => ({}) as UrielClient);
+
+    await runCli(["--continue"], baseConfig(), {
+      createClient,
+      runWorkbench,
+      cwd: "C:\\work\\app",
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+    expect(runWorkbench).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), {
+      cwd: "C:\\work\\app",
+      mode: "continue",
+    });
+
+    await runCli(["--resume", "abc123"], baseConfig(), {
+      createClient,
+      runWorkbench,
+      cwd: "C:\\work\\app",
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+    expect(runWorkbench).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), {
+      cwd: "C:\\work\\app",
+      mode: "resume",
+      threadId: "abc123",
+    });
+
+    await runCli([], baseConfig(), {
+      createClient,
+      runWorkbench,
+      cwd: "C:\\work\\app",
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+    expect(runWorkbench).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), {
+      cwd: "C:\\work\\app",
+    });
+  });
+
+  it("launches attach target directly, the workbench by default, and the dashboard on request", async () => {
     const stdout = captureStream();
     const stderr = captureStream();
     const attachFn = vi.fn(async () => ({ exitCode: 0, signal: null }));
@@ -261,14 +336,24 @@ describe("runCli", () => {
     expect(attachCode).toBe(0);
     expect(attachFn).toHaveBeenCalledWith("claude", [], { env: { PATH: "/usr/bin" } });
 
-    const runTui = vi.fn(async () => {});
-    const tuiCode = await runCli(["tui"], baseConfig(), {
+    const runWorkbench = vi.fn(async () => {});
+    const workbenchCode = await runCli([], baseConfig(), {
       createClient: vi.fn(() => ({}) as UrielClient),
-      runTui,
+      runWorkbench,
       stdout: stdout.stream,
       stderr: stderr.stream,
     });
-    expect(tuiCode).toBe(0);
-    expect(runTui).toHaveBeenCalledTimes(1);
+    expect(workbenchCode).toBe(0);
+    expect(runWorkbench).toHaveBeenCalledTimes(1);
+
+    const runDashboard = vi.fn(async () => {});
+    const dashboardCode = await runCli(["dashboard"], baseConfig(), {
+      createClient: vi.fn(() => ({}) as UrielClient),
+      runDashboard,
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+    expect(dashboardCode).toBe(0);
+    expect(runDashboard).toHaveBeenCalledTimes(1);
   });
 });

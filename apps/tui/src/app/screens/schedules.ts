@@ -1,0 +1,192 @@
+import type { AutomationSnapshot, ScheduleDelivery, ScheduledTask } from "@chorus/core";
+
+import { createListScreen, type ListScreenSpec } from "./listScreen.js";
+import { projectName, shortModel, timeAgo, timeUntil } from "./format.js";
+import type { AutomationStore } from "./automationStore.js";
+import type { Screen, ScreenHost } from "./types.js";
+
+interface ScheduleData {
+  readonly snapshot: AutomationSnapshot | null;
+}
+
+function specLabel(task: ScheduledTask): string {
+  const schedule = task.schedule;
+  if (schedule.kind === "interval") return `every ${schedule.everyMinutes}m`;
+  if (schedule.kind === "daily") return `daily ${schedule.time}`;
+  return "webhook";
+}
+
+function detail(
+  task: ScheduledTask,
+  deliveries: readonly ScheduleDelivery[],
+  projects: readonly { id: string; name: string }[],
+): string[] {
+  return [
+    task.name,
+    `Enabled ${task.enabled ? "yes" : "no"} · ${specLabel(task)} · ${task.destination}`,
+    `Project ${projectName(projects, task.projectId)} · ${shortModel(task.modelRef)} · mode ${task.mode}`,
+    `Last run ${timeAgo(task.lastRunAt, Date.now())} · next ${timeUntil(task.nextRunAt, Date.now())}`,
+    "",
+    "Prompt:",
+    ...task.prompt.split("\n").slice(0, 8),
+    "",
+    `Deliveries${deliveries.length === 0 ? "" : ` (${deliveries.length})`}:`,
+    ...deliveries
+      .slice(0, 8)
+      .map(
+        (delivery) =>
+          `  ${timeAgo(delivery.at, Date.now())} · ${delivery.status}${delivery.note === null ? "" : ` · ${delivery.note}`}`,
+      ),
+    "",
+    "r run now · t enable/disable · x delete · n new schedule",
+  ];
+}
+
+export function createSchedulesScreen(host: ScreenHost, store: AutomationStore): Screen {
+  const spec: ListScreenSpec<ScheduleData> = {
+    id: "schedules",
+    title: "Scheduled tasks",
+    help: "j/k select · r run now · t toggle · x delete · n new · r refresh",
+
+    async load() {
+      store.ensure();
+      return { snapshot: store.snapshot() };
+    },
+
+    sections(_host, data) {
+      const snapshot = data.snapshot;
+      if (snapshot === null) return [];
+      return [
+        {
+          title: `Scheduled tasks (${snapshot.schedules.length})`,
+          rows: snapshot.schedules.map((task) => ({
+            id: task.id,
+            label: task.name,
+            meta: `${specLabel(task)} · ${timeUntil(task.nextRunAt, Date.now())}`,
+            badge: task.enabled ? undefined : "off",
+            tone: task.enabled ? "accent" : "muted",
+          })),
+        },
+      ];
+    },
+
+    detail(screenHost, data, taskId) {
+      const snapshot = data.snapshot;
+      if (snapshot === null) return ["Loading scheduled tasks…"];
+      const task = snapshot.schedules.find((candidate) => candidate.id === taskId);
+      if (task === undefined) {
+        return ["No scheduled tasks yet.", "", "Press n to create one."];
+      }
+      const deliveries = snapshot.deliveries.filter((delivery) => delivery.taskId === task.id);
+      return detail(task, deliveries, screenHost.state().shell.projects);
+    },
+
+    actions: [
+      {
+        key: "r",
+        label: "Run now",
+        async run(screenHost, data, taskId) {
+          if (taskId === null || data.snapshot === null) return;
+          if (!data.snapshot.schedules.some((task) => task.id === taskId)) return;
+          await screenHost.client.request("schedules.runNow", { taskId });
+          screenHost.toast("success", "Delivered now.");
+        },
+      },
+      {
+        key: "t",
+        label: "Enable or disable",
+        async run(screenHost, data, taskId) {
+          const task = data.snapshot?.schedules.find((candidate) => candidate.id === taskId);
+          if (task === undefined) return;
+          await screenHost.client.request("schedules.save", {
+            task: { ...task, enabled: !task.enabled, schedule: task.schedule },
+          });
+          screenHost.toast("success", task.enabled ? "Disabled." : "Enabled.");
+        },
+      },
+      {
+        key: "x",
+        label: "Delete",
+        async run(screenHost, data, taskId) {
+          if (taskId === null || data.snapshot === null) return;
+          await screenHost.client.request("schedules.delete", { taskId });
+          screenHost.toast("success", "Deleted.");
+        },
+      },
+      {
+        key: "n",
+        label: "New schedule",
+        async run(screenHost) {
+          const projectId = screenHost.state().shell.projects[0]?.id ?? "";
+          if (projectId === "") {
+            screenHost.toast("danger", "Add a project first.");
+            return;
+          }
+          const model = screenHost
+            .state()
+            .shell.providers.flatMap((entry) =>
+              (entry.status?.models ?? []).map((info) => ({ entry, info })),
+            )
+            .find(({ entry }) => entry.profile.enabled);
+          if (model === undefined) {
+            screenHost.toast("danger", "No provider reports a model yet.");
+            return;
+          }
+          screenHost.form(
+            "New scheduled task",
+            [
+              { key: "name", label: "Name", kind: "text", hint: "what this schedule is for" },
+              { key: "prompt", label: "Prompt", kind: "text", hint: "sent to a new thread" },
+              {
+                key: "when",
+                label: "When",
+                kind: "choice",
+                choices: ["daily 09:00", "daily 18:00", "every 60m"],
+                value: "daily 09:00",
+              },
+            ],
+            `create:${projectId}:${model.entry.profile.id}:${model.info.id}`,
+          );
+        },
+      },
+    ],
+  };
+
+  const screen = createListScreen(host, spec);
+  return {
+    ...screen,
+    async enter() {
+      store.ensure();
+      await screen.enter();
+    },
+    async submit(command, _value, values) {
+      if (!command.startsWith("create:")) return;
+      const [, projectId, profileId, modelId] = command.split(":");
+      if (projectId === undefined || profileId === undefined || modelId === undefined) return;
+      const when = values?.when ?? "daily 09:00";
+      const schedule = when.startsWith("every ")
+        ? { kind: "interval" as const, everyMinutes: Number(when.replace(/\D/g, "")) || 60 }
+        : { kind: "daily" as const, time: when.replace("daily ", "") };
+      await host.client.request("schedules.save", {
+        task: {
+          name: values?.name?.trim() || "Scheduled task",
+          projectId,
+          prompt: values?.prompt?.trim() || "Check the project and report anything that needs me.",
+          modelRef: { model: modelId },
+          mode: "ask",
+          schedule,
+          destination: "new_thread",
+          enabled: true,
+        },
+      });
+      host.toast("success", "Schedule created.");
+    },
+    async key(command, key) {
+      const handled = await screen.key(command, key);
+      return handled;
+    },
+    leave() {
+      screen.leave();
+    },
+  };
+}

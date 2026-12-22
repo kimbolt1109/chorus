@@ -17,6 +17,7 @@
     "package:shell": "pnpm run build && node scripts/package-shell.mjs && pnpm --filter @chorus/shell run bundle && node scripts/stage-shell-release.mjs",
     "bundle:shell": "pnpm run package:shell",
     "icons": "node scripts/render-icons.mjs",
+    "install:cli": "node scripts/install-cli.mjs",
     "smoke:installer": "pnpm --filter @chorus/shell run test:smoke:installer"
   },
   "devDependencies": {

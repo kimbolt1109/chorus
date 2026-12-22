@@ -1,7 +1,9 @@
 import {
+  AttachmentSchema,
   OpenAiChatRequestSchema,
   OpenAiChatResponseSchema,
   OpenAiModelDescriptorSchema,
+  type Attachment,
   type OpenAiChatRequest,
   type OpenAiChatResponse,
   type OpenAiModelDescriptor,
@@ -52,6 +54,34 @@ export interface UrielClient {
   health(): Promise<HealthStatus>;
   listOpenAiModels(): Promise<OpenAiModelDescriptor[]>;
   runFuguCompletion(request: OpenAiChatRequest): Promise<OpenAiChatResponse>;
+  /** Uploads one local file and returns the attachment the server stored. */
+  uploadAttachment(path: string): Promise<Attachment>;
+}
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".json": "application/json",
+  ".md": "text/markdown",
+  ".txt": "text/plain",
+  ".log": "text/plain",
+  ".csv": "text/csv",
+  ".ts": "text/plain",
+  ".tsx": "text/plain",
+  ".js": "text/plain",
+  ".py": "text/plain",
+};
+
+/** The content type the attachment route stores for a file name. */
+export function mimeForPath(path: string): string {
+  const match = /(\.[A-Za-z0-9]+)$/.exec(path);
+  const extension = match?.[1]?.toLowerCase() ?? "";
+  return MIME_BY_EXTENSION[extension] ?? "application/octet-stream";
 }
 
 export class UrielHttpError extends Error {
@@ -192,6 +222,37 @@ export function createUrielClient(options: UrielClientOptions): UrielClient {
     return parsed.data;
   }
 
+  async function uploadAttachment(path: string): Promise<Attachment> {
+    const { readFile, stat } = await import("node:fs/promises");
+    const { basename } = await import("node:path");
+    const info = await stat(path);
+    if (!info.isFile()) throw new UrielHttpError(400, "not_a_file", `${path} is not a file`);
+    const body = await readFile(path);
+    const name = basename(path);
+    const response = await fetchFn(buildHttpUrl(options.serverUrl, "/api/attachments"), {
+      method: "POST",
+      headers: {
+        ...authHeaders(options.sessionToken),
+        "content-type": mimeForPath(path),
+        "x-filename": encodeURIComponent(name),
+      },
+      body,
+    });
+    if (!response.ok) {
+      const err = await readErrorPayload(response);
+      throw new UrielHttpError(response.status, err.code, err.message);
+    }
+    const parsed = AttachmentSchema.safeParse(await response.json());
+    if (!parsed.success) {
+      throw new UrielHttpError(
+        502,
+        "invalid_response",
+        "Attachment upload returned an invalid payload",
+      );
+    }
+    return parsed.data;
+  }
+
   return {
     get state() {
       return transport.state;
@@ -204,5 +265,6 @@ export function createUrielClient(options: UrielClientOptions): UrielClient {
     health,
     listOpenAiModels,
     runFuguCompletion,
+    uploadAttachment,
   };
 }

@@ -1,0 +1,384 @@
+import type { PullRequestDetail, PullRequestSummary } from "@chorus/core";
+
+import { createListScreen, type ListScreenSpec } from "./listScreen.js";
+import { timeAgo } from "./format.js";
+import type { Screen, ScreenHost } from "./types.js";
+
+interface FilesData {
+  readonly query: string;
+  readonly results: readonly { path: string; kind: "file" | "dir" }[];
+  readonly selected: string | null;
+}
+
+type FileContent = {
+  readonly path: string;
+  readonly text: string;
+  readonly truncated: boolean;
+  readonly binary: boolean;
+  readonly mtimeMs?: number;
+};
+
+export function createFilesScreen(host: ScreenHost): Screen {
+  let query = "";
+  let selectedPath: string | null = null;
+  const cache = new Map<string, FileContent>();
+  const pending = new Set<string>();
+
+  function scope() {
+    const thread = host.state().thread?.thread;
+    return {
+      projectId: thread?.projectId ?? host.state().shell.projects[0]?.id ?? null,
+      ...(thread === undefined ? {} : { threadId: thread.id }),
+    };
+  }
+
+  /** Fetches one file into the cache and asks for a repaint; failures leave it out. */
+  function fetchContent(path: string): void {
+    if (cache.has(path) || pending.has(path)) return;
+    pending.add(path);
+    void host.client
+      .request("files.read", { ...scope(), path })
+      .then((file) => {
+        cache.set(path, { path, ...file });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        pending.delete(path);
+        host.repaint();
+      });
+  }
+
+  const spec: ListScreenSpec<FilesData> = {
+    id: "files",
+    title: "Files",
+    help: "/ search · Enter open · e edit · j/k select · r refresh",
+
+    async load() {
+      const workspace = host.workspace();
+      if (workspace === null) return { query, results: [], selected: selectedPath };
+      const results =
+        query.trim() === ""
+          ? []
+          : ((await host.client.request("files.search", {
+              ...scope(),
+              query,
+              limit: 200,
+            })) as { path: string; kind: "file" | "dir" }[]);
+      // Preload the first file so the detail pane is never empty after a search.
+      const first = results.find((entry) => entry.kind === "file");
+      if (first !== undefined)
+        await host.client
+          .request("files.read", { ...scope(), path: first.path })
+          .then((file) => cache.set(first.path, { path: first.path, ...file }))
+          .catch(() => undefined);
+      return { query, results, selected: selectedPath };
+    },
+
+    sections(_host, data) {
+      if (data.query.trim() === "") {
+        return [{ title: "Workspace", rows: [] }];
+      }
+      return [
+        {
+          title: `Matches for "${data.query}"`,
+          rows: data.results.slice(0, 60).map((entry) => ({
+            id: entry.path,
+            label: entry.path,
+            meta: entry.kind,
+            tone: entry.kind === "dir" ? ("muted" as const) : ("accent" as const),
+          })),
+        },
+      ];
+    },
+
+    detail(_host, data) {
+      if (data.query.trim() === "") {
+        return [
+          `Workspace: ${host.workspace() ?? "no project"}`,
+          "",
+          "Press / and type part of a file name or path.",
+          "Enter opens the selected file; e edits it in your editor.",
+        ];
+      }
+      if (selectedPath === null) {
+        return ["Select a file with j/k to read it.", "", "e edits it in $EDITOR."];
+      }
+      const content = cache.get(selectedPath);
+      if (content === undefined) {
+        fetchContent(selectedPath);
+        return [`${selectedPath}`, "", "Loading…"];
+      }
+      if (content.binary) return [`${content.path} is binary.`];
+      const lines = content.text.split("\n").slice(0, 200);
+      return [
+        content.path,
+        content.truncated
+          ? "(truncated by the server)"
+          : `${content.text.split("\n").length} lines`,
+        "",
+        ...lines,
+      ];
+    },
+
+    actions: [
+      {
+        key: "/",
+        label: "Search",
+        async run(screenHost) {
+          screenHost.prompt("Find a file", "Part of a name or path", "search", query);
+        },
+      },
+      {
+        key: "e",
+        label: "Edit in your editor",
+        async run(screenHost) {
+          if (selectedPath === null) {
+            screenHost.toast("info", "Select a text file first.");
+            return;
+          }
+          const content = cache.get(selectedPath);
+          if (content === undefined) {
+            screenHost.toast("info", "That file is still loading.");
+            return;
+          }
+          const edited = await screenHost.editText(content.path, content.text);
+          if (edited === null || edited === content.text) return;
+          await screenHost.client.request("files.write", {
+            ...scope(),
+            path: content.path,
+            text: edited,
+            ...(content.mtimeMs === undefined ? {} : { expectedMtimeMs: content.mtimeMs }),
+          });
+          cache.delete(content.path);
+          screenHost.toast("success", `Saved ${content.path}.`);
+          return "refresh";
+        },
+      },
+    ],
+
+    onSelect(_screenHost, _data, rowId) {
+      if (rowId !== selectedPath) {
+        selectedPath = rowId;
+        if (rowId !== null) fetchContent(rowId);
+      }
+    },
+  };
+
+  const screen = createListScreen(host, spec);
+  return {
+    ...screen,
+    async submit(command, value) {
+      if (command !== "search") return;
+      query = value;
+      selectedPath = null;
+      cache.clear();
+      await screen.enter();
+    },
+  };
+}
+
+interface PrData {
+  readonly available: boolean;
+  readonly reason: string | null;
+  readonly items: readonly PullRequestSummary[];
+  readonly detail: PullRequestDetail | null;
+}
+
+export function createPullRequestsScreen(host: ScreenHost): Screen {
+  let selectedNumber: number | null = null;
+
+  function scope(): { projectId: string | null; threadId?: string } {
+    const thread = host.state().thread?.thread;
+    if (thread !== undefined) {
+      return {
+        projectId: thread.projectId,
+        threadId: thread.id,
+      };
+    }
+    return { projectId: host.state().shell.projects[0]?.id ?? null };
+  }
+
+  const spec: ListScreenSpec<PrData> = {
+    id: "pullRequests",
+    title: "Pull requests",
+    help: "j/k select · Enter detail · c comment · m merge · l link · o open · r refresh",
+
+    async load() {
+      const base = scope();
+      if (base.projectId === null && base.threadId === undefined) {
+        return {
+          available: false,
+          reason: "Add a project or open a thread to see pull requests.",
+          items: [],
+          detail: null,
+        };
+      }
+      const list = (await host.client.request("git.listPullRequests", base)) as {
+        available: boolean;
+        reason: string | null;
+        items: PullRequestSummary[];
+      };
+      let detail: PullRequestDetail | null = null;
+      if (selectedNumber !== null) {
+        detail = await host.client.request("git.getPullRequest", {
+          ...base,
+          number: selectedNumber,
+        });
+      }
+      return { available: list.available, reason: list.reason, items: list.items, detail };
+    },
+
+    sections(_host, data) {
+      return [
+        {
+          title: data.available ? `Open pull requests (${data.items.length})` : "Pull requests",
+          rows: data.items.map((item) => ({
+            id: String(item.number),
+            label: `#${item.number} ${item.title}`,
+            meta: `${item.headRefName} → ${item.baseRefName} · ${item.author}`,
+            badge: item.draft ? "draft" : item.state,
+            tone: item.draft ? ("muted" as const) : ("accent" as const),
+          })),
+        },
+      ];
+    },
+
+    detail(_host, data) {
+      if (!data.available) {
+        return [data.reason ?? "Pull requests need the GitHub CLI (`gh`) signed in."];
+      }
+      const detail = data.detail;
+      if (detail === null)
+        return ["Select a pull request to load it.", "", "j/k moves, Enter reloads the detail."];
+      return [
+        `#${detail.number} ${detail.title}`,
+        `${detail.state}${detail.draft ? " (draft)" : ""} · ${detail.author} · updated ${timeAgo(detail.updatedAt, Date.now())}`,
+        `+${detail.additions} −${detail.deletions} across ${detail.changedFiles} file(s) · mergeable ${detail.mergeable ?? "unknown"}`,
+        "",
+        "Checks:",
+        ...(detail.checks.length === 0
+          ? ["  none"]
+          : detail.checks
+              .slice(0, 8)
+              .map((check) => `  ${check.conclusion ?? check.status} · ${check.name}`)),
+        "",
+        "Comments:",
+        ...(detail.comments.length === 0
+          ? ["  none"]
+          : detail.comments
+              .slice(-5)
+              .map(
+                (comment) =>
+                  `  ${comment.author}: ${comment.body.split("\n")[0]?.slice(0, 60) ?? ""}`,
+              )),
+        "",
+        "c comment · m merge · l link/unlink · o open in browser",
+      ];
+    },
+
+    onSelect(_screenHost, _data, rowId) {
+      selectedNumber = rowId === null ? null : Number(rowId);
+    },
+
+    actions: [
+      {
+        key: "enter",
+        label: "Load the pull request",
+        async run() {
+          return "refresh";
+        },
+      },
+      {
+        key: "c",
+        label: "Comment",
+        async run(screenHost) {
+          if (selectedNumber === null) return;
+          screenHost.prompt("Comment on the pull request", "Your comment", "comment");
+        },
+      },
+      {
+        key: "m",
+        label: "Merge",
+        async run(screenHost, data) {
+          if (selectedNumber === null) return;
+          const detail = data.detail;
+          void detail;
+          screenHost.form(
+            "Merge the pull request",
+            [
+              {
+                key: "method",
+                label: "Method",
+                kind: "choice",
+                choices: ["squash", "merge", "rebase"],
+                value: "squash",
+              },
+            ],
+            "merge",
+          );
+        },
+      },
+      {
+        key: "l",
+        label: "Link or unlink this thread",
+        async run(screenHost, data) {
+          const thread = screenHost.state().thread?.thread;
+          const detail = data.detail;
+          if (thread === undefined || detail === null) {
+            screenHost.toast("info", "Open a thread and select a pull request first.");
+            return;
+          }
+          const linked = thread.linkedPr?.number === detail.number;
+          await screenHost.client.request("git.linkPullRequest", {
+            threadId: thread.id,
+            pullRequest: linked
+              ? null
+              : {
+                  number: detail.number,
+                  url: detail.url,
+                  title: detail.title,
+                  state: detail.state,
+                },
+          });
+          screenHost.toast("success", linked ? "Unlinked." : "Linked to this thread.");
+          return "refresh";
+        },
+      },
+      {
+        key: "o",
+        label: "Open in the browser",
+        async run(screenHost, data) {
+          const detail = data.detail;
+          if (detail !== null) screenHost.openUrl(detail.url);
+          else screenHost.toast("info", "Select a pull request first.");
+        },
+      },
+    ],
+  };
+
+  const screen = createListScreen(host, spec);
+  return {
+    ...screen,
+    async submit(command, value, values) {
+      if (selectedNumber === null) return;
+      const base = scope();
+      if (command === "comment") {
+        await host.client.request("git.commentPullRequest", {
+          ...base,
+          number: selectedNumber,
+          body: value,
+        });
+        host.toast("success", "Comment posted.");
+      }
+      if (command === "merge") {
+        const method = (values?.method ?? "squash") as "merge" | "squash" | "rebase";
+        await host.client.request("git.mergePullRequest", {
+          ...base,
+          number: selectedNumber,
+          method,
+        });
+        host.toast("success", `Merged #${selectedNumber} (${method}).`);
+      }
+    },
+  };
+}

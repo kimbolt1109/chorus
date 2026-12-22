@@ -1,0 +1,665 @@
+import { describe, expect, it } from "vitest";
+
+import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
+import { createTeamsScreen } from "./teams.js";
+import { createCouncilsScreen } from "./councils.js";
+import { createLayersScreen } from "./layers.js";
+import { createWorkflowsScreen } from "./workflows.js";
+import { createSchedulesScreen } from "./schedules.js";
+import { createTimersScreen } from "./timers.js";
+import { createUsageScreen } from "./usage.js";
+import { createSettingsScreen } from "./settings.js";
+import { createFilesScreen, createPullRequestsScreen } from "./workspace.js";
+import { createAutomationStore } from "./automationStore.js";
+import { fakeHost, press, SECTION_IDS } from "./testHost.js";
+
+const thread = {
+  id: "t1",
+  projectId: "p1",
+  title: "Refactor",
+  profileId: "claude-default",
+  model: { model: "opus-5" },
+  mode: "ask" as const,
+  status: "idle" as const,
+  worktree: null,
+  nativeSessionId: null,
+  parent: null,
+  team: null,
+  archived: false,
+  pinned: false,
+  scratch: false,
+  scratchDir: null,
+  lifecycle: "active" as const,
+  snoozedUntil: null,
+  autoSettle: "default" as const,
+  sortOrder: 0,
+  linkedPr: null,
+  queuedCount: 0,
+  tokens: null,
+  lastError: null,
+  lastRunId: null,
+  createdAt: "2026-12-01T10:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+};
+
+const project = {
+  id: "p1",
+  name: "Uriel",
+  path: "C:/work/project",
+  checkCommand: null,
+  defaultModel: null,
+  defaultMode: "ask" as const,
+  createdAt: "2026-12-01T10:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+};
+
+/** A provider entry in the shape the shell stream delivers. */
+function providerEntry(id = "claude-default", label = "Claude Code") {
+  return {
+    profile: {
+      id,
+      kind: "claude" as const,
+      label,
+      binaryPath: null,
+      enabled: true,
+      lean: false,
+      maxConcurrentSessions: 2,
+    },
+    capabilities: {
+      permissionModes: ["ask" as const],
+      supportsInterrupt: true,
+      supportsResume: true,
+      supportsFork: true,
+      supportsSteer: true,
+      supportsModelSwitch: true,
+      supportsModeSwitch: true,
+      supportsApprovals: true,
+      supportsQuestions: true,
+      supportsSystemPromptAppend: true,
+      supportsMcpInjection: false,
+      supportsImages: true,
+      streamsCommandOutput: true,
+      hasBackgroundWork: false,
+      reportsQuota: true,
+    },
+    status: {
+      profileId: id,
+      installed: true,
+      version: "1.0.0",
+      signedIn: "yes" as const,
+      binaryPath: null,
+      models: [{ id: "opus-5", label: "Opus", efforts: [], quotaPool: null }],
+      warnings: [],
+      checkedAt: "2026-12-01T10:00:00.000Z",
+    },
+    quota: null,
+  };
+}
+
+function text(lines: string[]): string {
+  return lines.map((line) => stripAnsi(line)).join("\n");
+}
+
+describe("teams screen", () => {
+  const run = {
+    id: "run-1",
+    projectId: "p1",
+    goal: "Add the ledger",
+    status: "awaiting_plan_approval",
+    options: {
+      conductor: { model: "opus-5", profileId: "claude-default" },
+      routing: { easy: [], medium: [], hard: [], hardest: [], reviewers: [], judges: [] },
+      maxParallel: 2,
+      reviewersPerTask: 1,
+      maxReviewRounds: 2,
+      passScore: 80,
+      requirePlanApproval: true,
+      requireFinalApproval: true,
+      checkCommand: null,
+      usageCutoffPercent: 90,
+    },
+    plan: { summary: "Two tasks", tasks: [] },
+    feedback: [],
+    conductorThreadId: "thread-c",
+    baseRef: null,
+    baseBranch: "main",
+    integrationBranch: "team/ledger",
+    summary: null,
+    failure: null,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  };
+
+  it("lists runs and approves a plan with `a`", async () => {
+    const fake = fakeHost({
+      answers: { "teams.approvePlan": () => ({ ok: true }) },
+      state: {
+        shell: { projects: [project], threads: [], teamRuns: [run as never], providers: [] },
+      },
+    });
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    const view = text(screen.view(120, 20));
+    expect(view).toContain("Add the ledger");
+    expect(view).toContain("awaiting_plan_approval");
+    expect(view).toContain("Conductor: opus-5");
+
+    await screen.key({ kind: "insert", text: "a" }, press("a"));
+    expect(fake.calls).toContainEqual({
+      method: "teams.approvePlan",
+      params: { runId: "run-1" },
+    });
+    expect(fake.toasts.at(-1)).toEqual({ kind: "success", text: "Plan approved." });
+  });
+
+  it("opens the conductor thread on Enter and prompts for rejection feedback", async () => {
+    const fake = fakeHost({
+      answers: { "teams.rejectPlan": () => ({ ok: true }) },
+      state: {
+        shell: { projects: [project], threads: [], teamRuns: [run as never], providers: [] },
+      },
+    });
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "open" }, press("enter"));
+    expect(fake.openedThreads).toEqual(["thread-c"]);
+
+    await screen.key({ kind: "insert", text: "x" }, press("x"));
+    expect(fake.prompts.at(-1)?.command).toBe("reject");
+    await screen.submit?.("reject", "Split the migration", undefined);
+    expect(fake.calls).toContainEqual({
+      method: "teams.rejectPlan",
+      params: { runId: "run-1", feedback: "Split the migration" },
+    });
+  });
+
+  it("asks how to finish and sends the chosen action", async () => {
+    const awaiting = { ...run, status: "awaiting_final_approval" };
+    const fake = fakeHost({
+      answers: { "teams.finish": () => ({ commit: "abcdef1234567890", url: null }) },
+      state: {
+        shell: { projects: [project], threads: [], teamRuns: [awaiting as never], providers: [] },
+      },
+    });
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "f" }, press("f"));
+    expect(fake.forms.at(-1)?.command).toBe("finish");
+    await screen.submit?.("finish", "", { action: "pull_request" });
+    expect(fake.calls).toContainEqual({
+      method: "teams.finish",
+      params: { runId: "run-1", action: "pull_request" },
+    });
+    expect(fake.toasts.at(-1)?.text).toContain("abcdef12");
+  });
+
+  it("cancels a run with `c`", async () => {
+    const fake = fakeHost({
+      answers: { "teams.cancel": () => ({ ok: true }) },
+      state: {
+        shell: { projects: [project], threads: [], teamRuns: [run as never], providers: [] },
+      },
+    });
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "c" }, press("c"));
+    expect(fake.calls).toContainEqual({ method: "teams.cancel", params: { runId: "run-1" } });
+  });
+});
+
+describe("councils screen", () => {
+  const council = {
+    id: "c1",
+    projectId: null,
+    groupId: null,
+    question: "Which runtime?",
+    context: null,
+    format: "council",
+    status: "decided",
+    round: 1,
+    maxVerificationRounds: 2,
+    seats: [
+      {
+        seatId: "s1",
+        label: "opus-5",
+        role: "voice",
+        status: "done",
+        lens: null,
+        threadId: null,
+        absentReason: null,
+      },
+    ],
+    plan: null,
+    answers: [],
+    critiques: [],
+    verifications: [],
+    decision: { seatId: "s1", round: 1, rawText: "Recommendation: Node", fallbackChair: false },
+    error: null,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  };
+
+  it("lists councils, starts a new one and sends a follow-up", async () => {
+    const fake = fakeHost({
+      answers: {
+        "councils.list": () => ({ councils: [council] }),
+        "councils.start": () => council,
+        "councils.followUp": () => council,
+      },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    await screen.enter();
+    const view = text(screen.view(120, 20));
+    expect(view).toContain("Which runtime?");
+    expect(view).toContain("Recommendation: Node");
+
+    await screen.key({ kind: "insert", text: "n" }, press("n"));
+    expect(fake.forms.at(-1)?.command).toBe("start");
+    await screen.submit?.("start", "", { question: "Pick a database", format: "debate" });
+    expect(fake.calls).toContainEqual({
+      method: "councils.start",
+      params: { question: "Pick a database", format: "debate" },
+    });
+
+    await screen.key({ kind: "insert", text: "f" }, press("f"));
+    await screen.submit?.("followUp", "And the cache?", undefined);
+    expect(fake.calls).toContainEqual({
+      method: "councils.followUp",
+      params: { councilId: "c1", question: "And the cache?" },
+    });
+  });
+});
+
+describe("layers screen", () => {
+  it("shows the topology and toggles GrokBot", async () => {
+    const fake = fakeHost({
+      answers: {
+        "orchestration.topology": () => ({
+          enabled: true,
+          layers: [{ label: "Chief", healthy: true, activeCount: 1, detail: "Chief of staff" }],
+          activeHandoffs: [],
+          connectedConnectors: [
+            {
+              profileId: "claude",
+              label: "Claude Code",
+              kind: "claude",
+              sprite: "claude",
+              connected: true,
+              readOnlyCapable: true,
+            },
+          ],
+        }),
+        "orchestration.scorecard": () => ({ entries: [] }),
+        "preferences.get": () => ({ grokBotEnabled: true }),
+        "preferences.update": () => ({}),
+      },
+    });
+    const screen = createLayersScreen(fake.host);
+    await screen.enter();
+    expect(text(screen.view(120, 20))).toContain("Chief of staff");
+    await screen.key({ kind: "insert", text: "g" }, press("g"));
+    expect(fake.calls).toContainEqual({
+      method: "preferences.update",
+      params: { patch: { grokBotEnabled: false } },
+    });
+  });
+});
+
+describe("workflows and schedules screens", () => {
+  it("shows workflows, runs and open questions, and starts a workflow", async () => {
+    const snapshot = {
+      workflows: [
+        {
+          id: "wf1",
+          name: "Nightly check",
+          description: "",
+          projectId: "p1",
+          enabled: true,
+          steps: [
+            {
+              id: "s1",
+              title: "Run tests",
+              kind: "command",
+              command: "pnpm test",
+              timeoutMs: 1000,
+              retryDelaysMinutes: [],
+            },
+          ],
+          triggers: [{ kind: "daily", time: "02:00" }],
+          concurrencyCap: 1,
+          tags: [],
+          nextRunAt: null,
+          lastRunAt: null,
+          createdAt: "2026-12-01T10:00:00.000Z",
+          updatedAt: "2026-12-01T10:00:00.000Z",
+        },
+      ],
+      runs: [],
+      questions: [],
+      schedules: [],
+      deliveries: [],
+    };
+    const fake = fakeHost({ answers: { "workflows.start": () => ({}) } });
+    const store = createAutomationStore(fake.host);
+    const screen = createWorkflowsScreen(fake.host, store);
+    await screen.enter();
+    // The store subscribes through the fake client, which never emits; feed the snapshot directly.
+    (store as unknown as { snapshot: () => unknown }).snapshot = () => snapshot;
+    await screen.enter();
+    const view = text(screen.view(120, 20));
+    expect(view).toContain("Nightly check");
+    await screen.key({ kind: "insert", text: "s" }, press("s"));
+    expect(fake.calls).toContainEqual({ method: "workflows.start", params: { workflowId: "wf1" } });
+  });
+
+  it("creates a scheduled task from the form", async () => {
+    const fake = fakeHost({
+      answers: { "schedules.save": () => ({}) },
+      state: {
+        shell: {
+          projects: [project],
+          threads: [],
+          teamRuns: [],
+          providers: [providerEntry()],
+        },
+      },
+    });
+    const store = createAutomationStore(fake.host);
+    const screen = createSchedulesScreen(fake.host, store);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "n" }, press("n"));
+    expect(fake.forms.at(-1)?.command).toMatch(/^create:p1:claude-default:opus-5$/);
+    await screen.submit?.("create:p1:claude-default:opus-5", "", {
+      name: "Morning brief",
+      prompt: "Summarise the repo",
+      when: "daily 09:00",
+    });
+    const save = fake.calls.find((call) => call.method === "schedules.save");
+    expect(save?.params).toMatchObject({
+      task: {
+        name: "Morning brief",
+        prompt: "Summarise the repo",
+        schedule: { kind: "daily", time: "09:00" },
+      },
+    });
+  });
+});
+
+describe("timers screen", () => {
+  it("creates a timer and cancels one", async () => {
+    const fake = fakeHost({
+      answers: {
+        "timers.list": () => ({ timers: [] }),
+        "timers.targets": () => ({
+          targets: [
+            {
+              handle: "thread:t1",
+              kind: "thread",
+              title: "Refactor",
+              project: null,
+              detail: null,
+              connected: true,
+              isCurrent: true,
+            },
+          ],
+        }),
+        "timers.create": () => ({}),
+        "timers.cancelAll": () => ({ cancelled: 2 }),
+      },
+    });
+    const screen = createTimersScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "n" }, press("n"));
+    expect(fake.forms.at(-1)?.command).toBe("create");
+    await screen.submit?.("create", "", { message: "Ping", minutes: "15", target: "Refactor" });
+    expect(fake.calls).toContainEqual({
+      method: "timers.create",
+      params: {
+        message: "Ping",
+        targets: ["thread:t1"],
+        trigger: { type: "in", delayMs: 900000 },
+      },
+    });
+    await screen.key({ kind: "insert", text: "x" }, press("x"));
+    expect(fake.modals.at(-1)?.kind).toBe("confirm");
+    await screen.submit?.("cancelAll", "", undefined);
+    expect(fake.calls).toContainEqual({ method: "timers.cancelAll", params: {} });
+  });
+});
+
+describe("usage screen", () => {
+  const amounts = {
+    inputTokens: 1000,
+    outputTokens: 500,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 1500,
+    valueUsd: 1.25,
+  };
+  const summary = {
+    range: "7d",
+    generatedAt: "2026-12-21T10:00:00.000Z",
+    totals: { ...amounts, sessions: 3, activeDays: 2, viaChorus: amounts },
+    bySource: [
+      {
+        source: "claude_code",
+        amounts,
+        viaChorus: amounts,
+        sessions: 3,
+        coverage: {
+          since: null,
+          lastReadAt: null,
+          detail: "per_message",
+          viaChorusExactSince: null,
+          note: null,
+        },
+      },
+    ],
+    byDay: [{ date: "2026-12-21", bySource: { claude_code: amounts } }],
+    byModel: [{ source: "claude_code", model: "opus-5", amounts }],
+    byProject: [],
+    unpricedModels: [],
+    scan: { running: false, lastFinishedAt: null },
+  };
+
+  it("renders totals, tools and a day bar, and switches range", async () => {
+    const fake = fakeHost({
+      answers: {
+        "usage.summary": () => summary,
+        "usage.rescan": () => ({ running: true, lastFinishedAt: null }),
+      },
+    });
+    const screen = createUsageScreen(fake.host);
+    await screen.enter();
+    const view = text(screen.view(120, 24));
+    expect(view).toContain("Total 1,500 tokens");
+    expect(view).toContain("$1.25");
+    expect(view).toContain("claude code");
+    expect(view).toContain("█");
+    await screen.key({ kind: "insert", text: "3" }, press("3"));
+    expect(
+      fake.calls.some(
+        (call) =>
+          call.method === "usage.summary" && (call.params as { range: string }).range === "30d",
+      ),
+    ).toBe(true);
+    await screen.key({ kind: "insert", text: "s" }, press("s"));
+    expect(fake.calls).toContainEqual({ method: "usage.rescan", params: {} });
+  });
+});
+
+describe("settings screen", () => {
+  const preferences = {
+    theme: "system",
+    streaming: "turn",
+    sendKey: "enter",
+    defaultProfileId: null,
+    defaultMode: "ask",
+    keybindings: {},
+    toolDisplay: "all",
+    announcements: "status",
+    windowTitlePrefix: true,
+    diffLayout: "unified",
+    diffHideWhitespace: false,
+    colorblindDiff: false,
+    panelMotionMs: 160,
+    autoSettleDays: 7,
+    keepThreadsWithPr: true,
+    boringSidebar: false,
+    workingSection: false,
+    performanceProfile: "balanced",
+    usageRetentionDays: 92,
+    customPrices: {},
+    groups: [],
+    defaultGroupId: null,
+    favoriteModels: [],
+    recentModels: [],
+    grokBotEnabled: true,
+    leanTeamAgents: true,
+    remote: { enabled: false, host: "0.0.0.0", port: 4317 },
+  };
+
+  it("lists providers, backends and preferences, and toggles a preference on Enter", async () => {
+    const fake = fakeHost({
+      answers: {
+        "backends.list": () => ({ clis: [] }),
+        "preferences.get": () => preferences,
+        "devices.list": () => [],
+        "preferences.update": () => ({}),
+      },
+      state: {
+        shell: {
+          projects: [],
+          threads: [],
+          teamRuns: [],
+          providers: [providerEntry()],
+        },
+      },
+    });
+    const screen = createSettingsScreen(fake.host);
+    await screen.enter();
+    const view = text(screen.view(120, 24));
+    expect(view).toContain("Claude Code");
+    expect(view).toContain("announcements");
+    // Move to the first preference row: the provider row is first, then announcements.
+    await screen.key({ kind: "move", delta: 1 }, press("j"));
+    await screen.key({ kind: "open" }, press("enter"));
+    expect(fake.calls).toContainEqual({
+      method: "preferences.update",
+      params: { patch: { announcements: "status_and_messages" } },
+    });
+  });
+});
+
+describe("files screen", () => {
+  it("searches, reads and saves through the editor hook", async () => {
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "src/a.ts", kind: "file" }],
+        "files.read": () => ({
+          text: "const a = 1;",
+          truncated: false,
+          binary: false,
+          mtimeMs: 123,
+        }),
+        "files.write": () => ({ ok: true, mtimeMs: 456 }),
+      },
+      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+    });
+    fake.host.editText = async () => "const a = 2;";
+    const screen = createFilesScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "/" }, press("/"));
+    expect(fake.prompts.at(-1)?.command).toBe("search");
+    await screen.submit?.("search", "a.ts", undefined);
+    const view = text(screen.view(120, 24));
+    expect(view).toContain("src/a.ts");
+    expect(view).toContain("const a = 1;");
+    await screen.key({ kind: "insert", text: "e" }, press("e"));
+    expect(fake.calls).toContainEqual({
+      method: "files.write",
+      params: {
+        projectId: "p1",
+        threadId: "t1",
+        path: "src/a.ts",
+        text: "const a = 2;",
+        expectedMtimeMs: 123,
+      },
+    });
+  });
+});
+
+describe("pull request screen", () => {
+  it("lists, comments and merges", async () => {
+    const summary = {
+      number: 7,
+      title: "Add ledger",
+      state: "OPEN",
+      draft: false,
+      url: "https://example.test/pr/7",
+      headRefName: "feat/ledger",
+      baseRefName: "main",
+      author: "me",
+      updatedAt: "2026-12-21T10:00:00.000Z",
+    };
+    const fake = fakeHost({
+      answers: {
+        "git.listPullRequests": () => ({ available: true, reason: null, items: [summary] }),
+        "git.getPullRequest": () => ({
+          ...summary,
+          body: "",
+          mergeable: "MERGEABLE",
+          additions: 10,
+          deletions: 2,
+          changedFiles: 1,
+          checks: [],
+          comments: [],
+          commits: [],
+          files: [],
+        }),
+        "git.commentPullRequest": () => ({ ok: true }),
+        "git.mergePullRequest": () => ({ ok: true }),
+      },
+      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+    });
+    const screen = createPullRequestsScreen(fake.host);
+    await screen.enter();
+    const view = text(screen.view(120, 24));
+    expect(view).toContain("#7 Add ledger");
+    await screen.key({ kind: "insert", text: "c" }, press("c"));
+    await screen.submit?.("comment", "Looks good", undefined);
+    expect(fake.calls).toContainEqual({
+      method: "git.commentPullRequest",
+      params: { projectId: "p1", threadId: "t1", number: 7, body: "Looks good" },
+    });
+    await screen.key({ kind: "insert", text: "m" }, press("m"));
+    await screen.submit?.("merge", "", { method: "squash" });
+    expect(fake.calls).toContainEqual({
+      method: "git.mergePullRequest",
+      params: { projectId: "p1", threadId: "t1", number: 7, method: "squash" },
+    });
+  });
+});
+
+describe("every section", () => {
+  it("fills the given rectangle", async () => {
+    const fake = fakeHost({ answers: {} });
+    const screens = [
+      createTeamsScreen(fake.host),
+      createCouncilsScreen(fake.host),
+      createLayersScreen(fake.host),
+      createTimersScreen(fake.host),
+      createUsageScreen(fake.host),
+      createSettingsScreen(fake.host),
+      createFilesScreen(fake.host),
+      createPullRequestsScreen(fake.host),
+    ];
+    for (const screen of screens) {
+      expect(SECTION_IDS).toContain(screen.id);
+      const lines = screen.view(100, 18);
+      expect(lines).toHaveLength(18);
+      for (const line of lines) expect(visibleWidth(line)).toBe(100);
+    }
+  });
+});

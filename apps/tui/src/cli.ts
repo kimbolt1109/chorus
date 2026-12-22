@@ -5,6 +5,7 @@ import {
   type ShellSnapshot,
 } from "@chorus/core";
 
+import { findServerEntry, startServer, type StartedServer } from "@/bootstrap/serverProcess.js";
 import { formatCouncilOutput, formatStatusOutput, formatUsageGuide } from "@/cliFormat.js";
 import {
   createUrielClient,
@@ -14,6 +15,8 @@ import {
 } from "@/client/urielClient.js";
 import { normalizeServerUrl, type TuiConfig } from "@/config.js";
 import { attachTui, createTuiApp, type AttachTuiOptions, type AttachTuiResult } from "@/tuiApp.js";
+import { createWorkbench } from "@/app/workbench.js";
+import type { LaunchMode, WorkbenchLaunch } from "@/app/launch.js";
 
 export { formatCouncilOutput, formatStatusOutput, formatUsageGuide };
 
@@ -24,11 +27,19 @@ export interface CliGlobalOptions {
   readonly serverUrlOverride?: string;
   readonly tokenOverride?: string;
   readonly noColor?: boolean;
+  readonly noStart?: boolean;
+  /** `--continue` / `-c`: reopen the most recent thread in this folder. */
+  readonly continueSession?: boolean;
+  /** `--resume` / `-r` with no id: show the thread picker for this folder. */
+  readonly resumePicker?: boolean;
+  /** `--resume <id>` / `-r <id>`: open that thread by id or unique prefix. */
+  readonly resumeThreadId?: string;
 }
 
 export type ParsedCliCommand =
   | { readonly kind: "help" }
-  | ({ readonly kind: "tui" } & CliGlobalOptions)
+  | ({ readonly kind: "workbench" } & CliGlobalOptions)
+  | ({ readonly kind: "dashboard" } & CliGlobalOptions)
   | ({ readonly kind: "status" } & CliGlobalOptions)
   | ({
       readonly kind: "council";
@@ -56,10 +67,28 @@ export interface CliDeps {
     args?: readonly string[],
     options?: AttachTuiOptions,
   ) => Promise<AttachTuiResult>;
-  readonly runTui?: (config: TuiConfig, client: UrielClient) => Promise<void>;
+  /** Runs the thread-first workbench. */
+  readonly runWorkbench?: (
+    config: TuiConfig,
+    client: UrielClient,
+    launch: WorkbenchLaunch,
+  ) => Promise<void>;
+  /** Runs the six-tab supervision dashboard. */
+  readonly runDashboard?: (config: TuiConfig, client: UrielClient) => Promise<void>;
+  /** Starts the built server; injected so tests never spawn a process. */
+  readonly startServerFn?: (options: {
+    readonly entry: string;
+    readonly env: NodeJS.ProcessEnv;
+  }) => Promise<StartedServer>;
+  readonly findServerEntryFn?: (options: {
+    readonly env: NodeJS.ProcessEnv;
+    readonly cwd: string;
+  }) => string | null;
+  readonly probeServer?: (url: string) => Promise<boolean>;
   readonly stdout?: Pick<NodeJS.WriteStream, "write">;
   readonly stderr?: Pick<NodeJS.WriteStream, "write">;
   readonly statusTimeoutMs?: number;
+  readonly cwd?: string;
 }
 
 function takeFlagValue(argv: readonly string[], index: number, flag: string): string {
@@ -76,6 +105,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
   let serverUrlOverride: string | undefined;
   let tokenOverride: string | undefined;
   let noColor: boolean | undefined;
+  let noStart: boolean | undefined;
+  let continueSession: boolean | undefined;
+  let resumePicker: boolean | undefined;
+  let resumeThreadId: string | undefined;
   let formatRaw: string | undefined;
   let groupId: string | undefined;
   let attachPassthrough: string[] | null = null;
@@ -93,6 +126,24 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
     if (arg === "--help" || arg === "-h") return { kind: "help" };
     if (arg === "--no-color") {
       noColor = true;
+      continue;
+    }
+    if (arg === "--no-start") {
+      noStart = true;
+      continue;
+    }
+    if (arg === "--continue" || arg === "-c") {
+      continueSession = true;
+      continue;
+    }
+    if (arg === "--resume" || arg === "-r") {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        resumeThreadId = next;
+        i += 1;
+      } else {
+        resumePicker = true;
+      }
       continue;
     }
     if (arg === "--url") {
@@ -125,14 +176,30 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
     ...(serverUrlOverride !== undefined ? { serverUrlOverride } : {}),
     ...(tokenOverride !== undefined ? { tokenOverride } : {}),
     ...(noColor !== undefined ? { noColor } : {}),
+    ...(noStart !== undefined ? { noStart } : {}),
+    ...(continueSession !== undefined ? { continueSession } : {}),
+    ...(resumePicker !== undefined ? { resumePicker } : {}),
+    ...(resumeThreadId !== undefined ? { resumeThreadId } : {}),
   };
 
-  const command = positionals[0] ?? "tui";
+  if (continueSession === true && (resumePicker === true || resumeThreadId !== undefined)) {
+    throw new CliUsageError("Choose one of --continue or --resume, not both.");
+  }
+
+  const command = positionals[0] ?? "workbench";
   const rest = positionals.slice(1);
 
-  if (command === "tui") {
-    if (rest.length > 0) throw new CliUsageError(`Unexpected argument for tui: ${rest.join(" ")}`);
-    return { kind: "tui", ...globals };
+  if (command === "workbench" || command === "tui") {
+    if (rest.length > 0)
+      throw new CliUsageError(`Unexpected argument for workbench: ${rest.join(" ")}`);
+    return { kind: "workbench", ...globals };
+  }
+
+  if (command === "dashboard") {
+    if (rest.length > 0) {
+      throw new CliUsageError(`Unexpected argument for dashboard: ${rest.join(" ")}`);
+    }
+    return { kind: "dashboard", ...globals };
   }
 
   if (command === "status") {
@@ -248,11 +315,26 @@ export async function runCli(
     return 0;
   }
 
-  const effectiveConfig: TuiConfig = {
+  let effectiveConfig: TuiConfig = {
     serverUrl: cmd.serverUrlOverride ?? baseConfig.serverUrl,
     sessionToken: cmd.tokenOverride ?? baseConfig.sessionToken,
     noColor: cmd.noColor ?? baseConfig.noColor,
     env: baseConfig.env,
+    explicitUrl: baseConfig.explicitUrl || cmd.serverUrlOverride !== undefined,
+    autoStart: baseConfig.autoStart && cmd.noStart !== true,
+    serverEntry: baseConfig.serverEntry,
+  };
+
+  /** What the workbench should open once it connects: a new thread here, the latest, or a picker. */
+  const launch: WorkbenchLaunch = {
+    cwd: deps.cwd ?? process.cwd(),
+    ...(cmd.continueSession === true
+      ? { mode: "continue" as LaunchMode }
+      : cmd.resumeThreadId !== undefined
+        ? { mode: "resume" as LaunchMode, threadId: cmd.resumeThreadId }
+        : cmd.resumePicker === true
+          ? { mode: "resume" as LaunchMode }
+          : {}),
   };
 
   if (cmd.kind === "attach") {
@@ -266,10 +348,20 @@ export async function runCli(
     }
   }
 
+  let stopServer: (() => void) | null = null;
+  const interactive = cmd.kind === "workbench" || cmd.kind === "dashboard";
+  const injectedRunner = deps.runWorkbench !== undefined || deps.runDashboard !== undefined;
+  if (interactive && effectiveConfig.autoStart && !effectiveConfig.explicitUrl && !injectedRunner) {
+    const local = await resolveLocalServer(effectiveConfig, deps);
+    effectiveConfig = local.config;
+    stopServer = local.stop;
+    if (local.message !== null) stderr.write(local.message);
+  }
+
   const client = clientFactory({
     serverUrl: effectiveConfig.serverUrl,
     sessionToken: effectiveConfig.sessionToken,
-    autoReconnect: cmd.kind === "tui",
+    autoReconnect: interactive,
   });
 
   if (cmd.kind === "status") {
@@ -316,12 +408,93 @@ export async function runCli(
     }
   }
 
-  if (deps.runTui !== undefined) {
-    await deps.runTui(effectiveConfig, client);
+  try {
+    if (cmd.kind === "dashboard") {
+      if (deps.runDashboard !== undefined) {
+        await deps.runDashboard(effectiveConfig, client);
+      } else {
+        const app = createTuiApp({ config: effectiveConfig, client, attachFn });
+        await app.run();
+      }
+      return 0;
+    }
+
+    if (deps.runWorkbench !== undefined) {
+      await deps.runWorkbench(effectiveConfig, client, launch);
+      return 0;
+    }
+
+    const workbench = createWorkbench({
+      config: effectiveConfig,
+      client,
+      attachFn,
+      cwd: launch.cwd,
+      ...(launch.mode === undefined ? {} : { launchMode: launch.mode }),
+      ...(launch.threadId === undefined ? {} : { launchThreadId: launch.threadId }),
+    });
+    await workbench.run();
     return 0;
+  } finally {
+    stopServer?.();
+  }
+}
+
+interface LocalServer {
+  readonly config: TuiConfig;
+  readonly stop: (() => void) | null;
+  readonly message: string | null;
+}
+
+async function defaultProbe(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, "")}/api/health`, {
+      signal: AbortSignal.timeout(600),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Picks the server the workbench talks to: one that is already answering on the configured URL,
+ * or a fresh child process on an ephemeral port. Starting one is a convenience of running `uriel`
+ * from a checkout; `--no-start`, an explicit `--url` or `APP_URIEL_URL` skip it entirely.
+ */
+async function resolveLocalServer(config: TuiConfig, deps: CliDeps): Promise<LocalServer> {
+  const probe = deps.probeServer ?? defaultProbe;
+  if (await probe(config.serverUrl)) return { config, stop: null, message: null };
+
+  const findEntry =
+    deps.findServerEntryFn ??
+    ((options: { env: NodeJS.ProcessEnv; cwd: string }) => findServerEntry(options));
+  const entry = findEntry({ env: config.env, cwd: deps.cwd ?? process.cwd() });
+  if (entry === null) {
+    return {
+      config,
+      stop: null,
+      message:
+        "No Uriel server was found. Run `pnpm run build` first, or pass --url/--token for a running server.\n",
+    };
   }
 
-  const app = createTuiApp({ config: effectiveConfig, client, attachFn });
-  await app.run();
-  return 0;
+  const start = deps.startServerFn ?? startServer;
+  try {
+    const started = await start({ entry, env: config.env });
+    return {
+      config: {
+        ...config,
+        serverUrl: started.serverUrl,
+        sessionToken: started.sessionToken,
+      },
+      stop: started.stop,
+      message: null,
+    };
+  } catch (error) {
+    return {
+      config,
+      stop: null,
+      message: `Could not start the Uriel server: ${error instanceof Error ? error.message : String(error)}\n`,
+    };
+  }
 }

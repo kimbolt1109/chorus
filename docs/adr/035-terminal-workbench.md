@@ -1,0 +1,68 @@
+# ADR 035: A thread-first terminal workbench that owns its server
+
+Date: 2026-12-21
+Status: accepted
+
+## Context
+
+`apps/tui` began as a supervision view: six tabs over the shell snapshot that could list threads,
+run a council, approve or deny, and attach another agent's TUI. It cannot start a conversation.
+
+The owner wants the terminal to work like Claude Code or OpenCode — one command, a conversation, a
+composer, streaming tool cards and approvals — and wants it to cover what the web workspace covers.
+
+Three questions had to be settled: where the agent work runs, how the terminal gets a server, and
+how the screen is drawn.
+
+## Decision
+
+- **The terminal is a client.** Provider adapters, SQLite, pty sessions, Git and the preview proxy
+  stay in `apps/server`. `apps/tui` keeps importing `@chorus/core` only; it does not import
+  `@chorus/server`, which the workspace layering forbids and which would double every adapter.
+- **`uriel` starts its own server when it needs one.** With no `--server` and no `APP_URIEL_URL`, the
+  client spawns `apps/server/dist/index.js` as a child process with `APP_PORT=0` and no shell-stdio
+  mode, reads the `Chorus listening at http://host:port/#token=…` line from its stdout, and connects.
+  `--server`/`--token` attach to a running instance; `--no-start` refuses to spawn. The child is
+  stopped on exit, `SIGINT` and `SIGTERM`, so quitting the terminal never leaves a server behind.
+- **The renderer stays dependency free.** A frame is an array of rows already fitted to the terminal
+  width; the painter writes only the rows that changed since the last frame, using the existing
+  `ui/ansi.ts` cursor and erase sequences. The alternative — adding a React or component TUI
+  framework — would replace the repo's pure-function rendering style and its render tests.
+- **The workbench is the default; the dashboard stays.** `uriel` and `uriel tui` open the workbench.
+  `uriel dashboard` opens the six-tab view. Fleet supervision is a different job from a
+  conversation, and the dashboard's behaviour and tests remain as they are.
+- **Terminal chords are fixed for now.** `Ctrl+K`, `Ctrl+B`, `Ctrl+P`, `Ctrl+N` and the rest are
+  documented in the `?` overlay. Reading Settings → Keybindings into the terminal is Phase 5, so a
+  chord changed in the web app does not move here yet.
+- **The folder `uriel` runs in is the workspace.** Like Claude Code, `uriel` takes the current
+  directory as the project: the workbench finds the deepest registered project whose path contains
+  it and, when none does, registers it with `projects.add`. The first message opens a thread in
+  that project, so its agent runs with the folder as its working directory. `--continue` opens the
+  project's most recently updated thread, `--resume` opens a picker of that project's threads, and
+  `--resume <id>` opens one by id or unique prefix. A subfolder reuses its parent project rather
+  than creating a second registration.
+- **A `uriel` command on PATH comes from the npm global bin.** `scripts/install-cli.mjs` writes
+  cmd, PowerShell and POSIX sh shims there that call `node apps/tui/dist/index.js` by absolute path;
+  no new dependency or PATH edit is needed on this machine, and a rebuild updates the command.
+
+## Consequences
+
+Built by this decision:
+
+- `apps/tui/src/bootstrap` — server discovery, spawn, launch-line parsing, shutdown.
+- `apps/tui/src/ui` — frame diffing, theme fallback, text input, markdown.
+- `apps/tui/src/app` — state, keymap, actions, loop, folder launch.
+- `apps/tui/src/views` — workbench layout and overlays.
+- `scripts/install-cli.mjs` — the `uriel` shims, run with `pnpm run install:cli`.
+
+Given up:
+
+- A terminal app that works with no Node on the machine (it starts the bundled server).
+- Rendering features that need a browser: the preview iframe, the QR image, the orb. The terminal
+  prints a URL or a code instead.
+- Instant startup of about a second, which the server takes to bind.
+
+Still open:
+
+- Shipping `uriel` in the Windows installer next to the desktop app.
+- A `uriel timer` and `uriel workflow run` command family (ADR 025 already names the first).

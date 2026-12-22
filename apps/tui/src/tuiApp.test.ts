@@ -21,6 +21,9 @@ function makeConfig(): TuiConfig {
     sessionToken: "tok",
     noColor: true,
     env: { PATH: "/usr/bin" },
+    explicitUrl: true,
+    autoStart: false,
+    serverEntry: null,
   };
 }
 
@@ -180,6 +183,9 @@ function makeFakeClient(options: { topology?: () => unknown } = {}) {
     health: vi.fn(async () => ({ ok: true, protocol: 1 })),
     listOpenAiModels: vi.fn(async () => []),
     runFuguCompletion: vi.fn(async () => fuguResponse),
+    uploadAttachment: vi.fn(async () => {
+      throw new Error("not used in this test");
+    }),
   };
 
   return { client, requests };
