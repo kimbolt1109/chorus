@@ -31,8 +31,17 @@ export interface AnsiStyler {
 export const SCREEN_CLEAR = `${CSI}2J${CSI}H`;
 export const ALT_SCREEN_ENTER = `${CSI}?1049h`;
 export const ALT_SCREEN_EXIT = `${CSI}?1049l`;
+/** Bracketed paste mode: terminals wrap pasted text in ESC[200~ … ESC[201~ so it is not typed. */
+export const BRACKETED_PASTE_ON = `${CSI}?2004h`;
+export const BRACKETED_PASTE_OFF = `${CSI}?2004l`;
 export const CURSOR_HIDE = `${CSI}?25l`;
 export const CURSOR_SHOW = `${CSI}?25h`;
+/** Button and wheel reports in the SGR form, which has no column limit. */
+export const MOUSE_ON = `${CSI}?1000h${CSI}?1006h`;
+export const MOUSE_OFF = `${CSI}?1006l${CSI}?1000l`;
+/** Synchronized output: the terminal shows the whole update at once instead of tearing. */
+export const SYNC_BEGIN = `${CSI}?2026h`;
+export const SYNC_END = `${CSI}?2026l`;
 export const LINE_ERASE = `${CSI}2K`;
 
 /** Moves cursor to 1-based terminal coordinates. */
@@ -47,11 +56,11 @@ export function clearScreen(): string {
 }
 
 export function enterAltScreen(): string {
-  return `${ALT_SCREEN_ENTER}${CURSOR_HIDE}${SCREEN_CLEAR}`;
+  return `${ALT_SCREEN_ENTER}${BRACKETED_PASTE_ON}${CURSOR_HIDE}${SCREEN_CLEAR}`;
 }
 
 export function leaveAltScreen(): string {
-  return `${CURSOR_SHOW}${ALT_SCREEN_EXIT}`;
+  return `${MOUSE_OFF}${BRACKETED_PASTE_OFF}${CURSOR_SHOW}${ALT_SCREEN_EXIT}`;
 }
 
 function clampByte(value: number): number {
@@ -149,8 +158,55 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI_PATTERN, "");
 }
 
-function codePointWidth(cp: number): number {
-  if (cp === 0 || (cp >= 0x0300 && cp <= 0x036f)) return 0;
+/** Basic-plane symbols that terminals draw two cells wide because they default to emoji. */
+const WIDE_SYMBOLS: readonly (readonly [number, number])[] = [
+  [0x231a, 0x231b],
+  [0x23e9, 0x23ec],
+  [0x23f0, 0x23f0],
+  [0x23f3, 0x23f3],
+  [0x25fd, 0x25fe],
+  [0x2614, 0x2615],
+  [0x2648, 0x2653],
+  [0x267f, 0x267f],
+  [0x2693, 0x2693],
+  [0x26a1, 0x26a1],
+  [0x26aa, 0x26ab],
+  [0x26bd, 0x26be],
+  [0x26c4, 0x26c5],
+  [0x26ce, 0x26ce],
+  [0x26d4, 0x26d4],
+  [0x26ea, 0x26ea],
+  [0x26f2, 0x26f3],
+  [0x26f5, 0x26f5],
+  [0x26fa, 0x26fa],
+  [0x26fd, 0x26fd],
+  [0x2705, 0x2705],
+  [0x270a, 0x270b],
+  [0x2728, 0x2728],
+  [0x274c, 0x274c],
+  [0x274e, 0x274e],
+  [0x2753, 0x2755],
+  [0x2757, 0x2757],
+  [0x2795, 0x2797],
+  [0x27b0, 0x27b0],
+  [0x27bf, 0x27bf],
+  [0x2b1b, 0x2b1c],
+  [0x2b50, 0x2b50],
+  [0x2b55, 0x2b55],
+];
+
+/** Terminal cells one code point occupies: 0 for combining marks, 2 for wide East Asian and emoji. */
+export function charWidth(cp: number): number {
+  if (cp < 0x300) return cp === 0 ? 0 : 1;
+  if (
+    cp <= 0x036f ||
+    (cp >= 0x200b && cp <= 0x200d) ||
+    cp === 0x2060 ||
+    cp === 0xfeff ||
+    (cp >= 0xfe00 && cp <= 0xfe0f)
+  ) {
+    return 0;
+  }
   if (
     (cp >= 0x1100 && cp <= 0x115f) ||
     (cp >= 0x2e80 && cp <= 0x9fff) ||
@@ -164,7 +220,25 @@ function codePointWidth(cp: number): number {
   ) {
     return 2;
   }
-  return 1;
+  if (cp < 0x231a || cp > 0x2b55) return 1;
+  return WIDE_SYMBOLS.some(([from, to]) => cp >= from && cp <= to) ? 2 : 1;
+}
+
+/**
+ * Makes text from an agent, a tool or a file safe to place in a frame: escape sequences and control
+ * characters would move the cursor or recolour the screen, and a tab has no fixed width.
+ */
+export function cleanText(text: string): string {
+  return (
+    text
+      // eslint-disable-next-line no-control-regex
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+      .replace(ANSI_PATTERN, "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/\t/g, "  ")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "")
+  );
 }
 
 /** Returns approximate terminal cell width ignoring ANSI escape sequences. */
@@ -173,41 +247,47 @@ export function visibleWidth(text: string): number {
   let width = 0;
   for (const ch of plain) {
     const cp = ch.codePointAt(0);
-    if (cp !== undefined) width += codePointWidth(cp);
+    if (cp !== undefined) width += charWidth(cp);
   }
   return width;
 }
 
-/** Truncates text to fit within `maxWidth` terminal cells, keeping ANSI output safe. */
+/**
+ * Truncates text to fit within `maxWidth` terminal cells. Escape sequences are kept, including the
+ * ones after the cut, so a clipped row keeps its colours and still closes every style it opened.
+ */
 export function truncateText(text: string, maxWidth: number, ellipsis = "…"): string {
   const limit = Math.max(0, Math.floor(maxWidth));
   if (limit === 0) return "";
   if (visibleWidth(text) <= limit) return text;
 
-  const plain = stripAnsi(text);
   const ellipsisWidth = visibleWidth(ellipsis);
-  if (limit <= ellipsisWidth) {
-    let tiny = "";
-    let w = 0;
-    for (const ch of plain) {
-      const cw = codePointWidth(ch.codePointAt(0) ?? 0);
-      if (w + cw > limit) break;
-      tiny += ch;
-      w += cw;
-    }
-    return tiny;
-  }
-
-  const target = limit - ellipsisWidth;
+  const suffix = limit <= ellipsisWidth ? "" : ellipsis;
+  const target = limit - visibleWidth(suffix);
   let out = "";
-  let w = 0;
-  for (const ch of plain) {
-    const cw = codePointWidth(ch.codePointAt(0) ?? 0);
-    if (w + cw > target) break;
-    out += ch;
-    w += cw;
+  let used = 0;
+  let cut = false;
+  let index = 0;
+  for (const escape of [...text.matchAll(ANSI_PATTERN), null]) {
+    const end = escape?.index ?? text.length;
+    if (!cut) {
+      for (const ch of text.slice(index, end)) {
+        const cells = charWidth(ch.codePointAt(0) ?? 0);
+        if (used + cells > target) {
+          cut = true;
+          out += suffix;
+          break;
+        }
+        out += ch;
+        used += cells;
+      }
+    }
+    if (escape !== null) {
+      out += escape[0];
+      index = end + escape[0].length;
+    }
   }
-  return `${out}${ellipsis}`;
+  return out;
 }
 
 export function padEndVisible(text: string, width: number, fill = " "): string {
@@ -264,7 +344,7 @@ function splitWord(word: string, limit: number): string[] {
   let current = "";
   let width = 0;
   for (const ch of word) {
-    const cw = codePointWidth(ch.codePointAt(0) ?? 0);
+    const cw = charWidth(ch.codePointAt(0) ?? 0);
     if (current !== "" && width + cw > limit) {
       chunks.push(current);
       current = ch;
