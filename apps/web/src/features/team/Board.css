@@ -508,6 +508,21 @@
   overflow-wrap: break-word;
 }
 
+.task-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-7);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-checks li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
 .task__acceptance {
   margin: 0;
   padding-left: 1.25em;

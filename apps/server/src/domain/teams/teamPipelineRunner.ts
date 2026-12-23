@@ -30,7 +30,8 @@ import {
   type ChangeScope,
 } from "./teamHandoffs.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
-import type { HandoffRecorderPort } from "./teamPorts.js";
+import { NOOP_LESSON_GUIDE, withExposure } from "./teamLessons.js";
+import type { HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -44,6 +45,8 @@ export interface TeamPipelineRunnerDeps {
   getGlobalActiveSessions: () => Record<string, number>;
   /** Records each stage as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** The playbook; omitted means stages get no lessons. */
+  lessons?: LessonGuidePort;
 }
 
 type StartPipelineStageAction = Extract<TeamAction, { type: "start_pipeline_stage" }>;
@@ -56,8 +59,10 @@ type StageWorktree = { path: string; branch: string; baseRef: string };
  */
 export class TeamPipelineRunner {
   private readonly handoffs: HandoffRecorderPort;
+  private readonly lessons: LessonGuidePort;
 
   constructor(private readonly deps: TeamPipelineRunnerDeps) {
+    this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
     this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
   }
 
@@ -160,10 +165,12 @@ export class TeamPipelineRunner {
         worktree,
       });
       openedThreadId = opened.thread.id;
+      const lessons = this.lessons.forWorker({ run, task, attempt: null });
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         activeThreadId: opened.thread.id,
         workerThreadIds: [...current.workerThreadIds, opened.thread.id],
+        lessons: withExposure(current.lessons, opened.thread.id, lessons),
       }));
 
       const outcome = await runStructuredTurn({
@@ -182,6 +189,7 @@ export class TeamPipelineRunner {
             stage,
             previousStages,
           },
+          lessons: lessons.rules,
         }),
         tag: "chorus-result",
         schema: TaskResultSchema,

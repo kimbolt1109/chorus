@@ -1,5 +1,10 @@
 # Checks that need the owner's account or device
 
+- **Playbook with a real model (your account).** The learning turn, the trials and both screens are
+  tested with scripted agents and a live server, but no real model has written a lesson yet. In a
+  project with a check command, start a team run that is likely to need a fix. When it reaches the
+  final approval, open **Playbook**: **Learned from** must show the run with a note and its tokens. If
+  the suggestions are poor, the instructions are in `packages/core/src/playbook/reflectPrompt.ts`.
 - **Quit Uriel from the tray and run the 0.2.10 installer smoke (your install).** Uriel 0.2.10 was
   built and published on 2026-12-14 without `pnpm run smoke:installer`: it refuses to run while a
   real Uriel install is open, and Uriel was running (`%LOCALAPPDATA%\Uriel\Uriel.exe`, pid 11816),

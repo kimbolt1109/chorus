@@ -25,6 +25,7 @@ export type ScreenId =
   | "teams"
   | "councils"
   | "layers"
+  | "playbook"
   | "workflows"
   | "schedules"
   | "timers"

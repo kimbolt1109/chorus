@@ -7,6 +7,7 @@ import {
   ModelUseSchema,
   RecentModelSchema,
 } from "./provider/modelUse.js";
+import { PlaybookModeSchema } from "./playbook/playbookModel.js";
 import { PermissionModeSchema } from "./provider/permissionModes.js";
 import { TeamOptionsSchema } from "./team/teamModel.js";
 
@@ -73,6 +74,8 @@ export const PreferencesSchema = z.object({
   grokBotEnabled: z.boolean().default(true),
   /** Team agents other than the Conductor start lean on Claude Code. */
   leanTeamAgents: z.boolean().default(true),
+  /** How Uriel learns from its own team runs; see playbook/playbookModel.ts. */
+  playbookMode: PlaybookModeSchema.default("suggest"),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
@@ -107,6 +110,7 @@ export const PreferencesPatchSchema = z
     recentModels: fields.recentModels.unwrap(),
     grokBotEnabled: fields.grokBotEnabled.unwrap(),
     leanTeamAgents: fields.leanTeamAgents.unwrap(),
+    playbookMode: fields.playbookMode.unwrap(),
   })
   .partial();
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
@@ -141,4 +145,5 @@ export const DEFAULT_PREFERENCES: Preferences = {
   recentModels: [],
   grokBotEnabled: true,
   leanTeamAgents: true,
+  playbookMode: "suggest",
 };

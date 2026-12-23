@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { LessonExposureSchema } from "../playbook/playbookModel.js";
 import { ModelRefSchema } from "../provider/models.js";
 import { FailureSchema } from "../provider/turnItems.js";
 import { TeamRoleSchema } from "../thread/threadModel.js";
@@ -65,8 +66,22 @@ export const TeamOptionsSchema = z.object({
   checkCommand: z.string().nullable(),
   /** Skip a profile whose busiest quota window is at or above this percent. */
   usageCutoffPercent: z.number().int().min(1).max(100),
+  /**
+   * Uriel runs the check command on a task before its review, so reviewers see a real result and
+   * not the worker's word for it. Missing means yes; it does nothing without a check command.
+   */
+  checkBeforeReview: z.boolean().optional(),
 });
 export type TeamOptions = z.infer<typeof TeamOptionsSchema>;
+
+/** Uriel's own run of the check command on a task's worktree, taken before review round `round`. */
+export const TaskCheckSchema = z.object({
+  command: z.string(),
+  passed: z.boolean(),
+  tail: z.string(),
+  round: z.number().int().positive(),
+});
+export type TaskCheck = z.infer<typeof TaskCheckSchema>;
 
 /**
  * Task lifecycle. The engine records facts (a worker submitted, all verdicts of a round arrived);
@@ -111,6 +126,10 @@ export const TeamTaskSchema = z.object({
   escalation: z.string().nullable(),
   /** Progress of a `pipeline` task; optional so rows saved by older builds decode cleanly. */
   pipeline: PipelineProgressSchema.optional(),
+  /** One check per review round, oldest first; absent when none ran. */
+  checks: z.array(TaskCheckSchema).optional(),
+  /** Which playbook lessons each worker thread got; absent when there were none. */
+  lessons: z.array(LessonExposureSchema).optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

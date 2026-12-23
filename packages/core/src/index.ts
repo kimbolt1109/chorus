@@ -39,3 +39,8 @@ export * from "./council/councilPrompts.js";
 export * from "./council/reduceCouncil.js";
 export * from "./council/openaiContract.js";
 export * from "./council/councilRpc.js";
+export * from "./playbook/playbookModel.js";
+export * from "./playbook/trialRule.js";
+export * from "./playbook/lessonScreen.js";
+export * from "./playbook/reflectPrompt.js";
+export * from "./playbook/playbookRpc.js";

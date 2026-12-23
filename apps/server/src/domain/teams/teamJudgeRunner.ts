@@ -20,7 +20,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { readOnlyHandoff } from "./teamHandoffs.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
-import type { HandoffRecorderPort, HandoffTicket } from "./teamPorts.js";
+import type { HandoffRecorderPort, HandoffTicket, LessonGuidePort } from "./teamPorts.js";
 import { describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -68,6 +68,8 @@ export interface TeamJudgeRunnerDeps {
   ) => Promise<void>;
   /** Records the judge as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** Told which attempt won, so a lesson on trial is compared on the same task. */
+  lessons?: LessonGuidePort;
 }
 
 /** Evaluates `best_of_n` and `debate` candidates, cleans up losers, and dispatches debate implementers. */
@@ -197,6 +199,7 @@ export class TeamJudgeRunner {
       );
 
       if (mode === "best_of_n") {
+        this.scoreAttempts(run, task.id, winner.threadId);
         await this.cleanupLosingCandidates(project.path, tracker.candidates, winner.threadId);
         this.deps.persistence.updateTask(run.id, task.id, (current) => ({
           ...current,
@@ -223,6 +226,15 @@ export class TeamJudgeRunner {
       releaseJudgeSlot();
       if (judgeThreadId !== null) await this.deps.pool.closeThread(judgeThreadId);
       await finishHandoff();
+    }
+  }
+
+  /** The judge saw only labels, so its choice is a blind comparison of the attempts' lessons. */
+  private scoreAttempts(run: TeamRun, taskId: string, winnerThreadId: string): void {
+    const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === taskId);
+    if (latest === undefined) return;
+    for (const line of this.deps.lessons?.attemptsJudged(run, latest, winnerThreadId) ?? []) {
+      this.deps.persistence.postSystem(run.id, line);
     }
   }
 

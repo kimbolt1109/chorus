@@ -172,6 +172,32 @@ read-only, in Plan mode only. The same engines answer as the models `uriel/quick
 `uriel/council`, `uriel/debate`, and `uriel/fugu` on an OpenAI-compatible endpoint
 (`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter. See [ADR 023](docs/adr/023-council.md).
 
+## Playbook: Uriel learns from its own runs
+
+When a team run finishes and a reviewer had to send a task back, a check failed or you sent the result
+back, Uriel takes one read-only turn to look for the cause. It may suggest up to two lessons: one that
+would hold in any project and one about this project. A lesson is a single instruction, such as "Read
+every caller before you change what a function returns", and it goes into the builders' or the
+planner's prompt. The model itself never changes.
+
+Open **Playbook** in the rail, or type `/playbook` in the terminal app:
+
+- **Try it** puts a lesson on trial. Half of the matching tasks get it, the other half do not, and
+  Uriel compares how often each half passes review the first time. After 6 to 20 tasks on each side it
+  keeps the lesson or retires it, and says why in the run's feed.
+- **Use it now** skips the trial. A lesson you write yourself is used at once.
+- **Discard** and **Retire** keep it away from every agent. Uriel remembers it so it is not suggested
+  again.
+
+**How Uriel learns** has three settings. **Suggest** (the default) waits for you before any agent sees a
+lesson. **Automatic** starts trials alone for lessons about one project. **Off** learns nothing and
+changes no prompt. A lesson can never change a reviewer, a judge, a check command, a pass score or an
+approval, and one that would weaken a test or a check is refused.
+
+When a project has a check command, Uriel also runs it on each task before the review, so reviewers see
+the real result and not the builder's word for it. Turn that off for one run under **More options →
+Check each task before its review**. See [ADR 036](docs/adr/036-playbook-learned-from-team-runs.md).
+
 ## Timers and the orb
 
 **Timers** sends a message later: to a Uriel thread or team run, a Uriel terminal, an Orca terminal,

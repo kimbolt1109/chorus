@@ -188,7 +188,8 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     const created = await harness.service.create({
       projectId: harness.project.id,
       goal: "Ship alpha, beta and combined",
-      options: defaultTeamOptions({ reviewersPerTask: 2 }),
+      // This run checks the integration check alone; teams/checkBeforeReview.test.ts has the other.
+      options: defaultTeamOptions({ reviewersPerTask: 2, checkBeforeReview: false }),
     });
 
     const awaitingPlan = await harness.waitForRun(

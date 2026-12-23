@@ -9,6 +9,7 @@ export type Route =
   | { name: "council" }
   | { name: "councilRoom"; councilId: string }
   | { name: "layers" }
+  | { name: "playbook" }
   | { name: "timers" }
   | { name: "widget" }
   | { name: "settings"; section?: string }
@@ -41,6 +42,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     return id === "" ? { name: "notFound" } : { name: "councilRoom", councilId: id };
   }
   if (page === "layers" && id === undefined) return { name: "layers" };
+  if (page === "playbook" && id === undefined) return { name: "playbook" };
   if (page === "timers" && id === undefined) return { name: "timers" };
   if (page === "widget" && id === undefined) return { name: "widget" };
   if (page === "settings" && id !== "") return { name: "settings", section: id };

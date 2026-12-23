@@ -394,6 +394,12 @@ export function Sidebar({
         {preferences.grokBotEnabled && (
           <RailLink href="/layers" icon="layers" label="Layers" current={route.name === "layers"} />
         )}
+        <RailLink
+          href="/playbook"
+          icon="playbook"
+          label="Playbook"
+          current={route.name === "playbook"}
+        />
         <RailLink href="/timers" icon="clock" label="Timers" current={route.name === "timers"} />
         <RailLink
           href="/usage"

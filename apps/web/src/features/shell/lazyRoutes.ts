@@ -23,6 +23,11 @@ export const LayersView = lazy(() =>
 export const PairView = lazy(() =>
   import("@/features/pair/PairView").then(({ PairView }) => ({ default: PairView })),
 );
+export const PlaybookView = lazy(() =>
+  import("@/features/playbook/PlaybookView").then(({ PlaybookView }) => ({
+    default: PlaybookView,
+  })),
+);
 export const SettingsView = lazy(() =>
   import("@/features/settings/SettingsView").then(({ SettingsView }) => ({
     default: SettingsView,

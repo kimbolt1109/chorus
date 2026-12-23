@@ -51,6 +51,7 @@ describe("setupToOptions", () => {
       requirePlanApproval: true,
       requireFinalApproval: true,
       checkCommand: "pnpm test",
+      checkBeforeReview: true,
       usageCutoffPercent: 90,
     } satisfies TeamOptions);
   });
@@ -106,8 +107,16 @@ describe("setupFromOptions", () => {
         requirePlanApproval: true,
         requireFinalApproval: true,
         checkCommand: "pnpm run test",
+        checkBeforeReview: true,
       },
     });
+  });
+
+  it("keeps the check before a review off when the last run had it off", () => {
+    const options = setupToOptions(setup()) as TeamOptions;
+    const off = setupFromOptions({ ...options, checkBeforeReview: false });
+    expect(off.rules.checkBeforeReview).toBe(false);
+    expect(setupToOptions(off)?.checkBeforeReview).toBe(false);
   });
 
   it("calls every builder standard when all tiers list the same models", () => {

@@ -59,6 +59,7 @@ const ROUTE_TITLES: Record<Route["name"], string> = {
   council: "Councils",
   councilRoom: "Council",
   layers: "Layers",
+  playbook: "Playbook",
   timers: "Timers",
   widget: "Orb",
   settings: "Settings",
@@ -202,6 +203,9 @@ export function AppShell({
         break;
       case "layers":
         base = "Layers — Uriel";
+        break;
+      case "playbook":
+        base = "Playbook — Uriel";
         break;
       case "pair":
         base = "Pair device — Uriel";

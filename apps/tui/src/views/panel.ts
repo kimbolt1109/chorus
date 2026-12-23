@@ -127,6 +127,21 @@ function listRows(
   return lines;
 }
 
+/** Below this the list and the detail do not fit side by side. */
+function isStacked(width: number): boolean {
+  return width < 96;
+}
+
+function listWidthFor(width: number): number {
+  return isStacked(width) ? width : Math.max(34, Math.min(54, Math.floor(width * 0.46)));
+}
+
+/** The cells one detail line may use in a panel of `width`. */
+export function detailWidth(width: number): number {
+  const panel = Math.max(20, width);
+  return isStacked(panel) ? panel - 2 : panel - listWidthFor(panel) - 3;
+}
+
 /**
  * Draws a section: title and keys, a rule, then the list with the selected row's detail beside it. A
  * narrow terminal stacks them instead. Returns exactly `height` rows of `width` cells.
@@ -144,8 +159,8 @@ export function renderPanel(options: PanelOptions): string[] {
     fadingRule(styler, glyphs.rule, width, palette.accent, palette.page),
   ];
   const bodyHeight = height - lines.length;
-  const stacked = width < 96;
-  const listWidth = stacked ? width : Math.max(34, Math.min(54, Math.floor(width * 0.46)));
+  const stacked = isStacked(width);
+  const listWidth = listWidthFor(width);
   const listHeight = stacked ? Math.max(3, Math.floor(bodyHeight * 0.45)) : bodyHeight;
 
   const list = listRows(options, selected, listWidth);

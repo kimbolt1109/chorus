@@ -81,6 +81,7 @@ import { workspaceFor } from "./screens/listScreen.js";
 import { createTeamsScreen } from "./screens/teams.js";
 import { createCouncilsScreen } from "./screens/councils.js";
 import { createLayersScreen } from "./screens/layers.js";
+import { createPlaybookScreen } from "./screens/playbook.js";
 import { createAutomationStore } from "./screens/automationStore.js";
 import { createWorkflowsScreen } from "./screens/workflows.js";
 import { createSchedulesScreen } from "./screens/schedules.js";
@@ -349,6 +350,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         break;
       case "layers":
         screens.layers = createLayersScreen(host);
+        break;
+      case "playbook":
+        screens.playbook = createPlaybookScreen(host);
         break;
       case "workflows":
         screens.workflows = createWorkflowsScreen(host, automation);
@@ -1060,6 +1064,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "teams":
       case "councils":
       case "layers":
+      case "playbook":
       case "workflows":
       case "schedules":
       case "timers":
@@ -1168,6 +1173,8 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     "/councils": "councils",
     "/layer": "layers",
     "/layers": "layers",
+    "/playbook": "playbook",
+    "/learn": "playbook",
     "/workflows": "workflows",
     "/schedules": "schedules",
     "/timers": "timers",

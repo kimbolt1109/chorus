@@ -16,6 +16,7 @@ import type { RpcRouterDeps } from "@/api/rpcRouter.js";
 import type { BackendServicePort } from "@/domain/backends/backendServicePort.js";
 
 import { aCouncil } from "./councils.js";
+import { aLesson, aPlaybookSnapshot, aReflection } from "./playbook.js";
 
 export function aUsageSummary(range: UsageSummaryRange = "7d"): UsageSummary {
   return UsageSummarySchema.parse({
@@ -101,7 +102,7 @@ export function aBackendServiceStub(): BackendServicePort {
 /** Fakes for the router's usage summary, backends, timers and councils services. */
 export function aV2RpcStubs(): Pick<
   RpcRouterDeps,
-  "usageSummary" | "backends" | "timers" | "councils"
+  "usageSummary" | "backends" | "timers" | "councils" | "playbook"
 > {
   return {
     usageSummary: {
@@ -125,6 +126,12 @@ export function aV2RpcStubs(): Pick<
       get: vi.fn((id: string) => (id === "council-1" ? aCouncil() : null)),
       followUp: vi.fn(async () => aCouncil()),
       cancel: vi.fn(async () => aCouncil({ status: "cancelled" })),
+    },
+    playbook: {
+      snapshot: vi.fn(() => aPlaybookSnapshot()),
+      save: vi.fn(() => aLesson({ status: "in_use", origin: "user" })),
+      decide: vi.fn(() => ({ ok: true as const })),
+      reflect: vi.fn(() => aReflection({ status: "running" })),
     },
   };
 }

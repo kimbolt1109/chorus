@@ -34,6 +34,7 @@ const PREF_ITEMS: readonly PrefItem[] = [
   },
   { key: "leanTeamAgents", label: "lean team agents", kind: "toggle" },
   { key: "grokBotEnabled", label: "GrokBot", kind: "toggle" },
+  { key: "playbookMode", label: "playbook", kind: "cycle", choices: ["off", "suggest", "auto"] },
   { key: "boringSidebar", label: "boring sidebar", kind: "toggle" },
   { key: "workingSection", label: "working section", kind: "toggle" },
   { key: "theme", label: "theme", kind: "cycle", choices: ["system", "light", "dark"] },

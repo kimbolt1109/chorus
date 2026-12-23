@@ -17,7 +17,11 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
-import type { CheckCommandRunner, HandoffRecorderPort } from "@/domain/teams/teamPorts.js";
+import type {
+  CheckCommandRunner,
+  HandoffRecorderPort,
+  LessonGuidePort,
+} from "@/domain/teams/teamPorts.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import type {
   CreateTeamThreadOptions,
@@ -159,6 +163,8 @@ export interface CreateHarnessOptions {
   projectDefaultMode?: Project["defaultMode"];
   handoffs?: HandoffRecorderPort;
   memory?: MemoryProbe;
+  /** Builds the playbook on the harness's own store and providers. */
+  lessons?: (rig: StreamRig, providers: ProviderRegistryPort) => LessonGuidePort;
 }
 
 const activeServices = new Set<TeamService>();
@@ -281,6 +287,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const bridgeUrl =
     options.bridgeBaseUrl === undefined ? "http://127.0.0.1:4317" : options.bridgeBaseUrl;
 
+  const lessons = options.lessons?.(rig, providers);
   const makeService = (svcThreads: ThreadServicePort, checkRunner: CheckCommandRunner) => {
     const svc = new TeamService({
       store: rig.store,
@@ -294,6 +301,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       bridgeBaseUrl: () => bridgeUrl,
       handoffs: options.handoffs,
       memory: options.memory,
+      lessons,
     });
     activeServices.add(svc);
     return svc;
