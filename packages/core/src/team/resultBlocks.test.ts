@@ -164,7 +164,13 @@ describe("parseTeamBlock", () => {
 
 describe("TEAM_BLOCK_SCHEMAS", () => {
   it("maps every block tag to the schema of its payload", () => {
-    const tags: TeamBlockTag[] = ["chorus-plan", "chorus-result", "chorus-verdict", "chorus-judge"];
+    const tags: TeamBlockTag[] = [
+      "chorus-plan",
+      "chorus-result",
+      "chorus-verdict",
+      "chorus-judge",
+      "chorus-lessons",
+    ];
     expect(Object.keys(TEAM_BLOCK_SCHEMAS).sort()).toEqual([...tags].sort());
     expect(TEAM_BLOCK_SCHEMAS["chorus-plan"]).toBe(TeamPlanSchema);
     expect(TEAM_BLOCK_SCHEMAS["chorus-result"]).toBe(TaskResultSchema);

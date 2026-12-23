@@ -8,6 +8,13 @@ interface TeamData {
   readonly runs: readonly TeamRun[];
 }
 
+/** Uriel's own check before the latest review, or nothing when none ran. */
+function checkNote(task: TeamTask): string {
+  const check = task.checks?.at(-1);
+  if (check === undefined) return "";
+  return check.passed ? " · check passed" : " · check FAILED";
+}
+
 /**
  * The team run screen: one row per run, with the selected run's tasks and last messages in the
  * detail column. Tasks live on the team topic, so the screen keeps one subscription for the
@@ -81,7 +88,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     if (tasks.length === 0) lines.push("  (the run has not published tasks yet)");
     tasks.slice(0, 10).forEach((task, index) => {
       lines.push(
-        `${String(index + 1).padStart(2)}. ${task.status.padEnd(13)} ${task.planned.title}  ${shortModel(task.assignee ?? undefined)}`,
+        `${String(index + 1).padStart(2)}. ${task.status.padEnd(13)} ${task.planned.title}  ${shortModel(task.assignee ?? undefined)}${checkNote(task)}`,
       );
     });
     if (tasks.length > 10) lines.push(`… ${tasks.length - 10} more (use the web board)`);

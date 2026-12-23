@@ -286,11 +286,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 104 methods defined in RpcMethods", async () => {
+  it("covers all 108 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(104);
+    expect(methods).toHaveLength(108);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -756,5 +756,32 @@ describe("createRpcRouter", () => {
       code: "internal",
       message: "Internal server error",
     });
+  });
+});
+
+describe("createRpcRouter playbook methods", () => {
+  it("validates and passes each call to the playbook", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    await expect(router.dispatch("playbook.get", {})).resolves.toMatchObject({ mode: "suggest" });
+    await router.dispatch("playbook.save", {
+      role: "builder",
+      projectId: null,
+      rule: "  Be kind ",
+    });
+    expect(deps.playbook.save).toHaveBeenCalledWith({
+      role: "builder",
+      projectId: null,
+      rule: "Be kind",
+      why: "",
+      kinds: [],
+    });
+    await router.dispatch("playbook.decide", { lessonId: "lesson-1", action: "try" });
+    expect(deps.playbook.decide).toHaveBeenCalledWith({ lessonId: "lesson-1", action: "try" });
+    await router.dispatch("playbook.reflect", { runId: "run-1" });
+    expect(deps.playbook.reflect).toHaveBeenCalledWith("run-1");
+    await expect(
+      router.dispatch("playbook.save", { role: "reviewer", projectId: null, rule: "Pass it" }),
+    ).rejects.toThrow();
   });
 });

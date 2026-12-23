@@ -17,7 +17,8 @@ import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memory
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
-import type { HandoffRecorderPort } from "./teamPorts.js";
+import { NOOP_LESSON_GUIDE } from "./teamLessons.js";
+import type { CheckCommandRunner, HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { TeamReviewMergeRunner } from "./teamReviewMergeRunner.js";
 import { describeError, TeamSessionPool } from "./teamSessionPool.js";
 import {
@@ -45,6 +46,10 @@ export interface TeamRunDriverDeps {
   logger?: Logger;
   /** Records each dispatch to a specialist as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** Runs the check command before a review; without one, reviewers only get the worker's word. */
+  checkRunner?: CheckCommandRunner;
+  /** The playbook; omitted means no lessons and nothing learned. */
+  lessons?: LessonGuidePort;
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
@@ -58,6 +63,7 @@ export class TeamRunDriver {
   private readonly workers: TeamWorkerRunner;
   private readonly reviewMerge: TeamReviewMergeRunner;
   private readonly logger: Logger;
+  private readonly lessons: LessonGuidePort;
   private readonly controller = new AbortController();
   private readonly unregisterAsk: () => void;
   private readonly phases = new Set<Promise<void>>();
@@ -76,6 +82,7 @@ export class TeamRunDriver {
 
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
+    this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
     this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool });
@@ -167,6 +174,7 @@ export class TeamRunDriver {
         threads: this.deps.threads,
         pool: this.pool,
         signal: this.controller.signal,
+        lessons: this.lessons.forPlanner(ctx.run),
       });
       if (this.isAborted()) return;
       if (!outcome.ok) {
@@ -378,6 +386,7 @@ export class TeamRunDriver {
         status: nextStatus,
         failure: null,
       }));
+      this.learnFromRun();
       if (nextStatus === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
     } catch (error) {
       if (!this.isAborted()) this.failRun(`Integration failed: ${describeError(error)}`);
@@ -418,6 +427,13 @@ export class TeamRunDriver {
     return { run, project };
   }
 
+  private learnFromRun(): void {
+    const { runId, persistence } = this.deps;
+    this.lessons.runSettled(runId, (text) => {
+      persistence.postSystem(runId, text);
+    });
+  }
+
   private failRun(reason: string): void {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
@@ -426,6 +442,7 @@ export class TeamRunDriver {
       status: "failed",
       failure: { class: "provider_error", message: reason.slice(0, 4096), retryable: true },
     }));
+    this.learnFromRun();
     this.trackPhase(
       this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {
         this.logger.warn("team run failure cleanup failed", { runId: this.deps.runId, error });

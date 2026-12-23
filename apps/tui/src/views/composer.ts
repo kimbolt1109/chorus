@@ -29,6 +29,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "/teams", description: "Team runs: plan, tasks, approvals" },
   { name: "/councils", description: "Councils and their decisions" },
   { name: "/layers", description: "GrokBot topology and scorecard" },
+  { name: "/playbook", description: "What Uriel learned from its team runs" },
   { name: "/workflows", description: "Workflows, runs and questions" },
   { name: "/schedules", description: "Scheduled tasks" },
   { name: "/timers", description: "Timers and send later" },

@@ -4,6 +4,7 @@ import type {
   RpcResult,
   SpecialistRole,
   TeamRun,
+  TeamTask,
   WriteBoundary,
 } from "@chorus/core";
 
@@ -69,6 +70,38 @@ export interface HandoffTicket {
 export interface HandoffRecorderPort {
   /** Never throws; with GrokBot off the returned ticket does nothing. */
   open(request: TeamHandoffRequest): HandoffTicket;
+}
+
+export interface WorkerLessonRequest {
+  run: TeamRun;
+  task: TeamTask;
+  /** Position among a best-of-N task's attempts, "proposal" for a debate, or null for one worker. */
+  attempt: number | "proposal" | null;
+}
+
+export interface WorkerLessons {
+  /** The text for the prompt, one rule each. */
+  rules: readonly string[];
+  used: string[];
+  heldBack: string[];
+}
+
+/**
+ * The playbook as the team engine sees it; implemented in domain/playbook. Nothing here throws into
+ * a run, and reviewers and judges are never told which worker had which lesson.
+ */
+export interface LessonGuidePort {
+  forPlanner(run: TeamRun): readonly string[];
+  forWorker(request: WorkerLessonRequest): WorkerLessons;
+  /** Scores a task after its first review; returns lines for the team feed. */
+  taskReviewed(run: TeamRun, task: TeamTask): string[];
+  /** Scores the attempts of a best-of-N task by the judge's choice. */
+  attemptsJudged(run: TeamRun, task: TeamTask, winnerThreadId: string): string[];
+  /**
+   * The run reached its final gate, finished or failed, so it can be learned from. `post` adds a line
+   * to the run's feed, later, when something was learned.
+   */
+  runSettled(runId: string, post: (text: string) => void): void;
 }
 
 export interface TeamServicePort {

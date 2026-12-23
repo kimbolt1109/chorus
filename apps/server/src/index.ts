@@ -34,6 +34,7 @@ import { CouncilService } from "@/domain/council/councilService.js";
 import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
 import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
+import { PlaybookService } from "@/domain/playbook/playbookService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
@@ -248,6 +249,34 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     logger,
   });
 
+  const councilDir = resolve(config.dataDir, "council");
+  mkdirSync(councilDir, { recursive: true });
+  /** One-off read-only turns: council seats and the playbook share one queue per account. */
+  const readOnlyTurns = new ProfileGatedTurnRunner({
+    inner: new ProviderCouncilTurnRunner({
+      providers,
+      resolveCwd: (projectId) => (projectId === null ? councilDir : projects.resolveCwd(projectId)),
+      onProviderSession: (info) => {
+        providerSessions.note({
+          threadId: info.councilId,
+          nativeSessionId: info.sessionId,
+          profile: info.profile,
+        });
+      },
+    }),
+    limitFor: (profileId) =>
+      providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
+      DEFAULT_COUNCIL_TURNS_PER_PROFILE,
+  });
+  const playbook = new PlaybookService({
+    store,
+    providers,
+    turns: readOnlyTurns,
+    mode: () => projects.getPreferences().playbookMode,
+    clock,
+    newId,
+  });
+
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
   const checkRunner = createCheckCommandRunner({ env: config.env });
   const orchestration = new OrchestrationService({ store, providers });
@@ -265,6 +294,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
     handoffs: new OrchestrationHandoffRecorder(orchestration),
     memory: options.memory ?? systemMemory,
+    lessons: playbook,
   });
   teamsRef.current = teams;
 
@@ -396,27 +426,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
   timersRef.current = timers;
 
-  const councilDir = resolve(config.dataDir, "council");
-  mkdirSync(councilDir, { recursive: true });
   const councilStore = openSqliteCouncilStore({ path: join(config.dataDir, "chorus.sqlite") });
   const councils = new CouncilService({
-    turnRunner: new ProfileGatedTurnRunner({
-      inner: new ProviderCouncilTurnRunner({
-        providers,
-        resolveCwd: (projectId) =>
-          projectId === null ? councilDir : projects.resolveCwd(projectId),
-        onProviderSession: (info) => {
-          providerSessions.note({
-            threadId: info.councilId,
-            nativeSessionId: info.sessionId,
-            profile: info.profile,
-          });
-        },
-      }),
-      limitFor: (profileId) =>
-        providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
-        DEFAULT_COUNCIL_TURNS_PER_PROFILE,
-    }),
+    turnRunner: readOnlyTurns,
     store: councilStore,
     modelResolver: new PreferencesCouncilModelResolver({
       preferences: () => projects.getPreferences(),
@@ -469,6 +481,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           ) {
             providers.startPolling(QUOTA_POLL_INTERVAL_MS[updated.performanceProfile]);
           }
+          if (previous.playbookMode !== updated.playbookMode) playbook.modeChanged();
           return updated;
         } catch (error) {
           if (changedRemote && manager !== null) {
@@ -513,6 +526,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     timers,
     councils,
     folders,
+    playbook,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -572,6 +586,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       threads.recoverOnStartup();
       threads.startLifecycleTimers(options.lifecycleSweepMs);
       orchestration.discardActiveHandoffs();
+      playbook.recoverOnStartup();
       teams.recoverOnStartup();
       workflows.recoverOnStartup();
       workflows.startTimers();
@@ -620,6 +635,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           timers.stop();
           await usageSummary.stop();
           await councils.shutdown();
+          await playbook.shutdown();
           councilStore.close();
           usage.stopTimers();
           await providers.close();

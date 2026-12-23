@@ -30,6 +30,15 @@ function describeCheckCommand(checkCommand: string | null): string {
     : `Check command: \`${checkCommand}\``;
 }
 
+/**
+ * Lessons come after the rules and lose to them: a lesson was learned on other work, and the brief
+ * describes this one. The agent is not told that a lesson may be on trial.
+ */
+function renderLessons(lessons: readonly string[] | undefined): string | null {
+  if (lessons === undefined || lessons.length === 0) return null;
+  return `Lessons from earlier runs. Follow the ones that fit; the brief, the acceptance criteria and the rules above win when they disagree:\n${renderNumbered(lessons)}`;
+}
+
 export interface ConductorPromptInput {
   goal: string;
   projectName: string;
@@ -37,6 +46,8 @@ export interface ConductorPromptInput {
   feedback: string[];
   previousPlan: TeamPlan | null;
   roster: Array<{ label: string; ref: ModelRef }>;
+  /** Playbook lessons for the planner; omitted or empty leaves the prompt as it was. */
+  lessons?: readonly string[];
 }
 
 const PLAN_RULES = [
@@ -81,6 +92,7 @@ export function buildConductorPrompt(input: ConductorPromptInput): string {
     "Step 1: explore the repository read-only before you plan. List directories, read the relevant code and tests, and find out how the project is built and tested. Do not edit, create or delete any file, and do not run commands that change anything.",
     `Step 2: write the plan. Chorus picks a model for each task from its difficulty, so you never name models. The team that can be staffed:\n${roster}`,
     `Rules for the plan:\n${renderNumbered(PLAN_RULES)}`,
+    renderLessons(input.lessons),
     introduceBlockFormat("chorus-plan"),
     renderBlockFormat("chorus-plan", PLAN_EXAMPLE),
   ]);
@@ -104,6 +116,8 @@ export interface WorkerPromptInput {
       filesChanged: string[];
     }>;
   };
+  /** Playbook lessons for this worker; omitted or empty leaves the prompt as it was. */
+  lessons?: readonly string[];
 }
 
 function renderPipelineStage(
@@ -182,6 +196,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     renderTask(input.task),
     renderVariant(input.variant),
     `Rules:\n${renderNumbered(workerRules(input))}`,
+    renderLessons(input.lessons),
     introduceBlockFormat("chorus-result"),
     renderBlockFormat("chorus-result", RESULT_EXAMPLE),
   ]);

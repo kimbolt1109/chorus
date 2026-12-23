@@ -31,7 +31,8 @@ import {
 } from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import { TeamPipelineRunner } from "./teamPipelineRunner.js";
-import type { HandoffRecorderPort } from "./teamPorts.js";
+import { NOOP_LESSON_GUIDE, withExposure } from "./teamLessons.js";
+import type { HandoffRecorderPort, LessonGuidePort, WorkerLessons } from "./teamPorts.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
@@ -46,6 +47,8 @@ export interface TeamWorkerRunnerDeps {
   getGlobalActiveSessions: () => Record<string, number>;
   /** Records each dispatch as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** The playbook; omitted means workers get no lessons. */
+  lessons?: LessonGuidePort;
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
@@ -57,9 +60,11 @@ export class TeamWorkerRunner {
   private readonly judges: TeamJudgeRunner;
   private readonly pipeline: TeamPipelineRunner;
   private readonly handoffs: HandoffRecorderPort;
+  private readonly lessons: LessonGuidePort;
 
   constructor(private readonly deps: TeamWorkerRunnerDeps) {
     this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
+    this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
     this.judges = new TeamJudgeRunner({
       persistence: deps.persistence,
       threads: deps.threads,
@@ -70,6 +75,7 @@ export class TeamWorkerRunner {
       runImplementer: (run, project, task, assignee, opts) =>
         this.runImplementer(run, project, task, assignee, opts),
       handoffs: this.handoffs,
+      lessons: this.lessons,
     });
     this.pipeline = new TeamPipelineRunner({
       persistence: deps.persistence,
@@ -80,6 +86,7 @@ export class TeamWorkerRunner {
       pool: deps.pool,
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
       handoffs: this.handoffs,
+      lessons: this.lessons,
     });
   }
 
@@ -196,6 +203,8 @@ export class TeamWorkerRunner {
       verdicts: [],
       reviewRound: 0,
       escalation: null,
+      checks: undefined,
+      lessons: undefined,
     }));
   }
 
@@ -231,12 +240,14 @@ export class TeamWorkerRunner {
         mode: clampPermissionMode("full", project.defaultMode),
         worktree,
       });
+      const lessons = this.lessons.forWorker({ run, task, attempt: null });
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         workerThreadIds: [...current.workerThreadIds, opened.thread.id],
         activeThreadId: opened.thread.id,
         branch: worktree.branch,
         assignee,
+        lessons: withExposure(current.lessons, opened.thread.id, lessons),
       }));
       const outcome = await this.runResultTurn(
         run,
@@ -245,6 +256,7 @@ export class TeamWorkerRunner {
         opened,
         opts.brief,
         null,
+        lessons,
         opts.signal,
       );
       if (!outcome.ok) {
@@ -333,9 +345,15 @@ export class TeamWorkerRunner {
         worktree,
       });
       threadId = opened.thread.id;
+      const lessons = this.lessons.forWorker({
+        run,
+        task,
+        attempt: isProposal ? "proposal" : variant.index,
+      });
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         workerThreadIds: [...current.workerThreadIds, opened.thread.id],
+        lessons: withExposure(current.lessons, opened.thread.id, lessons),
       }));
       const outcome = await this.runResultTurn(
         run,
@@ -344,6 +362,7 @@ export class TeamWorkerRunner {
         opened,
         task.planned.brief,
         variant,
+        lessons,
         signal,
       );
       if (!outcome.ok) {
@@ -443,6 +462,7 @@ export class TeamWorkerRunner {
     opened: ReturnType<TeamSessionPool["openAgentThread"]>,
     brief: string,
     variant: StartWorkerAction["variant"],
+    lessons: WorkerLessons,
     signal: AbortSignal,
   ) {
     return runStructuredTurn({
@@ -455,6 +475,7 @@ export class TeamWorkerRunner {
         dependencies: this.deps.pool.dependencySummaries(run.id, task.planned.dependsOn),
         checkCommand: run.options.checkCommand ?? project.checkCommand,
         variant,
+        lessons: lessons.rules,
       }),
       tag: "chorus-result",
       schema: TaskResultSchema,

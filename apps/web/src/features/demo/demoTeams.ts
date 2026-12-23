@@ -61,6 +61,19 @@ export function demoTeams(at: (offset: number) => string): TeamSnapshot[] {
         reviewRound: 0,
         result: null,
         verdicts: [],
+        ...(index < completed
+          ? {
+              checks: [
+                {
+                  command: "pnpm run test",
+                  passed: false,
+                  tail: "FAIL src/replay/cursor.test.ts\n  expected 41 to be 42\n\nTests  1 failed | 212 passed",
+                  round: 1,
+                },
+                { command: "pnpm run test", passed: true, tail: "Tests  213 passed", round: 2 },
+              ],
+            }
+          : {}),
         escalation: null,
         updatedAt: started,
       };

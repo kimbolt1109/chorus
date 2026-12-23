@@ -91,7 +91,7 @@ describe("sections in-process", () => {
     await workbench.actions.start().catch(() => undefined);
     await workbench.handleKey({ name: "g", ctrl: true });
     expect(workbench.state().modal?.kind).toBe("switcher");
-    for (let i = 0; i < 7; i++) await workbench.handleKey({ name: "j", sequence: "j" });
+    for (let i = 0; i < 8; i++) await workbench.handleKey({ name: "j", sequence: "j" });
     await workbench.handleKey({ name: "return", sequence: "\r" });
     expect(workbench.state().screen).toBe("usage");
     const usageFrame = workbench.render({ width: 110, height: 34 });

@@ -443,6 +443,7 @@ export const SECTIONS: readonly { id: string; title: string; description: string
   { id: "teams", title: "Team runs", description: "plans, tasks, approvals" },
   { id: "councils", title: "Councils", description: "several models, one decision" },
   { id: "layers", title: "Layers", description: "GrokBot topology and scorecard" },
+  { id: "playbook", title: "Playbook", description: "what Uriel learned from its runs" },
   { id: "workflows", title: "Workflows", description: "runs, steps and questions" },
   { id: "schedules", title: "Scheduled tasks", description: "prompts on a clock" },
   { id: "timers", title: "Timers", description: "send a message later" },

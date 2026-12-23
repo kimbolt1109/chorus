@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { LessonsBlockSchema } from "../playbook/playbookModel.js";
 import {
   JudgeBlockSchema,
   TaskResultSchema,
@@ -7,13 +8,15 @@ import {
   VerdictBlockSchema,
 } from "./teamPlan.js";
 
-export type TeamBlockTag = "chorus-plan" | "chorus-result" | "chorus-verdict" | "chorus-judge";
+export type TeamBlockTag =
+  "chorus-plan" | "chorus-result" | "chorus-verdict" | "chorus-judge" | "chorus-lessons";
 
 export const TEAM_BLOCK_SCHEMAS = {
   "chorus-plan": TeamPlanSchema,
   "chorus-result": TaskResultSchema,
   "chorus-verdict": VerdictBlockSchema,
   "chorus-judge": JudgeBlockSchema,
+  "chorus-lessons": LessonsBlockSchema,
 } as const satisfies Record<TeamBlockTag, z.ZodType>;
 
 export type TeamBlockParse<T> = { ok: true; value: T } | { ok: false; reason: string };

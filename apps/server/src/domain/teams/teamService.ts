@@ -23,7 +23,12 @@ import type { MemoryProbe } from "./memoryCap.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, canKeepPipelineStages, TeamPersistence } from "./teamPersistence.js";
-import type { CheckCommandRunner, HandoffRecorderPort, TeamServicePort } from "./teamPorts.js";
+import type {
+  CheckCommandRunner,
+  HandoffRecorderPort,
+  LessonGuidePort,
+  TeamServicePort,
+} from "./teamPorts.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees, cleanupThreadWorktrees } from "./teamSessionPool.js";
 
@@ -45,6 +50,8 @@ export interface TeamServiceDeps {
   handoffs?: HandoffRecorderPort;
   /** Free-memory source for the drivers' parallel cap; omitted means no cap. */
   memory?: MemoryProbe;
+  /** The playbook; omitted means no lessons and nothing learned. */
+  lessons?: LessonGuidePort;
 }
 
 const TERMINAL_RUN_STATUSES = new Set<TeamRun["status"]>(["completed", "failed", "cancelled"]);

@@ -10,6 +10,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 
 import { taskActionState, taskStatusLabel } from "./board";
+import { TaskCheckNote } from "./TaskCheckNote";
 import { VerdictCards } from "./VerdictPanel";
 
 /** Task inspection dialog with server-accurate preconditions and error preservation. */
@@ -167,6 +168,8 @@ export function TaskDialog({
             )}
           </div>
         )}
+
+        {task.checks !== undefined && <TaskCheckNote checks={task.checks} />}
 
         {task.verdicts.length > 0 && (
           <div className="stack">

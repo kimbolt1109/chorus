@@ -256,13 +256,19 @@ export function TeamSetupFields({
           />
           <Input
             label="Check command"
-            help="Runs on the combined work. Empty uses the project's own command."
+            help="Checks the work. Empty uses the project's own command."
             mono
             placeholder="pnpm run build && pnpm run test"
             value={setup.rules.checkCommand ?? ""}
             onChange={(event) =>
               setRules({ checkCommand: event.target.value === "" ? null : event.target.value })
             }
+          />
+          <Switch
+            label="Check each task before its review"
+            description="Reviewers see the real result and not the builder's word for it. Off, the command runs only on the combined work."
+            checked={setup.rules.checkBeforeReview}
+            onChange={(checkBeforeReview) => setRules({ checkBeforeReview })}
           />
         </div>
       )}

@@ -7,6 +7,7 @@ import {
   type Project,
   type ReviewIssue,
   type ReviewVerdict,
+  type TaskCheck,
   type TeamAction,
   type TeamRun,
   type TeamTask,
@@ -21,13 +22,14 @@ import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
   NOOP_HANDOFF_RECORDER,
+  pathsChangedSince,
   readOnlyHandoff,
   workerHandoff,
   type ChangeScope,
 } from "./teamHandoffs.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { TeamPersistence } from "./teamPersistence.js";
-import type { HandoffRecorderPort } from "./teamPorts.js";
+import type { CheckCommandRunner, HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -42,7 +44,14 @@ export interface TeamReviewMergeRunnerDeps {
   logger?: Logger;
   /** Records each reviewer and fix turn as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
+  /** Runs the check command before each review round. */
+  checkRunner?: CheckCommandRunner;
+  /** Told how each task's first review went. */
+  lessons?: LessonGuidePort;
 }
+
+/** Kept on the task and put in the review prompt; a check's failure is at the end of its output. */
+const MAX_CHECK_TAIL_CHARS = 4_000;
 
 type StartReviewsAction = Extract<TeamAction, { type: "start_reviews" }>;
 
@@ -176,6 +185,16 @@ export class TeamReviewMergeRunner {
         return;
       }
 
+      const { check, leftovers } = await this.runCheck(
+        run,
+        project,
+        task,
+        reviewWorktree?.path ?? null,
+        action.round,
+        signal,
+      );
+      if (signal.aborted) return;
+
       const errors: string[] = [];
       await Promise.all(
         action.reviewers.map(async (reviewer, index) => {
@@ -215,7 +234,7 @@ export class TeamReviewMergeRunner {
                 baseRef,
                 round: action.round,
                 previousIssues,
-                checkOutput: null,
+                checkOutput: check,
               }),
               tag: "chorus-verdict",
               schema: VerdictBlockSchema,
@@ -249,12 +268,13 @@ export class TeamReviewMergeRunner {
           } finally {
             releaseSlot(index);
             if (threadId !== null) await this.deps.pool.closeThread(threadId);
-            // The worker committed before review, so a dirty worktree now is the reviewers' doing.
-            await completeWithChanges(
-              handoff,
-              this.deps.git,
-              reviewWorktree === null ? null : { cwd: reviewWorktree.path, ref: "HEAD" },
-            );
+            // The worker committed before review, so apart from what the check left behind, a dirty
+            // worktree now is the reviewers' doing.
+            await handoff.complete(async () => {
+              if (reviewWorktree === null) return [];
+              const dirty = await pathsChangedSince(this.deps.git, reviewWorktree.path, "HEAD");
+              return dirty.filter((path) => !leftovers.has(path));
+            });
           }
         }),
       );
@@ -278,6 +298,11 @@ export class TeamReviewMergeRunner {
         return;
       }
 
+      if (action.round === 1 && latest !== undefined) {
+        for (const line of this.deps.lessons?.taskReviewed(run, latest) ?? []) {
+          this.deps.persistence.postSystem(run.id, line);
+        }
+      }
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         status: "reviewed",
@@ -298,6 +323,49 @@ export class TeamReviewMergeRunner {
       for (let i = 0; i < slots.length; i += 1) {
         releaseSlot(i);
       }
+    }
+  }
+
+  /**
+   * Runs the check command on the finished work, so reviewers judge a real result. It informs the
+   * review and does not replace it: a check that was already broken before this task must not send
+   * every task back.
+   */
+  private async runCheck(
+    run: TeamRun,
+    project: Project,
+    task: TeamTask,
+    cwd: string | null,
+    round: number,
+    signal: AbortSignal,
+  ): Promise<{ check: TaskCheck | null; leftovers: ReadonlySet<string> }> {
+    const nothing = { check: null, leftovers: new Set<string>() };
+    const command = (run.options.checkCommand ?? project.checkCommand ?? "").trim();
+    const { checkRunner } = this.deps;
+    if (run.options.checkBeforeReview === false || checkRunner === undefined) return nothing;
+    if (command === "" || cwd === null) return nothing;
+    try {
+      const result = await checkRunner.run(cwd, command, signal);
+      if (signal.aborted) return nothing;
+      const check: TaskCheck = {
+        command: result.command,
+        passed: result.passed,
+        tail: result.tail.slice(-MAX_CHECK_TAIL_CHARS),
+        round,
+      };
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        checks: [...(current.checks ?? []).filter((entry) => entry.round !== round), check],
+      }));
+      const leftovers = await pathsChangedSince(this.deps.git, cwd, "HEAD");
+      return { check, leftovers: new Set(leftovers) };
+    } catch (error) {
+      this.logger.warn("could not run the check before a review", {
+        runId: run.id,
+        taskId: task.id,
+        error,
+      });
+      return nothing;
     }
   }
 

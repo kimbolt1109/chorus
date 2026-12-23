@@ -26,6 +26,7 @@ import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
+import type { PlaybookServicePort } from "@/domain/playbook/playbookPorts.js";
 import type { TimerServicePort } from "@/domain/timers/timerServicePort.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
@@ -55,6 +56,7 @@ export interface RpcRouterDeps {
     "list" | "create" | "sendNow" | "retry" | "cancel" | "cancelAll" | "targets" | "focusTarget"
   >;
   councils: Pick<CouncilServicePort, "start" | "list" | "get" | "followUp" | "cancel">;
+  playbook: Pick<PlaybookServicePort, "snapshot" | "save" | "decide" | "reflect">;
   folders: FolderServicePort;
 }
 
@@ -243,6 +245,11 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     },
     "councils.followUp": (params) => deps.councils.followUp(params.councilId, params.question),
     "councils.cancel": (params) => deps.councils.cancel(params.councilId),
+
+    "playbook.get": () => deps.playbook.snapshot(),
+    "playbook.save": (params) => deps.playbook.save(params),
+    "playbook.decide": (params) => deps.playbook.decide(params),
+    "playbook.reflect": (params) => deps.playbook.reflect(params.runId),
 
     "orchestration.topology": () => deps.orchestration.getTopologySnapshot(),
     "orchestration.scorecard": (params) => ({

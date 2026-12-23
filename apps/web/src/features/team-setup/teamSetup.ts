@@ -24,6 +24,8 @@ export interface TeamRules {
   requirePlanApproval: boolean;
   requireFinalApproval: boolean;
   checkCommand: string | null;
+  /** Runs the check command on each task before its review, not only on the combined work. */
+  checkBeforeReview: boolean;
 }
 
 /** Who works on one run: chosen when the run starts, never saved as a setting. */
@@ -43,6 +45,7 @@ export const DEFAULT_TEAM_RULES: TeamRules = {
   requirePlanApproval: true,
   requireFinalApproval: true,
   checkCommand: null,
+  checkBeforeReview: true,
 };
 
 /** The range each number may take, matching the engine's own limits. */
@@ -80,6 +83,7 @@ function rulesFromOptions(options: TeamOptions): TeamRules {
     requirePlanApproval: options.requirePlanApproval,
     requireFinalApproval: options.requireFinalApproval,
     checkCommand: options.checkCommand,
+    checkBeforeReview: options.checkBeforeReview ?? true,
   };
 }
 
@@ -90,7 +94,7 @@ function rulesFromOptions(options: TeamOptions): TeamRules {
  */
 export function setupToOptions(setup: TeamSetup): TeamOptions | null {
   if (setup.lead === null || setup.builders.length === 0) return null;
-  const { checkCommand, ...policy } = setup.rules;
+  const { checkCommand, checkBeforeReview, ...policy } = setup.rules;
   const members: GroupMember[] = [
     { id: "lead", ref: setup.lead, seats: ["lead", "judge"], strength: "heavy", lens: null },
     ...setup.builders.map((builder, index): GroupMember => ({
@@ -115,7 +119,7 @@ export function setupToOptions(setup: TeamSetup): TeamOptions | null {
     policy: GroupPolicySchema.parse(policy),
     advancedRouting: null,
   };
-  return { ...compileGroup(group), checkCommand };
+  return { ...compileGroup(group), checkCommand, checkBeforeReview };
 }
 
 /**
@@ -165,6 +169,7 @@ export function setupFromGroup(group: Group): TeamSetup {
       requirePlanApproval: policy.requirePlanApproval,
       requireFinalApproval: policy.requireFinalApproval,
       checkCommand: null,
+      checkBeforeReview: true,
     },
   };
 }

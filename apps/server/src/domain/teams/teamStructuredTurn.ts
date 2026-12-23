@@ -106,6 +106,8 @@ export function runConductorPlanningTurn(input: {
   threads: ThreadServicePort;
   pool: TeamSessionPool;
   signal: AbortSignal;
+  /** Playbook lessons for the planner. */
+  lessons?: readonly string[];
 }): Promise<StructuredTurnResult<TeamPlan>> {
   const conductorId = ensureConductorThread(
     input.run,
@@ -131,6 +133,7 @@ export function runConductorPlanningTurn(input: {
       feedback: input.run.feedback,
       previousPlan: input.run.plan,
       roster: buildRosterSummary(input.run),
+      lessons: input.lessons,
     }),
     tag: "chorus-plan",
     schema: TeamPlanSchema,
