@@ -563,6 +563,8 @@ describe("CouncilService", () => {
     expect(result.council.decision?.block.recommendation).toBe(
       "Fallback chair decision from Voice B",
     );
+    // The stand-in chair starts fresh: it must not continue the session it argued in.
+    expect(chairRequests[1]?.threadId).toBeNull();
     const originalChair = result.council.seats.find((s) => s.seatId === "seat-chair");
     expect(originalChair?.status).toBe("failed");
     expect(chairRequests).toHaveLength(2);

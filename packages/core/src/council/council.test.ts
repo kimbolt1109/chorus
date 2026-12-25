@@ -55,6 +55,14 @@ describe("council block parsers", () => {
     expect(good.ok).toBe(true);
   });
 
+  it("keeps a block whole when a string inside it holds a code fence", () => {
+    const answer = parseCouncilAnswerBlock(
+      '```uriel-answer\n{"position":"Wrap it in ``` fences","confidence":"high","keyPoints":[]}\n```\nThat is all.',
+    );
+    expect(answer.ok).toBe(true);
+    if (answer.ok) expect(answer.data.position).toBe("Wrap it in ``` fences");
+  });
+
   it("parses uriel-decision blocks", () => {
     const decision = parseCouncilDecisionBlock(
       'Summary.\n```uriel-decision\n{"recommendation":"Ship WAL","reasons":["concurrency"],"agreement":"majority","dissent":[{"label":"C","point":"backup safety"}],"confidence":"medium","openQuestions":[],"nextSteps":["update backup script"]}\n```',

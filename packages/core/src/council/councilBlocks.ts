@@ -23,7 +23,12 @@ function parseFencedBlock<T>(
   schema: z.ZodType<T>,
 ): { ok: true; data: T } | { ok: false; error: string } {
   const tagGroup = tags.map((tag) => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const pattern = new RegExp("```(?:" + tagGroup + ")\\s*\\r?\\n([\\s\\S]*?)```", "gi");
+  // The closing fence must start its own line: a JSON string cannot hold a raw newline, so a
+  // fence quoted inside a value never ends the block.
+  const pattern = new RegExp(
+    "```(?:" + tagGroup + ")\\s*\\r?\\n([\\s\\S]*?)\\r?\\n[ \\t]*```",
+    "gi",
+  );
   let lastMatch: string | null = null;
   for (const match of text.matchAll(pattern)) {
     const body = match[1];

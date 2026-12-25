@@ -50,6 +50,7 @@ export interface StructuredCouncilTurnOptions<T> {
   readonly roleOverride?: CouncilSeat["role"];
   readonly projectId: string | null;
   readonly prompt: string;
+  /** Omit to continue the seat's own session; null asks for a new one. */
   readonly threadId?: string | null;
   readonly signal?: AbortSignal;
   readonly usage: MutableTokenUsage;
@@ -63,7 +64,7 @@ export async function runStructuredCouncilTurn<T>(
   options: StructuredCouncilTurnOptions<T>,
 ): Promise<StructuredCouncilTurnOutcome<T>> {
   const isAborted = (): boolean => options.signal?.aborted === true;
-  let currentThreadId = options.threadId ?? options.seat.threadId;
+  let currentThreadId = options.threadId === undefined ? options.seat.threadId : options.threadId;
 
   const firstAttempt = await invokeSingleTurn(options, options.prompt, currentThreadId, isAborted);
   if (!firstAttempt.ok) return firstAttempt;
