@@ -385,6 +385,8 @@ describe("ThreadService crash settlement, recovery, and team primitives (integra
     });
     expect(turn.status).toBe("completed");
     expect(rig.openCalls.at(-1)?.options).toMatchObject({ mode: "plan", model: options.model });
+    // The reviewer starts in the worker's folder, so it must not run hooks written there.
+    expect(rig.openCalls.at(-1)?.options.disableHooks).toBe(true);
 
     const approval = aRequest({ threadId: thread.id, runId: turn.runId });
     rig.unitOfWork.run((tx) => tx.putRequest(approval));

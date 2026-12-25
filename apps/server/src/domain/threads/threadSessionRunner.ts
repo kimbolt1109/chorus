@@ -5,6 +5,7 @@ import {
   ValidationError,
   type McpServerSpec,
   type OpenSessionOptions,
+  type ProviderCapabilities,
   type ProviderSession,
   type Run,
   type Thread,
@@ -50,6 +51,7 @@ export interface ThreadRuntime {
   sessionCwd: string | null;
   sessionSystemPrompt: string | null;
   sessionMcpKey: string;
+  sessionPinnedKey: string;
   sessionNeedsHistory: boolean;
   eventsTask: Promise<void> | null;
   pendingForkNativeSessionId: string | null;
@@ -126,8 +128,7 @@ export class ThreadSessionRunner {
     const systemPrompt = pending.teamOptions?.systemPromptAppend ?? null;
     const mcpKey = serializeMcpKey(pending.teamOptions?.mcpServers);
     const freshSession = pending.freshSession === true;
-    let reused =
-      !freshSession && canReuseSession(runtime, thread.profileId, cwd, systemPrompt, mcpKey);
+    let reused = !freshSession && canReuseSession(runtime, thread, cwd, systemPrompt, mcpKey);
 
     try {
       if (!reused && runtime.session !== null) {
@@ -298,6 +299,8 @@ export class ThreadSessionRunner {
       ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
         ? { lean: true }
         : {}),
+      // A reviewer starts in the worker's folder, where the worker can write hooks.
+      ...(isReadOnlyTeamRole(thread.team?.role) ? { disableHooks: true } : {}),
     };
 
     const session = await adapter.open(openOptions);
@@ -307,6 +310,7 @@ export class ThreadSessionRunner {
     runtime.sessionCwd = cwd;
     runtime.sessionSystemPrompt = teamOptions?.systemPromptAppend ?? null;
     runtime.sessionMcpKey = serializeMcpKey(teamOptions?.mcpServers);
+    runtime.sessionPinnedKey = pinnedSettingsKey(session.capabilities, thread);
     runtime.sessionNeedsHistory = !freshSession && resume === undefined && thread.team === null;
     runtime.pendingForkNativeSessionId = null;
     active.session = session;
@@ -485,13 +489,14 @@ function detachSession(runtime: ThreadRuntime): void {
   runtime.sessionCwd = null;
   runtime.sessionSystemPrompt = null;
   runtime.sessionMcpKey = "";
+  runtime.sessionPinnedKey = "";
   runtime.sessionNeedsHistory = false;
   runtime.eventsTask = null;
 }
 
 function canReuseSession(
   runtime: ThreadRuntime,
-  profileId: string,
+  thread: Thread,
   cwd: string,
   systemPrompt: string | null,
   mcpKey: string,
@@ -499,11 +504,20 @@ function canReuseSession(
   return (
     runtime.session !== null &&
     runtime.pendingForkNativeSessionId === null &&
-    runtime.sessionProfileId === profileId &&
+    runtime.sessionProfileId === thread.profileId &&
     runtime.sessionCwd === cwd &&
     runtime.sessionSystemPrompt === systemPrompt &&
-    runtime.sessionMcpKey === mcpKey
+    runtime.sessionMcpKey === mcpKey &&
+    runtime.sessionPinnedKey === pinnedSettingsKey(runtime.session.capabilities, thread)
   );
+}
+
+/** The settings a live session cannot change; a different value needs a new session. */
+function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Thread): string {
+  return JSON.stringify([
+    capabilities.supportsModeSwitch ? null : thread.mode,
+    capabilities.supportsModelSwitch ? null : thread.model,
+  ]);
 }
 
 function serializeMcpKey(servers?: McpServerSpec[]): string {

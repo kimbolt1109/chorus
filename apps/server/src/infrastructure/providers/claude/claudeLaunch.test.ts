@@ -124,6 +124,13 @@ describe("Claude launch configuration", () => {
     expect(args).toContain("--strict-mcp-config");
   });
 
+  it("turns hooks off when asked, so settings another agent wrote cannot run code", () => {
+    const options = { cwd: "fixture", model: { model: "haiku" }, mode: "plan" as const };
+    const args = sessionArgs({ ...options, disableHooks: true }, true);
+    expect(args[args.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
+    expect(sessionArgs(options, true)).not.toContain("--settings");
+  });
+
   it("writes scoped launch files below dataDir and removes them after use", async () => {
     const dir = await mkdtemp(join(tmpdir(), "chorus-claude-launch-"));
     const servers: OpenSessionOptions["mcpServers"] = [

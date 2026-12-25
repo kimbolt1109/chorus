@@ -380,6 +380,7 @@ export class ThreadSessionManager {
         sessionCwd: null,
         sessionSystemPrompt: null,
         sessionMcpKey: "",
+        sessionPinnedKey: "",
         sessionNeedsHistory: false,
         eventsTask: null,
         pendingForkNativeSessionId: null,

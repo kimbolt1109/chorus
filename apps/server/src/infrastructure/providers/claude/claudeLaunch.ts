@@ -34,6 +34,8 @@ const STREAM_ARGS = [
   "stdio",
 ];
 const LEAN_ARGS = ["--setting-sources", "project,local", "--strict-mcp-config"];
+/** Command-line settings win over the project's, so none of its hooks run. */
+const NO_HOOKS = JSON.stringify({ disableAllHooks: true });
 
 const PERMISSION_MODES = {
   plan: "plan",
@@ -217,6 +219,7 @@ export function sessionArgs(
   }
   args.push("--forward-subagent-text");
   if (lean) args.push(...LEAN_ARGS);
+  if (options.disableHooks === true) args.push("--settings", NO_HOOKS);
   if (files.prompt !== undefined) args.push("--append-system-prompt-file", files.prompt);
   if (files.mcp !== undefined) args.push("--mcp-config", files.mcp);
   return args;

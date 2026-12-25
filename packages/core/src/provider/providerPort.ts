@@ -31,6 +31,11 @@ export interface OpenSessionOptions {
   signal?: AbortSignal;
   /** Start without the user's own settings layer. Adapters with no lean mode ignore it. */
   lean?: boolean;
+  /**
+   * Run no hooks, because the folder may hold settings another agent wrote. Adapters with no hooks
+   * ignore it.
+   */
+  disableHooks?: boolean;
 }
 
 export interface TurnInput {
