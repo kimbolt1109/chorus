@@ -1,4 +1,4 @@
-import type { TurnItem } from "@chorus/core";
+import { appendTail, type TurnItem } from "@chorus/core";
 import { useContext, useEffect, useRef, useState } from "react";
 
 import { RpcContext } from "@/features/sync/useRpc";
@@ -48,7 +48,7 @@ export function CommandCard({
         ended: () => undefined,
         output: (mode, text) => {
           if (!active) return;
-          setLiveOutput((current) => (mode === "replace" ? text : (current ?? "") + text));
+          setLiveOutput((current) => appendTail(mode === "replace" ? "" : (current ?? ""), text));
         },
       },
     );

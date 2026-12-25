@@ -3,6 +3,10 @@
  * terminal sessions (`terminal:<terminalId>`). Each key keeps a bounded tail so a subscriber that
  * arrives late first gets the tail as one "replace", then every later chunk as "append".
  */
+import { OUTPUT_TAIL_CHARS } from "@chorus/core";
+
+import { TextTail } from "./textTail.js";
+
 export type LiveOutputKey = `output:${string}:${string}` | `terminal:${string}`;
 
 export type LiveOutputEndReason = "removed" | "closed";
@@ -13,10 +17,10 @@ export interface LiveOutputSink {
 }
 
 /** Characters kept per key for late subscribers. */
-export const LIVE_OUTPUT_TAIL_CHARS = 262_144;
+export const LIVE_OUTPUT_TAIL_CHARS = OUTPUT_TAIL_CHARS;
 
 interface Channel {
-  tail: string;
+  tail: TextTail;
   sinks: Set<LiveOutputSink>;
 }
 
@@ -37,15 +41,16 @@ export class LiveOutputHub {
   append(key: LiveOutputKey, text: string): void {
     if (text.length === 0) return;
     const channel = this.open(key);
-    channel.tail = keepTail(channel.tail + text, this.tailChars);
+    channel.tail.append(text);
     for (const sink of channel.sinks) sink.write("append", text);
   }
 
   /** Replaces the whole text (e.g. a CLI that re-sends the full output). */
   replace(key: LiveOutputKey, text: string): void {
     const channel = this.open(key);
-    channel.tail = keepTail(text, this.tailChars);
-    for (const sink of channel.sinks) sink.write("replace", channel.tail);
+    channel.tail.replace(text);
+    const kept = channel.tail.toString();
+    for (const sink of channel.sinks) sink.write("replace", kept);
   }
 
   /** Ends the key: subscribers get `end("removed")` and the tail is dropped. */
@@ -71,7 +76,7 @@ export class LiveOutputHub {
       return () => undefined;
     }
     channel.sinks.add(sink);
-    sink.write("replace", channel.tail);
+    sink.write("replace", channel.tail.toString());
     return () => {
       channel.sinks.delete(sink);
     };
@@ -87,13 +92,9 @@ export class LiveOutputHub {
   private open(key: LiveOutputKey): Channel {
     let channel = this.channels.get(key);
     if (channel === undefined) {
-      channel = { tail: "", sinks: new Set() };
+      channel = { tail: new TextTail(this.tailChars), sinks: new Set() };
       this.channels.set(key, channel);
     }
     return channel;
   }
-}
-
-function keepTail(text: string, limit: number): string {
-  return text.length <= limit ? text : text.slice(text.length - limit);
 }

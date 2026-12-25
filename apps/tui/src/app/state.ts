@@ -1,4 +1,5 @@
 import {
+  appendTail,
   applyShellEvent,
   applyThreadEvent,
   type Attachment,
@@ -349,7 +350,7 @@ export function withOutput(
   mode: "replace" | "append",
 ): AppState {
   const current = mode === "replace" ? "" : (state.liveOutput[itemId] ?? "");
-  return { ...state, liveOutput: { ...state.liveOutput, [itemId]: current + text } };
+  return { ...state, liveOutput: { ...state.liveOutput, [itemId]: appendTail(current, text) } };
 }
 
 export function toggleCollapsed(state: AppState, itemId: string): AppState {

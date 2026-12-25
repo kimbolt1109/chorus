@@ -231,7 +231,8 @@ class SpawnedCliProcess implements CliProcess {
   private readonly command: string;
   private readonly stderrLimit: number;
   private stderr: Buffer = Buffer.alloc(0);
-  private pendingLine = "";
+  /** The unfinished line, joined only once its end arrives. */
+  private pendingLine: string[] = [];
   private stdinClosed = false;
   private drainTimer: NodeJS.Timeout | null = null;
   private resolveExit!: (exit: CliExit) => void;
@@ -306,19 +307,21 @@ class SpawnedCliProcess implements CliProcess {
   }
 
   private acceptStdout(chunk: string): void {
-    const text = this.pendingLine + chunk;
     let start = 0;
-    for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n", start)) {
-      this.queue.push(withoutCarriageReturn(text.slice(start, end)));
+    for (let end = chunk.indexOf("\n"); end >= 0; end = chunk.indexOf("\n", start)) {
+      this.pendingLine.push(chunk.slice(start, end));
+      this.queue.push(withoutCarriageReturn(this.pendingLine.join("")));
+      this.pendingLine = [];
       start = end + 1;
     }
-    this.pendingLine = text.slice(start);
+    if (start < chunk.length) this.pendingLine.push(chunk.slice(start));
   }
 
   private finishLines(): void {
     if (this.queue.ended) return;
-    if (this.pendingLine !== "") this.queue.push(withoutCarriageReturn(this.pendingLine));
-    this.pendingLine = "";
+    const rest = this.pendingLine.join("");
+    if (rest !== "") this.queue.push(withoutCarriageReturn(rest));
+    this.pendingLine = [];
     this.queue.end();
   }
 

@@ -70,7 +70,7 @@ export function itemSnapshot(
   raw: unknown,
   completed: boolean,
   previous?: TurnItem,
-  accumulatedOutput?: string,
+  accumulatedOutput?: CommandOutput,
 ): TurnItem | undefined {
   const { data: item } = itemFrame.safeParse(raw);
   if (item === undefined) return undefined;
@@ -131,7 +131,7 @@ export function itemSnapshot(
             : commandText(item.command, item.commandActions),
         cwd: string(item.cwd) ?? command?.cwd,
         exitCode: z.number().int().safeParse(item.exitCode).data ?? command?.exitCode,
-        outputPreview: output?.slice(-PREVIEW_LIMIT) ?? command?.outputPreview,
+        outputPreview: output?.tail ?? command?.outputPreview,
         outputTruncated:
           output === undefined
             ? (command?.outputTruncated ?? false)
@@ -166,18 +166,31 @@ export function itemSnapshot(
   }
 }
 
+/** A command's output so far: its full length, and only the end that a preview shows. */
+interface CommandOutput {
+  tail: string;
+  length: number;
+}
+
+/** The end of `text` as its own string, so a long aggregate is not kept alive behind a slice. */
+function previewTail(text: string): string {
+  return text.length <= PREVIEW_LIMIT
+    ? text
+    : Buffer.from(text.slice(-PREVIEW_LIMIT), "utf16le").toString("utf16le");
+}
+
 function commandOutput(
   aggregate: string | undefined,
-  accumulated: string | undefined,
-): string | undefined {
+  accumulated: CommandOutput | undefined,
+): CommandOutput | undefined {
   return aggregate !== undefined && aggregate.length >= (accumulated?.length ?? 0)
-    ? aggregate
+    ? { tail: previewTail(aggregate), length: aggregate.length }
     : accumulated;
 }
 
 export class CodexItems {
   private readonly items = new Map<string, TurnItem>();
-  private readonly output = new Map<string, string>();
+  private readonly output = new Map<string, CommandOutput>();
   private todoId?: string;
 
   constructor(
@@ -299,14 +312,15 @@ export class CodexItems {
     const { itemId: id, delta } = data;
     this.emit({ type: "output.delta", itemId: id, text: delta });
     if (!isCommand) return true;
-    const output = (this.output.get(id) ?? "") + delta;
-    this.output.set(id, output);
+    const previous = this.output.get(id);
+    const length = (previous?.length ?? 0) + delta.length;
+    this.output.set(id, { tail: ((previous?.tail ?? "") + delta).slice(-PREVIEW_LIMIT), length });
     const item = this.items.get(id);
     if (item?.type === "command") {
       this.put({
         ...item,
         outputPreview: ((item.outputPreview ?? "") + delta).slice(-PREVIEW_LIMIT),
-        outputTruncated: output.length > PREVIEW_LIMIT,
+        outputTruncated: length > PREVIEW_LIMIT,
       });
     }
     return true;

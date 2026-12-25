@@ -12,6 +12,7 @@ export * from "./provider/permissionModes.js";
 export * from "./provider/profiles.js";
 export * from "./provider/providerPort.js";
 export * from "./provider/turnItems.js";
+export * from "./sync/outputTail.js";
 export * from "./sync/streams.js";
 export * from "./team/review.js";
 export * from "./team/routing.js";

@@ -93,6 +93,27 @@ describe("Codex item conversion", () => {
     });
   });
 
+  it("keeps the longer streamed output over a shorter aggregate", () => {
+    const items = new CodexItems(
+      () => undefined,
+      () => "generated",
+    );
+    const command = { id: "command", type: "commandExecution", command: "build" };
+    items.update("item/started", { item: command });
+    items.update("item/commandExecution/outputDelta", {
+      itemId: "command",
+      delta: "a".repeat(20_000),
+    });
+    // Longer than the kept tail but shorter than everything that was streamed.
+    items.update("item/completed", {
+      item: { ...command, aggregatedOutput: "b".repeat(18_000) },
+    });
+    expect(items.get("command")).toMatchObject({
+      outputPreview: "a".repeat(16_384),
+      outputTruncated: true,
+    });
+  });
+
   it("streams a long line and keeps its tail when the command arrives after a delta", () => {
     const events: AdapterEvent[] = [];
     const items = new CodexItems(

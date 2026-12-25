@@ -123,6 +123,13 @@ describe("spawnCli", () => {
     expect(await collect(proc.lines)).toEqual(["abcd", "ef", "gh"]);
   });
 
+  it("joins a line that spans many chunks", async () => {
+    const proc = start("process.stdout.write('x'.repeat(3_000_000) + '\\r\\nshort\\n');");
+    const lines = await collect(proc.lines);
+    expect(lines.map((line) => line.length)).toEqual([3_000_000, 5]);
+    expect(lines[0] === "x".repeat(3_000_000)).toBe(true);
+  });
+
   it("keeps a multi-byte character intact when its bytes arrive in separate chunks", async () => {
     const proc = start(`
       process.stdout.write(Buffer.from([0xc3]));

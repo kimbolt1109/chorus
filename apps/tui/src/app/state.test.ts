@@ -1,4 +1,11 @@
-import type { Project, Run, Thread, ThreadSnapshot, TurnItem } from "@chorus/core";
+import {
+  OUTPUT_TAIL_CHARS,
+  type Project,
+  type Run,
+  type Thread,
+  type ThreadSnapshot,
+  type TurnItem,
+} from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -223,6 +230,13 @@ describe("live output", () => {
     expect(second.liveOutput["item-1"]).toBe("ab");
     const replaced = withOutput(second, "item-1", "fresh", "replace");
     expect(replaced.liveOutput["item-1"]).toBe("fresh");
+  });
+
+  it("keeps only the newest output of a chatty command", () => {
+    const full = withOutput(state(), "item-1", "a".repeat(OUTPUT_TAIL_CHARS), "append");
+    const more = withOutput(full, "item-1", "END", "append");
+    expect(more.liveOutput["item-1"]).toHaveLength(OUTPUT_TAIL_CHARS);
+    expect(more.liveOutput["item-1"]?.endsWith("aEND")).toBe(true);
   });
 });
 

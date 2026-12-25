@@ -53,6 +53,15 @@ describe("LiveOutputHub", () => {
     expect(sink.writes).toEqual([{ mode: "replace", text: "defgh" }]);
   });
 
+  it("replays at most 262,144 characters by default", () => {
+    const hub = new LiveOutputHub();
+    const key = terminalKey("noisy");
+    for (let line = 0; line < 3_000; line += 1) hub.append(key, `${"y".repeat(99)}\n`);
+    const sink = recordingSink();
+    hub.subscribe(key, sink);
+    expect(sink.writes[0]?.text).toHaveLength(262_144);
+  });
+
   it("forwards a replace to subscribers and resets the tail", () => {
     const hub = new LiveOutputHub();
     const key = outputKey("t1", "cmd");
