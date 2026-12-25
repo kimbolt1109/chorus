@@ -24,11 +24,21 @@ export interface TailResult {
 }
 
 /**
+ * Looks at a line's raw bytes to say whether it is wanted. A rejected line is never decoded or
+ * kept, which is what keeps memory flat on transcripts of a gigabyte and more.
+ */
+export type LineFilter = (raw: Buffer) => boolean;
+
+/**
  * Reads the complete lines found from `fromOffset` on. A last line without its newline is still
  * being written: it is left out and `nextOffset` stays before it, so the next pass reads it whole.
- * Blank lines are dropped but still advance `nextOffset`.
+ * Blank lines and lines `accept` rejects are dropped but still advance `nextOffset`.
  */
-export async function readAppendedLines(path: string, fromOffset: number): Promise<TailResult> {
+export async function readAppendedLines(
+  path: string,
+  fromOffset: number,
+  accept?: LineFilter,
+): Promise<TailResult> {
   const { size, mtimeMs } = await stat(path);
   const restarted = fromOffset > size;
   const start = restarted ? 0 : fromOffset;
@@ -53,7 +63,7 @@ export async function readAppendedLines(path: string, fromOffset: number): Promi
         }
         const piece = chunk.subarray(from, newline);
         const raw = pending.length === 0 ? piece : Buffer.concat([...pending, piece]);
-        const text = decodeLine(raw);
+        const text = accept === undefined || accept(raw) ? decodeLine(raw) : "";
         if (text !== "") lines.push({ text, offset: lineStart });
         lineStart += pendingBytes + piece.length + 1;
         pending = [];
@@ -73,12 +83,13 @@ export async function readAppendedLines(path: string, fromOffset: number): Promi
 export async function readSinceCursor(
   path: string,
   previous: UsageFileCursor | null,
+  accept?: LineFilter,
 ): Promise<TailResult> {
   const usable = previous !== null && previous.path === path ? previous : null;
-  const first = await readAppendedLines(path, usable?.offset ?? 0);
+  const first = await readAppendedLines(path, usable?.offset ?? 0, accept);
   if (usable === null || first.restarted) return first;
   if (first.size >= usable.size && first.mtimeMs >= usable.mtimeMs) return first;
-  return { ...(await readAppendedLines(path, 0)), restarted: true };
+  return { ...(await readAppendedLines(path, 0, accept)), restarted: true };
 }
 
 /** Every file under `root`, at any depth, whose name `accept` allows; `[]` when `root` is missing. */

@@ -46,6 +46,19 @@ describe("readAppendedLines", () => {
     expect(second.nextOffset).toBe(7);
   });
 
+  it("keeps only the lines the filter accepts, and still moves past the rest", async () => {
+    const path = join(dir, "a.jsonl");
+    await writeFile(path, 'skip me\n{"usage":1}\nskip too\n{"usage":2}\n');
+
+    const result = await readAppendedLines(path, 0, (raw) => raw.includes('"usage"'));
+
+    expect(result.lines).toEqual([
+      { text: '{"usage":1}', offset: 8 },
+      { text: '{"usage":2}', offset: 29 },
+    ]);
+    expect(result.nextOffset).toBe(41);
+  });
+
   it("restarts from the beginning when the file became shorter than the offset", async () => {
     const path = join(dir, "a.jsonl");
     await writeFile(path, "aa\nbbb\n");

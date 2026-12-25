@@ -9,7 +9,9 @@ import type {
 
 import { listFilesUnder, readSinceCursor } from "./jsonlTail.js";
 
-const MARKERS = ['"token_count"', '"session_meta"', '"turn_context"'];
+const MARKERS = ['"token_count"', '"session_meta"', '"turn_context"'].map((marker) =>
+  Buffer.from(marker),
+);
 const CHORUS_ORIGINATOR = "chorus";
 const UNKNOWN_MODEL = "unknown";
 
@@ -58,7 +60,9 @@ export class CodexUsageReader implements ExternalUsageReader {
       previous !== null && previous.path === path && (carried !== null || previous.offset === 0)
         ? previous
         : null;
-    const tail = await readSinceCursor(path, resumable);
+    const tail = await readSinceCursor(path, resumable, (raw) =>
+      MARKERS.some((marker) => raw.includes(marker)),
+    );
     const fallbackSessionId = basename(path, ".jsonl");
 
     let state: CarryState =
@@ -67,7 +71,6 @@ export class CodexUsageReader implements ExternalUsageReader {
     let skippedLines = 0;
 
     for (const line of tail.lines) {
-      if (!MARKERS.some((marker) => line.text.includes(marker))) continue;
       const outcome = applyLine(state, line.text, line.offset, fallbackSessionId);
       state = outcome.state;
       if (outcome.row !== null) rows.push(outcome.row);

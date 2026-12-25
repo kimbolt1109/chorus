@@ -9,7 +9,8 @@ import type {
 
 import { listFilesUnder, readSinceCursor } from "./jsonlTail.js";
 
-const USAGE_MARKER = '"usage"';
+/** Only these lines carry token counts; in real transcripts they are a few percent of the bytes. */
+const USAGE_MARKER = Buffer.from('"usage"');
 const SYNTHETIC_MODEL = "<synthetic>";
 
 type ParsedLine =
@@ -33,12 +34,11 @@ export class ClaudeCodeUsageReader implements ExternalUsageReader {
   }
 
   async readFile(path: string, previous: UsageFileCursor | null): Promise<UsageFileRead> {
-    const tail = await readSinceCursor(path, previous);
+    const tail = await readSinceCursor(path, previous, (raw) => raw.includes(USAGE_MARKER));
     const rows = new Map<string, ExternalUsageRow>();
     let skippedLines = 0;
 
     for (const line of tail.lines) {
-      if (!line.text.includes(USAGE_MARKER)) continue;
       const parsed = parseLine(line.text);
       if (parsed.kind === "unreadable") skippedLines += 1;
       else if (parsed.kind === "row") rows.set(parsed.row.messageKey, parsed.row);
