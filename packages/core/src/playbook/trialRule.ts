@@ -115,8 +115,12 @@ function logBeta(a: number, b: number): number {
   return logFactorial(a - 1) + logFactorial(b - 1) - logFactorial(a + b - 1);
 }
 
+/** `logFactorials[n]` is log(n!). Filled once, summed in the same order as a plain loop. */
+const logFactorials: number[] = [0, 0];
+
 function logFactorial(n: number): number {
-  let sum = 0;
-  for (let i = 2; i <= n; i += 1) sum += Math.log(i);
-  return sum;
+  for (let i = logFactorials.length; i <= n; i += 1) {
+    logFactorials.push((logFactorials[i - 1] ?? 0) + Math.log(i));
+  }
+  return logFactorials[Math.max(0, n)] ?? 0;
 }
