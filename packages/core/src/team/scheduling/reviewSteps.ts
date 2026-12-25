@@ -1,5 +1,10 @@
 import { decideReview } from "../review.js";
-import { isReviewCandidate, pickReviewers, type RoutingContext } from "../routing.js";
+import {
+  atSessionLimit,
+  isReviewCandidate,
+  pickReviewers,
+  type RoutingContext,
+} from "../routing.js";
 import type { ModelRef } from "../../provider/models.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
 import { allPrefsDepleted } from "./depletion.js";
@@ -49,6 +54,19 @@ export function decideReviewedTask(task: TeamTask, options: TeamOptions): TeamAc
         reason: decision.reason,
       };
   }
+}
+
+/** A fix turn reopens the worker's session, so it waits for a free slot like any other start. */
+export function admitSendBack(
+  task: TeamTask,
+  action: TeamAction,
+  budget: SessionBudget,
+): TeamAction | null {
+  const worker = task.assignee;
+  if (action.type !== "send_back" || !worker) return action;
+  if (budget.freeSlots < 1 || atSessionLimit(worker.profileId, budget.routing)) return null;
+  reserveSessions(budget, [worker]);
+  return action;
 }
 
 /** Merges are serialised: the earliest passed task goes first, and only when none is merging. */

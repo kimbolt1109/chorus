@@ -188,13 +188,24 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
   }
 
   const started = startedSessions(actions);
-  expect(started.length, "started sessions fit the free slots").toBeLessThanOrEqual(freeSlots);
+  // A fix turn reopens its worker's session, so it spends a slot and capacity like any start.
+  const resumed = actions.flatMap((action) => {
+    if (action.type !== "send_back") return [];
+    const assignee = input.tasks.find((task) => task.id === action.taskId)?.assignee;
+    return assignee ? [assignee] : [];
+  });
+  expect(
+    started.length + resumed.length,
+    "started sessions fit the free slots",
+  ).toBeLessThanOrEqual(freeSlots);
 
   const perProfile = new Map<string, number>();
   for (const ref of started) {
     expect(profileHeadroom(ref.profileId, input.routing), "started on an available profile").toBe(
       "available",
     );
+  }
+  for (const ref of [...started, ...resumed]) {
     perProfile.set(ref.profileId, (perProfile.get(ref.profileId) ?? 0) + 1);
   }
   for (const [profileId, count] of perProfile) {

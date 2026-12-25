@@ -1,6 +1,11 @@
 import type { TeamRun, TeamTask, TeamTaskStatus } from "./teamModel.js";
 import { createSessionBudget } from "./scheduling/sessionBudget.js";
-import { decideReviewedTask, pickMergeAction, startReviewRound } from "./scheduling/reviewSteps.js";
+import {
+  admitSendBack,
+  decideReviewedTask,
+  pickMergeAction,
+  startReviewRound,
+} from "./scheduling/reviewSteps.js";
 import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import { resolvePendingTask, startJudge, startReadyTasks } from "./scheduling/workSteps.js";
 
@@ -60,7 +65,9 @@ export function nextTeamActions(input: SchedulerInput): TeamAction[] {
     if (action) actions.push(action);
   };
 
-  for (const task of withStatus("reviewed")) add(decideReviewedTask(task, run.options));
+  for (const task of withStatus("reviewed")) {
+    add(admitSendBack(task, decideReviewedTask(task, run.options), budget));
+  }
   add(pickMergeAction(tasks, input.active));
   for (const task of withStatus("awaiting_review")) add(startReviewRound(task, run, budget));
   for (const task of withStatus("awaiting_judge")) add(startJudge(task, run, budget));

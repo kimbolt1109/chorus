@@ -118,6 +118,31 @@ describe("nextTeamActions: reviewed tasks (rule c)", () => {
     ]);
   });
 
+  const failedReview = () =>
+    teamTask("a", "reviewed", {
+      assignee: OPUS,
+      reviewRound: 1,
+      verdicts: [reviewVerdict("a", 1, { decision: "fail", score: 40 })],
+    });
+
+  it("holds a send-back until a session is free, then sends it", () => {
+    const full = schedulerInput([failedReview()], {
+      options: { maxParallel: 1 },
+      active: { workers: { [CODEX]: 1 } },
+    });
+    expect(nextTeamActions(full)).toEqual([]);
+    const free = schedulerInput([failedReview()], { options: { maxParallel: 1 } });
+    expect(types(nextTeamActions(free))).toEqual(["send_back"]);
+  });
+
+  it("holds a send-back while the worker's profile is at its session limit", () => {
+    const input = schedulerInput([failedReview()], {
+      options: { maxParallel: 8 },
+      active: { reviewers: { [CLAUDE]: 2 } },
+    });
+    expect(nextTeamActions(input)).toEqual([]);
+  });
+
   it("escalates with the review reason when the last round still fails", () => {
     const task = teamTask("a", "reviewed", {
       reviewRound: 3,

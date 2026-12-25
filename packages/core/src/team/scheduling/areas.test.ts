@@ -35,6 +35,12 @@ describe("areasOverlap", () => {
     expect(areasOverlap([], [])).toBe(false);
   });
 
+  it("reads a glob as the folder above its first wildcard", () => {
+    expect(areasOverlap(["src/**"], ["src/a.ts"])).toBe(true);
+    expect(areasOverlap(["src/*.ts"], ["src/deep/b.ts"])).toBe(true);
+    expect(areasOverlap(["web/**/*.css"], ["server/a.ts"])).toBe(false);
+  });
+
   it("treats the repository root as overlapping everything", () => {
     expect(areasOverlap(["./"], ["src/a.ts"])).toBe(true);
   });

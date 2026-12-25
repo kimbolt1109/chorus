@@ -102,7 +102,8 @@ export interface WorkerPromptInput {
   task: PlannedTask;
   goal: string;
   planSummary: string;
-  dependencies: Array<{ id: string; title: string; summary: string }>;
+  /** `skipped` marks a dependency whose work never reached the working directory. */
+  dependencies: Array<{ id: string; title: string; summary: string; skipped?: boolean }>;
   checkCommand: string | null;
   variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
   pipelineStage?: {
@@ -149,8 +150,21 @@ function renderPipelineStage(
 
 function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): string {
   if (dependencies.length === 0) return "This task has no dependencies.";
-  const lines = dependencies.map((dep) => `- ${dep.id} (${dep.title}): ${dep.summary}`);
-  return `These tasks are already finished and merged into your working directory:\n${safeUserText(lines.join("\n"))}`;
+  const merged = dependencies
+    .filter((dep) => dep.skipped !== true)
+    .map((dep) => `- ${dep.id} (${dep.title}): ${dep.summary}`);
+  const skipped = dependencies
+    .filter((dep) => dep.skipped === true)
+    .map((dep) => `- ${dep.id} (${dep.title})`);
+  const sections = [
+    merged.length === 0
+      ? null
+      : `These tasks are already finished and merged into your working directory:\n${safeUserText(merged.join("\n"))}`,
+    skipped.length === 0
+      ? null
+      : `These tasks it depends on were skipped, so their work is not there:\n${safeUserText(skipped.join("\n"))}`,
+  ];
+  return sections.filter((section) => section !== null).join("\n\n");
 }
 
 function renderVariant(variant: WorkerPromptInput["variant"]): string | null {

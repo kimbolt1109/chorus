@@ -53,6 +53,12 @@ export function profileHeadroom(
   return "available";
 }
 
+/** Whether the profile already runs as many sessions as it allows, whatever its quota. */
+export function atSessionLimit(profileId: string, ctx: RoutingContext): boolean {
+  const limit = findProfile(profileId, ctx)?.maxConcurrentSessions;
+  return limit !== undefined && (ctx.activeSessions[profileId] ?? 0) >= limit;
+}
+
 export function withSessionReserved(ctx: RoutingContext, profileId: string): RoutingContext {
   return {
     ...ctx,

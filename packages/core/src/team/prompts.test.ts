@@ -133,6 +133,15 @@ describe("buildWorkerPrompt", () => {
     expect(prompt).toContain("- task-1 (Task number 1): Added the queue");
   });
 
+  it("names skipped dependencies apart, without calling them merged", () => {
+    const skipped = { id: "task-3", title: "Task number 3", summary: "Half done", skipped: true };
+    const prompt = buildWorkerPrompt({ ...input, dependencies: [...input.dependencies, skipped] });
+    expect(prompt).toMatch(/merged into your working directory:\n[^\n]*task-1/);
+    expect(prompt).toMatch(/were skipped[^\n]*:\n- task-3 \(Task number 3\)/);
+    expect(prompt).not.toContain("Half done");
+    expect(buildWorkerPrompt({ ...input, dependencies: [skipped] })).not.toContain("merged into");
+  });
+
   it("says there are no dependencies when the list is empty", () => {
     expect(buildWorkerPrompt({ ...input, dependencies: [] })).toContain("no dependencies");
   });

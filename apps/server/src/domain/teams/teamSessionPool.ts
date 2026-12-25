@@ -260,7 +260,7 @@ export class TeamSessionPool {
   dependencySummaries(
     runId: string,
     dependsOn: readonly string[],
-  ): Array<{ id: string; title: string; summary: string }> {
+  ): Array<{ id: string; title: string; summary: string; skipped?: boolean }> {
     if (dependsOn.length === 0) return [];
     const byId = new Map(this.deps.persistence.listTasks(runId).map((t) => [t.planned.id, t]));
     return dependsOn.flatMap((id) => {
@@ -272,6 +272,7 @@ export class TeamSessionPool {
               id: dep.planned.id,
               title: dep.planned.title,
               summary: dep.result?.summary ?? `(${dep.status})`,
+              ...(dep.status === "skipped" ? { skipped: true } : {}),
             },
           ];
     });

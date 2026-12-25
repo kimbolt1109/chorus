@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { pickAssignee, pickReviewers, profileHeadroom, withSessionReserved } from "./routing.js";
+import {
+  atSessionLimit,
+  pickAssignee,
+  pickReviewers,
+  profileHeadroom,
+  withSessionReserved,
+} from "./routing.js";
 import {
   AGY,
   CAPABILITIES,
@@ -71,6 +77,18 @@ describe("profileHeadroom", () => {
       quota: { [CLAUDE]: usage(CLAUDE, 99) },
     });
     expect(profileHeadroom(CLAUDE, ctx)).toBe("disabled");
+  });
+});
+
+describe("atSessionLimit", () => {
+  it("is true once the profile runs as many sessions as it allows, whatever its quota", () => {
+    const full = routingContext({
+      activeSessions: { [CLAUDE]: 2 },
+      quota: { [CLAUDE]: usage(CLAUDE, 99) },
+    });
+    expect(atSessionLimit(CLAUDE, full)).toBe(true);
+    expect(atSessionLimit(CLAUDE, routingContext({ activeSessions: { [CLAUDE]: 1 } }))).toBe(false);
+    expect(atSessionLimit("ghost", full)).toBe(false);
   });
 });
 
