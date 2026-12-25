@@ -88,7 +88,9 @@ export class PlaybookService implements PlaybookServicePort, LessonGuidePort {
       if (this.deps.mode() === "off") return NO_LESSONS;
       const { run, task, attempt } = request;
       const lessons = this.playbook.lessons();
-      if (attempt === "proposal") {
+      // A trial needs a result, and nothing scores a proposal or a worker that nobody reviews.
+      const unreviewed = attempt === null && run.options.reviewersPerTask === 0;
+      if (attempt === "proposal" || unreviewed) {
         const inUse = lessonsInUse(lessons, "builder", run.projectId, task.planned.kind);
         return { rules: inUse.map((lesson) => lesson.rule), used: [], heldBack: [] };
       }

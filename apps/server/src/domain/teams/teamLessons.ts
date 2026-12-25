@@ -28,6 +28,21 @@ export function scoreUnusableReply(
   }
 }
 
+/** Compares a best-of-N task's lessons by which attempt won, and posts what was decided. */
+export function scoreContest(
+  lessons: LessonGuidePort,
+  persistence: Pick<TeamPersistence, "listTasks" | "postSystem">,
+  run: TeamRun,
+  taskId: string,
+  winnerThreadId: string,
+): void {
+  const latest = persistence.listTasks(run.id).find((task) => task.id === taskId);
+  if (latest === undefined) return;
+  for (const line of lessons.attemptsJudged(run, latest, winnerThreadId)) {
+    persistence.postSystem(run.id, line);
+  }
+}
+
 /** The task's exposures with one more thread, or unchanged when that thread got and missed nothing. */
 export function withExposure(
   current: readonly LessonExposure[] | undefined,

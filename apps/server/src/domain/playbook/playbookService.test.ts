@@ -217,6 +217,17 @@ describe("PlaybookService decisions", () => {
     expect(only(service)).toMatchObject({ results: [], assigned: 0, status: "trial" });
   });
 
+  it("puts no lesson on trial for a worker that no review will score", () => {
+    const { run, task, service } = setup({});
+    service.decide({ lessonId: save(service, "Rule on trial", "project-1").id, action: "try" });
+    const unreviewed = { ...run, options: { ...run.options, reviewersPerTask: 0 } };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const given = service.forWorker({ run: unreviewed, task, attempt: null });
+      expect(given).toEqual({ rules: [], used: [], heldBack: [] });
+    }
+    expect(only(service).assigned).toBe(0);
+  });
+
   it("counts a worker that produced nothing usable as a failed first try", () => {
     const { run, task, service } = setup({});
     const lesson = save(service, RULE, "project-1");

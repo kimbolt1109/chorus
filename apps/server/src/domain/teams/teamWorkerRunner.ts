@@ -31,7 +31,12 @@ import {
 } from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import { TeamPipelineRunner } from "./teamPipelineRunner.js";
-import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
+import {
+  NOOP_LESSON_GUIDE,
+  scoreContest,
+  scoreUnusableReply,
+  withExposure,
+} from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort, WorkerLessons } from "./teamPorts.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
@@ -156,7 +161,7 @@ export class TeamWorkerRunner {
         this.runVariantWorker(run, project, task, action, nextAttempts, tracker, signal).finally(
           () => {
             this.deps.pool.decrement("workers", action.assignee.profileId);
-            this.finishVariant(run.id, task.id, tracker, signal);
+            this.finishVariant(run, task.id, tracker, signal);
             onSettled();
           },
         ),
@@ -371,6 +376,9 @@ export class TeamWorkerRunner {
       if (!outcome.ok) {
         if (!signal.aborted) {
           tracker.errors.push(`${label}: ${outcome.reason}`);
+          if (outcome.unusableReply !== true) {
+            this.forgetExposure(run.id, task.id, opened.thread.id);
+          }
         }
         await this.deps.pool.closeThread(opened.thread.id);
         if (worktreePath !== null) {
@@ -406,6 +414,7 @@ export class TeamWorkerRunner {
       if (worktree !== null) await this.deps.pool.restThread(opened.thread.id);
     } catch (error) {
       tracker.errors.push(`${label}: ${describeError(error)}`);
+      if (threadId !== null) this.forgetExposure(run.id, task.id, threadId);
       if (threadId !== null) await this.deps.pool.closeThread(threadId);
       if (worktreePath !== null) {
         scope = null;
@@ -416,12 +425,21 @@ export class TeamWorkerRunner {
     }
   }
 
+  /** An attempt that something other than its own reply ended is no contestant in a trial. */
+  private forgetExposure(runId: string, taskId: string, threadId: string): void {
+    this.deps.persistence.updateTask(runId, taskId, (current) => ({
+      ...current,
+      lessons: current.lessons?.filter((entry) => entry.threadId !== threadId),
+    }));
+  }
+
   private finishVariant(
-    runId: string,
+    run: TeamRun,
     taskId: string,
     tracker: VariantTracker,
     signal: AbortSignal,
   ): void {
+    const runId = run.id;
     tracker.settledCount += 1;
     if (tracker.settledCount < tracker.expectedCount || signal.aborted) return;
     if (this.variants.get(taskId) !== tracker) return;
@@ -450,6 +468,7 @@ export class TeamWorkerRunner {
         result: sole.result,
         status: "awaiting_review",
       }));
+      scoreContest(this.lessons, this.deps.persistence, run, taskId, sole.threadId);
       return;
     }
     this.deps.persistence.updateTask(runId, taskId, (current) => ({
