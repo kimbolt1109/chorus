@@ -40,6 +40,10 @@ export interface ActiveTurn {
   started: boolean;
   settled: boolean;
   cancellingStartup: boolean;
+  /** This turn's session was opened by resuming an earlier one, which the CLI may no longer have. */
+  resumed?: boolean;
+  /** Runs this turn again on a new session. */
+  restart?: () => void;
   openCommandItems: Set<string>;
   openRequests: Set<string>;
   assistantOrder: string[];

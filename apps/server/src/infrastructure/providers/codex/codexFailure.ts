@@ -70,10 +70,12 @@ export function codexFailure(error: unknown, quotaReset?: string): Failure {
     const resetsAt = quotaReset ?? resetTime(details.data?.resetsAt);
     return { class: "usage_limit", message, code, retryable: true, resetsAt };
   }
-  if (
-    /no rollout found|thread not found|thread not loaded/i.test(message) ||
-    code === "badRequest"
-  ) {
+  if (/no rollout found/i.test(message)) {
+    // The code every adapter uses for a session that cannot be resumed.
+    const lost = "resume_target_not_found";
+    return { class: "validation_error", message, code: lost, retryable: false };
+  }
+  if (/thread not found|thread not loaded/i.test(message) || code === "badRequest") {
     return { class: "validation_error", message, code, retryable: false };
   }
   if (

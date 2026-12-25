@@ -81,6 +81,12 @@ export interface SessionRunnerDeps {
   providerSessions?: ProviderSessionLedgerPort;
 }
 
+/** The failure code an adapter gives when the CLI no longer has the session it was asked for. */
+const LOST_SESSION = "resume_target_not_found";
+
+/** Resume the CLI's session, start a blank one, or start one that is told the conversation. */
+type SessionStart = "resume" | "blank" | "replay";
+
 /** Handles opening/reusing provider sessions, taking checkpoints, and consuming session.events. */
 export class ThreadSessionRunner {
   constructor(private readonly deps: SessionRunnerDeps) {}
@@ -125,16 +131,30 @@ export class ThreadSessionRunner {
       return;
     }
 
+    const start = pending.freshSession === true ? "blank" : "resume";
+    const opening = this.openAndSend(runtime, thread, run, cwd, active, pending, start);
+    active.restart = () => this.restartTurn(runtime, run, cwd, active, pending, opening);
+    await opening;
+  }
+
+  private async openAndSend(
+    runtime: ThreadRuntime,
+    thread: Thread,
+    run: Run,
+    cwd: string,
+    active: ActiveTurn,
+    pending: PendingRun,
+    start: SessionStart,
+  ): Promise<void> {
     const systemPrompt = pending.teamOptions?.systemPromptAppend ?? null;
     const mcpKey = serializeMcpKey(pending.teamOptions?.mcpServers);
-    const freshSession = pending.freshSession === true;
-    let reused = !freshSession && canReuseSession(runtime, thread, cwd, systemPrompt, mcpKey);
+    let reused = start === "resume" && canReuseSession(runtime, thread, cwd, systemPrompt, mcpKey);
 
     try {
       if (!reused && runtime.session !== null) {
         await this.closeSession(runtime);
       }
-      if (freshSession && thread.nativeSessionId !== null) {
+      if (start === "blank" && thread.nativeSessionId !== null) {
         this.deps.queueStore.persistNativeSessionId(thread.id, null);
       }
       if (this.shouldCancel(runtime, active)) {
@@ -146,12 +166,12 @@ export class ThreadSessionRunner {
       if (session === null) {
         session = await this.openFreshSession(
           runtime,
-          freshSession ? { ...thread, nativeSessionId: null } : thread,
+          start === "blank" ? { ...thread, nativeSessionId: null } : thread,
           run,
           cwd,
           active,
           pending.teamOptions,
-          freshSession,
+          start,
         );
         reused = false;
       }
@@ -263,7 +283,7 @@ export class ThreadSessionRunner {
     cwd: string,
     active: ActiveTurn,
     teamOptions?: TeamTurnOptions,
-    freshSession = false,
+    start: SessionStart = "resume",
   ): Promise<ProviderSession> {
     const adapter = this.deps.providers.getAdapter(thread.profileId);
     const capabilities = adapter.capabilities();
@@ -275,14 +295,19 @@ export class ThreadSessionRunner {
         throw new UnsupportedError("Read-only Plan mode", thread.profileId);
       }
     }
-    const forkSource = freshSession
-      ? null
-      : (runtime.pendingForkNativeSessionId ?? this.inferPendingFork(thread, run));
+    const forkSource =
+      start === "resume"
+        ? (runtime.pendingForkNativeSessionId ?? this.inferPendingFork(thread, run))
+        : null;
 
     let resume: OpenSessionOptions["resume"];
-    if (!freshSession && forkSource !== null && capabilities.supportsFork) {
+    if (forkSource !== null && capabilities.supportsFork) {
       resume = { nativeSessionId: forkSource, fork: true };
-    } else if (!freshSession && thread.nativeSessionId !== null && capabilities.supportsResume) {
+    } else if (
+      start === "resume" &&
+      thread.nativeSessionId !== null &&
+      capabilities.supportsResume
+    ) {
       resume = { nativeSessionId: thread.nativeSessionId, fork: false };
     }
 
@@ -303,7 +328,17 @@ export class ThreadSessionRunner {
       ...(isReadOnlyTeamRole(thread.team?.role) ? { disableHooks: true } : {}),
     };
 
-    const session = await adapter.open(openOptions);
+    let session: ProviderSession;
+    try {
+      session = await adapter.open(openOptions);
+    } catch (error) {
+      if (resume === undefined || classifyRuntimeFailure(error, "").code !== LOST_SESSION) {
+        throw error;
+      }
+      this.forgetSession(runtime, thread, active);
+      const gone = { ...thread, nativeSessionId: null };
+      return this.openFreshSession(runtime, gone, run, cwd, active, teamOptions, "replay");
+    }
     runtime.lastActivityMs = Date.parse(this.deps.clock());
     runtime.session = session;
     runtime.sessionProfileId = thread.profileId;
@@ -311,9 +346,10 @@ export class ThreadSessionRunner {
     runtime.sessionSystemPrompt = teamOptions?.systemPromptAppend ?? null;
     runtime.sessionMcpKey = serializeMcpKey(teamOptions?.mcpServers);
     runtime.sessionPinnedKey = pinnedSettingsKey(session.capabilities, thread);
-    runtime.sessionNeedsHistory = !freshSession && resume === undefined && thread.team === null;
+    runtime.sessionNeedsHistory = start !== "blank" && resume === undefined && thread.team === null;
     runtime.pendingForkNativeSessionId = null;
     active.session = session;
+    active.resumed = resume !== undefined;
 
     const nativeId = session.nativeSessionId();
     if (nativeId !== null) {
@@ -357,6 +393,15 @@ export class ThreadSessionRunner {
         const ctx = this.eventContext(runtime, sessionProfileId);
         const terminal = applyAdapterEvent(ctx, active, event);
         if (terminal !== null && active !== null) {
+          if (active.resumed === true && terminal.failure?.code === LOST_SESSION) {
+            // The CLI did no work, so this turn can start over on a new session.
+            active.resumed = false;
+            active.session = null;
+            detachSession(runtime);
+            void session.close().catch(() => undefined);
+            active.restart?.();
+            return;
+          }
           settleActiveTurn(ctx, active, {
             status: terminal.status,
             failure: terminal.failure,
@@ -416,6 +461,51 @@ export class ThreadSessionRunner {
         }
       }
     }
+  }
+
+  /** Runs the turn again after the CLI said the session it resumed does not exist. */
+  private restartTurn(
+    runtime: ThreadRuntime,
+    run: Run,
+    cwd: string,
+    active: ActiveTurn,
+    pending: PendingRun,
+    opening: Promise<void>,
+  ): void {
+    const restart = (async () => {
+      await opening;
+      const thread = this.deps.store.getThread(runtime.threadId);
+      if (thread === null || active.settled || runtime.active !== active) return;
+      this.forgetSession(runtime, thread, active);
+      active.started = false;
+      active.openAbort = new AbortController();
+      const gone = { ...thread, nativeSessionId: null };
+      await this.openAndSend(runtime, gone, run, cwd, active, pending, "replay");
+    })().catch((error: unknown) => {
+      const failure = classifyRuntimeFailure(error, "Failed to start a new provider session");
+      this.finishNow(runtime, active, "failed", failure);
+    });
+    runtime.starting = restart;
+    void restart.finally(() => {
+      if (runtime.starting === restart) runtime.starting = null;
+    });
+  }
+
+  /** Drops a session ID the CLI no longer has and says so in the thread. */
+  private forgetSession(runtime: ThreadRuntime, thread: Thread, active: ActiveTurn): void {
+    this.deps.queueStore.persistNativeSessionId(thread.id, null);
+    runtime.pendingForkNativeSessionId = null;
+    const told = thread.team === null ? " with the conversation so far" : "";
+    applyAdapterEvent(this.eventContext(runtime, thread.profileId), active, {
+      type: "item.updated",
+      item: {
+        id: `lost-session-${active.runId}`,
+        type: "notice",
+        status: "completed",
+        level: "warning",
+        text: `The earlier session could not be resumed, so a new one was started${told}.`,
+      },
+    });
   }
 
   private async takeCheckpointIfGitRepo(threadId: string, run: Run, cwd: string): Promise<void> {

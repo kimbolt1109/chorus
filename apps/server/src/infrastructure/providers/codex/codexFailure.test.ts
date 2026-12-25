@@ -30,6 +30,13 @@ describe("Codex failure and credential redaction", () => {
     expect(codexFailure({ message: "Other", codexErrorInfo: {} }).class).toBe("provider_error");
   });
 
+  it("names a missing rollout as a lost session, so the thread can start a new one", () => {
+    const gone = codexFailure(new JsonRpcError(-32600, "no rollout found for thread id abc"));
+    expect(gone.code).toBe("resume_target_not_found");
+    const busy = codexFailure(new JsonRpcError(-32600, "thread not loaded"));
+    expect(busy.code).not.toBe("resume_target_not_found");
+  });
+
   it("caps provider messages and classifies a missing rollout or expired login", () => {
     expect(codexFailure(new JsonRpcError(-32600, "no rollout found for thread id abc")).class).toBe(
       "validation_error",

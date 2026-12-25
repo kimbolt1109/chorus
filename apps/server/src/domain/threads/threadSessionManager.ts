@@ -434,7 +434,8 @@ export class ThreadSessionManager {
     try {
       await starting;
     } finally {
-      runtime.starting = null;
+      // A turn that restarted its session has put its own promise there.
+      if (runtime.starting === starting) runtime.starting = null;
       if (
         runtime.active === null &&
         runtime.queue.length > 0 &&
