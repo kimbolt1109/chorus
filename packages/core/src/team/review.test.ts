@@ -121,6 +121,50 @@ describe("decideReview", () => {
     });
   });
 
+  it("requests changes when a passing verdict carries a major issue", () => {
+    const major: ReviewIssue = { severity: "major", file: "a.ts", description: "No test." };
+    const verdicts = [reviewVerdict("a", 1, { issues: [major] })];
+    expect(decideReview(verdicts, 1, OPTIONS)).toEqual({
+      outcome: "changes_requested",
+      issues: [major],
+    });
+  });
+
+  it("says why a round failed when no reviewer named a blocker or major issue", () => {
+    const nit: ReviewIssue = { severity: "nit", description: "Name." };
+    const verdicts = [
+      reviewVerdict("a", 1, { score: 78, summary: "Edge case untested.", issues: [nit] }),
+    ];
+    const outcome = decideReview(verdicts, 1, OPTIONS);
+    expect(outcome.outcome).toBe("changes_requested");
+    if (outcome.outcome !== "changes_requested") return;
+    expect(outcome.issues.map((issue) => issue.severity)).toEqual(["major", "nit"]);
+    expect(outcome.issues[0]?.description).toBe(
+      'A reviewer scored this 78 (a pass needs 80 or more) and decided "pass": Edge case untested.',
+    );
+  });
+
+  it("says why when a reviewer failed the work without listing an issue", () => {
+    const verdicts = [
+      reviewVerdict("a", 1, { decision: "fail", score: 40, summary: "Wrong module." }),
+    ];
+    const outcome = decideReview(verdicts, 1, OPTIONS);
+    expect(outcome.outcome).toBe("changes_requested");
+    if (outcome.outcome !== "changes_requested") return;
+    expect(outcome.issues).toHaveLength(1);
+    expect(outcome.issues[0]?.description).toContain("Wrong module.");
+  });
+
+  it("names the score when the last round fails on the score alone", () => {
+    const verdicts = [reviewVerdict("a", 3, { score: 70 })];
+    const outcome = decideReview(verdicts, 3, OPTIONS);
+    expect(outcome).toEqual({
+      outcome: "escalated",
+      reason:
+        "Review did not pass after 3 of 3 rounds; the lowest score was 70 and a pass needs 80",
+    });
+  });
+
   it("passes with minor issues when the decision and score are good", () => {
     const verdicts = [
       reviewVerdict("a", 1, { issues: [{ severity: "nit", description: "Name." }] }),

@@ -209,16 +209,18 @@ export interface ReviewerPromptInput {
   round: number;
   previousIssues: ReviewIssue[];
   checkOutput: CheckOutput | null;
+  /** The lowest score that lets the work through. */
+  passScore: number;
 }
 
-function reviewerSteps(baseRef: string): string[] {
+function reviewerSteps(baseRef: string, passScore: number): string[] {
   return [
     `Run \`git diff ${baseRef}\` in the current directory to see the worker's changes, and \`git status\` in case new files are untracked. Read the surrounding code and tests as far as you need to judge correctness.`,
     "Verify every acceptance item explicitly, one by one. In your summary write one line per item: met or not met, with the evidence. An item that is not met is an issue.",
     "Also look for bugs, unhandled edge cases, missing tests, and changes outside the task.",
     "Severities. blocker: wrong or missing required behaviour. major: a likely bug or a missing test. minor: a real but small problem. nit: a matter of taste.",
     'Decide "pass" only when there is no blocker and no major issue. Otherwise decide "fail". A failing check that this change caused is at least a major issue.',
-    "Score from 0 to 100: 90-100 correct, tested and clean; 75-89 correct with small gaps; 50-74 partly working or with major problems; below 50 wrong or incomplete. The score must agree with your decision.",
+    `Score from 0 to 100: 90-100 correct, tested and clean; 75-89 correct with small gaps; 50-74 partly working or with major problems; below 50 wrong or incomplete. A score below ${passScore} sends the work back, so the score must agree with your decision.`,
   ];
 }
 
@@ -235,7 +237,7 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
     `What the worker reports (unverified, check it against the code):\n${renderResult(input.result)}`,
     input.checkOutput === null ? null : renderCheckOutput(input.checkOutput),
     renderPreviousIssues(input.round, input.previousIssues),
-    `How to review:\n${renderNumbered(reviewerSteps(input.baseRef))}`,
+    `How to review:\n${renderNumbered(reviewerSteps(input.baseRef, input.passScore))}`,
     introduceBlockFormat("chorus-verdict"),
     renderBlockFormat("chorus-verdict", VERDICT_EXAMPLE),
   ]);

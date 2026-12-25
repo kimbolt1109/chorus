@@ -235,6 +235,7 @@ export class TeamReviewMergeRunner {
                 round: action.round,
                 previousIssues,
                 checkOutput: check,
+                passScore: run.options.passScore,
               }),
               tag: "chorus-verdict",
               schema: VerdictBlockSchema,
@@ -329,7 +330,8 @@ export class TeamReviewMergeRunner {
   /**
    * Runs the check command on the finished work, so reviewers judge a real result. It informs the
    * review and does not replace it: a check that was already broken before this task must not send
-   * every task back.
+   * every task back. What the command writes is put back afterwards, so it is never committed as
+   * part of a later fix.
    */
   private async runCheck(
     run: TeamRun,
@@ -345,7 +347,9 @@ export class TeamReviewMergeRunner {
     if (run.options.checkBeforeReview === false || checkRunner === undefined) return nothing;
     if (command === "" || cwd === null) return nothing;
     try {
-      const result = await checkRunner.run(cwd, command, signal);
+      const result = await this.runAndRestore(cwd, `team/${run.id}/${task.id}/check`, () =>
+        checkRunner.run(cwd, command, signal),
+      );
       if (signal.aborted) return nothing;
       const check: TaskCheck = {
         command: result.command,
@@ -366,6 +370,22 @@ export class TeamReviewMergeRunner {
         error,
       });
       return nothing;
+    }
+  }
+
+  /** Runs `work` in `cwd`, then puts the files back as they were before it. */
+  private async runAndRestore<T>(cwd: string, ref: string, work: () => Promise<T>): Promise<T> {
+    const { git } = this.deps;
+    await git.createCheckpoint(cwd, ref, "before the check");
+    try {
+      return await work();
+    } finally {
+      try {
+        await git.restoreCheckpoint(cwd, ref);
+        await git.deleteCheckpoints(cwd, ref);
+      } catch (error) {
+        this.logger.warn("could not put the worktree back after the check", { cwd, error });
+      }
     }
   }
 

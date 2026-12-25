@@ -65,7 +65,11 @@ function script(turn: RecordedTurn): string {
   return fencedBlock("chorus-verdict", turn.prompt.includes("FAILED") ? FAIL : PASS);
 }
 
-async function runOnce(checkRunner: CheckCommandRunner, options: Partial<TeamOptions> = {}) {
+async function runOnce(
+  checkRunner: CheckCommandRunner,
+  options: Partial<TeamOptions> = {},
+  waitMs?: number,
+) {
   const violations: string[][] = [];
   const harness = createTeamHarness({
     script,
@@ -85,7 +89,7 @@ async function runOnce(checkRunner: CheckCommandRunner, options: Partial<TeamOpt
     goal: "Ship alpha",
     options: defaultTeamOptions({ reviewersPerTask: 1, requirePlanApproval: false, ...options }),
   });
-  await harness.waitForRun(run.id, ({ status }) => status === "awaiting_final_approval");
+  await harness.waitForRun(run.id, ({ status }) => status === "awaiting_final_approval", waitMs);
   const reviews = harness.turns.filter((turn) => turn.thread.team?.role === "reviewer");
   const task = harness.rig.store.listTeamTasks(run.id)[0]!;
   return { harness, reviews, task, violations };
@@ -123,6 +127,24 @@ describe("the check before a review", () => {
     });
     expect(violations).toEqual([[]]);
   });
+
+  it("never commits what the check left behind", async () => {
+    let calls = 0;
+    const checkRunner: CheckCommandRunner = {
+      run: async (cwd, command) => {
+        calls += 1;
+        writeFileSync(join(cwd, "coverage.out"), `run ${calls}\n`);
+        return calls === 1
+          ? { command, passed: false, exitCode: 1, tail: "1 failed" }
+          : { command, passed: true, exitCode: 0, tail: "ok" };
+      },
+    };
+    // Two review rounds of real git work: give a loaded machine time.
+    const { harness } = await runOnce(checkRunner, {}, 150_000);
+    const committed = harness.repo.git("log", "--all", "--name-only", "--pretty=format:");
+    expect(committed).toContain("alpha.txt");
+    expect(committed).not.toContain("coverage.out");
+  }, 200_000);
 
   it("reviews without a check result when the check itself cannot run", async () => {
     let calls = 0;

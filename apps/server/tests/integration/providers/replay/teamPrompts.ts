@@ -79,6 +79,7 @@ export function reviewerPrompt(): string {
     round: 1,
     previousIssues: [],
     checkOutput: null,
+    passScore: 80,
   });
 }
 

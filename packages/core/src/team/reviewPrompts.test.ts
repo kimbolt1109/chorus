@@ -13,7 +13,12 @@ describe("buildReviewerPrompt", () => {
     round: 1,
     previousIssues: [],
     checkOutput: null,
+    passScore: 85,
   };
+
+  it("tells the reviewer the score a pass needs", () => {
+    expect(buildReviewerPrompt(input)).toContain("A score below 85 sends the work back");
+  });
 
   it("contains the task id, title, every acceptance item and the worker report", () => {
     const prompt = buildReviewerPrompt(input);
