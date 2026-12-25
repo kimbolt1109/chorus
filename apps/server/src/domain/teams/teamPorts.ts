@@ -95,6 +95,8 @@ export interface LessonGuidePort {
   forWorker(request: WorkerLessonRequest): WorkerLessons;
   /** Scores a task after its first review; returns lines for the team feed. */
   taskReviewed(run: TeamRun, task: TeamTask): string[];
+  /** Scores a worker that finished without a usable result: it did not pass the first time. */
+  taskFailed(run: TeamRun, task: TeamTask, threadId: string): string[];
   /** Scores the attempts of a best-of-N task by the judge's choice. */
   attemptsJudged(run: TeamRun, task: TeamTask, winnerThreadId: string): string[];
   /**

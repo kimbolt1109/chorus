@@ -217,6 +217,21 @@ describe("PlaybookService decisions", () => {
     expect(only(service)).toMatchObject({ results: [], assigned: 0, status: "trial" });
   });
 
+  it("counts a worker that produced nothing usable as a failed first try", () => {
+    const { run, task, service } = setup({});
+    const lesson = save(service, RULE, "project-1");
+    service.decide({ lessonId: lesson.id, action: "try" });
+    const lessons = [{ threadId: "th-1", used: [lesson.id], heldBack: [] }];
+    service.taskFailed(run, { ...task, lessons }, "th-1");
+    service.taskReviewed(run, {
+      ...task,
+      activeThreadId: "th-1",
+      lessons,
+      verdicts: [verdict("pass")],
+    });
+    expect(only(service).results).toEqual([expect.objectContaining({ used: true, passed: false })]);
+  });
+
   it("counts a failed check as a failed first try even when reviewers passed it", () => {
     const { run, task, service } = setup({});
     const lesson = save(service, RULE, "project-1");

@@ -1,5 +1,6 @@
-import type { LessonExposure } from "@chorus/core";
+import type { LessonExposure, TeamRun } from "@chorus/core";
 
+import type { TeamPersistence } from "./teamPersistence.js";
 import type { LessonGuidePort, WorkerLessons } from "./teamPorts.js";
 
 /** Teaches nothing: what a team service uses until the playbook is wired in. */
@@ -7,9 +8,25 @@ export const NOOP_LESSON_GUIDE: LessonGuidePort = {
   forPlanner: () => [],
   forWorker: () => ({ rules: [], used: [], heldBack: [] }),
   taskReviewed: () => [],
+  taskFailed: () => [],
   attemptsJudged: () => [],
   runSettled: () => undefined,
 };
+
+/** A worker whose turns finished with nothing usable did not pass the first time. */
+export function scoreUnusableReply(
+  lessons: LessonGuidePort,
+  persistence: Pick<TeamPersistence, "listTasks" | "postSystem">,
+  run: TeamRun,
+  taskId: string,
+  threadId: string,
+): void {
+  const latest = persistence.listTasks(run.id).find((task) => task.id === taskId);
+  if (latest === undefined) return;
+  for (const line of lessons.taskFailed(run, latest, threadId)) {
+    persistence.postSystem(run.id, line);
+  }
+}
 
 /** The task's exposures with one more thread, or unchanged when that thread got and missed nothing. */
 export function withExposure(

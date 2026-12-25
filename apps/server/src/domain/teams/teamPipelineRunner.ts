@@ -30,7 +30,7 @@ import {
   type ChangeScope,
 } from "./teamHandoffs.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
-import { NOOP_LESSON_GUIDE, withExposure } from "./teamLessons.js";
+import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
@@ -203,6 +203,9 @@ export class TeamPipelineRunner {
         await this.deps.pool.closeThread(opened.thread.id);
         openedThreadId = null;
         if (!signal.aborted) {
+          if (outcome.unusableReply === true) {
+            scoreUnusableReply(this.lessons, this.deps.persistence, run, task.id, opened.thread.id);
+          }
           this.deps.pool.escalateTask(
             run.id,
             task.id,

@@ -48,7 +48,9 @@ export interface StructuredTurnOptions<T> {
 }
 
 export type StructuredTurnResult<T> =
-  { ok: true; value: T; finalText: string } | { ok: false; reason: string };
+  | { ok: true; value: T; finalText: string }
+  /** `unusableReply`: the turns finished, but no usable block came out of them. */
+  | { ok: false; reason: string; unusableReply?: true };
 
 /**
  * Runs one structured turn and performs at most one repair turn when the agent's reply misses or
@@ -94,7 +96,7 @@ export async function runStructuredTurn<T>(
   if (parsedRepair.ok) {
     return { ok: true, value: parsedRepair.value, finalText: repair.finalText };
   }
-  return { ok: false, reason: parsedRepair.reason };
+  return { ok: false, reason: parsedRepair.reason, unusableReply: true };
 }
 
 /** Runs the conductor planning turn (with at most one repair turn) and returns the parsed plan. */

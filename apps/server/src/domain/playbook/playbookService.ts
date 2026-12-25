@@ -126,6 +126,17 @@ export class PlaybookService implements PlaybookServicePort, LessonGuidePort {
     });
   }
 
+  taskFailed(run: TeamRun, task: TeamTask, threadId: string): string[] {
+    return this.guard("could not score a failed task", [], () => {
+      const exposure = task.lessons?.find((entry) => entry.threadId === threadId);
+      if (exposure === undefined) return [];
+      const key = taskKeyOf(run, task);
+      return this.record((lessons, at) =>
+        recordReview(lessons, { exposure, key, passed: false, at }),
+      );
+    });
+  }
+
   attemptsJudged(run: TeamRun, task: TeamTask, winnerThreadId: string): string[] {
     return this.guard("could not score judged attempts", [], () => {
       const exposures = task.lessons ?? [];

@@ -31,7 +31,7 @@ import {
 } from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import { TeamPipelineRunner } from "./teamPipelineRunner.js";
-import { NOOP_LESSON_GUIDE, withExposure } from "./teamLessons.js";
+import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort, WorkerLessons } from "./teamPorts.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
@@ -261,6 +261,9 @@ export class TeamWorkerRunner {
       );
       if (!outcome.ok) {
         if (!opts.signal.aborted) {
+          if (outcome.unusableReply === true) {
+            scoreUnusableReply(this.lessons, this.deps.persistence, run, task.id, opened.thread.id);
+          }
           this.deps.pool.escalateTask(
             run.id,
             task.id,

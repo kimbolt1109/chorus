@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 
-import type { RunEvidence, TaskEvidence, TeamRun, TeamTask } from "@chorus/core";
+import {
+  decideReview,
+  type RunEvidence,
+  type TaskEvidence,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 
 /** Reads what happened out of the stored run, so a lesson never rests on an agent's own summary. */
 export function collectEvidence(
@@ -12,7 +18,7 @@ export function collectEvidence(
     goal: run.goal,
     projectName,
     userFeedback: run.feedback,
-    tasks: tasks.map(toTaskEvidence),
+    tasks: tasks.map((task) => toTaskEvidence(run, task)),
   };
 }
 
@@ -31,23 +37,25 @@ export function evidenceKey(evidence: RunEvidence): string {
 }
 
 /**
- * Whether a task passed the first time: every reviewer of round one passed it with a high enough
- * score, and Uriel's own check did not fail. Null when round one never finished.
+ * Whether a task passed the first time: the review gate let round one through, and Uriel's own
+ * check did not fail. Null when round one never finished.
  */
 export function passedFirstTime(run: TeamRun, task: TeamTask): boolean | null {
-  const first = task.verdicts.filter((verdict) => verdict.round === 1);
-  if (first.length === 0) return null;
-  const reviewed = first.every(
-    (verdict) => verdict.decision === "pass" && verdict.score >= run.options.passScore,
-  );
-  return reviewed && firstCheck(task)?.passed !== false;
+  const reviewed = firstRoundPassed(run, task);
+  return reviewed === null ? null : reviewed && firstCheck(task)?.passed !== false;
+}
+
+/** The engine's own review decision for round one, so trials never disagree with the run. */
+function firstRoundPassed(run: TeamRun, task: TeamTask): boolean | null {
+  if (!task.verdicts.some((verdict) => verdict.round === 1)) return null;
+  return decideReview(task.verdicts, 1, run.options).outcome === "passed";
 }
 
 function firstCheck(task: TeamTask) {
   return task.checks?.find((check) => check.round === 1) ?? null;
 }
 
-function toTaskEvidence(task: TeamTask): TaskEvidence {
+function toTaskEvidence(run: TeamRun, task: TeamTask): TaskEvidence {
   const first = task.verdicts.filter((verdict) => verdict.round === 1);
   const check = firstCheck(task);
   return {
@@ -59,8 +67,7 @@ function toTaskEvidence(task: TeamTask): TaskEvidence {
     status: task.status,
     reviewRounds: task.reviewRound,
     firstIssues: first.flatMap((verdict) => verdict.issues),
-    firstReviewPassed:
-      first.length === 0 ? null : first.every((verdict) => verdict.decision === "pass"),
+    firstReviewPassed: firstRoundPassed(run, task),
     check:
       check === null ? null : { command: check.command, passed: check.passed, tail: check.tail },
     escalation: task.escalation,
