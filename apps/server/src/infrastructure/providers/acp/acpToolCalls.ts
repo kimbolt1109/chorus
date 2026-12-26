@@ -7,8 +7,8 @@ import {
   previewStart,
   PREVIEW_MAX,
   resultFields,
-  valueText,
 } from "@/infrastructure/providers/toolPreviews.js";
+import { blockText, failureFields, valueText } from "@/infrastructure/providers/toolResults.js";
 
 /** What a flavor extracts from a tool call beyond the ACP standard fields. */
 export interface ToolCallFacts {
@@ -93,7 +93,12 @@ export function toolCallItem(record: ToolCallRecord, facts: ToolCallFacts): Turn
     case "edit":
     case "delete":
     case "move":
-      return { ...base, type: "file_change", changes: fileChanges(record, facts) };
+      return {
+        ...base,
+        type: "file_change",
+        changes: fileChanges(record, facts),
+        ...(base.status === "failed" ? failureFields(failureReason(record, facts)) : {}),
+      };
     case "read":
       return genericToolItem(record, facts, base, "read");
     case "search":
@@ -145,11 +150,23 @@ export function diffEntries(content: unknown[] | undefined): FileDiff[] {
 
 export function contentText(content: unknown[] | undefined): string {
   const parts: string[] = [];
+  let hasMedia = false;
   for (const entry of content ?? []) {
     if (!isRecord(entry) || entry.type !== "content" || !isRecord(entry.content)) continue;
-    if (typeof entry.content.text === "string") parts.push(entry.content.text);
+    const text = blockText(entry.content);
+    if (text === undefined) continue;
+    parts.push(text);
+    if (typeof entry.content.text !== "string") hasMedia = true;
   }
-  return parts.join("");
+  return parts.join(hasMedia ? "\n" : "");
+}
+
+function failureReason(record: ToolCallRecord, facts: ToolCallFacts): string | undefined {
+  const text = facts.output ?? contentText(record.content);
+  const raw = record.rawOutput;
+  if (text !== "" || !isRecord(raw)) return text || valueText(raw);
+  const error = isRecord(raw.error) ? raw.error.message : raw.error;
+  return [error, raw.message, raw.output].find((value) => typeof value === "string");
 }
 
 function commandItem(

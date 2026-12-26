@@ -26,17 +26,6 @@ export function resultFields(
   };
 }
 
-/** A tool's input or result as text: strings as they are, anything else as JSON. */
-export function valueText(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * A slice of a long string keeps the whole string in memory, so a preview is copied out of it.
  * Half of a character at either end of the cut is dropped.

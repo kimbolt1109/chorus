@@ -15,7 +15,7 @@ import {
   type ToolCallFacts,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
 import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
-import { valueText } from "@/infrastructure/providers/toolPreviews.js";
+import { valueText } from "@/infrastructure/providers/toolResults.js";
 
 export type ApprovalRequest = Extract<RuntimeRequest, { kind: "approval" }>;
 

@@ -60,6 +60,36 @@ describe("Codex item conversion", () => {
     expect(itemSnapshot({ type: "futureItem", id: "future" }, true)).toBeUndefined();
   });
 
+  it("shows the text, images and error of an MCP call without their JSON envelope", () => {
+    const call = { type: "mcpToolCall", id: "mcp", server: "github", tool: "get_issue" };
+    const text = { type: "text", text: "Title: A bug\nBody" };
+    const image = { type: "image", data: "A".repeat(4096), mimeType: "image/png" };
+    expect(
+      itemSnapshot({ ...call, result: { content: [text, image], structuredContent: null } }, true),
+    ).toMatchObject({ resultPreview: "Title: A bug\nBody\n[image/png, 3 KB]" });
+    expect(
+      itemSnapshot({ ...call, result: { content: [], structuredContent: { open: 3 } } }, true),
+    ).toMatchObject({ resultPreview: '{"open":3}' });
+    expect(
+      itemSnapshot({ ...call, status: "failed", error: { message: "Not found" } }, true),
+    ).toMatchObject({ status: "failed", resultPreview: "Not found" });
+  });
+
+  it("names a generated image and where it was saved", () => {
+    const generation = {
+      type: "imageGeneration",
+      id: "image",
+      status: "completed",
+      revisedPrompt: "A red kite over a hill",
+      result: `iVBORw0KGgo${"A".repeat(4085)}`,
+    };
+    expect(itemSnapshot({ ...generation, savedPath: "C:\\out\\kite.png" }, true)).toMatchObject({
+      inputPreview: "A red kite over a hill",
+      resultPreview: "[image/png, 3 KB]\nC:\\out\\kite.png",
+    });
+    expect(itemSnapshot(generation, true)).toMatchObject({ resultPreview: "[image/png, 3 KB]" });
+  });
+
   it("keeps tool payloads intact within the preview limit and marks a longer one", () => {
     const call = { type: "dynamicToolCall", id: "call", tool: "lookup" };
     const payload = {

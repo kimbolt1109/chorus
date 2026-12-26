@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PREVIEW_MAX, previewEnd, previewStart, resultFields, valueText } from "./toolPreviews.js";
+import { PREVIEW_MAX, previewEnd, previewStart, resultFields } from "./toolPreviews.js";
 
 describe("tool previews", () => {
   it("keeps the start or the end of a long text and leaves a short one alone", () => {
@@ -28,13 +28,5 @@ describe("tool previews", () => {
       resultPreview: "y".repeat(PREVIEW_MAX),
       resultTruncated: true,
     });
-  });
-
-  it("shows text as it is, other values as JSON and nothing as undefined", () => {
-    expect(valueText("text")).toBe("text");
-    expect(valueText({ a: 1 })).toBe('{"a":1}');
-    expect(valueText(undefined)).toBeUndefined();
-    expect(valueText(null)).toBeUndefined();
-    expect(valueText(10n)).toBeUndefined();
   });
 });

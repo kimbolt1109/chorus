@@ -6,6 +6,7 @@ import {
   PREVIEW_MAX,
   resultFields,
 } from "@/infrastructure/providers/toolPreviews.js";
+import { failureFields, resultText, valueText } from "@/infrastructure/providers/toolResults.js";
 import {
   renderDiff,
   type BoundedDiff,
@@ -101,7 +102,7 @@ export function openTool(
             : "other",
         toolName: name,
         title: description ?? name,
-        inputPreview: previewStart(textPreview(input)),
+        inputPreview: previewStart(valueText(input) ?? ""),
       };
   }
 }
@@ -113,11 +114,7 @@ export function finishTool(
   status: ItemStatus,
 ): TurnItem {
   const structured = wireObject(payload);
-  const text = Array.isArray(result.content)
-    ? wireObjects(result.content)
-        .flatMap((block) => (typeof block.text === "string" ? [block.text] : []))
-        .join("\n")
-    : textPreview(result.content);
+  const text = resultText(result.content) ?? "";
   if (item.type === "command") {
     const commandOutput = [structured?.stdout, structured?.stderr].filter(
       (entry): entry is string => typeof entry === "string" && entry !== "",
@@ -156,6 +153,9 @@ export function finishTool(
             },
       ),
     };
+  }
+  if (item.type === "file_change" && (status === "failed" || status === "declined")) {
+    return { ...item, status, ...failureFields(text.replace(/<\/?tool_use_error>/g, "")) };
   }
   if (item.type === "tool_call") {
     return { ...item, status, ...resultFields(text) };

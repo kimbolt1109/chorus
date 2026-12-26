@@ -101,6 +101,32 @@ describe("Claude tool mapping", () => {
     ).toBe("declined");
   });
 
+  it.each(["failed", "declined"] as const)("keeps the reason an edit was %s", (status) => {
+    const edit = openTool({ id: "e", name: "Edit", input: { file_path: "a.ts" } }, undefined);
+    if (edit === undefined) throw new Error("Expected a file item");
+    const reason = "String to replace not found in file.";
+    const result = { is_error: true, content: `<tool_use_error>${reason}</tool_use_error>` };
+    expect(finishTool(edit, result, `Error: ${reason}`, status)).toEqual({
+      id: "e",
+      type: "file_change",
+      status,
+      changes: [{ path: "a.ts", kind: "modify" }],
+      failure: reason,
+    });
+    expect(finishTool(edit, { content: "Done" }, undefined, "completed")).not.toHaveProperty(
+      "failure",
+    );
+  });
+
+  it("names an image a tool returned instead of dropping it", () => {
+    const read = openTool({ id: "r", name: "Read", input: { file_path: "a.png" } }, undefined);
+    if (read === undefined) throw new Error("Expected a tool item");
+    const source = { type: "base64", media_type: "image/png", data: "A".repeat(4096) };
+    expect(
+      finishTool(read, { content: [{ type: "image", source }] }, undefined, "completed"),
+    ).toMatchObject({ resultPreview: "[image/png, 3 KB]" });
+  });
+
   it("keeps the start of a long read, the end of a long command, and marks both as cut", () => {
     const text = `first line\n${"x".repeat(20_000)}\nlast line`;
     const read = openTool({ id: "r", name: "Read", input: { file_path: "a.ts" } }, undefined);

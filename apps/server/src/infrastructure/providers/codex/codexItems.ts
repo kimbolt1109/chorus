@@ -7,8 +7,8 @@ import {
   previewStart,
   PREVIEW_MAX,
   resultFields,
-  valueText,
 } from "@/infrastructure/providers/toolPreviews.js";
+import { mediaMarker, resultText, valueText } from "@/infrastructure/providers/toolResults.js";
 
 import { patchChanges } from "./codexPatch.js";
 
@@ -155,7 +155,7 @@ export function itemSnapshot(
       const tool = string(item.tool) ?? string(item.name) ?? item.type;
       const server = string(item.server);
       const toolName = server === undefined ? tool : `${server}/${tool}`;
-      const input = valueText(item.arguments ?? item.query ?? item.path);
+      const input = valueText(item.arguments ?? item.query ?? item.path ?? item.revisedPrompt);
       return {
         id,
         type: "tool_call",
@@ -164,10 +164,32 @@ export function itemSnapshot(
         toolName,
         title: kind === "web_search" ? "Web search" : toolName,
         inputPreview: input === undefined ? undefined : previewStart(input),
-        ...resultFields(valueText(item.result ?? item.output ?? item.contentItems ?? item.error)),
+        ...resultFields(toolResult(item)),
       };
     }
   }
+}
+
+const mcpResult = z.object({
+  content: z.array(z.unknown()),
+  structuredContent: z.unknown().optional(),
+});
+const toolError = z.object({ message: z.string() });
+
+function toolResult(item: z.infer<typeof itemFrame>): string | undefined {
+  if (item.type === "imageGeneration") {
+    const base64 = string(item.result);
+    return [base64 ? mediaMarker(undefined, base64) : undefined, string(item.savedPath)]
+      .filter(Boolean)
+      .join("\n");
+  }
+  const mcp = mcpResult.safeParse(item.result).data;
+  if (mcp !== undefined) return resultText(mcp.content) ?? valueText(mcp.structuredContent);
+  return (
+    resultText(item.result ?? item.output ?? item.contentItems) ??
+    toolError.safeParse(item.error).data?.message ??
+    valueText(item.error)
+  );
 }
 
 /** A command's output so far: its full length, and only the end that a preview shows. */

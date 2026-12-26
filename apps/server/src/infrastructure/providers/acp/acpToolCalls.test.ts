@@ -138,6 +138,41 @@ describe("toolCallItem", () => {
     expect(change).not.toHaveProperty("diffTruncated");
   });
 
+  it.each([
+    [{ content: [{ type: "content", content: { type: "text", text: "Could not find it" } }] }],
+    [{ rawOutput: "Could not find it" }],
+    [{ rawOutput: { error: "Could not find it", metadata: {} } }],
+    [{ rawOutput: { error: { message: "Could not find it" } } }],
+    [{ content: [], rawOutput: { output: "Could not find it" } }],
+  ])("keeps the reason an edit failed, from %j", (answer) => {
+    const call = record({ kind: "edit", locations: [{ path: "a.ts" }], ...answer });
+    const failed = { ...call, status: "failed" };
+    expect(toolCallItem(failed, genericToolFacts(failed))).toEqual({
+      id: "t1",
+      status: "failed",
+      type: "file_change",
+      changes: [{ path: "a.ts", kind: "modify" }],
+      failure: "Could not find it",
+    });
+    const done = { ...call, status: "completed" };
+    expect(toolCallItem(done, genericToolFacts(done))).not.toHaveProperty("failure");
+  });
+
+  it("names an image instead of showing its data", () => {
+    const data = "A".repeat(4096);
+    const image = { type: "content", content: { type: "image", data, mimeType: "image/png" } };
+    const attachments = [{ type: "file", mime: "image/png", url: `data:image/png;base64,${data}` }];
+    const read = record({ kind: "read", content: [image] });
+    expect(toolCallItem(read, genericToolFacts(read))).toMatchObject({
+      resultPreview: "[image/png, 3 KB]",
+    });
+    const attached = record({ kind: "read", rawOutput: { output: "ok", attachments } });
+    const item = toolCallItem(attached, genericToolFacts(attached));
+    expect(item.type === "tool_call" && item.resultPreview).toBe(
+      '{"output":"ok","attachments":[{"type":"file","mime":"image/png","url":"[image/png, 3 KB]"}]}',
+    );
+  });
+
   it("marks a diff that had to be cut", () => {
     const newText = "line\n".repeat(100_000);
     const call = record({ kind: "edit", content: [{ type: "diff", path: "big.txt", newText }] });
