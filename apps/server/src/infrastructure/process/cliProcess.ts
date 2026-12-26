@@ -1,10 +1,17 @@
-import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
+import {
+  spawn,
+  type ChildProcess,
+  type ChildProcessByStdio,
+  type SpawnOptions,
+} from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
 import { ProviderError } from "@chorus/core";
 
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 import { getLogger } from "@/lib/logger.js";
+
+import { launcherStart, launcherStartError } from "./jobLauncher.js";
 
 export interface SpawnCliOptions {
   command: string;
@@ -24,7 +31,10 @@ export interface CliExit {
 }
 
 export interface CliProcess {
-  /** -1 when the process could not be started. */
+  /**
+   * -1 when the process could not be started. Through the launcher this is the launcher's id, and
+   * it turns to -1 when the launcher finds that the file cannot be run.
+   */
   readonly pid: number;
   /** Stdout split on LF with a trailing CR removed; ends at EOF. Single consumer. */
   readonly lines: AsyncIterable<string>;
@@ -46,18 +56,37 @@ const TASKKILL_NOT_FOUND = 128;
 
 const log = getLogger("cliProcess");
 
-export function spawnCli(options: SpawnCliOptions): CliProcess {
+/**
+ * Starts a CLI. With `launcherPath` (native/uriel-launcher, Windows only) everything the CLI
+ * started ends with it when it crashes or this server dies; a missing launcher means a direct
+ * start.
+ */
+export function spawnCli(options: SpawnCliOptions, launcherPath: string | null = null): CliProcess {
+  return startThroughLauncher(options, launcherPath) ?? startDirectly(options);
+}
+
+function startThroughLauncher(
+  options: SpawnCliOptions,
+  launcherPath: string | null,
+): CliProcess | null {
+  const start = launcherStart(options, launcherPath);
+  if (start === null) return null;
+  try {
+    const child = spawn(start.file, start.args, { ...spawnOptions(options), argv0: start.argv0 });
+    if (child.pid !== undefined && hasPipes(child)) {
+      return new SpawnedCliProcess(child, options, true);
+    }
+    child.once("error", (error) => log.warn("could not start the launcher", { error }));
+  } catch (error) {
+    log.warn("could not start the launcher", { error });
+  }
+  return null;
+}
+
+function startDirectly(options: SpawnCliOptions): CliProcess {
   let child: ChildProcess;
   try {
-    child = spawn(options.command, options.args, {
-      cwd: options.cwd,
-      env: buildEnv(options.env, options.removeEnv),
-      stdio: ["pipe", "pipe", "pipe"],
-      shell: false,
-      windowsHide: true,
-      windowsVerbatimArguments: options.windowsVerbatimArguments,
-      detached: process.platform !== "win32",
-    });
+    child = spawn(options.command, options.args, spawnOptions(options));
   } catch (error) {
     return new UnstartedCliProcess(
       options.command,
@@ -67,7 +96,19 @@ export function spawnCli(options: SpawnCliOptions): CliProcess {
   if (!hasPipes(child)) {
     return new UnstartedCliProcess(options.command, awaitStartFailure(child, options.command));
   }
-  return new SpawnedCliProcess(child, options);
+  return new SpawnedCliProcess(child, options, false);
+}
+
+function spawnOptions(options: SpawnCliOptions): SpawnOptions {
+  return {
+    cwd: options.cwd,
+    env: buildEnv(options.env, options.removeEnv),
+    stdio: ["pipe", "pipe", "pipe"],
+    shell: false,
+    windowsHide: true,
+    windowsVerbatimArguments: options.windowsVerbatimArguments,
+    detached: process.platform !== "win32",
+  };
 }
 
 /** Kills `pid` and everything it started: taskkill /T /F on Windows, the process group elsewhere. */
@@ -223,7 +264,7 @@ class UnstartedCliProcess implements CliProcess {
 }
 
 class SpawnedCliProcess implements CliProcess {
-  readonly pid: number;
+  pid: number;
   readonly lines: AsyncIterable<string>;
   readonly exited: Promise<CliExit>;
 
@@ -241,6 +282,7 @@ class SpawnedCliProcess implements CliProcess {
   constructor(
     private readonly child: PipedChild,
     options: SpawnCliOptions,
+    private readonly launched: boolean,
   ) {
     this.pid = child.pid ?? -1;
     this.command = options.command;
@@ -376,6 +418,12 @@ class SpawnedCliProcess implements CliProcess {
     this.stdinClosed = true;
     this.finishLines();
     if (this.pid === -1) return;
+    const startError = this.launched ? launcherStartError(code) : null;
+    if (startError !== null) {
+      this.pid = -1;
+      this.rejectExit(startFailure(this.command, startError));
+      return;
+    }
     this.resolveExit({ code, signal });
   }
 
@@ -391,7 +439,8 @@ class SpawnedCliProcess implements CliProcess {
       timer = setTimeout(() => resolve(null), ms);
     });
     try {
-      return await Promise.race([this.exited, timeout]);
+      const exited = this.exited.catch(() => ({ code: null, signal: null }));
+      return await Promise.race([exited, timeout]);
     } finally {
       clearTimeout(timer);
     }

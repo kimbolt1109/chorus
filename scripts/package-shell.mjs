@@ -5,7 +5,8 @@
 //
 //   node/node.exe                 the Node that runs this script, copied (Node 24 only)
 //   server/index.js               apps/server bundled by esbuild (everything but node-pty)
-//   server/native/                win-console-helper.exe, when the .NET compiler built it
+//   server/native/                uriel-launcher.exe, which starts the agent CLIs, and
+//                                 win-console-helper.exe, when the .NET compiler built it
 //   web/                          apps/web/dist
 //   node_modules/node-pty/        package.json, lib/ (with shared/ and worker/), prebuilds/win32-x64
 //
@@ -28,7 +29,7 @@ const REQUIRED_NODE_MAJOR = 24;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const stageDir = join(root, "apps", "shell", "src-tauri", "resources");
 const webDist = join(root, "apps", "web", "dist");
-const helperBuilt = join(root, "apps", "server", "dist", "native", "win-console-helper.exe");
+const nativeBuilt = join(root, "apps", "server", "dist", "native");
 const serverRequire = createRequire(join(root, "apps", "server", "package.json"));
 const nodePtyDir = dirname(serverRequire.resolve("node-pty/package.json"));
 const nodePtyStage = join(stageDir, "node_modules", "node-pty");
@@ -43,6 +44,7 @@ const REQUIRE_BANNER =
 const REQUIRED_FILES = [
   ["node", "node.exe"],
   ["server", "index.js"],
+  ["server", "native", "uriel-launcher.exe"],
   ["web", "index.html"],
   ["node_modules", "node-pty", "package.json"],
   ["node_modules", "node-pty", "lib", "index.js"],
@@ -81,7 +83,7 @@ await build({
   external: ["node-pty", "bufferutil", "utf-8-validate"],
   banner: { js: REQUIRE_BANNER },
 });
-await addConsoleHelper();
+await addNativePrograms();
 
 step("Copying the web UI and node-pty");
 await cp(webDist, join(stageDir, "web"), { recursive: true });
@@ -155,17 +157,19 @@ async function copyNodeLicense() {
   );
 }
 
-/** Builds win-console-helper.exe (the universal terminal's keystroke injector) and stages it. */
-async function addConsoleHelper() {
+/** Builds and stages the launcher and the universal terminal's keystroke injector. */
+async function addNativePrograms() {
   execFileSync(process.execPath, [join(root, "scripts", "build-native.mjs")], { stdio: "inherit" });
-  if (!existsSync(helperBuilt)) {
+  await mkdir(join(stageDir, "server", "native"), { recursive: true });
+  for (const name of ["uriel-launcher.exe", "win-console-helper.exe"]) {
+    if (!existsSync(join(nativeBuilt, name))) continue;
+    await copyFile(join(nativeBuilt, name), join(stageDir, "server", "native", name));
+  }
+  if (!existsSync(join(stageDir, "server", "native", "win-console-helper.exe"))) {
     process.stdout.write(
       "  warning: win-console-helper.exe was not built (no .NET Framework compiler?); the universal terminal source will be unavailable.\n",
     );
-    return;
   }
-  await mkdir(join(stageDir, "server", "native"), { recursive: true });
-  await copyFile(helperBuilt, join(stageDir, "server", "native", "win-console-helper.exe"));
 }
 
 /** The environment the installed app must work in: system folders on PATH, and no Node. */

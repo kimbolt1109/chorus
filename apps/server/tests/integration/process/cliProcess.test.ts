@@ -12,6 +12,7 @@ import {
   type SpawnCliOptions,
 } from "@/infrastructure/process/cliProcess.js";
 
+import { builtLauncher } from "@tests/support/launcher.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -39,16 +40,16 @@ process.stdout.write(grandchild.pid + '\\n');
 setInterval(() => {}, 1000);
 `;
 
+/** Everything here must hold whether the CLI is started directly or through the launcher. */
+const STARTS: Array<[string, string | null]> = [["directly", null]];
+if (builtLauncher !== null) STARTS.push(["through the launcher", builtLauncher]);
+
 let workDir: string;
+let launcher: string | null = null;
 const started: CliProcess[] = [];
 
 function start(source: string, overrides: Partial<SpawnCliOptions> = {}): CliProcess {
-  const proc = spawnCli({
-    ...nodeScript(source),
-    cwd: workDir,
-    env: {},
-    ...overrides,
-  });
+  const proc = spawnCli({ ...nodeScript(source), cwd: workDir, env: {}, ...overrides }, launcher);
   started.push(proc);
   return proc;
 }
@@ -96,9 +97,14 @@ afterEach(async () => {
     if (proc.pid > 0 && isAlive(proc.pid)) await killTree(proc.pid);
   }
   rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  launcher = null;
 });
 
-describe("spawnCli", () => {
+describe.each(STARTS)("spawnCli, started %s", (_how, launcherPath) => {
+  beforeEach(() => {
+    launcher = launcherPath;
+  });
+
   it("echoes a written line back on stdout and exits 0 once stdin closes", async () => {
     const proc = start(ECHO_LINES);
     expect(proc.pid).toBeGreaterThan(0);
@@ -165,6 +171,25 @@ describe("spawnCli", () => {
     expect(realpathSync(line ?? "")).toBe(realpathSync(workDir));
   });
 
+  it("passes every argument on unchanged", async () => {
+    const args = [
+      "a b",
+      'q"uo"te',
+      "back\\slash\\",
+      'end \\\\"x',
+      "한글 😀",
+      "",
+      "%PATH% ^ & | < >",
+      "-x",
+    ];
+    const script = nodeScript(
+      "process.stdout.write(JSON.stringify(process.argv.slice(1)) + '\\n');",
+    );
+    const proc = start("", { command: script.command, args: [...script.args, "--", ...args] });
+    const [line] = await collect(proc.lines);
+    expect(JSON.parse(line ?? "null")).toEqual(args);
+  });
+
   it("reports the exit code of a process that fails", async () => {
     const proc = start("process.exit(7);");
     expect(await proc.exited).toEqual({ code: 7, signal: null });
@@ -173,7 +198,7 @@ describe("spawnCli", () => {
 
   it("rejects exited with a transport error when the executable is missing", async () => {
     const missing = join(workDir, "no-such-cli.exe");
-    const proc = spawnCli({ command: missing, args: [], cwd: workDir, env: {} });
+    const proc = spawnCli({ command: missing, args: [], cwd: workDir, env: {} }, launcher);
     started.push(proc);
     expect(proc.pid).toBe(-1);
     const error = await rejection(proc.exited);
@@ -193,7 +218,7 @@ describe("spawnCli", () => {
     async () => {
       const shim = join(workDir, "tool.cmd");
       writeFileSync(shim, "@echo off\r\n");
-      const proc = spawnCli({ command: shim, args: [], cwd: workDir, env: {} });
+      const proc = spawnCli({ command: shim, args: [], cwd: workDir, env: {} }, launcher);
       expect(proc.pid).toBe(-1);
       expect(await rejection(proc.exited)).toMatchObject({
         failure: {
@@ -206,7 +231,10 @@ describe("spawnCli", () => {
   );
 
   it("throws a transport error when writing after the process failed to start", async () => {
-    const proc = spawnCli({ command: join(workDir, "none.exe"), args: [], cwd: workDir, env: {} });
+    const proc = spawnCli(
+      { command: join(workDir, "none.exe"), args: [], cwd: workDir, env: {} },
+      launcher,
+    );
     await rejection(proc.exited);
     expect(() => proc.write("x")).toThrow(ProviderError);
     expect(await proc.terminate()).toEqual({ code: null, signal: null });
@@ -254,7 +282,11 @@ describe("spawnCli", () => {
   });
 });
 
-describe("terminate", () => {
+describe.each(STARTS)("terminate, started %s", (_how, launcherPath) => {
+  beforeEach(() => {
+    launcher = launcherPath;
+  });
+
   it("returns the exit without killing when the process leaves on stdin close", async () => {
     const proc = start(ECHO_LINES);
     const began = Date.now();

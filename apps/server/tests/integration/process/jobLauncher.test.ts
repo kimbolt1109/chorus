@@ -1,0 +1,147 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+import { ProviderError } from "@chorus/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { killTree, spawnCli } from "@/infrastructure/process/cliProcess.js";
+import { launcherStart } from "@/infrastructure/process/jobLauncher.js";
+
+import { builtLauncher } from "@tests/support/launcher.js";
+import { nodeScript } from "@tests/support/nodeScript.js";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+/** Starts a helper that no longer hangs on its parent, prints its id, then does `next`. */
+function leavesHelper(next: string): string {
+  return `
+    const { spawn } = require('node:child_process');
+    const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });
+    helper.unref();
+    process.stdout.write(helper.pid + '\\n');
+    ${next}
+  `;
+}
+
+const CRASH = "process.exit(9);";
+const WAIT_FOR_EOF = "process.stdin.resume().on('end', () => process.exit(0));";
+const IGNORE_EOF = "setInterval(() => {}, 1000);";
+
+let workDir: string;
+const helpers: number[] = [];
+
+function start(source: string) {
+  return spawnCli({ ...nodeScript(source), cwd: workDir, env: {} }, builtLauncher);
+}
+
+async function helperOf(lines: AsyncIterable<string>): Promise<number> {
+  for await (const line of lines) {
+    const pid = Number(line);
+    helpers.push(pid);
+    return pid;
+  }
+  throw new Error("the program printed no helper id");
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function expectGone(pid: number): Promise<void> {
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 5000, interval: 25 });
+}
+
+beforeEach(() => {
+  workDir = mkdtempSync(join(tmpdir(), "chorus-launcher-"));
+});
+
+afterEach(async () => {
+  for (const pid of helpers.splice(0)) if (isAlive(pid)) await killTree(pid);
+  rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+describe.runIf(builtLauncher !== null)("a CLI started through the launcher", () => {
+  it("takes its helpers with it when it dies by itself", async () => {
+    const proc = start(leavesHelper(CRASH));
+    const helper = await helperOf(proc.lines);
+    expect(await proc.exited).toEqual({ code: 9, signal: null });
+    await expectGone(helper);
+  });
+
+  it("takes its helpers with it when it has to be killed", async () => {
+    const proc = start(leavesHelper(IGNORE_EOF));
+    const helper = await helperOf(proc.lines);
+    await proc.terminate(200);
+    await expectGone(helper);
+  });
+
+  it("leaves a process that was meant to stay when it ends in order", async () => {
+    const proc = start(leavesHelper(WAIT_FOR_EOF));
+    const helper = await helperOf(proc.lines);
+    expect(await proc.terminate()).toEqual({ code: 0, signal: null });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(isAlive(helper)).toBe(true);
+  });
+
+  it("ends with its helpers when the server is killed", async () => {
+    const program = nodeScript(leavesHelper(IGNORE_EOF));
+    const launched = launcherStart(program, builtLauncher);
+    const server = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const [file, argv0, ...args] = JSON.parse(process.argv[1]);
+         const child = require('node:child_process').spawn(file, args, { argv0, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+         process.stdout.write(child.pid + '\\n');
+         child.stdout.pipe(process.stdout);`,
+        JSON.stringify([launched?.file, launched?.argv0, ...(launched?.args ?? [])]),
+      ],
+      { cwd: workDir, stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
+    );
+    const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
+    const launcherPid = Number((await lines.next()).value);
+    const helper = Number((await lines.next()).value);
+    helpers.push(launcherPid, helper);
+    expect(isAlive(launcherPid) && isAlive(helper)).toBe(true);
+
+    server.kill();
+    await once(server, "exit");
+    await expectGone(launcherPid);
+    await expectGone(helper);
+  });
+
+  it("reports a file that is not a program as the failed start a direct start reports", async () => {
+    const command = join(workDir, "broken.exe");
+    writeFileSync(command, "");
+    const options = { command, args: [], cwd: workDir, env: {} };
+    const failure = {
+      class: "transport_error",
+      retryable: false,
+      message: `could not start ${command}: EFTYPE`,
+    };
+    for (const launcher of [null, builtLauncher]) {
+      const proc = spawnCli(options, launcher);
+      const error: unknown = await proc.exited.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ProviderError);
+      expect(error).toMatchObject({ failure });
+      expect(proc.pid).toBe(-1);
+      expect(await proc.terminate()).toEqual({ code: null, signal: null });
+    }
+  });
+
+  it("starts the CLI directly when the launcher itself cannot be started", async () => {
+    const launcher = join(workDir, "uriel-launcher.exe");
+    writeFileSync(launcher, "");
+    const proc = spawnCli({ ...nodeScript("process.exit(4);"), cwd: workDir, env: {} }, launcher);
+    expect(await proc.exited).toEqual({ code: 4, signal: null });
+  });
+});

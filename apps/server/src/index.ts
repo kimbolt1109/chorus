@@ -84,7 +84,7 @@ import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler
 import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
-import { spawnCli } from "@/infrastructure/process/cliProcess.js";
+import { spawnCli, type SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { systemMemory } from "@/infrastructure/process/systemMemory.js";
 import {
@@ -676,7 +676,7 @@ function createTerminalConsoles(
   const unavailable = new Set<"orca" | "universal">();
   return new CompositeTerminalAdapter(
     new OrcaTerminalAdapter(resolveOrcaCliPath(env)),
-    new UniversalTerminalAdapter({ helperPath: nativeHelperPath() }),
+    new UniversalTerminalAdapter({ helperPath: nativeProgram("win-console-helper.exe") }),
     {
       onError: (source, error) => {
         if (unavailable.has(source)) return;
@@ -690,11 +690,11 @@ function createTerminalConsoles(
   );
 }
 
-/** `scripts/build-native.mjs` puts the helper in `apps/server/dist/native`, beside the bundle. */
-function nativeHelperPath(): string {
+/** `scripts/build-native.mjs` puts these in `apps/server/dist/native`, beside the bundle. */
+function nativeProgram(name: "win-console-helper.exe" | "uriel-launcher.exe"): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const distDir = basename(here) === "src" ? join(here, "..", "dist") : here;
-  return join(distDir, "native", "win-console-helper.exe");
+  return join(distDir, "native", name);
 }
 
 function createAdapterDepsFactory(
@@ -704,13 +704,14 @@ function createAdapterDepsFactory(
   override?: AdapterFactory,
 ): AdapterFactory {
   if (override !== undefined) return override;
+  const launcherPath = nativeProgram("uriel-launcher.exe");
   return (profile) => {
     const deps = {
       env,
       dataDir,
       clock: () => new Date().toISOString(),
       newId: () => randomUUID(),
-      spawn: spawnCli,
+      spawn: (options: SpawnCliOptions) => spawnCli(options, launcherPath),
       logger,
     };
     switch (profile.kind) {
