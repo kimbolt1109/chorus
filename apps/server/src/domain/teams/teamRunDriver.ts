@@ -537,6 +537,8 @@ export class TeamRunDriver {
     if (opts.removeWorktrees && run !== null) {
       // Until its last turn has ended, a folder may still be written to.
       await this.pool.waitForIdle();
+      // A skip or retry looks after its task's folder itself.
+      await this.deps.claims.released(run.id);
       const project = this.deps.store.getProject(run.projectId);
       if (project !== null) await this.pool.cleanupFailedRun(run, project.path);
     }

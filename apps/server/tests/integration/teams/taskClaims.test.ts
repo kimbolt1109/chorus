@@ -1,11 +1,17 @@
 import { ConflictError, type TeamTaskStatus } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TaskClaims } from "@/domain/teams/taskClaims.js";
+import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
+import { TeamPersistence } from "@/domain/teams/teamPersistence.js";
+import { TeamRunDriver } from "@/domain/teams/teamRunDriver.js";
+import { aTeamRun, aTeamTask } from "@tests/support/entities.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { ALPHA, failed, result, startRun, WAIT_MS, write } from "./retryRig.js";
 import {
   cleanupTeamHarnesses,
+  CODEX_REF,
   createTeamHarness,
   defaultTeamOptions,
   fencedBlock,
@@ -99,6 +105,62 @@ const until = (status: TeamTaskStatus) => async (current: () => TeamTaskStatus) 
   while (current() !== status && Date.now() < end) await sleep(20);
 };
 
+describe("the scheduler", () => {
+  it("does not start a task that is being changed, and starts it afterwards", async () => {
+    const harness = createTeamHarness({
+      script: (turn) => {
+        write(turn, `${turn.thread.team?.taskId}.txt`);
+        return result();
+      },
+    });
+    const { git, rig, project, worktreesDir, threads, providers, bridge } = harness;
+    const ready = (id: string) => {
+      const planned = { ...aTeamTask().planned, id, area: [`${id}.txt`] };
+      return aTeamTask({ runId: "run-1", id, status: "ready", planned });
+    };
+    rig.unitOfWork.run((tx) => {
+      tx.putTeamRun(
+        aTeamRun({
+          id: "run-1",
+          projectId: project.id,
+          options: defaultTeamOptions({ reviewersPerTask: 0 }),
+          baseRef: harness.repo.git("rev-parse", "HEAD"),
+          integrationBranch: "chorus/team/run-1",
+        }),
+      );
+      tx.putTeamTask(ready("claimed"));
+      tx.putTeamTask(ready("free"));
+    });
+    const claims = new TaskClaims();
+    const shared = { git, threads, providers, worktreesDir, checkRunner: { run: vi.fn() } };
+    const driver = new TeamRunDriver({
+      ...shared,
+      runId: "run-1",
+      store: rig.store,
+      persistence: new TeamPersistence(rig.store, rig.unitOfWork),
+      bridge,
+      integration: new TeamIntegration(shared),
+      claims,
+      bridgeBaseUrl: () => null,
+      getGlobalActiveSessions: () => ({}),
+    });
+    const merged = (id: string) =>
+      harness.waitForTask("run-1", id, (task) => task.status === "merged", WAIT_MS);
+    const started = () => harness.turns.map((turn) => turn.thread.team?.taskId);
+
+    await claims.hold("run-1", "claimed", async () => {
+      driver.startRunning();
+      await merged("free");
+    });
+    expect(started()).toEqual(["free"]);
+
+    driver.kickScheduler();
+    await merged("claimed");
+    expect(started()).toEqual(["free", "claimed"]);
+    await driver.stop();
+  });
+});
+
 describe("two people changing one task", () => {
   it.each([0, 40])(
     "starts one worker for two retries %i ms apart and refuses the second",
@@ -142,6 +204,51 @@ describe("two people changing one task", () => {
       expect(files).toContain(rig.waiting === "one" ? "two.txt" : "one.txt");
     },
   );
+
+  it("says once what became of the files when skipping the only task ends the run", async () => {
+    const started = await oneFailedTask();
+    const { git, service, waitForRun } = started.harness;
+    const { createCheckpoint } = git;
+    // Copying the task's files takes until the failed run has looked at its folders, or 3 s.
+    git.createCheckpoint = async (...args) => {
+      const end = Date.now() + 3_000;
+      while (!started.messages().includes("stays") && Date.now() < end) await sleep(20);
+      return createCheckpoint(...args);
+    };
+
+    await service.skipTask({ runId: started.run.id, taskId: "alpha" });
+    await waitForRun(started.run.id, (run) => run.status === "failed", WAIT_MS);
+    await service.shutdown();
+
+    const said = started
+      .messages()
+      .split("\n")
+      .filter((line) => line.includes("alpha.txt"));
+    expect(said).toEqual([expect.stringMatching(/are kept in commit [0-9a-f]{12}/)]);
+  });
+
+  it("does not give a task to someone else while it is being retried", async () => {
+    const started = await oneFailedTask();
+    const { git, service } = started.harness;
+    const { listWorktrees } = git;
+    const retrying = gate();
+    const goOn = gate();
+    git.listWorktrees = async (repo) => {
+      git.listWorktrees = listWorktrees;
+      retrying.open();
+      await goOn.opened;
+      return listWorktrees(repo);
+    };
+    const assign = () =>
+      service.assign({ runId: started.run.id, taskId: "alpha", assignee: CODEX_REF });
+
+    const retry = started.retry();
+    await retrying.opened;
+    await expect(assign()).rejects.toThrow("This task is already being changed");
+    goOn.open();
+    await retry;
+    await started.settle();
+  });
 
   it("leaves nothing to run when the run is cancelled during a retry", async () => {
     const started = await oneFailedTask();
