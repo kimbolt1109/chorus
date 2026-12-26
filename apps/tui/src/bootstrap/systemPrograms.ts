@@ -67,18 +67,30 @@ export function findProgram(
   return null;
 }
 
+export interface ConsoleProgram {
+  readonly file: string;
+  readonly shell: string | false;
+  /** The environment to start it with. */
+  readonly env: NodeJS.ProcessEnv;
+}
+
 /**
  * How to start a program that takes over the console. On Windows it may be a .cmd file, which only
- * cmd.exe can run. Throws when it is not installed.
+ * cmd.exe can run and which may start another program by its bare name, as npm's do with `node`. The
+ * variable makes cmd.exe leave the current folder out when it looks for that one. The program
+ * inherits it, so it is not set for a plain .exe. Throws when the program is not installed.
  */
 export function consoleProgram(
   command: string,
   env: NodeJS.ProcessEnv,
   deps: FindProgramDeps = {},
-): { readonly file: string; readonly shell: string | false } {
+): ConsoleProgram {
   const program = findProgram(command, env, deps);
   if (program === null) throw new Error(`${command} was not found on PATH.`);
-  return (deps.platform ?? process.platform) === "win32"
-    ? { file: `"${program}"`, shell: systemProgram("cmd", env) }
-    : { file: program, shell: false };
+  if ((deps.platform ?? process.platform) !== "win32") return { file: program, shell: false, env };
+  return {
+    file: `"${program}"`,
+    shell: systemProgram("cmd", env),
+    env: /\.(exe|com)$/i.test(program) ? env : { ...env, NoDefaultCurrentDirectoryInExePath: "1" },
+  };
 }

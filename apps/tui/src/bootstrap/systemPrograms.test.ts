@@ -1,7 +1,7 @@
 import { win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { findProgram, isInstalled, systemProgram } from "./systemPrograms.js";
+import { consoleProgram, findProgram, isInstalled, systemProgram } from "./systemPrograms.js";
 
 describe("systemProgram", () => {
   it("names the program by its full path, whatever the case of the variable", () => {
@@ -67,5 +67,36 @@ describe("isInstalled", () => {
 
   it("does not count a link whose program is gone", () => {
     expect(isInstalled("C:\\npm\\codex.exe", refusing("ENOENT"))).toBe(false);
+  });
+});
+
+describe("consoleProgram", () => {
+  const env = { SystemRoot: "C:\\Windows", PATH: "C:\\npm", PATHEXT: ".EXE;.CMD" };
+  const on = (file: string) => ({
+    platform: "win32" as const,
+    exists: (path: string) => path === file,
+  });
+
+  it("keeps cmd.exe out of the current folder while it runs a .cmd file", () => {
+    expect(consoleProgram("codex", env, on("C:\\npm\\codex.cmd"))).toEqual({
+      file: '"C:\\npm\\codex.cmd"',
+      shell: "C:\\Windows\\System32\\cmd.exe",
+      env: { ...env, NoDefaultCurrentDirectoryInExePath: "1" },
+    });
+  });
+
+  it("leaves the environment of a plain .exe alone, and everything outside Windows", () => {
+    expect(consoleProgram("codex", env, on("C:\\npm\\codex.exe")).env).toBe(env);
+    expect(consoleProgram("codex", env, { platform: "linux" })).toEqual({
+      file: "codex",
+      shell: false,
+      env,
+    });
+  });
+
+  it("refuses a program that is not installed", () => {
+    expect(() => consoleProgram("codex", env, on("codex.cmd"))).toThrow(
+      "codex was not found on PATH.",
+    );
   });
 });

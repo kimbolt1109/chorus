@@ -462,10 +462,11 @@ describe("attachTui", () => {
     });
 
     expect(beforeSpawn).toHaveBeenCalledTimes(1);
+    const env = isWindows ? { PATH: bin, NoDefaultCurrentDirectoryInExePath: "1" } : { PATH: bin };
     expect(spawnFn).toHaveBeenCalledWith(
       isWindows ? `"${join(bin, "opencode.cmd")}"` : "opencode",
       ["--cwd", "."],
-      expect.objectContaining({ stdio: "inherit", env: { PATH: bin } }),
+      expect.objectContaining({ stdio: "inherit", env }),
     );
 
     child.emit("exit", 0, null);

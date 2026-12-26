@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 
 import { consoleProgram } from "@/bootstrap/systemPrograms.js";
 import { withoutInterrupts } from "@/terminalAttach.js";
@@ -36,7 +36,8 @@ export async function editInEditor(
   spawnFn: typeof spawn = spawn,
 ): Promise<string | null> {
   const editor = editorCommand(env);
-  const program = consoleProgram(editor.command, env);
+  const isPath = /[\\/]/.test(editor.command);
+  const program = consoleProgram(isPath ? resolve(editor.command) : editor.command, env);
   const dir = mkdtempSync(join(tmpdir(), "uriel-edit-"));
   const file = join(dir, basename(title).replace(/[^\w.-]/g, "_") || "note.md");
   try {
@@ -47,6 +48,10 @@ export async function editInEditor(
           const child = spawnFn(program.file, [...editor.args, file], {
             stdio: "inherit",
             shell: program.shell,
+            // An editor's .cmd file may start another program by name, and Windows would look for it
+            // in the current folder first. `program.env` prevents that too, but an editor with a
+            // window keeps its environment, and hands it to its own terminals, long after this edit.
+            ...(process.platform === "win32" ? { cwd: homedir() } : {}),
           });
           child.once("exit", (exitCode) => resolve(exitCode));
           child.once("error", (error) => {

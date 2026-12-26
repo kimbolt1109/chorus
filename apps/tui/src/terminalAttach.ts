@@ -36,7 +36,7 @@ export async function attachTui(
   options: AttachTuiOptions,
 ): Promise<AttachTuiResult> {
   const spawnFn = options.spawnFn ?? spawn;
-  const { file, shell } = consoleProgram(command, options.env);
+  const { file, shell, env } = consoleProgram(command, options.env);
   options.beforeSpawn?.();
   try {
     return await withoutInterrupts(
@@ -44,7 +44,7 @@ export async function attachTui(
         new Promise<AttachTuiResult>((resolve, reject) => {
           const child = spawnFn(file, [...args], {
             stdio: "inherit",
-            env: options.env,
+            env,
             ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
             shell,
           });

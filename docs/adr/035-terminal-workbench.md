@@ -35,8 +35,12 @@ how the screen is drawn.
   any origin. The server is the one beside the client, or the one `APP_SERVER_ENTRY` names; it was
   once searched for from the current folder upwards. The server runs in its data folder, because
   Windows looks for programs in the current folder first, and the terminal names every program it
-  starts by its full path for the same reason. The folder still reaches the server as the project
-  to open.
+  starts by its full path for the same reason. That is not enough for a `.cmd` file, because npm's
+  start `node` by its bare name. An attached tool that is one therefore runs with
+  `NoDefaultCurrentDirectoryInExePath=1`, which it hands on: inside it, cmd.exe needs `.\build.cmd`
+  for a script in the project folder. The editor starts in the home folder instead, because a window
+  opened that way would keep the variable. The folder still reaches the server as the project to
+  open.
 - **The renderer stays dependency free.** A frame is an array of rows already fitted to the terminal
   width; the painter writes only the rows that changed since the last frame, using the existing
   `ui/ansi.ts` cursor and erase sequences. The alternative — adding a React or component TUI
