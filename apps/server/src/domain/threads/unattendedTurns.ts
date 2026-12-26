@@ -1,7 +1,13 @@
 import type { AdapterEvent, ProviderSession, TurnItem } from "@chorus/core";
 
 import type { ThreadRuntime } from "./threadSessionRunner.js";
-import { keepReplySoFar, type ActiveTurn, type TerminalSignal } from "./threadTurnEvents.js";
+import { settleOpenItems } from "./threadRecovery.js";
+import {
+  keepReplySoFar,
+  type ActiveTurn,
+  type TerminalSignal,
+  type TurnEventContext,
+} from "./threadTurnEvents.js";
 
 /** How long a held team turn waits for the CLI to take up what its agents found. */
 export const WAKE_GRACE_MS = 15_000;
@@ -109,4 +115,14 @@ export function keepWithItsRun(
   if (owner === active?.runId) return false;
   runtime.paragraphBuffer.push(owner, item);
   return true;
+}
+
+/** The session of these runs' agents has ended, so nothing they still had open goes on. */
+export function endAgentWork(ctx: TurnEventContext, runIds: ReadonlySet<string>): void {
+  if (runIds.size === 0) return;
+  // A snapshot written later than this would show the item as running again.
+  ctx.paragraphBuffer.flushAll();
+  ctx.unitOfWork.run((tx) => {
+    for (const runId of runIds) settleOpenItems(tx, ctx.threadId, runId, "interrupted");
+  });
 }

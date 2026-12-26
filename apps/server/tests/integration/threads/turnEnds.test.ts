@@ -283,6 +283,34 @@ describe("every turn ends or is shown", () => {
     expect(rig.store.getThread(threadId)?.status).toBe("idle");
   });
 
+  it("keeps the newest output of an agent's command when the session closes, and ends it", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId, runId } = await soloTurn(rig, cli, projectId);
+    cli.emit(subagent("running"), pending(1), done());
+    await until(() => rig.store.getRun(runId)?.status === "completed");
+    const command = (outputPreview: string): AdapterEvent => ({
+      type: "item.updated",
+      item: {
+        id: "build",
+        type: "command",
+        status: "running",
+        command: "pnpm build",
+        outputPreview,
+        outputTruncated: false,
+        parentItemId: "agent-1",
+      },
+    });
+    cli.emit(command("one line"), command("one line, two lines"));
+    await settle();
+
+    await rig.threads.closeThreadSession(threadId);
+
+    expect(itemsOf(rig, runId)).toMatchObject([
+      { id: "agent-1", status: "interrupted" },
+      { id: "build", status: "interrupted", outputPreview: "one line, two lines" },
+    ]);
+  });
+
   it("queues a message behind a turn the CLI started, without closing the session", async () => {
     const { rig, cli, projectId } = await setUp();
     const { threadId, runId } = await soloTurn(rig, cli, projectId);

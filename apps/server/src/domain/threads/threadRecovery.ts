@@ -22,6 +22,8 @@ const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
 ]);
 const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(["queued", "running", "waiting"]);
 const RUN_PAGE_SIZE = 200;
+/** Background agents outlive their turn by hours, not days. Older runs are not read at startup. */
+const AGENT_WORK_MS = 24 * 60 * 60_000;
 
 const SERVER_RESTART_FAILURE: Failure = {
   class: "transport_error",
@@ -144,10 +146,18 @@ export function recoverThreadsOnStartup(
   clock: () => string,
 ): void {
   const threads = store.listThreads({ includeArchived: true });
+  const lastUsedMs = Math.max(...threads.map((thread) => Date.parse(thread.updatedAt)));
   for (const thread of threads) {
-    const runs = listAllRunsAscending(store, thread.id).filter((run) =>
-      ACTIVE_RUN_STATUSES.has(run.status),
+    const allRuns = listAllRunsAscending(store, thread.id);
+    const runs = allRuns.filter((run) => ACTIVE_RUN_STATUSES.has(run.status));
+    const lately = allRuns.filter(
+      (run) => run.endedAt !== null && Date.parse(run.endedAt) >= lastUsedMs - AGENT_WORK_MS,
     );
+    if (lately.length > 0) {
+      unitOfWork.run((tx) => {
+        for (const run of lately) settleOpenItems(tx, thread.id, run.id, "interrupted");
+      });
+    }
     const openRequests = store.listRequests(thread.id, { status: "open" });
     const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;

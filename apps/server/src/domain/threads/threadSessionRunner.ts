@@ -41,6 +41,7 @@ import {
   type TurnEventContext,
 } from "./threadTurnEvents.js";
 import {
+  endAgentWork,
   followAgents,
   holdTeamTurn,
   isSelfStartedTurn,
@@ -540,6 +541,7 @@ export class ThreadSessionRunner {
   ): Promise<void> {
     let streamError: unknown;
     const asked = new Set<string>();
+    const { itemRuns } = runtime;
     try {
       for await (const event of session.events) {
         if (runtime.deleted || runtime.session !== session) break;
@@ -635,6 +637,9 @@ export class ThreadSessionRunner {
           settleActiveTurn(ctx, turn, { status: "failed", failure, tokens: null });
         }
         releaseTurn(runtime, turn);
+      }
+      if (!runtime.deleted) {
+        endAgentWork(this.eventContext(runtime, sessionProfileId), new Set(itemRuns.values()));
       }
       if (unfinished.length > 0) {
         void session.close().catch(() => undefined);
@@ -759,7 +764,7 @@ export async function interruptLiveSession(session: ProviderSession): Promise<vo
 function detachSession(runtime: ThreadRuntime): void {
   runtime.backgroundPending = 0;
   runtime.backgroundAgents = 0;
-  runtime.itemRuns.clear();
+  runtime.itemRuns = new Map();
   runtime.session = null;
   runtime.sessionProfileId = null;
   runtime.sessionCwd = null;

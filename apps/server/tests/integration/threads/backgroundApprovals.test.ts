@@ -209,14 +209,41 @@ describe("approvals of Claude's background agents", () => {
     await rig.waitFor(() => status() === "idle");
   });
 
-  it("cancels the approval when the session behind it closes", async () => {
-    const { rig, threadId, status, request, ...act } = await setUp();
-    await act.endMainTurn();
-    await act.ask();
+  const endings = {
+    "is closed": ({ rig, threadId }) => rig.threads.closeThreadSession(threadId),
+    "is shut down with the server": ({ rig }) => rig.threads.shutdown(),
+    "ends by itself": ({ cli }) => cli.terminate(),
+  } satisfies Record<string, (thread: Awaited<ReturnType<typeof setUp>>) => Promise<unknown>>;
 
-    await rig.threads.closeThreadSession(threadId);
+  for (const [how, end] of Object.entries(endings)) {
+    it(`cancels the approval and ends the agent's work when the session ${how}`, async () => {
+      const thread = await setUp();
+      const { rig, status, runs, request, item } = thread;
+      await thread.endMainTurn();
+      await thread.ask();
 
-    expect(request()?.status).toBe("cancelled");
-    expect(status()).toBe("idle");
-  });
+      await end(thread);
+      await rig.waitFor(() => request()?.status === "cancelled");
+
+      expect(status()).toBe("idle");
+      expect(item("write-1")?.status).toBe("interrupted");
+      expect(item(AGENT)?.status).toBe("interrupted");
+      expect(runs()[0]?.status).toBe("completed");
+    });
+  }
+
+  for (const asking of [true, false]) {
+    it(`ends the work of an agent ${asking ? "that was asking" : "that was not asking"} when the server was killed`, async () => {
+      const { rig, status, runs, item, ...act } = await setUp();
+      await act.endMainTurn();
+      if (asking) await act.ask();
+
+      rig.threads.recoverOnStartup();
+
+      expect(item(AGENT)?.status).toBe("interrupted");
+      expect(item("write-1")?.status).toBe(asking ? "interrupted" : undefined);
+      expect(status()).toBe(asking ? "stopped" : "idle");
+      expect(runs()[0]?.status).toBe("completed");
+    });
+  }
 });
