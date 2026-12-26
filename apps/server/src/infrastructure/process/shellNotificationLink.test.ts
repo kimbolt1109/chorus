@@ -1,4 +1,4 @@
-import type { ShellEvent, ShellSnapshot, Thread } from "@chorus/core";
+import type { AutomationSnapshot, ShellEvent, ShellSnapshot, Thread } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StreamKey } from "@/domain/persistence/store.js";
@@ -9,39 +9,57 @@ import {
 } from "@/infrastructure/process/shellNotificationLink.js";
 import type { ShellOutbound } from "@/infrastructure/process/shellStdio.js";
 
-import { aThread } from "@tests/support/entities.js";
+import { aHumanQuestion, aThread } from "@tests/support/entities.js";
 import { recordingLogger, type LogEntry } from "@tests/support/loggers.js";
 
-interface FakeHub {
+/** What the link did with one of the streams. */
+interface FakeFeed {
   subscribed: Array<{ stream: StreamKey; afterSeq: number | null }>;
   unsubscribed: number;
   /** Delivers a frame to the sink the link last registered. */
   emit(frame: StreamFrame): void;
-  hub: ShellNotificationLinkOptions["hub"];
 }
 
-function fakeHub(): FakeHub {
-  let sink: StreamSink | null = null;
-  const fake: FakeHub = {
+function fakeHub(): {
+  shell: FakeFeed;
+  automation: FakeFeed;
+  hub: ShellNotificationLinkOptions["hub"];
+} {
+  const sinks = new Map<StreamKey, StreamSink>();
+  const fakeFeed = (stream: StreamKey): FakeFeed => ({
     subscribed: [],
     unsubscribed: 0,
     emit(frame) {
-      if (sink === null) throw new Error("nobody is subscribed");
+      const sink = sinks.get(stream);
+      if (sink === undefined) throw new Error("nobody is subscribed");
       sink.send(frame);
     },
+  });
+  const shell = fakeFeed("shell");
+  const automation = fakeFeed("automation");
+  return {
+    shell,
+    automation,
     hub: {
-      subscribe(stream, afterSeq, next) {
-        fake.subscribed.push({ stream, afterSeq });
-        sink = next;
+      subscribe(stream, afterSeq, sink) {
+        const feed = stream === "shell" ? shell : automation;
+        feed.subscribed.push({ stream, afterSeq });
+        sinks.set(stream, sink);
         return () => {
-          fake.unsubscribed += 1;
+          feed.unsubscribed += 1;
         };
       },
     },
   };
-  return fake;
 }
 
+const NO_AUTOMATION: AutomationSnapshot = {
+  workflows: [],
+  runs: [],
+  questions: [],
+  schedules: [],
+  deliveries: [],
+};
 const snapshot = (threads: Thread[] = []): StreamFrame => {
   const data: ShellSnapshot = { projects: [], threads, teamRuns: [], providers: [] };
   return { kind: "snapshot", seq: 0, data };
@@ -58,18 +76,21 @@ describe("connectShellNotifications", () => {
   let sent: ShellOutbound[];
   let logs: LogEntry[];
   let options: ShellNotificationLinkOptions;
-  let feed: FakeHub;
+  let feed: FakeFeed;
+  let automation: FakeFeed;
   let state: { focused: boolean; enabled: boolean };
 
   beforeEach(() => {
     vi.useFakeTimers();
     sent = [];
-    feed = fakeHub();
+    const fake = fakeHub();
+    feed = fake.shell;
+    automation = fake.automation;
     state = { focused: false, enabled: true };
     const recorded = recordingLogger();
     logs = recorded.entries;
     options = {
-      hub: feed.hub,
+      hub: fake.hub,
       shell: { send: (message) => sent.push(message) },
       isWindowFocused: () => state.focused,
       notificationsEnabled: () => state.enabled,
@@ -160,5 +181,44 @@ describe("connectShellNotifications", () => {
     feed.emit(waiting(1));
     expect(sent).toEqual([{ type: "chorus.busy", working: 0 }]);
     expect(feed.unsubscribed).toBeGreaterThanOrEqual(2);
+  });
+
+  it("tells the shell about a workflow question from the automation stream", () => {
+    const link = connectShellNotifications(options);
+    expect(automation.subscribed).toEqual([{ stream: "automation", afterSeq: null }]);
+    automation.emit({ kind: "snapshot", seq: 0, data: NO_AUTOMATION });
+
+    const question = aHumanQuestion({ id: "q", workflowName: "Release", title: "Ship it?" });
+    automation.emit({ kind: "event", seq: 1, event: { type: "question.upserted", question } });
+
+    expect(sent).toEqual([
+      {
+        type: "chorus.notify",
+        id: "workflow-question:q",
+        title: "Uriel — Approval needed",
+        body: "Release: Ship it?",
+        route: "/workflows",
+      },
+    ]);
+    link.close();
+    expect(automation.unsubscribed).toBe(1);
+  });
+
+  it("waits longer each time a stream fails to open, and starts over once it opened", () => {
+    connectShellNotifications(options);
+    const failAfter = (ms: number): number => {
+      automation.emit({ kind: "end", reason: "error" });
+      vi.advanceTimersByTime(ms);
+      return automation.subscribed.length;
+    };
+
+    expect(failAfter(1_000)).toBe(2);
+    expect(failAfter(1_000)).toBe(2);
+    vi.advanceTimersByTime(1_000);
+    expect(automation.subscribed).toHaveLength(3);
+
+    automation.emit({ kind: "snapshot", seq: 0, data: NO_AUTOMATION });
+    expect(failAfter(1_000)).toBe(4);
+    expect(feed.subscribed).toHaveLength(1);
   });
 });

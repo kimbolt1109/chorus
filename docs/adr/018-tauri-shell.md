@@ -49,6 +49,9 @@ Built today:
   shell is attached. They keep the Electron watcher's three cases (a thread waiting for the owner,
   a team plan ready, a team run ready for review) and add the one spec section 12.3 lists that
   Electron never had: a solo thread whose turn finished or failed.
+  Since 2026-12-26 they also read the automation stream: a workflow step that waits for the owner,
+  a failed workflow run and a scheduled prompt that could not be sent each notify once. A run that
+  an agent step paused does not, because that step's thread already did.
 - The `apps/shell` package: single instance, window memory, close to tray, the server-stopped box,
   no console window, the stdio link, and the notification display. Its spike measurements are in
   `docs/research/tauri-spike.md`.
