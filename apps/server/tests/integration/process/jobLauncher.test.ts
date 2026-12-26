@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -8,6 +9,7 @@ import { createInterface } from "node:readline";
 import { ProviderError } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { killTree, spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { launcherStart } from "@/infrastructure/process/jobLauncher.js";
 
@@ -66,7 +68,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const pid of helpers.splice(0)) if (isAlive(pid)) await killTree(pid);
-  rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // A process that was just killed may hold its folder for a moment longer.
+  await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe.runIf(builtLauncher !== null)("a CLI started through the launcher", () => {
@@ -143,5 +146,29 @@ describe.runIf(builtLauncher !== null)("a CLI started through the launcher", () 
     writeFileSync(launcher, "");
     const proc = spawnCli({ ...nodeScript("process.exit(4);"), cwd: workDir, env: {} }, launcher);
     expect(await proc.exited).toEqual({ code: 4, signal: null });
+  });
+});
+
+describe.runIf(builtLauncher !== null)("a check command run through the launcher", () => {
+  async function check(source: string) {
+    writeFileSync(join(workDir, "check.cjs"), source);
+    const runner = createCheckCommandRunner({ env: process.env, launcherPath: builtLauncher });
+    const result = await runner.run(workDir, `"${process.execPath}" check.cjs`);
+    const helper = Number(/^\d+/.exec(result.tail)?.[0]);
+    helpers.push(helper);
+    return { result, helper };
+  }
+
+  it("stops what a failed check left running", async () => {
+    const { result, helper } = await check(leavesHelper("process.exit(3);"));
+    expect(result).toMatchObject({ passed: false, exitCode: 3 });
+    await expectGone(helper);
+  });
+
+  it("leaves what a passed command started in the background", async () => {
+    const { result, helper } = await check(leavesHelper("process.exit(0);"));
+    expect(result).toMatchObject({ passed: true, exitCode: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(isAlive(helper)).toBe(true);
   });
 });

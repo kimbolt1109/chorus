@@ -280,7 +280,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
 
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
-  const checkRunner = createCheckCommandRunner({ env: config.env });
+  const checkRunner = createCheckCommandRunner({
+    env: config.env,
+    launcherPath: nativeProgram("uriel-launcher.exe"),
+  });
   const orchestration = new OrchestrationService({ store, providers });
   const teams = new TeamService({
     store,

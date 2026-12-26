@@ -1,4 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -96,7 +97,8 @@ afterEach(async () => {
   for (const proc of started.splice(0)) {
     if (proc.pid > 0 && isAlive(proc.pid)) await killTree(proc.pid);
   }
-  rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // A process that was just killed may hold its folder for a moment longer.
+  await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   launcher = null;
 });
 

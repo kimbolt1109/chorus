@@ -18,6 +18,8 @@ export interface CheckCommandRunnerDeps {
   terminateGraceMs?: number;
   /** Override platform for testing shell selection; defaults to process.platform. */
   platform?: NodeJS.Platform;
+  /** native/uriel-launcher: with it, a command that fails or is stopped leaves nothing running. */
+  launcherPath?: string | null;
 }
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -32,6 +34,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
   private readonly maxOutputBytes: number;
   private readonly terminateGraceMs: number;
   private readonly platform: NodeJS.Platform;
+  private readonly launcherPath: string | null;
 
   constructor(deps: CheckCommandRunnerDeps) {
     this.env = deps.env;
@@ -43,6 +46,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     );
     this.terminateGraceMs = deps.terminateGraceMs ?? DEFAULT_TERMINATE_GRACE_MS;
     this.platform = deps.platform ?? process.platform;
+    this.launcherPath = deps.launcherPath ?? null;
   }
 
   async run(
@@ -64,15 +68,18 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
 
     const effectiveEnv = options.env === undefined ? this.env : { ...this.env, ...options.env };
     const shell = resolveShell(this.platform, effectiveEnv, command);
-    const proc = spawnCli({
-      command: shell.command,
-      args: shell.args,
-      cwd,
-      env: effectiveEnv,
-      // One character more than is kept, so that a cut can be told from output that just fits.
-      stderrTailBytes: this.maxOutputBytes + 4,
-      windowsVerbatimArguments: shell.windowsVerbatimArguments,
-    });
+    const proc = spawnCli(
+      {
+        command: shell.command,
+        args: shell.args,
+        cwd,
+        env: effectiveEnv,
+        // One character more than is kept, so that a cut can be told from output that just fits.
+        stderrTailBytes: this.maxOutputBytes + 4,
+        windowsVerbatimArguments: shell.windowsVerbatimArguments,
+      },
+      this.launcherPath,
+    );
     proc.closeStdin();
 
     let timedOut = false;
