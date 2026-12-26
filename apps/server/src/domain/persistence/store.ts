@@ -91,6 +91,12 @@ export interface StoreReader {
   getRequest(threadId: string, requestId: string): RequestState | null;
   listRequests(threadId: string, filter: RequestFilter): RequestState[];
 
+  /** The items of one type in a run, in order. The others are not decoded, which is most of the cost. */
+  listItemsOfType<T extends TurnItem["type"]>(
+    runId: string,
+    type: T,
+  ): Array<Extract<TurnItem, { type: T }>>;
+
   getTeamRun(id: string): TeamRun | null;
   /** Newest first. */
   listTeamRuns(filter: TeamRunFilter): TeamRun[];

@@ -44,4 +44,11 @@ describe("what a handoff keeps of a thread", () => {
     expect(failing).toEqual([3, 3]);
     expect(longest).toBeLessThanOrEqual(17_500);
   });
+
+  it("reads everything that happened only in the newest turns, however long the thread is", () => {
+    const { store, thread } = generateHistory(100, 1);
+    const read = vi.spyOn(store, "listItems");
+    withThreadHandoff(store, thread, "run-now", { text: "continue", attachments: [] });
+    expect(read.mock.calls.flatMap(([runIds]) => runIds)).toHaveLength(20);
+  });
 });

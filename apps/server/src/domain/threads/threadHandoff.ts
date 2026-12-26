@@ -116,7 +116,7 @@ export interface HandoffOptions {
  * The new message itself is never cut; the conversation takes the room that is left.
  */
 export function withThreadHandoff(
-  store: Pick<Store, "getThread" | "listRuns" | "listItems">,
+  store: Pick<Store, "getThread" | "listRuns" | "listItems" | "listItemsOfType">,
   thread: Thread,
   currentRunId: string,
   input: TurnInput,
@@ -129,13 +129,13 @@ export function withThreadHandoff(
   const talk = new Map<string, HandoffMessage[]>();
   // One turn's items at a time: together, those of a long thread can take a lot of memory.
   for (const [age, run] of turns.slice(-STATE_RUN_LIMIT).toReversed().entries()) {
-    const items = store.listItems([run.id]).map(({ item }) => item);
     const filesStand = !past.undone.has(run.id) && !elsewhere.has(run.id);
     if (age < REPLY_RUN_LIMIT) {
+      const items = store.listItems([run.id]).map(({ item }) => item);
       talk.set(run.id, talkOf(run, items));
       state.read(run, items, filesStand);
     } else if (filesStand) {
-      state.readFiles(items);
+      state.readFiles(store.listItemsOfType(run.id, "file_change"));
     }
   }
   const messages = messagesOf(turns, talk, past.undone);

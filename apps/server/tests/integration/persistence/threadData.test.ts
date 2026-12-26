@@ -1,3 +1,4 @@
+import type { TurnItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -115,6 +116,27 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
         tx.putItem("thread-1", "run-2", anAssistantItem("b"));
       });
       expect(store.listItems(["run-2"]).map((entry) => entry.item.id)).toEqual(["b"]);
+    });
+
+    it("lists the items of one type in a run, whatever the others say", () => {
+      const edit = (id: string): TurnItem => ({
+        id,
+        type: "file_change",
+        status: "completed",
+        changes: [{ path: `${id}.ts`, kind: "modify" }],
+      });
+      const quoted = JSON.stringify(edit("quoted"));
+      write((tx) => {
+        tx.putItem("thread-1", "run-1", edit("first"));
+        tx.putItem("thread-1", "run-1", anAssistantItem("said", quoted));
+        tx.putItem("thread-1", "run-1", edit("second"));
+        tx.putItem("thread-1", "run-2", edit("elsewhere"));
+      });
+      expect(store.listItemsOfType("run-1", "file_change")).toEqual([
+        edit("first"),
+        edit("second"),
+      ]);
+      expect(store.listItemsOfType("run-1", "todo_list")).toEqual([]);
     });
   });
 

@@ -24,6 +24,7 @@ import {
   type TeamTask,
   type Thread,
   type ThreadItem,
+  type TurnItem,
   type WorkflowDefinition,
   type WorkflowRun,
 } from "@chorus/core";
@@ -168,6 +169,20 @@ export class SqliteReader {
       `SELECT thread_id || '/' || request_id AS id, payload_json FROM requests WHERE thread_id = ?${clause} ORDER BY rowid`,
       params,
     );
+  }
+
+  listItemsOfType<T extends TurnItem["type"]>(
+    runId: string,
+    type: T,
+  ): Array<Extract<TurnItem, { type: T }>> {
+    // Inside a text the quotes are escaped, so only a real key and its value match.
+    return this.findMany(
+      TurnItemSchema,
+      "items",
+      `SELECT run_id || '/' || item_id AS id, payload_json FROM items
+       WHERE run_id = ? AND instr(payload_json, ?) > 0 ORDER BY pos`,
+      [runId, `"type":${JSON.stringify(type)}`],
+    ).filter((item): item is Extract<TurnItem, { type: T }> => item.type === type);
   }
 
   getTeamRun(id: string): TeamRun | null {
