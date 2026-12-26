@@ -38,7 +38,8 @@ the running Uriel is never stopped.
       3 skipped (core 560, server 3,045, web 1,146, terminal 303).
 - [ ] Round 2: items 8-14.
 - [ ] Round 3
-- [ ] Research report in `docs/research/`
+- [x] Research report: `docs/research/harness-research-2026-12-26.md` (34 cited sentences judged
+      against their sources).
 
 ## Round 1
 
