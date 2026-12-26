@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
+import { sep } from "node:path";
 
-import type { RpcResult, Thread } from "@chorus/core";
+import type { Project, RpcResult, Thread } from "@chorus/core";
 
 import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -92,6 +93,8 @@ export class ThreadLeftovers {
       }
       // Once more: a thread can have been opened in it while git was looking.
       if (this.isUsedByAnother(worktree.path)) return null;
+      const opened = this.projectIn(worktree.path);
+      if (opened !== undefined) return kept(`The project "${opened.name}" uses it.`);
       await git.removeCleanWorktree(project.path, worktree.path);
       return null;
     } catch (error) {
@@ -109,5 +112,14 @@ export class ThreadLeftovers {
     return this.deps.store
       .listThreads({ includeArchived: true })
       .some((thread) => thread.worktree !== null && worktreePathKey(thread.worktree.path) === key);
+  }
+
+  /** Any folder can be a project, and starting `uriel` in one makes it one. */
+  private projectIn(path: string): Project | undefined {
+    const key = worktreePathKey(path);
+    return this.deps.store.listProjects().find((project) => {
+      const other = worktreePathKey(project.path);
+      return other === key || other.startsWith(`${key}${sep}`);
+    });
   }
 }

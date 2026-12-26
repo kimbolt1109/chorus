@@ -146,6 +146,26 @@ describe("what a deleted thread leaves behind", () => {
     expect(existsSync(pathOf(parent))).toBe(false);
   });
 
+  it.each([
+    ["the worktree itself", ""],
+    ["a folder in it", "packages/app"],
+  ])("keeps a worktree when %s is a project of its own", async (_, folder) => {
+    const thread = await threadWithTurn();
+    const own = repoAt(pathOf(thread));
+    own.write("packages/app/index.ts", "1\n");
+    own.commit("app");
+    const opened = await rig.projects.addProject({
+      path: join(pathOf(thread), folder),
+      name: "Opened here",
+    });
+
+    expect(await rig.threads.delete({ threadId: thread.id })).toEqual({
+      ok: true,
+      keptWorktree: { path: pathOf(thread), reason: 'The project "Opened here" uses it.' },
+    });
+    expect(existsSync(opened.path)).toBe(true);
+  });
+
   it("never removes a folder that is not the thread's own", async () => {
     const thread = rig.threads.createTeamThread({
       projectId,
