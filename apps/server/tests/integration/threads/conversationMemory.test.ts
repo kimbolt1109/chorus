@@ -248,6 +248,22 @@ describe("what a provider is told of a conversation it did not have", () => {
       expect(sent.at(-1)!.text).toMatch(NOTE);
     });
 
+    it("sends no half of an emoji, which a CLI may never answer", async () => {
+      const { say, sent, rig, thread } = await reverted();
+      const launch = await say(thread.id, `${"add the launch page".padEnd(78, "!")}🚀 now`);
+      await rig.threads.revert({ threadId: thread.id, runId: launch.id });
+      await say(thread.id, "try again");
+      expect(sent.at(-1)!.text).toMatch(/^The owner put the files back .*add the launch page!+…"/);
+      expect(sent.at(-1)!.text).not.toMatch(/\p{Cs}/u);
+
+      const stored = rig.store.getThread(thread.id)!;
+      rig.store.transaction((tx) => tx.putThread({ ...stored, pendingNote: "began \ud83d…" }));
+      expect((await say(thread.id, "and now?")).status).toBe("completed");
+      expect(sent.at(-1)!.text).toBe("began \ufffd…\n\nand now?");
+      await say(thread.id, "good");
+      expect(sent.at(-1)!.text).toBe("good");
+    });
+
     it("tells a fork of the thread, which works in the same files", async () => {
       const { say, sent, rig, thread } = await reverted();
       const fork = await rig.threads.fork({ threadId: thread.id });

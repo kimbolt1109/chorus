@@ -24,6 +24,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import { quotedLength } from "@/lib/commandLine.js";
 import type { Logger } from "@/lib/logger.js";
+import { wellFormed } from "@/lib/wellFormed.js";
 
 import { markNoteTold, owedNote } from "./fileRestore.js";
 import { startsLean } from "./leanSession.js";
@@ -588,7 +589,7 @@ export class ThreadSessionRunner {
       const first = firstMessageOf(run.id, run.input);
       persistFlushedItem(this.deps.unitOfWork, thread.id, run.id, first);
     }
-    await session.startTurn({ ...payload, text: `${lead}${payload.text}` });
+    await session.startTurn({ ...payload, text: wellFormed(`${lead}${payload.text}`) });
     if (runtime.session === session) runtime.sessionNeedsHistory = forgetsBetweenTurns === true;
     if (note !== null) markNoteTold(this.deps.unitOfWork, thread.id, note);
   }
