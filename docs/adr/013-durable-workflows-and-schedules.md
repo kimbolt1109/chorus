@@ -142,6 +142,19 @@ the ones above differ, this section is current.
   tried on its own; an error is logged and the next one follows. A workflow's run and its next time
   are stored in one transaction, so a refused write leaves the slot for the next tick. A retry the
   database refused is tried again after 15 seconds.
+- **A timer never opens a second session for a schedule that still has one.** While the run of the
+  schedule's last delivery is queued, running or waiting for an answer, a timed or catch-up slot is
+  logged as `skipped` with that reason. A finished run with an idle session does not count. A
+  message a person or a webhook sends is never held back.
+- **An account opens at most `maxConcurrentSessions` scheduled sessions from a timer.** A due slot
+  past that number waits, with `nextRunAt` in the past, and starts as soon as one of them ends.
+  Skipping it at once would mean that the third of three schedules at 09:00 never runs. When its
+  own next slot comes first, the waiting one is logged as `skipped` with the reason. The count
+  lives in memory, because a restart ends every run.
+- **A prompt a restart lost is logged as failed.** A message still queued when the server stops is
+  never sent. At the next start its delivery changes from `started` to `failed` with a note, and
+  the server sends `delivery.added` again with the same id. The reducer in `@chorus/core` replaces
+  the entry; a client from before this change ignores it, as it ignored any known id.
 
 ## Consequences
 

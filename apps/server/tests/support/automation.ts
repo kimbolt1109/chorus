@@ -124,7 +124,7 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
       logger,
     };
     return {
-      schedules: new ScheduleService({ ...shared }),
+      schedules: new ScheduleService({ ...shared, sessionLimit: () => options.sessionLimit ?? 2 }),
       workflows: new WorkflowService({
         ...shared,
         platform: "linux",

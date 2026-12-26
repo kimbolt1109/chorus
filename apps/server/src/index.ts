@@ -253,6 +253,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const councilDir = resolve(config.dataDir, "council");
   mkdirSync(councilDir, { recursive: true });
+  const sessionLimit = (profileId: string): number =>
+    providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
+    DEFAULT_COUNCIL_TURNS_PER_PROFILE;
   /** One-off read-only turns: council seats and the playbook share one queue per account. */
   const readOnlyTurns = new ProfileGatedTurnRunner({
     inner: new ProviderCouncilTurnRunner({
@@ -267,9 +270,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         });
       },
     }),
-    limitFor: (profileId) =>
-      providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
-      DEFAULT_COUNCIL_TURNS_PER_PROFILE,
+    limitFor: sessionLimit,
   });
   const playbook = new PlaybookService({
     store,
@@ -318,6 +319,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     unitOfWork,
     threads,
     policy: webhookPolicy,
+    sessionLimit,
     clock,
     newId,
     logger,
