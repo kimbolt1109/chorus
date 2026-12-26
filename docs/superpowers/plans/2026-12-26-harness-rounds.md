@@ -36,7 +36,8 @@ the running Uriel is never stopped.
 - [x] Research and audit, and a ranked backlog of 18 items.
 - [x] Round 1: items 1-7, reviewed and fixed. Build and lint pass, and 5,054 tests pass with
       3 skipped (core 560, server 3,045, web 1,146, terminal 303).
-- [ ] Round 2: items 8-14.
+- [x] Round 2: items 8-14, reviewed and fixed. Build and lint pass; core 727, server 3,389 with
+      3 skipped, web 1,157 and terminal 308 tests pass.
 - [ ] Round 3
 - [x] Research report: `docs/research/harness-research-2026-12-26.md` (34 cited sentences judged
       against their sources).
