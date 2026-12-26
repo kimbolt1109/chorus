@@ -8,9 +8,9 @@ export function isToolItem(item: TurnItem): boolean {
 }
 
 /**
- * The agent items a run shows for the selected tool display mode. Zen keeps only
- * the final assistant message plus requests, errors, and notices, so a failing
- * turn still explains itself.
+ * The items a run shows for the selected tool display mode. Zen keeps only the
+ * final assistant message plus requests, errors, notices and what the person
+ * wrote during the turn, so a failing turn still explains itself.
  */
 export function visibleAgentItems(
   items: readonly ThreadItem[],
@@ -31,6 +31,7 @@ export function visibleAgentItems(
   return items.filter((entry) => {
     if (entry === lastAssistant) return true;
     return (
+      entry.item.type === "user_message" ||
       entry.item.type === "request" ||
       entry.item.type === "error" ||
       entry.item.type === "notice" ||
