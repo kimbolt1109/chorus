@@ -42,8 +42,8 @@ each stage to a model of its own difficulty.
   otherwise a fresh worktree is created from the stored base ref. The task branch and base ref
   are persisted before the first stage opens its thread.
 - Review is unchanged: an independent reviewer on a different provider in native Plan mode reviews
-  the finished pipeline, and reviewer choice prefers a provider that did not author an earlier
-  stage when more than one is eligible.
+  the finished pipeline. A provider that authored an earlier stage is left out while another can
+  review (ADR 011).
 
 ## Hardening (2026-12-08)
 

@@ -15,6 +15,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
+import { noteBranchAuthor } from "./branchAuthorship.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
 import {
@@ -255,6 +256,14 @@ export class TeamWorkerRunner {
         assignee,
         lessons: withExposure(current.lessons, opened.thread.id, lessons),
       }));
+      const authored = await noteBranchAuthor(this.deps, {
+        runId: run.id,
+        taskId: task.id,
+        profileId: assignee.profileId,
+        cwd: worktree.path,
+        freshBranch: continued !== true,
+        measure: "files",
+      });
       const outcome = await this.runResultTurn(
         run,
         project,
@@ -265,6 +274,7 @@ export class TeamWorkerRunner {
         lessons,
         opts.signal,
       );
+      await authored();
       if (!outcome.ok) {
         if (!opts.signal.aborted) {
           if (outcome.unusableReply === true) {

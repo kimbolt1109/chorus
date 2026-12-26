@@ -1,3 +1,4 @@
+import { branchWriters } from "../branchWriters.js";
 import { decideReview } from "../review.js";
 import {
   atSessionLimit,
@@ -13,24 +14,21 @@ import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js"
 import type { SchedulerInput, TeamAction } from "./teamActions.js";
 
 /**
- * Pipeline tasks run several stages on different providers; review prefers a provider that did not
- * author an earlier stage when there are enough eligible providers to choose from.
+ * The reviewers to choose from: those whose provider wrote none of the branch, such as a failed
+ * attempt's or an earlier stage's. Only when none of them can ever serve is the whole list used;
+ * the current author is left out of either.
  */
-function orderByUnusedProviders(
-  prefs: ModelRef[],
+function reviewerPrefs(
+  worker: ModelRef,
   task: TeamTask,
+  all: ModelRef[],
   ctx: RoutingContext,
-): ModelRef[] {
-  const used = new Set(
-    (task.pipeline?.completedStages ?? []).map((stage) =>
-      providerIdentityOf(stage.assignee.profileId, ctx),
-    ),
-  );
-  if (used.size === 0) return prefs;
-  return [
-    ...prefs.filter((ref) => !used.has(providerIdentityOf(ref.profileId, ctx))),
-    ...prefs.filter((ref) => used.has(providerIdentityOf(ref.profileId, ctx))),
-  ];
+): { prefs: ModelRef[]; wrote: (ref: ModelRef) => boolean } {
+  const writers = new Set(branchWriters(task).map((id) => providerIdentityOf(id, ctx)));
+  const wrote = (ref: ModelRef) => writers.has(providerIdentityOf(ref.profileId, ctx));
+  const untouched = all.filter((ref) => !wrote(ref));
+  const able = untouched.filter((ref) => isReviewCandidate(worker, ref, ctx));
+  return { prefs: allPrefsDepleted(able, ctx) ? all : untouched, wrote };
 }
 
 /** A task whose reviewers have all answered: pass it, send it back, or hand it to the user. */
@@ -100,16 +98,10 @@ export function startReviewRound(
     };
   }
 
-  const reviewers = pickReviewers(
-    worker,
-    orderByUnusedProviders(routing.reviewers, task, budget.routing),
-    reviewersPerTask,
-    budget.routing,
-  );
+  const { prefs, wrote } = reviewerPrefs(worker, task, routing.reviewers, budget.routing);
+  const reviewers = pickReviewers(worker, prefs, reviewersPerTask, budget.routing);
   if (reviewers.length === 0) {
-    const candidates = routing.reviewers.filter((ref) =>
-      isReviewCandidate(worker, ref, budget.routing),
-    );
+    const candidates = prefs.filter((ref) => isReviewCandidate(worker, ref, budget.routing));
     if (candidates.length === 0) {
       return {
         type: "mark_task",
@@ -148,5 +140,6 @@ export function startReviewRound(
     taskId: task.id,
     round: task.reviewRound + 1,
     reviewers: startable,
+    ...(startable.some(({ ref }) => wrote(ref)) ? { sharedAuthorship: true as const } : {}),
   };
 }

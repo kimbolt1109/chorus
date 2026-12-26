@@ -100,6 +100,42 @@ describe("startReviewRound", () => {
     expect(budget.routing.activeSessions[AGY]).toBe(1);
   });
 
+  function written(branchAuthors: string[], overrides: Parameters<typeof schedulerInput>[1] = {}) {
+    const task = teamTask("a", "awaiting_review", { assignee: OPUS, branchAuthors });
+    return budgetFor([task], overrides);
+  }
+
+  it("leaves out every provider that wrote part of the branch", () => {
+    const { input, task, budget } = written([CODEX, CLAUDE]);
+    expect(startReviewRound(task, input.run, budget)).toEqual({
+      type: "start_reviews",
+      taskId: "a",
+      round: 1,
+      reviewers: [{ ref: GEMINI, independent: true }],
+    });
+  });
+
+  it("waits for a busy provider that wrote none of the branch", () => {
+    const { input, task, budget } = written([CODEX, CLAUDE], {
+      active: { reviewers: { [AGY]: 2 } },
+    });
+    expect(startReviewRound(task, input.run, budget)).toBeNull();
+  });
+
+  it("falls back to a writer of the branch, never the current author, when no other is left", () => {
+    const { input, task, budget } = written([CODEX, AGY, CLAUDE]);
+    expect(startReviewRound(task, input.run, budget)).toEqual({
+      type: "start_reviews",
+      taskId: "a",
+      round: 1,
+      reviewers: [
+        { ref: SOL, independent: true },
+        { ref: GEMINI, independent: true },
+      ],
+      sharedAuthorship: true,
+    });
+  });
+
   it("starts an empty round, and takes no slot, when no reviewers are wanted", () => {
     const { input, task, budget } = budgetFor(undefined, { options: { reviewersPerTask: 0 } });
     const free = budget.freeSlots;

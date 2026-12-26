@@ -23,6 +23,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
+import { noteBranchAuthor } from "./branchAuthorship.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
@@ -174,6 +175,15 @@ export class TeamPipelineRunner {
         lessons: withExposure(current.lessons, opened.thread.id, lessons),
       }));
 
+      const authored = await noteBranchAuthor(this.deps, {
+        runId: run.id,
+        taskId: task.id,
+        profileId: assignee.profileId,
+        cwd: worktree.path,
+        freshBranch: worktree.branch !== task.branch,
+        // What a failed stage leaves uncommitted is reset before the next one starts.
+        measure: "commit",
+      });
       const outcome = await runStructuredTurn({
         threads: this.deps.threads,
         threadId: opened.thread.id,
@@ -205,6 +215,7 @@ export class TeamPipelineRunner {
       });
 
       if (!outcome.ok) {
+        await authored();
         await this.deps.pool.closeThread(opened.thread.id);
         openedThreadId = null;
         if (!signal.aborted) {
@@ -224,6 +235,7 @@ export class TeamPipelineRunner {
         worktree.path,
         `team(${run.id}): ${task.planned.id} stage ${stage.id}`,
       );
+      await authored();
       if (signal.aborted) {
         await this.deps.pool.closeThread(opened.thread.id);
         openedThreadId = null;

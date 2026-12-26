@@ -137,6 +137,9 @@ export const TeamTaskSchema = z.object({
   judgeSeed: z.string().optional(),
   /** The accounts that wrote the candidates now waiting for a judge. */
   candidateProfileIds: z.array(z.string()).optional(),
+  /** The accounts whose agents changed the task's branch; none of their providers reviews it while
+   * another can. It outlasts a retry that keeps the branch. */
+  branchAuthors: z.array(z.string()).optional(),
   runId: z.string().min(1),
   id: z.string().min(1),
   planned: PlannedTaskSchema,

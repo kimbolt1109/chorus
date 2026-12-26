@@ -22,6 +22,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { noteBranchAuthor } from "./branchAuthorship.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
 import {
@@ -89,6 +90,13 @@ export class TeamReviewMergeRunner {
       this.deps.persistence.postSystem(
         run.id,
         `Task "${task.planned.id}": only ${answered + reviewers.length} of ${wanted} reviewers could be staffed for round ${action.round}.`,
+      );
+    }
+    if (action.sharedAuthorship === true && reviewers.length > 0) {
+      const names = reviewers.map((reviewer) => reviewer.ref.profileId).join(", ");
+      this.deps.persistence.postSystem(
+        run.id,
+        `Task "${task.planned.id}": no other provider is left to review round ${action.round}, so ${names} reviews it although its provider wrote part of this branch.`,
       );
     }
     for (const reviewer of reviewers) {
@@ -539,6 +547,17 @@ export class TeamReviewMergeRunner {
       });
       this.deps.bridge.clearSubmittedResult(mcp.token);
 
+      const authored =
+        workerThread?.worktree == null
+          ? null
+          : await noteBranchAuthor(this.deps, {
+              runId: run.id,
+              taskId: task.id,
+              profileId: workerThread.profileId,
+              cwd: workerThread.worktree.path,
+              freshBranch: false,
+              measure: "files",
+            });
       const outcome = await runStructuredTurn({
         threads: this.deps.threads,
         threadId,
@@ -556,6 +575,7 @@ export class TeamReviewMergeRunner {
         acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(mcp.token),
         clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(mcp.token),
       });
+      await authored?.();
       if (!outcome.ok) {
         if (!signal.aborted) {
           this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${outcome.reason}`);

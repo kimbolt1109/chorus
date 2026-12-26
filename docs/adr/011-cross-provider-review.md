@@ -18,6 +18,9 @@ provider whenever the run asks for a review.
 - The scheduler waits when an eligible reviewer is busy. A task escalates when all eligible
   reviewers are out of quota or none are configured. Model-specific quota pools and account-wide
   limits both apply to routing.
+- A provider that wrote part of the branch under review, in an earlier attempt that a retry kept or
+  in an earlier stage, does not review it while a provider that wrote none of it can. When none can,
+  one that did (never the current worker's) reviews it and the run posts a notice.
 - The server locks reviewer and judge threads to their assigned model and Plan mode. Their
   tool requests can be declined and their questions can be answered.
 - On restart, an unfinished task with an ineligible prior review returns to review before merge.

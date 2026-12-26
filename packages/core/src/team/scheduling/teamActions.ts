@@ -26,6 +26,8 @@ export type TeamAction =
       taskId: string;
       round: number;
       reviewers: Array<{ ref: ModelRef; independent: boolean }>;
+      /** No other provider was left, so a reviewer's own provider wrote part of the branch. */
+      sharedAuthorship?: true;
     }
   | { type: "send_back"; taskId: string; issues: ReviewIssue[] }
   | { type: "merge_task"; taskId: string }
