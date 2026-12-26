@@ -60,4 +60,50 @@ describe("tool titles", () => {
   ])("names the server, the tool and the first short argument: %j", (input, title) => {
     expect(mcpTitle("github create_issue", input)).toBe(title);
   });
+
+  it.each([
+    "auth",
+    "basicAuth",
+    "authorization",
+    "key",
+    "apiKey",
+    "x-api-key",
+    "SSH_KEY",
+    "pwd",
+    "userPwd",
+    "pass",
+    "passphrase",
+    "bearer",
+    "creds",
+  ])("leaves out an argument whose name says it is a credential: %s", (name) => {
+    expect(mcpTitle("db query", { [name]: "hunter2", sql: "select 1" })).toBe("db query: select 1");
+  });
+
+  it.each([
+    "sk-live-123",
+    "sk_test_123",
+    "ghp_16C7e42F",
+    "github_pat_11AA",
+    "glpat-abc",
+    "xoxb-123",
+    "AIzaSecret",
+    "AKIAIOSFODNN7",
+    "eyJhbGciOiJIUzI1NiJ9.e30.x",
+    "Bearer abc",
+    "postgres://admin:hunter2@db/main",
+  ])("leaves out a value that looks like a credential: %s", (value) => {
+    expect(mcpTitle("db query", { target: value, sql: "select 1" })).toBe("db query: select 1");
+  });
+
+  it.each([
+    [{ issueKey: "PROJ-12" }, "PROJ-12"],
+    [{ project_key: "PROJ" }, "PROJ"],
+    [{ author: "ada" }, "ada"],
+    [{ keyword: "zod" }, "zod"],
+    [{ compass: "north" }, "north"],
+    [{ language: "sk-SK" }, "sk-SK"],
+    [{ url: "https://example.com/@ada" }, "https://example.com/@ada"],
+  ])("still shows an argument that only resembles one: %j", (input, shown) => {
+    expect(mcpTitle("db query", input)).toBe(`db query: ${shown}`);
+  });
 });

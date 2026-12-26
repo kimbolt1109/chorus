@@ -6,8 +6,12 @@ type ToolKind = Extract<TurnItem, { type: "tool_call" }>["kind"];
 
 const TITLE_MAX = 200;
 const ARGUMENT_MAX = 80;
+/** An `author` is no secret, and an issue key is what a reader wants to see. */
 const SECRET_NAME =
-  /token|secret|passw|credential|authorization|cookie|(?:api|private|access)_?key/i;
+  /token|secret|passw|passphrase|(?:^|[_-])pass$|pwd|credential|creds|auth(?!or(?!iz))|bearer|cookie|(?:api|private|access)[_-]?key|(?<!issue[_-]?|project[_-]?)key$/i;
+/** Keys of common services, signed tokens, and an address with a password in it. */
+const SECRET_VALUE =
+  /^(?:[Bb]earer \S+$|sk[-_]\w{3}|gh[oprsu]_|github_pat_|glpat-|xox[a-z]-|AIza|AKIA|eyJ)|:\/\/[^/\s@]*:[^/\s@]*@/;
 
 /** What a tool call is about: the file and lines, the pattern and folder, the address or query. */
 export function targetTitle(kind: ToolKind, input: unknown, cwd?: string): string | undefined {
@@ -68,7 +72,7 @@ function firstShortArgument(input: Record<string, unknown>, tool: string): strin
     if (typeof value === "number") return String(value);
     if (typeof value === "string") {
       const isShort = value.length <= ARGUMENT_MAX && !value.includes("\n") && value.trim() !== "";
-      if (isShort && !tool.includes(value)) return value;
+      if (isShort && !SECRET_VALUE.test(value) && !tool.includes(value)) return value;
     }
     const inner = isRecord(value) ? firstShortArgument(value, tool) : undefined;
     if (inner !== undefined) return inner;
