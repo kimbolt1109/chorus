@@ -62,6 +62,7 @@ describe("what a provider is told of a conversation it did not have", () => {
       expect(told.text).toContain("Never touch queue.db.");
       expect(told.text).toContain("Left to do: quoted fields.");
       expect(told.text).toMatch(/ended early: .*usage limit/i);
+      expect(told.text).toContain("Changed files, newest first: importer.ts");
       expect(told.text.endsWith("\n\ncontinue")).toBe(true);
     });
   });
@@ -261,6 +262,7 @@ describe("what a provider is told of a conversation it did not have", () => {
       await switchTo(thread.id, "codex");
       await say(thread.id, "is beta there?");
 
+      expect(sent.at(-1)!.text).not.toContain("Changed files");
       const [, json = "[]"] = sent.at(-1)!.text.split("\n\n");
       const told = JSON.parse(json) as Array<{ text: string; note?: string }>;
       expect(told.filter(({ note }) => note !== undefined)).toEqual([

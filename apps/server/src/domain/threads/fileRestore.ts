@@ -2,6 +2,7 @@ import type { Run, Thread, TurnInput } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import { oneLine } from "@/lib/oneLine.js";
 
 import { fileRestoreNotice } from "./sessionNotices.js";
 import { emitThreadUpsert } from "./threadRecovery.js";
@@ -40,8 +41,7 @@ export function recordFileRestore(
 }
 
 function noteFor({ ordinal, input }: Run): string {
-  const words = input.text.replace(/[\s\p{Cc}]+/gu, " ").trim();
-  const start = words.length > QUOTE_LIMIT ? `${words.slice(0, QUOTE_LIMIT)}…` : words;
+  const start = oneLine(input.text, QUOTE_LIMIT);
   const which = start === "" ? `turn ${ordinal}` : `turn ${ordinal}, which began "${start}"`;
   return `The owner put the files back to their state before ${which}. Commits were not undone. Check the files before you rely on earlier changes.`;
 }

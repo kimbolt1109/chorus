@@ -572,7 +572,7 @@ export class ThreadSessionRunner {
     input: TurnInput,
   ): Promise<void> {
     const payload = runtime.sessionNeedsHistory
-      ? withThreadHandoff(this.deps.store, thread, run.ordinal, input)
+      ? withThreadHandoff(this.deps.store, thread, run.ordinal, input, runtime.sessionCwd)
       : input;
     const note = owedNote(this.deps.store, thread.id, input);
     if (session.capabilities.supportsSteer) {

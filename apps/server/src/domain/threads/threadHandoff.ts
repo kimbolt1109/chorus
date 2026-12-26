@@ -1,28 +1,41 @@
-import type { Run, Thread, TurnInput } from "@chorus/core";
+import type { Run, Thread, TurnInput, TurnItem } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
+import { oneLine } from "@/lib/oneLine.js";
 
 import { fitMessages, type HandoffMessage } from "./handoffMessages.js";
+import { HandoffState } from "./handoffState.js";
 import { pastConversation } from "./pastConversation.js";
 import { repeatsInput } from "./userMessages.js";
 
 /** Replies are read from this many of the newest turns only, so a long thread stays cheap. */
 const REPLY_RUN_LIMIT = 20;
+/** Changed files are read from this many, so that the list goes further back than the talk. */
+const STATE_RUN_LIMIT = 100;
 const FAILURE_REASON_LIMIT = 300;
+const ABOUT =
+  "Messages from this Chorus thread are provided as JSON for context, oldest first, with the last reply to each.";
+const LEFT_OUT =
+  "Some messages are left out. If something you need is missing, ask the owner instead of guessing.";
 const INHERITED_ELSEWHERE =
   "The turns before this thread was forked ran in another folder: the files of those turns are not in this folder.";
 
-/** What was said during each turn after the message that began it, in order. */
-function talkByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
-  const talk = new Map<string, HandoffMessage[]>(runs.map(({ id }) => [id, []]));
-  const byId = new Map(runs.map((run) => [run.id, run]));
-  for (const { runId, item } of store.listItems([...byId.keys()])) {
-    const run = byId.get(runId);
-    if (run === undefined) continue;
-    if (item.type === "assistant_message" && item.parentItemId === undefined) {
-      talk.get(runId)?.push({ role: "assistant", text: item.text });
-    } else if (item.type === "user_message" && !repeatsInput(run, item)) {
-      talk.get(runId)?.push({ role: "user", text: item.text });
+/**
+ * What was said in a turn after the message that began it: every message the owner sent meanwhile,
+ * and the last reply to each. The replies before that are narration between two steps of the work.
+ */
+function talkOf(run: Run, items: readonly TurnItem[]): HandoffMessage[] {
+  const talk: HandoffMessage[] = [];
+  for (const item of items) {
+    if (item.type === "user_message" && !repeatsInput(run, item)) {
+      talk.push({ role: "user", text: item.text });
+    } else if (
+      item.type === "assistant_message" &&
+      item.parentItemId === undefined &&
+      item.text.trim() !== ""
+    ) {
+      if (talk.at(-1)?.role === "assistant") talk.pop();
+      talk.push({ role: "assistant", text: item.text });
     }
   }
   return talk;
@@ -43,10 +56,10 @@ function noteOn(run: Run, isUndone: boolean): string | undefined {
 function endingOf({ status, failure }: Run): string | undefined {
   if (status === "completed") return undefined;
   if (status === "running" || status === "waiting") return "This turn had not finished yet.";
-  const reason = failure?.message.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "";
+  const reason = oneLine(failure?.message ?? "", FAILURE_REASON_LIMIT).replace(/[.!?]$/, "");
   return reason === ""
     ? "This turn was stopped before it finished."
-    : `This turn ended early: ${reason.slice(0, FAILURE_REASON_LIMIT)}`;
+    : `This turn ended early: ${reason}.`;
 }
 
 function isSameRequest(a: TurnInput, b: TurnInput): boolean {
@@ -76,34 +89,46 @@ function messagesOf(
   return messages.filter(({ text }) => text.trim() !== "");
 }
 
-/** Gives a fresh provider session the conversation so far: visible user and assistant text only. */
+/**
+ * Gives a fresh provider session the conversation so far, in the order it was said, and what its
+ * messages do not show of the work: how it ended, what is open, what failed, what changed.
+ */
 export function withThreadHandoff(
   store: Pick<Store, "getThread" | "listRuns" | "listItems">,
   thread: Thread,
   beforeOrdinal: number,
   input: TurnInput,
+  folder: string | null = null,
 ): TurnInput {
-  const { inherited, own, inheritedElsewhere, undone } = pastConversation(
-    store,
-    thread,
-    beforeOrdinal,
-  );
-  const settled = [...inherited, ...own];
-  const recent = settled.slice(-REPLY_RUN_LIMIT);
-  const messages = messagesOf(settled, talkByRun(store, recent), undone);
+  const past = pastConversation(store, thread, beforeOrdinal);
+  const turns = [...past.inherited, ...past.own];
+  const elsewhere = new Set(past.inheritedElsewhere ? past.inherited.map(({ id }) => id) : []);
+  const state = new HandoffState(folder);
+  const talk = new Map<string, HandoffMessage[]>();
+  // One turn's items at a time: together, those of a long thread can take a lot of memory.
+  for (const [age, run] of turns.slice(-STATE_RUN_LIMIT).toReversed().entries()) {
+    const items = store.listItems([run.id]).map(({ item }) => item);
+    const filesStand = !past.undone.has(run.id) && !elsewhere.has(run.id);
+    if (age < REPLY_RUN_LIMIT) {
+      talk.set(run.id, talkOf(run, items));
+      state.read(run, items, filesStand);
+    } else if (filesStand) {
+      state.readFiles(items);
+    }
+  }
+  const messages = messagesOf(turns, talk, past.undone);
   const transcript = fitMessages(messages);
   if (transcript.length === 0) return input;
-  const partial = transcript.length < messages.length || recent.length < settled.length;
-  const about = [
-    "Messages from this Chorus thread are provided as JSON for context, oldest first.",
-    ...(inheritedElsewhere ? [INHERITED_ELSEWHERE] : []),
-    ...(partial ? ["Some messages are left out."] : []),
-  ];
+  const isPartial = transcript.length < messages.length || turns.length > REPLY_RUN_LIMIT;
+  const about = [ABOUT, ...(past.inheritedElsewhere ? [INHERITED_ELSEWHERE] : [])];
+  const work = state.describe();
   return {
     ...input,
     text: [
       about.join(" "),
       `[${transcript.join(",\n")}]`,
+      ...(work === null ? [] : [work]),
+      ...(isPartial ? [LEFT_OUT] : []),
       "Current user message follows.",
       input.text,
     ].join("\n\n"),

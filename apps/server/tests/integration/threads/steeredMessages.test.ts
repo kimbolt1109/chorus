@@ -123,12 +123,13 @@ describe("a message sent into a running turn", () => {
     await say(threadId, "continue");
 
     const [, json = "[]"] = sent.at(-1)!.text.split("\n\n");
-    const told = (JSON.parse(json) as Array<{ role: string; text: string }>).slice(0, 4);
+    const told = JSON.parse(json) as Array<{ role: string; text: string }>;
+    // Of what the agent said after the correction, only its last words are carried.
     expect(told.map(({ role, text }) => `${role}: ${text}`)).toEqual([
       "user: fix the parser",
       "assistant: I will change src/old.",
       "user: NOT src/old, use src/new",
-      "assistant: Done in src/new.",
+      expect.stringMatching(/^assistant: Noted/),
     ]);
   });
 
