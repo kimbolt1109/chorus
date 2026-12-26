@@ -4,14 +4,14 @@ import {
   type ChildProcessByStdio,
   type SpawnOptions,
 } from "node:child_process";
-import type { Readable, Writable } from "node:stream";
+import { Writable, type Readable } from "node:stream";
 
 import { ProviderError } from "@chorus/core";
 
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 import { getLogger } from "@/lib/logger.js";
 
-import { launcherStart, launcherStartError } from "./jobLauncher.js";
+import { launcherStart, launcherStartError, LauncherLink } from "./jobLauncher.js";
 
 export interface SpawnCliOptions {
   command: string;
@@ -58,8 +58,9 @@ const log = getLogger("cliProcess");
 
 /**
  * Starts a CLI. With `launcherPath` (native/uriel-launcher, Windows only) everything the CLI
- * started ends with it when it crashes or this server dies; a missing launcher means a direct
- * start.
+ * started ends with it when it crashes, is killed, or this server dies. What it left running stays
+ * when it ends with code 0, or when it was given input and ends because that input was closed. A
+ * missing launcher means a direct start.
  */
 export function spawnCli(options: SpawnCliOptions, launcherPath: string | null = null): CliProcess {
   return startThroughLauncher(options, launcherPath) ?? startDirectly(options);
@@ -72,9 +73,14 @@ function startThroughLauncher(
   const start = launcherStart(options, launcherPath);
   if (start === null) return null;
   try {
-    const child = spawn(start.file, start.args, { ...spawnOptions(options), argv0: start.argv0 });
-    if (child.pid !== undefined && hasPipes(child)) {
-      return new SpawnedCliProcess(child, options, true);
+    const child = spawn(start.file, start.args, {
+      ...spawnOptions(options),
+      stdio: ["pipe", "pipe", "pipe", "pipe"],
+      argv0: start.argv0,
+    });
+    const link = child.stdio[3];
+    if (child.pid !== undefined && hasPipes(child) && link instanceof Writable) {
+      return new SpawnedCliProcess(child, options, new LauncherLink(link));
     }
     child.once("error", (error) => log.warn("could not start the launcher", { error }));
   } catch (error) {
@@ -96,7 +102,7 @@ function startDirectly(options: SpawnCliOptions): CliProcess {
   if (!hasPipes(child)) {
     return new UnstartedCliProcess(options.command, awaitStartFailure(child, options.command));
   }
-  return new SpawnedCliProcess(child, options, false);
+  return new SpawnedCliProcess(child, options, null);
 }
 
 function spawnOptions(options: SpawnCliOptions): SpawnOptions {
@@ -275,6 +281,7 @@ class SpawnedCliProcess implements CliProcess {
   /** The unfinished line, joined only once its end arrives. */
   private pendingLine: string[] = [];
   private stdinClosed = false;
+  private gotInput = false;
   private drainTimer: NodeJS.Timeout | null = null;
   private resolveExit!: (exit: CliExit) => void;
   private rejectExit!: (error: Error) => void;
@@ -282,7 +289,7 @@ class SpawnedCliProcess implements CliProcess {
   constructor(
     private readonly child: PipedChild,
     options: SpawnCliOptions,
-    private readonly launched: boolean,
+    private readonly launcher: LauncherLink | null,
   ) {
     this.pid = child.pid ?? -1;
     this.command = options.command;
@@ -298,12 +305,16 @@ class SpawnedCliProcess implements CliProcess {
 
   write(line: string): void {
     if (this.stdinClosed || !this.child.stdin.writable) throw stdinClosedError(this.command);
+    this.gotInput = true;
     this.child.stdin.write(`${line}\n`);
   }
 
   closeStdin(): void {
     if (this.stdinClosed) return;
     this.stdinClosed = true;
+    // A CLI that reads its input ends at the end of it. One that has closed its output is already
+    // dying, and one that never got input does not notice.
+    if (this.gotInput && !this.child.stdout.readableEnded) this.launcher?.leaveTheRest();
     this.child.stdin.end();
   }
 
@@ -318,6 +329,7 @@ class SpawnedCliProcess implements CliProcess {
     this.closeStdin();
     const graceful = await this.waitForExit(graceMs);
     if (graceful !== null) return graceful;
+    this.launcher?.clearTheRest();
     await killTree(this.pid);
     const forced = await this.waitForExit(KILL_WAIT_MS);
     if (forced === null) {
@@ -418,7 +430,7 @@ class SpawnedCliProcess implements CliProcess {
     this.stdinClosed = true;
     this.finishLines();
     if (this.pid === -1) return;
-    const startError = this.launched ? launcherStartError(code) : null;
+    const startError = this.launcher === null ? null : launcherStartError(code);
     if (startError !== null) {
       this.pid = -1;
       this.rejectExit(startFailure(this.command, startError));

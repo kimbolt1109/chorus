@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { extname, isAbsolute } from "node:path";
+import type { Writable } from "node:stream";
 
 /** The parts of a start that the launcher needs to repeat it. */
 export interface ProgramStart {
@@ -55,6 +56,31 @@ export function launcherStartError(code: number | null): string | null {
   if (code === null || code < START_FAILED || code > START_FAILED_LAST) return null;
   const error = code - START_FAILED;
   return ERROR_NAMES.get(error) ?? `Windows error ${error}`;
+}
+
+/**
+ * The launcher's own stream, the fourth of its start. It says what is to happen to the processes a
+ * program leaves running when it ends by itself. Without a word they stay only after exit code 0.
+ */
+export class LauncherLink {
+  constructor(private readonly stream: Writable) {
+    // The launcher ends with the program, at any moment.
+    stream.on("error", () => undefined);
+  }
+
+  /** The program is being asked to end, so its end is in order, whatever its exit code. */
+  leaveTheRest(): void {
+    this.send("L");
+  }
+
+  /** The program is about to be killed. */
+  clearTheRest(): void {
+    this.send("C");
+  }
+
+  private send(order: "L" | "C"): void {
+    if (this.stream.writable) this.stream.write(order);
+  }
 }
 
 function isFile(path: string): boolean {

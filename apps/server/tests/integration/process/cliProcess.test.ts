@@ -192,6 +192,16 @@ describe.each(STARTS)("spawnCli, started %s", (_how, launcherPath) => {
     expect(JSON.parse(line ?? "null")).toEqual(args);
   });
 
+  it("hands the process the three standard streams and no other", async () => {
+    const proc = start(`
+      const open = [0, 1, 2, 3, 4].filter((fd) => {
+        try { return require('node:fs').fstatSync(fd) !== undefined; } catch { return false; }
+      });
+      process.stdout.write(JSON.stringify(open) + '\\n');
+    `);
+    expect(await collect(proc.lines)).toEqual(["[0,1,2]"]);
+  });
+
   it("reports the exit code of a process that fails", async () => {
     const proc = start("process.exit(7);");
     expect(await proc.exited).toEqual({ code: 7, signal: null });

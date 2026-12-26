@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { launcherStart, launcherStartError } from "./jobLauncher.js";
+import { launcherStart, launcherStartError, LauncherLink } from "./jobLauncher.js";
 
 let dir: string;
 let launcher: string;
@@ -78,5 +79,22 @@ describe("launcherStartError", () => {
     for (const code of [null, 0, 1, 98, 0xc0000005, 0xe559ffff, 0xe55b0000]) {
       expect(launcherStartError(code)).toBeNull();
     }
+  });
+});
+
+describe("LauncherLink", () => {
+  it("sends one letter for each order, as win32.rs expects", () => {
+    const stream = new PassThrough();
+    const link = new LauncherLink(stream);
+    link.leaveTheRest();
+    link.clearTheRest();
+    expect(String(stream.read())).toBe("LC");
+  });
+
+  it("says nothing more, and does not fail, when the launcher is gone", () => {
+    const stream = new PassThrough();
+    const link = new LauncherLink(stream);
+    stream.destroy(new Error("EPIPE"));
+    expect(() => link.clearTheRest()).not.toThrow();
   });
 });

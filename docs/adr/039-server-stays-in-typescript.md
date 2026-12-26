@@ -31,10 +31,14 @@ the web and terminal apps would exist twice.
 - Rust is used where it wins by a measurement or Node cannot do the job: the desktop shell
   ([ADR 018](018-tauri-shell.md)) and `apps/server/native/uriel-launcher`.
 - **The launcher** starts agent CLIs and check commands on Windows inside a job object, which Node
-  cannot create. When a CLI crashes, fails or is stopped, or the server dies, Windows ends everything
-  the CLI started. A CLI that ends with code 0 ended in order, so what it left running stays: a
-  development server must survive a thread that is put to rest. The launcher costs about 0.6 MB of
-  private memory for each running CLI. Each start took 12 to 50 ms longer (medians of five
+  cannot create. When a CLI crashes, fails or has to be killed, or the server dies, Windows ends
+  everything the CLI started. What a CLI left running when it ended in order stays, also after the
+  server has ended: a development server must survive a thread that is put to rest. The exit code
+  alone does not tell which it was, because Claude Code ends with code 1 when its last turn was
+  interrupted or failed. So the server tells the launcher when it asks a session to end. A CLI that
+  runs once and gets no input (a check command, Hermes, a terminal bridge with the prompt in its
+  arguments) is never asked, and its end is in order only with code 0. The launcher costs about
+  0.6 MB of private memory for each running CLI. Each start took 12 to 50 ms longer (medians of five
   measurements on a busy PC).
 - Without the launcher (no Rust toolchain in a checkout, or another system) CLIs start directly, as
   before.

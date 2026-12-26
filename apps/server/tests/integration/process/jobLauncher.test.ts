@@ -29,12 +29,54 @@ function leavesHelper(next: string): string {
   `;
 }
 
+/** The same, but the helper's own parent is gone, so nothing leads from the program to it. */
+function leavesOrphan(next: string): string {
+  return `
+    const { execFileSync } = require('node:child_process');
+    const orphan = execFileSync(process.execPath, ['-e', ${JSON.stringify(leavesHelper(""))}], { encoding: 'utf8' });
+    process.stdout.write(orphan);
+    ${next}
+  `;
+}
+
 const CRASH = "process.exit(9);";
+const CRASH_ON_INPUT = "process.stdin.once('data', () => process.exit(9));";
+const CRASH_AFTER_OUTPUT_ENDS = `process.stdin.once('data', () => {
+  require('node:fs').closeSync(1);
+  setTimeout(() => process.exit(9), 500);
+});`;
+/** What Claude Code does at the end of its input when its last turn was interrupted or failed. */
+const FAIL_AT_EOF = "process.stdin.resume().on('end', () => process.exit(1));";
 const WAIT_FOR_EOF = "process.stdin.resume().on('end', () => process.exit(0));";
 const IGNORE_EOF = "setInterval(() => {}, 1000);";
 
 let workDir: string;
 const helpers: number[] = [];
+
+/** Runs `program` in a server of its own, the way spawnCli does, and does `then` in that server. */
+function startServer(program: { command: string; args: string[] }, then: string) {
+  const launched = launcherStart(program, builtLauncher);
+  const server = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const [file, argv0, ...args] = JSON.parse(process.argv[1]);
+       const child = require('node:child_process').spawn(file, args, { argv0, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+       process.stdout.write(child.pid + '\\n');
+       child.stdout.pipe(process.stdout);
+       ${then}`,
+      JSON.stringify([launched?.file, launched?.argv0, ...(launched?.args ?? [])]),
+    ],
+    { cwd: workDir, stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
+  );
+  const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
+  const nextPid = async (): Promise<number> => {
+    const pid = Number((await lines.next()).value);
+    helpers.push(pid);
+    return pid;
+  };
+  return { server, nextPid };
+}
 
 function start(source: string) {
   return spawnCli({ ...nodeScript(source), cwd: workDir, env: {} }, builtLauncher);
@@ -56,6 +98,12 @@ function isAlive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** Windows ends a job's processes at once, so half a second is enough to see one go. */
+async function expectToStay(pid: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(isAlive(pid)).toBe(true);
 }
 
 async function expectGone(pid: number): Promise<void> {
@@ -91,29 +139,61 @@ describe.runIf(builtLauncher !== null)("a CLI started through the launcher", () 
     const proc = start(leavesHelper(WAIT_FOR_EOF));
     const helper = await helperOf(proc.lines);
     expect(await proc.terminate()).toEqual({ code: 0, signal: null });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(isAlive(helper)).toBe(true);
+    await expectToStay(helper);
+  });
+
+  it("leaves it too when a session that is asked to end does so with a failure code", async () => {
+    const proc = start(leavesHelper(FAIL_AT_EOF));
+    const helper = await helperOf(proc.lines);
+    proc.write("a prompt");
+    expect(await proc.terminate()).toEqual({ code: 1, signal: null });
+    await expectToStay(helper);
+  });
+
+  it("clears what a session leaves that dies before anyone asked it to end", async () => {
+    const proc = start(leavesHelper(CRASH_ON_INPUT));
+    const helper = await helperOf(proc.lines);
+    proc.write("a prompt");
+    expect(await proc.exited).toEqual({ code: 9, signal: null });
+    await expectGone(helper);
+  });
+
+  it("clears what a dying session leaves although its adapter then closes its input", async () => {
+    const proc = start(leavesHelper(CRASH_AFTER_OUTPUT_ENDS));
+    const output: string[] = [];
+    proc.write("a prompt");
+    for await (const line of proc.lines) output.push(line);
+    const helper = Number(output[0]);
+    helpers.push(helper);
+    expect(await proc.terminate()).toEqual({ code: 9, signal: null });
+    await expectGone(helper);
+  });
+
+  it("clears what a session leaves that was asked to end and had to be killed", async () => {
+    const proc = start(leavesOrphan(IGNORE_EOF));
+    const helper = await helperOf(proc.lines);
+    proc.write("a prompt");
+    await proc.terminate(200);
+    await expectGone(helper);
+  });
+
+  it("leaves a process that was meant to stay when the server ends later", async () => {
+    const { server, nextPid } = startServer(
+      nodeScript(leavesHelper("process.exit(0);")),
+      "child.on('close', () => process.exit(0));",
+    );
+    const ended = once(server, "exit");
+    const launcherPid = await nextPid();
+    const helper = await nextPid();
+    await ended;
+    expect(isAlive(launcherPid)).toBe(false);
+    await expectToStay(helper);
   });
 
   it("ends with its helpers when the server is killed", async () => {
-    const program = nodeScript(leavesHelper(IGNORE_EOF));
-    const launched = launcherStart(program, builtLauncher);
-    const server = spawn(
-      process.execPath,
-      [
-        "-e",
-        `const [file, argv0, ...args] = JSON.parse(process.argv[1]);
-         const child = require('node:child_process').spawn(file, args, { argv0, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-         process.stdout.write(child.pid + '\\n');
-         child.stdout.pipe(process.stdout);`,
-        JSON.stringify([launched?.file, launched?.argv0, ...(launched?.args ?? [])]),
-      ],
-      { cwd: workDir, stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
-    );
-    const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
-    const launcherPid = Number((await lines.next()).value);
-    const helper = Number((await lines.next()).value);
-    helpers.push(launcherPid, helper);
+    const { server, nextPid } = startServer(nodeScript(leavesOrphan(IGNORE_EOF)), "");
+    const launcherPid = await nextPid();
+    const helper = await nextPid();
     expect(isAlive(launcherPid) && isAlive(helper)).toBe(true);
 
     server.kill();
@@ -168,7 +248,6 @@ describe.runIf(builtLauncher !== null)("a check command run through the launcher
   it("leaves what a passed command started in the background", async () => {
     const { result, helper } = await check(leavesHelper("process.exit(0);"));
     expect(result).toMatchObject({ passed: true, exitCode: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(isAlive(helper)).toBe(true);
+    await expectToStay(helper);
   });
 });
