@@ -83,6 +83,25 @@ describe("which sidebar rows are drawn", () => {
     );
   });
 
+  it("draws no other row when an action on one can be undone", async () => {
+    const { user, nav, find, frames, socket } = mountSidebar();
+    const label = `${OPTIONS}Device tokens for the pairing flow`;
+    await user.click(within(nav).getByRole("button", { name: label }));
+    await user.click(within(nav).getByRole("menuitem", { name: "Settle" }));
+    const request = frames.findLast(
+      (frame) => frame.t === "req" && frame.method === "threads.update",
+    );
+    if (request?.t !== "req") throw new Error("expected the thread to be settled");
+    const settled = { ...find("device-tokens"), lifecycle: "settled" };
+    drawn.length = 0;
+    await act(async () => {
+      socket().receive({ t: "res", id: request.id, ok: true, result: settled });
+    });
+
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(drawn.filter((entry) => entry.startsWith(OPTIONS) && entry !== label)).toEqual([]);
+  });
+
   it("draws a row again when its own age changes, not on every tick of the clock", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     const { find, row } = mountSidebar();
