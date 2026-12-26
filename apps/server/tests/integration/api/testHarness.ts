@@ -240,6 +240,7 @@ export async function startApiTestHarness(
       shutdown: vi.fn(async () => undefined),
     },
     auth,
+    threadLookup: rig.store,
     usage: {
       getHistory: vi.fn((params) => ({
         range: params.range,

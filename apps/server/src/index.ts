@@ -527,6 +527,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     councils,
     folders,
     playbook,
+    threadLookup: store,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {

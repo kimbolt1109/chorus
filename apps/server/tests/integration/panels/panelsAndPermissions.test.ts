@@ -208,6 +208,14 @@ describe("panels, file writes, diff scopes, and the local preview", () => {
         ).rejects.toThrow(/filesystem:write permission/);
         expect(readFileSync(join(filesDir, "notes.txt"), "utf8")).toBe("hello\n");
 
+        // Without it, the same socket cannot open a shell or change what runs on this computer.
+        await expect(
+          device.call("terminals.open", { projectId: FILES_PROJECT_ID, cols: 80, rows: 24 }),
+        ).rejects.toThrow(/filesystem:write permission/);
+        await expect(device.call("preferences.update", { patch: {} })).rejects.toThrow(
+          /filesystem:write permission/,
+        );
+
         // Paired devices cannot self-escalate permissions or mint new pairing codes.
         await expect(
           device.call("devices.updatePermissions", {
