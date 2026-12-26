@@ -251,6 +251,7 @@ describe("a helper that takes tests away", () => {
 
   it("holds a resolver that skips a test in place of the skip it dropped", async () => {
     const shared = "tests/shared.test.ts";
+    const resolverPrompts: string[] = [];
     const flaky = (id: string) => `it.skip("flaky ${id}", () => {});\n`;
     const side = (id: string) => `${flaky(id)}it("${id}", () => {});\n`;
     const harness = createTeamHarness({
@@ -258,11 +259,13 @@ describe("a helper that takes tests away", () => {
         reply(turn, [planned("one"), planned("two")], {
           worker: (current, taskId) =>
             writeFileSync(join(current.thread.worktree!.path, shared), side(taskId)),
-          resolver: (current) =>
+          resolver: (current) => {
+            resolverPrompts.push(current.prompt);
             writeFileSync(
               join(current.thread.worktree!.path, shared),
               `${side("one")}it.skip("two", () => {});\n`,
-            ),
+            );
+          },
         }),
     });
     harness.repo.write(shared, 'it("base", () => {});\n');
@@ -275,6 +278,7 @@ describe("a helper that takes tests away", () => {
     expect(run.heldForOwner?.join(" ")).toContain(
       `added a skip marker in ${shared}: it.skip("two", () => {});`,
     );
+    expect(resolverPrompts[0]).toContain("binds your resolution too.\nShip it");
   });
 
   it("holds the run and marks the task when a resolver skips a test", async () => {

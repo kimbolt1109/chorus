@@ -1,9 +1,9 @@
-import { TaskResultSchema, type TaskResult } from "@chorus/core";
+import { TaskResultSchema, type PlannedTask, type TaskResult } from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { buildAskAgentPrompt, buildFixerPrompt } from "./teamPrompts.js";
+import { buildAskAgentPrompt, buildFixerPrompt, buildResolverPrompt } from "./teamPrompts.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
 describe("teamPrompts and teamStructuredTurn", () => {
@@ -23,6 +23,30 @@ describe("teamPrompts and teamStructuredTurn", () => {
 
     expect(prompt).toContain("````text\nerror in snippet:");
     expect(prompt).toContain("\nstill broken\n````");
+  });
+
+  const goal = "Add search.\nNever touch the billing folder.";
+  const count = (text: string, part: string): number => text.split(part).length - 1;
+
+  it("gives the conflict resolver the run's goal, whole and once", () => {
+    const prompt = buildResolverPrompt({
+      goal,
+      task: { id: "a", title: "Search", brief: "Add the search route" } as PlannedTask,
+      taskBranch: "chorus/task/a",
+      integrationBranch: "chorus/team/x",
+      conflicts: ["src/app.ts"],
+    });
+
+    expect(count(prompt, goal)).toBe(1);
+  });
+
+  it("gives the stand-in for a busy teammate the run's goal, whole and once", () => {
+    const prompt = buildAskAgentPrompt("Worker A", "Which route?", {
+      targetLabel: "Worker B",
+      goal,
+    });
+
+    expect(count(prompt, goal)).toBe(1);
   });
 
   it("includes side-turn context in buildAskAgentPrompt when answering for a busy teammate", () => {

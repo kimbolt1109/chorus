@@ -53,7 +53,7 @@ function ask(changed: string[], target: Thread = worker, asker: Thread = reviewe
       signal: new AbortController().signal,
     },
     store: { getThread: (id: string) => byId[id] ?? null } as never,
-    persistence: { listTasks: () => [] } as never,
+    persistence: { listTasks: () => [], getRun: () => ({ goal: "Never touch billing." }) } as never,
     threads: threads as never,
     pool,
     git: { changedOnDisk } as unknown as WorkspaceGit,
@@ -127,6 +127,19 @@ describe("a question to an agent whose CLI has no read-only mode", () => {
 
     await expect(reply).rejects.toThrow(/read-only/);
     expect(threads.createTeamThread).not.toHaveBeenCalled();
+  });
+
+  it("is told the run's goal when it opens", async () => {
+    const busy = { ...teammate("qwen-1", "qwen-main", "auto"), status: "running" as const };
+    const { reply, threads } = ask([], busy, conductor);
+
+    await reply;
+
+    expect(threads.runTeamTurn).toHaveBeenCalledWith(
+      "helper-1",
+      expect.objectContaining({ text: expect.stringContaining("Never touch billing.") }),
+      expect.anything(),
+    );
   });
 
   it("compares the env file before an agent that loads it opens there", async () => {

@@ -23,6 +23,7 @@ export * from "./team/scheduler.js";
 export * from "./team/teamModel.js";
 export * from "./team/teamPlan.js";
 export * from "./team/testWeakening.js";
+export * from "./team/goalSection.js";
 export * from "./thread/threadModel.js";
 export * from "./sync/applyEvents.js";
 export * from "./automation/workflowModel.js";

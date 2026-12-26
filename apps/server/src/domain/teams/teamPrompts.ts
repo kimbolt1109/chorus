@@ -1,10 +1,18 @@
-import type { ModelRef, PlannedTask, SummaryPromptInput, TeamRun, TeamTask } from "@chorus/core";
+import {
+  renderGoal,
+  type ModelRef,
+  type PlannedTask,
+  type SummaryPromptInput,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 
 import type { DiffStat } from "@/domain/git/workspaceGit.js";
 
 export type CheckOutput = NonNullable<SummaryPromptInput["checkOutput"]>;
 
 export function buildResolverPrompt(input: {
+  goal: string;
   task: PlannedTask;
   taskBranch: string;
   integrationBranch: string;
@@ -13,6 +21,8 @@ export function buildResolverPrompt(input: {
   const files = input.conflicts.map((file) => `- ${file}`).join("\n");
   return [
     "You are resolving a git merge conflict on a team of AI coding agents.",
+    "",
+    renderGoal(input.goal, "resolver"),
     "",
     `Task ${input.task.id}: ${input.task.title}`,
     `Merging branch \`${input.taskBranch}\` into integration branch \`${input.integrationBranch}\`.`,
@@ -71,13 +81,16 @@ export function buildFixerPrompt(input: {
 export function buildAskAgentPrompt(
   fromLabel: string,
   question: string,
-  sideTurnContext?: { targetLabel: string; taskSummary?: string },
+  sideTurnContext?: { targetLabel: string; taskSummary?: string; goal?: string },
 ): string {
   const lines: string[] = [];
   if (sideTurnContext !== undefined) {
     lines.push(
       `You are answering a read-only side question on behalf of busy teammate ${sideTurnContext.targetLabel}.`,
     );
+    if (sideTurnContext.goal !== undefined) {
+      lines.push("", renderGoal(sideTurnContext.goal, "helper"), "");
+    }
     if (sideTurnContext.taskSummary !== undefined && sideTurnContext.taskSummary.trim() !== "") {
       lines.push(`Their current task context: ${sideTurnContext.taskSummary}`);
     }

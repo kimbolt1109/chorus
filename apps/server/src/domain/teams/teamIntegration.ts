@@ -326,6 +326,7 @@ export class TeamIntegration {
           run.options.conductor,
         ],
         prompt: buildResolverPrompt({
+          goal: run.goal,
           task: task.planned,
           taskBranch: input.taskBranch,
           integrationBranch: input.integrationBranch,

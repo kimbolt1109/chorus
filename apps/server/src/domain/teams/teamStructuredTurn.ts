@@ -325,6 +325,7 @@ async function runReadOnlySideTurn(
         text: buildAskAgentPrompt(input.request.fromLabel, input.request.question, {
           targetLabel: target.title,
           taskSummary,
+          goal: input.persistence.getRun(input.runId)?.goal,
         }),
         attachments: [],
       },
