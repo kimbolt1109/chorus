@@ -1,6 +1,7 @@
 import type { TurnItem } from "@chorus/core";
 
 import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
+import type { ToolCallFacts } from "@/infrastructure/providers/acp/acpToolCalls.js";
 
 /** What an update to a finished call brings that the published item does not have. */
 export interface LateNews {
@@ -16,6 +17,16 @@ export function isFinished(record: ToolCallRecord): boolean {
 export function finishedRecord(record: ToolCallRecord): ToolCallRecord {
   const { toolCallId, title, name, kind, status } = record;
   return { toolCallId, title, name, kind, status };
+}
+
+/** An agent can name an MCP call only in its input, which a trimmed record no longer has. */
+export function withKnownTool(
+  facts: ToolCallFacts,
+  published: TurnItem | undefined,
+): ToolCallFacts {
+  return published?.type === "tool_call" && published.kind === "mcp" && !facts.isMcp
+    ? { ...facts, isMcp: true, toolName: published.toolName }
+    : facts;
 }
 
 /**

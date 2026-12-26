@@ -2,21 +2,26 @@ import type { TurnItem } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { finishedRecord } from "@/infrastructure/providers/acp/acpLateUpdates.js";
+import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
 import { genericToolFacts } from "@/infrastructure/providers/acp/acpToolCalls.js";
 import { TurnLedger } from "@/infrastructure/providers/acp/acpTurn.js";
+import { normalizeAgyToolCall } from "@/infrastructure/providers/acp/agyFlavor.js";
 
-function ledger() {
+function ledger(normalize = genericToolFacts) {
   const emitted: TurnItem[] = [];
+  const records: ToolCallRecord[] = [];
   const turn = new TurnLedger({
     emit: (item) => emitted.push(item),
     newId: () => "new",
-    normalizeToolCall: genericToolFacts,
+    normalizeToolCall: (record) => {
+      records.push(record);
+      return normalize(record);
+    },
     usageEndsReply: false,
     onIgnored: () => undefined,
   });
   return {
-    turn,
-    emitted,
+    records,
     update: (fields: Record<string, unknown>) => {
       turn.applyUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", ...fields });
       return emitted.at(-1);
@@ -109,6 +114,41 @@ describe("updates to a finished ACP tool call", () => {
       status: "failed",
       exitCode: 2,
       outputPreview: "1 failed",
+    });
+  });
+
+  it("shows the late result of a call that only its input named as MCP", () => {
+    const { update } = ledger(normalizeAgyToolCall);
+    const done = update({
+      kind: "execute",
+      title: "call_mcp_tool",
+      rawInput: {
+        ServerName: "github",
+        ToolName: "create_issue",
+        Arguments: { title: "A bug" },
+      },
+      status: "completed",
+    });
+    expect(done).toMatchObject({ kind: "mcp", toolName: "github.create_issue" });
+    expect(update({ content: text("issue 5 created") })).toEqual({
+      ...done,
+      resultPreview: "issue 5 created",
+    });
+  });
+
+  it("lets go of the input and output of a call that has finished", () => {
+    const { records, update } = ledger();
+    const rawInput = { path: "a.ts" };
+    update({ title: "read", kind: "read", rawInput, status: "in_progress" });
+    update({ status: "completed", content: text("body"), rawOutput: { output: "body" } });
+    expect(records.at(-1)).toMatchObject({ rawInput, content: text("body") });
+    update({ status: "completed" });
+    expect(records.at(-1)).toEqual({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "t1",
+      title: "read",
+      kind: "read",
+      status: "completed",
     });
   });
 

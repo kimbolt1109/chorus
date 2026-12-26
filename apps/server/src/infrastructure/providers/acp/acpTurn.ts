@@ -3,6 +3,7 @@ import type { ItemStatus, TurnItem } from "@chorus/core";
 import {
   finishedRecord,
   isFinished,
+  withKnownTool,
   withLateUpdate,
 } from "@/infrastructure/providers/acp/acpLateUpdates.js";
 import {
@@ -128,9 +129,9 @@ export class TurnLedger {
     const known = this.tools.get(id);
     if (known === undefined) this.toolCalls += 1;
     const record = mergeToolCall(known, update);
-    const facts = this.options.normalizeToolCall(record);
-    const item = toolCallItem(record, facts, this.options.cwd);
     const published = this.trimmed.has(id) ? this.latest.get(id) : undefined;
+    const facts = withKnownTool(this.options.normalizeToolCall(record), published);
+    const item = toolCallItem(record, facts, this.options.cwd);
     if (isFinished(record)) this.trimmed.add(id);
     this.tools.set(id, this.trimmed.has(id) ? finishedRecord(record) : record);
     this.publish(
