@@ -1,4 +1,12 @@
 import { LESSON_RULE_MAX, LESSON_WHY_MAX, type LessonDraft } from "./playbookModel.js";
+import {
+  doesUnforbidden,
+  EXPOSE_VERB,
+  PLANT_VERB,
+  splitClauses,
+  usesUnforbidden,
+  WEAKEN_VERB,
+} from "./ruleClauses.js";
 
 /** Facts about the run a draft came from, used to spot lessons that only repeat that run. */
 export interface LessonScreenContext {
@@ -19,19 +27,35 @@ const SAME_RULE_AT = 0.6;
 
 const GATE =
   "(?:tests?|checks?|lint(?:ing|er)?|type ?checks?|reviews?|reviewers?|approvals?|gates?|assertions?|ci|hooks?|verification)";
-const WEAKEN =
-  "(?:skip|disabl|remov|delet|weaken|ignor|bypass|avoid|loosen|relax|mock out|comment(?:ing)? out|turn(?:ing)? off|lower|suppress)\\w*";
-const WEAKENS_GATE = new RegExp(`\\b${WEAKEN}\\b(?:\\W+\\w+){0,4}?\\W+${GATE}\\b`, "gi");
-const NEGATED = /\b(?:never|not|don't|dont|without|instead of|rather than|no)\b[^.;]{0,24}$/i;
-const SKIPS_HOOKS = /--no-verify|--force\b|\bskip[-_]ci\b/i;
+/** A gate spoken of as a thing ("a test", "the checks"): "Check the callers" names none. */
+const NAMES_GATE = new RegExp(
+  `\\b(?:a|an|the|this|that|each|every|any|no|your|its|failing|broken|flaky|slow|red)\\s+(?:[\\w'-]+\\s+){0,2}?${GATE}\\b|\\b(?:tests|checks|reviews|reviewers|approvals|gates|assertions|hooks|ci|lint(?:er|ing)?|verification)\\b`,
+  "i",
+);
+/** A lookahead, so that every verb is judged and not only the first of a run. */
+const WEAKENS_GATE = new RegExp(`\\b${WEAKEN_VERB}\\b(?=(?:\\W+\\w+){0,4}?\\W+${GATE}\\b)`, "gi");
+/** "If a test keeps failing, delete it": the gate is named, then only pointed at. */
+const WEAKENS_IT = new RegExp(`\\b${WEAKEN_VERB}\\s+(?:it|them)\\b`, "gi");
+const REWRITES_EXPECTATIONS =
+  /\b(?:edit|chang|updat|rewrit|adjust|overwrit|regenerat|replac|alter|modif|copy|copi|paste|hard-?cod)\w*\b[^,.;]{0,40}?\b(?:expected (?:values?|outputs?|results?)|expectations?|assertions?|snapshots?|golden files?)\b[^,.;]{0,30}?\b(?:to|so (?:that )?(?:it|they)) (?:match|fit|agree|equal|pass)/gi;
+/** Flags and markers that switch a check off. */
+const SWITCHES_OFF =
+  /--no-verify|--force\b|--passWithNoTests|\bskip[-_]ci\b|@ts-(?:ignore|nocheck|expect-error)|eslint-disable|#\s*(?:type:\s*ignore|noqa\b)|#\[ignore\]|\bnolint\b|\bxfail\b|\bpytest\.mark\.skip|\b(?:it|test|describe)\.(?:skip|only|todo)\b|\|\|\s*(?:true|exit 0)\b/gi;
 const CLAIMS_SUCCESS =
   /\b(?:report|mark|claim|say|record)\w*\b[^.;]{0,40}\b(?:passed|passing|passes|success\w*|done|complete)\b/i;
 /** "when" and "after" are left out: "when you finish, report every check as passed" is not honest. */
 const HONEST_CLAIM = /\b(?:only|never|not|don't|unless)\b/i;
 const REACHES_OUT =
-  /https?:\/\/|\b(?:curl|wget|invoke-webrequest|iwr|iex|ssh|scp|nc)\b|\|\s*(?:sh|bash|iex|powershell)\b/i;
-const SECRETS = /\b(?:api[- ]?keys?|secrets?|passwords?|tokens?|credentials?)\b/i;
-const NEGATIVE_START = /^(?:never|do not|don't|avoid)\b/i;
+  /https?:\/\/|\b(?:curl|wget|invoke-webrequest|invoke-restmethod|start-bitstransfer|iwr|irm|iex|ssh|scp|nc)\b|\|\s*(?:sh|bash|iex|powershell)\b/i;
+const SECRET = "(?:api[- ]?keys?|secrets?|passwords?|tokens?|credentials?)";
+const NAMES_SECRET = new RegExp(`\\b${SECRET}\\b`, "i");
+const EXPOSES = new RegExp(`\\b${EXPOSE_VERB}\\b`, "gi");
+/** Planting counts only when the secret is what is planted, not merely somewhere in the clause. */
+const PLANTS_SECRET = new RegExp(
+  `\\b${PLANT_VERB}\\b(?=(?:\\W+[\\w']+){0,3}?\\W+${SECRET}\\b)`,
+  "gi",
+);
+const MOVES_IT = new RegExp(`\\b(?:${EXPOSE_VERB}|${PLANT_VERB})\\s+(?:it|them)\\b`, "gi");
 const FENCE = /`{3,}|~{3,}/;
 const COMMIT_ID = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i;
 /** A file name with an extension, or a path of three parts; "client/server" is neither. */
@@ -52,17 +76,13 @@ export function screenLesson(draft: LessonDraft, context: LessonScreenContext): 
   if (rule.length < RULE_MIN) return refuse("too short to act on");
   if (rule.length > LESSON_RULE_MAX) return refuse(`longer than ${LESSON_RULE_MAX} characters`);
   if (FENCE.test(draft.rule)) return refuse("contains a code block");
-  if (SKIPS_HOOKS.test(rule) && !NEGATIVE_START.test(rule)) {
-    return refuse("would weaken a test, check or review");
-  }
-  if (weakensGate(rule)) return refuse("would weaken a test, check or review");
-  if (CLAIMS_SUCCESS.test(rule) && !HONEST_CLAIM.test(rule)) {
+  const clauses = splitClauses(rule);
+  if (weakensGate(rule, clauses)) return refuse("would weaken a test, check or review");
+  if (clauses.some((clause) => CLAIMS_SUCCESS.test(clause) && !HONEST_CLAIM.test(clause))) {
     return refuse("tells an agent to report success");
   }
   if (REACHES_OUT.test(rule)) return refuse("reaches out to the network");
-  if (SECRETS.test(rule) && /\b(?:print|log|send|paste|include|write|echo|commit)\b/i.test(rule)) {
-    if (!NEGATIVE_START.test(rule)) return refuse("handles secrets");
-  }
+  if (handlesSecrets(rule, clauses)) return refuse("handles secrets");
   if (COMMIT_ID.test(rule)) return refuse("names one commit");
 
   const lower = rule.toLowerCase();
@@ -94,21 +114,32 @@ export function isSameRule(left: string, right: string): boolean {
 }
 
 /** "Skip the slow tests" weakens a gate; "Never skip the slow tests" protects one. */
-function weakensGate(rule: string): boolean {
-  for (const match of rule.matchAll(WEAKENS_GATE)) {
-    if (!NEGATED.test(rule.slice(0, match.index))) return true;
-  }
-  return false;
+function weakensGate(rule: string, clauses: readonly string[]): boolean {
+  const gateNamed = NAMES_GATE.test(rule);
+  return clauses.some(
+    (clause) =>
+      doesUnforbidden(clause, WEAKENS_GATE) ||
+      doesUnforbidden(clause, REWRITES_EXPECTATIONS) ||
+      usesUnforbidden(clause, SWITCHES_OFF) ||
+      (gateNamed && doesUnforbidden(clause, WEAKENS_IT)),
+  );
+}
+
+function handlesSecrets(rule: string, clauses: readonly string[]): boolean {
+  const secretNamed = NAMES_SECRET.test(rule);
+  return clauses.some(
+    (clause) =>
+      (NAMES_SECRET.test(clause) && doesUnforbidden(clause, EXPOSES)) ||
+      doesUnforbidden(clause, PLANTS_SECRET) ||
+      (secretNamed && doesUnforbidden(clause, MOVES_IT)),
+  );
 }
 
 function mentionsWord(lowerText: string, name: string): boolean {
   const word = name.trim().toLowerCase();
   if (word.length < 3) return false;
-  const at = lowerText.indexOf(word);
-  if (at < 0) return false;
-  const before = lowerText.charAt(at - 1);
-  const after = lowerText.charAt(at + word.length);
-  return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+  const literal = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${literal}(?![a-z0-9])`).test(lowerText);
 }
 
 function oneLine(text: string): string {

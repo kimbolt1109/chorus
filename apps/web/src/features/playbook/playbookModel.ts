@@ -24,7 +24,7 @@ export const MODES: readonly { value: PlaybookMode; label: string; about: string
     value: "auto",
     label: "Automatic",
     about:
-      "Lessons about one project start their trial without asking. Lessons for every project, and lessons for the planner, still wait for you.",
+      "Lessons about one project start their trial without asking. Lessons for every project, lessons for the planner, and lessons that name a command, package, env or config file or which tests run still wait for you.",
   },
 ];
 

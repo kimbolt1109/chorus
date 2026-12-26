@@ -190,7 +190,8 @@ Open **Playbook** in the rail, or type `/playbook` in the terminal app:
   again.
 
 **How Uriel learns** has three settings. **Suggest** (the default) waits for you before any agent sees a
-lesson. **Automatic** starts trials alone for lessons about one project. **Off** learns nothing and
+lesson. **Automatic** starts trials alone for lessons about one project, but one that names a command,
+a package, an env or config file or which tests to run still waits for you. **Off** learns nothing and
 changes no prompt. A lesson can never change a reviewer, a judge, a check command, a pass score or an
 approval, and one that would weaken a test or a check is refused.
 

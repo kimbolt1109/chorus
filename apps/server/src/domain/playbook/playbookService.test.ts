@@ -165,6 +165,23 @@ describe("PlaybookService modes", () => {
     );
   });
 
+  it("in automatic mode leaves a lesson that names a command for the user to start", async () => {
+    const draft = { ...builderDraft, rule: "Run pnpm install before you start the task." };
+    const turns = scriptedTurns(lessonsReply({ thisProject: draft }));
+    const task = { verdicts: [verdict("fail")] };
+    const { run, service } = setup({ mode: "auto", turns, task });
+    const posts: string[] = [];
+    service.runSettled(run.id, (text) => posts.push(text));
+    await vi.waitFor(() => expect(posts).toHaveLength(1));
+    expect(only(service).status).toBe("proposed");
+    expect(posts[0]).toContain("Open Playbook to try it or discard it.");
+
+    service.modeChanged();
+    expect(only(service).status).toBe("proposed");
+    service.decide({ lessonId: only(service).id, action: "try" });
+    expect(only(service).status).toBe("trial");
+  });
+
   it("starts what was waiting when the user turns automatic mode on", async () => {
     const task = { verdicts: [verdict("fail")] };
     const { run, service, state } = setup({ turns: learnBoth(), task });

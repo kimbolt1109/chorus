@@ -1,6 +1,7 @@
 import {
   assignSide,
   judgeTrial,
+  needsOwnerApproval,
   tallyTrial,
   type Lesson,
   type LessonExposure,
@@ -119,15 +120,18 @@ export function startTrial(lesson: Lesson, at: string): Lesson {
 
 /**
  * In automatic mode, starts the oldest waiting lessons that may start alone: written for a builder in
- * one project. A lesson for every project crosses from one repository into all the others, so that
- * step is always the user's.
+ * one project. A lesson for every project crosses from one repository into all the others, and a
+ * trial cannot tell whether a command or config rule is safe, so those steps are always the user's.
  */
 export function startWaitingTrials(lessons: readonly Lesson[], at: string): Lesson[] {
   let next = [...lessons];
   const waiting = lessons
     .filter(
       (lesson) =>
-        lesson.status === "proposed" && lesson.role === "builder" && lesson.projectId !== null,
+        lesson.status === "proposed" &&
+        lesson.role === "builder" &&
+        lesson.projectId !== null &&
+        !needsOwnerApproval(lesson.rule),
     )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   for (const lesson of waiting) {
