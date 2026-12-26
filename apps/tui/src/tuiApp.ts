@@ -6,6 +6,7 @@ import {
   type OrchestrationTopologySnapshot,
 } from "@chorus/core";
 
+import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
 import type { TuiConfig } from "@/config.js";
 import { attachTui, type AttachTuiOptions, type AttachTuiResult } from "@/terminalAttach.js";
@@ -38,6 +39,8 @@ export interface TuiAppDeps {
   readonly stdout?: NodeJS.WriteStream;
   readonly attachFn?: typeof attachTui;
   readonly renderWidth?: number;
+  /** Set when this process started the server: tells when that server ended by itself. */
+  readonly onServerLost?: StartedServer["onLost"];
 }
 
 export interface TuiApp {
@@ -115,6 +118,12 @@ export function createTuiApp(deps: TuiAppDeps): TuiApp {
   }
 
   const streamSync = createStreamSync(deps.client, setState);
+  deps.onServerLost?.((reason) => {
+    deps.client.close();
+    const ending = reason.split("\n")[0] ?? "";
+    const errorMessage = `The Uriel server stopped (${ending}). Press q, then run it again.`;
+    setState((prev) => ({ ...prev, connection: deps.client.state, errorMessage }));
+  });
 
   function currentWidth(): number {
     return deps.renderWidth ?? deps.stdout?.columns ?? 96;

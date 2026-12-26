@@ -7,6 +7,7 @@ import { emitKeypressEvents, type Key } from "node:readline";
 
 import type { PermissionMode } from "@chorus/core";
 
+import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
 import { consoleProgram, systemProgram } from "@/bootstrap/systemPrograms.js";
@@ -48,6 +49,7 @@ import {
 import { createActions, keyContext, type Actions } from "./actions.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
+import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
   activeToast,
@@ -106,6 +108,8 @@ export interface WorkbenchDeps {
   readonly launchThreadId?: string;
   /** Clipboard reader for Ctrl+V / Alt+V; tests inject a fake. */
   readonly readClipboardFn?: () => Promise<ClipboardContent>;
+  /** Set when this process started the server: tells when that server ended by itself. */
+  readonly onServerLost?: StartedServer["onLost"];
 }
 
 export interface Workbench {
@@ -252,6 +256,12 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   const unsubscribeConnection = client.onStateChange((connection) => {
     set((previous) => ({ ...previous, connection }));
     if (connection === "open") void startStreams();
+  });
+
+  deps.onServerLost?.((reason) => {
+    client.close();
+    const hasDraft = state.draft.text.trim() !== "" || state.attachments.length > 0;
+    set((previous) => ({ ...previous, toast: null, modal: serverLostNotice(reason, hasDraft) }));
   });
 
   const actions = createActions({

@@ -82,6 +82,51 @@ describe("workbench loop", () => {
     expect(text).toContain("Uriel");
   });
 
+  it("says that its own server stopped and how to go on, instead of trying a dead address", () => {
+    const { stdin, stdout } = terminal();
+    const client = fakeClient(async () => {});
+    let lose: (reason: string) => void = () => {};
+    const workbench = createWorkbench({
+      client,
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    const text = () => workbench.render({ width: 100, height: 30 }).rows.join("\n");
+    expect(text()).not.toContain("stopped");
+
+    lose("exit code 1\nerror database disk image is malformed");
+    expect(client.close).toHaveBeenCalledOnce();
+    expect(text()).toContain("The Uriel server stopped");
+    expect(text()).toContain("exit code 1");
+    expect(text()).toContain("database disk image is malformed");
+    expect(text()).toContain("uriel --continue");
+    expect(text()).not.toContain("unsent");
+  });
+
+  it("warns that an unsent message goes with the terminal when its server stopped", async () => {
+    const { stdin, stdout } = terminal();
+    let lose: (reason: string) => void = () => {};
+    const workbench = createWorkbench({
+      client: fakeClient(async () => {}),
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    await workbench.handlePaste("half a thought");
+    lose("exit code 1");
+    expect(workbench.render({ width: 100, height: 30 }).rows.join("\n")).toContain("unsent");
+    expect(workbench.state().draft.text).toBe("half a thought");
+  });
+
   it("renders the home screen with no thread open", () => {
     const { stdin, stdout } = terminal();
     const workbench = createWorkbench({

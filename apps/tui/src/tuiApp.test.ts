@@ -407,6 +407,23 @@ describe("createTuiApp GrokBot topology", () => {
     app.stop();
   });
 
+  it("says that its own server stopped, and stops trying to reach it", async () => {
+    const { client } = makeFakeClient();
+    const close = vi.fn();
+    let lose: (reason: string) => void = () => {};
+    const app = createTuiApp({
+      config: makeConfig(),
+      client: { ...client, close },
+      renderWidth: 96,
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    lose("exit code 1\nerror disk full");
+    expect(close).toHaveBeenCalledOnce();
+    expect(stripAnsi(app.render())).toContain("The Uriel server stopped (exit code 1)");
+  });
+
   it("does not ask while the connection is not open", async () => {
     const { client, requests } = makeFakeClient({ topology: () => GROKBOT_ON });
     const app = createTuiApp({

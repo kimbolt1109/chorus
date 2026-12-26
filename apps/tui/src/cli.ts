@@ -401,12 +401,13 @@ export async function runCli(
     }
   }
 
+  const serverLost = started === null ? {} : { onServerLost: started.onLost };
   try {
     if (cmd.kind === "dashboard") {
       if (deps.runDashboard !== undefined) {
         await deps.runDashboard(effectiveConfig, client);
       } else {
-        const app = createTuiApp({ config: effectiveConfig, client, attachFn });
+        const app = createTuiApp({ config: effectiveConfig, client, attachFn, ...serverLost });
         await app.run();
       }
       return 0;
@@ -424,6 +425,7 @@ export async function runCli(
       cwd: launch.cwd,
       ...(launch.mode === undefined ? {} : { launchMode: launch.mode }),
       ...(launch.threadId === undefined ? {} : { launchThreadId: launch.threadId }),
+      ...serverLost,
     });
     await workbench.run();
     return 0;
