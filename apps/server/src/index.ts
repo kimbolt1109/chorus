@@ -83,6 +83,7 @@ import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
 import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
+import { UnreadableRows } from "@/infrastructure/persistence/unreadableRows.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
@@ -178,7 +179,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const clock = (): string => new Date().toISOString();
   const newId = (): string => randomUUID();
 
-  const store = openSqliteStore({ path: join(config.dataDir, "chorus.sqlite"), clock });
+  const databasePath = join(config.dataDir, "chorus.sqlite");
+  const unreadableRows = new UnreadableRows();
+  const store = openSqliteStore({ path: databasePath, clock, unreadableRows });
   const liveOutput = new LiveOutputHub();
   const registry = { current: null as ProviderRegistry | null };
   const teamsRef = { current: null as TeamService | null };
@@ -428,7 +431,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
   timersRef.current = timers;
 
-  const councilStore = openSqliteCouncilStore({ path: join(config.dataDir, "chorus.sqlite") });
+  const councilStore = openSqliteCouncilStore({ path: databasePath, unreadableRows });
   const councils = new CouncilService({
     turnRunner: readOnlyTurns,
     store: councilStore,

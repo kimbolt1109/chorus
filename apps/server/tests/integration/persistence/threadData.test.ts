@@ -169,6 +169,12 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
       expect(store.listRuns("nope", { limit: 5 })).toEqual([]);
     });
 
+    it("tells the last ordinal of one thread, and 0 for a thread without runs", () => {
+      expect(["thread-1", "other", "nope"].map((id) => store.lastRunOrdinal(id))).toEqual([
+        5, 1, 0,
+      ]);
+    });
+
     it("rejects two runs with the same ordinal in one thread", () => {
       expect(() => write((tx) => tx.putRun(aRun({ id: "dupe", ordinal: 5 })))).toThrow(/UNIQUE/);
     });

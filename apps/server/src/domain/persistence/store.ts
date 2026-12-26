@@ -73,7 +73,12 @@ export interface DbStats {
   usageRecordCount: number;
 }
 
-/** Persisted projections are the source of truth; the event table is a resumable change feed. */
+/**
+ * Persisted projections are the source of truth; the event table is a resumable change feed.
+ *
+ * A row can be damaged or written by a newer version. Asking for that one row throws. A list leaves
+ * it out, so one bad row cannot stop the server; the row stays stored as it is.
+ */
 export interface StoreReader {
   getProject(id: string): Project | null;
   listProjects(): Project[];
@@ -84,9 +89,24 @@ export interface StoreReader {
   getRun(id: string): Run | null;
   /** Newest first. */
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[];
+  /** The highest ordinal a run of the thread has, readable or not; 0 when there is no run. */
+  lastRunOrdinal(threadId: string): number;
+
+  /** Every run of any thread that has not ended, by thread and then oldest first. */
+  listUnfinishedRuns(): Run[];
+  /** Every run of any thread, ended or not, that has an item which has not ended. */
+  listRunsWithUnfinishedItems(): Array<{ threadId: string; runId: string }>;
 
   /** Ordered by run ordinal, then by the first insertion of each item. */
   listItems(runIds: string[]): ThreadItem[];
+  /** Bytes of stored JSON per run, with its items and requests, found without reading them. */
+  measureRuns(runIds: string[]): Map<string, number>;
+  /**
+   * The newest items of a run that fit in `maxBytes`, at least one, in order. Older items that
+   * have not ended, or that a returned item is nested under, are added even past the limit.
+   * `omitted` counts the others.
+   */
+  listNewestItems(runId: string, maxBytes: number): { items: ThreadItem[]; omitted: number };
 
   getRequest(threadId: string, requestId: string): RequestState | null;
   listRequests(threadId: string, filter: RequestFilter): RequestState[];
@@ -144,6 +164,7 @@ export interface StoreReader {
   ): { events: StoredEvent[]; complete: boolean };
 }
 
+/** Unlike the store's own lists, a list read in a transaction throws when a row cannot be read. */
 export interface StoreWriter extends StoreReader {
   putProject(project: Project): void;
   deleteProject(id: string): void;
@@ -187,8 +208,10 @@ export interface Store extends StoreReader {
   transaction<T>(fn: (tx: StoreWriter) => T): T;
   /** Deletes events with `at < olderThan`, records each stream's pruned-through seq, returns the count. */
   pruneEvents(olderThan: string): number;
-  /** Compacts the database file; must run outside a transaction. */
+  /** Compacts the database file and empties its log; must run outside a transaction. */
   vacuum(): void;
+  /** How many different rows lists have left out, being unreadable, since the server started. */
+  unreadableRowCount(): number;
 
   /**
    * Inserts rows in one write; a row with the same source and messageKey replaces the stored one.

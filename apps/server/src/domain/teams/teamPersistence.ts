@@ -337,10 +337,11 @@ export class TeamPersistence {
     return true;
   }
 
+  /** Lists through the store, so a task that cannot be read does not keep the run going. */
   cancelRunAndTasks(runId: string): void {
     const now = this.clock();
     this.unitOfWork.run((tx) => {
-      for (const task of tx.listTeamTasks(runId)) {
+      for (const task of this.store.listTeamTasks(runId)) {
         if (TERMINAL_TASK_STATUSES.has(task.status)) continue;
         const cancelled: TeamTask = {
           ...task,

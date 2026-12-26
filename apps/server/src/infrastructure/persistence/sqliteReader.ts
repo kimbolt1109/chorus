@@ -41,9 +41,12 @@ import type {
   WorkflowRunFilter,
 } from "@/domain/persistence/storeQueries.js";
 
-import { decodePayload, readString, type Row } from "./rowCodec.js";
+import { ITEM_IS_UNFINISHED, RUN_IS_UNFINISHED } from "./migrations.js";
+import { decodePayload, readNumber, readString, type Row } from "./rowCodec.js";
 import type { SqliteEventFeed } from "./sqliteEventFeed.js";
+import { readNewestItemRows, readRunSizes } from "./sqliteThreadWindow.js";
 import type { StatementCache } from "./statementCache.js";
+import { readRows, type UnreadableRowHandler } from "./unreadableRows.js";
 
 const FINISHED_TEAM_STATUSES: readonly TeamRunStatus[] = ["completed", "failed", "cancelled"];
 const FINISHED_TEAM_STATUS_LIST = FINISHED_TEAM_STATUSES.map((status) => `'${status}'`).join(", ");
@@ -52,10 +55,15 @@ const FINISHED_RUN_STATUS_LIST = "'completed', 'failed', 'cancelled'";
 
 type Param = string | number;
 
+/**
+ * The projections. A read of one row throws when the row cannot be decoded; a list hands such a
+ * row to `onUnreadable`, which leaves it out or throws.
+ */
 export class SqliteReader {
   constructor(
     protected readonly statements: StatementCache,
     protected readonly feed: SqliteEventFeed,
+    protected readonly onUnreadable: UnreadableRowHandler,
   ) {}
 
   getProject(id: string): Project | null {
@@ -112,19 +120,51 @@ export class SqliteReader {
   }
 
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[] {
-    const params: Param[] = [threadId];
-    let bound = "";
-    if (page.beforeOrdinal !== undefined) {
-      bound = " AND ordinal < ?";
-      params.push(page.beforeOrdinal);
+    const runs: Run[] = [];
+    let before = page.beforeOrdinal ?? Number.MAX_SAFE_INTEGER;
+    // Reads on past unreadable runs: callers take a short page for the end of the thread.
+    for (;;) {
+      const wanted = page.limit - runs.length;
+      const rows = this.statements.many(
+        `SELECT id, ordinal, payload_json FROM runs WHERE thread_id = ? AND ordinal < ?
+         ORDER BY ordinal DESC LIMIT ?`,
+        [threadId, before, wanted],
+      );
+      const read = this.readMany(RunSchema, "runs", rows);
+      runs.push(...read);
+      const last = rows.at(-1);
+      if (last === undefined || rows.length < wanted || read.length === wanted) return runs;
+      before = readNumber(last, "ordinal");
     }
-    params.push(page.limit);
+  }
+
+  lastRunOrdinal(threadId: string): number {
+    const row = this.statements.one(
+      "SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM runs WHERE thread_id = ?",
+      [threadId],
+    );
+    return row === undefined ? 0 : readNumber(row, "ordinal");
+  }
+
+  listUnfinishedRuns(): Run[] {
     return this.findMany(
       RunSchema,
       "runs",
-      `SELECT id, payload_json FROM runs WHERE thread_id = ?${bound} ORDER BY ordinal DESC LIMIT ?`,
-      params,
+      `SELECT id, payload_json FROM runs WHERE ${RUN_IS_UNFINISHED} ORDER BY thread_id, ordinal`,
+      [],
     );
+  }
+
+  listRunsWithUnfinishedItems(): Array<{ threadId: string; runId: string }> {
+    const rows = this.statements.many(
+      `SELECT DISTINCT thread_id, run_id FROM items WHERE ${ITEM_IS_UNFINISHED}
+       ORDER BY thread_id, run_id`,
+      [],
+    );
+    return rows.map((row) => ({
+      threadId: readString(row, "thread_id"),
+      runId: readString(row, "run_id"),
+    }));
   }
 
   listItems(runIds: string[]): ThreadItem[] {
@@ -136,10 +176,28 @@ export class SqliteReader {
        ORDER BY runs.ordinal, items.run_id, items.pos`,
       [JSON.stringify(runIds)],
     );
-    return rows.map((row) => ({
-      runId: readString(row, "run_id"),
-      item: this.decode(TurnItemSchema, "items", row),
-    }));
+    return this.readItems(rows);
+  }
+
+  measureRuns(runIds: string[]): Map<string, number> {
+    return readRunSizes(this.statements, runIds);
+  }
+
+  listNewestItems(runId: string, maxBytes: number): { items: ThreadItem[]; omitted: number } {
+    const { rows, omitted } = readNewestItemRows(this.statements, runId, maxBytes);
+    return { items: this.readItems(rows), omitted };
+  }
+
+  private readItems(rows: readonly Row[]): ThreadItem[] {
+    return readRows(
+      "items",
+      rows,
+      (row) => ({
+        runId: readString(row, "run_id"),
+        item: this.decode(TurnItemSchema, "items", row),
+      }),
+      this.onUnreadable,
+    );
   }
 
   getRequest(threadId: string, requestId: string): RequestState | null {
@@ -396,7 +454,11 @@ export class SqliteReader {
   }
 
   private findMany<T>(schema: z.ZodType<T>, table: string, sql: string, params: Param[]): T[] {
-    return this.statements.many(sql, params).map((row) => this.decode(schema, table, row));
+    return this.readMany(schema, table, this.statements.many(sql, params));
+  }
+
+  private readMany<T>(schema: z.ZodType<T>, table: string, rows: readonly Row[]): T[] {
+    return readRows(table, rows, (row) => this.decode(schema, table, row), this.onUnreadable);
   }
 
   private decode<T>(schema: z.ZodType<T>, table: string, row: Row): T {

@@ -214,6 +214,11 @@ export const MaintenanceDiagnosticsSchema = z.object({
   dbReclaimableBytes: z.number().nonnegative(),
   eventCount: z.number().int().nonnegative(),
   usageRecordCount: z.number().int().nonnegative(),
+  /**
+   * Stored records left out of lists since the server started, because they are damaged or were
+   * written by a newer version. They stay stored.
+   */
+  unreadableRows: z.number().int().nonnegative().optional(),
   activeChildren: z.array(ActiveChildProcessSchema),
   recentLogs: z.array(LogEntrySchema),
 });

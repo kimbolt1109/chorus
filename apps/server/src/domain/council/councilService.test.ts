@@ -875,9 +875,11 @@ describe("CouncilService", () => {
     });
 
     expect(service.get(first.council.id)?.id).toBe(first.council.id);
-    expect(service.list()).toHaveLength(2);
-    expect(service.list("proj-alpha").map((c) => c.id)).toEqual([first.council.id]);
-    expect(service.list(null).map((c) => c.id)).toEqual([second.council.id]);
+    const listed = (projectId?: string | null) =>
+      service.list({ projectId, limit: 50 }).councils.map((c) => c.id);
+    expect(listed()).toHaveLength(2);
+    expect(listed("proj-alpha")).toEqual([first.council.id]);
+    expect(listed(null)).toEqual([second.council.id]);
 
     const followed = await service.followUp(
       first.council.id,

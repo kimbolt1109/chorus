@@ -13,6 +13,7 @@ import type {
   ScheduleServicePort,
   WorkflowServicePort,
 } from "@/domain/automation/automationPorts.js";
+import { summarizeCouncil } from "@/domain/council/councilSummary.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
@@ -286,7 +287,7 @@ function createStubDeps(): RpcRouterDeps {
       getThread: vi.fn(() => null),
       getRequest: vi.fn(() => null),
       getRun: vi.fn(() => null),
-      listRequests: vi.fn(() => []),
+      transaction: vi.fn(),
     },
     uploads: { holds: vi.fn(() => true) },
   };
@@ -562,11 +563,14 @@ describe("createRpcRouter", () => {
       }),
     );
     await expect(router.dispatch("councils.list", {})).resolves.toEqual({
-      councils: [aCouncil()],
+      councils: [summarizeCouncil(aCouncil())],
+      nextCursor: "council-1",
     });
-    expect(deps.councils.list).toHaveBeenCalledWith(undefined);
-    await router.dispatch("councils.list", { projectId: "project-1" });
-    expect(deps.councils.list).toHaveBeenLastCalledWith("project-1");
+    expect(deps.councils.list).toHaveBeenCalledWith({ limit: 50 });
+    const page = { projectId: "project-1", limit: 1, cursor: "council-1" };
+    await router.dispatch("councils.list", page);
+    expect(deps.councils.list).toHaveBeenLastCalledWith(page);
+    await expect(router.dispatch("councils.list", { limit: 51 })).rejects.toThrow();
     await expect(router.dispatch("councils.get", { councilId: "council-1" })).resolves.toEqual({
       council: aCouncil(),
     });

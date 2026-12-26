@@ -11,6 +11,7 @@ import type {
 import type { StoreReader, StreamKey } from "@/domain/persistence/store.js";
 
 import { parseStreamKey } from "./streamKey.js";
+import { readThreadWindow } from "./threadWindow.js";
 
 const SHELL_TEAM_RUNS = 50;
 /** Newest runs and questions the automation snapshot carries; events keep it current. */
@@ -19,7 +20,7 @@ const AUTOMATION_RUNS = 100;
 const AUTOMATION_DELIVERIES = 200;
 
 export interface SnapshotOptions {
-  /** How many of the newest runs a thread snapshot carries. */
+  /** How many of the newest runs a thread snapshot carries at most; large ones make it fewer. */
   threadRuns: number;
   /** How many of the newest messages a team snapshot carries. */
   teamMessages: number;
@@ -72,20 +73,11 @@ function readThread(
 ): ThreadSnapshot | null {
   const thread = store.getThread(threadId);
   if (thread === null) return null;
-  const newestFirst = store.listRuns(threadId, { limit: options.threadRuns + 1 });
-  const hasOlder = newestFirst.length > options.threadRuns;
-  const runs = newestFirst.slice(0, options.threadRuns).reverse();
-  const runIds = runs.map((run) => run.id);
-  return {
-    thread,
-    runs,
-    items: store.listItems(runIds),
-    requests: mergeRequests(
-      store.listRequests(threadId, { runIds }),
-      store.listRequests(threadId, { status: "open" }),
-    ),
-    hasOlder,
-  };
+  // Messages that wait their turn take no place from the turns, least of all from the running one.
+  const maxRuns = options.threadRuns + thread.queuedCount;
+  const window = readThreadWindow(store, threadId, { maxRuns });
+  const open = store.listRequests(threadId, { status: "open" });
+  return { thread, ...window, requests: mergeRequests(window.requests, open) };
 }
 
 function mergeRequests(inWindow: RequestState[], open: RequestState[]): RequestState[] {

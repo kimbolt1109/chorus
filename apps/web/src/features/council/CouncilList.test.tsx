@@ -73,6 +73,39 @@ describe("Council list", () => {
     expect(room.requests("councils.list")).toHaveLength(1);
   });
 
+  it("shows older councils on request and keeps them when the list is read again", async () => {
+    useQuietTimers();
+    const room = await mountCouncil(<CouncilList />);
+    const live = { ...councilFixture("wal-live"), createdAt: "2026-12-12T09:00:00Z" };
+    const old = { ...councilFixture("wal"), id: "old", createdAt: "2026-12-01T09:00:00Z" };
+    const links = () =>
+      within(screen.getByRole("region", { name: "Councils" }))
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"));
+    const lastCall = () => room.requests("councils.list").at(-1)?.params;
+
+    await room.respond("councils.list", { councils: [live], nextCursor: "wal-live" });
+    expect(links()).toEqual(["/council/wal-live"]);
+
+    await act(async () => {
+      screen.getByRole("button", { name: "Show older councils" }).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await room.respond("councils.list", { councils: [live], nextCursor: "wal-live" });
+    expect(lastCall()).toEqual({ limit: 50, cursor: "wal-live" });
+    expect(links()).toEqual(["/council/wal-live"]);
+    await room.respond("councils.list", { councils: [old], nextCursor: null });
+    expect(links()).toEqual(["/council/wal-live", "/council/old"]);
+    expect(screen.queryByRole("button", { name: "Show older councils" })).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await room.respond("councils.list", { councils: [live], nextCursor: "wal-live" });
+    await room.respond("councils.list", { councils: [old], nextCursor: null });
+    expect(links()).toEqual(["/council/wal-live", "/council/old"]);
+  });
+
   it("opens the sheet from the header and from ?sheet=new", async () => {
     const user = userEvent.setup();
     const room = await mountCouncil(<CouncilList />);

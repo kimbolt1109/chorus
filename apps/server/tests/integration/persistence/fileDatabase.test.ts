@@ -166,16 +166,18 @@ describe("corrupt rows", () => {
     expect(error.message).toContain("project-1");
   });
 
-  it("names the table and id of a thread in a list that fails schema validation", () => {
+  it("names the table and id of a thread in a transaction's list that fails schema validation", () => {
     corrupt("threads", JSON.stringify({ id: "thread-1" }));
-    const error = appErrorFrom(() => backend.open().listThreads({ includeArchived: true }));
+    const error = appErrorFrom(() =>
+      backend.open().transaction((tx) => tx.listThreads({ includeArchived: true })),
+    );
     expect(error.message).toContain("threads");
     expect(error.message).toContain("thread-1");
   });
 
   it("names the run and item ids of an item that fails schema validation", () => {
     corrupt("items", JSON.stringify({ type: "assistant_message" }));
-    const error = appErrorFrom(() => backend.open().listItems(["run-1"]));
+    const error = appErrorFrom(() => backend.open().transaction((tx) => tx.listItems(["run-1"])));
     expect(error.message).toContain("items");
     expect(error.message).toContain("run-1/item-1");
   });

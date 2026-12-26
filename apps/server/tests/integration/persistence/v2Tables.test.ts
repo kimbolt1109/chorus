@@ -383,7 +383,7 @@ describe("file database v2 tables", () => {
       }
 
       expect(() => store.getTimer("timer-1")).toThrow(AppError);
-      expect(() => store.listTimers()).toThrow(AppError);
+      expect(store.listTimers()).toEqual([]);
     } finally {
       backend.dispose();
     }

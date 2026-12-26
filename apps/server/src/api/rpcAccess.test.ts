@@ -45,6 +45,18 @@ function recordingRouter(
         },
       },
     );
+  const answeredRequests = (threadId: string) =>
+    options.granted?.includes(threadId)
+      ? [
+          {
+            request: {
+              kind: "approval",
+              options: [{ id: "always", label: "Always", kind: "allow_always" }],
+            },
+            decision: { type: "option", optionId: "always" },
+          },
+        ]
+      : [];
   const overrides: Record<string, unknown> = {
     uploads: { holds: (path: string) => path.startsWith("/uploads/") },
     auth: {
@@ -68,18 +80,7 @@ function recordingRouter(
               },
             },
       getRun: () => (options.turnMode === undefined ? null : { mode: options.turnMode }),
-      listRequests: (threadId: string) =>
-        options.granted?.includes(threadId)
-          ? [
-              {
-                request: {
-                  kind: "approval",
-                  options: [{ id: "always", label: "Always", kind: "allow_always" }],
-                },
-                decision: { type: "option", optionId: "always" },
-              },
-            ]
-          : [],
+      transaction: (read: (tx: unknown) => unknown) => read({ listRequests: answeredRequests }),
     },
   };
   const deps = new Proxy({} as RpcRouterDeps, {

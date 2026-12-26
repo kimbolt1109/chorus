@@ -1,7 +1,8 @@
-import type { PermissionMode, ProviderAdapter } from "@chorus/core";
+import type { PermissionMode, ProviderAdapter, RequestState } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
+import { aRequest } from "@tests/support/entities.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
@@ -168,6 +169,21 @@ describe("turns sent by a device without write access", () => {
     expect(rig.store.getThread(thread.id)?.status).toBe("stopped");
     expect(itemsOf(runId)).toEqual(unsent(/cannot drive an agent that was told to always allow/));
     expect(sent).toEqual(["gated"]);
+  });
+
+  it("are dropped, unsent, when an earlier answer cannot be read and may be a standing one", async () => {
+    const { rig, sent, create, send, ended, itemsOf } = await start();
+    const thread = await create("ask");
+    const answered = aRequest({ threadId: thread.id, status: "answered" });
+    // A newer build stored it, with a kind of answer this one does not know.
+    const fromNewerBuild = { ...answered, decision: { type: "from-2028" } };
+    rig.store.transaction((tx) => tx.putRequest(fromNewerBuild as unknown as RequestState));
+
+    const { runId } = await send(thread.id, "hello", RESTRICTED);
+    await ended(runId);
+
+    expect(itemsOf(runId)).toEqual(unsent(/cannot drive an agent whose earlier answers/));
+    expect(sent).toEqual([]);
   });
 
   it("are dropped when queued in ask mode and the thread is above it by the time they start", async () => {

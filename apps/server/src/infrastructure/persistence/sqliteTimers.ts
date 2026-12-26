@@ -2,6 +2,7 @@ import { AppError, TimerSchema, type Timer } from "@chorus/core";
 
 import { decodeJson, encodePayload, readString, type Row } from "./rowCodec.js";
 import type { StatementCache } from "./statementCache.js";
+import { readRows, type UnreadableRowHandler } from "./unreadableRows.js";
 
 /** The `timers` table: timed messages with their trigger and delivery results as JSON columns. */
 
@@ -9,10 +10,12 @@ const COLUMNS = `id, message, targets, "trigger", state, fire_at, created_at, de
   deliveries, error`;
 
 /** Oldest first; timers created at the same time are ordered by id so the result is stable. */
-export function readTimers(statements: StatementCache): Timer[] {
-  return statements
-    .many(`SELECT ${COLUMNS} FROM timers ORDER BY created_at ASC, id ASC`)
-    .map(toTimer);
+export function readTimers(
+  statements: StatementCache,
+  onUnreadable: UnreadableRowHandler,
+): Timer[] {
+  const rows = statements.many(`SELECT ${COLUMNS} FROM timers ORDER BY created_at ASC, id ASC`);
+  return readRows("timers", rows, toTimer, onUnreadable);
 }
 
 export function readTimer(statements: StatementCache, id: string): Timer | null {

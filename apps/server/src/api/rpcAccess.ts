@@ -167,7 +167,7 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
 };
 
 /** What the converse rules read about the thread being driven. */
-export type ThreadLookup = Pick<Store, "getThread" | "getRequest" | "getRun" | "listRequests">;
+export type ThreadLookup = Pick<Store, "getThread" | "getRequest" | "getRun" | "transaction">;
 
 /** Tells an uploaded attachment from any other file on this computer. */
 export type UploadCheck = Pick<AttachmentStorePort, "holds">;

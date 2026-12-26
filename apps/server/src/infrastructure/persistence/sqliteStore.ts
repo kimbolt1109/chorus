@@ -10,7 +10,7 @@ import type {
   UsageFileCursor,
 } from "@/domain/usage/externalUsage.js";
 
-import { applyMigrations } from "./migrations.js";
+import { applyMigrations, ensureIndexes } from "./migrations.js";
 import {
   deleteBackend,
   readBackend,
@@ -37,12 +37,16 @@ import { deleteTimer, readTimer, readTimers, writeTimer } from "./sqliteTimers.j
 import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import { SqliteWriter } from "./sqliteWriter.js";
 import { StatementCache } from "./statementCache.js";
+import { UnreadableRows } from "./unreadableRows.js";
+import { emptyWalFile, limitWalFile } from "./walFile.js";
 
 export interface SqliteStoreOptions {
   /** A file path, or ":memory:" for a throwaway database. */
   path: string;
   /** ISO-8601 timestamps for appended events. */
   clock: () => string;
+  /** Shared with the other stores on the same database, so the count covers them all. */
+  unreadableRows?: UnreadableRows;
 }
 
 const IN_MEMORY = ":memory:";
@@ -52,6 +56,7 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
   try {
     configure(db, options.path);
     applyMigrations(db);
+    ensureIndexes(db);
   } catch (error) {
     db.close();
     throw error;
@@ -62,12 +67,14 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
     statements,
     new SqliteEventFeed(statements, options.clock),
     options.clock,
+    options.unreadableRows ?? new UnreadableRows(),
   );
 }
 
 function configure(db: DatabaseSync, path: string): void {
   db.exec("PRAGMA busy_timeout = 5000");
   if (path !== IN_MEMORY) db.exec("PRAGMA journal_mode = WAL");
+  limitWalFile(db);
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA temp_store = MEMORY");
@@ -82,11 +89,16 @@ class SqliteStore extends SqliteUsageReader implements Store {
     statements: StatementCache,
     feed: SqliteEventFeed,
     private readonly clock: () => string,
+    private readonly unreadableRows: UnreadableRows,
   ) {
-    super(statements, feed);
+    super(statements, feed, unreadableRows.leaveOut);
     this.writer = new SqliteWriter(statements, feed, () => {
       this.usageVersion += 1;
     });
+  }
+
+  unreadableRowCount(): number {
+    return this.unreadableRows.count;
   }
 
   usageDataVersion(): number {
@@ -112,6 +124,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
       throw new AppError("internal", "VACUUM cannot run inside a store transaction");
     }
     this.db.exec("VACUUM");
+    emptyWalFile(this.db);
   }
 
   upsertExternalUsage(rows: readonly ExternalUsageRow[]): void {
@@ -152,7 +165,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
   }
 
   listBackends(): StoredBackend[] {
-    return readBackends(this.statements);
+    return readBackends(this.statements, this.onUnreadable);
   }
 
   getBackend(id: string): StoredBackend | null {
@@ -180,7 +193,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
   }
 
   listTimers(): Timer[] {
-    return readTimers(this.statements);
+    return readTimers(this.statements, this.onUnreadable);
   }
 
   getTimer(id: string): Timer | null {

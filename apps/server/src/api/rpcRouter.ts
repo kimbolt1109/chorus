@@ -215,7 +215,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "timers.focusTarget": (params) => deps.timers.focusTarget(params),
 
     "councils.start": (params) => deps.councils.start(toCreateCouncilInput(params)),
-    "councils.list": (params) => ({ councils: deps.councils.list(params.projectId) }),
+    "councils.list": (params) => deps.councils.list(params),
     "councils.get": (params) => {
       const council = deps.councils.get(params.councilId);
       if (council === null) throw new NotFoundError("Council", params.councilId);

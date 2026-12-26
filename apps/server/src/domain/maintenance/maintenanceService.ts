@@ -88,6 +88,7 @@ export class MaintenanceService implements MaintenanceServicePort {
       dbReclaimableBytes: stats.reclaimableBytes,
       eventCount: stats.eventCount,
       usageRecordCount: stats.usageRecordCount,
+      unreadableRows: this.deps.store.unreadableRowCount(),
       activeChildren: this.activeChildren(),
       recentLogs: this.deps.logs.recent(RECENT_LOG_LIMIT),
     };

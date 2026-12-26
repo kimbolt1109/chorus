@@ -29,10 +29,11 @@ export function threadRefusal(thread: Thread): string | null {
 
 /**
  * What sending that agent words takes that such a device lacks, or null. An "always allow" can
- * stay in the live session, so a thread that was ever given one is refused.
+ * stay in the live session, so a thread that was ever given one is refused. So is a thread with an
+ * answer that cannot be read, as it may be one: only in a transaction does the list throw then.
  */
 export function instructionRefusal(
-  store: Pick<Store, "getThread" | "listRequests">,
+  store: Pick<Store, "getThread" | "transaction">,
   threadId: string,
 ): string | null {
   const thread = store.getThread(threadId);
@@ -40,9 +41,15 @@ export function instructionRefusal(
   if (thread === null) return null;
   const refusal = threadRefusal(thread);
   if (refusal !== null) return refusal;
-  return store.listRequests(threadId, { status: "answered" }).some(isStandingGrant)
-    ? "drive an agent that was told to always allow something"
-    : null;
+  try {
+    return store
+      .transaction((tx) => tx.listRequests(threadId, { status: "answered" }))
+      .some(isStandingGrant)
+      ? "drive an agent that was told to always allow something"
+      : null;
+  } catch {
+    return "drive an agent whose earlier answers cannot be read";
+  }
 }
 
 /** Says in the thread why a turn that such a device sent went nowhere. */

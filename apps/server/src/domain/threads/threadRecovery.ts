@@ -4,7 +4,6 @@ import {
   type Failure,
   type RequestState,
   type Run,
-  type RunStatus,
   type ShellEvent,
   type Thread,
   type ThreadEvent,
@@ -20,10 +19,7 @@ const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "running",
   "waiting",
 ]);
-const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(["queued", "running", "waiting"]);
 const RUN_PAGE_SIZE = 200;
-/** Background agents outlive their turn by hours, not days. Older runs are not read at startup. */
-const AGENT_WORK_MS = 24 * 60 * 60_000;
 
 const SERVER_RESTART_FAILURE: Failure = {
   class: "transport_error",
@@ -105,9 +101,10 @@ export function settleOpenItems(
   threadId: string,
   runId: string,
   terminalStatus: "interrupted" | "failed",
+  reader: Pick<StoreReader, "listItems"> = tx,
 ): void {
   const stream = threadStreamKey(threadId);
-  for (const entry of tx.listItems([runId])) {
+  for (const entry of reader.listItems([runId])) {
     if (entry.item.status !== "running" && entry.item.status !== "pending") continue;
     const settled = settleItem(entry.item, terminalStatus);
     tx.putItem(threadId, runId, settled);
@@ -121,9 +118,10 @@ export function cancelOpenRequests(
   threadId: string,
   now: string,
   runId?: string,
+  reader: Pick<StoreReader, "listRequests"> = tx,
 ): void {
   const stream = threadStreamKey(threadId);
-  const open = tx.listRequests(
+  const open = reader.listRequests(
     threadId,
     runId === undefined ? { status: "open" } : { status: "open", runIds: [runId] },
   );
@@ -139,25 +137,25 @@ export function cancelOpenRequests(
   }
 }
 
-/** Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. */
+/**
+ * Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. It
+ * lists through the store, not the transaction, so an unreadable row is left as it is and the
+ * others are still settled.
+ */
 export function recoverThreadsOnStartup(
   store: Store,
   unitOfWork: UnitOfWork,
   clock: () => string,
 ): void {
-  const threads = store.listThreads({ includeArchived: true });
-  const lastUsedMs = Math.max(...threads.map((thread) => Date.parse(thread.updatedAt)));
-  for (const thread of threads) {
-    const allRuns = listAllRunsAscending(store, thread.id);
-    const runs = allRuns.filter((run) => ACTIVE_RUN_STATUSES.has(run.status));
-    const lately = allRuns.filter(
-      (run) => run.endedAt !== null && Date.parse(run.endedAt) >= lastUsedMs - AGENT_WORK_MS,
-    );
-    if (lately.length > 0) {
-      unitOfWork.run((tx) => {
-        for (const run of lately) settleOpenItems(tx, thread.id, run.id, "interrupted");
-      });
-    }
+  const unfinished = new Map<string, Run[]>();
+  for (const run of store.listUnfinishedRuns()) {
+    const runs = unfinished.get(run.threadId);
+    if (runs === undefined) unfinished.set(run.threadId, [run]);
+    else runs.push(run);
+  }
+  settleWorkOfEndedRuns(store, unitOfWork, unfinished);
+  for (const thread of store.listThreads({ includeArchived: true })) {
+    const runs = unfinished.get(thread.id) ?? [];
     const openRequests = store.listRequests(thread.id, { status: "open" });
     const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;
@@ -168,10 +166,10 @@ export function recoverThreadsOnStartup(
       if (latest === null) return;
       const stream = threadStreamKey(latest.id);
 
-      cancelOpenRequests(tx, latest.id, now);
+      cancelOpenRequests(tx, latest.id, now, undefined, store);
 
       for (const run of runs) {
-        settleOpenItems(tx, latest.id, run.id, "interrupted");
+        settleOpenItems(tx, latest.id, run.id, "interrupted", store);
         const settledRun: Run = {
           ...run,
           status: "interrupted",
@@ -198,6 +196,20 @@ export function recoverThreadsOnStartup(
         const shellEvent: ShellEvent = { type: "thread.upserted", thread: recoveredThread };
         tx.appendEvent("shell", shellEvent);
       }
+    });
+  }
+}
+
+/** Background agents outlive the turn that started them, so an ended run can have work still open. */
+function settleWorkOfEndedRuns(
+  store: Store,
+  unitOfWork: UnitOfWork,
+  unfinished: ReadonlyMap<string, readonly Run[]>,
+): void {
+  for (const { threadId, runId } of store.listRunsWithUnfinishedItems()) {
+    if (unfinished.get(threadId)?.some((run) => run.id === runId) === true) continue;
+    unitOfWork.run((tx) => {
+      settleOpenItems(tx, threadId, runId, "interrupted", store);
     });
   }
 }

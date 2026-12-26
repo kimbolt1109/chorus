@@ -16,6 +16,8 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import type {
   CouncilEventSink,
   CouncilModelResolver,
+  CouncilPage,
+  CouncilPageRequest,
   CouncilRunOptions,
   CouncilRunResult,
   CouncilServicePort,
@@ -25,6 +27,7 @@ import type {
   CreateCouncilInput,
 } from "./councilPorts.js";
 import { executeCouncilFormat } from "./councilRounds.js";
+import { summarizeCouncil } from "./councilSummary.js";
 import {
   buildPreviousDecisionSummary,
   describeError,
@@ -65,6 +68,18 @@ export class InMemoryCouncilStore implements CouncilStore {
     const all = [...this.snapshots.values()];
     const filtered = projectId === undefined ? all : all.filter((c) => c.projectId === projectId);
     return filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  listCouncilSummaries(page: CouncilPageRequest): CouncilPage {
+    const all = this.listCouncils(page.projectId);
+    const start =
+      page.cursor === undefined ? 0 : all.findIndex((council) => council.id === page.cursor) + 1;
+    const councils = all.slice(start, start + page.limit);
+    const hasMore = start + councils.length < all.length;
+    return {
+      councils: councils.map(summarizeCouncil),
+      nextCursor: hasMore ? (councils.at(-1)?.id ?? null) : null,
+    };
   }
 
   listEvents(councilId: string): CouncilEvent[] {
@@ -256,8 +271,8 @@ export class CouncilService implements CouncilServicePort {
     return this.store.getCouncil(councilId);
   }
 
-  list(projectId?: string | null): Council[] {
-    return this.store.listCouncils(projectId);
+  list(page: CouncilPageRequest): CouncilPage {
+    return this.store.listCouncilSummaries(page);
   }
 
   listEvents(councilId: string): CouncilEvent[] {

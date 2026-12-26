@@ -1,6 +1,8 @@
 import type { PermissionMode, RequestState } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import type { StoreWriter } from "@/domain/persistence/store.js";
+
 import { aThread } from "@tests/support/entities.js";
 
 import {
@@ -29,7 +31,8 @@ const answered = (kind: "allow_once" | "allow_always"): RequestState => ({
 
 const lookup = (mode: PermissionMode, requests: RequestState[] = []) => ({
   getThread: () => aThread({ mode, team: null }),
-  listRequests: () => requests,
+  transaction: <T>(read: (tx: StoreWriter) => T): T =>
+    read({ listRequests: () => requests } as unknown as StoreWriter),
 });
 
 describe("what a device without write access may drive", () => {
@@ -61,8 +64,19 @@ describe("what a device without write access may drive", () => {
     expect(instructionRefusal(lookup("full"), "thread-1")).toBe("drive an agent above ask mode");
   });
 
+  it("refuses to instruct an agent whose earlier answers cannot all be read", () => {
+    const unreadable = {
+      ...lookup("ask"),
+      transaction: () => {
+        throw new Error('Stored requests row "thread-1/r1" failed schema validation');
+      },
+    };
+
+    expect(instructionRefusal(unreadable, "thread-1")).toMatch(/earlier answers cannot be read/);
+  });
+
   it("leaves an unknown thread for the service to report", () => {
-    const empty = { getThread: () => null, listRequests: () => [] };
+    const empty = { ...lookup("ask"), getThread: () => null };
 
     expect(instructionRefusal(empty, "gone")).toBeNull();
   });

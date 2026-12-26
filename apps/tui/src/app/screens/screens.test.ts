@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
 import { createTeamsScreen } from "./teams.js";
@@ -239,10 +239,23 @@ describe("councils screen", () => {
     updatedAt: "2026-12-01T10:00:00.000Z",
   };
 
+  /** What the list carries: enough for its row, without the answers and the decision. */
+  function summary(id: string, question: string) {
+    const { format, status, seats, createdAt } = council;
+    return { id, question, format, status, seats, createdAt };
+  }
+
+  function getCouncil(params: unknown) {
+    const { councilId } = params as { councilId: string };
+    const rawText = `Recommendation: ${councilId === "c1" ? "Node" : "Postgres"}`;
+    return { council: { ...council, id: councilId, decision: { ...council.decision, rawText } } };
+  }
+
   it("lists councils, starts a new one and sends a follow-up", async () => {
     const fake = fakeHost({
       answers: {
-        "councils.list": () => ({ councils: [council] }),
+        "councils.list": () => ({ councils: [summary("c1", "Which runtime?")], nextCursor: null }),
+        "councils.get": getCouncil,
         "councils.start": () => council,
         "councils.followUp": () => council,
       },
@@ -251,7 +264,8 @@ describe("councils screen", () => {
     await screen.enter();
     const view = text(screen.view(120, 20));
     expect(view).toContain("Which runtime?");
-    expect(view).toContain("Recommendation: Node");
+    expect(view).not.toContain("older councils");
+    await vi.waitFor(() => expect(text(screen.view(120, 20))).toContain("Recommendation: Node"));
 
     await screen.key({ kind: "insert", text: "n" }, press("n"));
     expect(fake.forms.at(-1)?.command).toBe("start");
@@ -267,6 +281,74 @@ describe("councils screen", () => {
       method: "councils.followUp",
       params: { councilId: "c1", question: "And the cache?" },
     });
+  });
+
+  it("loads older councils with `o` and the detail of the selected one only", async () => {
+    const fake = fakeHost({
+      answers: {
+        "councils.list": (params) =>
+          (params as { cursor?: string }).cursor === "c1"
+            ? { councils: [summary("c2", "Which database?")], nextCursor: null }
+            : { councils: [summary("c1", "Which runtime?")], nextCursor: "c1" },
+        "councils.get": getCouncil,
+      },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    const opened = () => fake.calls.filter(({ method }) => method === "councils.get");
+    await screen.enter();
+    await vi.waitFor(() => expect(text(screen.view(120, 30))).toContain("o older councils"));
+    expect(text(screen.view(120, 30))).not.toContain("Which database?");
+
+    await screen.key({ kind: "insert", text: "o" }, press("o"));
+    const both = text(screen.view(120, 30));
+    expect(both).toContain("Which runtime?");
+    expect(both).toContain("Which database?");
+    expect(both).not.toContain("o older councils");
+    expect(
+      opened().every(({ params }) => (params as { councilId: string }).councilId === "c1"),
+    ).toBe(true);
+
+    await screen.key({ kind: "move", delta: 1 }, press("j"));
+    await vi.waitFor(() =>
+      expect(text(screen.view(120, 30))).toContain("Recommendation: Postgres"),
+    );
+    expect(opened().at(-1)?.params).toEqual({ councilId: "c2" });
+  });
+
+  it("offers nothing older when a server without pages has sent every council", async () => {
+    const fake = fakeHost({
+      answers: { "councils.list": () => ({ councils: [council] }), "councils.get": getCouncil },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    await screen.enter();
+    expect(text(screen.view(120, 30))).toContain("Which runtime?");
+    expect(text(screen.view(120, 30))).not.toContain("o older councils");
+
+    await screen.key({ kind: "insert", text: "o" }, press("o"));
+    expect(fake.calls.filter(({ method }) => method === "councils.list")).toHaveLength(1);
+  });
+
+  it("says why a council's detail could not be read, and tries again on refresh", async () => {
+    let broken = true;
+    const fake = fakeHost({
+      answers: {
+        "councils.list": () => ({ councils: [summary("c1", "Which runtime?")], nextCursor: null }),
+        "councils.get": (params) => {
+          if (broken) throw new Error("Stored councils row is not valid JSON");
+          return getCouncil(params);
+        },
+      },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    await screen.enter();
+    await vi.waitFor(() =>
+      expect(text(screen.view(120, 30))).toContain("Could not read this council"),
+    );
+    expect(text(screen.view(120, 30))).toContain("Which runtime?");
+
+    broken = false;
+    await screen.key({ kind: "insert", text: "r" }, press("r"));
+    await vi.waitFor(() => expect(text(screen.view(120, 30))).toContain("Recommendation: Node"));
   });
 });
 
