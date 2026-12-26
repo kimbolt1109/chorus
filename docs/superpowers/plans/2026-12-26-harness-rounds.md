@@ -34,8 +34,9 @@ the running Uriel is never stopped.
 - [x] Baseline: PR #13 verified on Windows. Build passed; lint failed only on this file's format;
       a few tests timed out under load.
 - [x] Research and audit, and a ranked backlog of 18 items.
-- [ ] Round 1: items 1-7 committed; end-of-round full run and review pending.
-- [ ] Round 2
+- [x] Round 1: items 1-7, reviewed and fixed. Build and lint pass, and 5,054 tests pass with
+      3 skipped (core 560, server 3,045, web 1,146, terminal 303).
+- [ ] Round 2: items 8-14.
 - [ ] Round 3
 - [ ] Research report in `docs/research/`
 
