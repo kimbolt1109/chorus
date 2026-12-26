@@ -38,6 +38,8 @@ export interface CheckRunResult {
   truncated?: boolean;
   /** Set when the run was stopped for taking too long, so it says nothing about the code. */
   timedOut?: boolean;
+  /** Why the command could not be started or its output not be read. */
+  error?: string;
 }
 
 export interface CheckRunOptions {

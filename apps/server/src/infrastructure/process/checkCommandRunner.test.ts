@@ -35,6 +35,18 @@ describe("ShellCheckCommandRunner", () => {
     expect(result.tail).toContain("boom");
   });
 
+  it("says why a command could not start", async () => {
+    const cwd = createTempDir("chorus check ");
+    const runner = createCheckCommandRunner({ env: { ...process.env } });
+
+    const result = await runner.run(cwd, "exit 0", {
+      env: { BROKEN: `a${String.fromCharCode(0)}b` },
+    });
+
+    expect(result).toMatchObject({ passed: false, exitCode: null });
+    expect(result.error).toMatch(/^could not start .*ERR_INVALID_ARG_VALUE$/u);
+  });
+
   it("keeps only the bounded tail of large output", async () => {
     const cwd = createTempDir("chorus check ");
     const runner = createCheckCommandRunner({ env: { ...process.env }, maxTailBytes: 256 });

@@ -6,7 +6,7 @@ import type {
   WorkflowStep,
 } from "@chorus/core";
 
-import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
+import type { CheckCommandRunner, CheckRunResult } from "@/domain/teams/teamPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { commandStepProblem, placeholderNote } from "./commandStepPolicy.js";
@@ -78,7 +78,7 @@ async function runCommandStep(input: StepInput): Promise<StepResult> {
   }
   if (input.signal.aborted)
     return { kind: "paused", failure: failureNote("Interrupted"), threadId: null };
-  const failure = commandFailure(step.command, result.exitCode);
+  const failure = commandFailure(step.command, result, step.timeoutMs);
   const delayMinutes = step.retryDelaysMinutes[input.attempts - 1];
   if (delayMinutes === undefined) return { kind: "failed", failure };
   return { kind: "retrying", failure, delayMinutes };
@@ -174,7 +174,11 @@ export function templateContext(run: WorkflowRun): TemplateContext {
   };
 }
 
-/** Exposes workflow run data to command steps safely as environment variables rather than shell text. */
+/**
+ * Exposes workflow run data to command steps safely as environment variables rather than shell text.
+ * NUL characters, as in the UTF-16 output of some Windows tools, are left out: a process with one in
+ * its environment does not start.
+ */
 export function commandEnv(run: WorkflowRun): Record<string, string> {
   const env: Record<string, string> = {
     CHORUS_WORKFLOW_RUN_ID: run.id,
@@ -182,7 +186,7 @@ export function commandEnv(run: WorkflowRun): Record<string, string> {
   let remaining = COMMAND_ENV_TOTAL_MAX - run.id.length;
   const setBounded = (key: string, value: string): void => {
     if (remaining <= 0) return;
-    const clipped = value.slice(0, Math.min(COMMAND_ENV_VALUE_MAX, remaining));
+    const clipped = value.replaceAll("\0", "").slice(0, Math.min(COMMAND_ENV_VALUE_MAX, remaining));
     env[key] = clipped;
     remaining -= key.length + clipped.length;
   };
@@ -213,13 +217,14 @@ export function failureNote(message: string): Failure {
   };
 }
 
-function commandFailure(command: string, exitCode: number | null): Failure {
-  const code = exitCode === null ? "no exit code" : `exit code ${exitCode}`;
-  return {
-    class: "unknown",
-    message: `Command "${command}" failed with ${code}`.slice(0, FAILURE_MESSAGE_MAX),
-    retryable: true,
-  };
+function commandFailure(command: string, result: CheckRunResult, timeoutMs: number): Failure {
+  const why =
+    result.timedOut === true
+      ? `was stopped after ${Math.round(timeoutMs / 1000)} seconds`
+      : result.error !== undefined
+        ? `failed: ${result.error}`
+        : `failed with ${result.exitCode === null ? "no exit code" : `exit code ${result.exitCode}`}`;
+  return failureNote(`Command "${command}" ${why}`);
 }
 
 export function describeError(error: unknown): string {
