@@ -1,4 +1,5 @@
 import {
+  applyThreadEvent,
   ThreadSnapshotSchema,
   TurnItemSchema,
   type Run,
@@ -163,6 +164,72 @@ describe("how much of a thread one window holds", () => {
         "last",
       ]);
       expect(items[0]?.item).toMatchObject({ text: expect.stringContaining("2 earlier entries") });
+    });
+  });
+
+  describe("while a long turn still works", () => {
+    const text = (items: readonly ThreadItem[]): string[] =>
+      items.flatMap(({ item }) => (item.type === "notice" ? [item.text] : []));
+
+    it("holds that turn, shortened, when a message is queued behind it, and stays current", () => {
+      addRun(1, messages(1, 10));
+      addRun(2, messages(400, 6_000), { status: "running" });
+      addRun(3, [], { status: "queued" });
+
+      const window = snapshot();
+
+      expect(window.runs.map((run) => run.ordinal)).toEqual([2, 3]);
+      expect(window.hasOlder).toBe(true);
+      expect(window.items.at(-1)?.item.id).toBe("item-399");
+      expect(text(window.items)).toEqual([
+        `This turn is very long. ${401 - window.items.length} earlier entries are not shown.`,
+      ]);
+      expect(JSON.stringify(window).length).toBeLessThan(THREAD_WINDOW_MAX_BYTES * 1.05);
+
+      const live = [
+        { type: "item.upserted", runId: "run-2", item: anAssistantItem("item-400") },
+        { type: "run.upserted", run: aRun({ id: "run-2", ordinal: 2, status: "completed" }) },
+      ] as const;
+      const after = live.reduce<typeof window | null>(
+        (state, event) => state && applyThreadEvent(state, event),
+        window,
+      );
+      expect(after?.runs.map((run) => [run.id, run.status])).toEqual([
+        ["run-2", "completed"],
+        ["run-3", "queued"],
+      ]);
+      expect(after?.items).toHaveLength(window.items.length + 1);
+
+      const older = readThreadWindow(store, "thread-1", { beforeOrdinal: 2, maxRuns: 10 });
+      expect(keys(older.items)).toEqual(["run-1/item-0"]);
+    });
+
+    it("cuts only the heavy turns, evenly, when one was put before a waiting message", () => {
+      addRun(1, messages(30, 1_000), { status: "running" });
+      addRun(2, messages(2, 100), { status: "interrupted" });
+      addRun(3, messages(30, 1_000), { status: "completed" });
+      addRun(4, [], { status: "queued" });
+
+      const { runs, items } = readThreadWindow(store, "thread-1", {
+        maxRuns: 10,
+        maxBytes: 22_000,
+      });
+
+      expect(runs.map((run) => run.ordinal)).toEqual([1, 2, 3, 4]);
+      const held = (runId: string) => items.filter((entry) => entry.runId === runId).length;
+      expect(held("run-2")).toBe(2);
+      expect(held("run-1")).toBe(held("run-3"));
+      expect(held("run-1")).toBeGreaterThan(5);
+      expect(text(items)).toHaveLength(2);
+      expect(JSON.stringify(items).length).toBeLessThan(25_000);
+    });
+
+    it("holds that turn when more messages are queued than a snapshot has turns", () => {
+      store.transaction((tx) => tx.putThread(aThread({ status: "running", queuedCount: 12 })));
+      addRun(1, messages(1, 10), { status: "running" });
+      for (let ordinal = 2; ordinal <= 13; ordinal += 1) addRun(ordinal, [], { status: "queued" });
+
+      expect(snapshot().runs.map((run) => run.ordinal)[0]).toBe(1);
     });
   });
 

@@ -73,7 +73,9 @@ function readThread(
 ): ThreadSnapshot | null {
   const thread = store.getThread(threadId);
   if (thread === null) return null;
-  const window = readThreadWindow(store, threadId, { maxRuns: options.threadRuns });
+  // Messages that wait their turn take no place from the turns, least of all from the running one.
+  const maxRuns = options.threadRuns + thread.queuedCount;
+  const window = readThreadWindow(store, threadId, { maxRuns });
   const open = store.listRequests(threadId, { status: "open" });
   return { thread, ...window, requests: mergeRequests(window.requests, open) };
 }
