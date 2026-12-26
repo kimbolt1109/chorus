@@ -51,11 +51,20 @@ the running Uriel is never stopped.
 | 6   | Council judges get context; follow-ups return at once      | 09217a0, ade8041                   | council and API 147/147                                        |
 | 7   | Reviewers load nothing a worker wrote                      | cf30c92 and the reviewer commit    | isolation, settings-diff and session tests red then green      |
 
+An adversarial review of the round's diff (four areas, a reviewer and a skeptic for each) reported
+13 problems and the skeptics confirmed all 13. Each was fixed with a test that failed first:
+`9d02927` (isolation, session settings), `288e0e6` (check restore, verdict reasons, pipeline
+retry), `a7b63bf` (council follow-ups, block repair and parsing), `586a10f` (terminal memory). The
+serious one: OpenCode agent and mode files, missing from the settings list, gave a read-only
+reviewer shell and edit rights.
+
 Item 7 limits:
 
 - An ACP agent does not say where its "always allow" is stored. If one writes it into the task
   folder, that task is escalated instead of reviewed.
-- Instruction files (`CLAUDE.md`, `AGENTS.md`) and `.env` are not compared. Instruction files are
-  text; whether any of these CLIs reads a project `.env` was not checked.
+- Instruction files (`CLAUDE.md`, `AGENTS.md`) are not compared; they are text.
+- A project `.env` is compared only before an agent whose CLI declares that it loads one (Qwen,
+  which has a setting for excluding project variables). OpenCode was probed offline and ignores it.
+  What Antigravity loads from a project folder was not checked.
 - A later pipeline stage still loads settings an earlier stage wrote. Both are workers with the same
   permissions.
