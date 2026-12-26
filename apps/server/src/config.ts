@@ -61,6 +61,14 @@ const CHILD_ENV_EXCLUDED = new Set([
 ]);
 const DEFAULT_WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
+/**
+ * Takes the compile cache folder out of this process's own environment, for the children that are
+ * started without one of their own. Node has read the folder at its start and keeps using it.
+ */
+export function forgetCompileCacheFolder(env: NodeJS.ProcessEnv = process.env): void {
+  delete env.NODE_COMPILE_CACHE;
+}
+
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   deps: LoadConfigDeps = {},

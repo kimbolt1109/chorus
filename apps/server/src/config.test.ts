@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { loadConfig } from "./config.js";
+import { forgetCompileCacheFolder, loadConfig } from "./config.js";
 
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
 const NO_WEB_DIR = { fileExists: () => false };
@@ -132,6 +132,12 @@ describe("loadConfig", () => {
 
     expect(config.env.NODE_COMPILE_CACHE).toBeUndefined();
     expect(config.env.PATH).toBe("C:\\bin");
+  });
+
+  it("takes the compile cache folder, and nothing else, out of an environment", () => {
+    const env = { NODE_COMPILE_CACHE: "C:\\data\\cache", PATH: "C:\\bin" };
+    forgetCompileCacheFolder(env);
+    expect(env).toEqual({ PATH: "C:\\bin" });
   });
 
   it("rejects an unknown log level", () => {

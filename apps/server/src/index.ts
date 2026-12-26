@@ -23,7 +23,7 @@ import {
   RemoteListenerManager,
 } from "@/api/remoteListener.js";
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
-import { loadConfig, type Config } from "@/config.js";
+import { forgetCompileCacheFolder, loadConfig, type Config } from "@/config.js";
 import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
@@ -766,6 +766,7 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
 
 if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   const config = loadConfig();
+  forgetCompileCacheFolder();
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");
   let exiting = false;
