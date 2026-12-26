@@ -136,6 +136,7 @@ function createStubDeps(): RpcRouterDeps {
     assign: vi.fn(async () => ({ ok: true as const })),
     retryTask: vi.fn(async () => ({ ok: true as const })),
     skipTask: vi.fn(async () => ({ ok: true as const })),
+    resume: vi.fn(async () => ({ ok: true as const })),
     post: vi.fn(async () => ({ ok: true as const })),
     finish: vi.fn(async () => ({ commit: "abc", url: null })),
     feedback: vi.fn(async () => ({ ok: true as const })),
@@ -297,7 +298,7 @@ describe("createRpcRouter", () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(108);
+    expect(methods).toHaveLength(109);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });

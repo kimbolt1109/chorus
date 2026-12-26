@@ -44,6 +44,14 @@ describe("parseWorktreeList", () => {
     ]);
   });
 
+  it("marks a worktree whose folder is gone", () => {
+    const reason = "prunable gitdir file points to non-existent location";
+    const output = `worktree /srv/gone\0HEAD ${A}\0branch refs/heads/a\0${reason}\0\0`;
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/gone"), branch: "a", head: A, missing: true },
+    ]);
+  });
+
   it("returns nothing for empty output", () => {
     expect(parseWorktreeList("")).toEqual([]);
   });

@@ -17,6 +17,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { needsNewPlan } from "./failedRuns.js";
 import { turnStartsOn } from "./helperTurns.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
@@ -67,7 +68,7 @@ export class TeamService implements TeamServicePort {
   private readonly taskActions: TaskActions;
   private readonly recovery: TeamRecovery;
   private readonly drivers = new Map<string, TeamRunDriver>();
-  private readonly runLocks = new Map<string, "finishing" | "cancelling">();
+  private readonly runLocks = new Map<string, "finishing" | "cancelling" | "resuming">();
   private closing = false;
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
@@ -199,7 +200,7 @@ export class TeamService implements TeamServicePort {
       this.persistence.applyPlan(
         run.id,
         parsed.data,
-        (current) => ({ ...current, status: "running", failure: null }),
+        (current) => ({ ...current, status: "running", failure: null, summary: null }),
         { preserveMerged: true },
       );
     } else {
@@ -207,6 +208,7 @@ export class TeamService implements TeamServicePort {
         ...current,
         status: "running",
         failure: null,
+        summary: null,
       }));
     }
     this.ensureDriver(run.id).startRunning();
@@ -293,7 +295,6 @@ export class TeamService implements TeamServicePort {
     this.persistence.updateRun(run.id, (current) => ({
       ...current,
       feedback: [...current.feedback, params.text],
-      summary: null,
       status: "planning",
       failure: null,
     }));
@@ -328,6 +329,33 @@ export class TeamService implements TeamServicePort {
     })();
     this.cancelInFlight.set(run.id, task);
     return task;
+  }
+
+  async resume(params: RpcParams<"teams.resume">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
+    this.assertRunUnlocked(params.runId);
+    const run = this.persistence.requireRun(params.runId);
+    if (run.status !== "failed") {
+      throw new ConflictError("This run has not failed, so there is nothing to resume");
+    }
+    this.runLocks.set(run.id, "resuming");
+    try {
+      // The driver that failed may still be looking after its folders.
+      await this.stopDriver(run.id);
+    } finally {
+      this.runLocks.delete(run.id);
+    }
+    this.assertRunUnlocked(run.id);
+    const plansAgain = needsNewPlan(run, this.persistence.listTasks(run.id));
+    const resumed = this.persistence.updateRun(run.id, (current) => ({
+      ...current,
+      status: plansAgain ? "planning" : "running",
+      failure: null,
+      failedWhile: undefined,
+    }));
+    if (plansAgain) this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
+    else if (resumed !== null) this.recovery.resume(resumed);
+    return { ok: true };
   }
 
   notifyQuotaUpdated(): void {

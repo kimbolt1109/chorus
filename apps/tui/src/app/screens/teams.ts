@@ -100,7 +100,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     }
     lines.push(
       "",
-      "a approve plan · x reject · f finish · b feedback · p post · s skip · 1-9 retry · c cancel",
+      "a approve plan · x reject · f finish · b feedback · p post · s skip · 1-9 retry · u resume · c cancel",
     );
     return lines;
   }
@@ -108,7 +108,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
   const spec: ListScreenSpec<TeamData> = {
     id: "teams",
     title: "Team runs",
-    help: "j/k select · Enter conductor · a approve · x reject · f finish · 1-9 retry · c cancel",
+    help: "j/k select · Enter conductor · a approve · x reject · f finish · 1-9 retry · u resume · c cancel",
 
     async load() {
       return { runs: host.state().shell.teamRuns };
@@ -224,6 +224,21 @@ export function createTeamsScreen(host: ScreenHost): Screen {
         label: "Skip a task",
         async run(screenHost) {
           screenHost.prompt("Skip a task", "Task id (shown in the web board)", "skip");
+        },
+      },
+      {
+        key: "u",
+        label: "Resume a failed run",
+        async run(screenHost, data) {
+          const run = runFor(data);
+          if (run === null) return;
+          if (run.status !== "failed") {
+            screenHost.toast("info", "This run has not failed, so there is nothing to resume.");
+            return;
+          }
+          await screenHost.client.request("teams.resume", { runId: run.id });
+          screenHost.toast("success", "Run resumed.");
+          return "refresh";
         },
       },
       {

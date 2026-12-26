@@ -13,6 +13,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { asFailed, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
 import type { TaskClaims } from "./taskClaims.js";
@@ -30,6 +31,7 @@ import {
   runConductorPlanningTurn,
 } from "./teamStructuredTurn.js";
 import { TeamWorkerRunner } from "./teamWorkerRunner.js";
+import { sleepUnlessAborted, type Sleep } from "./transientRetry.js";
 
 export interface TeamRunDriverDeps {
   runId: string;
@@ -55,7 +57,11 @@ export interface TeamRunDriverDeps {
   checkRunner?: CheckCommandRunner;
   /** The playbook; omitted means no lessons and nothing learned. */
   lessons?: LessonGuidePort;
+  /** The wait before a failed git step is tried again; omitted means a real timer. */
+  sleep?: Sleep;
 }
+
+const PREPARE_RETRY_MS = 1_000;
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 
@@ -69,6 +75,7 @@ export class TeamRunDriver {
   private readonly reviewMerge: TeamReviewMergeRunner;
   private readonly logger: Logger;
   private readonly lessons: LessonGuidePort;
+  private readonly sleep: Sleep;
   private readonly controller = new AbortController();
   private readonly unregisterAsk: () => void;
   private readonly phases = new Set<Promise<void>>();
@@ -88,6 +95,7 @@ export class TeamRunDriver {
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
     this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
+    this.sleep = deps.sleep ?? sleepUnlessAborted;
     this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
@@ -189,20 +197,42 @@ export class TeamRunDriver {
       });
       if (this.isAborted()) return;
       if (!outcome.ok) {
-        this.failRun(`Conductor failed to produce a valid plan: ${outcome.reason}`);
+        this.planningFailed(`Conductor failed to produce a valid plan: ${outcome.reason}`);
         return;
       }
       const nextStatus = ctx.run.options.requirePlanApproval ? "awaiting_plan_approval" : "running";
       this.deps.persistence.applyPlan(
         ctx.run.id,
         outcome.value,
-        (current) => ({ ...current, status: nextStatus, failure: null }),
+        (current) => ({
+          ...current,
+          status: nextStatus,
+          failure: null,
+          summary: nextStatus === "running" ? null : current.summary,
+        }),
         { preserveMerged },
       );
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
-      if (!this.isAborted()) this.failRun(`Planning failed: ${describeError(error)}`);
+      if (!this.isAborted()) this.planningFailed(`Planning failed: ${describeError(error)}`);
     }
+  }
+
+  /** Work that is merged can still be finished, so only a run with none of it fails. */
+  private planningFailed(reason: string): void {
+    const { runId, persistence } = this.deps;
+    if (!persistence.listTasks(runId).some((task) => task.status === "merged")) {
+      this.failRun(reason);
+      return;
+    }
+    const why = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+    const next =
+      "Your feedback is kept. Finish with what is merged, or send feedback to try again.";
+    persistence.updateRun(runId, (current) => ({
+      ...current,
+      status: "awaiting_final_approval",
+      failure: runFailure(`${why.slice(0, 3000)} ${next}`),
+    }));
   }
 
   private async prepareAndKickScheduler(abortDanglingMerge: boolean): Promise<void> {
@@ -210,11 +240,19 @@ export class TeamRunDriver {
     const ctx = this.loadActiveContext("running");
     if (ctx === null) return;
     this.preparing = true;
-    try {
+    const prepare = async () => {
       await this.deps.integration.ensureIntegrationWorktree(ctx.run, ctx.project.path);
       if (abortDanglingMerge) {
         await this.deps.integration.abortDanglingMerge(ctx.run, ctx.project.path);
       }
+    };
+    try {
+      await prepare().catch(async (error: unknown) => {
+        // Failing the run stops every worker of it, which one busy moment of git is not worth.
+        this.logger.warn("a git step failed; trying it once more", { runId: ctx.run.id, error });
+        await this.sleep(PREPARE_RETRY_MS, this.controller.signal);
+        if (!this.isAborted()) await prepare();
+      });
       this.prepared = true;
     } catch (error) {
       if (!this.isAborted()) {
@@ -453,11 +491,7 @@ export class TeamRunDriver {
   private failRun(reason: string): void {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
-    this.deps.persistence.updateRun(this.deps.runId, (current) => ({
-      ...current,
-      status: "failed",
-      failure: { class: "provider_error", message: reason.slice(0, 4096), retryable: true },
-    }));
+    this.deps.persistence.updateRun(this.deps.runId, (current) => asFailed(current, reason));
     this.learnFromRun();
     this.trackPhase(
       this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {
@@ -476,8 +510,10 @@ export class TeamRunDriver {
     await this.pool.closeAllThreads();
     if (run?.conductorThreadId) await this.pool.closeThread(run.conductorThreadId);
     if (opts.removeWorktrees && run !== null) {
+      // Until its last turn has ended, a folder may still be written to.
+      await this.pool.waitForIdle();
       const project = this.deps.store.getProject(run.projectId);
-      if (project !== null) await this.pool.cleanupRunWorktrees(run, project.path);
+      if (project !== null) await this.pool.cleanupFailedRun(run, project.path);
     }
     this.deps.onTerminal?.(this.deps.runId);
   }

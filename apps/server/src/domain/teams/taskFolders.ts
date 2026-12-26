@@ -42,20 +42,24 @@ export async function keepLeftFiles(
 
 /**
  * Removes task folders of a run, after keeping a copy of what was never committed in them. A folder
- * that cannot be copied stays, and so does a locked one, which is being kept on purpose.
+ * that cannot be copied stays, and so does a locked one, which is being kept on purpose. With
+ * `unsaved: "keep"` a folder with such files is left as it is instead.
  */
 export async function removeTaskFolders(
   deps: TaskFolderDeps,
   runId: string,
   projectPath: string,
   paths: Iterable<string>,
+  unsaved: "copy" | "keep" = "copy",
 ): Promise<void> {
   const wanted = new Set([...paths].map(worktreePathKey));
   if (wanted.size === 0) return;
   try {
     const listed = await deps.git.listWorktrees(projectPath);
     const found = listed.filter((e) => e.locked !== true && wanted.has(worktreePathKey(e.path)));
-    await Promise.all(found.map(({ path }) => removeTaskFolder(deps, runId, projectPath, path)));
+    await Promise.all(
+      found.map(({ path }) => removeTaskFolder(deps, { runId, projectPath, path, unsaved })),
+    );
   } catch (error) {
     deps.logger.warn("could not list the task folders to remove", { runId, projectPath, error });
   }
@@ -63,12 +67,18 @@ export async function removeTaskFolders(
 
 async function removeTaskFolder(
   deps: TaskFolderDeps,
-  runId: string,
-  projectPath: string,
-  path: string,
+  folder: { runId: string; projectPath: string; path: string; unsaved: "copy" | "keep" },
 ): Promise<void> {
+  const { runId, projectPath, path } = folder;
   const name = basename(path);
   try {
+    const left =
+      folder.unsaved === "keep" && existsSync(path) ? await deps.git.uncommittedPaths(path) : [];
+    if (left.length > 0) {
+      const files = nameFiles(left);
+      deps.persistence.postSystem(runId, `Folder ${path} stays, with unsaved files (${files}).`);
+      return;
+    }
     const kept = existsSync(path)
       ? await keepLeftFiles(deps.git, path, `team/${runId}/${name}`)
       : null;
@@ -82,6 +92,23 @@ async function removeTaskFolder(
     return;
   }
   await removeWorktreeSafely(deps.git, projectPath, path, deps.logger);
+}
+
+/** Puts the folder of a branch back where it was when it is gone, by whoever's hand. */
+export async function restoreFolder(
+  git: WorkspaceGit,
+  projectPath: string,
+  { path, branch }: { path: string; branch: string },
+): Promise<void> {
+  const key = worktreePathKey(path);
+  const listed = await git.listWorktrees(projectPath);
+  const registered = listed.find((entry) => worktreePathKey(entry.path) === key);
+  if (registered !== undefined) {
+    if (registered.missing !== true) return;
+    // Git refuses to make a folder it still has on its list.
+    await git.removeWorktree(projectPath, path);
+  }
+  await git.createWorktree(projectPath, { path, branch, baseRef: branch, existingBranch: true });
 }
 
 export async function removeWorktreeSafely(

@@ -4,7 +4,7 @@ import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { keepLeftFiles, removeTaskFolders } from "./taskFolders.js";
+import { keepLeftFiles, removeTaskFolders, restoreFolder } from "./taskFolders.js";
 
 const COPY = "0123456789abcdef0123456789abcdef01234567";
 
@@ -19,6 +19,7 @@ function rig(files: string[], copy: () => Promise<string> = async () => COPY) {
     uncommittedPaths: vi.fn(async () => files),
     createCheckpoint: vi.fn(copy),
     removeWorktree: vi.fn(async () => undefined),
+    createWorktree: vi.fn(async () => undefined),
   };
   const logger = { warn: vi.fn() } as unknown as Logger;
   const persistence = {
@@ -46,6 +47,27 @@ describe("keepLeftFiles", () => {
   });
 });
 
+describe("restoreFolder", () => {
+  const folder = { path: "C:/wt/task", branch: "b" };
+  const remade = { ...folder, baseRef: "b", existingBranch: true };
+
+  it("makes the folder again from its branch, off git's list first when it is still on it", async () => {
+    const { deps, git, listed } = rig([]);
+    listed[0] = { path: folder.path, branch: "b", head: "h", missing: true };
+    await restoreFolder(deps.git, "C:/repo", folder);
+    expect(git.removeWorktree).toHaveBeenCalledWith("C:/repo", folder.path);
+    expect(git.createWorktree).toHaveBeenCalledWith("C:/repo", remade);
+  });
+
+  it("leaves a folder that is there alone", async () => {
+    const { deps, git, listed } = rig([]);
+    listed[0] = { path: folder.path, branch: "b", head: "h" };
+    await restoreFolder(deps.git, "C:/repo", folder);
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+    expect(git.createWorktree).not.toHaveBeenCalled();
+  });
+});
+
 describe("removeTaskFolders", () => {
   it("removes a folder once its uncommitted files are in a copy, and says where", async () => {
     const { deps, git, path, posts } = rig(["a.txt"]);
@@ -65,6 +87,19 @@ describe("removeTaskFolders", () => {
 
     expect(git.removeWorktree).not.toHaveBeenCalled();
     expect(posts).toEqual([expect.stringContaining(`${path} was not removed`)]);
+  });
+
+  it("leaves a folder with unsaved files alone when asked to keep them, and removes a clean one", async () => {
+    const dirty = rig(["a.txt"]);
+    await removeTaskFolders(dirty.deps, "run", "C:/repo", [dirty.path], "keep");
+    expect(dirty.git.createCheckpoint).not.toHaveBeenCalled();
+    expect(dirty.git.removeWorktree).not.toHaveBeenCalled();
+    expect(dirty.posts).toEqual([expect.stringContaining(`${dirty.path} stays`)]);
+
+    const clean = rig([]);
+    await removeTaskFolders(clean.deps, "run", "C:/repo", [clean.path], "keep");
+    expect(clean.git.removeWorktree).toHaveBeenCalledWith("C:/repo", clean.path);
+    expect(clean.posts).toEqual([]);
   });
 
   it("leaves a locked folder and a folder that is no worktree alone", async () => {

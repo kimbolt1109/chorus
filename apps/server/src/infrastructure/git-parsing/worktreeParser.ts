@@ -18,6 +18,8 @@ export function parseWorktreeList(output: string): WorktreeInfo[] {
       current.head = field.slice("HEAD ".length);
     } else if (current !== null && (field === "locked" || field.startsWith("locked "))) {
       current.locked = true;
+    } else if (current !== null && (field === "prunable" || field.startsWith("prunable "))) {
+      current.missing = true;
     } else if (current !== null && field.startsWith("branch ")) {
       const ref = field.slice("branch ".length);
       current.branch = ref.startsWith(BRANCH_PREFIX) ? ref.slice(BRANCH_PREFIX.length) : ref;

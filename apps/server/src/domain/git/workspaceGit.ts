@@ -36,6 +36,8 @@ export interface WorktreeInfo {
   head: string;
   /** Set for a worktree someone locked, which `removeWorktree` refuses. */
   locked?: true;
+  /** Set for a worktree whose folder is gone; it stays registered until it is removed. */
+  missing?: true;
 }
 
 export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };

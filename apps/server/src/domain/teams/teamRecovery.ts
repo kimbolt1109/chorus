@@ -6,15 +6,17 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { undoInterruptedCheck } from "./checkRestore.js";
+import { asFailed, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
 import { afterRestart } from "./interruptedTasks.js";
+import { restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 import { describeError } from "./teamSessionPool.js";
 
 /** Told to the worker that goes on from the cut-off one's work. */
-const CUT_OFF = "Uriel stopped during its turn, so what it left is unfinished";
+const CUT_OFF = "The run stopped during its turn, so what it left is unfinished";
 
 export interface TeamRecoveryDeps {
   store: Store;
@@ -29,7 +31,7 @@ export interface TeamRecoveryDeps {
 }
 
 /**
- * Picks up the runs that were going on when Uriel stopped. Their folders are looked after first,
+ * Picks up the runs that were going on when Uriel stopped, and failed ones the owner resumes. Their folders are looked after first,
  * before any agent or check runs in them, and what the owner asks of a run waits for that.
  */
 export class TeamRecovery {
@@ -59,15 +61,34 @@ export class TeamRecovery {
     await Promise.all(this.underWay.values());
   }
 
-  private begin(run: TeamRun): void {
-    const recovery = this.recover(run)
+  /** Goes on with the plan of a run that had failed, whose status is `running` again. */
+  resume(run: TeamRun): void {
+    this.begin(run, async (project) => {
+      for (const task of this.deps.persistence.listTasks(run.id)) {
+        await this.restoreTaskFolder(run, project, task);
+        // The owner asked for this, so it does not count as one more restart.
+        if (task.restarts === undefined) continue;
+        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+          ...current,
+          restarts: undefined,
+        }));
+      }
+    });
+  }
+
+  private begin(run: TeamRun, prepare?: (project: Project) => Promise<void>): void {
+    const recovery = this.recover(run, prepare)
       .catch((error: unknown) => this.giveUp(run, error))
       .finally(() => this.underWay.delete(run.id));
     this.underWay.set(run.id, recovery);
   }
 
-  private async recover(run: TeamRun): Promise<void> {
+  private async recover(
+    run: TeamRun,
+    prepare?: (project: Project) => Promise<void>,
+  ): Promise<void> {
     const project = this.deps.store.getProject(run.projectId);
+    if (project !== null) await prepare?.(project);
     if (project !== null) await this.undoChecks(run, project);
     if (this.closed) return;
     if (run.status === "integrating") {
@@ -79,6 +100,19 @@ export class TeamRecovery {
       if (this.closed) return;
     }
     this.deps.driverFor(run.id).startRunning({ abortDanglingMerge: true });
+  }
+
+  /** A failed run gave up its folders; the branches still hold what was committed in them. */
+  private async restoreTaskFolder(run: TeamRun, project: Project, task: TeamTask): Promise<void> {
+    if (DONE_TASK_STATUSES.has(task.status) || task.activeThreadId === null) return;
+    const worktree = this.deps.store.getThread(task.activeThreadId)?.worktree ?? null;
+    if (worktree === null) return;
+    try {
+      await restoreFolder(this.deps.git, project.path, worktree);
+    } catch (error) {
+      const { path } = worktree;
+      this.deps.logger.warn("could not put a task folder back", { runId: run.id, path, error });
+    }
   }
 
   private async recoverTask(run: TeamRun, task: TeamTask): Promise<void> {
@@ -106,7 +140,7 @@ export class TeamRecovery {
     const post = (text: string) =>
       this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${text}`);
     if (goesOnFrom !== undefined) {
-      post(`Uriel stopped during its turn. The next worker goes on from branch ${goesOnFrom}.`);
+      post(`The run stopped during its turn. The next worker goes on from branch ${goesOnFrom}.`);
       return;
     }
     const branches = task.workerThreadIds.flatMap(
@@ -114,23 +148,14 @@ export class TeamRecovery {
     );
     if (branches.length === 0) return;
     const named = [...new Set(branches)].join(", ");
-    post(`Uriel stopped before it was done, so it starts again. Earlier commits stay on ${named}.`);
+    post(`The run stopped before it was done, so it starts again. Its commits stay on ${named}.`);
   }
 
   private giveUp(run: TeamRun, error: unknown): void {
     this.deps.logger.error("could not pick a team run up again", { runId: run.id, error });
-    this.deps.persistence.updateRun(run.id, (current) => ({
-      ...current,
-      status: "failed",
-      failure: {
-        class: "provider_error",
-        message: `Could not pick this run up after a restart: ${describeError(error)}`.slice(
-          0,
-          4096,
-        ),
-        retryable: true,
-      },
-    }));
+    this.deps.persistence.updateRun(run.id, (current) =>
+      asFailed(current, `Could not pick this run up again: ${describeError(error)}`),
+    );
   }
 
   /** The next check of a folder replaces the copy this restores from, so it comes before all else. */

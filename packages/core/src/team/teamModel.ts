@@ -238,6 +238,8 @@ export const TeamRunSchema = z.object({
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */
   finalization: TeamFinishResultSchema.extend({ action: TeamFinishActionSchema }).optional(),
   failure: FailureSchema.nullable(),
+  /** What the run was doing when it failed, so that it can be resumed there. */
+  failedWhile: TeamRunStatusSchema.optional(),
   createdAt: isoTime,
   updatedAt: isoTime,
 });

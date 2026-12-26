@@ -265,7 +265,8 @@ export class TeamSessionPool {
     return cleanupThreadWorktrees(deps, this.deps.runId, projectPath, threadIds);
   }
 
-  cleanupRunWorktrees(run: TeamRun, projectPath: string): Promise<void> {
+  /** For a run that failed and may be resumed: folders with unsaved files stay as they are. */
+  cleanupFailedRun(run: TeamRun, projectPath: string): Promise<void> {
     return cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
@@ -274,6 +275,7 @@ export class TeamSessionPool {
       run,
       projectPath,
       includeIntegration: true,
+      unsaved: "keep",
       logger: this.logger,
     });
   }
@@ -316,6 +318,8 @@ export async function cleanupAllRunWorktrees(input: {
   run: TeamRun;
   projectPath: string;
   includeIntegration: boolean;
+  /** What happens to a folder with files in no commit; a copy is the default. */
+  unsaved?: "copy" | "keep";
   logger: Logger;
 }): Promise<void> {
   const integrationKey = comparePathKey(input.integration.integrationPath(input.run.id));
@@ -333,7 +337,7 @@ export async function cleanupAllRunWorktrees(input: {
     if (wt == null || comparePathKey(wt) === integrationKey) continue;
     workerPaths.add(wt);
   }
-  await removeTaskFolders(input, input.run.id, input.projectPath, workerPaths);
+  await removeTaskFolders(input, input.run.id, input.projectPath, workerPaths, input.unsaved);
   await removeBaselineWorktrees(input);
   if (input.includeIntegration) {
     await input.integration.removeIntegrationWorktree(input.run, input.projectPath);

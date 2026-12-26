@@ -18,6 +18,7 @@ import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAge
 import { IntegrationCheck } from "./integrationCheck.js";
 import { mergeIntoProject } from "./mergeIntoProject.js";
 import { ProjectQueue } from "./projectQueue.js";
+import { restoreFolder } from "./taskFolders.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
@@ -277,15 +278,17 @@ export class TeamIntegration {
       throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
     }
     const existing = await this.deps.git.listWorktrees(projectPath);
-    const match = existing.find((wt) => wt.branch === run.integrationBranch);
-    if (match !== undefined) return match.path;
-    const target = this.integrationPath(run.id);
-    await this.deps.git.createWorktree(projectPath, {
-      path: target,
-      branch: run.integrationBranch,
-      baseRef: run.baseRef,
-    });
-    return target;
+    const branch = run.integrationBranch;
+    const match = existing.find((wt) => wt.branch === branch);
+    if (match !== undefined && match.missing !== true) return match.path;
+    const path = match?.path ?? this.integrationPath(run.id);
+    // A resumed run has its branch, with all that was merged, but no folder any more.
+    if (match !== undefined || (await this.deps.git.isAncestor(projectPath, run.baseRef, branch))) {
+      await restoreFolder(this.deps.git, projectPath, { path, branch });
+    } else {
+      await this.deps.git.createWorktree(projectPath, { path, branch, baseRef: run.baseRef });
+    }
+    return path;
   }
 
   private async resolveConflict(input: {
