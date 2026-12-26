@@ -287,7 +287,7 @@ function createStubDeps(): RpcRouterDeps {
       getThread: vi.fn(() => null),
       getRequest: vi.fn(() => null),
       getRun: vi.fn(() => null),
-      listRequests: vi.fn(() => []),
+      transaction: vi.fn(),
     },
     uploads: { holds: vi.fn(() => true) },
   };
