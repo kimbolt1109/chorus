@@ -1,6 +1,11 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
 import {
+  finishedRecord,
+  isFinished,
+  withLateUpdate,
+} from "@/infrastructure/providers/acp/acpLateUpdates.js";
+import {
   ContentChunkSchema,
   PlanUpdateSchema,
   ToolCallRecordSchema,
@@ -53,6 +58,8 @@ const OPEN_TOOL_STATUSES: ReadonlySet<ItemStatus> = new Set(["pending", "running
 export class TurnLedger {
   private readonly latest = new Map<string, TurnItem>();
   private readonly tools = new Map<string, ToolCallRecord>();
+  /** Calls whose record no longer holds their input and output. */
+  private readonly trimmed = new Set<string>();
   private message: TextRun | null = null;
   private thought: TextRun | null = null;
   private planId: string | null = null;
@@ -117,10 +124,23 @@ export class TurnLedger {
   upsertToolCall(update: ToolCallRecord): void {
     this.closeMessage();
     this.closeThought();
-    if (!this.tools.has(update.toolCallId)) this.toolCalls += 1;
-    const record = mergeToolCall(this.tools.get(update.toolCallId), update);
-    this.tools.set(record.toolCallId, record);
-    this.publish(toolCallItem(record, this.options.normalizeToolCall(record), this.options.cwd));
+    const { toolCallId: id } = update;
+    const known = this.tools.get(id);
+    if (known === undefined) this.toolCalls += 1;
+    const record = mergeToolCall(known, update);
+    const facts = this.options.normalizeToolCall(record);
+    const item = toolCallItem(record, facts, this.options.cwd);
+    const published = this.trimmed.has(id) ? this.latest.get(id) : undefined;
+    if (isFinished(record)) this.trimmed.add(id);
+    this.tools.set(id, this.trimmed.has(id) ? finishedRecord(record) : record);
+    this.publish(
+      published === undefined
+        ? item
+        : withLateUpdate(published, item, {
+            status: record.status !== known?.status || facts.exitCode !== undefined,
+            input: update.rawInput !== undefined,
+          }),
+    );
   }
 
   setPlan(entries: PlanEntry[]): void {

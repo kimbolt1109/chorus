@@ -6,8 +6,8 @@ type ToolCall = Extract<TurnItem, { type: "tool_call" }>;
 export const PREVIEW_MAX = 16_384;
 
 /** The start of a text: what a reader wants of a file or a search. */
-export function previewStart(text: string): string {
-  return text.length <= PREVIEW_MAX ? text : copied(text.slice(0, PREVIEW_MAX));
+export function previewStart(text: string, max = PREVIEW_MAX): string {
+  return text.length <= max ? text : copied(text.slice(0, max));
 }
 
 /** The end of a text: what a reader wants of a command's output. */

@@ -1,5 +1,7 @@
 import type { TurnItem } from "@chorus/core";
 
+import { previewStart } from "./toolPreviews.js";
+
 const FAILURE_MAX = 4096;
 const DATA_URL = /^data:([\w.+-]+\/[\w.+-]+)?[^,]*;base64,/;
 /** How the base64 of common image files begins. */
@@ -51,7 +53,7 @@ export function failureFields(
   reason: string | undefined,
 ): Pick<Extract<TurnItem, { type: "file_change" }>, "failure"> {
   const text = reason?.trim() ?? "";
-  return text === "" ? {} : { failure: text.slice(0, FAILURE_MAX) };
+  return text === "" ? {} : { failure: previewStart(text, FAILURE_MAX) };
 }
 
 /** The text, media or address of one content block; undefined for a kind nobody can read. */
