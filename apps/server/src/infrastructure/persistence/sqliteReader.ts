@@ -43,6 +43,7 @@ import type {
 import { RUN_IS_UNFINISHED } from "./migrations.js";
 import { decodePayload, readNumber, readString, type Row } from "./rowCodec.js";
 import type { SqliteEventFeed } from "./sqliteEventFeed.js";
+import { readNewestItemRows, readRunSizes } from "./sqliteThreadWindow.js";
 import type { StatementCache } from "./statementCache.js";
 import { readRows, type UnreadableRowHandler } from "./unreadableRows.js";
 
@@ -154,6 +155,19 @@ export class SqliteReader {
        ORDER BY runs.ordinal, items.run_id, items.pos`,
       [JSON.stringify(runIds)],
     );
+    return this.readItems(rows);
+  }
+
+  measureRuns(runIds: string[]): Map<string, number> {
+    return readRunSizes(this.statements, runIds);
+  }
+
+  listNewestItems(runId: string, maxBytes: number): { items: ThreadItem[]; omitted: number } {
+    const { rows, omitted } = readNewestItemRows(this.statements, runId, maxBytes);
+    return { items: this.readItems(rows), omitted };
+  }
+
+  private readItems(rows: readonly Row[]): ThreadItem[] {
     return readRows(
       "items",
       rows,

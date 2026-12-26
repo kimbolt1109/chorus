@@ -95,6 +95,14 @@ export interface StoreReader {
 
   /** Ordered by run ordinal, then by the first insertion of each item. */
   listItems(runIds: string[]): ThreadItem[];
+  /** Bytes of stored JSON per run, with its items and requests, found without reading them. */
+  measureRuns(runIds: string[]): Map<string, number>;
+  /**
+   * The newest items of a run that fit in `maxBytes`, at least one, in order. Older items that
+   * have not ended, or that a returned item is nested under, are added even past the limit.
+   * `omitted` counts the others.
+   */
+  listNewestItems(runId: string, maxBytes: number): { items: ThreadItem[]; omitted: number };
 
   getRequest(threadId: string, requestId: string): RequestState | null;
   listRequests(threadId: string, filter: RequestFilter): RequestState[];

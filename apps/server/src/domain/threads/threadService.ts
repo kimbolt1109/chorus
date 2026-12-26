@@ -19,6 +19,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
+import { readThreadWindow } from "@/domain/streams/threadWindow.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
@@ -352,17 +353,10 @@ export class ThreadService implements ThreadServicePort {
 
   history(params: RpcParams<"threads.history">): RpcResult<"threads.history"> {
     this.requireThread(params.threadId);
-    const newestFirst = this.store.listRuns(params.threadId, {
+    return readThreadWindow(this.store, params.threadId, {
       beforeOrdinal: params.beforeOrdinal,
-      limit: params.maxRuns + 1,
+      maxRuns: params.maxRuns,
     });
-    const hasOlder = newestFirst.length > params.maxRuns;
-    const runs = newestFirst.slice(0, params.maxRuns).reverse();
-    const runIds = runs.map((run) => run.id);
-    const items = this.store.listItems(runIds);
-    const requests =
-      runIds.length === 0 ? [] : this.store.listRequests(params.threadId, { runIds });
-    return { runs, items, requests, hasOlder };
   }
 
   async fork(params: RpcParams<"threads.fork">): Promise<Thread> {
