@@ -185,7 +185,9 @@ export class TeamJudgeRunner {
             check: evidence.byLabel.get(c.label)?.check,
           })),
           eligible: shown.filter((c) => eligible.has(c.label)).map((c) => c.label),
-          failingBefore: evidence.failingBefore,
+          failedBefore: shown
+            .filter((c) => evidence.byLabel.get(c.label)?.failedBefore)
+            .map((c) => c.label),
         }),
         tag: "chorus-judge",
         schema: JudgeBlockSchema,
@@ -260,7 +262,12 @@ export class TeamJudgeRunner {
   ): Set<string> {
     const outcomes = candidates.map(({ label }) => {
       const seen = evidence.byLabel.get(label);
-      return { label, changed: seen?.changed ?? true, checkPassed: seen?.check?.passed ?? null };
+      return {
+        label,
+        changed: seen?.changed ?? true,
+        checkPassed: seen?.check?.passed ?? null,
+        failedBefore: seen?.failedBefore ?? false,
+      };
     });
     const labels = eligibleWinners(outcomes, { needsChange: task.planned.kind === "implement" });
     if (labels.length > 1 && labels.length < candidates.length) {

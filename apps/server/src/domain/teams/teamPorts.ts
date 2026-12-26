@@ -31,6 +31,8 @@ export interface CheckRunResult {
   passed: boolean;
   exitCode: number | null;
   tail: string;
+  /** Set when the run was stopped for taking too long, so it says nothing about the code. */
+  timedOut?: boolean;
 }
 
 export interface CheckRunOptions {

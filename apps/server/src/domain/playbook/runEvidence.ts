@@ -37,23 +37,17 @@ export function evidenceKey(evidence: RunEvidence): string {
 }
 
 /**
- * True when the check already failed on the commit the run started from. It then says nothing about
- * any task, and one broken test would otherwise make every side of every trial score zero.
- */
-export function failedOnBase(run: TeamRun): boolean {
-  return run.baseCheck?.passed === false;
-}
-
-/**
  * Whether a task passed the first time: the review gate let round one through, and Uriel's own
  * check did not fail. A run that wants no reviewers goes by the check. Null when round one never
- * finished, and in a run whose check failed before it started, which scores no lesson.
+ * finished, and when the check failed the way it already did before the task: that says nothing
+ * about the task, and one broken test would otherwise make every side of every trial score zero.
  */
 export function passedFirstTime(run: TeamRun, task: TeamTask): boolean | null {
-  if (failedOnBase(run)) return null;
+  const check = firstCheck(task);
+  if (check?.alreadyFailing === true) return null;
   const unreviewed = run.options.reviewersPerTask === 0 ? true : null;
   const reviewed = firstRoundPassed(run, task) ?? unreviewed;
-  return reviewed === null ? null : reviewed && firstCheck(task)?.passed !== false;
+  return reviewed === null ? null : reviewed && check?.passed !== false;
 }
 
 /** The engine's own review decision for round one, so trials never disagree with the run. */
@@ -80,7 +74,7 @@ function toTaskEvidence(run: TeamRun, task: TeamTask): TaskEvidence {
     firstIssues: first.flatMap((verdict) => verdict.issues),
     firstReviewPassed: firstRoundPassed(run, task),
     check:
-      check === null || failedOnBase(run)
+      check === null || check.alreadyFailing === true
         ? null
         : { command: check.command, passed: check.passed, tail: check.tail },
     escalation: task.escalation,

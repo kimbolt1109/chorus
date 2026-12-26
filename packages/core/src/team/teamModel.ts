@@ -80,11 +80,17 @@ export const TaskCheckSchema = z.object({
   passed: z.boolean(),
   tail: z.string(),
   round: z.number().int().positive(),
+  /** It failed the way the commit the task branched from already does. */
+  alreadyFailing: z.boolean().optional(),
 });
 export type TaskCheck = z.infer<typeof TaskCheckSchema>;
 
-/** The same command on the commit the run started from, so a task is not blamed for it. */
-export const BaseCheckSchema = TaskCheckSchema.omit({ round: true });
+/** The same command on a commit a task branched from, so it is not blamed for what was there. */
+export const BaseCheckSchema = TaskCheckSchema.pick({
+  command: true,
+  passed: true,
+  tail: true,
+}).extend({ commit: z.string() });
 export type BaseCheck = z.infer<typeof BaseCheckSchema>;
 
 /**
@@ -192,8 +198,8 @@ export const TeamRunSchema = z.object({
   /** Commit the run branched from. */
   baseRef: z.string().nullable(),
   baseBranch: z.string().nullable(),
-  /** Taken the first time a task's check fails; absent until then. */
-  baseCheck: BaseCheckSchema.optional(),
+  /** One per commit and command, taken when a check on work from that commit first fails. */
+  baseChecks: z.array(BaseCheckSchema).optional(),
   integrationBranch: z.string().nullable(),
   /** Conductor's final summary for the approval gate. */
   summary: z.string().nullable(),

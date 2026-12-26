@@ -207,11 +207,11 @@ export class TeamReviewMergeRunner {
         return;
       }
 
-      const { check, base, leftovers } = await this.runCheck(
+      const { check, base, alreadyFailing, leftovers } = await this.runCheck(
         run,
         project,
         task,
-        reviewWorktree?.path ?? null,
+        reviewWorktree,
         action.round,
         signal,
       );
@@ -266,6 +266,7 @@ export class TeamReviewMergeRunner {
                 previousIssues,
                 checkOutput: check,
                 baseCheck: base,
+                alreadyFailing,
                 passScore: run.options.passScore,
               }),
               tag: "chorus-verdict",
@@ -436,40 +437,65 @@ export class TeamReviewMergeRunner {
   /**
    * Runs the check command on the finished work, so reviewers judge a real result. It informs the
    * review and does not replace it: a check that was already broken before this task must not send
-   * every task back. A failing one is compared with the base commit, so reviewers can tell.
+   * every task back. A failing one is compared with the commit the task branched from, and a task
+   * that only fails the same way is marked, so that nothing is scored on it.
    */
   private async runCheck(
     run: TeamRun,
     project: Project,
     task: TeamTask,
-    cwd: string | null,
+    worktree: { path: string; baseRef: string } | null,
     round: number,
     signal: AbortSignal,
-  ): Promise<{ check: TaskCheck | null; base: BaseCheck | null; leftovers: ReadonlySet<string> }> {
-    const nothing = { check: null, base: null, leftovers: new Set<string>() };
+  ): Promise<{
+    check: TaskCheck | null;
+    base: BaseCheck | null;
+    alreadyFailing: boolean;
+    leftovers: ReadonlySet<string>;
+  }> {
+    const nothing = {
+      check: null,
+      base: null,
+      alreadyFailing: false,
+      leftovers: new Set<string>(),
+    };
     const command = this.deps.checks.commandFor(run, project);
-    if (command === null || cwd === null) return nothing;
+    if (command === null || worktree === null) return nothing;
+    const cwd = worktree.path;
     const result = await this.deps.checks.runIn(
       run,
       { cwd, scope: `team/${run.id}/${task.id}`, command, label: `Task "${task.planned.id}"` },
       signal,
     );
     if (result === null) return nothing;
-    const check: TaskCheck = { ...result, round };
-    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      checks: [...(current.checks ?? []).filter((entry) => entry.round !== round), check],
-    }));
-    const base = check.passed
+    const { passed, tail, output } = result;
+    const check: TaskCheck = { command, passed, tail, round };
+    this.keepCheck(run.id, task.id, check);
+    const compared = passed
       ? null
-      : await this.deps.checks.baseline(run, project, command, signal);
+      : await this.deps.checks.compareWithBase(
+          run,
+          project,
+          { command, output, folder: cwd, commit: worktree.baseRef },
+          signal,
+        );
+    const alreadyFailing = compared?.sameFailure === true;
+    if (alreadyFailing) this.keepCheck(run.id, task.id, { ...check, alreadyFailing });
     const leftovers = await pathsChangedSince(this.deps.git, cwd, "HEAD").catch(
       (error: unknown) => {
         this.logger.warn("could not list what the check left behind", { cwd, error });
         return [];
       },
     );
-    return { check, base, leftovers: new Set(leftovers) };
+    return { check, base: compared?.base ?? null, alreadyFailing, leftovers: new Set(leftovers) };
+  }
+
+  /** Puts a round's check on the task, in place of any earlier one for that round. */
+  private keepCheck(runId: string, taskId: string, check: TaskCheck): void {
+    this.deps.persistence.updateTask(runId, taskId, (current) => ({
+      ...current,
+      checks: [...(current.checks ?? []).filter((entry) => entry.round !== check.round), check],
+    }));
   }
 
   private async runSendBack(

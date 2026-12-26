@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import {
   ConflictError,
@@ -23,6 +23,9 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
+
+/** Starts the name of the folder a base check runs in, inside the run's worktree folder. */
+export const BASELINE_PREFIX = "baseline-";
 
 export interface TeamSessionPoolDeps {
   store: Store;
@@ -357,8 +360,34 @@ export async function cleanupAllRunWorktrees(input: {
       removeWorktreeSafely(input.git, input.projectPath, wtPath, input.logger),
     ),
   );
+  await removeBaselineWorktrees(input);
   if (input.includeIntegration) {
     await input.integration.removeIntegrationWorktree(input.run, input.projectPath);
+  }
+}
+
+/** A base check's folder outlives it when the server dies or something still holds the folder. */
+async function removeBaselineWorktrees(input: {
+  git: WorkspaceGit;
+  integration: TeamIntegration;
+  run: TeamRun;
+  projectPath: string;
+  logger: Logger;
+}): Promise<void> {
+  const runFolder = comparePathKey(dirname(input.integration.integrationPath(input.run.id)));
+  try {
+    const left = (await input.git.listWorktrees(input.projectPath)).filter(
+      (worktree) =>
+        comparePathKey(dirname(worktree.path)) === runFolder &&
+        basename(worktree.path).startsWith(BASELINE_PREFIX),
+    );
+    await Promise.all(
+      left.map((worktree) =>
+        removeWorktreeSafely(input.git, input.projectPath, worktree.path, input.logger),
+      ),
+    );
+  } catch (error) {
+    input.logger.warn("could not look for base check folders", { runId: input.run.id, error });
   }
 }
 

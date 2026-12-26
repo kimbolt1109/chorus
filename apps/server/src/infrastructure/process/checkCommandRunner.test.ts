@@ -62,6 +62,7 @@ describe("ShellCheckCommandRunner", () => {
     expect(result.passed).toBe(false);
     expect(result.exitCode).toBeNull();
     expect(result.tail).toContain("timed out");
+    expect(result.timedOut).toBe(true);
   });
 
   it("terminates the command when the AbortSignal aborts", async () => {

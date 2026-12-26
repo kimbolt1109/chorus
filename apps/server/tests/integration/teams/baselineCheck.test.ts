@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import type { PlannedTask, TeamOptions } from "@chorus/core";
@@ -14,6 +14,7 @@ import {
   createTeamHarness,
   defaultTeamOptions,
   fencedBlock,
+  type CreateHarnessOptions,
   type RecordedTurn,
   type TeamTestHarness,
 } from "./teamHarness.js";
@@ -84,6 +85,47 @@ function checkIn(passes: (cwd: string) => boolean) {
   return { runner, folders };
 }
 
+/** Fails wherever `output` gives a text for the folder, and passes elsewhere. */
+function checkSaying(output: (cwd: string) => string | null): CheckCommandRunner {
+  return {
+    run: async (cwd, command) => {
+      const tail = output(cwd);
+      return {
+        command,
+        passed: tail === null,
+        exitCode: tail === null ? 0 : 1,
+        tail: tail ?? "ok",
+      };
+    },
+  };
+}
+
+/** A playbook with one builder lesson on trial, so that every scored task leaves one result. */
+function trial() {
+  let playbook: PlaybookService | null = null;
+  const lessons: NonNullable<CreateHarnessOptions["lessons"]> = (rig, providers) => {
+    let next = 0;
+    playbook = new PlaybookService({
+      store: rig.store,
+      providers,
+      turns: scriptedTurns(lessonsReply({})),
+      mode: () => "suggest",
+      clock: () => new Date().toISOString(),
+      newId: () => `id-${(next += 1)}`,
+    });
+    const rule = "Read the callers.";
+    const { id } = playbook.save({ role: "builder", projectId: null, rule });
+    playbook.decide({ lessonId: id, action: "try" });
+    return playbook;
+  };
+  const passed = () =>
+    playbook!.snapshot().lessons[0]!.lesson.results.map((result) => result.passed);
+  return { lessons, passed };
+}
+
+const reviewOf = (harness: TeamTestHarness, taskId: string) =>
+  turnsOf(harness, "reviewer").find((turn) => turn.thread.team?.taskId === taskId)!.prompt;
+
 async function start(
   harness: TeamTestHarness,
   options: Partial<TeamOptions> = {},
@@ -103,28 +145,15 @@ const turnsOf = (harness: TeamTestHarness, role: string) =>
   harness.turns.filter((turn) => turn.thread.team?.role === role);
 
 describe("the check on the base commit", () => {
-  it("is taken once, told to reviewers, and scores no lesson when it already fails", async () => {
-    let playbook: PlaybookService | null = null;
+  it("is taken once, told to reviewers, and scores no task that only fails that way", async () => {
     const check = checkIn(() => false);
+    const scored = trial();
     const harness = createTeamHarness({
       script: script([planned("alpha"), planned("beta")]),
       checkCommand: "pnpm test",
       checkRunner: check.runner,
-      lessons: (rig, providers) => {
-        let next = 0;
-        playbook = new PlaybookService({
-          store: rig.store,
-          providers,
-          turns: scriptedTurns(lessonsReply({})),
-          mode: () => "suggest",
-          clock: () => new Date().toISOString(),
-          newId: () => `id-${(next += 1)}`,
-        });
-        return playbook;
-      },
+      lessons: scored.lessons,
     });
-    const { id } = playbook!.save({ role: "builder", projectId: null, rule: "Read the callers." });
-    playbook!.decide({ lessonId: id, action: "try" });
 
     const runId = await start(harness);
     await finished(harness, runId);
@@ -133,10 +162,85 @@ describe("the check on the base commit", () => {
     const reviews = turnsOf(harness, "reviewer");
     expect(reviews).toHaveLength(2);
     for (const review of reviews) expect(review.prompt).toContain("was failing before this task");
-    expect(harness.rig.store.getTeamRun(runId)?.baseCheck).toMatchObject({ passed: false });
-    expect(playbook!.snapshot().lessons[0]!.lesson.results).toEqual([]);
+    expect(harness.rig.store.getTeamRun(runId)?.baseChecks).toMatchObject([{ passed: false }]);
+    expect(scored.passed()).toEqual([]);
     // The throwaway folder of the base commit is gone again.
     expect(harness.repo.git("worktree", "list")).not.toContain("baseline-");
+  });
+
+  it("keeps a failure on its task when the base fails differently, and scores a pass", async () => {
+    const scored = trial();
+    const harness = createTeamHarness({
+      script: script([planned("alpha"), planned("beta")]),
+      checkCommand: "pnpm test",
+      lessons: scored.lessons,
+      checkRunner: checkSaying((cwd) => {
+        if (isBase(cwd)) return "Error: Cannot find module 'dep'";
+        return basename(cwd).startsWith("alpha") ? "AssertionError: expected 1 to be 2" : null;
+      }),
+    });
+
+    const runId = await start(harness);
+    await finished(harness, runId);
+
+    expect(reviewOf(harness, "alpha")).toContain("but differently");
+    expect(reviewOf(harness, "alpha")).not.toContain("was failing before this task");
+    expect(scored.passed().sort()).toEqual([false, true]);
+    expect(harness.rig.store.getTeamRun(runId)?.baseChecks).toMatchObject([{ passed: false }]);
+  });
+
+  it("is taken on the commit each task branched from, not the run's", async () => {
+    const scored = trial();
+    const harness = createTeamHarness({
+      script: script([planned("alpha"), planned("beta", { dependsOn: ["alpha"] })]),
+      checkCommand: "pnpm test",
+      lessons: scored.lessons,
+      // Alpha's file breaks the suite, and is merged all the same.
+      checkRunner: checkSaying((cwd) =>
+        !cwd.endsWith("integration") && existsSync(join(cwd, "alpha.txt"))
+          ? "AssertionError: alpha is broken"
+          : null,
+      ),
+    });
+
+    const runId = await start(harness);
+    await finished(harness, runId);
+
+    expect(reviewOf(harness, "alpha")).toContain("so this failure is new");
+    expect(reviewOf(harness, "beta")).toContain("was failing before this task");
+    const run = harness.rig.store.getTeamRun(runId)!;
+    expect(run.baseChecks?.map((entry) => entry.passed)).toEqual([true, false]);
+    expect(run.baseChecks?.[0]?.commit).toBe(run.baseRef);
+    expect(run.baseChecks?.[1]?.commit).not.toBe(run.baseRef);
+    const tasks = harness.rig.store.listTeamTasks(runId);
+    const flags = tasks.map((task) => [task.id, task.checks?.[0]?.alreadyFailing === true]);
+    expect(flags.sort()).toEqual([
+      ["alpha", false],
+      ["beta", true],
+    ]);
+    // Alpha broke it and is scored for that; beta inherited it and is not scored.
+    expect(scored.passed()).toEqual([false]);
+  });
+
+  it("leaves no folder behind when the run is cleaned up", async () => {
+    const harness = createTeamHarness({ script: script([planned("alpha")]) });
+    const runId = await start(harness, { requirePlanApproval: true });
+    await harness.waitForRun(runId, ({ status }) => status === "awaiting_plan_approval", WAIT_MS);
+    // What a server killed in the middle of a base check leaves behind.
+    const commit = harness.repo.git("rev-parse", "HEAD").trim();
+    const leave = async (folder: string) => {
+      const path = join(harness.worktreesDir, folder, "baseline-deadbeef");
+      const options = { path, branch: commit, baseRef: commit, existingBranch: true };
+      await harness.git.createWorktree(harness.project.path, options);
+      return path;
+    };
+    const own = await leave(`team-${runId}`);
+    const another = await leave("team-another-run");
+
+    await harness.service.cancel({ runId });
+
+    expect(existsSync(own)).toBe(false);
+    expect(existsSync(another)).toBe(true);
   });
 
   it("is not taken while every task passes the check", async () => {

@@ -54,7 +54,9 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   attempt kept useless lessons 21% of the time. It is recorded after the winner's first review and
   check, and counts as passed only if the winner passed them, so a judge cannot be won by a better
   report alone. The judge reads each attempt's diff and Uriel's check result, anonymised and in a
-  seeded order.
+  seeded order. A failing check rules an attempt out only when another attempt passes it and the
+  failure is not the one its starting commit already has (see below), because what an agent happened
+  to install in its own folder must not pick the winner.
 - **Who decides:** `preferences.playbookMode`. `suggest` (default) waits for the owner. `auto` starts
   trials for builder lessons about one project. A lesson for every project always waits, because it
   carries text from one repository into all the others. So does a planner lesson: a run makes one plan,
@@ -63,10 +65,15 @@ A second gap made any measurement weak: reviewers were told which checks passed 
 - **The check command runs before each review round** on the task's worktree. Reviewers get the result,
   and it is stored on the task. It informs the review and does not replace it, because a check that was
   already broken would send every task back. `checkBeforeReview: false` turns it off for a run.
-- **The first time a task fails the check**, Uriel also runs it, once per run, on the commit the run
-  started from, in a folder like a task's, and tells reviewers whether it was already failing. If it
-  was, the check is left out of reflection and the run scores no lesson from then on: with one broken
-  test every side of every trial would score zero.
+- **When a task fails the check**, Uriel also runs it on the commit that task branched from, in a
+  fresh folder, once per commit and command; a result that timed out is not kept. A task is excused
+  only when it fails **the same way** (`failsTheSameWay` in core): with colours, folder names, timings
+  and clocks taken out, every line of its output that names a failure must be in the base output at
+  least as often, and when no line names one the two outputs must be equal. Reviewers are told it was
+  already failing only then. A base that fails differently is reported as such, with the failure left
+  on the task: the fresh folder has no installed dependencies, so its failing alone proves nothing. A
+  task's already-there failure is not scored and is left out of reflection, so that one broken test
+  does not score every side of every trial zero; every other result is scored, a pass included.
 - **Two gates need no reviewer.** The round runs with `reviewersPerTask: 0` too, so the check still
   runs, and an implementation task whose branch holds no change fails the round without a reviewer.
   That second gate applies to the first round, and later only while the worker gives no reason in
@@ -79,6 +86,9 @@ A second gap made any measurement weak: reviewers were told which checks passed 
 ## Consequences
 
 - With no lessons, every prompt is byte for byte what it was.
+- "The same way" is a comparison of text, built to err towards "not the same": output with random
+  values in it (ports, temporary folders) reads as a different failure, and is then scored. A check
+  that fails with no output at all reads as the same.
 - A project with a check command now runs it once more per review round. That costs time on slow suites,
   and a suite that cannot run twice at once may fail when several tasks finish together: run fewer
   tasks at once, or turn the check off for the run.

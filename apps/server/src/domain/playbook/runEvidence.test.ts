@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { aTeamRun, aTeamTask } from "@tests/support/entities.js";
 
-import { collectEvidence, failedOnBase, passedFirstTime } from "./runEvidence.js";
+import { collectEvidence, passedFirstTime } from "./runEvidence.js";
 
 const run = aTeamRun();
 
@@ -43,32 +43,37 @@ describe("collectEvidence", () => {
   });
 });
 
-describe("a check that already failed on the base commit", () => {
-  const failed = { command: "pnpm test", passed: false, tail: "1 failed" };
-  const red = aTeamRun({ baseCheck: failed });
-  const task = () => aTeamTask({ ...taskWith({}), checks: [{ ...failed, round: 1 }] });
-
-  it("is told apart from a run that passed there, or never needed to look", () => {
-    expect(failedOnBase(red)).toBe(true);
-    expect(failedOnBase(run)).toBe(false);
-    expect(failedOnBase(aTeamRun({ baseCheck: { ...failed, passed: true } }))).toBe(false);
+describe("a check that already failed before the task", () => {
+  const failed = { command: "pnpm test", passed: false, tail: "1 failed", round: 1 };
+  const already = () =>
+    aTeamTask({ ...taskWith({}), checks: [{ ...failed, alreadyFailing: true }] });
+  // The run's base checks are red; only what a task's own check says about itself counts.
+  const red = aTeamRun({
+    baseChecks: [{ command: "pnpm test", passed: false, tail: "1 failed", commit: "c1" }],
   });
 
   it("scores nothing, so one broken test cannot retire every lesson", () => {
-    expect(passedFirstTime(red, task())).toBeNull();
-    expect(passedFirstTime(red, taskWith({ score: 10 }))).toBeNull();
+    expect(passedFirstTime(red, already())).toBeNull();
+    const sentBack = aTeamTask({ ...taskWith({ score: 10 }), checks: already().checks });
+    expect(passedFirstTime(red, sentBack)).toBeNull();
   });
 
   it("is left out of the evidence a reflection reads, while the review stays in", () => {
-    const [seen] = collectEvidence(red, [task()], "Demo").tasks;
+    const [seen] = collectEvidence(red, [already()], "Demo").tasks;
     expect(seen?.check).toBeNull();
     expect(seen?.firstReviewPassed).toBe(true);
   });
 
-  it("still counts a failure the base commit does not have", () => {
-    const green = aTeamRun({ baseCheck: { ...failed, passed: true } });
-    expect(passedFirstTime(green, task())).toBe(false);
-    expect(collectEvidence(green, [task()], "Demo").tasks[0]?.check?.passed).toBe(false);
+  it("still counts a failure of the task's own on a red base", () => {
+    const task = aTeamTask({ ...taskWith({}), checks: [failed] });
+    expect(passedFirstTime(red, task)).toBe(false);
+    expect(collectEvidence(red, [task], "Demo").tasks[0]?.check?.passed).toBe(false);
+  });
+
+  it("scores a passing check as a pass on a red base", () => {
+    const task = aTeamTask({ ...taskWith({}), checks: [{ ...failed, passed: true }] });
+    expect(passedFirstTime(red, task)).toBe(true);
+    expect(collectEvidence(red, [task], "Demo").tasks[0]?.check?.passed).toBe(true);
   });
 });
 

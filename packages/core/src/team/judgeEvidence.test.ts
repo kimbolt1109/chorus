@@ -44,6 +44,13 @@ describe("eligibleWinners", () => {
     ]);
   });
 
+  it("rules nothing out for a failure the starting commit already has", () => {
+    const outcomes = [{ ...outcome("A", false), failedBefore: true }, outcome("B", true)];
+    expect(eligibleWinners(outcomes, needsChange)).toEqual(["A", "B"]);
+    const broke = { ...outcome("C", false), failedBefore: false };
+    expect(eligibleWinners([...outcomes, broke], needsChange)).toEqual(["A", "B"]);
+  });
+
   it("does not let an attempt that changed nothing shut out real work by passing", () => {
     const outcomes = [outcome("A", true, false), outcome("B", false)];
     expect(eligibleWinners(outcomes, needsChange)).toEqual(["B"]);

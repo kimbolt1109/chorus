@@ -28,12 +28,15 @@ export interface CandidateOutcome {
   changed: boolean;
   /** Uriel's own check on the attempt; null when it did not run. */
   checkPassed: boolean | null;
+  /** True when its failure is the one the commit it started from already has. */
+  failedBefore?: boolean;
 }
 
 /**
  * The labels a judge may pick, decided by what Uriel saw for itself. An implementation with no
- * change cannot beat real work, and a failing check counts against an attempt only when another one
- * passes it here, so a broken environment or a red base rules out nothing.
+ * change cannot beat real work. A failing check counts against an attempt only when another one
+ * passes it here and the failure is not the starting commit's own, so a broken environment or a red
+ * base rules out nothing.
  */
 export function eligibleWinners(
   outcomes: readonly CandidateOutcome[],
@@ -43,6 +46,8 @@ export function eligibleWinners(
   const worked = options.needsChange && changed.length > 0 ? changed : outcomes;
   const passing = worked.filter((outcome) => outcome.checkPassed === true);
   const kept =
-    passing.length > 0 ? worked.filter((outcome) => outcome.checkPassed !== false) : worked;
+    passing.length > 0
+      ? worked.filter((outcome) => outcome.checkPassed !== false || outcome.failedBefore === true)
+      : worked;
   return kept.map((outcome) => outcome.label);
 }

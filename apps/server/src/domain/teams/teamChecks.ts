@@ -1,6 +1,12 @@
 import { join } from "node:path";
 
-import type { BaseCheck, Project, TeamRun } from "@chorus/core";
+import {
+  failsTheSameWay,
+  withoutFolders,
+  type BaseCheck,
+  type Project,
+  type TeamRun,
+} from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
@@ -8,7 +14,8 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { runAndRestore } from "./checkRestore.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
-import { removeWorktreeSafely } from "./teamSessionPool.js";
+import type { CheckOutput } from "./teamPrompts.js";
+import { BASELINE_PREFIX, removeWorktreeSafely } from "./teamSessionPool.js";
 
 /** Kept on tasks and put in prompts; a check's failure is at the end of its output. */
 const MAX_CHECK_TAIL_CHARS = 4_000;
@@ -22,13 +29,39 @@ export interface TeamChecksDeps {
   logger?: Logger;
 }
 
+export interface CheckRun extends CheckOutput {
+  /** All the output the runner kept, for comparing two runs. */
+  output: string;
+}
+
+/** A run of the check that failed, and where its folder came from. */
+export interface FailedCheck {
+  command: string;
+  output: string;
+  folder: string;
+  /** The commit the folder branched from. */
+  commit: string;
+}
+
+export interface BaseComparison {
+  base: BaseCheck;
+  /** True when the commit already fails the check the same way. */
+  sameFailure: boolean;
+}
+
+interface BaseRun {
+  check: BaseCheck;
+  /** The whole output, with the base folder's name taken out. */
+  output: string;
+}
+
 /**
- * Uriel's own runs of a team run's check command: on the work of a task, and once on the commit the
- * run started from. None of them blocks anything; they are evidence.
+ * Uriel's own runs of a team run's check command: on the work of a task, and on the commit that work
+ * branched from. None of them blocks anything; they are evidence.
  */
 export class TeamChecks {
   private readonly logger: Logger;
-  private readonly pendingBases = new Map<string, Promise<BaseCheck | null>>();
+  private readonly bases = new Map<string, Promise<BaseRun | null>>();
 
   constructor(private readonly deps: TeamChecksDeps) {
     this.logger = deps.logger ?? getLogger("teams.checks");
@@ -49,7 +82,7 @@ export class TeamChecks {
     run: TeamRun,
     input: { cwd: string; scope: string; command: string; label: string },
     signal: AbortSignal,
-  ): Promise<BaseCheck | null> {
+  ): Promise<CheckRun | null> {
     const { checkRunner, git, persistence } = this.deps;
     if (checkRunner === undefined) return null;
     try {
@@ -60,78 +93,109 @@ export class TeamChecks {
         onReplaced: (note) => persistence.postSystem(run.id, `${input.label}: ${note}`),
         logger: this.logger,
       });
-      return signal.aborted ? null : toCheck(input.command, result);
+      if (signal.aborted) return null;
+      return { ...toCheck(input.command, result), output: result.tail };
     } catch (error) {
       this.logger.warn("could not run the check", { runId: run.id, cwd: input.cwd, error });
       return null;
     }
   }
 
-  /**
-   * The check on the commit the run started from, in a folder like the ones tasks get. Taken once
-   * per run and kept on it. Null when it could not be taken.
-   */
-  async baseline(
+  /** Compares a failing run with the check on its starting commit; null when that gave no answer. */
+  async compareWithBase(
     run: TeamRun,
     project: Project,
-    command: string,
+    failed: FailedCheck,
     signal: AbortSignal,
-  ): Promise<BaseCheck | null> {
-    const kept = this.deps.persistence.getRun(run.id)?.baseCheck;
-    if (kept?.command === command) return kept;
-    let pending = this.pendingBases.get(run.id);
-    if (pending === undefined) {
-      pending = this.takeBaseline(run, project, command, signal).finally(() => {
-        this.pendingBases.delete(run.id);
-      });
-      this.pendingBases.set(run.id, pending);
-    }
-    return pending;
+  ): Promise<BaseComparison | null> {
+    const base = await this.baseRun(run, project, failed, signal);
+    if (base === null) return null;
+    const sameFailure =
+      !base.check.passed && failsTheSameWay(failed.output, base.output, [failed.folder]);
+    return { base: base.check, sameFailure };
   }
 
-  private async takeBaseline(
+  /**
+   * The check on one commit, in a folder like the ones tasks get. Taken once per commit and command
+   * and kept on the run. Null when it could not be taken or ran out of time.
+   */
+  private baseRun(
+    run: TeamRun,
+    project: Project,
+    { command, commit }: FailedCheck,
+    signal: AbortSignal,
+  ): Promise<BaseRun | null> {
+    const key = [run.id, commit, command].join("\n");
+    let taking = this.bases.get(key);
+    if (taking !== undefined) return taking;
+    const kept = this.deps.persistence
+      .getRun(run.id)
+      ?.baseChecks?.find((check) => check.commit === commit && check.command === command);
+    // After a restart only the kept tail is left to compare with.
+    if (kept !== undefined) return Promise.resolve({ check: kept, output: kept.tail });
+    taking = this.takeBaseRun(run, project, command, commit, signal).then((taken) => {
+      if (taken === null) this.bases.delete(key);
+      return taken;
+    });
+    this.bases.set(key, taking);
+    return taking;
+  }
+
+  private async takeBaseRun(
     run: TeamRun,
     project: Project,
     command: string,
+    commit: string,
     signal: AbortSignal,
-  ): Promise<BaseCheck | null> {
+  ): Promise<BaseRun | null> {
     const { checkRunner, git, persistence, worktreesDir } = this.deps;
-    const base = run.baseRef;
-    if (checkRunner === undefined || base === null) return null;
+    if (checkRunner === undefined) return null;
     const uid = persistence
       .idGenerator()
       .replace(/[^a-z0-9]/gi, "")
       .slice(0, 8);
-    const path = join(worktreesDir, `team-${run.id}`, `baseline-${uid}`);
+    const path = join(worktreesDir, `team-${run.id}`, `${BASELINE_PREFIX}${uid}`);
     try {
       await git.createWorktree(project.path, {
         path,
-        branch: base,
-        baseRef: base,
+        branch: commit,
+        baseRef: commit,
         existingBranch: true,
       });
       try {
         const result = await checkRunner.run(path, command, signal);
         if (signal.aborted) return null;
-        const baseCheck = toCheck(command, result);
-        persistence.updateRun(run.id, (current) => ({ ...current, baseCheck }));
-        if (!baseCheck.passed) {
+        if (result.timedOut === true) {
+          this.logger.warn("the check on a base commit timed out", { runId: run.id, commit });
+          return null;
+        }
+        const output = withoutFolders(result.tail, [path]);
+        const check = { ...toCheck(command, { ...result, tail: output }), commit };
+        persistence.updateRun(run.id, (current) => ({
+          ...current,
+          baseChecks: [...(current.baseChecks ?? []), check],
+        }));
+        if (!check.passed) {
           persistence.postSystem(
             run.id,
-            `The check \`${command}\` also fails on the commit this run started from, run in a fresh folder with no installed dependencies. Tasks are not blamed for it, and this run scores no playbook lesson.`,
+            `The check \`${command}\` also fails on commit ${commit.slice(0, 8)}, run in a fresh folder with no installed dependencies. Work branched from there is not blamed for failing the same way; any other failure counts against it, and a passing check counts as a pass.`,
           );
         }
-        return baseCheck;
+        return { check, output };
       } finally {
         await removeWorktreeSafely(git, project.path, path, this.logger);
       }
     } catch (error) {
-      this.logger.warn("could not run the check on the base commit", { runId: run.id, error });
+      this.logger.warn("could not run the check on a base commit", {
+        runId: run.id,
+        commit,
+        error,
+      });
       return null;
     }
   }
 }
 
-function toCheck(command: string, result: CheckRunResult): BaseCheck {
+function toCheck(command: string, result: CheckRunResult): CheckOutput {
   return { command, passed: result.passed, tail: result.tail.slice(-MAX_CHECK_TAIL_CHARS) };
 }

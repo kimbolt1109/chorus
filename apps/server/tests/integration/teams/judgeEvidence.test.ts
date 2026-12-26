@@ -82,13 +82,21 @@ function script(task: PlannedTask, reviewPasses: (nth: number) => boolean = () =
   };
 }
 
-/** Passes where the file's text is accepted; its output names the folder it ran in. */
-function checkOf(accepts: (text: string) => boolean): CheckCommandRunner {
+/**
+ * Passes where the file's text is accepted; its output names the folder it ran in and, when it
+ * fails, what `says` makes of that text.
+ */
+function checkOf(
+  accepts: (text: string) => boolean,
+  says: (text: string) => string = (text) => `FAIL alpha.txt: ${text.trim()}`,
+): CheckCommandRunner {
   return {
     run: async (cwd, command) => {
       const file = join(cwd, "alpha.txt");
-      const passed = accepts(existsSync(file) ? readFileSync(file, "utf8") : "");
-      return { command, passed, exitCode: passed ? 0 : 1, tail: `ran in ${cwd}` };
+      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+      const passed = accepts(text);
+      const tail = passed ? `ran in ${cwd}` : `ran in ${cwd}\n${says(text)}`;
+      return { command, passed, exitCode: passed ? 0 : 1, tail };
     },
   };
 }
@@ -158,6 +166,24 @@ describe("judging best-of-N on evidence", () => {
     expect(turnsOf(harness, "judge")).toEqual([]);
     expect(task).toMatchObject({ status: "merged", result: { summary: "Attempt B" } });
     expect(notes(harness, runId).join("\n")).toContain("Only attempt B can win");
+  });
+
+  it("lets the judge have an attempt whose check fails as the starting commit does", async () => {
+    // B's folder lacks what the check needs, exactly like a fresh folder of the starting commit.
+    const { harness, runId } = await start({
+      checkRunner: checkOf(
+        (text) => text.includes("by A"),
+        () => "Error: Cannot find module 'dep'",
+      ),
+    });
+
+    const [judge] = turnsOf(harness, "judge");
+    expect(judge!.prompt).toContain('Valid labels for "winner":');
+    expect(judge!.prompt).toMatch(/Valid labels for "winner": (A, B|B, A)\./);
+    expect(judge!.prompt).toContain(
+      "The check fails for B the same way as on the commit this task started from",
+    );
+    expect(notes(harness, runId).join("\n")).not.toContain("can win");
   });
 
   it("scores the lesson contest on how the winner's review went", async () => {

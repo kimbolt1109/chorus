@@ -52,18 +52,29 @@ describe("buildReviewerPrompt", () => {
     expect(prompt).toContain("1 failed");
   });
 
-  it("says the check was failing before this task when the base commit fails it too", () => {
+  it("says the check was failing before this task when the base commit fails it the same way", () => {
     const baseCheck = { command: "pnpm test", passed: false, tail: "BASE FAIL other.test.ts" };
-    const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck });
+    const alreadyFailing = true;
+    const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck, alreadyFailing });
     expect(prompt).toContain("was failing before this task");
     expect(prompt).toContain("BASE FAIL other.test.ts");
     expect(prompt).toContain("no installed dependencies");
   });
 
+  it("keeps a failure on the task when the base commit fails the check differently", () => {
+    const baseCheck = { command: "pnpm test", passed: false, tail: "Cannot find module 'dep'" };
+    const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck });
+    expect(prompt).toContain("also fails on the commit this task started from, but differently");
+    expect(prompt).toContain("no installed dependencies");
+    expect(prompt).toContain("as this change's unless you can show otherwise");
+    expect(prompt).toContain("Cannot find module 'dep'");
+    expect(prompt).not.toContain("was failing before this task");
+  });
+
   it("says a failure is new when the base commit passes the check", () => {
     const baseCheck = { command: "pnpm test", passed: true, tail: "ok" };
     const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck });
-    expect(prompt).toContain("passed on the commit the run started from");
+    expect(prompt).toContain("passed on the commit this task started from");
     expect(prompt).not.toContain("was failing before this task");
   });
 
@@ -73,7 +84,7 @@ describe("buildReviewerPrompt", () => {
       checkOutput: { ...checkOutput, passed: true },
       baseCheck: { command: "pnpm test", passed: false, tail: "BASE FAIL" },
     });
-    expect(prompt).not.toContain("commit the run started from");
+    expect(prompt).not.toContain("commit this task started from");
   });
 
   it("leaves out the previous issues in round one", () => {
@@ -245,12 +256,15 @@ describe("buildJudgePrompt", () => {
     expect(parsed.ok && parsed.value.winner).toBe("B");
   });
 
-  it("says so when the check was failing before the task", () => {
+  it("says whose check was failing before the task", () => {
     const input = { task: judged, mode: "best_of_n" as const, candidates: checked };
-    expect(buildJudgePrompt({ ...input, failingBefore: true })).toContain(
-      "also fails on the commit the run started from",
+    expect(buildJudgePrompt({ ...input, failedBefore: ["A"] })).toContain(
+      "The check fails for A the same way as on the commit this task started from",
     );
-    expect(buildJudgePrompt(input)).not.toContain("commit the run started from");
+    expect(buildJudgePrompt({ ...input, failedBefore: [] })).not.toContain(
+      "commit this task started from",
+    );
+    expect(buildJudgePrompt(input)).not.toContain("commit this task started from");
   });
 
   it("stays under the size limit with five candidates", () => {
