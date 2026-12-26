@@ -1,4 +1,4 @@
-import type { Run, TurnItem } from "@chorus/core";
+import type { Run, Thread, TurnItem } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { withThreadHandoff } from "@/domain/threads/threadHandoff.js";
@@ -31,9 +31,12 @@ function said(id: string, text: string, parentItemId?: string): TurnItem {
 }
 
 /** What a fresh session is told before the next message of a thread with these turns. */
-function handoffAfter(turns: readonly Turn[]): { text: string; carried: Carried[] } {
+function handoffAfter(
+  turns: readonly Turn[],
+  overrides: Partial<Thread> = {},
+): { text: string; carried: Carried[] } {
   const { store, unitOfWork } = createStreamRig();
-  const thread = aThread();
+  const thread = aThread(overrides);
   unitOfWork.run((tx) => {
     tx.putProject(aProject());
     tx.putThread(thread);
@@ -276,6 +279,38 @@ describe("handing a long thread to a fresh session", () => {
       { role: "assistant", text: "first try" },
       { role: "assistant", text: "done" },
       { role: "user", text: "thanks" },
+    ]);
+  });
+
+  it("keeps an answer that was given again after the turn it began had finished", () => {
+    const { carried, text } = handoffAfter([
+      { user: "clean up the project", reply: "Shall I start with the unused files?" },
+      { user: "yes", reply: "Those are gone. Shall I also drop the old invoices table?" },
+      { user: "yes", status: "failed", failure: "Usage limit reached" },
+    ]);
+
+    expect(carried.slice(2)).toEqual([
+      { role: "user", text: "yes" },
+      { role: "assistant", text: "Those are gone. Shall I also drop the old invoices table?" },
+      { role: "user", text: "yes", note: expect.stringContaining("Usage limit") as string },
+    ]);
+    expect(text).toContain("The last turn ended early: Usage limit reached");
+  });
+
+  it("tells a failed turn whose files were put back from the same request sent after that", () => {
+    const { carried } = handoffAfter(
+      [
+        { user: "add beta", status: "failed", failure: "Usage limit reached", reply: "half done" },
+        { user: "add beta", reply: "done" },
+      ],
+      { fileRestores: [{ toOrdinal: 1, afterOrdinal: 1 }] },
+    );
+
+    expect(carried).toEqual([
+      { role: "user", text: "add beta", note: expect.stringContaining("put back") as string },
+      { role: "assistant", text: "half done" },
+      { role: "user", text: "add beta" },
+      { role: "assistant", text: "done" },
     ]);
   });
 });

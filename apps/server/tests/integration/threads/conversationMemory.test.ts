@@ -197,7 +197,7 @@ describe("what a provider is told of a conversation it did not have", () => {
     const BETA: ReplayScenario = {
       id: "beta",
       title: "Adds a file",
-      match: "^add beta",
+      match: "add beta$",
       steps: [
         { type: "file_change", path: "beta.txt", content: "beta\n" },
         { type: "text", text: "I created beta.txt." },
@@ -272,6 +272,21 @@ describe("what a provider is told of a conversation it did not have", () => {
           note: "The files were later put back to their state before this turn; commits were not undone.",
         },
       ]);
+    });
+
+    it("marks them also when the same request was sent again right after", async () => {
+      const { say, switchTo, sent, thread } = await reverted();
+      await say(thread.id, "add beta");
+      await switchTo(thread.id, "codex");
+      await say(thread.id, "is beta there?");
+
+      const [, json = "[]"] = sent.at(-1)!.text.split("\n\n");
+      const told = JSON.parse(json) as Array<{ role: string; text: string; note?: string }>;
+      expect(told.filter(({ role }) => role === "user").slice(1)).toEqual([
+        { role: "user", text: "add beta", note: expect.stringContaining("put back") as string },
+        { role: "user", text: "add beta" },
+      ]);
+      expect(sent.at(-1)!.text).toContain("Changed files, newest first: beta.txt");
     });
   });
 

@@ -67,28 +67,37 @@ function endingOf({ status, failure }: Run): string | undefined {
     : `This turn ended early: ${reason}.`;
 }
 
-function isSameRequest(a: TurnInput, b: TurnInput): boolean {
-  const names = (input: TurnInput) => input.attachments.map(({ name }) => name).join("\n");
-  return a.text === b.text && names(a) === names(b);
+/** Whether `next` only tries again what `run` was asked and did not finish. */
+function isRetry(run: Run, next: Run): boolean {
+  const names = ({ input }: Run) => input.attachments.map(({ name }) => name).join("\n");
+  return (
+    (run.status === "failed" || run.status === "interrupted") &&
+    run.input.text === next.input.text &&
+    names(run) === names(next)
+  );
 }
 
-/** What was said in these turns, oldest first. A request sent again right away is asked once. */
+/**
+ * What was said in these turns, oldest first. A request that was tried again is asked once, unless
+ * the files were put back in between: then the note on the first try is not true of the second.
+ */
 function messagesOf(
   runs: readonly Run[],
   talk: ReadonlyMap<string, readonly HandoffMessage[]>,
   undone: ReadonlySet<string>,
 ): HandoffMessage[] {
   const messages: HandoffMessage[] = [];
-  let asked: { input: TurnInput; message: HandoffMessage } | null = null;
+  let last: { run: Run; request: HandoffMessage } | null = null;
   for (const run of runs) {
-    const { input } = run;
-    const note = noteOn(run, undone.has(run.id));
-    if (asked !== null && isSameRequest(asked.input, input)) {
-      asked.message.note = note;
-    } else if (input.text.trim() !== "") {
-      asked = { input, message: { role: "user", text: input.text, note } };
-      messages.push(asked.message);
+    const isUndone = undone.has(run.id);
+    const note = noteOn(run, isUndone);
+    if (last !== null && isRetry(last.run, run) && undone.has(last.run.id) === isUndone) {
+      last.request.note = note;
+    } else {
+      last = { run, request: { role: "user", text: run.input.text, note } };
+      messages.push(last.request);
     }
+    last.run = run;
     messages.push(...(talk.get(run.id) ?? []));
   }
   return messages.filter(({ text }) => text.trim() !== "");
