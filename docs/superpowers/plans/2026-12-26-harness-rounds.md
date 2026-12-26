@@ -1,0 +1,61 @@
+# Harness improvement rounds (started 2026-12-26)
+
+Branch `feat/harness-rounds` = `main` + PR #13 (playbook, still open). Worked in `.worktrees/harness`
+because the owner's `uriel` command runs `apps/tui/dist` from the main checkout.
+
+## Brief
+
+Goal: Uriel's orchestration gives better team/council results at lower cost and memory, backed by
+current research, with every change proven by a local check.
+
+Words: "best in the world" -> measurable bar below (not provable as a ranking); "memory efficient" ->
+bounded memory (peak and resident set measured); "harness" -> the layer that plans, prompts, verifies,
+routes and records around agent CLIs; "math" -> exact operating characteristics, not hand-waving.
+
+Keep: stack (TypeScript monorepo, Tauri shell), current behaviour and stored data, verified usage totals.
+
+Bar: the verification-first loop of mature coding harnesses; the measured memory study in
+`docs/research/agent-memory-2026-12-11.md`.
+
+Approach: audit code and research first, then 3 rounds, each shippable. A full Rust rewrite is not
+planned: add Rust only where a measurement says it wins.
+
+Done when (per round):
+
+- `pnpm run build`, `pnpm run lint`, all workspace tests pass on Windows.
+- Each backlog item has its acceptance check run and recorded here.
+- An adversarial review of the round's diff has no confirmed bug left.
+
+Assumed: no publishing (push/merge/release) and no real-model quota spend without the owner's yes;
+the running Uriel is never stopped.
+
+## Status
+
+- [x] Baseline: PR #13 verified on Windows. Build passed; lint failed only on this file's format;
+      a few tests timed out under load.
+- [x] Research and audit, and a ranked backlog of 18 items.
+- [ ] Round 1: items 1-7 committed; end-of-round full run and review pending.
+- [ ] Round 2
+- [ ] Round 3
+- [ ] Research report in `docs/research/`
+
+## Round 1
+
+| #   | Change                                                     | Commits                            | Local evidence                                                 |
+| --- | ---------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------- |
+| 1   | Transcript scanner decodes only usage lines                | c54433c                            | 1.2 GB of transcripts: peak RSS 1556 to 202 MB, 91 to 50 s     |
+| 2   | Command output is bounded and not recopied per chunk       | 94fb2be                            | 32 MB line 4879 to 25 ms; 20k appends at 256K 2571 to 6 ms     |
+| 3   | Send-backs respect session limits; skipped is not merged   | 0acf626                            | core 552/552 and routing 30/30; dependency test red then green |
+| 4   | One pass rule; failed and lone attempts scored             | 2b85076, 7c89438, e5344c2, 8b8b3f3 | lesson scoring 6/6; playbook 20/20                             |
+| 5   | Sessions follow mode and model; a lost session starts over | cf30c92, f098107                   | threads and providers 290/290                                  |
+| 6   | Council judges get context; follow-ups return at once      | 09217a0, ade8041                   | council and API 147/147                                        |
+| 7   | Reviewers load nothing a worker wrote                      | cf30c92 and the reviewer commit    | isolation, settings-diff and session tests red then green      |
+
+Item 7 limits:
+
+- An ACP agent does not say where its "always allow" is stored. If one writes it into the task
+  folder, that task is escalated instead of reviewed.
+- Instruction files (`CLAUDE.md`, `AGENTS.md`) and `.env` are not compared. Instruction files are
+  text; whether any of these CLIs reads a project `.env` was not checked.
+- A later pipeline stage still loads settings an earlier stage wrote. Both are workers with the same
+  permissions.
