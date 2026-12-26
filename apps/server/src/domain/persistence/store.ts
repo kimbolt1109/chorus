@@ -191,6 +191,8 @@ export interface Store extends StoreReader {
   upsertExternalUsage(rows: readonly ExternalUsageRow[]): void;
   /** Rows with `at` on or after `sinceIso`, oldest first; all rows when null. */
   listExternalUsage(sinceIso: string | null): ExternalUsageRow[];
+  /** The same rows one at a time, read as they are consumed. Do not write to the store meanwhile. */
+  iterateExternalUsage(sinceIso: string | null): Iterable<ExternalUsageRow>;
   getUsageFileCursor(source: ExternalUsageSource, path: string): UsageFileCursor | null;
   saveUsageFileCursor(source: ExternalUsageSource, cursor: UsageFileCursor): void;
 

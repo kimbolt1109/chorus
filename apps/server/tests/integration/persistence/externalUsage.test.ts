@@ -109,6 +109,19 @@ describe.each(BACKENDS)("sqlite external usage (%s)", (_name, createBackend) => 
     expect(rows.map((row) => row.messageKey)).toEqual(["on", "after"]);
   });
 
+  it("yields the listed rows one at a time, from the given time", () => {
+    store.upsertExternalUsage([
+      aRow({ messageKey: "before", at: "2026-12-06T23:59:59.999Z" }),
+      aRow({ messageKey: "on", at: "2026-12-07T00:00:00.000Z" }),
+      aRow({ messageKey: "after", at: "2026-12-07T00:00:01.000Z" }),
+    ]);
+
+    expect([...store.iterateExternalUsage(null)]).toEqual(store.listExternalUsage(null));
+    const since = [...store.iterateExternalUsage("2026-12-07T00:00:00.000Z")];
+    expect(since.map((row) => row.messageKey)).toEqual(["on", "after"]);
+    expect(store.usageDataVersion()).toBe(1);
+  });
+
   it("stores nothing and fails nothing for an empty list of rows", () => {
     store.upsertExternalUsage([]);
     expect(store.listExternalUsage(null)).toEqual([]);

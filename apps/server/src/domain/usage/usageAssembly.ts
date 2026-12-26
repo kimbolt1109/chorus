@@ -58,45 +58,51 @@ export interface AssemblyInput {
   scan: UsageScanState;
 }
 
-/** Adds the steps and the totals-only history up into the totals, tools, days, models and projects. */
+/** The running sums of the steps counted so far. A step is added and then let go. */
+export class UsageTotals {
+  all = emptyUsageAmounts();
+  allViaChorus = emptyUsageAmounts();
+  readonly sourceAmounts = new Map<UsageSourceId, UsageAmounts>();
+  readonly sourceViaChorus = new Map<UsageSourceId, UsageAmounts>();
+  readonly sessions = new Map<UsageSourceId, Set<string>>();
+  readonly days = new Map<string, Partial<Record<UsageSourceId, UsageAmounts>>>();
+  readonly models = new Map<string, UsageModelRow>();
+  readonly projects = new Map<string, UsageAmounts>();
+
+  add(step: Step): void {
+    this.all = addUsageAmounts(this.all, step.amounts);
+    addTo(this.sourceAmounts, step.source, step.amounts);
+    if (step.viaChorus) {
+      this.allViaChorus = addUsageAmounts(this.allViaChorus, step.amounts);
+      addTo(this.sourceViaChorus, step.source, step.amounts);
+    }
+
+    const sourceSessions = this.sessions.get(step.source) ?? new Set<string>();
+    sourceSessions.add(step.sessionId);
+    this.sessions.set(step.source, sourceSessions);
+
+    const day = this.days.get(step.day) ?? {};
+    day[step.source] = addUsageAmounts(day[step.source] ?? emptyUsageAmounts(), step.amounts);
+    this.days.set(step.day, day);
+
+    addToModel(this.models, step.source, step.model, step.amounts);
+
+    if (step.projectPath !== null) addTo(this.projects, step.projectPath, step.amounts);
+  }
+}
+
+/** Turns the running sums and the totals-only history into the summary's lists. */
 export function assemble(
   input: AssemblyInput,
-  steps: readonly Step[],
+  totals: UsageTotals,
   oldest: ReadonlyMap<UsageSourceId, number>,
   unpriced: ReadonlySet<string>,
   dayOf: (at: Date) => string,
   earlier: EarlierAmounts | null,
   summaryCoverage: Partial<Record<UsageSourceId, SummaryCoverage>>,
 ): UsageSummary {
-  let all = emptyUsageAmounts();
-  let allViaChorus = emptyUsageAmounts();
-  const sourceAmounts = new Map<UsageSourceId, UsageAmounts>();
-  const sourceViaChorus = new Map<UsageSourceId, UsageAmounts>();
-  const sessions = new Map<UsageSourceId, Set<string>>();
-  const days = new Map<string, Partial<Record<UsageSourceId, UsageAmounts>>>();
-  const models = new Map<string, UsageModelRow>();
-  const projects = new Map<string, UsageAmounts>();
-
-  for (const step of steps) {
-    all = addUsageAmounts(all, step.amounts);
-    addTo(sourceAmounts, step.source, step.amounts);
-    if (step.viaChorus) {
-      allViaChorus = addUsageAmounts(allViaChorus, step.amounts);
-      addTo(sourceViaChorus, step.source, step.amounts);
-    }
-
-    const sourceSessions = sessions.get(step.source) ?? new Set<string>();
-    sourceSessions.add(step.sessionId);
-    sessions.set(step.source, sourceSessions);
-
-    const day = days.get(step.day) ?? {};
-    day[step.source] = addUsageAmounts(day[step.source] ?? emptyUsageAmounts(), step.amounts);
-    days.set(step.day, day);
-
-    addToModel(models, step.source, step.model, step.amounts);
-
-    if (step.projectPath !== null) addTo(projects, step.projectPath, step.amounts);
-  }
+  let { all } = totals;
+  const { allViaChorus, sourceAmounts, sourceViaChorus, sessions, days, models, projects } = totals;
 
   // Claude Code's own history belongs to the tool, its models and the totals; it has no session,
   // project or "via Chorus" share, and only its days are drawn on the chart.

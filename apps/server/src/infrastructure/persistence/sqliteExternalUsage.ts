@@ -46,20 +46,25 @@ export function writeExternalUsageRow(statements: StatementCache, row: ExternalU
   );
 }
 
-/** Oldest first; rows with the same time are ordered by source and key so the result is stable. */
-export function readExternalUsage(
+/**
+ * Oldest first; rows with the same time are ordered by source and key so the result is stable.
+ * The rows are read one at a time, so a caller that folds them never holds the whole table.
+ */
+export function* iterateExternalUsage(
   statements: StatementCache,
   sinceIso: string | null,
-): ExternalUsageRow[] {
+): Generator<ExternalUsageRow, void, undefined> {
   const columns = `source, message_key, session_id, at, model, project_path, input_tokens,
     output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_usd,
     started_by_chorus`;
   const order = "ORDER BY at ASC, source ASC, message_key ASC";
   const rows =
     sinceIso === null
-      ? statements.many(`SELECT ${columns} FROM external_usage ${order}`)
-      : statements.many(`SELECT ${columns} FROM external_usage WHERE at >= ? ${order}`, [sinceIso]);
-  return rows.map(toExternalUsageRow);
+      ? statements.iterate(`SELECT ${columns} FROM external_usage ${order}`)
+      : statements.iterate(`SELECT ${columns} FROM external_usage WHERE at >= ? ${order}`, [
+          sinceIso,
+        ]);
+  for (const row of rows) yield toExternalUsageRow(row);
 }
 
 export function readUsageFileCursor(

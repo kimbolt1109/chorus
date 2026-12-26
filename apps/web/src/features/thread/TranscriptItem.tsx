@@ -10,6 +10,7 @@ import { CommandCard } from "./CommandCard";
 import { DiffStat, EditedFiles } from "./EditedFiles";
 import { formatBytes } from "./composerMenus";
 import { renderMarkdown } from "./markdown";
+import { ReasoningRow } from "./ReasoningRow";
 import { RequestCard } from "./RequestCard";
 import { childrenOf } from "./transcript";
 import { visibleAgentItems } from "./toolDisplay";
@@ -150,17 +151,7 @@ export function TranscriptItem({
       );
 
     case "reasoning":
-      return (
-        <details className="tool tool--standalone tool--reasoning" open={item.streaming}>
-          <summary className="tool__row">
-            <span className="tool__verb">Thinking</span>
-            <span className="tool__target truncate">{firstLine(item.text)}</span>
-          </summary>
-          <div className="tool__body">
-            <pre className="snippet snippet--reasoning">{item.text}</pre>
-          </div>
-        </details>
-      );
+      return <ReasoningRow item={item} threadId={threadId} />;
 
     case "todo_list":
       return (
@@ -314,11 +305,6 @@ export function TranscriptItem({
       return <RequestCard request={resolved} busy={false} onDecide={() => undefined} />;
     }
   }
-}
-
-function firstLine(text: string): string {
-  const line = text.split("\n").find((candidate) => candidate.trim() !== "");
-  return line?.slice(0, 160) ?? "";
 }
 
 /** Agent prose arrives as markdown; empty text renders nothing rather than an empty block. */

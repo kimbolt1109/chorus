@@ -22,7 +22,7 @@ import {
 } from "./sqliteBackends.js";
 import { SqliteEventFeed } from "./sqliteEventFeed.js";
 import {
-  readExternalUsage,
+  iterateExternalUsage,
   readUsageFileCursor,
   writeExternalUsageRow,
   writeUsageFileCursor,
@@ -123,7 +123,11 @@ class SqliteStore extends SqliteUsageReader implements Store {
   }
 
   listExternalUsage(sinceIso: string | null): ExternalUsageRow[] {
-    return readExternalUsage(this.statements, sinceIso);
+    return [...this.iterateExternalUsage(sinceIso)];
+  }
+
+  iterateExternalUsage(sinceIso: string | null): Iterable<ExternalUsageRow> {
+    return iterateExternalUsage(this.statements, sinceIso);
   }
 
   getUsageFileCursor(source: ExternalUsageSource, path: string): UsageFileCursor | null {

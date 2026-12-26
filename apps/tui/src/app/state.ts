@@ -12,6 +12,7 @@ import {
   type Thread,
   type ThreadEvent,
   type ThreadSnapshot,
+  type TurnItem,
 } from "@chorus/core";
 
 import type { ConnectionState } from "@/client/urielClient.js";
@@ -339,16 +340,24 @@ export function withThreadEvent(state: AppState, event: ThreadEvent): AppState {
   return { ...state, thread: next, liveOutput: stillNeeded(state.liveOutput, event) };
 }
 
-/** A finished command shows its stored preview, so the far larger live output can be let go. */
+/**
+ * A finished command shows its stored preview and a finished thought its stored text, so their
+ * live output can be let go.
+ */
 function stillNeeded(
   liveOutput: AppState["liveOutput"],
   event: ThreadEvent,
 ): AppState["liveOutput"] {
-  if (event.type !== "item.upserted" || event.item.type !== "command") return liveOutput;
-  const { id, status, outputPreview } = event.item;
-  const running = status === "running" || status === "pending";
-  if (running || !outputPreview || liveOutput[id] === undefined) return liveOutput;
-  return Object.fromEntries(Object.entries(liveOutput).filter(([key]) => key !== id));
+  if (event.type !== "item.upserted") return liveOutput;
+  const { item } = event;
+  if (liveOutput[item.id] === undefined || !isStoredInFull(item)) return liveOutput;
+  return Object.fromEntries(Object.entries(liveOutput).filter(([key]) => key !== item.id));
+}
+
+function isStoredInFull(item: TurnItem): boolean {
+  if (item.type === "reasoning") return !item.streaming;
+  if (item.type !== "command") return false;
+  return item.status !== "running" && item.status !== "pending" && Boolean(item.outputPreview);
 }
 
 /**

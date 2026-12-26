@@ -21,6 +21,14 @@ export class StatementCache {
     return this.statement(sql).all(...params);
   }
 
+  /**
+   * The matching rows, one at a time. The statement is prepared afresh: a cached one would be
+   * reset by the next call with the same SQL while the caller was still reading.
+   */
+  iterate(sql: string, params: SQLInputValue[] = []): IterableIterator<Row> {
+    return this.db.prepare(sql).iterate(...params);
+  }
+
   run(sql: string, params: SQLInputValue[] = []): StatementResultingChanges {
     return this.statement(sql).run(...params);
   }

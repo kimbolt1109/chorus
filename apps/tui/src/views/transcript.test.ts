@@ -137,6 +137,24 @@ describe("transcript cards", () => {
     expect(expanded.join("\n")).not.toContain("more (z to expand)");
   });
 
+  it("draws a thought that is still being written from its live text", () => {
+    const item: TurnItem = {
+      status: "running",
+      id: "r1",
+      type: "reasoning",
+      text: "saved start",
+      streaming: true,
+    };
+    const liveOutput = { r1: "saved start\nsecond\nthird\nfourth" };
+
+    const drawn = plain(renderTurnItem(item, options({ liveOutput, foldKey: "z" }))).join("\n");
+
+    expect(drawn).toContain("fourth");
+    expect(drawn).toContain("2 more · z to open");
+    const done = { ...item, status: "completed" as const, streaming: false, text: "final" };
+    expect(plain(renderTurnItem(done, options({ liveOutput }))).join("\n")).not.toContain("fourth");
+  });
+
   it("never exceeds the requested width", () => {
     const item: TurnItem = {
       ...base,

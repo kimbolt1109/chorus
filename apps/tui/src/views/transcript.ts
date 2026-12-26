@@ -414,6 +414,15 @@ function planLines(
   return lines;
 }
 
+/** The saved text, or the fuller live one while the thought is still being written. */
+function thoughtText(
+  item: Extract<TurnItem, { type: "reasoning" }>,
+  options: TranscriptOptions,
+): string {
+  const live = item.streaming ? options.liveOutput?.[item.id] : undefined;
+  return live !== undefined && live !== "" ? live : item.text;
+}
+
 function reasoningLines(
   item: Extract<TurnItem, { type: "reasoning" }>,
   options: TranscriptOptions,
@@ -424,7 +433,7 @@ function reasoningLines(
   const head = streaming
     ? `${styler.fgHex(palette.plan, spinnerGlyph(options.theme, options.frame ?? 0))} ${shimmerText(styler, "Thinking", options.frame ?? 0, palette.plan, "#ffffff")}`
     : `${styler.fgHex(palette.plan, "◇")} ${styler.dim("Thought")}`;
-  const all = cleanText(item.text)
+  const all = cleanText(thoughtText(item, options))
     .split("\n")
     .filter((line) => line.trim() !== "");
   const limit = collapsed ? THOUGHT_LINES : all.length;
@@ -466,7 +475,10 @@ function canFold(item: TurnItem, options: TranscriptOptions): boolean {
         return isCut(lines, DIFF_LINES, options.width - 5);
       });
     case "reasoning":
-      return split(item.text).filter((line) => line.trim() !== "").length > THOUGHT_LINES;
+      return (
+        split(thoughtText(item, options)).filter((line) => line.trim() !== "").length >
+        THOUGHT_LINES
+      );
     default:
       return false;
   }

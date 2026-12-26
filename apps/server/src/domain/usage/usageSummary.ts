@@ -23,8 +23,8 @@ import {
   assemble,
   dayOfMs,
   type EarlierAmounts,
-  type Step,
   type SummaryCoverage,
+  UsageTotals,
 } from "@/domain/usage/usageAssembly.js";
 import { valueStep, type TokenCounts } from "@/domain/usage/usageStepValue.js";
 
@@ -34,8 +34,8 @@ const RANGE_DAYS = { "7d": 7, "30d": 30, "90d": 90 } as const;
 export interface UsageSummaryInput {
   range: UsageSummaryRange;
   now: Date;
-  /** Every stored row; the function applies the range itself. */
-  rows: readonly ExternalUsageRow[];
+  /** Every stored row, read once; the function applies the range itself. */
+  rows: Iterable<ExternalUsageRow>;
   /** Chorus's own records, used only for tools that keep none (Antigravity). */
   chorusRecords: readonly UsageRecord[];
   /** Native session ids of sessions Chorus started, per tool. */
@@ -70,7 +70,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
   const codexThreads = input.codexThreads ?? null;
   const seenInCodexSessions = new Map<string, number>();
   const claudeSessionStart = new Map<string, string>();
-  const steps: Step[] = [];
+  const totals = new UsageTotals();
 
   for (const row of input.rows) {
     const at = new Date(row.at);
@@ -103,7 +103,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
       cacheWrite: row.cacheWriteTokens,
       reasoning: row.reasoningTokens,
     };
-    steps.push({
+    totals.add({
       source: row.source,
       sessionId: row.sessionId,
       day: dayOf(at),
@@ -134,7 +134,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
       cacheWrite: 0,
       reasoning: 0,
     };
-    steps.push({
+    totals.add({
       source: "antigravity",
       sessionId: record.threadId,
       day: dayOf(at),
@@ -175,7 +175,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
         });
   if (codexExtra !== null) {
     for (const thread of codexExtra.threads) {
-      steps.push({
+      totals.add({
         source: "codex",
         sessionId: thread.sessionId,
         day: thread.day,
@@ -192,7 +192,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
     };
   }
 
-  const summary = assemble(input, steps, oldest, unpriced, dayOf, earlier, summaryCoverage);
+  const summary = assemble(input, totals, oldest, unpriced, dayOf, earlier, summaryCoverage);
   return lifetime !== null && input.range === "all"
     ? withClaudeLifetimeSessions(summary, lifetime, claudeSessionStart)
     : summary;

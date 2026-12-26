@@ -317,6 +317,63 @@ describe("workbench loop", () => {
     expect(workbench.state().pastes).toHaveLength(0);
   });
 
+  it("follows the live text of a thought while it is being written", async () => {
+    const { stdin, stdout } = terminal();
+    const client = fakeClient(async () => {});
+    const thought = (id: string, streaming: boolean) => ({
+      threadId: "t1",
+      runId: "r1",
+      seq: 1,
+      item: {
+        id,
+        type: "reasoning",
+        status: streaming ? "running" : "completed",
+        text: "why",
+        streaming,
+      },
+    });
+    const followed: string[] = [];
+    client.subscribe = vi.fn(
+      (
+        topic: { kind: string; itemId?: string },
+        handlers: {
+          onSnapshot?: (snap: unknown, seq: number) => void;
+          onOutput?: (mode: "replace" | "append", text: string) => void;
+        },
+      ) => {
+        if (topic.kind === "thread") {
+          handlers.onSnapshot?.(
+            {
+              thread: { id: "t1", projectId: null, title: "Thinking", worktree: null },
+              runs: [],
+              items: [thought("done", false), thought("now", true)],
+              requests: [],
+              hasOlder: false,
+            },
+            0,
+          );
+        }
+        if (topic.kind === "output") {
+          followed.push(topic.itemId ?? "");
+          handlers.onOutput?.("replace", "why not");
+        }
+        return () => {};
+      },
+    ) as unknown as UrielClient["subscribe"];
+    const workbench = createWorkbench({
+      client,
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+    });
+
+    await workbench.actions.openThread("t1");
+
+    expect(followed).toEqual(["now"]);
+    expect(workbench.state().liveOutput).toEqual({ now: "why not" });
+  });
+
   it("pastes short text inline and expands the placeholder when it is deleted", async () => {
     const { stdin, stdout } = terminal();
     const workbench = createWorkbench({

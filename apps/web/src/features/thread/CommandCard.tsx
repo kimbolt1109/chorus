@@ -1,10 +1,10 @@
-import { appendTail, type TurnItem } from "@chorus/core";
-import { useContext, useEffect, useRef, useState } from "react";
+import type { TurnItem } from "@chorus/core";
+import { useEffect, useRef, useState } from "react";
 
-import { RpcContext } from "@/features/sync/useRpc";
 import { Button } from "@/ui/controls/Button";
 import { Spinner } from "@/ui/display/Spinner";
 
+import { useLiveOutput } from "./useLiveOutput";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 import { relativeToRoot } from "./workspacePaths";
 
@@ -25,38 +25,14 @@ export function CommandCard({
   threadId?: string;
   onStop?(): void;
 }) {
-  const rpc = useContext(RpcContext);
   const workspaceRoot = useWorkspaceRoot();
   // The workspace root is the default directory, so only a different one is worth showing.
   const shownCwd = item.cwd ? relativeToRoot(item.cwd, workspaceRoot) : null;
   const running = item.status === "running";
-  const [liveOutput, setLiveOutput] = useState<string | null>(null);
+  const liveOutput = useLiveOutput(threadId, item.id, running);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const outRef = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
-
-  // Subscribe to live unpersisted output while the command is running.
-  useEffect(() => {
-    if (!running || !threadId || !rpc) return;
-    let active = true;
-    const unsubscribe = rpc.client.subscribe(
-      { kind: "output", threadId, itemId: item.id },
-      {
-        snapshot: () => undefined,
-        event: () => undefined,
-        synced: () => undefined,
-        ended: () => undefined,
-        output: (mode, text) => {
-          if (!active) return;
-          setLiveOutput((current) => appendTail(mode === "replace" ? "" : (current ?? ""), text));
-        },
-      },
-    );
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [rpc, running, threadId, item.id]);
 
   useEffect(() => {
     if (!running) return;

@@ -594,6 +594,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       schedules.startTimers();
       usage.pruneExpired();
       usage.startTimers();
+      maintenance.startTimers();
       usageSummary.start();
       timers.start().catch((error: unknown) => {
         logger.warn("failed to start timers", { error });
@@ -638,6 +639,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           await playbook.shutdown();
           councilStore.close();
           usage.stopTimers();
+          maintenance.stopTimers();
           await providers.close();
           await teams.shutdown();
           await schedules.shutdown();

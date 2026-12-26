@@ -52,7 +52,7 @@ interface FakeStoreState {
 function fakeStore(state: Partial<FakeStoreState> = {}): UsageSummaryStore {
   const sessions = state.sessions ?? { claude_code: [], codex: [], opencode: [] };
   return {
-    listExternalUsage: () => state.rows ?? [],
+    iterateExternalUsage: () => state.rows ?? [],
     listUsageRecords: () => [],
     listProjects: () => [],
     listProviderSessionIds: (source) => sessions[source],
@@ -270,14 +270,35 @@ describe("UsageSummaryService.summary", () => {
   it("reuses an unchanged summary instead of reloading the rows", () => {
     const { scanner } = gatedScanner();
     const base = fakeStore({ rows: [aRow()] });
-    const load = vi.fn(base.listExternalUsage);
-    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+    const load = vi.fn(base.iterateExternalUsage);
+    const { service } = build({ scanner, store: { ...base, iterateExternalUsage: load } });
 
     const first = service.summary({ range: "7d" });
     const second = service.summary({ range: "7d" });
 
     expect(load).toHaveBeenCalledTimes(1);
     expect(second).toBe(first);
+  });
+
+  it("keeps the summary after a pass that added nothing, and shows that pass's times", async () => {
+    const { scanner, gate } = gatedScanner();
+    const base = fakeStore({ rows: [aRow()] });
+    const load = vi.fn(base.iterateExternalUsage);
+    const { service } = build({ scanner, store: { ...base, iterateExternalUsage: load } });
+    const before = service.summary({ range: "all" });
+
+    const pending = service.rescan();
+    expect(service.summary({ range: "all" }).scan.running).toBe(true);
+    gate.release([report("claude_code")]);
+    await pending;
+    const after = service.summary({ range: "all" });
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(after.scan).toEqual({ running: false, lastFinishedAt: NOW.toISOString() });
+    expect(after.bySource[0]?.coverage.lastReadAt).toBe(NOW.toISOString());
+    expect(after.totals).toEqual(before.totals);
+    expect(before.bySource[0]?.coverage.lastReadAt).toBeNull();
+    expect(service.summary({ range: "all" })).toEqual(after);
   });
 
   it("reloads and includes a new row after the store version rises", () => {
@@ -289,8 +310,8 @@ describe("UsageSummaryService.summary", () => {
       version: 0,
     };
     const base = fakeStore(state);
-    const load = vi.fn(base.listExternalUsage);
-    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+    const load = vi.fn(base.iterateExternalUsage);
+    const { service } = build({ scanner, store: { ...base, iterateExternalUsage: load } });
 
     expect(service.summary({ range: "7d" }).totals.totalTokens).toBe(370);
     state.rows = [...state.rows, aRow({ messageKey: "m2" })];
@@ -303,10 +324,10 @@ describe("UsageSummaryService.summary", () => {
     const { scanner } = gatedScanner();
     const preferences: Preferences = { ...DEFAULT_PREFERENCES, customPrices: {} };
     const base = fakeStore({ rows: [aRow()] });
-    const load = vi.fn(base.listExternalUsage);
+    const load = vi.fn(base.iterateExternalUsage);
     const { service } = build({
       scanner,
-      store: { ...base, listExternalUsage: load },
+      store: { ...base, iterateExternalUsage: load },
       preferences,
     });
 
@@ -320,8 +341,8 @@ describe("UsageSummaryService.summary", () => {
   it("reloads once the reused summary reaches the max age", () => {
     const { scanner } = gatedScanner();
     const base = fakeStore({ rows: [aRow()] });
-    const load = vi.fn(base.listExternalUsage);
-    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+    const load = vi.fn(base.iterateExternalUsage);
+    const { service } = build({ scanner, store: { ...base, iterateExternalUsage: load } });
 
     service.summary({ range: "7d" });
     vi.advanceTimersByTime(USAGE_SUMMARY_MAX_AGE_MS);
@@ -333,8 +354,8 @@ describe("UsageSummaryService.summary", () => {
   it("keeps a separate reused summary per range", () => {
     const { scanner } = gatedScanner();
     const base = fakeStore({ rows: [aRow()] });
-    const load = vi.fn(base.listExternalUsage);
-    const { service } = build({ scanner, store: { ...base, listExternalUsage: load } });
+    const load = vi.fn(base.iterateExternalUsage);
+    const { service } = build({ scanner, store: { ...base, iterateExternalUsage: load } });
 
     service.summary({ range: "7d" });
     service.summary({ range: "all" });

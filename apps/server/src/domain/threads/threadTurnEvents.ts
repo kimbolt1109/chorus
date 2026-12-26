@@ -44,7 +44,11 @@ export interface ActiveTurn {
   resumed?: boolean;
   /** Runs this turn again on a new session. */
   restart?: () => void;
-  openCommandItems: Set<string>;
+  /**
+   * Items with an open live stream. The value is the text last copied there from the item itself,
+   * or null once the stream is fed by the adapter's own output deltas.
+   */
+  liveItems: Map<string, string | null>;
   openRequests: Set<string>;
   assistantOrder: string[];
   assistantText: Map<string, string>;
@@ -92,7 +96,7 @@ export function createActiveTurn(
     started: false,
     settled: false,
     cancellingStartup: false,
-    openCommandItems: new Set(),
+    liveItems: new Map(),
     openRequests: new Set(),
     assistantOrder: [],
     assistantText: new Map(),
@@ -136,7 +140,7 @@ export function applyAdapterEvent(
 
     case "output.delta":
       if (active !== null && !active.settled) {
-        active.openCommandItems.add(event.itemId);
+        active.liveItems.set(event.itemId, null);
         ctx.liveOutput.append(outputKey(ctx.threadId, event.itemId), event.text);
       }
       return null;
@@ -202,10 +206,10 @@ export function settleActiveTurn(
     ctx.paragraphBuffer.flushAll();
   }
 
-  for (const itemId of active.openCommandItems) {
+  for (const itemId of active.liveItems.keys()) {
     ctx.liveOutput.close(outputKey(ctx.threadId, itemId));
   }
-  active.openCommandItems.clear();
+  active.liveItems.clear();
   active.openRequests.clear();
 
   const resolvedTokens = outcome.tokens ?? active.lastTokens;
@@ -344,18 +348,37 @@ function handleItemUpdated(ctx: TurnEventContext, active: ActiveTurn, item: Turn
     active.assistantText.set(item.id, item.text);
   }
 
-  if (item.type === "command") {
-    const key = outputKey(ctx.threadId, item.id);
-    if (item.status === "running" && !active.openCommandItems.has(item.id)) {
-      active.openCommandItems.add(item.id);
-      ctx.liveOutput.replace(key, "");
-    } else if (isTerminalItemStatus(item.status) && active.openCommandItems.has(item.id)) {
-      ctx.liveOutput.close(key);
-      active.openCommandItems.delete(item.id);
-    }
-  }
+  if (item.type === "command" || item.type === "reasoning") followLive(ctx, active, item);
 
   ctx.paragraphBuffer.push(active.runId, item);
+}
+
+/**
+ * Keeps the live stream of a command or reasoning block: the store saves only some of its
+ * snapshots, so this is where a reader sees it grow. Closed as soon as the item settles.
+ */
+function followLive(
+  ctx: TurnEventContext,
+  active: ActiveTurn,
+  item: Extract<TurnItem, { type: "command" | "reasoning" }>,
+): void {
+  const key = outputKey(ctx.threadId, item.id);
+  const copied = active.liveItems.get(item.id);
+  const streaming = item.type === "command" || item.streaming;
+  if (!streaming || isTerminalItemStatus(item.status)) {
+    if (active.liveItems.delete(item.id)) ctx.liveOutput.close(key);
+    return;
+  }
+  if (item.status !== "running" || copied === null) return;
+
+  const text = item.type === "reasoning" ? item.text : (item.outputPreview ?? "");
+  if (copied === text) return;
+  if (copied !== undefined && text.startsWith(copied)) {
+    ctx.liveOutput.append(key, text.slice(copied.length));
+  } else {
+    ctx.liveOutput.replace(key, text);
+  }
+  active.liveItems.set(item.id, text);
 }
 
 function handleRequestOpened(

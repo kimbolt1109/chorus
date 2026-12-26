@@ -110,6 +110,12 @@ function isCommandRunning(item: TurnItem): boolean {
   return item.type === "command" && (item.status === "running" || item.status === "pending");
 }
 
+/** A running command or thought: the server saves only some of its snapshots and streams the rest. */
+function hasLiveOutput(item: TurnItem): boolean {
+  if (isCommandRunning(item)) return true;
+  return item.type === "reasoning" && item.streaming && item.status === "running";
+}
+
 /** Uploads a local file through the client; separated so tests can inject a fake. */
 async function defaultUpload(client: UrielClient, path: string): Promise<Attachment> {
   return client.uploadAttachment(path);
@@ -202,11 +208,11 @@ export function createActions(deps: ActionDeps): Actions {
     };
   }
 
-  /** Keeps one live-output subscription per running command card. */
+  /** Keeps one live-output subscription per running command card and thought. */
   function syncOutputSubscriptions(snapshot: ThreadSnapshot | null): void {
     const running = new Set(
       (snapshot?.items ?? [])
-        .filter((entry) => isCommandRunning(entry.item))
+        .filter((entry) => hasLiveOutput(entry.item))
         .map((entry) => entry.item.id),
     );
     for (const [itemId, unsub] of outputUnsubs) {

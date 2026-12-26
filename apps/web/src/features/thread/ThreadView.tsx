@@ -1,5 +1,5 @@
 import { isReadOnlyTeamRole, type RequestDecision, type Run } from "@chorus/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
@@ -24,6 +24,7 @@ import { ThreadHeader } from "./ThreadHeader";
 import { groupByRun } from "./transcript";
 import { collectAnnouncements } from "./transcriptAnnouncements";
 import { ThreadIntro } from "./ThreadIntro";
+import { FollowStreamContext } from "./useFollowStream";
 import { WorkspaceRootContext } from "./useWorkspaceRoot";
 import { threadWorkspaceRoot } from "./workspacePaths";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
@@ -81,11 +82,12 @@ export function ThreadView({
   }, [older]);
 
   // Follow the stream only while already at the bottom.
-  useEffect(() => {
+  const followStream = useCallback(() => {
     const element = scroller.current;
     if (element === null || !follow.current || prependAnchor.current !== null) return;
     element.scrollTop = element.scrollHeight;
-  });
+  }, []);
+  useEffect(followStream);
 
   const openRequests = useMemo(
     () => (data?.requests ?? []).filter((request) => request.status === "open"),
@@ -244,7 +246,7 @@ export function ThreadView({
   const olderGroups = older === null ? [] : groupByRun(older);
   const showLoadOlder = older === null ? data.hasOlder : older.hasOlder;
 
-  return (
+  const view = (
     <WorkspaceRootContext.Provider value={workspaceRoot}>
       <section className="thread" aria-label="Thread">
         <div className="sr-only" aria-live="polite" role="status">
@@ -415,4 +417,5 @@ export function ThreadView({
       </section>
     </WorkspaceRootContext.Provider>
   );
+  return <FollowStreamContext.Provider value={followStream}>{view}</FollowStreamContext.Provider>;
 }

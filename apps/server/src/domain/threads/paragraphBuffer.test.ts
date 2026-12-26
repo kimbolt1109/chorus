@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ParagraphBuffer, type StreamingMode } from "./paragraphBuffer.js";
 
+type CommandItem = Extract<TurnItem, { type: "command" }>;
+
 function assistant(
   id: string,
   text: string,
@@ -103,5 +105,94 @@ describe("ParagraphBuffer", () => {
     expect(flushed).toHaveLength(3);
     expect(flushed[1]?.status).toBe("interrupted");
     expect(flushed[2]?.status).toBe("failed");
+  });
+});
+
+function reasoning(text: string, status: ItemStatus = "running"): TurnItem {
+  return { type: "reasoning", id: "r1", status, text, streaming: status === "running" };
+}
+
+function command(outputPreview: string, extra: Partial<CommandItem> = {}): CommandItem {
+  return {
+    type: "command",
+    id: "c1",
+    status: "running",
+    command: "pnpm test",
+    outputPreview,
+    outputTruncated: false,
+    ...extra,
+  };
+}
+
+function recording(): { buffer: ParagraphBuffer; flushed: TurnItem[] } {
+  const flushed: TurnItem[] = [];
+  const buffer = new ParagraphBuffer({
+    getMode: () => "paragraph",
+    onFlush: (_runId, item) => flushed.push(item),
+  });
+  return { buffer, flushed };
+}
+
+describe("ParagraphBuffer and items that grow while they run", () => {
+  it("saves a reasoning block at its start, each time it grows fourfold, and at its end", () => {
+    const { buffer, flushed } = recording();
+    const final = "x".repeat(100);
+
+    for (let length = 1; length <= 100; length += 1) {
+      buffer.push("run-1", reasoning(final.slice(0, length)));
+    }
+    buffer.push("run-1", reasoning(final, "completed"));
+
+    expect(flushed.map((item) => (item.type === "reasoning" ? item.text.length : -1))).toEqual([
+      1, 4, 16, 64, 100,
+    ]);
+    expect(flushed.at(-1)?.status).toBe("completed");
+  });
+
+  it("saves the first text of a block that started empty", () => {
+    const { buffer, flushed } = recording();
+
+    buffer.push("run-1", reasoning(""));
+    buffer.push("run-1", reasoning("Let me"));
+    buffer.push("run-1", reasoning("Let me see"));
+
+    expect(flushed).toEqual([reasoning(""), reasoning("Let me")]);
+  });
+
+  it("holds output-only updates of a command, and saves any other change at once", () => {
+    const { buffer, flushed } = recording();
+
+    buffer.push("run-1", command("a".repeat(100)));
+    buffer.push("run-1", command("a".repeat(150)));
+    expect(flushed).toHaveLength(1);
+
+    buffer.push("run-1", command("a".repeat(160), { cwd: "C:/work" }));
+    buffer.push("run-1", command("a".repeat(170), { cwd: "C:/work", status: "completed" }));
+
+    expect(flushed).toHaveLength(3);
+    expect(flushed[1]).toMatchObject({ cwd: "C:/work", status: "running" });
+    expect(flushed[2]).toMatchObject({ status: "completed", outputPreview: "a".repeat(170) });
+  });
+
+  it("saves the newest held snapshot when the turn ends, once", () => {
+    const { buffer, flushed } = recording();
+    buffer.push("run-1", reasoning("abcd"));
+    buffer.push("run-1", reasoning("abcde"));
+
+    buffer.flushAll();
+    buffer.flushAll();
+
+    expect(flushed).toEqual([reasoning("abcd"), reasoning("abcde")]);
+  });
+
+  it("drops held snapshots when cleared", () => {
+    const { buffer, flushed } = recording();
+    buffer.push("run-1", reasoning("abcd"));
+    buffer.push("run-1", reasoning("abcde"));
+
+    buffer.clear();
+    buffer.flushAll();
+
+    expect(flushed).toEqual([reasoning("abcd")]);
   });
 });

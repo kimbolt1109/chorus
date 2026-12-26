@@ -260,6 +260,32 @@ describe("live output", () => {
     expect(upsert(live, "completed", "tail").liveOutput).not.toHaveProperty("c1");
   });
 
+  it("lets go of a thought's live text once it has finished", () => {
+    const snapshot: ThreadSnapshot = {
+      thread: makeThread({ id: "t1" }),
+      runs: [],
+      items: [],
+      requests: [],
+      hasOlder: false,
+    };
+    const upsert = (from: AppState, streaming: boolean): AppState =>
+      withThreadEvent(from, {
+        type: "item.upserted",
+        runId: "r1",
+        item: {
+          id: "th1",
+          type: "reasoning",
+          status: streaming ? "running" : "completed",
+          text: "why",
+          streaming,
+        },
+      });
+    const live = withOutput({ ...state(), thread: snapshot }, "th1", "why not", "append");
+
+    expect(upsert(live, true).liveOutput["th1"]).toBe("why not");
+    expect(upsert(live, false).liveOutput).not.toHaveProperty("th1");
+  });
+
   it("keeps only the newest output of a chatty command", () => {
     const full = withOutput(state(), "item-1", "a".repeat(OUTPUT_TAIL_CHARS), "append");
     const more = withOutput(full, "item-1", "END", "append");
