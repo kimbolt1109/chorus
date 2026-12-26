@@ -67,6 +67,17 @@ export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close():
           </Button>
         </>
       }
-    />
+    >
+      {thread.worktree !== null && thread.team === null && (
+        <div className="notice notice--warning">
+          <p>
+            Its worktree is deleted too, with the ignored files in it, such as .env, which are in no
+            commit. The branch "{thread.worktree.branch}" stays. The worktree is kept if it has
+            uncommitted changes or something else uses it:{" "}
+            <span className="mono dialog__path">{thread.worktree.path}</span>
+          </p>
+        </div>
+      )}
+    </Dialog>
   );
 }

@@ -132,8 +132,9 @@ Chorus's data directory and can **Turn into project** in place, keeping its thre
 and files. **Thread actions** also settles, snoozes, reopens, moves a thread to another project,
 and manages auto-settle. Settling closes the thread's terminals and idle provider session; a new
 message reopens it. A thread whose worktree directory disappeared shows a banner with **Recreate
-worktree** or **Switch to project checkout**. Deleting a thread also removes its worktree, but keeps
-the branch; a worktree with uncommitted changes stays, and the message names its folder. The
+worktree** or **Switch to project checkout**. Deleting a thread also deletes its worktree, ignored
+files such as `.env` included, but keeps the branch. A worktree with uncommitted changes, or one that
+is a project of its own, stays, and the message names its folder. The
 sidebar groups threads into Working, Pinned,
 Scratch, projects, Snoozed, and Settled; drag a row to reorder it, and use Undo within five
 seconds for unpin, settle, snooze, or archive.
