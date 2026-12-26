@@ -36,6 +36,8 @@ const NEEDS_OWNER: readonly RegExp[] = [
   /\btest\s+(?:selection|pattern|filter|path|name pattern)s?\b|\b(?:targeted|a subset of)\b[^.;]{0,20}\btests?\b/i,
   /\b(?:testPathIgnorePatterns|testMatch|testpaths|collect_ignore)\b|(?:^|\s)-[kt]\s/,
   /\bsuites?\b/i,
+  // The screen reads English. A letter from another alphabet is a rule it has not read.
+  /(?=\p{L})[^\p{Script=Latin}\p{Script=Common}]/u,
 ];
 
 /** True when a rule may only start after the owner has read it. */

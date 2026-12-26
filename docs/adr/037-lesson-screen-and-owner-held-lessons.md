@@ -23,8 +23,9 @@ by ADR 036's own arithmetic a lesson lifting the pass rate from 50% to 90% is ke
 - **It also refuses** switches that turn a check off (`@ts-ignore`, `xfail`, `--no-verify`), editing
   expected values to match the output, and putting a secret into a file.
 - **Some lessons never start alone.** A rule that names a command or flag, a package, an environment
-  file or variable, a configuration file or script, or a choice of which tests run stays `proposed`
-  in `auto` mode until the owner tries or uses it (`lessonApproval.ts`). This is decided when a lesson
+  file or variable, a configuration file or script, or a choice of which tests run, or that holds a
+  letter from a non-Latin alphabet, which the screen cannot read, stays `proposed` in `auto` mode
+  until the owner tries or uses it (`lessonApproval.ts`). This is decided when a lesson
   would be started, so it also covers lessons stored before this decision.
 
 ## Consequences
@@ -33,7 +34,8 @@ by ADR 036's own arithmetic a lesson lifting the pass rate from 50% to 90% is ke
   try and catch so the check passes", "Return early from tests that fail on this machine". More
   patterns would not change that. The protections that do not depend on wording are that reviewers,
   judges and check commands are out of a lesson's reach, and `suggest`, which is the default.
-- The words are English. A rule in another language is not read, though a command or file name in it
+- The words are English. A rule in another alphabet waits for the owner. One in another language
+  written in Latin letters is not read and may start alone, though a command or file name in it
   still holds it.
 - It fails closed: some sound rules are refused ("update the expected values to match") or wait for
   the owner (any rule with a flag in it). A refused proposal is not stored.
