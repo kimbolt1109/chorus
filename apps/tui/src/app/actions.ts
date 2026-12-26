@@ -208,6 +208,11 @@ export function createActions(deps: ActionDeps): Actions {
     };
   }
 
+  function dropOutputSubscriptions(): void {
+    for (const unsub of outputUnsubs.values()) unsub();
+    outputUnsubs.clear();
+  }
+
   /** Keeps one live-output subscription per running command card and thought. */
   function syncOutputSubscriptions(snapshot: ThreadSnapshot | null): void {
     const running = new Set(
@@ -247,6 +252,8 @@ export function createActions(deps: ActionDeps): Actions {
       {
         onSnapshot: (snapshot) => {
           set((previous) => withThreadSnapshot(previous, snapshot));
+          // The snapshot emptied the live output: only a new subscription sends it whole again.
+          dropOutputSubscriptions();
           syncOutputSubscriptions(snapshot);
         },
         onEvent: (event) => {
@@ -399,8 +406,7 @@ export function createActions(deps: ActionDeps): Actions {
     shellUnsub = null;
     threadUnsub?.();
     threadUnsub = null;
-    for (const unsub of outputUnsubs.values()) unsub();
-    outputUnsubs.clear();
+    dropOutputSubscriptions();
   }
 
   /** Asks the server to probe a profile whose status is unknown, then waits for the shell to update. */
