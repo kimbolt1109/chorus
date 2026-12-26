@@ -57,6 +57,13 @@ describe("briefAfterFailure", () => {
     expect(brief).toContain("already in this folder");
   });
 
+  it("claims only the committed work when some of it stayed in another folder", () => {
+    const brief = briefAfterFailure("Write a.txt", { ...prior, uncommittedLeft: true }, true);
+
+    expect(brief).not.toContain("already in this folder");
+    expect(brief).toContain("Only what an earlier attempt committed");
+  });
+
   it("does not claim the old work is there when the attempt starts over", () => {
     const brief = briefAfterFailure("Write a.txt", { reason: "x", issues: [] }, false);
 

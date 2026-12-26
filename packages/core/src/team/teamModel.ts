@@ -102,6 +102,8 @@ export const PriorAttemptSchema = z.object({
   /** The branch holding its work and the commit that started from; absent when the retry does too. */
   branch: z.string().optional(),
   baseRef: z.string().optional(),
+  /** Some of its work stayed uncommitted in a folder that was kept, so the branch is not all of it. */
+  uncommittedLeft: z.boolean().optional(),
 });
 export type PriorAttempt = z.infer<typeof PriorAttemptSchema>;
 

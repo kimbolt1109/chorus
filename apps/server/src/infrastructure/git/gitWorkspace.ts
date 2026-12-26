@@ -25,7 +25,7 @@ import {
   resetWorktreeClean,
 } from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
-import { createWorktree, listWorktrees, removeWorktree } from "./gitWorktrees.js";
+import { createWorktree, listWorktrees, lockWorktree, removeWorktree } from "./gitWorktrees.js";
 
 export type GitWorkspaceDeps = ToolRunnerSetDeps;
 
@@ -50,6 +50,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     diffStat: (cwd, from, to) => diffTreeStat(git, cwd, from, to),
     createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
     removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
+    lockWorktree: (repoCwd, path, reason) => lockWorktree(git, repoCwd, path, reason),
     listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),
     commitAll: (cwd, message) => commitAll(git, cwd, message),
     merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),

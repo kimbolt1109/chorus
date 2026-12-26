@@ -71,6 +71,17 @@ export async function removeWorktree(
   await git.run(["worktree", "prune"], { cwd: repoCwd });
 }
 
+export async function lockWorktree(
+  git: ToolRunner,
+  repoCwd: string,
+  path: string,
+  reason: string,
+): Promise<void> {
+  await git.run(["worktree", "lock", `--reason=${reason}`, "--", resolve(repoCwd, path)], {
+    cwd: repoCwd,
+  });
+}
+
 export async function listWorktrees(git: ToolRunner, repoCwd: string): Promise<WorktreeInfo[]> {
   const result = await git.run(["worktree", "list", "--porcelain", "-z"], { cwd: repoCwd });
   return parseWorktreeList(result.stdout);

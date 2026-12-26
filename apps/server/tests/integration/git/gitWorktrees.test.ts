@@ -101,6 +101,18 @@ describe("worktrees", () => {
     expect(repo.git("branch", "--list", "chorus/task/dirty-1")).toContain("chorus/task/dirty-1");
   });
 
+  it("refuses to remove a locked worktree, so its uncommitted files stay", async () => {
+    const repo = createRepo();
+    const path = join(createTempDir("chorus worktrees "), "held one");
+    await git.createWorktree(repo.dir, { path, branch: "chorus/task/held-1", baseRef: "HEAD" });
+    repoAt(path).write("draft.txt", "not committed\n");
+
+    await git.lockWorktree(repo.dir, path, "holds uncommitted work");
+
+    await expect(git.removeWorktree(repo.dir, path)).rejects.toBeInstanceOf(GitError);
+    expect(existsSync(join(path, "draft.txt"))).toBe(true);
+  });
+
   it("prunes a worktree whose folder was already deleted by hand", async () => {
     const repo = createRepo();
     const path = join(createTempDir("chorus worktrees "), "vanished");

@@ -102,6 +102,8 @@ export interface WorkspaceGit {
   ): Promise<void>;
   /** Force, then prune. */
   removeWorktree(repoCwd: string, path: string): Promise<void>;
+  /** A locked worktree is refused by `removeWorktree` and left by prune, until someone unlocks it. */
+  lockWorktree(repoCwd: string, path: string, reason: string): Promise<void>;
   listWorktrees(repoCwd: string): Promise<WorktreeInfo[]>;
   /** Stage everything, commit, return the id; ConflictError when nothing to commit. */
   commitAll(cwd: string, message: string): Promise<string>;

@@ -46,14 +46,20 @@ export async function keepFailedWork(
     // The last retry never got a worker into a folder, so what it kept is still what to continue.
     const { branch: keptName, baseRef } = task.priorAttempt ?? {};
     if (keptName === undefined || baseRef === undefined) return startOver;
-    return { prior: { ...prior, branch: keptName, baseRef }, unsaved: null };
+    const { uncommittedLeft } = task.priorAttempt ?? {};
+    return { prior: { ...prior, branch: keptName, baseRef, uncommittedLeft }, unsaved: null };
   }
   const kept = { prior: { ...prior, branch, baseRef: worktree.baseRef }, unsaved: null };
   try {
     const listed = await deps.git.listWorktrees(project.path);
     const key = worktreePathKey(worktree.path);
-    // A folder that is no longer this branch's worktree is not one to commit in.
-    if (!listed.some((e) => e.branch === branch && worktreePathKey(e.path) === key)) return kept;
+    const entry = listed.find((e) => worktreePathKey(e.path) === key);
+    if (entry === undefined) return kept;
+    // Detached, mid-rebase or switched: not one to commit in, and removing it would lose its files.
+    if (entry.branch !== branch) {
+      const reason = `it is no longer on ${branch}`;
+      return holdFolder(deps, project, kept.prior, worktree.path, reason);
+    }
     const edited = await changedAgentSettings(deps.git, worktree.path, worktree.baseRef, {
       envFile: true,
     });
@@ -65,9 +71,28 @@ export async function keepFailedWork(
     );
   } catch (error) {
     deps.logger.warn("could not save the failed attempt's work", { taskId: task.id, error });
-    return { ...kept, unsaved: { path: worktree.path, error: describeError(error) } };
+    return holdFolder(deps, project, kept.prior, worktree.path, describeError(error));
   }
   return kept;
+}
+
+/**
+ * Keeps the folder of work that did not reach the branch. Locked, so that no later retry, merge or
+ * finished run removes it.
+ */
+async function holdFolder(
+  deps: FailedWorkDeps,
+  project: Project,
+  prior: PriorAttempt,
+  path: string,
+  error: string,
+): Promise<KeptWork> {
+  await deps.git
+    .lockWorktree(project.path, path, "Uriel kept this folder: it holds uncommitted work")
+    .catch((cause: unknown) => {
+      deps.logger.warn("could not lock the kept folder", { path, error: cause });
+    });
+  return { prior: { ...prior, uncommittedLeft: true }, unsaved: { path, error } };
 }
 
 /**

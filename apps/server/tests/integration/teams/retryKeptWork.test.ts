@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { removeTempDirs } from "@tests/support/gitRepo.js";
+import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
 
 import {
   agents,
@@ -54,6 +54,32 @@ describe("a retry that could not start a worker", () => {
     expect(found).toContain("half done");
     expect(second.thread.worktree?.branch).toBe(branch);
     expect(second.prompt).toContain("already in this folder");
+  });
+});
+
+describe("a retry of a task whose folder left the task branch", () => {
+  it("keeps the folder, through the merge, and does not claim its work was carried over", async () => {
+    const run = await startRun({
+      worker: (turn, call) => {
+        if (call === 1) {
+          repoAt(folderOf(turn)).git("checkout", "--detach", "--quiet");
+          write(turn, "partial.txt", "half done\n");
+          return failed("ran out of context");
+        }
+        write(turn, "alpha.txt");
+        return result();
+      },
+    });
+    await run.escalate();
+    const old = folderOf(run.turnsOf("worker")[0]!);
+
+    await run.retry();
+    await run.settle();
+
+    expect(run.task().status).toBe("merged");
+    expect(readIfThere(old, "partial.txt")).toBe("half done\n");
+    expect(run.messages()).toContain(old);
+    expect(run.turnsOf("worker")[1]!.prompt).not.toContain("already in this folder");
   });
 });
 

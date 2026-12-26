@@ -9,13 +9,16 @@ import { canResumeReview, keepFailedWork } from "./failedWork.js";
 
 const WORKTREE = { path: "/wt/alpha", branch: "chorus/task/alpha", baseRef: "base" };
 
-function setup(options: { listed?: boolean; settings?: string[]; head?: string } = {}) {
+function setup(
+  options: { listed?: boolean; detached?: boolean; settings?: string[]; head?: string } = {},
+) {
   const commitAll = vi.fn(async () => "commit");
+  const lockWorktree = vi.fn(async () => undefined);
+  const branch = options.detached === true ? null : WORKTREE.branch;
   const listed: WorktreeInfo[] =
-    options.listed === false
-      ? []
-      : [{ path: WORKTREE.path, branch: WORKTREE.branch } as WorktreeInfo];
+    options.listed === false ? [] : [{ path: WORKTREE.path, branch } as WorktreeInfo];
   const git = {
+    lockWorktree,
     listWorktrees: async () => listed,
     changedOnDisk: async () => options.settings ?? [],
     commitAll,
@@ -24,7 +27,7 @@ function setup(options: { listed?: boolean; settings?: string[]; head?: string }
   const thread = aThread({ id: "th", worktree: WORKTREE });
   const store = { getThread: () => thread } as unknown as Store;
   const deps = { git, store, logger: getLogger("test") };
-  return { deps, commitAll };
+  return { deps, commitAll, lockWorktree };
 }
 
 const run = aTeamRun({ id: "run" });
@@ -60,13 +63,26 @@ describe("keepFailedWork", () => {
     expect(prior.branch).toBe(WORKTREE.branch);
   });
 
-  it("says which folder holds work that could not be committed, so it is not removed", async () => {
-    const { deps, commitAll } = setup();
+  it("says which folder holds work that could not be committed, and locks it", async () => {
+    const { deps, commitAll, lockWorktree } = setup();
     commitAll.mockRejectedValueOnce(new Error("pre-commit hook failed"));
 
-    const { unsaved } = await keepFailedWork(deps, run, project, failedTask());
+    const { prior, unsaved } = await keepFailedWork(deps, run, project, failedTask());
 
     expect(unsaved).toEqual({ path: WORKTREE.path, error: "pre-commit hook failed" });
+    expect(prior.uncommittedLeft).toBe(true);
+    expect(lockWorktree).toHaveBeenCalledWith(project.path, WORKTREE.path, expect.any(String));
+  });
+
+  it("keeps and locks a folder that left the task branch, committing nothing in it", async () => {
+    const { deps, commitAll, lockWorktree } = setup({ detached: true });
+
+    const { prior, unsaved } = await keepFailedWork(deps, run, project, failedTask());
+
+    expect(commitAll).not.toHaveBeenCalled();
+    expect(lockWorktree).toHaveBeenCalledWith(project.path, WORKTREE.path, expect.any(String));
+    expect(unsaved).toMatchObject({ path: WORKTREE.path });
+    expect(prior).toMatchObject({ branch: WORKTREE.branch, uncommittedLeft: true });
   });
 
   it("keeps what the retry before it kept when no worker got a folder since", async () => {

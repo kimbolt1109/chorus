@@ -21,7 +21,7 @@ export function priorAttemptOf(task: TeamTask): PriorAttempt {
   };
 }
 
-/** The brief of a retried task's worker. `continued`: its folder holds the earlier attempt's work. */
+/** The brief of a retried task's worker. `continued`: its folder is on the earlier attempt's branch. */
 export function briefAfterFailure(
   brief: string,
   prior: PriorAttempt | undefined,
@@ -31,12 +31,18 @@ export function briefAfterFailure(
   return joinSections([
     brief,
     `An earlier attempt at this task failed:\n${safeUserText(prior.reason)}`,
-    continued ? "Its work is already in this folder. Continue from it; do not start over." : null,
+    continued ? whatWasCarried(prior) : null,
     prior.issues.length === 0
       ? null
       : `Reviewers reported these issues. Make sure each is fixed:\n${renderIssues(prior.issues)}`,
     prior.check === undefined ? null : renderCheckOutput(prior.check),
   ]);
+}
+
+function whatWasCarried(prior: PriorAttempt): string {
+  return prior.uncommittedLeft === true
+    ? "Only what an earlier attempt committed on its branch is in this folder; the rest of its work was not carried over."
+    : "Its work is already in this folder. Continue from it; do not start over.";
 }
 
 /**
