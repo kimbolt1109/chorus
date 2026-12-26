@@ -24,13 +24,9 @@ import type {
   CouncilTurnRunner,
   CreateCouncilInput,
 } from "./councilPorts.js";
+import { askedQuestions, buildPreviousDecisionSummary } from "./councilHistory.js";
 import { executeCouncilFormat } from "./councilRounds.js";
-import {
-  buildPreviousDecisionSummary,
-  describeError,
-  resolveCouncilSeats,
-  type MutableTokenUsage,
-} from "./councilTurns.js";
+import { describeError, resolveCouncilSeats, type MutableTokenUsage } from "./councilTurns.js";
 import { recordingUsage } from "./councilUsage.js";
 
 const TERMINAL_STATUSES: ReadonlySet<CouncilStatus> = new Set(["decided", "failed", "cancelled"]);
@@ -190,20 +186,16 @@ export class CouncilService implements CouncilServicePort {
     if (this.active.has(councilId) || !TERMINAL_STATUSES.has(current.status)) {
       throw new ConflictError(`Council "${councilId}" is currently ${current.status}`);
     }
-    if (current.status !== "decided") {
+    if (current.decision === null) {
       throw new ConflictError(
-        `Cannot follow up on council "${councilId}" with status "${current.status}"`,
+        `Council "${councilId}" ended without a decision, so there is nothing to follow up on`,
       );
     }
 
     const nextRound = current.round + 1;
-    const created = this.store
-      .listEvents(councilId)
-      .find((event) => event.type === "council.created");
-    const previousDecisionSummary = buildPreviousDecisionSummary(current.decision, [
-      created?.type === "council.created" ? created.council.question : current.question,
-      current.question,
-    ]);
+    const previousDecisionSummary = buildPreviousDecisionSummary(
+      askedQuestions(this.store.listEvents(councilId)),
+    );
     const unsubscribe =
       options.onEvent !== undefined ? this.subscribe(councilId, options.onEvent) : undefined;
 

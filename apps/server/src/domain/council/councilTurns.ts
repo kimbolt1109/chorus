@@ -1,7 +1,7 @@
 import {
   NotFoundError,
+  ProviderError,
   ValidationError,
-  type CouncilDecisionRecord,
   type CouncilFormat,
   type CouncilSeat,
   type Group,
@@ -22,6 +22,8 @@ const DEFAULT_DEBATE_LENS_CON =
   "Skeptic: argue forcefully for the strongest counter-position, expose hidden trade-offs, and surface failure modes.";
 const MAX_REPAIR_REFERENCE_CHARS = 4000;
 const DEFAULT_FALLBACK_VOICE_CAP = 5;
+/** The failure code an adapter gives when the CLI no longer has the session it was asked for. */
+const LOST_SESSION = "resume_target_not_found";
 
 export interface MutableTokenUsage {
   inputTokens: number;
@@ -49,6 +51,8 @@ export interface StructuredCouncilTurnOptions<T> {
   readonly roleOverride?: CouncilSeat["role"];
   readonly projectId: string | null;
   readonly prompt: string;
+  /** What to send instead when the seat's session is gone, if `prompt` leans on what it held. */
+  readonly promptWithoutSession?: string;
   /** Omit to continue the seat's own session; null asks for a new one. */
   readonly threadId?: string | null;
   readonly signal?: AbortSignal;
@@ -77,7 +81,13 @@ export async function runStructuredCouncilTurn<T>(
   const isAborted = (): boolean => options.signal?.aborted === true;
   let currentThreadId = options.threadId === undefined ? options.seat.threadId : options.threadId;
 
-  const firstAttempt = await invokeSingleTurn(options, options.prompt, currentThreadId, isAborted);
+  const firstAttempt = await invokeSingleTurn(
+    options,
+    options.prompt,
+    currentThreadId,
+    isAborted,
+    options.promptWithoutSession,
+  );
   if (!firstAttempt.ok) return firstAttempt;
   currentThreadId = firstAttempt.threadId;
 
@@ -130,6 +140,7 @@ async function invokeSingleTurn<T>(
   prompt: string,
   threadId: string | null,
   isAborted: () => boolean,
+  promptWithoutSession = prompt,
 ): Promise<
   | { readonly ok: true; readonly rawText: string; readonly threadId: string | null }
   | {
@@ -164,6 +175,10 @@ async function invokeSingleTurn<T>(
   } catch (error) {
     if (isAborted() || isAbortError(error)) {
       return { ok: false, aborted: true, reason: "cancelled", threadId };
+    }
+    // The CLI did no work, so the turn can start over on a new session.
+    if (threadId !== null && isLostSession(error)) {
+      return invokeSingleTurn(options, promptWithoutSession, null, isAborted);
     }
     return { ok: false, aborted: false, reason: describeError(error), threadId };
   }
@@ -364,29 +379,6 @@ export function voiceLabelForIndex(index: number): string {
   return `${String.fromCharCode(65 + first)}${String.fromCharCode(65 + second)}`;
 }
 
-/** Summarizes what was asked and decided before, anonymously, for follow-up rounds. */
-export function buildPreviousDecisionSummary(
-  decision: CouncilDecisionRecord | null,
-  earlierQuestions: readonly string[] = [],
-): string | null {
-  if (decision === null) return null;
-  const { block } = decision;
-  const parts: string[] = [
-    ...[...new Set(earlierQuestions)].map((question) => `Earlier question: ${question}`),
-    `Recommendation: ${block.recommendation} (agreement: ${block.agreement}, confidence: ${block.confidence})`,
-  ];
-  if (block.reasons.length > 0) {
-    parts.push(`Reasons: ${block.reasons.join("; ")}`);
-  }
-  if (block.dissent.length > 0) {
-    parts.push(`Dissent: ${block.dissent.map((d) => `Voice ${d.label}: ${d.point}`).join("; ")}`);
-  }
-  if (block.openQuestions.length > 0) {
-    parts.push(`Open questions: ${block.openQuestions.join("; ")}`);
-  }
-  return parts.join("\n");
-}
-
 export function formatInsufficientVoicesError(
   answeredCount: number,
   absentSeats: readonly CouncilSeat[],
@@ -401,6 +393,10 @@ export function formatInsufficientVoicesError(
 export function describeError(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== "") return error.message;
   return String(error);
+}
+
+function isLostSession(error: unknown): boolean {
+  return error instanceof ProviderError && error.failure.code === LOST_SESSION;
 }
 
 function isAbortError(error: unknown): boolean {

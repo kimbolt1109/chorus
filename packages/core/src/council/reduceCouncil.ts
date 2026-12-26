@@ -100,6 +100,7 @@ export function applyCouncilEvent(state: Council | null, event: CouncilEvent): C
         question: event.question,
         round: event.round,
         status: state.format === "fugu" ? "decomposing" : "answering",
+        error: null,
         updatedAt: event.at,
       };
   }
