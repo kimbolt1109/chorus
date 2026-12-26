@@ -1,5 +1,7 @@
 import {
   decidedRound,
+  describeRanking,
+  scoreCouncilVoices,
   type Council,
   type CouncilAnswerRecord,
   type CouncilCritiqueRecord,
@@ -269,22 +271,12 @@ export function rankSummary(
   return parts.length === 0 ? null : `Ranked ${parts.join(", ")}`;
 }
 
-/** The answer most voices ranked first, or null before the cross-check has any ranking. */
-export function leadingLabel(critiques: readonly CouncilCritiqueRecord[]): string | null {
-  const firsts = new Map<string, number>();
-  for (const critique of critiques) {
-    const first = critique.block.ranking[0];
-    if (first !== undefined) firsts.set(first, (firsts.get(first) ?? 0) + 1);
-  }
-  let best: string | null = null;
-  let bestCount = 0;
-  for (const [label, count] of [...firsts.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (count > bestCount) {
-      best = label;
-      bestCount = count;
-    }
-  }
-  return best;
+/** The answer the voices ranked best in a round, as the terminal shows it; null on a tie. */
+export function leadingLabel(council: Council, round = council.round): string | null {
+  const scores = scoreCouncilVoices(council, round);
+  const [first, second] = scores;
+  if (first === undefined || describeRanking(scores) === null) return null;
+  return first.score === second?.score ? null : first.label;
 }
 
 export function confidenceLabel(confidence: "low" | "medium" | "high"): string {
@@ -496,7 +488,7 @@ export function waitingNote(
       };
     }
     case "verifying": {
-      const leading = leadingLabel(thisRoundsCritiques(council));
+      const leading = leadingLabel(council);
       const checks = council.plan?.acceptanceChecks.length ?? 0;
       const target = leading === null ? "the leading answer" : `answer ${leading}`;
       const scope = checks > 0 ? ` against the plan's ${checks} checks` : "";

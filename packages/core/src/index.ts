@@ -45,6 +45,7 @@ export * from "./council/councilBlocks.js";
 export type { VerdictObjections } from "./council/verdictObjections.js";
 export * from "./council/councilPrompts.js";
 export * from "./council/reduceCouncil.js";
+export * from "./council/voiceRanking.js";
 export * from "./council/councilExamples.js";
 export { orderBySeed } from "./seededOrder.js";
 export * from "./council/openaiContract.js";
