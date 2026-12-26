@@ -2,8 +2,6 @@ import {
   ConflictError,
   isReadOnlyTeamRole,
   NotFoundError,
-  type ModelSelection,
-  type PermissionMode,
   type RequestDecision,
   type RequestState,
   type Thread,
@@ -21,11 +19,18 @@ import type { Logger } from "@/lib/logger.js";
 
 import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
+import {
+  putBackRefused,
+  tell,
+  type RefusedSetting,
+  type SessionSettings,
+} from "./sessionSettings.js";
 import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
 import { emitThreadEvent } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
+import { userMessage } from "./userMessages.js";
 
 export type DeliveryMode = "queue" | "steer" | "interrupt";
 
@@ -48,6 +53,7 @@ export class ThreadSessionManager {
   private readonly unitOfWork: UnitOfWork;
   private readonly projects: ProjectServicePort;
   private readonly clock: () => string;
+  private readonly newId: () => string;
   private readonly queueStore: ThreadQueueStore;
   private readonly runner: ThreadSessionRunner;
 
@@ -60,6 +66,7 @@ export class ThreadSessionManager {
     this.unitOfWork = deps.unitOfWork;
     this.projects = deps.projects;
     this.clock = deps.clock;
+    this.newId = deps.newId;
     this.queueStore = new ThreadQueueStore(deps.store, deps.unitOfWork, deps.clock, deps.newId);
     this.runner = new ThreadSessionRunner({
       store: deps.store,
@@ -102,6 +109,10 @@ export class ThreadSessionManager {
       const targetRunId = runtime.active.runId;
       try {
         await runtime.session.steer(input);
+        // What the agent said until now goes first, so that the message lands at its place.
+        runtime.paragraphBuffer.flushAll();
+        const message = userMessage(this.newId(), input);
+        persistFlushedItem(this.unitOfWork, thread.id, targetRunId, message);
         return { runId: targetRunId };
       } catch (error) {
         if (!(error instanceof ConflictError)) throw error;
@@ -236,22 +247,35 @@ export class ThreadSessionManager {
     });
   }
 
-  async applyLiveSettings(
-    threadId: string,
-    patch: { model?: ModelSelection; mode?: PermissionMode },
-  ): Promise<void> {
-    const session = this.runtimes.get(threadId)?.session;
-    if (session === null || session === undefined) return;
-    if (patch.model !== undefined && session.capabilities.supportsModelSwitch) {
-      await session.setModel(patch.model);
-    }
-    if (patch.mode !== undefined && session.capabilities.supportsModeSwitch) {
+  /**
+   * Tells a live session its thread's new model or mode. Throws, with the thread back at what the
+   * session runs, when the CLI refuses it.
+   */
+  async applyLiveSettings(threadId: string, patch: Partial<SessionSettings>): Promise<void> {
+    const runtime = this.runtimes.get(threadId);
+    const session = runtime?.session ?? null;
+    const runs = runtime?.sessionSettings ?? null;
+    if (runtime === undefined || session === null || runs === null) return;
+    const { supportsModelSwitch, supportsModeSwitch } = session.capabilities;
+    const changes: Array<Partial<SessionSettings>> = [];
+    if (patch.model !== undefined && supportsModelSwitch) changes.push({ model: patch.model });
+    if (patch.mode !== undefined && supportsModeSwitch) changes.push({ mode: patch.mode });
+    for (const change of changes) {
+      // An answer given during a turn can be a promise for later, so the next turn asks again.
+      const isFinal = !isRunning(runtime);
+      let refused: RefusedSetting | null;
       try {
-        await session.setMode(patch.mode);
+        refused = await tell(session, change);
       } catch (error) {
         // Claude refuses a live switch to full access; the next message opens a session that has it.
-        if (patch.mode !== "full" || !(error instanceof ConflictError)) throw error;
+        if (change.mode === "full" && error instanceof ConflictError) continue;
+        throw error;
       }
+      if (refused !== null) {
+        putBackRefused({ unitOfWork: this.unitOfWork, clock: this.clock }, threadId, refused, runs);
+        throw refused.error;
+      }
+      if (isFinal && !isRunning(runtime)) Object.assign(runs, change);
     }
   }
 
@@ -377,6 +401,8 @@ export class ThreadSessionManager {
         sessionSystemPrompt: null,
         sessionMcpKey: "",
         sessionPinnedKey: "",
+        sessionSettings: null,
+        workingModel: null,
         sessionNeedsHistory: false,
         eventsTask: null,
         pendingForkNativeSessionId: null,

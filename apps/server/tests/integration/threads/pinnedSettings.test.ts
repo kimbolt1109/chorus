@@ -1,8 +1,8 @@
 import { ConflictError, type ProviderCapabilities } from "@chorus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { replayCapabilities } from "@/infrastructure/providers/replay/replayCapabilities.js";
-import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import { createTempDir, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
@@ -21,8 +21,22 @@ describe("a session that cannot switch mode or model", () => {
     removeTempDirs();
   });
 
-  async function openThread() {
+  /** A thread after its first turn, or, when `held`, while the files are being saved for it. */
+  async function openThread(held = false) {
+    const git = createWorkspaceForTests();
+    const saving = { finish: (): void => {} };
+    const save = vi.spyOn(git, "createCheckpoint");
+    if (held) {
+      vi.spyOn(git, "isRepository").mockResolvedValue(true);
+      save.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            saving.finish = () => resolve("saved");
+          }),
+      );
+    }
     const rig = createThreadTestRig({
+      git,
       adapterFactory: (_profile, replay) => ({
         profile: replay.profile,
         capabilities: pinned,
@@ -42,7 +56,9 @@ describe("a session that cannot switch mode or model", () => {
       worktree: null,
       message: { text: "ping", attachments: [] },
     });
-    await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "idle");
+    await rig.waitFor(() =>
+      held ? save.mock.calls.length > 0 : rig.store.getThread(thread.id)?.status === "idle",
+    );
     const send = async (text: string) => {
       const { runId } = await rig.threads.send({
         threadId: thread.id,
@@ -52,7 +68,7 @@ describe("a session that cannot switch mode or model", () => {
       });
       await rig.waitFor(() => rig.store.getRun(runId)?.status === "completed");
     };
-    return { rig, threadId: thread.id, send };
+    return { rig, threadId: thread.id, send, saving };
   }
 
   it("is reopened in the new mode, so a tighter mode really applies", async () => {
@@ -69,6 +85,16 @@ describe("a session that cannot switch mode or model", () => {
     expect(rig.openCalls.map((call) => call.options.model.model)).toEqual([
       "replay-fast",
       "replay-slow",
+    ]);
+  });
+
+  it("opens in what was chosen while the files were being saved for its turn", async () => {
+    const { rig, threadId, saving } = await openThread(true);
+    await rig.threads.update({ threadId, patch: { mode: "ask", model: { model: "replay-slow" } } });
+    saving.finish();
+    await rig.waitFor(() => rig.store.getThread(threadId)?.status === "idle");
+    expect(rig.openCalls.map(({ options }) => [options.mode, options.model.model])).toEqual([
+      ["ask", "replay-slow"],
     ]);
   });
 

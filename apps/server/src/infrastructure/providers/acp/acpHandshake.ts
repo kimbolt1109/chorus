@@ -7,6 +7,7 @@ import {
   type ProviderCapabilities,
 } from "@chorus/core";
 
+import { lostSessionFailure } from "@/domain/providers/lostSession.js";
 import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 import {
@@ -46,6 +47,9 @@ interface HandshakeResult {
 }
 
 const STDERR_TAIL_CHARS = 1500;
+const RESOURCE_NOT_FOUND = -32002;
+const INTERNAL_ERROR = -32603;
+const SESSION_NOT_FOUND = /\bsession not found\b/i;
 const CLIENT_INFO = { title: "Chorus", version: "0.1.0" };
 
 /** initialize, then session/new | resume | load | fork, then the stored model, effort and mode. */
@@ -67,10 +71,8 @@ export async function performHandshake(input: HandshakeInput): Promise<Handshake
   const refusal = flavor.refuseMode?.(agent, input.mapping) ?? null;
   if (refusal !== null) throw providerFailure(refusal);
 
-  const { method, params } = sessionRequest(input, agent);
-  const setupResult = SessionSetupSchema.safeParse(
-    await sendRequest(request, method, params, input.startupMs),
-  );
+  const { method, result } = await setUpSession(input, agent);
+  const setupResult = SessionSetupSchema.safeParse(result);
   if (!setupResult.success) throw providerFailure(`the agent sent an unreadable ${method} result`);
   const sessionId = setupResult.data.sessionId ?? options.resume?.nativeSessionId;
   if (sessionId === undefined) throw providerFailure(`${method} did not return a session id`);
@@ -170,6 +172,52 @@ function sessionRequest(
   if (agent.canResume) return { method: "session/resume", params };
   if (agent.canLoad) return { method: "session/load", params };
   throw new UnsupportedError("resume", input.profileId);
+}
+
+/**
+ * Opens the session. One the agent no longer has fails with the lost-session code; every other
+ * refusal keeps its own. Antigravity answers a resume with "failed to read" both for a session that
+ * is gone and for one it could not read just now, and only session/load tells the two apart.
+ */
+async function setUpSession(
+  input: HandshakeInput,
+  agent: AgentFacts,
+): Promise<{ method: string; result: unknown }> {
+  const { method, params } = sessionRequest(input, agent);
+  const ask = async (name: string) => ({
+    method: name,
+    result: await sendRequest(input.request, name, params, input.startupMs),
+  });
+  try {
+    return await ask(method);
+  } catch (error) {
+    if (input.options.resume === undefined || !(error instanceof ProviderError)) throw error;
+    if (isSessionGone(error)) throw asLost(error);
+    if (method !== "session/resume" || !agent.canLoad || !isAnswer(error, INTERNAL_ERROR)) {
+      throw error;
+    }
+    try {
+      return await ask("session/load");
+    } catch (loadError) {
+      throw isSessionGone(loadError) ? asLost(error) : error;
+    }
+  }
+}
+
+function isAnswer(error: ProviderError, code: number): boolean {
+  return error.cause instanceof JsonRpcError && error.cause.code === code;
+}
+
+function isSessionGone(error: unknown): boolean {
+  return (
+    error instanceof ProviderError &&
+    error.cause instanceof JsonRpcError &&
+    (error.cause.code === RESOURCE_NOT_FOUND || SESSION_NOT_FOUND.test(error.cause.message))
+  );
+}
+
+function asLost(error: ProviderError): ProviderError {
+  return new ProviderError(lostSessionFailure(error.failure.message), { cause: error });
 }
 
 /** Sends one request; an error answer becomes a ProviderError that names the method. */

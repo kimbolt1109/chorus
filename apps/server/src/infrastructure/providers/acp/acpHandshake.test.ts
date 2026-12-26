@@ -173,6 +173,79 @@ describe("performHandshake", () => {
     expect(agent.sent[1]?.method).toBe("session/load");
   });
 
+  describe("when the agent no longer has the session", () => {
+    const UNREADABLE = new JsonRpcError(
+      -32603,
+      "Failed to read session native-1; retry, or load it with session/load",
+    );
+    const GONE = new JsonRpcError(-32002, "Session not found: native-1");
+    const resume = { nativeSessionId: "native-1", fork: false };
+    const failureOf = async (attempt: Promise<unknown>) => {
+      const error: unknown = await attempt.catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(ProviderError);
+      return (error as ProviderError).failure;
+    };
+
+    it.each([
+      ["session/resume", { ...resume }, AGY_INIT],
+      ["session/fork", { ...resume, fork: true }, AGY_INIT],
+      ["session/load", { ...resume }, { agentCapabilities: { loadSession: true } }],
+    ])("reports it as lost from %s, with OpenCode's words", async (method, target, initialize) => {
+      const agent = scriptedAgent({
+        initialize,
+        [method]: new JsonRpcError(-32602, "Invalid params: session not found: native-1"),
+      });
+      const failure = await failureOf(handshake(agent, options({ resume: target }), genericFlavor));
+      expect(failure).toMatchObject({
+        class: "validation_error",
+        code: "resume_target_not_found",
+        message: `${method} failed: Invalid params: session not found: native-1`,
+      });
+    });
+
+    it("asks session/load once when a session cannot be read, and keeps it when that works", async () => {
+      const agent = scriptedAgent({ "session/resume": UNREADABLE });
+      const result = await handshake(agent, options({ resume }));
+
+      expect(agent.sent.slice(1, 3)).toMatchObject([
+        { method: "session/resume", params: { sessionId: "native-1" } },
+        { method: "session/load", params: { sessionId: "native-1", cwd: "C:\\lab\\agy" } },
+      ]);
+      expect(result.sessionId).toBe("native-1");
+    });
+
+    it("reports it as lost only when session/load does not find it either", async () => {
+      const lost = scriptedAgent({ "session/resume": UNREADABLE, "session/load": GONE });
+      expect(await failureOf(handshake(lost, options({ resume })))).toMatchObject({
+        code: "resume_target_not_found",
+        message: expect.stringContaining("Failed to read session native-1") as string,
+      });
+
+      const locked = scriptedAgent({
+        "session/resume": UNREADABLE,
+        "session/load": new JsonRpcError(-32603, "The session file is locked"),
+      });
+      const failure = await failureOf(handshake(locked, options({ resume })));
+      expect(failure).toMatchObject({ class: "provider_error", code: "-32603" });
+      expect(failure.message).toContain("Failed to read session native-1");
+      expect(locked.sent.filter(({ method }) => method === "session/load")).toHaveLength(1);
+    });
+
+    it("keeps every other refusal as it is, so that a sign-in problem never drops a session", async () => {
+      const signedOut = scriptedAgent({
+        "session/resume": new JsonRpcError(-32000, "Authentication required"),
+      });
+      expect(await failureOf(handshake(signedOut, options({ resume })))).toMatchObject({
+        class: "auth",
+        code: "-32000",
+      });
+      expect(signedOut.sent.some(({ method }) => method === "session/load")).toBe(false);
+
+      const blank = scriptedAgent({ "session/new": GONE });
+      expect(await failureOf(handshake(blank, options()))).toMatchObject({ code: "-32002" });
+    });
+  });
+
   it("forks with session/fork, and refuses when the agent cannot fork", async () => {
     const agent = scriptedAgent();
     await handshake(agent, options({ resume: { nativeSessionId: "native-1", fork: true } }));
@@ -196,6 +269,7 @@ describe("performHandshake", () => {
   it("wraps an agent error in a ProviderError that names the method", async () => {
     const agent = scriptedAgent({
       "session/resume": new JsonRpcError(-32603, "Failed to read session native-1"),
+      "session/load": new JsonRpcError(-32603, "Failed to read session native-1"),
     });
     const failure = await handshake(
       agent,

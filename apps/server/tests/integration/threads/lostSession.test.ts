@@ -18,6 +18,12 @@ const LOST: Failure = {
   retryable: false,
 };
 
+/** Takes the session, then refuses the first message because the session does not exist. */
+function refusingFirstMessage(session: ProviderSession): ProviderSession {
+  session.startTurn = () => Promise.reject(new ProviderError(LOST));
+  return session;
+}
+
 /** Accepts the turn, then reports that the session it resumed does not exist. */
 function failingOnFirstMessage(session: ProviderSession): ProviderSession {
   let report = (): void => undefined;
@@ -44,7 +50,7 @@ describe("a session the CLI no longer has", () => {
   });
 
   async function openThread(
-    forgetsAt: "open" | "first message",
+    forgetsAt: "open" | "sending" | "first message",
     beforeReplacement?: (signal: AbortSignal | undefined) => Promise<void>,
   ) {
     const sent: string[] = [];
@@ -65,7 +71,11 @@ describe("a session the CLI no longer has", () => {
           }
           if (options.resume !== undefined && forgetsAt === "open") throw new ProviderError(LOST);
           const session = await replay.open(options);
-          if (options.resume !== undefined) return failingOnFirstMessage(session);
+          if (options.resume !== undefined) {
+            return forgetsAt === "sending"
+              ? refusingFirstMessage(session)
+              : failingOnFirstMessage(session);
+          }
           const start = session.startTurn.bind(session);
           session.startTurn = (input) => {
             sent.push(input.text);
@@ -89,7 +99,7 @@ describe("a session the CLI no longer has", () => {
     return { rig, threadId: thread.id, sent };
   }
 
-  it.each(["open", "first message"] as const)(
+  it.each(["open", "sending", "first message"] as const)(
     "is replaced by a new one that is told the conversation, when it fails at %s",
     async (forgetsAt) => {
       const { rig, threadId, sent } = await openThread(forgetsAt);

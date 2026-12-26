@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { aThread } from "@tests/support/entities.js";
 
-import { applyModeSetWhileOpening } from "./openedSessionMode.js";
+import { matchSettings, pinnedSettingsKey, settingsOf } from "./sessionSettings.js";
 
 /** The modes a session opened in `opened` is told, when its thread stands at `now`. */
 async function told(opened: PermissionMode, now: PermissionMode | null, switches = true) {
@@ -14,8 +14,8 @@ async function told(opened: PermissionMode, now: PermissionMode | null, switches
       asked.push(mode);
     },
   } as unknown as ProviderSession;
-  const getThread = () => (now === null ? null : aThread({ mode: now }));
-  await applyModeSetWhileOpening({ getThread }, aThread({ mode: opened }), session);
+  const wanted = () => (now === null ? null : settingsOf(aThread({ mode: now })));
+  await matchSettings(session, settingsOf(aThread({ mode: opened })), wanted);
   return asked;
 }
 
@@ -33,5 +33,26 @@ describe("a mode set while a session was opening", () => {
   it("is not asked for when only a new session could take it", async () => {
     expect(await told("ask", "full")).toEqual([]);
     expect(await told("auto", "ask", false)).toEqual([]);
+  });
+});
+
+describe("the settings that need a new session", () => {
+  const key = (mode: PermissionMode, model: string, switches: boolean) =>
+    pinnedSettingsKey(
+      {
+        supportsModeSwitch: switches,
+        supportsModelSwitch: switches,
+      } as ProviderSession["capabilities"],
+      aThread({ mode, model: { model } }),
+    );
+
+  it("are only full access when the CLI can switch the rest", () => {
+    expect(key("ask", "a", true)).toBe(key("edits", "b", true));
+    expect(key("ask", "a", true)).not.toBe(key("full", "a", true));
+  });
+
+  it("are the mode and the model when it cannot", () => {
+    expect(key("ask", "a", false)).not.toBe(key("edits", "a", false));
+    expect(key("ask", "a", false)).not.toBe(key("ask", "b", false));
   });
 });

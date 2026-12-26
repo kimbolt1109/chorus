@@ -68,7 +68,14 @@ export const ThreadSchema = z.object({
   status: ThreadStatusSchema,
   worktree: z.object({ path: z.string(), branch: z.string(), baseRef: z.string() }).nullable(),
   nativeSessionId: z.string().nullable(),
-  parent: z.object({ threadId: z.string(), kind: z.enum(["fork", "team"]) }).nullable(),
+  parent: z
+    .object({
+      threadId: z.string(),
+      kind: z.enum(["fork", "team"]),
+      /** The parent's last turn a fork knows of; absent on forks stored before it was recorded. */
+      throughOrdinal: z.number().int().nonnegative().optional(),
+    })
+    .nullable(),
   team: z
     .object({ runId: z.string(), taskId: z.string().nullable(), role: TeamRoleSchema })
     .nullable(),
@@ -85,6 +92,20 @@ export const ThreadSchema = z.object({
   /** Explicit sidebar order (lower comes first; 0 means fall back to updatedAt DESC). */
   sortOrder: z.number().int().default(0),
   linkedPr: LinkedPullRequestSchema.nullable().default(null),
+  /**
+   * Each time the files were put back to where a turn began, oldest first: which turn, and the last
+   * turn there was by then. Absent when that never happened.
+   */
+  fileRestores: z
+    .array(
+      z.object({
+        toOrdinal: z.number().int().positive(),
+        afterOrdinal: z.number().int().positive(),
+      }),
+    )
+    .optional(),
+  /** Something the provider has not been told yet; it goes in front of the next message, once. */
+  pendingNote: z.string().optional(),
   /** Messages waiting for the running turn to finish. */
   queuedCount: z.number().int().nonnegative(),
   /** Latest context usage reported by the CLI. */

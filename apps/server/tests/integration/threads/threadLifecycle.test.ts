@@ -495,7 +495,7 @@ describe("ThreadService lifecycle (integration)", () => {
     expect(parentNativeId).toBeTruthy();
 
     const child = await rig.threads.fork({ threadId: parent.id, title: "Child fork" });
-    expect(child.parent).toEqual({ threadId: parent.id, kind: "fork" });
+    expect(child.parent).toEqual({ threadId: parent.id, kind: "fork", throughOrdinal: 4 });
 
     const childRun = await rig.threads.send({
       threadId: child.id,

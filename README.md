@@ -30,8 +30,9 @@ code-signed, so if Windows SmartScreen warns about a browser download, choose **
 **Run anyway**.
 
 Uriel drives the agent CLIs you already use. Install Claude Code, Codex, Antigravity (`agy`),
-OpenCode, Qwen Code or Hermes and sign in through that CLI first. Replay (dev) is built in and
-needs no account.
+OpenCode, Qwen Code or Hermes and sign in through that CLI first. Hermes runs every command without
+asking, so it is off until you switch it on in Settings, and its threads need **Full access**.
+Replay (dev) is built in and needs no account.
 
 To uninstall, quit Uriel from its tray icon, then run:
 

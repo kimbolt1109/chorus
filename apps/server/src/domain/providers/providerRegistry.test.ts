@@ -16,6 +16,7 @@ import { z } from "zod";
 import { recordingLogger } from "@tests/support/loggers.js";
 import { createStreamRig, RecordingSink, type StreamRig } from "@tests/support/streams.js";
 
+import { defaultProviderProfiles } from "./defaultProfiles.js";
 import {
   PROVIDER_CLOSE_GRACE_MS,
   PROVIDER_PROFILES_KEY,
@@ -148,7 +149,7 @@ describe("ProviderRegistry", () => {
     expect(byId.get("hermes")).toMatchObject({
       kind: "hermes",
       label: "Hermes",
-      enabled: true,
+      enabled: false,
     });
     expect(byId.get("replay")).toMatchObject({
       kind: "replay",
@@ -173,6 +174,53 @@ describe("ProviderRegistry", () => {
         .sort(),
     ).toEqual(["agy", "claude", "codex", "hermes", "qwen", "replay"]);
     await reloaded.close();
+  });
+
+  describe("Hermes, which used to be on in every profile list", () => {
+    const registryOver = (profiles: ProviderProfile[] | null, installed: boolean | null) => {
+      if (profiles !== null) {
+        rig.store.transaction((tx) => {
+          tx.setValue(PROVIDER_PROFILES_KEY, profiles);
+          if (installed === null) return;
+          tx.setValue(PROVIDER_STATUSES_KEY, {
+            hermes: { ...makeStatus("hermes"), installed },
+          });
+        });
+      }
+      return new ProviderRegistry({
+        store: rig.store,
+        unitOfWork: rig.unitOfWork,
+        adapterFactory: (profile) => createFakeAdapter(profile),
+      });
+    };
+    const before = (change: Partial<ProviderProfile> = {}) =>
+      defaultProviderProfiles().map((profile) =>
+        profile.id === "hermes" ? { ...profile, enabled: true, ...change } : profile,
+      );
+    const isOn = (registry: ProviderRegistry) => registry.getEntry("hermes")!.profile.enabled;
+
+    it.each([
+      ["was never found", before(), false, false],
+      ["was never looked for", before(), null, false],
+      ["was found", before(), true, true],
+      ["was given a path by the owner", before({ binaryPath: "D:/hermes.exe" }), false, true],
+    ])("goes off or stays on when it %s", async (_case, profiles, installed, expected) => {
+      const registry = registryOver(profiles, installed);
+      expect(isOn(registry)).toBe(expected);
+      expect(registry.listEntries().filter(({ profile }) => profile.enabled)).toHaveLength(
+        expected ? 7 : 6,
+      );
+      await registry.close();
+    });
+
+    it("stays on once the owner switches it on, found or not", async () => {
+      const first = registryOver(before(), false);
+      await first.saveProfile({ ...first.getEntry("hermes")!.profile, enabled: true });
+      await first.close();
+      const second = registryOver(null, null);
+      expect(isOn(second)).toBe(true);
+      await second.close();
+    });
   });
 
   it("probes a profile, caches status, and emits provider.upserted on shell", async () => {
@@ -428,8 +476,8 @@ describe("ProviderRegistry", () => {
     if (release !== null) release();
     await vi.advanceTimersByTimeAsync(0);
 
-    // custom-disabled (disabled) and replay (kind === "replay") were never polled.
-    expect(calls).toEqual(["claude", "codex", "agy", "opencode", "qwen", "hermes"]);
+    // hermes and custom-disabled (disabled) and replay (kind === "replay") were never polled.
+    expect(calls).toEqual(["claude", "codex", "agy", "opencode", "qwen"]);
     expect(
       logs.some((entry) => entry.level === "warn" && entry.fields?.profileId === "codex"),
     ).toBe(true);
@@ -504,16 +552,8 @@ describe("ProviderRegistry", () => {
     registry.probeEnabledInBackground();
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    // Enabled profiles were probed; disabled custom-disabled was not.
-    expect(probed.sort()).toEqual([
-      "agy",
-      "claude",
-      "codex",
-      "hermes",
-      "opencode",
-      "qwen",
-      "replay",
-    ]);
+    // Enabled profiles were probed; Hermes, off by default, and custom-disabled were not.
+    expect(probed.sort()).toEqual(["agy", "claude", "codex", "opencode", "qwen", "replay"]);
     expect(registry.getEntry("replay")?.status?.version).toBe("1.0.0");
     expect(
       logs.some((entry) => entry.level === "warn" && entry.fields?.profileId === "codex"),
@@ -953,7 +993,7 @@ describe("ProviderRegistry", () => {
       const tools = upsertedEvents(sink).map((event) =>
         event.type === "provider.upserted" ? event.entry.profile.id : "",
       );
-      expect(tools.sort()).toEqual(["agy", "claude", "codex", "hermes", "opencode", "qwen"]);
+      expect(tools.sort()).toEqual(["agy", "claude", "codex", "opencode", "qwen"]);
       await registry.close();
     });
   });

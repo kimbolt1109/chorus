@@ -25,6 +25,8 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
+import { recordFileRestore } from "./fileRestore.js";
+import { forkOf } from "./threadFork.js";
 import type {
   ActiveThreadSession,
   CreateTeamThreadOptions,
@@ -367,33 +369,14 @@ export class ThreadService implements ThreadServicePort {
 
   async fork(params: RpcParams<"threads.fork">): Promise<Thread> {
     const parent = this.requireThread(params.threadId);
-    const now = this.clock();
-    const title = params.title ?? (parent.title === "" ? "Fork" : `${parent.title} (fork)`);
-    const childId = this.newId();
-    const scratchDir = parent.scratch ? join(this.scratchDir, childId) : null;
+    const id = this.newId();
+    const scratchDir = parent.scratch ? join(this.scratchDir, id) : null;
     if (scratchDir !== null) mkdirSync(scratchDir, { recursive: true });
-    const child = ThreadSchema.parse({
-      id: childId,
-      projectId: parent.projectId,
-      title,
-      scratch: parent.scratch,
+    const child = forkOf(this.store, parent, {
+      id,
+      title: params.title,
       scratchDir,
-      profileId: parent.profileId,
-      model: parent.model,
-      mode: parent.mode,
-      status: "idle",
-      worktree: parent.worktree === null ? null : { ...parent.worktree },
-      nativeSessionId: null,
-      parent: { threadId: parent.id, kind: "fork" },
-      team: null,
-      archived: false,
-      pinned: false,
-      queuedCount: 0,
-      tokens: null,
-      lastError: null,
-      lastRunId: null,
-      createdAt: now,
-      updatedAt: now,
+      now: this.clock(),
     });
 
     this.unitOfWork.run((tx) => {
@@ -426,7 +409,13 @@ export class ThreadService implements ThreadServicePort {
     const refName = run.checkpointRef.startsWith(CHECKPOINT_PREFIX)
       ? run.checkpointRef.slice(CHECKPOINT_PREFIX.length)
       : run.checkpointRef;
+    const last = this.store.listRuns(thread.id, { limit: 1 })[0] ?? run;
     await this.git.restoreCheckpoint(cwd, refName);
+    recordFileRestore(
+      { unitOfWork: this.unitOfWork, clock: this.clock, newId: this.newId },
+      run,
+      last,
+    );
     return { ok: true };
   }
 
