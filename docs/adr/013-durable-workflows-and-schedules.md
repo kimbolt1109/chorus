@@ -152,10 +152,10 @@ the ones above differ, this section is current.
   logged as `skipped` with that reason. A finished run with an idle session does not count. A
   message a person or a webhook sends is never held back.
 - **An account opens at most `maxConcurrentSessions` scheduled sessions from a timer.** A due slot
-  past that number waits, with `nextRunAt` in the past, and starts as soon as one of them ends.
-  Skipping it at once would mean that the third of three schedules at 09:00 never runs. When its
-  own next slot comes first, the waiting one is logged as `skipped` with the reason. The count
-  lives in memory, because a restart ends every run.
+  past that number is logged as `skipped` at once, with the reason. It still starts if one of them
+  ends before the schedule's own next slot, and its log entry then becomes `started`: skipping it
+  for good would mean that the third of three schedules at 09:00 never runs. `nextRunAt` stays in
+  the past until then. The count lives in memory, because a restart ends every run.
 - **A prompt a restart lost is logged as failed.** A message still queued when the server stops is
   never sent. At the next start its delivery changes from `started` to `failed` with a note, and
   the server sends `delivery.added` again with the same id. The reducer in `@chorus/core` replaces

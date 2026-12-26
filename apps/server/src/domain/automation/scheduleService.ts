@@ -33,11 +33,12 @@ import { WebhookPolicy, assertNotHiddenCopy } from "./webhookPolicy.js";
 export const SCHEDULE_TICK_INTERVAL_MS = 15_000;
 const PREVIOUS_OPEN_NOTE = "The previous run has not finished";
 
-/** A due slot that waits for a free session, until the task's next slot is due. */
+/** A due slot, logged as skipped, that still starts if a session frees up before the next slot. */
 interface HeldSlot {
   slot: string | null;
   until: string | null;
   triggerKind: TimedTriggerKind;
+  deliveryId: string;
 }
 
 export interface ScheduleServiceDeps {
@@ -275,12 +276,18 @@ export class ScheduleService implements ScheduleServicePort {
       return;
     }
     if (!isDue(task.nextRunAt, now)) return;
-    if (this.sessions.isTaskOpen(task.id)) {
-      this.deliverer.skipSlot(task, triggerKind, PREVIOUS_OPEN_NOTE, nextSlot(task, now));
-      return;
-    }
     const held = this.held.get(task.id);
     const stillHeld = held?.slot === task.nextRunAt ? held : undefined;
+    if (this.sessions.isTaskOpen(task.id)) {
+      this.deliverer.skipSlot(
+        task,
+        stillHeld?.triggerKind ?? triggerKind,
+        PREVIOUS_OPEN_NOTE,
+        nextSlot(task, now),
+        stillHeld?.deliveryId,
+      );
+      return;
+    }
     const limit = this.sessions.limitReached(...this.deliverer.sessionOf(task));
     if (limit !== null) {
       this.hold(task, now, stillHeld ?? null, triggerKind, limit);
@@ -292,16 +299,21 @@ export class ScheduleService implements ScheduleServicePort {
       lastRunAt: now.toISOString(),
     });
     this.trackDelivery(
-      this.deliverer.deliver(task, stillHeld?.triggerKind ?? triggerKind, null),
+      this.deliverer.deliver(
+        task,
+        stillHeld?.triggerKind ?? triggerKind,
+        null,
+        stillHeld?.deliveryId,
+      ),
     ).catch((error: unknown) => {
       this.logger.error("scheduled delivery failed", { taskId: task.id, triggerKind, error });
     });
   }
 
   /**
-   * Keeps a due slot until the account has a free session. Skipping it at once would mean that the
-   * third of three schedules at 09:00 never runs. When its next slot comes first, the held one is
-   * logged as skipped and the next one waits in its place.
+   * Logs a due slot as skipped, with the reason, and keeps it in case the account gets a free
+   * session before the task's next slot: otherwise the third of three schedules at 09:00 would
+   * never run. A next slot that comes first takes its place.
    */
   private hold(
     task: ScheduledTask,
@@ -310,15 +322,10 @@ export class ScheduleService implements ScheduleServicePort {
     triggerKind: TimedTriggerKind,
     limit: number,
   ): void {
-    const until = nextSlot(task, now);
-    if (held === null) {
-      this.held.set(task.id, { slot: task.nextRunAt, until, triggerKind });
-      this.logger.info("schedule waits for a free session", { taskId: task.id, limit });
-      return;
-    }
-    if (held.until === null || !isDue(held.until, now)) return;
-    this.deliverer.skipSlot(task, held.triggerKind, accountFullNote(limit), held.until);
-    this.held.set(task.id, { slot: held.until, until, triggerKind: "timer" });
+    if (held !== null && (held.until === null || !isDue(held.until, now))) return;
+    const slot = held === null ? task.nextRunAt : held.until;
+    const { id } = this.deliverer.skipSlot(task, triggerKind, accountFullNote(limit), slot);
+    this.held.set(task.id, { slot, until: nextSlot(task, now), triggerKind, deliveryId: id });
   }
 
   /** Lets shutdown wait for the delivery; its error stays with the caller. */

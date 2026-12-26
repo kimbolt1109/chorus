@@ -6,7 +6,13 @@ import {
   type AutomationRig,
   type AutomationRigOptions,
 } from "@tests/support/automation.js";
-import { aRun, aScheduleDelivery, aScheduledTask, aThread } from "@tests/support/entities.js";
+import {
+  aProviderEntry,
+  aRun,
+  aScheduleDelivery,
+  aScheduledTask,
+  aThread,
+} from "@tests/support/entities.js";
 
 import { startAutomationHarness } from "./automationHarness.js";
 
@@ -100,21 +106,32 @@ describe("an account that already has its scheduled sessions open", () => {
       nextRunAt: START.toISOString(),
     });
 
-  it("holds a due schedule until one of them ends", async () => {
+  const full = (triggerKind: "timer" | "catchup" = "timer") => ({
+    status: "skipped",
+    note: PROFILE_FULL,
+    triggerKind,
+  });
+
+  it("holds a due schedule until one of them ends, and says why at once", async () => {
     open({ sentRunStatus: "running" }, daily("a"), daily("b"), daily("c"));
     rig.schedules.startTimers();
     await rig.pass(60);
     expect(rig.sent.map((entry) => entry.text)).toEqual(["a", "b"]);
-    expect(log("c")).toEqual([]);
+    expect(log("c")).toEqual([full()]);
+    const [skipped] = rig.schedules.deliveries({ taskId: "c" });
 
     rig.setRun(rig.sent[0]?.runId ?? "", "completed");
     await rig.pass(1);
 
     expect(rig.sent.map((entry) => entry.text)).toEqual(["a", "b", "c"]);
-    expect(log("c").map((entry) => entry.status)).toEqual(["started"]);
+    const later = rig.schedules.deliveries({ taskId: "c" });
+    expect(later).toMatchObject([
+      { id: skipped?.id, status: "started", note: null, runId: rig.sent[2]?.runId },
+    ]);
+    expect(Date.parse(later[0]?.at ?? "")).toBeGreaterThan(Date.parse(skipped?.at ?? ""));
   });
 
-  it("skips the held slot with the reason once the next slot is due", async () => {
+  it("logs one entry for each slot that passes meanwhile", async () => {
     open(
       { sentRunStatus: "running" },
       daily("a"),
@@ -125,10 +142,47 @@ describe("an account that already has its scheduled sessions open", () => {
 
     await rig.pass(31);
 
-    expect(log("c")).toEqual([
-      { status: "skipped", note: PROFILE_FULL, triggerKind: "timer" },
-      { status: "skipped", note: PROFILE_FULL, triggerKind: "timer" },
-    ]);
+    expect(log("c")).toEqual([full(), full(), full()]);
+
+    rig.setRun(rig.sent[0]?.runId ?? "", "completed");
+    await rig.pass(1);
+
+    expect(log("c").map((entry) => entry.status)).toEqual(["skipped", "skipped", "started"]);
+  });
+
+  it("keeps the entry of a held slot when the schedule is moved to another time", async () => {
+    open({ sentRunStatus: "running" }, daily("a"), daily("b"), daily("c"));
+    rig.schedules.startTimers();
+    await rig.pass(1);
+    const { store } = rig.streams;
+    const later = new Date(START.getTime() + 60 * 60_000).toISOString();
+    store.transaction((tx) =>
+      tx.putScheduledTask({ ...store.getScheduledTask("c")!, nextRunAt: later }),
+    );
+    rig.setRun(rig.sent[0]?.runId ?? "", "completed");
+    await rig.pass(30);
+    expect(log("c")).toEqual([full()]);
+
+    await rig.pass(31);
+
+    expect(log("c").map((entry) => entry.status)).toEqual(["skipped", "started"]);
+  });
+
+  it("changes the reason of a held slot that a person's own run overtakes", async () => {
+    open({ sentRunStatus: "running" }, daily("a"), daily("b"), daily("c"));
+    rig.schedules.startTimers();
+    await rig.pass(1);
+
+    await rig.schedules.runNow({ taskId: "c" });
+    await rig.pass(1);
+
+    expect(log("c")).toEqual(
+      expect.arrayContaining([
+        { status: "started", note: null, triggerKind: "manual" },
+        { status: "skipped", note: PREVIOUS_OPEN, triggerKind: "timer" },
+      ]),
+    );
+    expect(log("c")).toHaveLength(2);
   });
 
   it("holds the catch-up runs of a restart too", async () => {
@@ -138,6 +192,7 @@ describe("an account that already has its scheduled sessions open", () => {
     rig.schedules.startTimers();
     await rig.pass(1);
     expect(rig.sent.map((entry) => entry.text)).toEqual(["a", "b"]);
+    expect(log("c")).toEqual([full("catchup")]);
 
     rig.setRun(rig.sent[1]?.runId ?? "", "completed");
     await rig.pass(1);
@@ -158,6 +213,54 @@ describe("an account that already has its scheduled sessions open", () => {
 
     expect(rig.sent.map((entry) => entry.text)).toEqual(["a", "b", "c"]);
   });
+});
+
+describe("the scheduled sessions of the real app", () => {
+  it("stops at the number of sessions the account's settings allow", async () => {
+    vi.useRealTimers();
+    open({});
+    const first = await startAutomationHarness();
+    const { repo, dataDir, projectId } = first;
+    await first.call("providers.saveProfile", {
+      profile: { ...aProviderEntry("claude").profile, maxConcurrentSessions: 1 },
+    });
+    await first.close();
+
+    const harness = await startAutomationHarness({
+      repo,
+      dataDir,
+      projectId,
+      seed: (tx) => {
+        for (const id of ["a", "b"]) {
+          tx.putScheduledTask(
+            aScheduledTask({
+              id,
+              projectId,
+              prompt: "show me everything",
+              modelRef: { profileId: "claude", model: "replay-fast" },
+              mode: "ask",
+              schedule: { kind: "daily", time: "09:00" },
+              nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+            }),
+          );
+        }
+      },
+    });
+    try {
+      const entries = await harness.waitFor(async () => {
+        const logged = await harness.deliveries();
+        return logged.length < 2 ? null : logged;
+      }, "both schedules to be logged");
+
+      expect(entries.find((entry) => entry.taskId === "a")?.status).toBe("started");
+      expect(entries.find((entry) => entry.taskId === "b")).toMatchObject({
+        status: "skipped",
+        note: "This account already has 1 scheduled session open",
+      });
+    } finally {
+      await harness.close();
+    }
+  }, 60_000);
 });
 
 describe("a prompt that never ran because the server restarted", () => {

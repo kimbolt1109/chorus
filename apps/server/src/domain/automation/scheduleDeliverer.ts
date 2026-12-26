@@ -51,15 +51,19 @@ export class ScheduleDeliverer {
     this.newId = deps.newId;
   }
 
-  /** Sends the task's prompt once and records the delivery whatever happens. */
+  /**
+   * Sends the task's prompt once and records the delivery whatever happens. With `deliveryId` the
+   * result takes the place of the one logged under that id.
+   */
   async deliver(
     task: ScheduledTask,
     triggerKind: ScheduleDelivery["triggerKind"],
     payload: WebhookPayload | null,
+    deliveryId: string = this.newId(),
   ): Promise<ScheduleDelivery> {
     const session = this.sessions.begin(task.id, ...this.sessionOf(task));
     try {
-      return await this.sendPrompt(task, triggerKind, payload, session);
+      return await this.sendPrompt(task, triggerKind, payload, session, deliveryId);
     } finally {
       if (session.runId === null) this.sessions.drop(session);
     }
@@ -70,14 +74,22 @@ export class ScheduleDeliverer {
     triggerKind: ScheduleDelivery["triggerKind"],
     payload: WebhookPayload | null,
     session: ScheduledSession,
+    deliveryId: string,
   ): Promise<ScheduleDelivery> {
+    const log = (
+      status: ScheduleDelivery["status"],
+      threadId: string | null,
+      runId: string | null,
+      note: string | null,
+    ): ScheduleDelivery =>
+      this.record(task, triggerKind, status, threadId, runId, note, null, deliveryId);
     if (!task.enabled) {
-      return this.record(task, triggerKind, "skipped", null, null, "Task is disabled");
+      return log("skipped", null, null, "Task is disabled");
     }
     const project = this.store.getProject(task.projectId);
     if (project === null) {
       const note = `Project "${task.projectId}" was not found`;
-      return this.record(task, triggerKind, "failed", null, null, note);
+      return log("failed", null, null, note);
     }
     const prompt = payload === null ? task.prompt : this.webhookPrompt(task, payload);
     try {
@@ -90,11 +102,11 @@ export class ScheduleDeliverer {
           delivery: "queue",
         });
         Object.assign(session, { threadId: thread.id, runId });
-        return this.record(task, triggerKind, "started", thread.id, runId, null);
+        return log("started", thread.id, runId, null);
       }
       const target = await this.resolveTarget(task);
       if (target.archived) {
-        return this.record(task, triggerKind, "skipped", target.id, null, ARCHIVED_TARGET_NOTE);
+        return log("skipped", target.id, null, ARCHIVED_TARGET_NOTE);
       }
       const { runId } = await this.threads.send(
         {
@@ -106,9 +118,9 @@ export class ScheduleDeliverer {
         task.destination === "fresh_session" ? { freshSession: true } : undefined,
       );
       Object.assign(session, { threadId: target.id, runId });
-      return this.record(task, triggerKind, "started", target.id, runId, null);
+      return log("started", target.id, runId, null);
     } catch (error) {
-      return this.record(task, triggerKind, "failed", null, null, describeError(error));
+      return log("failed", null, null, describeError(error));
     }
   }
 
@@ -160,14 +172,16 @@ export class ScheduleDeliverer {
     emitSchedule(tx, next);
   }
 
-  /** Logs the slot as skipped and moves the task on, in one write. */
+  /** Logs the slot as skipped and moves the task to `nextRunAt`, in one write. */
   skipSlot(
     task: ScheduledTask,
     triggerKind: TimedTriggerKind,
     note: string,
     nextRunAt: string | null,
-  ): void {
-    this.record(task, triggerKind, "skipped", null, null, note, { nextRunAt });
+    deliveryId?: string,
+  ): ScheduleDelivery {
+    const patch = { nextRunAt };
+    return this.record(task, triggerKind, "skipped", null, null, note, patch, deliveryId);
   }
 
   record(
@@ -178,9 +192,10 @@ export class ScheduleDeliverer {
     runId: string | null,
     note: string | null,
     patch: TaskPatch | null = null,
+    id: string = this.newId(),
   ): ScheduleDelivery {
     const delivery = ScheduleDeliverySchema.parse({
-      id: this.newId(),
+      id,
       taskId: task.id,
       triggerKind,
       status,
