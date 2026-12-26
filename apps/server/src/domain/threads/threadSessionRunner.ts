@@ -25,8 +25,8 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import { quotedLength } from "@/lib/commandLine.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { startsLean } from "./leanSession.js";
 import { markNoteTold, owedNote } from "./fileRestore.js";
+import { startsLean } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";

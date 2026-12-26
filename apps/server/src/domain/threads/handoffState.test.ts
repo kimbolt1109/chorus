@@ -127,32 +127,50 @@ describe("the state of the work a fresh session is told", () => {
     ).toEqual(["Files the owner attached: second.png; first.png"]);
   });
 
-  it("never takes more than its room", () => {
-    const long = "x".repeat(3_000);
-    const state = new HandoffState(null);
-    state.read(
-      aRun({
-        status: "failed",
-        failure: { class: "unknown", message: long, retryable: false },
-        input: {
-          text: "go",
-          attachments: Array.from({ length: 30 }, (_, n) => file(`${n}${long}`)),
-        },
-      }),
-      [
-        todos(
-          ...Array.from(
-            { length: 30 },
-            (_, n) => [`${n} ${long}`, "pending"] as [string, "pending"],
+  it.each([4, 18, 27, 38, 48, 58, 78, 98, 3_000])(
+    "never takes more than its room, with texts of %i characters",
+    (length) => {
+      const long = "x".repeat(length);
+      const state = new HandoffState(null);
+      state.read(
+        aRun({
+          status: "failed",
+          failure: { class: "unknown", message: "y".repeat(3_000), retryable: false },
+          input: {
+            text: "go",
+            attachments: Array.from({ length: 200 }, (_, n) => file(`${n}${long}`)),
+          },
+        }),
+        [
+          todos(
+            ...Array.from(
+              { length: 200 },
+              (_, n) => [`${n}${long}`, "pending"] as [string, "pending"],
+            ),
           ),
+          command("z".repeat(3_000), 3_221_225_786, { outputPreview: "w".repeat(3_000) }),
+          ...Array.from({ length: 300 }, (_, n) => change(`src/deep/folder-${n % 9}/file-${n}.ts`)),
+        ],
+        true,
+      );
+      expect(state.describe()!.length).toBeLessThanOrEqual(STATE_CHAR_LIMIT);
+    },
+  );
+
+  it("still names changed files next to long lines of everything else", () => {
+    const state = new HandoffState(null);
+    const failure = { class: "unknown", message: "y".repeat(100), retryable: false } as const;
+    state.read(
+      aRun({ status: "failed", failure }),
+      [
+        command("pnpm test", 1, { outputPreview: "w".repeat(3_000) }),
+        todos(
+          ...Array.from({ length: 9 }, () => ["x".repeat(60), "pending"] as [string, "pending"]),
         ),
-        command(long, 1, { outputPreview: long }),
         ...Array.from({ length: 300 }, (_, n) => change(`src/deep/folder-${n % 9}/file-${n}.ts`)),
       ],
       true,
     );
-    const text = state.describe()!;
-    expect(text.length).toBeLessThanOrEqual(STATE_CHAR_LIMIT);
-    expect(text).toContain("Changed files, newest first: ");
+    expect(state.describe()).toContain("Changed files, newest first: ");
   });
 });

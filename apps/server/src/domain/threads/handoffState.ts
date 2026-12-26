@@ -5,10 +5,10 @@ import { lastOfLine, oneLine } from "@/lib/oneLine.js";
 import { changedPaths } from "./changedPaths.js";
 import { repeatsInput } from "./userMessages.js";
 
-/** The most the state of the work may take, whatever is in it. */
+/** The most the state of the work may take. The limits below leave room for every line's own words. */
 export const STATE_CHAR_LIMIT = 1_000;
-const REASON_LIMIT = 200;
-const TODO_LIMIT = 240;
+const REASON_LIMIT = 180;
+const TODO_LIMIT = 200;
 const COMMAND_LIMIT = 100;
 const OUTPUT_LIMIT = 150;
 const ATTACHMENTS_LIMIT = 120;
