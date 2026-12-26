@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
 import { createTheme } from "@/ui/theme.js";
 import {
+  detailHeight,
   renderPanel,
   panelRows,
   detailLines,
@@ -96,6 +97,31 @@ describe("panel", () => {
     const text = lines.map((line) => stripAnsi(line)).join("\n");
     expect(text).toContain("Alpha");
     expect(text).toContain("Row detail");
+  });
+
+  it("gives a stacked detail the rows a short list does not need, and says how many that is", () => {
+    const many: PanelSection = {
+      title: "Many",
+      rows: Array.from({ length: 40 }, (_, index) => ({ id: `r${index}`, label: "Row", meta: "" })),
+    };
+    const detail = Array.from({ length: 60 }, (_, index) => `line ${index + 1};`);
+    for (const list of [[], sections, [many]]) {
+      for (const [width, height] of [
+        [60, 16],
+        [60, 8],
+        [120, 20],
+      ] as const) {
+        const seen = renderPanel(options({ sections: list, detail, width, height }))
+          .map((line) => stripAnsi(line))
+          .join("\n");
+        const room = detailHeight(list, width, height);
+        expect(seen).toContain(`line ${room};`);
+        expect(seen).not.toContain(`line ${room + 1};`);
+      }
+    }
+    expect(detailHeight(sections, 60, 30)).toBeGreaterThan(detailHeight([many], 60, 30));
+    const whole = renderPanel(options({ width: 60, height: 30, selectedIndex: 0 })).join("\n");
+    for (const label of ["Alpha", "Beta", "Gamma"]) expect(whole).toContain(label);
   });
 
   it("says Loading… while a first load is in flight, and Nothing here yet when empty", () => {

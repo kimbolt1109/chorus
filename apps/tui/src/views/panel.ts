@@ -127,6 +127,10 @@ function listRows(
   return lines;
 }
 
+const MIN_HEIGHT = 6;
+/** The title and the rule below it. */
+const HEADER_ROWS = 2;
+
 /** Below this the list and the detail do not fit side by side. */
 function isStacked(width: number): boolean {
   return width < 96;
@@ -142,6 +146,29 @@ export function detailWidth(width: number): number {
   return isStacked(panel) ? panel - 2 : panel - listWidthFor(panel) - 3;
 }
 
+/** The rows `listRows` draws for these sections. */
+function listLineCount(sections: readonly PanelSection[]): number {
+  const drawn = sections.filter((section) => section.rows.length > 0);
+  return Math.max(1, panelRows(drawn).length + 2 * drawn.length - 1);
+}
+
+/** Stacked, the list gets the rows it needs but under half of the body: the detail has the rest. */
+function listHeightFor(sections: readonly PanelSection[], width: number, body: number): number {
+  if (!isStacked(width)) return body;
+  return Math.max(3, Math.min(listLineCount(sections), Math.floor(body * 0.45)));
+}
+
+/** The detail lines that can be seen: the detail does not scroll. */
+export function detailHeight(
+  sections: readonly PanelSection[],
+  width: number,
+  height: number,
+): number {
+  const panel = Math.max(20, width);
+  const body = Math.max(MIN_HEIGHT, height) - HEADER_ROWS;
+  return isStacked(panel) ? body - listHeightFor(sections, panel, body) - 1 : body;
+}
+
 /**
  * Draws a section: title and keys, a rule, then the list with the selected row's detail beside it. A
  * narrow terminal stacks them instead. Returns exactly `height` rows of `width` cells.
@@ -149,7 +176,7 @@ export function detailWidth(width: number): number {
 export function renderPanel(options: PanelOptions): string[] {
   const { styler, palette, glyphs } = options;
   const width = Math.max(20, options.width);
-  const height = Math.max(6, options.height);
+  const height = Math.max(MIN_HEIGHT, options.height);
   const count = panelRows(options.sections).length;
   const selected = Math.max(0, Math.min(options.selectedIndex, Math.max(0, count - 1)));
 
@@ -158,10 +185,10 @@ export function renderPanel(options: PanelOptions): string[] {
     `${mark} ${styler.bold(options.title)}   ${styledHelp(options.help, options)}`,
     fadingRule(styler, glyphs.rule, width, palette.accent, palette.page),
   ];
-  const bodyHeight = height - lines.length;
+  const bodyHeight = height - HEADER_ROWS;
   const stacked = isStacked(width);
   const listWidth = listWidthFor(width);
-  const listHeight = stacked ? Math.max(3, Math.floor(bodyHeight * 0.45)) : bodyHeight;
+  const listHeight = listHeightFor(options.sections, width, bodyHeight);
 
   const list = listRows(options, selected, listWidth);
   const selectedLine = list.findIndex((line) => line.rowIndex === selected);

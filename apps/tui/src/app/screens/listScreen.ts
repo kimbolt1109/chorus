@@ -1,6 +1,12 @@
 import type { Command, KeyStroke } from "@/app/keymap.js";
 import type { AppState } from "@/app/state.js";
-import { detailWidth, panelRows, renderPanel, type PanelSection } from "@/views/panel.js";
+import {
+  detailHeight,
+  detailWidth,
+  panelRows,
+  renderPanel,
+  type PanelSection,
+} from "@/views/panel.js";
 import type { Screen, ScreenHost, ScreenId } from "./types.js";
 
 export interface ListAction<T> {
@@ -16,8 +22,14 @@ export interface ListScreenSpec<T> {
   readonly help: string;
   load(host: ScreenHost): Promise<T>;
   sections(host: ScreenHost, data: T): readonly PanelSection[];
-  /** `width` is the room for one detail line, for a screen that wraps its text. */
-  detail(host: ScreenHost, data: T, rowId: string | null, width: number): readonly string[];
+  /** `width` is the room for one detail line and `height` the lines that can be seen. */
+  detail(
+    host: ScreenHost,
+    data: T,
+    rowId: string | null,
+    width: number,
+    height: number,
+  ): readonly string[];
   readonly actions?: readonly ListAction<T>[];
   /** Called when the selected row changes, so a screen can subscribe to that row. */
   onSelect?(host: ScreenHost, data: T, rowId: string | null): void;
@@ -102,12 +114,14 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
         selectedId = nextId;
         if (data !== null) spec.onSelect?.(host, data, selectedId);
       }
-      const detail = data === null ? [] : spec.detail(host, data, selectedId, detailWidth(width));
+      const shown = sections();
+      const room = [detailWidth(width), detailHeight(shown, width, height)] as const;
+      const detail = data === null ? [] : spec.detail(host, data, selectedId, ...room);
       const theme = host.theme();
       return renderPanel({
         title: spec.title,
         help: spec.help,
-        sections: sections(),
+        sections: shown,
         selectedIndex: index,
         detail,
         width,
