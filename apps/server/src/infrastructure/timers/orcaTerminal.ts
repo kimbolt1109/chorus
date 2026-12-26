@@ -10,6 +10,8 @@ import type {
 import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 import { ProviderError } from "@chorus/core";
 
+import { orcaBatchArguments } from "./orcaBatchCommand.js";
+
 const execFileAsync = promisify(execFile);
 
 interface OrcaTerminalListOutput {
@@ -129,8 +131,8 @@ export class OrcaTerminalAdapter
       if (needsCmdWrapper) {
         const { stdout } = await execFileAsync(
           windowsProgram("cmd"),
-          ["/d", "/c", this.cliPath, ...args],
-          execOptions,
+          orcaBatchArguments(this.cliPath.trim(), args),
+          { ...execOptions, windowsVerbatimArguments: true },
         );
         return stdout;
       }
