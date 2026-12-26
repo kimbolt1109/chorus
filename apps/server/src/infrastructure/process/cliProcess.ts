@@ -6,6 +6,8 @@ import { ProviderError } from "@chorus/core";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 import { getLogger } from "@/lib/logger.js";
 
+import { windowsProgram } from "./windowsPrograms.js";
+
 export interface SpawnCliOptions {
   command: string;
   args: string[];
@@ -151,7 +153,7 @@ function isAlive(pid: number): boolean {
 
 function taskkill(pid: number): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+    const child = spawn(windowsProgram("taskkill"), ["/pid", String(pid), "/T", "/F"], {
       shell: false,
       windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],

@@ -22,7 +22,7 @@ import {
   RemoteListenerManager,
 } from "@/api/remoteListener.js";
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
-import { loadConfig, type Config } from "@/config.js";
+import { ignoreProgramsInWorkingFolder, loadConfig, type Config } from "@/config.js";
 import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
@@ -87,6 +87,7 @@ import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandR
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { systemMemory } from "@/infrastructure/process/systemMemory.js";
+import { setWindowsDirectory } from "@/infrastructure/process/windowsPrograms.js";
 import {
   connectShellNotifications,
   type ShellNotificationLink,
@@ -173,6 +174,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   });
   const logger = getLogger("chorus");
+  setWindowsDirectory(config.env.SystemRoot ?? config.env.SYSTEMROOT);
   mkdirSync(config.dataDir, { recursive: true });
 
   const clock = (): string => new Date().toISOString();
@@ -758,6 +760,7 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
 }
 
 if (isMainEntrypoint(process.argv[1], import.meta.url)) {
+  ignoreProgramsInWorkingFolder();
   const config = loadConfig();
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");

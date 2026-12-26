@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { loadConfig } from "./config.js";
+import { ignoreProgramsInWorkingFolder, loadConfig } from "./config.js";
 
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
 const NO_WEB_DIR = { fileExists: () => false };
@@ -122,6 +122,15 @@ describe("loadConfig", () => {
     expect(config.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
     expect(config.env.electron_run_as_node).toBeUndefined();
     expect(config.env.PATH).toBe("C:\\bin");
+  });
+
+  it("tells Windows to skip the working folder for this process but not for the children", () => {
+    const env: NodeJS.ProcessEnv = { PATH: "C:\\bin" };
+
+    ignoreProgramsInWorkingFolder(env);
+
+    expect(env.NoDefaultCurrentDirectoryInExePath).toBe("1");
+    expect(loadConfig(env, NO_WEB_DIR).env).toEqual({ PATH: "C:\\bin" });
   });
 
   it("rejects an unknown log level", () => {

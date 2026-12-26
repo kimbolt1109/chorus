@@ -6,6 +6,7 @@ import type {
   CommandResult,
   CommandRunner,
 } from "@/domain/backends/backendPorts.js";
+import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -50,7 +51,7 @@ export class SystemCommandRunner implements CommandRunner {
     try {
       const result =
         this.platform === "win32"
-          ? await execFileAsync("cmd.exe", ["/d", "/s", "/c", command, ...args], {
+          ? await execFileAsync(windowsProgram("cmd"), ["/d", "/s", "/c", command, ...args], {
               timeout: timeoutMs,
               windowsHide: true,
               maxBuffer: MAX_OUTPUT_BYTES,
@@ -88,11 +89,12 @@ export class SystemCommandRunner implements CommandRunner {
   /**
    * cmd.exe words "command not found" in the language of Windows and exits with 1, the same code a
    * tool uses when it fails, so a failed command is looked up with where.exe, which answers by its
-   * exit code in every language.
+   * exit code in every language. It is asked for PATH only: by itself it also searches the folder
+   * the server was started from.
    */
   private async existsOnPath(command: string): Promise<boolean> {
     try {
-      await execFileAsync("where.exe", [command], {
+      await execFileAsync(windowsProgram("where"), [`$PATH:${command}`], {
         timeout: WHERE_TIMEOUT_MS,
         windowsHide: true,
         maxBuffer: MAX_OUTPUT_BYTES,
@@ -122,11 +124,11 @@ export class SystemCommandRunner implements CommandRunner {
       "Read-Host 'Press Enter to close this window'",
     ].join("; ");
 
-    this.startDetached("cmd.exe", [
+    this.startDetached(windowsProgram("cmd"), [
       "/c",
       "start",
       `Uriel - ${title}`,
-      "powershell.exe",
+      windowsProgram("powershell"),
       "-NoLogo",
       "-NoProfile",
       "-Command",

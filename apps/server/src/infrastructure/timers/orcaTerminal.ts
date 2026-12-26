@@ -7,6 +7,7 @@ import type {
   TerminalInfo,
   TerminalListerPort,
 } from "@/domain/timers/timerModel.js";
+import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 import { ProviderError } from "@chorus/core";
 
 const execFileAsync = promisify(execFile);
@@ -127,7 +128,7 @@ export class OrcaTerminalAdapter
     try {
       if (needsCmdWrapper) {
         const { stdout } = await execFileAsync(
-          "cmd.exe",
+          windowsProgram("cmd"),
           ["/d", "/c", this.cliPath, ...args],
           execOptions,
         );

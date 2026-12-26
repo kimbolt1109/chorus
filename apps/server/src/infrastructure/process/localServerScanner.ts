@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 
 import type { LocalServerCandidate, LocalServerScannerPort } from "@/domain/preview/previewPort.js";
 
+import { windowsProgram } from "./windowsPrograms.js";
+
 const SCAN_TIMEOUT_MS = 10_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_CANDIDATES = 20;
@@ -74,7 +76,7 @@ function resolveOwnPorts(deps: LocalServerScannerDeps): ReadonlySet<number> {
 function runNetstat(env: Environment, protocol: "TCP" | "TCPv6"): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
-      "netstat",
+      windowsProgram("netstat"),
       ["-ano", "-p", protocol],
       {
         env,

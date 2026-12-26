@@ -40,7 +40,10 @@ describe("SystemCommandRunner.launchInteractiveAuth", () => {
     expect(result.command).toBe("codex login");
     expect(result.message).toContain('"codex login"');
     expect(started).toHaveLength(1);
-    expect(started[0]?.command).toBe("cmd.exe");
+    expect(started[0]?.command).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(started[0]?.args).toContain(
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    );
     expect(started[0]?.args).toContain("Uriel - Codex CLI Login");
     const script = started[0]?.args.at(-1) ?? "";
     expect(script).toContain("=== Uriel: Codex CLI Login ===");
