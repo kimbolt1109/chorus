@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { aTeamRun, aTeamTask } from "@tests/support/entities.js";
 
-import { collectEvidence, passedFirstTime } from "./runEvidence.js";
+import { collectEvidence, failedOnBase, passedFirstTime } from "./runEvidence.js";
 
 const run = aTeamRun();
 
@@ -40,5 +40,34 @@ describe("collectEvidence", () => {
   it("does not call a round that was sent back for its score a first-time pass", () => {
     const evidence = collectEvidence(run, [taskWith({ score: 50 })], "Demo");
     expect(evidence.tasks[0]?.firstReviewPassed).toBe(false);
+  });
+});
+
+describe("a check that already failed on the base commit", () => {
+  const failed = { command: "pnpm test", passed: false, tail: "1 failed" };
+  const red = aTeamRun({ baseCheck: failed });
+  const task = () => aTeamTask({ ...taskWith({}), checks: [{ ...failed, round: 1 }] });
+
+  it("is told apart from a run that passed there, or never needed to look", () => {
+    expect(failedOnBase(red)).toBe(true);
+    expect(failedOnBase(run)).toBe(false);
+    expect(failedOnBase(aTeamRun({ baseCheck: { ...failed, passed: true } }))).toBe(false);
+  });
+
+  it("scores nothing, so one broken test cannot retire every lesson", () => {
+    expect(passedFirstTime(red, task())).toBeNull();
+    expect(passedFirstTime(red, taskWith({ score: 10 }))).toBeNull();
+  });
+
+  it("is left out of the evidence a reflection reads, while the review stays in", () => {
+    const [seen] = collectEvidence(red, [task()], "Demo").tasks;
+    expect(seen?.check).toBeNull();
+    expect(seen?.firstReviewPassed).toBe(true);
+  });
+
+  it("still counts a failure the base commit does not have", () => {
+    const green = aTeamRun({ baseCheck: { ...failed, passed: true } });
+    expect(passedFirstTime(green, task())).toBe(false);
+    expect(collectEvidence(green, [task()], "Demo").tasks[0]?.check?.passed).toBe(false);
   });
 });

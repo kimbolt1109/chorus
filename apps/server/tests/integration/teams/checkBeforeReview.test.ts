@@ -114,8 +114,9 @@ describe("the check before a review", () => {
       [1, false],
       [2, true],
     ]);
-    // Two rounds, then the integration check.
-    expect(calls).toBe(3);
+    // Two rounds, the base commit once after the first failure, then the integration check.
+    expect(calls).toBe(4);
+    expect(reviews[0]!.prompt).toContain("this failure is new");
   });
 
   it("does not blame a reviewer for files the check left behind", async () => {

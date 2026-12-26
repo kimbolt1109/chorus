@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  isNoChangeVerdict,
   isReviewCandidate,
   PreferencesSchema,
   TeamOptionsSchema,
@@ -445,7 +446,9 @@ function needsFreshReview(task: TeamTask, routing: RoutingContext): boolean {
     worker === null ||
     verdicts.length === 0 ||
     verdicts.some(
-      ({ independent, reviewer }) => !independent || !isReviewCandidate(worker, reviewer, routing),
+      (verdict) =>
+        !isNoChangeVerdict(verdict) &&
+        (!verdict.independent || !isReviewCandidate(worker, verdict.reviewer, routing)),
     )
   );
 }

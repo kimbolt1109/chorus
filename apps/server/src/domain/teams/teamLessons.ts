@@ -13,17 +13,37 @@ export const NOOP_LESSON_GUIDE: LessonGuidePort = {
   runSettled: () => undefined,
 };
 
+type ScoringStore = Pick<TeamPersistence, "getRun" | "listTasks" | "postSystem">;
+
 /** A worker whose turns finished with nothing usable did not pass the first time. */
 export function scoreUnusableReply(
   lessons: LessonGuidePort,
-  persistence: Pick<TeamPersistence, "listTasks" | "postSystem">,
+  persistence: ScoringStore,
   run: TeamRun,
   taskId: string,
   threadId: string,
 ): void {
   const latest = persistence.listTasks(run.id).find((task) => task.id === taskId);
   if (latest === undefined) return;
-  for (const line of lessons.taskFailed(run, latest, threadId)) {
+  const now = persistence.getRun(run.id) ?? run;
+  for (const line of lessons.taskFailed(now, latest, threadId)) {
+    persistence.postSystem(run.id, line);
+  }
+}
+
+/**
+ * Scores a task after its first review, against the run as it is now: the check on the base commit
+ * may have been taken after `run` was read.
+ */
+export function scoreFirstReview(
+  lessons: LessonGuidePort,
+  persistence: ScoringStore,
+  run: TeamRun,
+  taskId: string,
+): void {
+  const latest = persistence.listTasks(run.id).find((task) => task.id === taskId);
+  if (latest === undefined) return;
+  for (const line of lessons.taskReviewed(persistence.getRun(run.id) ?? run, latest)) {
     persistence.postSystem(run.id, line);
   }
 }

@@ -83,6 +83,7 @@ export function pickMergeAction(
  * Starts the next review round of a task. A round begins with all of its reviewers together; it
  * waits for slots unless nothing else is running, in which case it starts with as many as fit.
  * A round that waits for slots holds them: new tasks do not start in the same call.
+ * A run that wants no reviewers still gets the round, empty: the server's own gates run in it.
  */
 export function startReviewRound(
   task: TeamTask,
@@ -90,7 +91,9 @@ export function startReviewRound(
   budget: SessionBudget,
 ): TeamAction | null {
   const { reviewersPerTask, routing } = run.options;
-  if (reviewersPerTask === 0) return { type: "mark_task", taskId: task.id, status: "passed" };
+  if (reviewersPerTask === 0) {
+    return { type: "start_reviews", taskId: task.id, round: task.reviewRound + 1, reviewers: [] };
+  }
 
   const worker = task.assignee;
   if (!worker) {

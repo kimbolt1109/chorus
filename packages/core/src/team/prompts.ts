@@ -223,8 +223,23 @@ export interface ReviewerPromptInput {
   round: number;
   previousIssues: ReviewIssue[];
   checkOutput: CheckOutput | null;
+  /** The same check on the commit the run started from; omitted when it was not taken. */
+  baseCheck?: CheckOutput | null;
   /** The lowest score that lets the work through. */
   passScore: number;
+}
+
+/** Whether a failing check is this task's doing; says nothing when the work passes it. */
+function renderBaseCheck(
+  check: CheckOutput | null,
+  base: CheckOutput | null | undefined,
+): string | null {
+  if (check === null || check.passed || base === null || base === undefined) return null;
+  if (base.passed) {
+    return "This check passed on the commit the run started from, so this failure is new.";
+  }
+  const tail = base.tail.trim() === "" ? "(no output)" : base.tail.trimEnd();
+  return `This check was failing before this task: it also fails on the commit the run started from. Do not count a failure that was already there against this change; compare the two outputs and report only what this change broke. Output on that commit:\n${fenced(tail, "text")}`;
 }
 
 function reviewerSteps(baseRef: string, passScore: number): string[] {
@@ -250,6 +265,7 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
     renderTask(input.task),
     `What the worker reports (unverified, check it against the code):\n${renderResult(input.result)}`,
     input.checkOutput === null ? null : renderCheckOutput(input.checkOutput),
+    renderBaseCheck(input.checkOutput, input.baseCheck),
     renderPreviousIssues(input.round, input.previousIssues),
     `How to review:\n${renderNumbered(reviewerSteps(input.baseRef, input.passScore))}`,
     introduceBlockFormat("chorus-verdict"),

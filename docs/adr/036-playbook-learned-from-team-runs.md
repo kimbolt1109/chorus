@@ -60,6 +60,12 @@ A second gap made any measurement weak: reviewers were told which checks passed 
 - **The check command runs before each review round** on the task's worktree. Reviewers get the result,
   and it is stored on the task. It informs the review and does not replace it, because a check that was
   already broken would send every task back. `checkBeforeReview: false` turns it off for a run.
+- **The first time a task fails the check**, Uriel also runs it, once per run, on the commit the run
+  started from, in a folder like a task's, and tells reviewers whether it was already failing. If it
+  was, the check is left out of reflection and the run scores no lesson from then on: with one broken
+  test every side of every trial would score zero.
+- **Two gates need no reviewer.** The round runs with `reviewersPerTask: 0` too, so the check still
+  runs, and an implementation task whose branch holds no change fails the round without a reviewer.
 - **Storage** is the existing key-value table. A task records which lessons each worker thread got.
   `apps/server/src/domain/playbook` implements `LessonGuidePort` from the team engine, and an error in
   it is logged and never reaches a run.

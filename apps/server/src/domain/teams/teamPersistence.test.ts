@@ -1,3 +1,4 @@
+import { noChangeVerdict } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { aProject, aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
@@ -62,6 +63,47 @@ describe("TeamPersistence.resetInterruptedTasks", () => {
       expect(persistence.listTasks(run.id)).toEqual([
         expect.objectContaining({ status: "awaiting_review", verdicts: task.verdicts }),
       ]);
+    } finally {
+      rig.store.close();
+    }
+  });
+});
+
+describe("TeamPersistence.resetInterruptedTasks with Uriel's own verdict", () => {
+  it("does not ask for another review of a round that changed nothing", () => {
+    const rig = createStreamRig();
+    try {
+      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+      const run = aTeamRun();
+      const worker = { profileId: "worker", model: "model-a" };
+      const routing = buildRoutingContext(
+        [aProviderEntry(worker.profileId)],
+        {},
+        run.options.usageCutoffPercent,
+      );
+      const verdict = noChangeVerdict({
+        id: "none",
+        taskId: "task-1",
+        round: 1,
+        threadId: "worker-thread",
+        at: run.updatedAt,
+      });
+      const task = aTeamTask({
+        runId: run.id,
+        status: "reviewed",
+        assignee: worker,
+        reviewRound: 1,
+        verdicts: [verdict],
+      });
+      rig.unitOfWork.run((tx) => {
+        tx.putProject(aProject());
+        tx.putTeamRun(run);
+        tx.putTeamTask(task);
+      });
+
+      persistence.resetInterruptedTasks(run, routing);
+
+      expect(persistence.listTasks(run.id)[0]?.status).toBe("reviewed");
     } finally {
       rig.store.close();
     }

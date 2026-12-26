@@ -1,3 +1,4 @@
+import type { ModelRef } from "../provider/models.js";
 import type { TeamOptions } from "./teamModel.js";
 import type { ReviewIssue, ReviewVerdict, VerdictBlock } from "./teamPlan.js";
 
@@ -44,6 +45,38 @@ export function mergeIssues(verdicts: VerdictBlock[]): ReviewIssue[] {
     }
   }
   return [...unique.values()].sort(compareIssues);
+}
+
+/** Uriel itself, as the author of a verdict that no agent gave. */
+const NO_CHANGE_CHECK: ModelRef = { profileId: "uriel", model: "no-change check" };
+
+/**
+ * The verdict on an implementation task whose branch holds no change. It is a fact read from git, so
+ * no reviewer is opened for it, and it goes the way of any other failed round.
+ */
+export function noChangeVerdict(
+  input: Pick<ReviewVerdict, "id" | "taskId" | "round" | "threadId" | "at">,
+): ReviewVerdict {
+  return {
+    ...input,
+    reviewer: NO_CHANGE_CHECK,
+    independent: true,
+    decision: "fail",
+    score: 0,
+    summary: "Uriel found no changed file, so no reviewer was opened.",
+    issues: [
+      {
+        severity: "blocker",
+        description:
+          "This is an implementation task, but no file changed. Make the change in this worktree. If you believe nothing needs to change, say why in openQuestions.",
+      },
+    ],
+  };
+}
+
+export function isNoChangeVerdict(verdict: ReviewVerdict): boolean {
+  const { profileId, model } = verdict.reviewer;
+  return profileId === NO_CHANGE_CHECK.profileId && model === NO_CHANGE_CHECK.model;
 }
 
 function countIssues(count: number, label: string): string {

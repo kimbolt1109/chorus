@@ -100,13 +100,16 @@ describe("startReviewRound", () => {
     expect(budget.routing.activeSessions[AGY]).toBe(1);
   });
 
-  it("returns mark_task passed when no reviewers are wanted", () => {
+  it("starts an empty round, and takes no slot, when no reviewers are wanted", () => {
     const { input, task, budget } = budgetFor(undefined, { options: { reviewersPerTask: 0 } });
+    const free = budget.freeSlots;
     expect(startReviewRound(task, input.run, budget)).toEqual({
-      type: "mark_task",
+      type: "start_reviews",
       taskId: "a",
-      status: "passed",
+      round: 1,
+      reviewers: [],
     });
+    expect(budget.freeSlots).toBe(free);
   });
 
   it("returns null and reserves nothing when the round has to wait for slots", () => {

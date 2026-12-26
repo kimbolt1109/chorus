@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decideReview, mergeIssues } from "./review.js";
+import { decideReview, isNoChangeVerdict, mergeIssues, noChangeVerdict } from "./review.js";
 import { GEMINI, reviewVerdict } from "./team.fixtures.js";
 import type { ReviewIssue, VerdictBlock } from "./teamPlan.js";
 
@@ -224,5 +224,35 @@ describe("decideReview", () => {
   it("requests changes instead of escalating before the last round", () => {
     const verdicts = [reviewVerdict("a", 2, { decision: "fail" })];
     expect(decideReview(verdicts, 2, OPTIONS).outcome).toBe("changes_requested");
+  });
+});
+
+describe("noChangeVerdict", () => {
+  const made = {
+    id: "v-none",
+    taskId: "a",
+    round: 1,
+    threadId: "th-worker",
+    at: "2026-12-26T00:00:00.000Z",
+  };
+
+  it("sends an implementation that changed nothing back, then hands it to the user", () => {
+    const first = decideReview([noChangeVerdict(made)], 1, OPTIONS);
+    expect(first.outcome).toBe("changes_requested");
+    if (first.outcome === "changes_requested") {
+      expect(first.issues).toEqual([
+        expect.objectContaining({
+          severity: "blocker",
+          description: expect.stringContaining("no file changed"),
+        }),
+      ]);
+    }
+    const last = decideReview([noChangeVerdict({ ...made, round: 3 })], 3, OPTIONS);
+    expect(last.outcome).toBe("escalated");
+  });
+
+  it("is told apart from a reviewer's own verdict", () => {
+    expect(isNoChangeVerdict(noChangeVerdict(made))).toBe(true);
+    expect(isNoChangeVerdict(reviewVerdict("a", 1))).toBe(false);
   });
 });

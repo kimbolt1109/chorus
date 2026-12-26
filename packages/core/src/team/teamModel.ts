@@ -83,6 +83,10 @@ export const TaskCheckSchema = z.object({
 });
 export type TaskCheck = z.infer<typeof TaskCheckSchema>;
 
+/** The same command on the commit the run started from, so a task is not blamed for it. */
+export const BaseCheckSchema = TaskCheckSchema.omit({ round: true });
+export type BaseCheck = z.infer<typeof BaseCheckSchema>;
+
 /**
  * Task lifecycle. The engine records facts (a worker submitted, all verdicts of a round arrived);
  * the pure scheduler turns statuses into actions:
@@ -184,6 +188,8 @@ export const TeamRunSchema = z.object({
   /** Commit the run branched from. */
   baseRef: z.string().nullable(),
   baseBranch: z.string().nullable(),
+  /** Taken the first time a task's check fails; absent until then. */
+  baseCheck: BaseCheckSchema.optional(),
   integrationBranch: z.string().nullable(),
   /** Conductor's final summary for the approval gate. */
   summary: z.string().nullable(),

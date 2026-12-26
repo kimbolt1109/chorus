@@ -52,6 +52,29 @@ describe("buildReviewerPrompt", () => {
     expect(prompt).toContain("1 failed");
   });
 
+  it("says the check was failing before this task when the base commit fails it too", () => {
+    const baseCheck = { command: "pnpm test", passed: false, tail: "BASE FAIL other.test.ts" };
+    const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck });
+    expect(prompt).toContain("was failing before this task");
+    expect(prompt).toContain("BASE FAIL other.test.ts");
+  });
+
+  it("says a failure is new when the base commit passes the check", () => {
+    const baseCheck = { command: "pnpm test", passed: true, tail: "ok" };
+    const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck });
+    expect(prompt).toContain("passed on the commit the run started from");
+    expect(prompt).not.toContain("was failing before this task");
+  });
+
+  it("says nothing about the base commit when the work passes the check", () => {
+    const prompt = buildReviewerPrompt({
+      ...input,
+      checkOutput: { ...checkOutput, passed: true },
+      baseCheck: { command: "pnpm test", passed: false, tail: "BASE FAIL" },
+    });
+    expect(prompt).not.toContain("commit the run started from");
+  });
+
   it("leaves out the previous issues in round one", () => {
     const prompt = buildReviewerPrompt({ ...input, previousIssues: issues() });
     expect(prompt).not.toContain("Crashes on empty input");

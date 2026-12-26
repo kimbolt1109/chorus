@@ -18,8 +18,16 @@ describe("nextTeamActions: reviews (rule e)", () => {
   const awaiting = (id = "a") =>
     teamTask(id, "awaiting_review", { assignee: OPUS, reviewRound: 0 });
 
-  it("marks the task passed when no reviewers are wanted", () => {
+  it("starts a round with no reviewers when none are wanted, so the check still runs", () => {
     const input = schedulerInput([awaiting()], { options: { reviewersPerTask: 0 } });
+    expect(nextTeamActions(input)).toEqual([
+      { type: "start_reviews", taskId: "a", round: 1, reviewers: [] },
+    ]);
+  });
+
+  it("passes a task whose round had no reviewers", () => {
+    const task = teamTask("a", "reviewed", { assignee: OPUS, reviewRound: 1 });
+    const input = schedulerInput([task], { options: { reviewersPerTask: 0 } });
     expect(nextTeamActions(input)).toEqual([{ type: "mark_task", taskId: "a", status: "passed" }]);
   });
 

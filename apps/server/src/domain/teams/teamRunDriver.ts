@@ -15,6 +15,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
+import { TeamChecks } from "./teamChecks.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import { NOOP_LESSON_GUIDE } from "./teamLessons.js";
@@ -86,7 +87,13 @@ export class TeamRunDriver {
     this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool });
-    this.reviewMerge = new TeamReviewMergeRunner({ ...deps, pool: this.pool, logger: this.logger });
+    const checks = new TeamChecks({ ...deps, logger: this.logger });
+    this.reviewMerge = new TeamReviewMergeRunner({
+      ...deps,
+      pool: this.pool,
+      logger: this.logger,
+      checks,
+    });
     this.unregisterAsk = deps.bridge.registerRunAskHandler(deps.runId, (req) =>
       this.handleAskAgent(req),
     );

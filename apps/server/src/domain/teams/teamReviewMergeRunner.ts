@@ -2,8 +2,10 @@ import {
   buildFixPrompt,
   buildReviewerPrompt,
   mergeIssues,
+  noChangeVerdict,
   TaskResultSchema,
   VerdictBlockSchema,
+  type BaseCheck,
   type Project,
   type ReviewIssue,
   type ReviewVerdict,
@@ -19,8 +21,8 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
-import { runAndRestore } from "./checkRestore.js";
 import type { TeamBridge } from "./teamBridge.js";
+import type { TeamChecks } from "./teamChecks.js";
 import {
   completeWithChanges,
   NOOP_HANDOFF_RECORDER,
@@ -30,8 +32,9 @@ import {
   type ChangeScope,
 } from "./teamHandoffs.js";
 import type { TeamIntegration } from "./teamIntegration.js";
+import { NOOP_LESSON_GUIDE, scoreFirstReview } from "./teamLessons.js";
 import type { TeamPersistence } from "./teamPersistence.js";
-import type { CheckCommandRunner, HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
+import type { HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
@@ -46,14 +49,11 @@ export interface TeamReviewMergeRunnerDeps {
   logger?: Logger;
   /** Records each reviewer and fix turn as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
-  /** Runs the check command before each review round. */
-  checkRunner?: CheckCommandRunner;
+  /** Uriel's own runs of the check command. */
+  checks: TeamChecks;
   /** Told how each task's first review went. */
   lessons?: LessonGuidePort;
 }
-
-/** Kept on the task and put in the review prompt; a check's failure is at the end of its output. */
-const MAX_CHECK_TAIL_CHARS = 4_000;
 
 type StartReviewsAction = Extract<TeamAction, { type: "start_reviews" }>;
 
@@ -187,7 +187,17 @@ export class TeamReviewMergeRunner {
         return;
       }
 
-      const { check, leftovers } = await this.runCheck(
+      if (
+        task.planned.kind === "implement" &&
+        reviewWorktree !== null &&
+        (await this.deps.git.diffStat(reviewWorktree.path, reviewWorktree.baseRef, "worktree"))
+          .files === 0
+      ) {
+        this.failUnchanged(run, task, action.round);
+        return;
+      }
+
+      const { check, base, leftovers } = await this.runCheck(
         run,
         project,
         task,
@@ -199,6 +209,7 @@ export class TeamReviewMergeRunner {
       const reviewers = action.reviewers.map((reviewer) => reviewer.ref.profileId);
       if (
         reviewWorktree !== null &&
+        reviewers.length > 0 &&
         !(await this.sealForReview(run, task, reviewWorktree, reviewers))
       ) {
         return;
@@ -244,6 +255,7 @@ export class TeamReviewMergeRunner {
                 round: action.round,
                 previousIssues,
                 checkOutput: check,
+                baseCheck: base,
                 passScore: run.options.passScore,
               }),
               tag: "chorus-verdict",
@@ -308,15 +320,7 @@ export class TeamReviewMergeRunner {
         return;
       }
 
-      if (action.round === 1 && latest !== undefined) {
-        for (const line of this.deps.lessons?.taskReviewed(run, latest) ?? []) {
-          this.deps.persistence.postSystem(run.id, line);
-        }
-      }
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        status: "reviewed",
-      }));
+      this.closeRound(run, task, action.round);
     } catch (error) {
       if (!signal.aborted) {
         const reason = `Review round ${action.round} failed: ${describeError(error)}`;
@@ -387,11 +391,42 @@ export class TeamReviewMergeRunner {
     );
   }
 
+  /** Scores the first round and hands the task back to the scheduler. */
+  private closeRound(run: TeamRun, task: TeamTask, round: number): void {
+    if (round === 1) {
+      const lessons = this.deps.lessons ?? NOOP_LESSON_GUIDE;
+      scoreFirstReview(lessons, this.deps.persistence, run, task.id);
+    }
+    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      status: "reviewed",
+    }));
+  }
+
+  /** An implementation with no change fails its round on that fact alone, so no reviewer is paid. */
+  private failUnchanged(run: TeamRun, task: TeamTask, round: number): void {
+    const verdict = noChangeVerdict({
+      id: this.deps.persistence.idGenerator(),
+      taskId: task.id,
+      round,
+      threadId: task.activeThreadId ?? task.id,
+      at: this.deps.persistence.clock(),
+    });
+    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      verdicts: [...current.verdicts, verdict],
+    }));
+    this.deps.persistence.postSystem(
+      run.id,
+      `Task "${task.planned.id}": no file changed, so no reviewer was opened.`,
+    );
+    this.closeRound(run, task, round);
+  }
+
   /**
    * Runs the check command on the finished work, so reviewers judge a real result. It informs the
    * review and does not replace it: a check that was already broken before this task must not send
-   * every task back. What the command writes is put back afterwards, so it is never committed as
-   * part of a later fix.
+   * every task back. A failing one is compared with the base commit, so reviewers can tell.
    */
   private async runCheck(
     run: TeamRun,
@@ -400,42 +435,31 @@ export class TeamReviewMergeRunner {
     cwd: string | null,
     round: number,
     signal: AbortSignal,
-  ): Promise<{ check: TaskCheck | null; leftovers: ReadonlySet<string> }> {
-    const nothing = { check: null, leftovers: new Set<string>() };
-    const command = (run.options.checkCommand ?? project.checkCommand ?? "").trim();
-    const { checkRunner } = this.deps;
-    if (run.options.checkBeforeReview === false || checkRunner === undefined) return nothing;
-    if (command === "" || cwd === null) return nothing;
-    try {
-      const result = await runAndRestore(this.deps.git, {
-        cwd,
-        scope: `team/${run.id}/${task.id}`,
-        work: () => checkRunner.run(cwd, command, signal),
-        onReplaced: (note) =>
-          this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${note}`),
-        logger: this.logger,
-      });
-      if (signal.aborted) return nothing;
-      const check: TaskCheck = {
-        command: result.command,
-        passed: result.passed,
-        tail: result.tail.slice(-MAX_CHECK_TAIL_CHARS),
-        round,
-      };
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        checks: [...(current.checks ?? []).filter((entry) => entry.round !== round), check],
-      }));
-      const leftovers = await pathsChangedSince(this.deps.git, cwd, "HEAD");
-      return { check, leftovers: new Set(leftovers) };
-    } catch (error) {
-      this.logger.warn("could not run the check before a review", {
-        runId: run.id,
-        taskId: task.id,
-        error,
-      });
-      return nothing;
-    }
+  ): Promise<{ check: TaskCheck | null; base: BaseCheck | null; leftovers: ReadonlySet<string> }> {
+    const nothing = { check: null, base: null, leftovers: new Set<string>() };
+    const command = this.deps.checks.commandFor(run, project);
+    if (command === null || cwd === null) return nothing;
+    const result = await this.deps.checks.runIn(
+      run,
+      { cwd, scope: `team/${run.id}/${task.id}`, command, label: `Task "${task.planned.id}"` },
+      signal,
+    );
+    if (result === null) return nothing;
+    const check: TaskCheck = { ...result, round };
+    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      checks: [...(current.checks ?? []).filter((entry) => entry.round !== round), check],
+    }));
+    const base = check.passed
+      ? null
+      : await this.deps.checks.baseline(run, project, command, signal);
+    const leftovers = await pathsChangedSince(this.deps.git, cwd, "HEAD").catch(
+      (error: unknown) => {
+        this.logger.warn("could not list what the check left behind", { cwd, error });
+        return [];
+      },
+    );
+    return { check, base, leftovers: new Set(leftovers) };
   }
 
   private async runSendBack(
