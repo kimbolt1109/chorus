@@ -33,7 +33,14 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { UsageHistoryPort } from "@/domain/usage/usagePort.js";
 import type { UsageSummaryServicePort } from "@/domain/usage/usageSummaryPort.js";
 
-import { assertMayCall, limitConverse, type ThreadLookup, type UploadCheck } from "./rpcAccess.js";
+import { hideScheduleSecrets, hideWorkflowSecrets } from "./automationSecrets.js";
+import {
+  assertMayCall,
+  limitConverse,
+  mayWrite,
+  type ThreadLookup,
+  type UploadCheck,
+} from "./rpcAccess.js";
 
 /** Re-exported so api callers get the caller type from the router they dispatch through. */
 export type { RpcCallerContext };
@@ -163,7 +170,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "devices.updatePermissions": (params) =>
       deps.auth.updateDevicePermissions(params.deviceId, params.permissions),
 
-    "workflows.list": () => deps.workflows.list({}),
+    "workflows.list": (_params, caller) => {
+      const workflows = deps.workflows.list({});
+      return mayWrite(caller, deps) ? workflows : workflows.map(hideWorkflowSecrets);
+    },
     "workflows.save": (params) => deps.workflows.save(params),
     "workflows.delete": (params) => deps.workflows.remove(params),
     "workflows.start": (params) => deps.workflows.start(params),
@@ -171,7 +181,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "workflows.cancel": (params) => deps.workflows.cancel(params),
     "humanQueue.answer": (params) => deps.workflows.answerQuestion(params),
 
-    "schedules.list": () => deps.schedules.list({}),
+    "schedules.list": (_params, caller) => {
+      const schedules = deps.schedules.list({});
+      return mayWrite(caller, deps) ? schedules : schedules.map(hideScheduleSecrets);
+    },
     "schedules.save": (params) => deps.schedules.save(params),
     "schedules.delete": (params) => deps.schedules.remove(params),
     "schedules.runNow": (params) => deps.schedules.runNow(params),

@@ -160,6 +160,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         streamHub: deps.streamHub,
         liveOutput: deps.liveOutput,
         caller: identity,
+        mayWrite: () => deps.auth.getDevicePermissions(identity.deviceId).filesystemWrite,
         logger,
         heartbeatIntervalMs: deps.heartbeatIntervalMs,
         maxPending: deps.maxWsPending,

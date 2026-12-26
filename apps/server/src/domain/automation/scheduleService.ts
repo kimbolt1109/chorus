@@ -28,6 +28,7 @@ import type {
 import { computeNextRunAt, isDue } from "./scheduleClock.js";
 import {
   WebhookPolicy,
+  assertNotHiddenCopy,
   frameUntrustedPayload,
   interpolateTemplate,
   sanitizeWebhookHeaders,
@@ -86,6 +87,7 @@ export class ScheduleService implements ScheduleServicePort {
     if (this.store.getProject(input.projectId) === null) {
       throw new NotFoundError("Project", input.projectId);
     }
+    assertNotHiddenCopy(input.schedule);
     const existing = input.id === undefined ? null : this.store.getScheduledTask(input.id);
     const now = this.clock();
     const targetThreadId =

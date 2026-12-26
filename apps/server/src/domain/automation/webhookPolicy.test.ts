@@ -3,10 +3,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  HIDDEN_WEBHOOK_TOKEN,
   UNTRUSTED_PAYLOAD_BEGIN,
   UNTRUSTED_PAYLOAD_END,
   WEBHOOK_RATE_LIMIT,
   WebhookPolicy,
+  assertNotHiddenCopy,
   containsWorkflowPlaceholder,
   flattenHeaders,
   frameUntrustedPayload,
@@ -22,6 +24,24 @@ const BODY = Buffer.from('{"action":"opened"}', "utf8");
 function sign(secret: string, body: Buffer): string {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 }
+
+describe("assertNotHiddenCopy", () => {
+  it("refuses to save a webhook whose real token the sender never saw", () => {
+    expect(() => assertNotHiddenCopy({ kind: "webhook", token: HIDDEN_WEBHOOK_TOKEN })).toThrow(
+      /Reload/,
+    );
+  });
+
+  it("lets a real token, an empty one and a timed trigger through", () => {
+    for (const trigger of [
+      { kind: "webhook", token: "0123456789abcdef" },
+      { kind: "webhook", token: "" },
+      { kind: "manual" },
+    ]) {
+      expect(() => assertNotHiddenCopy(trigger)).not.toThrow();
+    }
+  });
+});
 
 describe("verifyWebhookSignature", () => {
   it("accepts a valid sha256 HMAC with or without the prefix", () => {

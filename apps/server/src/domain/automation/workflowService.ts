@@ -28,7 +28,12 @@ import type {
   WorkflowServicePort,
 } from "./automationPorts.js";
 import { isDue } from "./scheduleClock.js";
-import { WebhookPolicy, frameUntrustedPayload, sanitizeWebhookHeaders } from "./webhookPolicy.js";
+import {
+  WebhookPolicy,
+  assertNotHiddenCopy,
+  frameUntrustedPayload,
+  sanitizeWebhookHeaders,
+} from "./webhookPolicy.js";
 import { WorkflowRunner } from "./workflowRunner.js";
 import {
   compareText,
@@ -113,6 +118,7 @@ export class WorkflowService implements WorkflowServicePort {
     const existing = input.id === undefined ? null : this.store.getWorkflow(input.id);
     const now = this.clock();
     const rawTriggers: WorkflowTriggerInput[] = input.triggers ?? [{ kind: "manual" }];
+    rawTriggers.forEach(assertNotHiddenCopy);
     const filledTriggers = rawTriggers.map(fillWebhookToken);
     const base = WorkflowDefinitionSchema.parse({
       id: existing?.id ?? input.id ?? this.newId(),

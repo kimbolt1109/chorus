@@ -24,6 +24,7 @@ import {
 import type { StreamFrame, StreamHub, StreamSink } from "@/domain/streams/streamHub.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { hideFrameSecrets } from "./automationSecrets.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
 
 const WS_READY_STATE_OPEN = 1;
@@ -47,6 +48,8 @@ export interface WsSessionDeps {
   liveOutput: LiveOutputHub;
   /** Who opened the socket: a paired device and its permissions, or the host. */
   caller?: RpcCallerContext;
+  /** Asked on every frame whether that caller may write; only the host, when this is left out. */
+  mayWrite?: () => boolean;
   logger?: Logger;
   heartbeatIntervalMs?: number;
   maxPending?: number;
@@ -126,6 +129,8 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
   const maxPending = deps.maxPending ?? SUBSCRIBER_MAX_PENDING;
   const maxBufferedBytes = deps.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
   const isAuthorized = deps.isAuthorized ?? (() => true);
+  const isHost = deps.caller === undefined || deps.caller.deviceId === null;
+  const mayWrite = deps.mayWrite ?? (() => isHost);
   const subscriptions = new Map<number, () => void>();
   let disposed = false;
 
@@ -189,7 +194,8 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
           sendControl({ t: "subend", sub: subId, reason: "overflow" });
           throw OVERFLOW_SIGNAL;
         }
-        const wire = mapStreamFrame(subId, frame);
+        const hide = streamKey === "automation" && !mayWrite();
+        const wire = mapStreamFrame(subId, hide ? hideFrameSecrets(frame) : frame);
         pending += 1;
         try {
           socket.send(JSON.stringify(wire), () => {

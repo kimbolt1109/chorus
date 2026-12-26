@@ -309,7 +309,8 @@ function isUnattendedSafe(mode: PermissionMode): boolean {
   return clampPermissionMode(mode, HIGHEST_UNATTENDED_MODE) === mode;
 }
 
-function mayWrite(caller: RpcCallerContext, deps: RpcAccessDeps): boolean {
+/** Whether this caller may change this computer, and so may see what would let it. */
+export function mayWrite(caller: RpcCallerContext, deps: Pick<RpcAccessDeps, "auth">): boolean {
   // Read on every call, so toggling the permission applies without a reconnect.
   return (
     caller.deviceId === null || deps.auth.getDevicePermissions(caller.deviceId).filesystemWrite
