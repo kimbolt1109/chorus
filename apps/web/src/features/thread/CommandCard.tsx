@@ -1,4 +1,4 @@
-import type { TurnItem } from "@chorus/core";
+import { OUTPUT_TAIL_CHARS, type TurnItem } from "@chorus/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/ui/controls/Button";
@@ -9,6 +9,9 @@ import { useFollowStream } from "./useFollowStream";
 import { useLiveOutput } from "./useLiveOutput";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 import { relativeToRoot } from "./workspacePaths";
+
+/** A page with more text than this in one block takes long to lay out, so the rest is on request. */
+const WINDOW_CHARS = 32_768;
 
 type CommandItem = Extract<TurnItem, { type: "command" }>;
 
@@ -33,8 +36,10 @@ export function CommandCard({
   const running = item.status === "running";
   const liveOutput = useLiveOutput(threadId, item.id, running);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [showAll, setShowAll] = useState(false);
   const outRef = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
+  const watched = useRef(running);
 
   useEffect(() => {
     if (!running) return;
@@ -49,16 +54,21 @@ export function CommandCard({
     ? (liveOutput ?? item.outputPreview ?? "")
     : (item.outputPreview ?? liveOutput ?? "");
 
+  const windowed = !showAll && displayedOutput.length > WINDOW_CHARS;
+  const cut =
+    displayedOutput === item.outputPreview
+      ? item.outputTruncated
+      : displayedOutput.length >= OUTPUT_TAIL_CHARS;
+
+  // Reading the height lays the page out, so commands that were over before they were shown skip it.
   const follow = useFollowStream();
   useLayoutEffect(() => {
-    if (running) follow();
-  }, [follow, running, displayedOutput]);
-
-  useEffect(() => {
+    if (running) watched.current = true;
+    if (!watched.current) return;
     const element = outRef.current;
-    if (element === null || !followRef.current) return;
-    element.scrollTop = element.scrollHeight;
-  }, [displayedOutput]);
+    if (element !== null && followRef.current) element.scrollTop = element.scrollHeight;
+    if (running) follow();
+  }, [follow, running, displayedOutput, windowed]);
 
   function onOutputScroll() {
     const element = outRef.current;
@@ -68,7 +78,6 @@ export function CommandCard({
 
   const failed = item.status === "failed" || item.status === "declined";
   const hasBody = displayedOutput !== "" || running;
-  const cut = item.outputTruncated && displayedOutput === item.outputPreview;
 
   return (
     <details
@@ -112,14 +121,23 @@ export function CommandCard({
               Stop command
             </Button>
           )}
-          {cut && <CutNote />}
+          {windowed ? (
+            <div className="cmdcard__window">
+              <span className="tool__cut">Showing the last 32 KB</span>
+              <Button variant="ghost" className="btn--chip" onClick={() => setShowAll(true)}>
+                Show all
+              </Button>
+            </div>
+          ) : (
+            cut && <CutNote />
+          )}
           <pre
             ref={outRef}
             className="cmdcard__out"
             aria-label="Command output"
             onScroll={onOutputScroll}
           >
-            {displayedOutput}
+            {windowed ? displayedOutput.slice(-WINDOW_CHARS) : displayedOutput}
             {running && <span className="caret" aria-hidden="true" />}
           </pre>
         </div>

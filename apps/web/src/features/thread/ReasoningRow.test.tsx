@@ -1,6 +1,6 @@
 import type { TurnItem } from "@chorus/core";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RpcContext } from "@/features/sync/useRpc";
 import type { RpcClient, SubscriptionHandlers } from "@/lib/rpc/createRpcClient";
@@ -8,7 +8,14 @@ import type { RpcClient, SubscriptionHandlers } from "@/lib/rpc/createRpcClient"
 import { TranscriptItem } from "./TranscriptItem";
 import { FollowStreamContext } from "./useFollowStream";
 
-afterEach(cleanup);
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const running: Extract<TurnItem, { type: "reasoning" }> = {
   id: "r1",
@@ -33,7 +40,12 @@ function fakeRpc() {
     value: { client, stores: {} as never },
     topics,
     closed: () => closed,
-    send: (mode: "replace" | "append", text: string) => act(() => output?.(mode, text)),
+    /** One piece of the stream, and the tenth of a second in which it is drawn. */
+    send: (mode: "replace" | "append", text: string) =>
+      act(() => {
+        output?.(mode, text);
+        vi.advanceTimersByTime(100);
+      }),
   };
 }
 

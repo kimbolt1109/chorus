@@ -1,7 +1,10 @@
-import { appendTail } from "@chorus/core";
+import { appendTail, OUTPUT_TAIL_CHARS } from "@chorus/core";
 import { useContext, useEffect, useState } from "react";
 
 import { RpcContext } from "@/features/sync/useRpc";
+
+/** A chatty command sends far more pieces than anyone can read; they are drawn at most this often. */
+const DRAW_EVERY_MS = 100;
 
 /**
  * The text a running command or thought is streaming, or null before its first chunk. The server
@@ -19,6 +22,18 @@ export function useLiveOutput(
   useEffect(() => {
     if (!running || !threadId || !rpc) return;
     let active = true;
+    let kept = "";
+    let arrived = "";
+    let timer: number | undefined;
+
+    function draw() {
+      window.clearTimeout(timer);
+      timer = undefined;
+      kept = appendTail(kept, arrived);
+      arrived = "";
+      setLiveOutput(kept);
+    }
+
     const unsubscribe = rpc.client.subscribe(
       { kind: "output", threadId, itemId },
       {
@@ -28,13 +43,20 @@ export function useLiveOutput(
         ended: () => undefined,
         output: (mode, text) => {
           if (!active) return;
-          setLiveOutput((current) => appendTail(mode === "replace" ? "" : (current ?? ""), text));
+          if (mode === "replace") {
+            kept = "";
+            arrived = "";
+          }
+          arrived += text;
+          if (arrived.length > OUTPUT_TAIL_CHARS) arrived = appendTail("", arrived);
+          timer ??= window.setTimeout(draw, DRAW_EVERY_MS);
         },
       },
     );
     return () => {
       active = false;
       unsubscribe();
+      if (timer !== undefined) draw();
     };
   }, [rpc, running, threadId, itemId]);
 

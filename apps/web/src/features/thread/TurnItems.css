@@ -175,6 +175,13 @@ summary.tool__row:hover {
   overflow-wrap: anywhere;
 }
 
+.cmdcard__window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .cmdcard__stop {
   justify-self: start;
 }
