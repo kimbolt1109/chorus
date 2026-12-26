@@ -1,13 +1,14 @@
-import type {
-  Council,
-  CouncilAnswerRecord,
-  CouncilCritiqueRecord,
-  CouncilFormat,
-  CouncilSeat,
-  CouncilStatus,
-  CouncilVerificationRecord,
-  ModelRef,
-  ProviderEntry,
+import {
+  decidedRound,
+  type Council,
+  type CouncilAnswerRecord,
+  type CouncilCritiqueRecord,
+  type CouncilFormat,
+  type CouncilSeat,
+  type CouncilStatus,
+  type CouncilVerificationRecord,
+  type ModelRef,
+  type ProviderEntry,
 } from "@chorus/core";
 
 /** How often a running council is read again. */
@@ -233,13 +234,13 @@ export function latestVerification(council: Council): CouncilVerificationRecord 
  * be the latest one. A council still working, a follow-up included, is read as it stands.
  */
 export function asDecided(council: Council): Council {
-  const round = council.status === "decided" ? council.decision?.round : undefined;
-  if (round === undefined) return council;
+  const round = decidedRound(council);
+  if (round === null) return council;
   return {
     ...council,
     answers: council.answers.filter((answer) => answer.round <= round),
-    critiques: council.critiques.filter((critique) => critique.round <= round),
-    // Only that round's own verdict: one nobody could check has none.
+    // Only that round's own rankings and verdict: one nobody could check has none.
+    critiques: council.critiques.filter((critique) => critique.round === round),
     verifications: council.verifications.filter((verification) => verification.round === round),
   };
 }

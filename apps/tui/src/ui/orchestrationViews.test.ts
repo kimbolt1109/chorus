@@ -289,6 +289,89 @@ describe("orchestrationViews", () => {
     expect(verifierLine(unchecked)).toBeUndefined();
   });
 
+  it("shows each seat's position and the ranking as of the round the chair decided on", () => {
+    const at = "2026-12-09T00:00:00.000Z";
+    const seat = (label: string) => ({
+      seatId: `s-${label}`,
+      label,
+      role: "voice" as const,
+      model: { profileId: "claude", model: "m" },
+      lens: null,
+      threadId: null,
+      status: "done" as const,
+      absentReason: null,
+    });
+    const answer = (label: string, round: number) => ({
+      seatId: `s-${label}`,
+      label,
+      round,
+      rawText: "...",
+      block: { position: `${label} in round ${round}`, confidence: "high" as const, keyPoints: [] },
+      at,
+    });
+    const critique = (label: string, round: number, ranking: string[]) => ({
+      seatId: `s-${label}`,
+      label,
+      round,
+      rawText: "...",
+      block: { ranking, notes: [], changedPosition: false, revisedPosition: null },
+      at,
+    });
+    const council: Council = {
+      id: "c-3",
+      projectId: null,
+      groupId: null,
+      question: "WAL?",
+      context: null,
+      format: "fugu",
+      status: "decided",
+      round: 2,
+      maxVerificationRounds: 2,
+      seats: [seat("A"), seat("B"), seat("C")],
+      plan: null,
+      answers: ["A", "B", "C"].flatMap((label) => [answer(label, 1), answer(label, 2)]),
+      critiques: [
+        critique("A", 1, ["C", "B"]),
+        critique("B", 1, ["C", "A"]),
+        critique("C", 1, ["B", "A"]),
+        critique("A", 2, ["B", "C"]),
+        critique("B", 2, ["A", "C"]),
+        critique("C", 2, ["A", "B"]),
+      ],
+      verifications: [],
+      decision: {
+        seatId: "s-chair",
+        round: 1,
+        rawText: "...",
+        block: {
+          recommendation: "Enable WAL",
+          reasons: [],
+          agreement: "majority",
+          dissent: [],
+          confidence: "medium",
+          openQuestions: [],
+          nextSteps: [],
+        },
+        fallbackChair: false,
+        at,
+      },
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const shownAs = (shown: Council) =>
+      stripAnsi(
+        renderCouncilView({ ...sampleState(), council: shown }, { width: 120, noColor: true }),
+      );
+
+    expect(shownAs(council)).toContain("A in round 1");
+    expect(shownAs(council)).not.toContain("in round 2");
+    expect(shownAs(council)).toContain("Cross-Check Ranking: C > B > A");
+    const running = { ...council, status: "answering" as const };
+    expect(shownAs(running)).toContain("A in round 2");
+    expect(shownAs(running)).toContain("Cross-Check Ranking: A > B > C");
+  });
+
   it("says GrokBot is off instead of listing layers when the server reports it off", () => {
     const base = sampleState();
     const off: OrchestrationTopologySnapshot = {

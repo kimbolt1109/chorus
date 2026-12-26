@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
+  decidedRound,
   extractGatewayPrompt,
   OpenAiChatRequestSchema,
   resolveGatewayModel,
@@ -379,17 +380,18 @@ async function handleStreamingCompletion(
 }
 
 export function buildUrielMeta(council: Council): NonNullable<OpenAiChatResponse["uriel_meta"]> {
-  const latestVerification =
-    council.verifications.length > 0
-      ? council.verifications[council.verifications.length - 1]
-      : undefined;
+  const round = decidedRound(council);
+  const verification =
+    round === null
+      ? council.verifications.at(-1)
+      : council.verifications.find((entry) => entry.round === round);
   return {
     councilId: council.id,
     format: council.format,
     agreement: council.decision?.block.agreement ?? null,
     confidence: council.decision?.block.confidence ?? null,
     voicesParticipated: new Set(council.answers.map((answer) => answer.seatId)).size,
-    verificationPassed: latestVerification?.block.passed ?? null,
+    verificationPassed: verification?.block.passed ?? null,
   };
 }
 

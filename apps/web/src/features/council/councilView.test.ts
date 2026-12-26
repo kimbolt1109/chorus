@@ -283,6 +283,19 @@ describe("a council decided on an earlier round", () => {
     expect(decisionChips(unchecked)?.verification).toBeNull();
   });
 
+  it("shows no ranking from another round when its own was never cross-checked", () => {
+    const council = earlierRoundFixture();
+    const { decision } = council;
+    if (decision === null) throw new Error("No decision");
+    const unranked = {
+      ...council,
+      decision: { ...decision, round: 2 },
+      critiques: council.critiques.filter((critique) => critique.round === 1),
+    };
+
+    expect(latestCritiques(asDecided(unranked))).toEqual([]);
+  });
+
   it("stays on the latest round while a follow-up runs", () => {
     const running = { ...earlierRoundFixture(), status: "answering" as const };
     expect(asDecided(running)).toBe(running);

@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import {
+  CouncilSchema,
   OpenAiChatResponseSchema,
   OpenAiModelDescriptorSchema,
   type Group,
@@ -9,7 +10,7 @@ import {
 } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { handleOpenAiGatewayRequest } from "@/api/openaiGatewayRoute.js";
+import { buildUrielMeta, handleOpenAiGatewayRequest } from "@/api/openaiGatewayRoute.js";
 import type { AuthServicePort } from "@/domain/auth/authPort.js";
 import type {
   CouncilModelResolver,
@@ -480,5 +481,47 @@ describe("openaiGatewayRoute", () => {
     expect(failParsed.uriel_meta?.agreement).toBeNull();
     expect(failParsed.uriel_meta?.confidence).toBeNull();
     expect(failParsed.uriel_meta?.voicesParticipated).toBe(0);
+  });
+});
+
+describe("buildUrielMeta", () => {
+  const verdict = (round: number, passed: boolean) => ({
+    seatId: "s-v",
+    round,
+    rawText: "",
+    block: { passed, winningLabel: "A", score: 50, checks: [], requiredFixes: [] },
+    at: "2026-12-09T00:00:00.000Z",
+  });
+  const councilDecidedOn = (round: number, verifications: ReturnType<typeof verdict>[]) =>
+    CouncilSchema.parse({
+      id: "c-1",
+      projectId: null,
+      question: "WAL?",
+      format: "fugu",
+      status: "decided",
+      round: 2,
+      seats: [],
+      verifications,
+      decision: {
+        seatId: "s-chair",
+        round,
+        rawText: "",
+        block: { recommendation: "Yes", agreement: "unanimous", confidence: "high" },
+        at: "2026-12-09T00:00:00.000Z",
+      },
+      createdAt: "2026-12-09T00:00:00.000Z",
+      updatedAt: "2026-12-09T00:00:00.000Z",
+    });
+
+  it("reports the verdict on the round the chair decided on", () => {
+    const council = councilDecidedOn(1, [verdict(1, true), verdict(2, false)]);
+
+    expect(buildUrielMeta(council).verificationPassed).toBe(true);
+  });
+
+  it("reports none when that round was never checked", () => {
+    const council = councilDecidedOn(2, [verdict(1, false)]);
+
+    expect(buildUrielMeta(council).verificationPassed).toBeNull();
   });
 });

@@ -90,7 +90,7 @@ export function CrossCheck({
   council: Council;
   providers: readonly ProviderEntry[];
 }) {
-  const critiques = latestCritiques(council);
+  const critiques = latestCritiques(asDecided(council));
   if (critiques.length === 0) return null;
   return (
     <section className="council-section" aria-labelledby="council-cross-h">
@@ -135,11 +135,12 @@ export function Verification({
   providers: readonly ProviderEntry[];
 }) {
   const verifier = council.seats.find((seat) => seat.role === "verifier");
-  const record = latestVerification(council);
+  const read = asDecided(council);
+  const record = latestVerification(read);
   const checking = council.status === "verifying" && record?.round !== council.round;
   if (verifier === undefined || (record === null && !checking)) return null;
   const shown = checking ? null : record;
-  const leading = leadingLabel(latestCritiques(council));
+  const leading = leadingLabel(latestCritiques(read));
   const planned = council.plan?.acceptanceChecks ?? [];
   const checkCount = shown?.block.checks.length ?? planned.length;
   const subject = shown?.block.winningLabel ?? leading ?? null;

@@ -1,6 +1,7 @@
 import {
   DOT_SPRITES,
   parseCouncilDecisionBlock,
+  decidedRound,
   rankCouncilVoices,
   renderDotSpriteBraille,
   renderDotSpriteInline,
@@ -127,12 +128,15 @@ export function renderCouncilView(state: TuiState, options: ViewRenderOptions = 
       lines.push(truncateText(`Plan: ${council.plan.summary}`, width - 6));
     }
 
+    // A decided council is shown as of the round its chair read, not as of a later one.
+    const decided = decidedRound(council);
+    const shownRound = decided ?? council.round;
     lines.push(styler.bold("Voices & Seats:"));
     for (const seat of council.seats) {
       const spriteId = resolveDotSpriteId(seat.model.profileId, null, seat.model.profileId);
       const sprite = spriteBadge(spriteId, spriteStateForCouncilSeat(seat.status), styler);
       const answer = council.answers.find(
-        (a) => a.seatId === seat.seatId && a.round === council.round,
+        (a) => a.seatId === seat.seatId && a.round === shownRound,
       );
       const lensText = seat.lens ? ` (${seat.lens})` : "";
       const posText = answer !== undefined ? ` — ${answer.block.position}` : ` [${seat.status}]`;
@@ -144,15 +148,13 @@ export function renderCouncilView(state: TuiState, options: ViewRenderOptions = 
       );
     }
 
-    const ranking = rankCouncilVoices(council);
+    const ranking = rankCouncilVoices(council, shownRound);
     if (ranking.length > 0) lines.push(`Cross-Check Ranking: ${ranking.join(" > ")}`);
 
-    // A decided council shows the verdict on the round its chair read, not on a later one.
-    const decidedRound = council.status === "decided" ? council.decision?.round : undefined;
     const verdict =
-      decidedRound === undefined
+      decided === null
         ? council.verifications.at(-1)
-        : council.verifications.find((entry) => entry.round === decidedRound);
+        : council.verifications.find((entry) => entry.round === decided);
     if (verdict !== undefined) {
       lines.push(
         `Verifier: ${verdict.block.passed ? "PASS" : "FAIL"} (${verdict.block.score}/100)`,

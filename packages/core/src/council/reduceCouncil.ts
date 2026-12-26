@@ -114,6 +114,14 @@ export function reduceCouncil(events: readonly CouncilEvent[]): Council | null {
   return state;
 }
 
+/**
+ * The round a decided council is read as of: the one its chair decided on, which need not be the
+ * latest. Null while it is still working, a follow-up included, and when it ended undecided.
+ */
+export function decidedRound(council: Council): number | null {
+  return council.status === "decided" ? (council.decision?.round ?? null) : null;
+}
+
 /** Computes Borda ranking scores across anonymous critiques to find the highest-ranked voice label. */
 export function rankCouncilVoices(council: Council, round = council.round): string[] {
   const scores = new Map<string, number>();

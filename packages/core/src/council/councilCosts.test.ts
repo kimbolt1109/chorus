@@ -4,7 +4,7 @@ import { CouncilSchema, type Council, type CouncilEvent } from "./councilModel.j
 import { buildCrossCheckPrompt, buildVerifierPrompt } from "./councilPrompts.js";
 import { resolveGatewayModel } from "./openaiContract.js";
 import { quoteAnswer, QUOTED_ANSWER_CHARS } from "./quotedAnswer.js";
-import { applyCouncilEvent } from "./reduceCouncil.js";
+import { applyCouncilEvent, decidedRound } from "./reduceCouncil.js";
 
 const at = "2026-12-09T00:00:00.000Z";
 const answerFence = (position: string) =>
@@ -148,5 +148,38 @@ describe("a cut through a character outside the basic plane", () => {
       const quoted = quoteAnswer(lead + "\u{1F600}".repeat(4_000));
       expect(quoted).not.toMatch(/\p{Surrogate}/u);
     }
+  });
+});
+
+describe("decidedRound", () => {
+  const council = CouncilSchema.parse({
+    id: "c-1",
+    projectId: null,
+    question: "Q?",
+    format: "fugu",
+    status: "decided",
+    round: 3,
+    seats: [],
+    decision: {
+      seatId: "s",
+      round: 2,
+      rawText: "",
+      block: { recommendation: "Yes", agreement: "unanimous", confidence: "high" },
+      at,
+    },
+    createdAt: at,
+    updatedAt: at,
+  });
+
+  it("is the chair's round once the council is decided", () => {
+    expect(decidedRound(council)).toBe(2);
+  });
+
+  it.each(["answering", "failed", "cancelled"] as const)("is null while %s", (status) => {
+    expect(decidedRound({ ...council, status })).toBeNull();
+  });
+
+  it("is null without a decision", () => {
+    expect(decidedRound({ ...council, decision: null })).toBeNull();
   });
 });
