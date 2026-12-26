@@ -339,16 +339,20 @@ export class TeamService implements TeamServicePort {
       throw new ConflictError("This run has not failed, so there is nothing to resume");
     }
     const project = this.deps.store.getProject(run.projectId);
+    let hasMergedWork = false;
     this.runLocks.set(run.id, "resuming");
     try {
       // The driver that failed may still be looking after its folders.
       await this.stopDriver(run.id);
-      if (project !== null) await this.integration.assertBranchFree(run, project.path);
+      if (project !== null) {
+        await this.integration.assertBranchFree(run, project.path);
+        hasMergedWork = await this.integration.hasMergedWork(run, project.path);
+      }
     } finally {
       this.runLocks.delete(run.id);
     }
     this.assertRunUnlocked(run.id);
-    const plansAgain = needsNewPlan(run, this.persistence.listTasks(run.id));
+    const plansAgain = needsNewPlan(run, this.persistence.listTasks(run.id), hasMergedWork);
     const resumed = this.persistence.updateRun(run.id, (current) => ({
       ...current,
       status: plansAgain ? "planning" : "running",

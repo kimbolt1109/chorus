@@ -100,6 +100,22 @@ export class TeamIntegration {
     return this.folder.assertBranchFree(run, projectPath);
   }
 
+  /**
+   * Whether the run's branch holds work that can be finished, whatever became of the tasks it came
+   * from: a new plan makes a merged task pending again when it changes it.
+   */
+  async hasMergedWork(run: TeamRun, projectPath: string): Promise<boolean> {
+    const { baseRef, integrationBranch } = run;
+    if (baseRef === null || integrationBranch === null) return false;
+    const { git } = this.deps;
+    // What a helper left unexamined is taken out again.
+    const tip = run.unexaminedFrom ?? integrationBranch;
+    return (
+      (await git.isAncestor(projectPath, baseRef, tip)) &&
+      !(await git.isAncestor(projectPath, tip, baseRef))
+    );
+  }
+
   async abortDanglingMerge(run: TeamRun, projectPath: string): Promise<void> {
     if (run.integrationBranch === null) return;
     await this.turns.discard(run, projectPath);

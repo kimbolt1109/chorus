@@ -13,7 +13,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
-import { asFailed, runFailure } from "./failedRuns.js";
+import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
 import type { TaskClaims } from "./taskClaims.js";
@@ -197,7 +197,8 @@ export class TeamRunDriver {
       });
       if (this.isAborted()) return;
       if (!outcome.ok) {
-        this.planningFailed(`Conductor failed to produce a valid plan: ${outcome.reason}`);
+        const reason = `Conductor failed to produce a valid plan: ${outcome.reason}`;
+        await this.planningFailed(ctx.run, ctx.project, reason);
         return;
       }
       const nextStatus = ctx.run.options.requirePlanApproval ? "awaiting_plan_approval" : "running";
@@ -214,14 +215,17 @@ export class TeamRunDriver {
       );
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
-      if (!this.isAborted()) this.planningFailed(`Planning failed: ${describeError(error)}`);
+      const reason = `Planning failed: ${describeError(error)}`;
+      if (!this.isAborted()) await this.planningFailed(ctx.run, ctx.project, reason);
     }
   }
 
   /** Work that is merged can still be finished, so only a run with none of it fails. */
-  private planningFailed(reason: string): void {
+  private async planningFailed(run: TeamRun, project: Project, reason: string): Promise<void> {
     const { runId, persistence } = this.deps;
-    if (!persistence.listTasks(runId).some((task) => task.status === "merged")) {
+    const hasMergedWork = await this.hasMergedWork(run, project);
+    if (this.isAborted()) return;
+    if (!hasMergedWork) {
       this.failRun(reason);
       return;
     }
@@ -233,6 +237,31 @@ export class TeamRunDriver {
       status: "awaiting_final_approval",
       failure: runFailure(`${why.slice(0, 3000)} ${next}`),
     }));
+  }
+
+  private async hasMergedWork(run: TeamRun, project: Project): Promise<boolean> {
+    try {
+      return await this.deps.integration.hasMergedWork(run, project.path);
+    } catch (error) {
+      this.logger.warn("could not look for merged work", { runId: run.id, error });
+      return this.deps.persistence.listTasks(run.id).some((task) => task.status === "merged");
+    }
+  }
+
+  /** No task of this plan was merged, but what an earlier plan merged can still be finished. */
+  private async endWithoutMerges(run: TeamRun, project: Project, reason: string): Promise<void> {
+    const hasMergedWork = await this.hasMergedWork(run, project);
+    const isStillOver =
+      this.loadActiveContext("running") !== null &&
+      this.deps.persistence.listTasks(run.id).every((task) => DONE_TASK_STATUSES.has(task.status));
+    if (!isStillOver) return;
+    if (hasMergedWork) this.integrate(run.id);
+    else this.failRun(reason);
+  }
+
+  private integrate(runId: string): void {
+    this.deps.persistence.updateRun(runId, (current) => ({ ...current, status: "integrating" }));
+    this.startIntegration();
   }
 
   private async prepareAndKickScheduler(abortDanglingMerge: boolean): Promise<void> {
@@ -375,13 +404,9 @@ export class TeamRunDriver {
         const task = byId.get(action.taskId);
         if (task) this.reviewMerge.dispatchMerge(run, project, task, signal, onSettled);
       } else if (action.type === "start_integration") {
-        this.deps.persistence.updateRun(run.id, (current) => ({
-          ...current,
-          status: "integrating",
-        }));
-        this.startIntegration();
+        this.integrate(run.id);
       } else if (action.type === "fail_run") {
-        this.failRun(action.reason);
+        this.trackPhase(this.endWithoutMerges(run, project, action.reason));
       }
     }
 

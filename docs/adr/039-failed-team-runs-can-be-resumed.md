@@ -20,6 +20,15 @@ removed with what they had not committed.
   has nothing left to do and nothing is merged. Otherwise it goes on: the integration folder and the
   task folders are made again from their branches, and each task is treated as after a restart (ADR
   012). That does not count as one more restart, because the owner asked for it.
+- **What is merged is read from the run's branch,** not from its tasks: a new plan that changes a
+  merged task makes it pending again. This decides whether failed planning goes back to the final
+  gate, whether a resumed run plans again, and whether a plan of which nothing was merged ends in
+  `failed` or, with an earlier plan's work on the branch, at the final gate.
+- **A run works only in the folder Uriel made for it.** Its branch is free while it is failed, so the
+  owner may have it checked out in the project or in a worktree of their own. Resume is then refused
+  before anything changes, and names the folder. When git could not delete all of the old folder, the
+  integration folder is made beside what is left, and a task's leftover is moved aside, because the
+  session of its agent belongs to the path.
 - **A run saved by an older build** has no `failedWhile`. A plan nobody began is then asked for again,
   because it may be one the owner had turned down.
 - **A failing run leaves folders with unsaved files as they are,** with a line in the run that names

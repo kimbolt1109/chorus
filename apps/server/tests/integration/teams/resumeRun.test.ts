@@ -38,6 +38,12 @@ const planned = (id: string, dependsOn: string[] = []) => ({
   dependsOn,
 });
 const verdict = fencedBlock("chorus-verdict", PASS);
+/** Asks for alpha again, so that its task is pending although its work is merged. */
+const CHANGED_ALPHA = fencedBlock("chorus-plan", {
+  summary: "Another plan",
+  risks: [],
+  tasks: [{ ...planned("alpha"), brief: "Write alpha.txt with a title" }],
+});
 
 function writeOwnFile(turn: RecordedTurn): string {
   const id = turn.thread.team!.taskId!;
@@ -48,7 +54,7 @@ function writeOwnFile(turn: RecordedTurn): string {
 interface Roles {
   tasks?: ReturnType<typeof planned>[];
   /** Answers instead of the plan; null lets the plan through. */
-  conductor?: (call: number) => TeamTurnOutcome | null;
+  conductor?: (call: number) => string | TeamTurnOutcome | null;
   worker?: (turn: RecordedTurn) => Reply;
   reviewer?: (turn: RecordedTurn) => Reply;
   options?: Partial<TeamOptions>;
@@ -126,6 +132,52 @@ describe("planning that fails after the owner's feedback", () => {
     await rig.service.finish({ runId: rig.run.id, action: "merge" });
     expect(readIfThere(rig.harness.repo.dir, "alpha.txt")).toBe("alpha\n");
     expect(rig.now()).toMatchObject({ status: "completed", failure: null });
+  });
+
+  it("goes back there too when the owner turned down a plan that changed the merged task", async () => {
+    const rig = await start({
+      conductor: (call) => (call === 2 ? CHANGED_ALPHA : call === 3 ? failed(LIMIT) : null),
+      options: { requirePlanApproval: true },
+    });
+    await rig.reaches("awaiting_plan_approval");
+    await rig.service.approvePlan({ runId: rig.run.id });
+    await rig.reaches("awaiting_final_approval");
+    await rig.service.feedback({ runId: rig.run.id, text: "A new title" });
+    await rig.reaches("awaiting_plan_approval");
+    expect(rig.task("alpha").status).toBe("pending");
+
+    await rig.service.rejectPlan({ runId: rig.run.id, feedback: "Smaller steps" });
+    const after = await rig.harness.waitForRun(rig.run.id, (r) => r.status !== "planning", WAIT);
+
+    expect(after.status).toBe("awaiting_final_approval");
+    expect(after.failure?.message).toContain(LIMIT);
+    await rig.service.finish({ runId: rig.run.id, action: "merge" });
+    expect(readIfThere(rig.harness.repo.dir, "alpha.txt")).toBe("alpha\n");
+  });
+});
+
+describe("a new plan of which nothing is merged", () => {
+  it("still ends at the final gate when an earlier plan's work is merged", async () => {
+    let works = true;
+    const rig = await start({
+      conductor: (call) => (call === 2 ? CHANGED_ALPHA : null),
+      worker: (turn) => (works ? writeOwnFile(turn) : failed("boom")),
+    });
+    await rig.reaches("awaiting_final_approval");
+    works = false;
+    await rig.service.feedback({ runId: rig.run.id, text: "A new title" });
+    await rig.taskIs("alpha", "escalated");
+
+    await rig.service.skipTask({ runId: rig.run.id, taskId: "alpha" });
+    const after = await rig.harness.waitForRun(
+      rig.run.id,
+      (r) => ["failed", "awaiting_final_approval"].includes(r.status),
+      WAIT,
+    );
+
+    expect(after).toMatchObject({ status: "awaiting_final_approval", failure: null });
+    await rig.service.finish({ runId: rig.run.id, action: "merge" });
+    expect(readIfThere(rig.harness.repo.dir, "alpha.txt")).toBe("alpha\n");
   });
 });
 

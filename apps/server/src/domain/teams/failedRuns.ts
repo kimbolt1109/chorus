@@ -17,11 +17,17 @@ export function asFailed(run: TeamRun, reason: string): TeamRun {
   return { ...run, status: "failed", failure: runFailure(reason), failedWhile: run.status };
 }
 
-/** Whether resuming a failed run starts with planning; otherwise it goes on with its plan. */
-export function needsNewPlan(run: TeamRun, tasks: readonly TeamTask[]): boolean {
+/**
+ * Whether resuming a failed run starts with planning; otherwise it goes on with its plan.
+ * `hasMergedWork` is about the run's branch: a task that a new plan changed is not `merged` any more.
+ */
+export function needsNewPlan(
+  run: TeamRun,
+  tasks: readonly TeamTask[],
+  hasMergedWork: boolean,
+): boolean {
   if (run.plan === null || run.failedWhile === "planning") return true;
-  const merged = tasks.some((task) => task.status === "merged");
-  if (!merged && tasks.every((task) => DONE_TASK_STATUSES.has(task.status))) return true;
+  if (!hasMergedWork && tasks.every((task) => DONE_TASK_STATUSES.has(task.status))) return true;
   // An older build did not note it, and a plan nobody began may be one the owner turned down.
   return (
     run.failedWhile === undefined && tasks.every((task) => UNSTARTED_TASK_STATUSES.has(task.status))
