@@ -6,7 +6,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aWorkflow, aWorkflowRun } from "@tests/support/entities.js";
 
 import { pendingStepState } from "./workflowRuns.js";
-import { commandEnv, executeStep, type StepInput } from "./workflowSteps.js";
+import { commandEnv, executeStep, templateContext, type StepInput } from "./workflowSteps.js";
 
 function commandStep(command: string): Extract<WorkflowStep, { kind: "command" }> {
   return {
@@ -140,5 +140,18 @@ describe("commandEnv", () => {
       CHORUS_PREV_OUTPUT: "OK",
       CHORUS_STEP_LIST_OUTPUT: "OK",
     });
+  });
+
+  it("passes on only the output of steps that completed", () => {
+    const run = aWorkflowRun({
+      stepIndex: 1,
+      stepStates: [
+        { ...pendingStepState("broken"), status: "failed", output: "stack trace" },
+        { ...pendingStepState("again"), status: "retrying", output: "first try" },
+      ],
+    });
+
+    expect(commandEnv(run)).toEqual({ CHORUS_WORKFLOW_RUN_ID: run.id });
+    expect(templateContext(run)).toMatchObject({ prevOutput: null, stepOutputs: {} });
   });
 });

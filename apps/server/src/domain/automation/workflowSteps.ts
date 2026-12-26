@@ -4,6 +4,7 @@ import type {
   WorkflowDefinition,
   WorkflowRun,
   WorkflowStep,
+  WorkflowStepState,
 } from "@chorus/core";
 
 import type { CheckCommandRunner, CheckRunResult } from "@/domain/teams/teamPorts.js";
@@ -23,8 +24,8 @@ const COMMAND_ENV_TOTAL_MAX = 28 * 1024;
 /** What running one step left behind; the runner writes each of these to the store. */
 export type StepResult =
   | { kind: "completed"; output: string; threadId: string | null }
-  | { kind: "retrying"; failure: Failure; delayMinutes: number }
-  | { kind: "failed"; failure: Failure }
+  | { kind: "retrying"; failure: Failure; output: string; delayMinutes: number }
+  | { kind: "failed"; failure: Failure; output: string | null }
   | { kind: "awaiting_human"; question: HumanQuestion }
   | { kind: "paused"; failure: Failure; threadId: string | null };
 
@@ -63,10 +64,10 @@ async function runCommandStep(input: StepInput): Promise<StepResult> {
   if (input.step.kind !== "command") throw new Error("unreachable");
   const step = input.step;
   if (containsWorkflowPlaceholder(step.command)) {
-    return { kind: "failed", failure: failureNote(placeholderNote(input.platform)) };
+    return { kind: "failed", failure: failureNote(placeholderNote(input.platform)), output: null };
   }
   const problem = commandStepProblem(step.command, input.platform);
-  if (problem !== null) return { kind: "failed", failure: failureNote(problem) };
+  if (problem !== null) return { kind: "failed", failure: failureNote(problem), output: null };
   const result = await input.checkRunner.run(input.cwd, step.command, {
     signal: input.signal,
     timeoutMs: step.timeoutMs,
@@ -80,8 +81,8 @@ async function runCommandStep(input: StepInput): Promise<StepResult> {
     return { kind: "paused", failure: failureNote("Interrupted"), threadId: null };
   const failure = commandFailure(step.command, result, step.timeoutMs);
   const delayMinutes = step.retryDelaysMinutes[input.attempts - 1];
-  if (delayMinutes === undefined) return { kind: "failed", failure };
-  return { kind: "retrying", failure, delayMinutes };
+  if (delayMinutes === undefined) return { kind: "failed", failure, output: result.tail };
+  return { kind: "retrying", failure, output: result.tail, delayMinutes };
 }
 
 async function runAgentStep(input: StepInput, index: number): Promise<StepResult> {
@@ -156,17 +157,22 @@ function runApprovalStep(input: StepInput): StepResult {
   return { kind: "awaiting_human", question };
 }
 
+/** What a step hands to later steps. A step that failed keeps its output only for the owner. */
+function passedOutput(state: WorkflowStepState | undefined): string | null {
+  return state?.status === "completed" ? state.output : null;
+}
+
 /** Everything a step template may interpolate from the run's checkpointed state. */
 export function templateContext(run: WorkflowRun): TemplateContext {
   const outputs: Record<string, string> = {};
   for (const state of run.stepStates) {
-    if (state.output !== null) outputs[state.stepId] = state.output;
+    const output = passedOutput(state);
+    if (output !== null) outputs[state.stepId] = output;
   }
-  const previous = run.stepStates[run.stepIndex - 1];
   const headers = Object.keys(run.headers).length > 0 ? run.headers : null;
   return {
     input: run.input,
-    prevOutput: previous?.output ?? null,
+    prevOutput: passedOutput(run.stepStates[run.stepIndex - 1]),
     stepOutputs: outputs,
     headers,
     // The run stores the framed payload, so {{body}} is always delimited untrusted data.
@@ -191,14 +197,13 @@ export function commandEnv(run: WorkflowRun): Record<string, string> {
     remaining -= key.length + clipped.length;
   };
   if (run.input !== "") setBounded("CHORUS_INPUT", run.input);
-  const previous = run.stepStates[run.stepIndex - 1];
-  if (previous?.output !== null && previous?.output !== undefined) {
-    setBounded("CHORUS_PREV_OUTPUT", previous.output);
-  }
+  const previous = passedOutput(run.stepStates[run.stepIndex - 1]);
+  if (previous !== null) setBounded("CHORUS_PREV_OUTPUT", previous);
   for (const state of run.stepStates) {
-    if (state.output === null) continue;
+    const output = passedOutput(state);
+    if (output === null) continue;
     const safeId = state.stepId.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
-    if (safeId !== "") setBounded(`CHORUS_STEP_${safeId}_OUTPUT`, state.output);
+    if (safeId !== "") setBounded(`CHORUS_STEP_${safeId}_OUTPUT`, output);
   }
   return env;
 }

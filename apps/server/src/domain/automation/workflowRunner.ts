@@ -100,7 +100,7 @@ export class WorkflowRunner {
     void this.threads.interrupt({ threadId: state.threadId }).catch(() => ({ ok: true as const }));
   }
 
-  fail(runId: string, failure: Failure): void {
+  fail(runId: string, failure: Failure, output: string | null = null): void {
     const run = this.store.getWorkflowRun(runId);
     if (run === null) return;
     this.clearTimer(runId);
@@ -110,7 +110,7 @@ export class WorkflowRunner {
       failure,
       stepStates: current.stepStates.map((state, index) =>
         index === current.stepIndex && !isTerminalStep(state.status)
-          ? { ...state, status: "failed", failure, endedAt: this.clock() }
+          ? { ...state, status: "failed", failure, output, endedAt: this.clock() }
           : state,
       ),
     }));
@@ -279,6 +279,7 @@ export class WorkflowRunner {
       attempts,
       startedAt: state.startedAt ?? this.clock(),
       failure: null,
+      output: null,
       nextRetryAt: null,
     });
     const result = await executeStep(
@@ -357,12 +358,13 @@ export class WorkflowRunner {
           status: "retrying",
           nextRetryAt,
           failure: result.failure,
+          output: result.output,
         });
         this.armRetry(run.id, result.delayMinutes * 60_000);
         return true;
       }
       case "failed":
-        this.fail(run.id, result.failure);
+        this.fail(run.id, result.failure, result.output);
         return true;
       case "awaiting_human":
         this.human.open(run, result.question);

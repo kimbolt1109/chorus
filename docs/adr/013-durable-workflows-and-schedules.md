@@ -155,6 +155,10 @@ the ones above differ, this section is current.
   never sent. At the next start its delivery changes from `started` to `failed` with a note, and
   the server sends `delivery.added` again with the same id. The reducer in `@chorus/core` replaces
   the entry; a client from before this change ignores it, as it ignored any known id.
+- **A command step that does not pass keeps the end of its output** in its step state, also while it
+  waits for a retry. Later steps never see it: `CHORUS_PREV_OUTPUT`, the step output variables and
+  the prompt placeholders carry the output of completed steps only. NUL characters are left out of
+  the environment, because a process with one in its environment does not start.
 
 ## Consequences
 

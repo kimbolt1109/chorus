@@ -98,6 +98,7 @@ export const WorkflowStepStateSchema = z.object({
   attempts: z.number().int().nonnegative(),
   threadId: z.string().nullable(),
   questionId: z.string().nullable(),
+  /** What the step produced; for a command that failed or retries, the end of what it printed. */
   output: z.string().nullable(),
   nextRetryAt: isoTime.nullable(),
   failure: FailureSchema.nullable(),
