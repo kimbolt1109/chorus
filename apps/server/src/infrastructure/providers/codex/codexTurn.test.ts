@@ -1,9 +1,23 @@
 import type { AdapterEvent } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { compactionNotice } from "@/infrastructure/providers/compactionNotice.js";
 import { depsStub } from "@tests/support/adapterDepsStub.js";
 
 import { CodexTurn } from "./codexTurn.js";
+
+it("shows one notice when Codex has shortened the conversation", () => {
+  const events: AdapterEvent[] = [];
+  const turn = new CodexTurn(depsStub(), (event) => events.push(event), "low");
+  const item = { type: "contextCompaction", id: "c1", startedAtMs: 1, completedAtMs: null };
+
+  expect(turn.update("item/started", { item })).toBe(true);
+  expect(events).toEqual([]);
+  expect(turn.update("item/completed", { item: { ...item, completedAtMs: 2 } })).toBe(true);
+  turn.settle("completed");
+
+  expect(events).toEqual([{ type: "item.updated", item: compactionNotice("c1") }]);
+});
 
 describe("a Codex error during a turn", () => {
   function report(willRetry: boolean) {

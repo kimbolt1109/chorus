@@ -1,6 +1,8 @@
 import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
+import { compactionNotice } from "@/infrastructure/providers/compactionNotice.js";
+
 import { patchChanges } from "./codexPatch.js";
 
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" | "todo_list" }>;
@@ -63,7 +65,6 @@ const toolKinds = {
   enteredReviewMode: "other",
   exitedReviewMode: "other",
   hookPrompt: "other",
-  contextCompaction: "other",
 } as const;
 
 export function itemSnapshot(
@@ -210,6 +211,10 @@ export class CodexItems {
         const raw = itemFrame.safeParse(params.item).data;
         if (raw === undefined) return false;
         const { id } = raw;
+        if (raw.type === "contextCompaction") {
+          if (method === "item/completed") this.put(compactionNotice(id));
+          return true;
+        }
         if (raw.type === "commandExecution") {
           const output = commandOutput(string(raw.aggregatedOutput), this.output.get(id));
           if (output !== undefined) this.output.set(id, output);

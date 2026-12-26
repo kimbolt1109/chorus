@@ -16,6 +16,7 @@ import {
 
 import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { compactionNotice } from "@/infrastructure/providers/compactionNotice.js";
 import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 
@@ -378,6 +379,15 @@ export class ClaudeSession implements ProviderSession {
       case "thinking_tokens":
       case "api_retry":
         this.lifeSigns.note();
+        return true;
+      case "compact_boundary":
+        this.queue.push({
+          type: "item.updated",
+          item: compactionNotice(
+            wireString(frame.uuid) ?? this.deps.newId(),
+            wireString(frame.parent_tool_use_id),
+          ),
+        });
         return true;
       case "permission_denied":
         this.items.decline(frame.tool_use_id);
