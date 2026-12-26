@@ -575,6 +575,88 @@ describe("qwenAdapter", () => {
     expect(JSON.stringify(events)).not.toContain("secret12345");
     await session.close();
   });
+
+  describe("when Qwen no longer has the session", () => {
+    const NOT_FOUND =
+      'Error resuming session: Invalid session identifier "s1".\n  Use --list-sessions to see available sessions.';
+
+    async function openEnding(
+      end: { stderr: string; code: number },
+      when: "at the first message" | "before it",
+    ) {
+      const proc = new FakeCliProcess(() => leave());
+      const leave = () => {
+        proc.stderr = end.stderr;
+        proc.stdinClosed = true;
+        proc.finish(end.code);
+      };
+      const adapter = createQwenAdapter(
+        makeProfile({ binaryPath: "/fake/qwen" }),
+        depsStub({ spawn: () => proc }),
+      );
+      const session = await adapter.open(
+        makeOptions({ resume: { nativeSessionId: "s1", fork: false } }),
+      );
+      if (when === "before it") leave();
+      return session;
+    }
+
+    it("ends the first turn as a lost session", async () => {
+      const session = await openEnding({ stderr: NOT_FOUND, code: 42 }, "at the first message");
+      await session.startTurn({ text: "hello", attachments: [] });
+      const events = await collectEvents(session.events, () => false, 2_000);
+
+      expect(sessionContractViolations(events, { turns: 1 })).toEqual([]);
+      expect(events.find((event) => event.type === "turn.terminal")).toMatchObject({
+        status: "failed",
+        sessionReusable: false,
+        failure: { class: "validation_error", code: "resume_target_not_found" },
+      });
+    });
+
+    it.each(["at once", "after its output was read"])(
+      "refuses the first message as a lost session when the program had left, sent %s",
+      async (sent) => {
+        const session = await openEnding({ stderr: NOT_FOUND, code: 42 }, "before it");
+        if (sent !== "at once") await new Promise((resolve) => setTimeout(resolve, 20));
+        await expect(session.startTurn({ text: "hello", attachments: [] })).rejects.toMatchObject({
+          failure: { code: "resume_target_not_found" },
+        });
+        await session.close();
+        const events = await collectEvents(session.events, () => false, 2_000);
+        expect(events.some((event) => event.type === "turn.terminal")).toBe(false);
+      },
+    );
+
+    it.each([
+      ["another input error", { stderr: "Unknown model: m", code: 42 }],
+      ["a crash", { stderr: "segfault", code: 139 }],
+    ])("keeps %s as it is", async (_name, end) => {
+      const session = await openEnding(end, "at the first message");
+      await session.startTurn({ text: "hello", attachments: [] });
+      const events = await collectEvents(session.events, () => false, 2_000);
+      const terminal = events.find((event) => event.type === "turn.terminal");
+      expect(terminal).toMatchObject({ failure: { class: "transport_error" } });
+      expect(terminal).not.toMatchObject({ failure: { code: "resume_target_not_found" } });
+    });
+
+    it("never calls a session lost that was not resumed", async () => {
+      const proc = new FakeCliProcess(() => {
+        proc.stderr = NOT_FOUND;
+        proc.finish(42);
+      });
+      const adapter = createQwenAdapter(
+        makeProfile({ binaryPath: "/fake/qwen" }),
+        depsStub({ spawn: () => proc }),
+      );
+      const session = await adapter.open(makeOptions());
+      await session.startTurn({ text: "hello", attachments: [] });
+      const events = await collectEvents(session.events, () => false, 2_000);
+      expect(events.find((event) => event.type === "turn.terminal")).toMatchObject({
+        failure: { class: "transport_error" },
+      });
+    });
+  });
 });
 
 async function collectWait(

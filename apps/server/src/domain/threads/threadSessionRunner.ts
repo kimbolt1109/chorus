@@ -17,6 +17,7 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
+import { LOST_SESSION_CODE } from "@/domain/providers/lostSession.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { idleFailure, TurnIdleGuard, turnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
@@ -106,9 +107,6 @@ export interface SessionRunnerDeps {
   onTurnSettled: (runtime: ThreadRuntime) => void;
   providerSessions?: ProviderSessionLedgerPort;
 }
-
-/** The failure code an adapter gives when the CLI no longer has the session it was asked for. */
-const LOST_SESSION = "resume_target_not_found";
 
 /** Resume the CLI's session, start a blank one, or start one that is told the conversation. */
 type SessionStart = "resume" | "blank" | "replay";
@@ -213,36 +211,37 @@ export class ThreadSessionRunner {
         return;
       }
 
-      active.session = session;
-      try {
-        if (!(await this.sendWhenFree(runtime, session, thread, run, active, pending))) {
-          this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
-          return;
-        }
-      } catch (error) {
-        if (
-          reused &&
-          !active.settled &&
-          !active.cancellingStartup &&
-          !(error instanceof ValidationError) &&
-          !(error instanceof UnsupportedError)
-        ) {
+      let reopenable = reused;
+      let replaceable = true;
+      for (;;) {
+        active.session = session;
+        try {
+          if (!(await this.sendWhenFree(runtime, session, thread, run, active, pending))) {
+            this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
+            return;
+          }
+          break;
+        } catch (error) {
+          const lost = replaceable && isLostSession(error);
+          if (active.settled || active.cancellingStartup) throw error;
+          if (!lost && !(reopenable && mayReopenAfter(error))) throw error;
+          reopenable = false;
           // The end of the session being replaced must not end this turn with it.
           active.session = null;
           await this.closeSession(runtime);
+          if (lost) {
+            replaceable = false;
+            this.forgetSession(runtime, thread, run, active);
+          }
           session = await this.openFreshSession(
             runtime,
-            thread,
+            lost ? { ...thread, nativeSessionId: null } : thread,
             run,
             cwd,
             active,
             pending.teamOptions,
+            lost ? "replay" : "resume",
           );
-          active.session = session;
-          if (this.refuseUnsent(runtime, active, pending)) return;
-          await this.sendToSession(runtime, session, thread, run, pending.input);
-        } else {
-          throw error;
         }
       }
 
@@ -489,9 +488,7 @@ export class ThreadSessionRunner {
     try {
       session = await adapter.open(openOptions);
     } catch (error) {
-      if (resume === undefined || classifyRuntimeFailure(error, "").code !== LOST_SESSION) {
-        throw error;
-      }
+      if (resume === undefined || !isLostSession(error)) throw error;
       this.forgetSession(runtime, thread, run, active);
       const gone = { ...thread, nativeSessionId: null };
       return this.openFreshSession(runtime, gone, run, cwd, active, teamOptions, "replay");
@@ -572,7 +569,7 @@ export class ThreadSessionRunner {
         if (event.type === "item.updated" && keepWithItsRun(runtime, active, event.item)) continue;
         const terminal = applyAdapterEvent(ctx, active, event);
         if (terminal !== null && active !== null) {
-          if (active.resumed === true && terminal.failure?.code === LOST_SESSION) {
+          if (active.resumed === true && terminal.failure?.code === LOST_SESSION_CODE) {
             // The CLI did no work, so this turn can start over on a new session.
             active.resumed = false;
             active.session = null;
@@ -743,6 +740,15 @@ export class ThreadSessionRunner {
         : { providerSessions: this.deps.providerSessions }),
     };
   }
+}
+
+function isLostSession(error: unknown): boolean {
+  return classifyRuntimeFailure(error, "").code === LOST_SESSION_CODE;
+}
+
+/** A refusal of what was asked would only be repeated by a new session. */
+function mayReopenAfter(error: unknown): boolean {
+  return !(error instanceof ValidationError) && !(error instanceof UnsupportedError);
 }
 
 export async function interruptLiveSession(session: ProviderSession): Promise<void> {
