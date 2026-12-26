@@ -29,13 +29,14 @@ const EXIT_STATUS_GRACE_MS = 250;
 const SHUTDOWN_GRACE_MS = 1_500;
 const STDERR_TAIL_BYTES = 8192;
 const NON_NATIVE = /\.(?:cmd|bat|ps1|js|cjs|mjs|sh)$/i;
-const LEAN_FEATURES = ["hooks", "apps", "computer_use", "browser_use", "in_app_browser"];
+/** Plugins bring MCP servers of their own, which `config/read` does not name. */
+const LEAN_FEATURES = ["hooks", "plugins", "apps", "computer_use", "browser_use", "in_app_browser"];
 
 type Environment = AdapterDeps["env"];
 type PeerHandlers = Pick<JsonRpcPeerOptions, "onRequest" | "onNotification">;
 interface CodexProcessOptions {
   handlers?: PeerHandlers;
-  /** Start without the owner's hooks, apps and MCP servers. */
+  /** Start without the owner's hooks, plugins, apps and MCP servers. */
   lean?: boolean;
   userMcpNames?: readonly string[];
   requestTimeoutMs?: number;

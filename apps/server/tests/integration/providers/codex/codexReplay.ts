@@ -126,6 +126,8 @@ export function replay(
                     "--disable",
                     "hooks",
                     "--disable",
+                    "plugins",
+                    "--disable",
                     "apps",
                     "--disable",
                     "computer_use",
