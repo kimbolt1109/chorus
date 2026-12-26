@@ -234,6 +234,49 @@ describe("a helper that takes tests away", () => {
     expect(harness.turns.filter((turn) => turn.thread.team?.role === "reviewer")).toEqual([]);
   });
 
+  it("holds a fixer that removes one test from a file it keeps", async () => {
+    const harness = clashing((turn) => {
+      writeFileSync(join(turn.thread.worktree!.path, TEST_FILE), 'it("other", () => {});\n');
+      writeFileSync(join(turn.thread.worktree!.path, "fixed.ok"), "yes\n");
+    });
+    harness.repo.write(TEST_FILE, 'it("works", () => {});\n\nit("other", () => {});\n');
+    harness.repo.commit("add a second test");
+
+    const runId = await runTeam(harness, { requireFinalApproval: false });
+
+    const run = harness.rig.store.getTeamRun(runId)!;
+    expect(run.status).toBe("awaiting_final_approval");
+    expect(run.heldForOwner?.join(" ")).toContain(`removed 1 test from ${TEST_FILE}: works`);
+  });
+
+  it("holds a resolver that skips a test in place of the skip it dropped", async () => {
+    const shared = "tests/shared.test.ts";
+    const flaky = (id: string) => `it.skip("flaky ${id}", () => {});\n`;
+    const side = (id: string) => `${flaky(id)}it("${id}", () => {});\n`;
+    const harness = createTeamHarness({
+      script: (turn) =>
+        reply(turn, [planned("one"), planned("two")], {
+          worker: (current, taskId) =>
+            writeFileSync(join(current.thread.worktree!.path, shared), side(taskId)),
+          resolver: (current) =>
+            writeFileSync(
+              join(current.thread.worktree!.path, shared),
+              `${side("one")}it.skip("two", () => {});\n`,
+            ),
+        }),
+    });
+    harness.repo.write(shared, 'it("base", () => {});\n');
+    harness.repo.commit("add a shared test");
+
+    const runId = await runTeam(harness, { requireFinalApproval: false });
+
+    const run = harness.rig.store.getTeamRun(runId)!;
+    expect(run.status).toBe("awaiting_final_approval");
+    expect(run.heldForOwner?.join(" ")).toContain(
+      `added a skip marker in ${shared}: it.skip("two", () => {});`,
+    );
+  });
+
   it("holds the run and marks the task when a resolver skips a test", async () => {
     const shared = "tests/shared.test.ts";
     const tasks = [planned("one"), planned("two")];
