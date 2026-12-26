@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -66,43 +66,29 @@ export function parseReadyPort(line: string): number | null {
 
 export interface FindServerEntryOptions {
   readonly env: NodeJS.ProcessEnv;
-  readonly cwd?: string;
   readonly exists?: (path: string) => boolean;
   /** Directory of the running module, injected so the search is testable. */
   readonly moduleDir?: string;
 }
 
+/** Where the built server of this client's own checkout is: `apps/server` beside `apps/tui`. */
+export function ownServerEntry(moduleDir = dirname(fileURLToPath(import.meta.url))): string {
+  // The bundle runs from apps/tui/dist, the source from apps/tui/src/bootstrap.
+  const appDir = basename(moduleDir) === "dist" ? join(moduleDir, "..") : join(moduleDir, "../..");
+  return resolve(appDir, "..", "server", "dist", "index.js");
+}
+
 /**
- * Finds the built server next to this client. Checked in order: an explicit path, the current
- * directory and its ancestors (so `uriel` works from anywhere inside a checkout), then the layouts
- * the bundler produces.
+ * Finds the built server: the file `APP_SERVER_ENTRY` names, or the one beside this client. It
+ * never looks in the folder `uriel` was typed in. That can be anybody's repository, and a file in it
+ * would run as the owner.
  */
 export function findServerEntry(options: FindServerEntryOptions): string | null {
-  const { env } = options;
-  const cwd = options.cwd ?? process.cwd();
   const exists = options.exists ?? existsSync;
-  const moduleDir = options.moduleDir ?? dirname(fileURLToPath(import.meta.url));
-
-  const explicit = (env.APP_SERVER_ENTRY ?? "").trim();
-  if (explicit !== "") return exists(explicit) ? explicit : null;
-
-  const candidates: string[] = [];
-  let directory = resolve(cwd);
-  for (let depth = 0; depth < 6; depth++) {
-    candidates.push(join(directory, "apps", "server", "dist", "index.js"));
-    const parent = dirname(directory);
-    if (parent === directory) break;
-    directory = parent;
-  }
-  // Bundled: dist/index.js sits in apps/tui/dist. Source: src/bootstrap/*.ts.
-  candidates.push(join(moduleDir, "..", "..", "server", "dist", "index.js"));
-  candidates.push(join(moduleDir, "..", "..", "..", "server", "dist", "index.js"));
-  candidates.push(join(moduleDir, "..", "..", "..", "..", "apps", "server", "dist", "index.js"));
-
-  for (const candidate of candidates) {
-    if (exists(candidate)) return resolve(candidate);
-  }
-  return null;
+  const explicit = (options.env.APP_SERVER_ENTRY ?? "").trim();
+  const entry = explicit === "" ? ownServerEntry(options.moduleDir) : explicit;
+  if (!exists(entry)) return null;
+  return isAbsolute(entry) ? entry : resolve(entry);
 }
 
 function serverEnv(env: NodeJS.ProcessEnv, sessionToken: string): NodeJS.ProcessEnv {

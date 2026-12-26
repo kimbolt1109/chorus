@@ -348,7 +348,10 @@ export async function runCli(
     const local = await resolveLocalServer(effectiveConfig, deps);
     effectiveConfig = local.config;
     started = local.started;
-    if (local.message !== null) stderr.write(local.message);
+    if (local.message !== null) {
+      stderr.write(local.message);
+      return 1;
+    }
   }
 
   const client = clientFactory({

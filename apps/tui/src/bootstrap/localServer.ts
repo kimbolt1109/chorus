@@ -1,5 +1,10 @@
 import type { TuiConfig } from "@/config.js";
-import { findServerEntry, startServer, type StartedServer } from "./serverProcess.js";
+import {
+  findServerEntry,
+  ownServerEntry,
+  startServer,
+  type StartedServer,
+} from "./serverProcess.js";
 
 export interface LocalServerDeps {
   /** Starts the built server; injected so tests never spawn a process. */
@@ -7,10 +12,7 @@ export interface LocalServerDeps {
     readonly entry: string;
     readonly env: NodeJS.ProcessEnv;
   }) => Promise<StartedServer>;
-  readonly findServerEntryFn?: (options: {
-    readonly env: NodeJS.ProcessEnv;
-    readonly cwd: string;
-  }) => string | null;
+  readonly findServerEntryFn?: (options: { readonly env: NodeJS.ProcessEnv }) => string | null;
   readonly probeServer?: (url: string) => Promise<boolean>;
   readonly cwd?: string;
 }
@@ -51,15 +53,8 @@ export async function resolveLocalServer(
   if (await probe(config.serverUrl)) return { config, started: null, message: null };
 
   const findEntry = deps.findServerEntryFn ?? findServerEntry;
-  const entry = findEntry({ env: config.env, cwd: deps.cwd ?? process.cwd() });
-  if (entry === null) {
-    return {
-      config,
-      started: null,
-      message:
-        "No Uriel server was found. Run `pnpm run build` first, or pass --url/--token for a running server.\n",
-    };
-  }
+  const entry = findEntry({ env: config.env });
+  if (entry === null) return { config, started: null, message: missingServerMessage(config) };
 
   try {
     const started = await (deps.startServerFn ?? startServer)({ entry, env: config.env });
@@ -75,6 +70,19 @@ export async function resolveLocalServer(
       message: `Could not start the Uriel server: ${error instanceof Error ? error.message : String(error)}\n`,
     };
   }
+}
+
+function missingServerMessage(config: TuiConfig): string {
+  if (config.serverEntry !== null) {
+    return `APP_SERVER_ENTRY names a file that does not exist: ${config.serverEntry}\n`;
+  }
+  return [
+    "No Uriel server is running, and there is none to start beside this client.",
+    `Looked for ${ownServerEntry()}`,
+    "Run `pnpm run build` in the Uriel folder, or set APP_SERVER_ENTRY to a built server,",
+    "or pass --url and --token for a server that runs elsewhere.",
+    "",
+  ].join("\n");
 }
 
 /** Waits until a server this process started is gone, and says so when that takes a moment. */

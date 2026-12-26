@@ -402,6 +402,37 @@ describe("the server uriel starts itself", () => {
     expect(cliDeps.readStderr()).toBe("");
   });
 
+  it("says where it looked and what to do when there is no server, instead of an empty screen", async () => {
+    const cliDeps = { ...deps(async () => true), findServerEntryFn: () => null };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toMatch(/server[\\/]dist[\\/]index\.js/);
+    expect(cliDeps.readStderr()).toMatch(/pnpm run build[\s\S]*APP_SERVER_ENTRY[\s\S]*--url/);
+  });
+
+  it("names a wrong APP_SERVER_ENTRY", async () => {
+    const cliDeps = { ...deps(async () => true), findServerEntryFn: () => null };
+    const config = { ...localConfig(), serverEntry: "D:\\gone\\index.js" };
+    await expect(runCli([], config, { ...cliDeps, runWorkbench: async () => {} })).resolves.toBe(1);
+    expect(cliDeps.readStderr()).toBe(
+      "APP_SERVER_ENTRY names a file that does not exist: D:\\gone\\index.js\n",
+    );
+  });
+
+  it("reports a server that would not start, instead of an empty screen", async () => {
+    const cliDeps = {
+      ...deps(async () => true),
+      startServerFn: async () => {
+        throw new Error("port in use");
+      },
+    };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toBe("Could not start the Uriel server: port in use\n");
+  });
+
   it("stops the server when the screen fails, and still reports the failure", async () => {
     const stop = vi.fn(async () => true);
     await expect(

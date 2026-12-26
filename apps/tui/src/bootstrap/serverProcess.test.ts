@@ -32,19 +32,31 @@ describe("findServerEntry", () => {
   it("honours an explicit APP_SERVER_ENTRY", () => {
     const entry = findServerEntry({
       env: { APP_SERVER_ENTRY: "/opt/uriel/server.js" },
-      cwd: "/tmp",
       exists: exists(["/opt/uriel/server.js"]),
     });
     expect(entry).toBe("/opt/uriel/server.js");
   });
 
-  it("finds apps/server/dist/index.js by walking up from the working directory", () => {
+  it("never takes a server from the folder uriel was typed in, or from one above it", () => {
+    const asked: string[] = [];
+    const entry = findServerEntry({
+      env: {},
+      moduleDir: join(resolve("/uriel/apps/tui"), "dist"),
+      exists: (path) => {
+        asked.push(path);
+        return false;
+      },
+    });
+    expect(entry).toBeNull();
+    expect(asked).toEqual([join(resolve("/uriel/apps/server"), "dist", "index.js")]);
+  });
+
+  it("finds the server of its own checkout when it runs from source", () => {
     const expected = join(resolve("/repo/apps/server"), "dist", "index.js");
     const entry = findServerEntry({
       env: {},
-      cwd: join(resolve("/repo/apps/tui"), "src"),
       exists: exists([expected]),
-      moduleDir: resolve("/nowhere"),
+      moduleDir: join(resolve("/repo/apps/tui"), "src", "bootstrap"),
     });
     expect(entry).toBe(expected);
   });
@@ -54,7 +66,6 @@ describe("findServerEntry", () => {
     const expected = join(resolve("/repo/apps/server"), "dist", "index.js");
     const bundled = findServerEntry({
       env: {},
-      cwd: resolve("/tmp"),
       exists: exists([expected]),
       moduleDir,
     });
@@ -62,9 +73,7 @@ describe("findServerEntry", () => {
   });
 
   it("returns null when nothing exists", () => {
-    expect(
-      findServerEntry({ env: {}, cwd: "/nowhere", exists: () => false, moduleDir: "/nowhere" }),
-    ).toBeNull();
+    expect(findServerEntry({ env: {}, exists: () => false, moduleDir: "/nowhere" })).toBeNull();
   });
 });
 
