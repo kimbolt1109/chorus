@@ -640,6 +640,38 @@ describe("qwenAdapter", () => {
       expect(terminal).not.toMatchObject({ failure: { code: "resume_target_not_found" } });
     });
 
+    it("never calls a session lost that has already finished a turn", async () => {
+      const proc = new FakeCliProcess((line) => {
+        if (line.includes("first")) {
+          proc.pushLine(JSON.stringify({ type: "result", subtype: "success", session_id: "s1" }));
+          return;
+        }
+        proc.stderr = NOT_FOUND;
+        proc.finish(42);
+      });
+      const adapter = createQwenAdapter(
+        makeProfile({ binaryPath: "/fake/qwen" }),
+        depsStub({ spawn: () => proc }),
+      );
+      const session = await adapter.open(
+        makeOptions({ resume: { nativeSessionId: "s1", fork: false } }),
+      );
+      const seen: AdapterEvent[] = [];
+      const reading = (async () => {
+        for await (const event of session.events) seen.push(event);
+      })();
+      const ends = () => seen.filter((event) => event.type === "turn.terminal");
+      await session.startTurn({ text: "first", attachments: [] });
+      await collectWait(seen, () => ends().length === 1);
+      await session.startTurn({ text: "second", attachments: [] });
+      await reading;
+
+      expect(ends()).toMatchObject([
+        { status: "completed" },
+        { status: "failed", failure: { class: "transport_error" } },
+      ]);
+    });
+
     it("never calls a session lost that was not resumed", async () => {
       const proc = new FakeCliProcess(() => {
         proc.stderr = NOT_FOUND;

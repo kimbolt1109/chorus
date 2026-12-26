@@ -61,6 +61,17 @@ describe("the turns a session did not take part in", () => {
     expect(past.parentMissing).toBe(true);
   });
 
+  it("knows which of the parent's turns had their files put back", () => {
+    const parent = aThread({ id: "parent", fileRestores: [{ toOrdinal: 2, afterOrdinal: 3 }] });
+    const store = storeWith(
+      [parent],
+      [1, 2, 3, 4].map((ordinal) => run("parent", ordinal)),
+    );
+    const past = pastConversation(store, forkOf(store, parent, child), "now");
+
+    expect([...past.undone]).toEqual(["parent-2", "parent-3"]);
+  });
+
   it("ends when stored threads name each other as parent", () => {
     const a = aThread({ id: "a", parent: { threadId: "b", kind: "fork" } });
     const b = aThread({ id: "b", parent: { threadId: "a", kind: "fork" } });

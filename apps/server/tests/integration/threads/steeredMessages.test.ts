@@ -1,4 +1,10 @@
-import { ConflictError, ProviderError, type Attachment, type ProviderAdapter } from "@chorus/core";
+import {
+  ConflictError,
+  ProviderError,
+  type AdapterEvent,
+  type Attachment,
+  type ProviderAdapter,
+} from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
@@ -50,6 +56,28 @@ const withoutImages = (replay: ProviderAdapter, steer?: () => Promise<void>): Pr
     const plain = session.steer.bind(session);
     session.steer = steer ?? ((input) => plain({ ...input, attachments: [] }));
     return session;
+  },
+});
+
+/** Is still in the middle of a sentence when it asks. */
+const midSentence = (replay: ProviderAdapter): ProviderAdapter => ({
+  profile: replay.profile,
+  capabilities: () => replay.capabilities(),
+  probe: () => replay.probe(),
+  readQuota: () => replay.readQuota(),
+  open: async (options) => {
+    const session = await replay.open(options);
+    const { events } = session;
+    const more = async function* (): AsyncGenerator<AdapterEvent> {
+      for await (const event of events) {
+        if (event.type === "request.opened") {
+          const item = { id: "half", type: "assistant_message", status: "running" } as const;
+          yield { type: "item.updated", item: { ...item, text: "Now I", streaming: true } };
+        }
+        yield event;
+      }
+    };
+    return Object.defineProperty(session, "events", { value: more() });
   },
 });
 
@@ -113,6 +141,22 @@ describe("a message sent into a running turn", () => {
     expect(steered).toMatchObject({ status: "completed", attachments: [SHOT] });
     expect(itemsOf(runId)[0]!.id).toBe(`${runId}:input`);
     expect(rig.store.getRun(runId)!.input).toEqual({ text: "fix the parser", attachments: [] });
+  });
+
+  it("comes after what the agent had begun to say, also when that is not stored yet", async () => {
+    const { rig, send, finish, said } = await hold({
+      adapterFactory: (_profile, replay) => midSentence(replay),
+    });
+    // Holds back text that is not finished until the turn ends.
+    rig.projects.updatePreferences({ patch: { streaming: "turn" } });
+    await send("NOT src/old, use src/new", "steer");
+    expect(said()).toEqual([
+      "user: fix the parser",
+      "agent: I will change src/old.",
+      "agent: Now I",
+      "user: NOT src/old, use src/new",
+    ]);
+    await finish();
   });
 
   it("is told to the next provider, and the first message only once", async () => {

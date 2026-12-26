@@ -34,6 +34,16 @@ const LIMITED: ReplayScenario = {
   ],
 };
 
+const BETA: ReplayScenario = {
+  id: "beta",
+  title: "Adds a file",
+  match: "add beta$",
+  steps: [
+    { type: "file_change", path: "beta.txt", content: "beta\n" },
+    { type: "text", text: "I created beta.txt." },
+  ],
+};
+
 /** Stays in its turn until somebody answers. */
 const ASKS: ReplayScenario = {
   id: "asks",
@@ -182,14 +192,17 @@ describe("what a provider is told of a conversation it did not have", () => {
     });
 
     it("holds the turns of a chat without a project, and says its files stayed behind", async () => {
-      const { start, say, sent, rig } = await open();
+      const { start, say, sent, rig } = await open({ scenarios: [BETA] });
       const parent = await start("claude", RULE, null);
+      await say(parent.id, "add beta");
       const fork = await rig.threads.fork({ threadId: parent.id });
       await say(fork.id, "Which port?");
 
       expect(sent.at(-1)!.resume).toBeUndefined();
       expect(sent.at(-1)!.text).toContain(RULE);
       expect(sent.at(-1)!.text).toContain("files of those turns are not in this folder");
+      expect(sent.at(-1)!.text).toContain("I created beta.txt.");
+      expect(sent.at(-1)!.text).not.toContain("Changed files");
     });
 
     it("holds the parent's turns when the parent's session is gone, and says so truly", async () => {
@@ -229,15 +242,6 @@ describe("what a provider is told of a conversation it did not have", () => {
   });
 
   describe("after the files were put back", () => {
-    const BETA: ReplayScenario = {
-      id: "beta",
-      title: "Adds a file",
-      match: "add beta$",
-      steps: [
-        { type: "file_change", path: "beta.txt", content: "beta\n" },
-        { type: "text", text: "I created beta.txt." },
-      ],
-    };
     const NOTE =
       /^The owner put the files back to their state before turn 2, which began "add beta"\. Commits were not undone\./;
 
@@ -322,6 +326,31 @@ describe("what a provider is told of a conversation it did not have", () => {
           text: "add beta",
           note: "The files were later put back to their state before this turn; commits were not undone.",
         },
+      ]);
+    });
+
+    it("marks every turn after the one the files went back to", async () => {
+      const { start, say, switchTo, sent, rig, itemsOf } = await open({
+        scenarios: [BETA],
+        inGit: true,
+      });
+      const thread = await start("claude", "say hello");
+      const middle = await say(thread.id, "please add beta");
+      const last = await say(thread.id, "remove it and then add beta");
+      await rig.threads.revert({ threadId: thread.id, runId: middle.id });
+      expect(itemsOf(last.id).at(-1)).toMatchObject({ type: "notice" });
+      await switchTo(thread.id, "codex");
+      await say(thread.id, "is beta there?");
+
+      expect(sent.at(-1)!.text).not.toContain("Changed files");
+      const parts = sent.at(-1)!.text.split("\n\n");
+      const json = parts.find((part) => part.startsWith("[{")) ?? "[]";
+      const told = JSON.parse(json) as Array<{ role: string; text: string; note?: string }>;
+      const put = expect.stringContaining("put back") as string;
+      expect(told.filter(({ role }) => role === "user")).toEqual([
+        { role: "user", text: "say hello" },
+        { role: "user", text: "please add beta", note: put },
+        { role: "user", text: "remove it and then add beta", note: put },
       ]);
     });
 

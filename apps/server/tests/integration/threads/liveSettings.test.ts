@@ -7,6 +7,7 @@ import {
 } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
@@ -22,6 +23,32 @@ const REFUSED = new ProviderError({
   retryable: false,
 });
 
+const COUNTED: ReplayScenario = {
+  id: "counted",
+  title: "Says what it used",
+  match: "^first$",
+  steps: [
+    { type: "text", text: "done" },
+    { type: "tokens", inputTokens: 10, outputTokens: 5 },
+  ],
+};
+
+/** Stays in its turn until somebody answers. */
+const ASKS: ReplayScenario = {
+  id: "asks",
+  title: "Asks before it goes on",
+  match: "^ask me$",
+  steps: [
+    {
+      type: "question",
+      title: "Go on?",
+      questions: [
+        { id: "go", prompt: "Go on?", choices: ["yes"], multiSelect: false, allowFreeText: false },
+      ],
+    },
+  ],
+};
+
 describe("a model or mode chosen for a live session", () => {
   const rigs: ThreadTestRig[] = [];
 
@@ -35,6 +62,7 @@ describe("a model or mode chosen for a live session", () => {
     const log: string[] = [];
     let opened: Promise<void> = Promise.resolve();
     const rig = createThreadTestRig({
+      replay: { scenarios: [COUNTED, ASKS] },
       adapterFactory: (_profile, replay) => ({
         profile: replay.profile,
         capabilities: () => replay.capabilities(),
@@ -79,9 +107,23 @@ describe("a model or mode chosen for a live session", () => {
       await rig.waitFor(() => (rig.store.getRun(runId)?.endedAt ?? null) !== null, WAIT_MS);
       return rig.store.getRun(runId)!;
     };
+    /** Does something in the middle of a turn, and then lets the turn end. */
+    const duringTurn = async (act: () => Promise<unknown>) => {
+      const runId = await send("ask me");
+      const asked = () => rig.store.listRequests(thread.id, { status: "open" })[0];
+      await rig.waitFor(() => asked() !== undefined, WAIT_MS);
+      await act();
+      await rig.threads.respond({
+        threadId: thread.id,
+        requestId: asked()!.request.id,
+        decision: { type: "answers", answers: { go: "yes" } },
+      });
+      await end(runId);
+    };
     return {
       rig,
       log,
+      duringTurn,
       send,
       end,
       say: async (text: string) => end(await send(text)),
@@ -109,6 +151,9 @@ describe("a model or mode chosen for a live session", () => {
     open();
 
     expect(await end(runId)).toMatchObject({ status: "completed", model: SLOW, mode: "ask" });
+    expect(rig.store.listUsageRecords("2000-01-01T00:00:00.000Z")).toMatchObject([
+      { runId, model: "replay-slow" },
+    ]);
     expect(log.slice(0, 1)).toEqual(["open replay-fast edits"]);
     expect(log.slice(1, 3).sort()).toEqual(["mode ask", "model replay-slow"]);
     expect(log.slice(3)).toEqual(["turn first"]);
@@ -141,13 +186,10 @@ describe("a model or mode chosen for a live session", () => {
 
   it("fails the next turn, and goes back to what runs, when the CLI only refuses it then", async () => {
     let turnRunning = true;
-    const { rig, log, send, end, say, change, thread } = await start(() =>
+    const { log, say, change, thread, duringTurn } = await start(() =>
       turnRunning ? Promise.resolve() : Promise.reject(REFUSED),
     );
-    const first = await send("write a long story");
-    await rig.waitFor(() => thread().status === "running", WAIT_MS);
-    await change({ model: SLOW });
-    await end(first);
+    await duringTurn(() => change({ model: SLOW }));
     turnRunning = false;
 
     const second = await say("two");
@@ -160,6 +202,36 @@ describe("a model or mode chosen for a live session", () => {
 
     expect(await say("three")).toMatchObject({ status: "completed", model: FAST });
     expect(log.filter((line) => line.startsWith("open"))).toHaveLength(1);
+  });
+
+  it("does not send a turn that was stopped while the CLI was changing it", async () => {
+    let answer = (): void => {};
+    const { rig, log, send, end, say, change, thread, duringTurn } = await start(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const told = (times: number) =>
+      rig.waitFor(
+        () => log.filter((line) => line === "model replay-slow").length === times,
+        WAIT_MS,
+      );
+    await duringTurn(async () => {
+      const changing = change({ model: SLOW });
+      await told(1);
+      answer();
+      await changing;
+    });
+
+    const second = await send("two");
+    await told(2);
+    await rig.threads.interrupt({ threadId: thread().id });
+    answer();
+
+    expect(await end(second)).toMatchObject({ status: "interrupted" });
+    expect(await say("three")).toMatchObject({ status: "completed", model: SLOW });
+    expect(log).not.toContain("turn two");
   });
 
   it("opens a new session with it when the old one is dead", async () => {
