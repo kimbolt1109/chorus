@@ -38,7 +38,6 @@ import {
 import { cancelStoredRun, cancelWaitingTimedRuns, waitingTimedRuns } from "./workflowCancel.js";
 import { WorkflowRunner } from "./workflowRunner.js";
 import {
-  compareText,
   createWorkflowRun,
   findTimedTrigger,
   findWebhookTrigger,
@@ -161,13 +160,12 @@ export class WorkflowService implements WorkflowServicePort {
 
   async remove(params: RpcParams<"workflows.delete">): Promise<{ ok: true }> {
     const workflow = this.requireWorkflow(params.workflowId);
-    for (const run of this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true })) {
-      this.runner.forget(run.id);
-    }
+    const runs = this.store.listWorkflowRuns({ workflowId: workflow.id, activeOnly: true });
     this.unitOfWork.run((tx) => {
       tx.deleteWorkflow(workflow.id);
       emitWorkflowRemoved(tx, workflow.id);
     });
+    for (const run of runs) this.runner.forget(run);
     return { ok: true };
   }
 
@@ -192,7 +190,7 @@ export class WorkflowService implements WorkflowServicePort {
     if (!resumable) {
       throw new ConflictError(`Workflow run "${run.id}" is ${run.status}, not paused or retrying`);
     }
-    this.runner.forget(run.id);
+    this.runner.forget(run);
     this.runner.resume(run.id);
     return this.store.getWorkflowRun(run.id) ?? run;
   }
@@ -202,9 +200,9 @@ export class WorkflowService implements WorkflowServicePort {
     if (isTerminalRun(run.status)) {
       throw new ConflictError(`Workflow run "${run.id}" is already ${run.status}`);
     }
-    this.runner.forget(run.id);
     const now = this.clock();
     this.unitOfWork.run((tx) => cancelStoredRun(tx, run.id, now));
+    this.runner.forget(run);
     this.runner.pumpQueued(run.workflowId);
     return { ok: true };
   }
@@ -278,23 +276,18 @@ export class WorkflowService implements WorkflowServicePort {
     for (const workflow of this.store.listWorkflows()) {
       this.guard(workflow, () => this.dropSurplusTimedRuns(workflow));
     }
-    const runs = this.store
-      .listWorkflowRuns({ activeOnly: true })
-      .sort((left, right) => compareText(left.createdAt, right.createdAt));
-    for (const run of runs) {
-      runGuarded(this.logger, "workflow run could not be recovered", { runId: run.id }, () =>
-        this.runner.recoverRun(run),
-      );
-    }
+    this.runner.recoverRuns();
     this.fireDueWorkflows();
   }
 
   startTimers(): void {
     if (this.stopping || this.tickTimer !== null) return;
-    const timer = setInterval(
-      () => runGuarded(this.logger, "workflow tick failed", {}, () => this.fireDueWorkflows()),
-      this.tickIntervalMs,
-    );
+    const timer = setInterval(() => {
+      runGuarded(this.logger, "workflow runs could not be checked", {}, () =>
+        this.runner.recoverRuns(),
+      );
+      runGuarded(this.logger, "workflow tick failed", {}, () => this.fireDueWorkflows());
+    }, this.tickIntervalMs);
     timer.unref?.();
     this.tickTimer = timer;
     for (const workflow of this.store.listWorkflows()) {

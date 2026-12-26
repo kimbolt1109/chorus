@@ -142,6 +142,11 @@ the ones above differ, this section is current.
   tried on its own; an error is logged and the next one follows. A workflow's run and its next time
   are stored in one transaction, so a refused write leaves the slot for the next tick. A retry the
   database refused is tried again after 15 seconds.
+- **A refused write never leaves a run behind.** The result of a step that has ended is offered to
+  the database every 15 seconds until it is stored; the step itself does not run again, because its
+  command or its agent turn already did its work. Every tick also looks for stored runs that this
+  server is not moving, such as one whose start or recovery was refused, and recovers them the way a
+  restart does. A step that throws instead of returning a result ends its run as failed.
 - **A timer never opens a second session for a schedule that still has one.** While the run of the
   schedule's last delivery is queued, running or waiting for an answer, a timed or catch-up slot is
   logged as `skipped` with that reason. A finished run with an idle session does not count. A

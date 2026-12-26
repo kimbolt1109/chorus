@@ -28,12 +28,16 @@ export interface AutomationRig {
   sent: { threadId: string; runId: string; text: string }[];
   /** Agent turns workflows started. */
   turns: string[];
+  /** Threads that were told to stop. */
+  interrupted: string[];
   /** Makes a store write throw as a locked database does, until it returns false again. */
   failWrite: (method: string, payload: { id?: string }) => boolean;
   /** How the next agent step of a workflow ends; null keeps it running until it is interrupted. */
   turnOutcome: Pick<TeamTurnOutcome, "status" | "failure"> | null;
-  /** What the next command step of a workflow returns. */
-  commandResult: Partial<CheckRunResult>;
+  /** Commands workflows ran. */
+  commands: string[];
+  /** What the next command step of a workflow returns, or the error its runner throws. */
+  commandResult: Partial<CheckRunResult> | Error;
   /** Moves a scheduled run on, as the thread service does. */
   setRun: (runId: string, status: RunStatus, patch?: Partial<Run>) => void;
   /** Lets the timers run for this many minutes, with every promise they start. */
@@ -101,6 +105,7 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
       return { runId };
     },
     interrupt: async ({ threadId }: { threadId: string }) => {
+      rig.interrupted.push(threadId);
       endTurn.get(threadId)?.();
       return { ok: true as const };
     },
@@ -129,13 +134,11 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
         ...shared,
         platform: "linux",
         checkRunner: {
-          run: async (_cwd, command) => ({
-            command,
-            passed: true,
-            exitCode: 0,
-            tail: "done",
-            ...rig.commandResult,
-          }),
+          run: async (_cwd, command) => {
+            rig.commands.push(command);
+            if (rig.commandResult instanceof Error) throw rig.commandResult;
+            return { command, passed: true, exitCode: 0, tail: "done", ...rig.commandResult };
+          },
         },
       }),
     };
@@ -147,8 +150,10 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
     logged,
     sent: [],
     turns: [],
+    interrupted: [],
     failWrite: () => false,
     turnOutcome: { status: "completed", failure: null },
+    commands: [],
     commandResult: {},
     setRun(runId, status, patch = {}) {
       const run = streams.store.getRun(runId);

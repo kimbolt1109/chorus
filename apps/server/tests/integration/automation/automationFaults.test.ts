@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import type { WorkflowDefinition } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
@@ -39,6 +40,31 @@ afterEach(async () => {
 
 function errors(): unknown[] {
   return rig.logged.filter((line) => line.level === "error").map((line) => line.fields);
+}
+
+/** Refuses the given call of a store method, counted from 1, and no other. */
+function failOnce(method: string, call: number): void {
+  let calls = 0;
+  rig.failWrite = (called) => called === method && (calls += 1) === call;
+}
+
+/** Refuses a store method from the given call on. */
+function failFrom(method: string, call: number): void {
+  let calls = 0;
+  rig.failWrite = (called) => called === method && (calls += 1) >= call;
+}
+
+function hourly(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
+  const triggers: WorkflowDefinition["triggers"] = [{ kind: "interval", everyMinutes: 60 }];
+  return aWorkflow({ triggers, nextRunAt: DUE, ...overrides });
+}
+
+function statuses(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const run of rig.streams.store.listWorkflowRuns({ workflowId: "workflow-1" })) {
+    counts[run.status] = (counts[run.status] ?? 0) + 1;
+  }
+  return counts;
 }
 
 describe("a database error while a timer fires", () => {
@@ -130,6 +156,157 @@ describe("a database error while a timer fires", () => {
   });
 });
 
+describe("a database error while a workflow run moves on", () => {
+  const checkSteps = (retryDelaysMinutes: number[] = []): WorkflowDefinition["steps"] => [
+    {
+      id: "check",
+      title: "Run the checks",
+      kind: "command",
+      command: "npm test",
+      timeoutMs: 5_000,
+      retryDelaysMinutes,
+    },
+  ];
+  const agentSteps: WorkflowDefinition["steps"] = [
+    {
+      id: "work",
+      title: "Work",
+      kind: "agent",
+      prompt: "Look for problems",
+      modelRef: { profileId: "claude-main", model: "opus" },
+      mode: "ask",
+      useWorktree: false,
+    },
+  ];
+
+  // A run is written when it is created, when its step starts and when the step has a result.
+  it.each([
+    ["the start of a step", 2],
+    ["the result of a step", 3],
+  ])("goes on with later slots when %s could not be stored", async (_what, write) => {
+    rig.streams.store.transaction((tx) => tx.putWorkflow(hourly({ steps: checkSteps() })));
+    failOnce("putWorkflowRun", write);
+    rig.workflows.startTimers();
+
+    await rig.pass(24 * 60 - 1);
+
+    expect(statuses()).toEqual({ completed: 24 });
+    expect(rig.commands).toHaveLength(24);
+    expect(errors()).toHaveLength(1);
+  });
+
+  it.each([
+    ["passed", {}, [], "completed"],
+    ["failed", { passed: false, exitCode: 1 }, [], "failed"],
+    ["waits for a retry", { passed: false, exitCode: 1 }, [60], "running"],
+  ])(
+    "stores the result of a command that %s without running it again",
+    async (_what, result, retryDelaysMinutes, status) => {
+      rig.streams.store.transaction((tx) =>
+        tx.putWorkflow(aWorkflow({ steps: checkSteps(retryDelaysMinutes) })),
+      );
+      rig.commandResult = { tail: "3 tests", ...result };
+      failFrom("putWorkflowRun", 3);
+      rig.workflows.startTimers();
+      const { id } = await rig.workflows.start({ workflowId: "workflow-1" });
+      await rig.pass(5);
+      expect(rig.streams.store.getWorkflowRun(id)?.stepStates[0]?.status).toBe("running");
+
+      rig.failWrite = () => false;
+      await rig.pass(1);
+
+      expect(rig.streams.store.getWorkflowRun(id)).toMatchObject({
+        status,
+        stepStates: [{ output: "3 tests" }],
+      });
+      expect(rig.commands).toEqual(["npm test"]);
+    },
+  );
+
+  it("does not ask an agent twice because its answer could not be stored", async () => {
+    rig.streams.store.transaction((tx) => tx.putWorkflow(aWorkflow({ steps: agentSteps })));
+    failFrom("putWorkflowRun", 4);
+    rig.workflows.startTimers();
+    const { id } = await rig.workflows.start({ workflowId: "workflow-1" });
+    await rig.pass(5);
+
+    rig.failWrite = () => false;
+    await rig.pass(1);
+
+    expect(rig.streams.store.getWorkflowRun(id)?.status).toBe("completed");
+    expect(rig.turns).toHaveLength(1);
+  });
+
+  it("starts a queued run that could not be started when the one before it ended", async () => {
+    rig.streams.store.transaction((tx) => {
+      tx.putWorkflow(aWorkflow({ steps: checkSteps() }));
+      tx.putWorkflowRun(aWorkflowRun({ id: "first" }));
+      tx.putWorkflowRun(aWorkflowRun({ id: "second", status: "queued" }));
+    });
+    rig.failWrite = (_method, { id }) => id === "second";
+    rig.workflows.recoverOnStartup();
+    rig.workflows.startTimers();
+    await rig.pass(1);
+    expect(statuses()).toEqual({ completed: 1, queued: 1 });
+
+    rig.failWrite = () => false;
+    await rig.pass(1);
+
+    expect(statuses()).toEqual({ completed: 2 });
+    expect(rig.commands).toHaveLength(2);
+  });
+
+  it("ends a run whose step throws, and does not try it on every tick", async () => {
+    rig.streams.store.transaction((tx) => tx.putWorkflow(aWorkflow({ steps: checkSteps() })));
+    rig.commandResult = new Error("no shell");
+    rig.workflows.startTimers();
+
+    const { id } = await rig.workflows.start({ workflowId: "workflow-1" });
+    await rig.pass(5);
+
+    expect(rig.streams.store.getWorkflowRun(id)).toMatchObject({
+      status: "failed",
+      failure: { message: "no shell" },
+    });
+    expect(rig.commands).toHaveLength(1);
+  });
+
+  it("keeps a run going when it could not be cancelled, and cancels it the next time", async () => {
+    rig.streams.store.transaction((tx) => tx.putWorkflow(aWorkflow({ steps: agentSteps })));
+    rig.turnOutcome = null;
+    rig.workflows.startTimers();
+    const { id } = await rig.workflows.start({ workflowId: "workflow-1" });
+    await rig.pass(1);
+
+    rig.failWrite = (method) => method === "putWorkflowRun";
+    await expect(rig.workflows.cancel({ runId: id })).rejects.toThrow("database is locked");
+    rig.failWrite = () => false;
+    await rig.pass(1);
+    expect(rig.streams.store.getWorkflowRun(id)?.status).toBe("running");
+    expect(rig.interrupted).toEqual([]);
+
+    await rig.workflows.cancel({ runId: id });
+    await rig.pass(1);
+
+    expect(rig.interrupted).toEqual(rig.turns);
+
+    expect(rig.streams.store.getWorkflowRun(id)?.status).toBe("cancelled");
+    expect(rig.turns).toHaveLength(1);
+  });
+
+  it("does not hold up a shutdown while a result waits to be stored", async () => {
+    rig.streams.store.transaction((tx) => tx.putWorkflow(aWorkflow({ steps: checkSteps() })));
+    failFrom("putWorkflowRun", 3);
+    const { id } = await rig.workflows.start({ workflowId: "workflow-1" });
+    await rig.pass(0.1);
+
+    rig.failWrite = () => false;
+    await rig.workflows.shutdown();
+
+    expect(rig.streams.store.getWorkflowRun(id)?.status).toBe("completed");
+  });
+});
+
 describe("a database error while the server starts", () => {
   it("recovers the other runs and schedules", async () => {
     rig.streams.store.transaction((tx) => {
@@ -151,6 +328,26 @@ describe("a database error while the server starts", () => {
       expect.objectContaining({ runId: "broken" }),
       expect.objectContaining({ taskId: "a" }),
     ]);
+
+    rig.failWrite = () => false;
+    rig.workflows.startTimers();
+    await rig.pass(0.25);
+
+    expect(rig.streams.store.getWorkflowRun("broken")?.status).toBe("completed");
+  });
+
+  it("does not stop an hourly workflow for good", async () => {
+    rig.streams.store.transaction((tx) => {
+      tx.putWorkflow(hourly());
+      tx.putWorkflowRun(aWorkflowRun({ id: "interrupted" }));
+    });
+    failOnce("putWorkflowRun", 1);
+
+    rig.workflows.recoverOnStartup();
+    rig.workflows.startTimers();
+    await rig.pass(24 * 60 - 1);
+
+    expect(statuses()).toEqual({ completed: 25 });
   });
 
   it("boots and fires what is due when one stored run cannot be read", async () => {
