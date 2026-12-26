@@ -3,16 +3,21 @@ import type { TrialResult } from "./playbookModel.js";
 
 /** No decision before this many results on each side: fewer than this is a coin toss. */
 export const TRIAL_MIN_PER_SIDE = 6;
-/** With this many results on each side and still no clear winner, the lesson is not worth its room. */
-export const TRIAL_MAX_PER_SIDE = 20;
+/** With this many results on each side the trial ends, whatever they say. */
+export const TRIAL_MAX_PER_SIDE = 30;
 /**
  * How sure the comparison must be that tasks with the lesson pass more often. The results are looked
- * at after every task, and looking often finds false winners: at 0.95 a useless lesson would be kept
- * about 15% of the time, at 0.975 it stays under 9%. `trialRule.test.ts` computes it exactly.
+ * at after every task, and looking often finds false winners, so a trial that still runs asks for
+ * more than one that ends. Together the two keep a useless lesson less than 9% of the time.
+ * `trialRule.test.ts` computes it exactly.
  */
-export const TRIAL_KEEP_AT = 0.975;
-/** Below this the lesson is probably making things worse, so the trial stops early. */
-export const TRIAL_DROP_AT = 0.1;
+export const TRIAL_KEEP_AT = 0.985;
+/** The same at the last result, when there is no later look to be fooled by. */
+export const TRIAL_KEEP_AT_END = 0.95;
+/** At or below this the lesson is unlikely to help, and its place is worth more to the next one. */
+export const TRIAL_DROP_AT = 0.3;
+/** At or below this it probably makes things worse. It is dropped either way; this is the wording. */
+const DID_WORSE_AT = 0.1;
 
 export interface TrialSide {
   readonly passed: number;
@@ -65,13 +70,15 @@ export function judgeTrial(tally: TrialTally): TrialJudgement {
   if (fewest < TRIAL_MIN_PER_SIDE) {
     return { verdict: "running", confidence, reason: `Too early to tell: ${sides}` };
   }
-  if (confidence >= TRIAL_KEEP_AT) {
+  const atTheEnd = fewest >= TRIAL_MAX_PER_SIDE;
+  if (confidence >= (atTheEnd ? TRIAL_KEEP_AT_END : TRIAL_KEEP_AT)) {
     return { verdict: "keep", confidence, reason: `Passed review first time more often: ${sides}` };
   }
   if (confidence <= TRIAL_DROP_AT) {
-    return { verdict: "drop", confidence, reason: `Did worse: ${sides}` };
+    const why = confidence <= DID_WORSE_AT ? "Did worse" : "Unlikely to help";
+    return { verdict: "drop", confidence, reason: `${why}: ${sides}` };
   }
-  if (fewest >= TRIAL_MAX_PER_SIDE) {
+  if (atTheEnd) {
     return { verdict: "drop", confidence, reason: `No clear difference: ${sides}` };
   }
   return { verdict: "running", confidence, reason: `No clear winner yet: ${sides}` };

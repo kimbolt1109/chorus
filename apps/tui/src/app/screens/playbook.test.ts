@@ -61,7 +61,7 @@ function snapshot(overrides: Partial<PlaybookSnapshot> = {}): PlaybookSnapshot {
     reflections: [],
     latestRunId: "run-9",
     minPerSide: 6,
-    maxPerSide: 20,
+    maxPerSide: 30,
     ...overrides,
   };
 }

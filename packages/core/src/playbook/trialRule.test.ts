@@ -7,6 +7,7 @@ import {
   probabilityBetter,
   tallyTrial,
   TRIAL_KEEP_AT,
+  TRIAL_KEEP_AT_END,
   TRIAL_MAX_PER_SIDE,
   TRIAL_MIN_PER_SIDE,
 } from "./trialRule.js";
@@ -20,13 +21,15 @@ interface Branch {
 }
 
 /**
- * Walks every possible trial, weighted by how likely it is, and returns how often it keeps the lesson.
- * It judges after every single result and either side of a pair can finish first, as in the engine.
- * Exact, so the promise in the doc comment is computed and not sampled.
+ * Walks every possible trial, weighted by how likely it is, and returns how often it keeps the lesson
+ * and how many results it takes. It judges after every single result and either side of a pair can
+ * finish first, as in the engine. Exact, so the promise in the doc comment is computed and not
+ * sampled.
  */
-function keepRate(usedRate: number, heldRate: number): number {
+function walkTrial(usedRate: number, heldRate: number): { kept: number; results: number } {
   let open: Branch[] = [{ used: side(0, 0), heldBack: side(0, 0), likelihood: 1 }];
   let kept = 0;
+  let results = 0;
   const addResult = (branches: Branch[], toUsed: boolean, share: number): Branch[] => {
     const merged = new Map<string, Branch>();
     for (const branch of branches) {
@@ -38,6 +41,7 @@ function keepRate(usedRate: number, heldRate: number): number {
         const used = toUsed ? grow(branch.used) : branch.used;
         const heldBack = toUsed ? branch.heldBack : grow(branch.heldBack);
         const { verdict } = judgeTrial({ used, heldBack });
+        results += likelihood;
         if (verdict === "keep") kept += likelihood;
         if (verdict !== "running") continue;
         const key = [used.passed, used.total, heldBack.passed, heldBack.total].join();
@@ -53,8 +57,11 @@ function keepRate(usedRate: number, heldRate: number): number {
     );
     open = next;
   }
-  return kept;
+  expect(open).toEqual([]);
+  return { kept, results };
 }
+
+const keepRate = (usedRate: number, heldRate: number) => walkTrial(usedRate, heldRate).kept;
 
 describe("probabilityBetter", () => {
   it("is even when neither side has a result, or both have the same", () => {
@@ -93,22 +100,44 @@ describe("judgeTrial", () => {
     expect(judged.reason).toContain("No clear difference");
   });
 
+  it("asks for less at the last result than on the way there", () => {
+    const max = TRIAL_MAX_PER_SIDE;
+    const likely = { used: side(24, max), heldBack: side(17, max) };
+    const confidence = probabilityBetter(likely.used, likely.heldBack);
+    expect(confidence).toBeGreaterThan(TRIAL_KEEP_AT_END);
+    expect(confidence).toBeLessThan(TRIAL_KEEP_AT);
+    expect(judgeTrial(likely).verdict).toBe("keep");
+
+    const early = { used: side(23, max - 1), heldBack: side(16, max - 1) };
+    expect(probabilityBetter(early.used, early.heldBack)).toBeGreaterThan(TRIAL_KEEP_AT_END);
+    expect(judgeTrial(early).verdict).toBe("running");
+  });
+
+  it("gives up early on a lesson that is unlikely to help, without saying that it did worse", () => {
+    const oneFewer = judgeTrial({ used: side(3, 6), heldBack: side(4, 6) });
+    expect(oneFewer).toMatchObject({ verdict: "drop" });
+    expect(oneFewer.reason).toContain("Unlikely to help");
+    expect(judgeTrial({ used: side(1, 6), heldBack: side(5, 6) }).reason).toContain("Did worse");
+    expect(judgeTrial({ used: side(4, 6), heldBack: side(4, 6) }).verdict).toBe("running");
+  });
+
   it("keeps a useless lesson less than 9% of the time, whatever the base rate", () => {
-    for (const rate of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-      expect(keepRate(rate, rate)).toBeLessThan(0.09);
+    for (let percent = 5; percent <= 95; percent += 5) {
+      expect(keepRate(percent / 100, percent / 100), `at ${percent}%`).toBeLessThan(0.09);
     }
-    expect(TRIAL_KEEP_AT).toBe(0.975);
+  });
+
+  it("ends a useless trial after 32 tasks on average", () => {
+    expect(walkTrial(0.6, 0.6).results).toBeLessThan(32);
   });
 
   it("keeps a harmful lesson less than 2% of the time", () => {
     expect(keepRate(0.35, 0.5)).toBeLessThan(0.02);
   });
 
-  it("finds a strong lesson most of the time and a mild one less than half of it", () => {
-    expect(keepRate(0.9, 0.5)).toBeGreaterThan(0.85);
-    const mild = keepRate(0.7, 0.5);
-    expect(mild).toBeGreaterThan(0.35);
-    expect(mild).toBeLessThan(0.5);
+  it("finds a strong lesson nearly every time and a mild one about half of the time", () => {
+    expect(keepRate(0.9, 0.5)).toBeGreaterThan(0.94);
+    expect(keepRate(0.7, 0.5)).toBeGreaterThan(0.45);
   });
 });
 
