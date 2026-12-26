@@ -1,0 +1,105 @@
+import type { AdapterEvent, ProviderSession, TurnItem } from "@chorus/core";
+
+import type { ThreadRuntime } from "./threadSessionRunner.js";
+import { keepReplySoFar, type ActiveTurn, type TerminalSignal } from "./threadTurnEvents.js";
+
+/** How long a held team turn waits for the CLI to take up what its agents found. */
+export const WAKE_GRACE_MS = 15_000;
+
+/** The turn this session's events belong to now: one the CLI started by itself goes first. */
+export function turnOf(runtime: ThreadRuntime, session: ProviderSession): ActiveTurn | null {
+  if (runtime.background?.session === session) return runtime.background;
+  return runtime.active?.session === session ? runtime.active : null;
+}
+
+/** Whether a starting turn is one nobody asked for, such as a wake-up after background work. */
+export function isSelfStartedTurn(
+  runtime: ThreadRuntime,
+  session: ProviderSession,
+  event: Extract<AdapterEvent, { type: "turn.started" }>,
+): boolean {
+  if (runtime.background !== null) return false;
+  const active = runtime.active;
+  if (active === null) return true;
+  // A held team turn goes on; any other turn has its own input still to be answered.
+  return event.unprompted === true && !(active.session === session && active.held === true);
+}
+
+export function releaseTurn(runtime: ThreadRuntime, turn: ActiveTurn): void {
+  if (runtime.active === turn) runtime.active = null;
+  if (runtime.background === turn) runtime.background = null;
+}
+
+export async function untilBackgroundSettles(runtime: ThreadRuntime): Promise<void> {
+  while (runtime.background?.settled === false) await runtime.background.done;
+}
+
+/**
+ * Keeps a team turn open when its result came while its agents still had something to say: the
+ * team must not take the work as finished while they may still be writing it.
+ */
+export function holdTeamTurn(
+  runtime: ThreadRuntime,
+  active: ActiveTurn,
+  terminal: TerminalSignal,
+  accept: () => void,
+): boolean {
+  if (active.resolveTeam === undefined) return false;
+  if (active.sawAgents !== true && runtime.backgroundAgents === 0) return false;
+  if (terminal.status !== "completed" || !terminal.sessionReusable) return false;
+  keepReplySoFar(active, terminal.tokens);
+  active.held = true;
+  active.sawAgents = false;
+  acceptOnceAgentsAreDone(runtime, active, accept);
+  return true;
+}
+
+/** Follows what a turn's events say about its agents and about the CLI going on by itself. */
+export function followAgents(
+  runtime: ThreadRuntime,
+  active: ActiveTurn,
+  event: AdapterEvent,
+  accept: () => void,
+): void {
+  if (event.type === "background.updated") {
+    if (runtime.backgroundAgents > 0) active.sawAgents = true;
+    if (active.held === true) acceptOnceAgentsAreDone(runtime, active, accept);
+  } else if (event.type === "turn.started" && active.held === true) {
+    active.held = false;
+    clearTimeout(active.acceptTimer);
+  }
+}
+
+function acceptOnceAgentsAreDone(
+  runtime: ThreadRuntime,
+  active: ActiveTurn,
+  accept: () => void,
+): void {
+  clearTimeout(active.acceptTimer);
+  if (runtime.backgroundAgents > 0) return;
+  active.acceptTimer = setTimeout(accept, WAKE_GRACE_MS);
+  active.acceptTimer.unref?.();
+}
+
+/**
+ * A subagent can report after its turn has ended. Its items go back to the run that started it,
+ * and this says that they have.
+ */
+export function keepWithItsRun(
+  runtime: ThreadRuntime,
+  active: ActiveTurn | null,
+  item: TurnItem,
+): boolean {
+  const owner =
+    runtime.itemRuns.get(item.id) ??
+    (item.parentItemId === undefined ? undefined : runtime.itemRuns.get(item.parentItemId));
+  if (owner === undefined) {
+    // Only a tool with background work reports late, and its item ids do not repeat.
+    const reportsLate = active?.session?.capabilities.hasBackgroundWork === true;
+    if (item.type === "subagent" && reportsLate) runtime.itemRuns.set(item.id, active.runId);
+    return false;
+  }
+  if (owner === active?.runId) return false;
+  runtime.paragraphBuffer.push(owner, item);
+  return true;
+}

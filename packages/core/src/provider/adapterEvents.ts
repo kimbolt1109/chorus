@@ -70,7 +70,12 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
     cliVersion: z.string().optional(),
     detail: z.string().optional(),
   }),
-  z.object({ type: z.literal("turn.started"), nativeTurnId: z.string().optional() }),
+  z.object({
+    type: z.literal("turn.started"),
+    nativeTurnId: z.string().optional(),
+    /** True when the CLI started this turn by itself, with no input from us. */
+    unprompted: z.boolean().optional(),
+  }),
   z.object({ type: z.literal("item.updated"), item: TurnItemSchema }),
   /** Live command output chunk; NOT persisted (goes to the output channel only). */
   z.object({ type: z.literal("output.delta"), itemId: z.string().min(1), text: z.string() }),
@@ -92,7 +97,12 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
     sessionReusable: z.boolean(),
   }),
   /** Work that outlives a turn (background subagents/tasks). count 0 means fully idle. */
-  z.object({ type: z.literal("background.updated"), pendingCount: z.number().int().nonnegative() }),
+  z.object({
+    type: z.literal("background.updated"),
+    pendingCount: z.number().int().nonnegative(),
+    /** How many of those are agents, whose work belongs to their turn; all of them when absent. */
+    agentCount: z.number().int().nonnegative().optional(),
+  }),
 ]);
 export type AdapterEvent = z.infer<typeof AdapterEventSchema>;
 export type AdapterEventType = AdapterEvent["type"];

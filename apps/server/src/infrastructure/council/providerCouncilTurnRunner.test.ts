@@ -17,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CouncilTurnRequest } from "@/domain/council/councilPorts.js";
+import type { TurnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import { replayCapabilities } from "@/infrastructure/providers/replay/replayCapabilities.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
@@ -100,7 +101,10 @@ function spyOn(adapter: ProviderAdapter): { adapter: ProviderAdapter; spy: Spy }
 
 function runnerFor(
   adapter: ProviderAdapter,
-  options: { onProviderSession?: (info: CouncilSessionInfo) => void } = {},
+  options: {
+    onProviderSession?: (info: CouncilSessionInfo) => void;
+    idleLimits?: () => TurnIdleLimits;
+  } = {},
 ): ProviderCouncilTurnRunner {
   return new ProviderCouncilTurnRunner({
     providers: { getAdapter: () => adapter },
@@ -429,6 +433,37 @@ describe("ProviderCouncilTurnRunner with a fake session", () => {
 
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).failure.retryable).toBe(true);
+    expect(session.closeCalls).toBeGreaterThan(0);
+  });
+
+  it.each<[string, AdapterEvent[]]>([
+    ["says nothing", []],
+    [
+      "goes quiet after an approval it was refused",
+      [
+        {
+          type: "request.opened",
+          request: {
+            kind: "question",
+            id: "question-1",
+            title: "Which?",
+            questions: [],
+            openedAt: "2026-12-09T10:00:00.000Z",
+          },
+        },
+      ],
+    ],
+  ])("fails a member that %s, and closes its session", async (_what, events) => {
+    const session = new FakeSession("native-1", (queue) => {
+      for (const event of events) queue.push(event);
+    });
+    const idleLimits = () => ({ idleMs: 20, commandMs: 40 });
+
+    const error: unknown = await runnerFor(fakeAdapter(session), { idleLimits })
+      .runTurn(aRequest())
+      .catch((caught: unknown) => caught);
+
+    expect((error as ProviderError).failure.code).toBe("turn_idle_timeout");
     expect(session.closeCalls).toBeGreaterThan(0);
   });
 

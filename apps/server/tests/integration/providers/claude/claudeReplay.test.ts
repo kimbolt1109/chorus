@@ -138,6 +138,8 @@ describe("Claude turns", () => {
       { type: "background.updated", pendingCount: 1 },
       { type: "background.updated", pendingCount: 0 },
     ]);
+    const started = events.filter((event) => event.type === "turn.started");
+    expect(started.map((event) => event.unprompted ?? false)).toEqual([false, true]);
     const agent = items(events).find(
       (item) => item.type === "subagent" && item.status === "completed" && item.summary === "pong",
     );

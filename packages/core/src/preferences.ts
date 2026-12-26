@@ -76,6 +76,10 @@ export const PreferencesSchema = z.object({
   leanTeamAgents: z.boolean().default(true),
   /** How Uriel learns from its own team runs; see playbook/playbookModel.ts. */
   playbookMode: PlaybookModeSchema.default("suggest"),
+  /** Minutes of silence after which a running turn is stopped as hung; 0 never stops one. */
+  turnIdleMinutes: z.number().int().min(0).max(1440).default(30),
+  /** The same while a command, tool or agent runs, which can be silent for a long time. */
+  commandIdleMinutes: z.number().int().min(0).max(1440).default(120),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
@@ -111,6 +115,8 @@ export const PreferencesPatchSchema = z
     grokBotEnabled: fields.grokBotEnabled.unwrap(),
     leanTeamAgents: fields.leanTeamAgents.unwrap(),
     playbookMode: fields.playbookMode.unwrap(),
+    turnIdleMinutes: fields.turnIdleMinutes.unwrap(),
+    commandIdleMinutes: fields.commandIdleMinutes.unwrap(),
   })
   .partial();
 export type PreferencesPatch = z.infer<typeof PreferencesPatchSchema>;
@@ -146,4 +152,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   grokBotEnabled: true,
   leanTeamAgents: true,
   playbookMode: "suggest",
+  turnIdleMinutes: 30,
+  commandIdleMinutes: 120,
 };

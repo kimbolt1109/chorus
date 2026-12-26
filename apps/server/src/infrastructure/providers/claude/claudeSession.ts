@@ -23,7 +23,7 @@ import { claudeFailure, redactDiagnostic, resultFailure } from "./claudeFailure.
 import { ClaudeItems } from "./claudeItems.js";
 import { CLAUDE_CAPABILITIES, permissionMode } from "./claudeLaunch.js";
 import { ClaudeRequests } from "./claudeRequests.js";
-import { ClaudeTurns, type ClaudeTerminal } from "./claudeTurns.js";
+import { ClaudeTurns, countBackgroundAgents, type ClaudeTerminal } from "./claudeTurns.js";
 import { liveQuota, usageTime } from "./claudeUsage.js";
 import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
@@ -268,8 +268,8 @@ export class ClaudeSession implements ProviderSession {
     });
   }
 
-  private beginTurn(nativeTurnId?: string): void {
-    this.turns.start(nativeTurnId);
+  private beginTurn(nativeTurnId?: string, unprompted?: boolean): void {
+    this.turns.start(nativeTurnId, unprompted);
     this.publish("running");
   }
 
@@ -351,7 +351,9 @@ export class ClaudeSession implements ProviderSession {
     switch (frame.subtype) {
       case "init":
         // Claude can wake up on a background notification and initialize a turn with no user input.
-        if (!this.turns.running && this.status === "ready") this.beginTurn(wireString(frame.uuid));
+        if (!this.turns.running && this.status === "ready") {
+          this.beginTurn(wireString(frame.uuid), true);
+        }
         return true;
       case "status":
       case "thinking_tokens":
@@ -359,11 +361,17 @@ export class ClaudeSession implements ProviderSession {
       case "permission_denied":
         this.items.decline(frame.tool_use_id);
         return true;
-      case "background_tasks_changed":
+      case "background_tasks_changed": {
         if (!Array.isArray(frame.tasks)) return false;
         this.pendingCount = frame.tasks.length;
-        this.queue.push({ type: "background.updated", pendingCount: this.pendingCount });
+        const agents = countBackgroundAgents(frame.tasks);
+        this.queue.push({
+          type: "background.updated",
+          pendingCount: this.pendingCount,
+          ...(agents === this.pendingCount ? {} : { agentCount: agents }),
+        });
         return true;
+      }
       case "task_started":
       case "task_progress":
       case "task_updated":

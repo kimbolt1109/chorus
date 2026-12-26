@@ -40,6 +40,7 @@ import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
 import { ProviderRegistry } from "@/domain/providers/providerRegistry.js";
+import { turnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
@@ -256,6 +257,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     inner: new ProviderCouncilTurnRunner({
       providers,
       resolveCwd: (projectId) => (projectId === null ? councilDir : projects.resolveCwd(projectId)),
+      idleLimits: () => turnIdleLimits(projects.getPreferences()),
       onProviderSession: (info) => {
         providerSessions.note({
           threadId: info.councilId,

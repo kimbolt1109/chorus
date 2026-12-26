@@ -13,6 +13,7 @@ import {
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { TurnIdleGuard } from "@/domain/providers/turnIdleGuard.js";
 import { outputKey, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
@@ -53,6 +54,19 @@ export interface ActiveTurn {
   assistantOrder: string[];
   assistantText: Map<string, string>;
   lastTokens: TokenUsage | null;
+  /** Fails the turn when its CLI goes quiet. */
+  idleGuard?: TurnIdleGuard;
+  /** Agents ran during the turn, so its result may not be the last word. */
+  sawAgents?: boolean;
+  /** A team turn whose result came but that waits for its agents. */
+  held?: boolean;
+  acceptTimer?: ReturnType<typeof setTimeout>;
+  /** What the turn said and used before the CLI went on by itself. */
+  earlierReplies: string[];
+  earlierTokens: TokenUsage | null;
+  /** Resolves once the turn has settled. */
+  done: Promise<void>;
+  markDone: () => void;
 }
 
 export interface TurnEventContext {
@@ -84,6 +98,10 @@ export function createActiveTurn(
   teamOptions?: TeamTurnOptions,
   resolveTeam?: (outcome: TeamTurnOutcome) => void,
 ): ActiveTurn {
+  let markDone = (): void => {};
+  const done = new Promise<void>((resolve) => {
+    markDone = resolve;
+  });
   return {
     runId,
     model,
@@ -101,7 +119,20 @@ export function createActiveTurn(
     assistantOrder: [],
     assistantText: new Map(),
     lastTokens: null,
+    earlierReplies: [],
+    earlierTokens: null,
+    done,
+    markDone,
   };
+}
+
+/** Sets aside a result the turn goes on past, so the outcome keeps both parts. */
+export function keepReplySoFar(active: ActiveTurn, tokens: TokenUsage | null): void {
+  active.earlierReplies.push(extractFinalText(active));
+  active.assistantOrder = [];
+  active.assistantText.clear();
+  active.earlierTokens = sumTokens(active.earlierTokens, tokens ?? active.lastTokens);
+  active.lastTokens = null;
 }
 
 /** Applies one AdapterEvent to projections, buffers, and live output; returns TerminalSignal on turn.terminal. */
@@ -198,6 +229,8 @@ export function settleActiveTurn(
   active.openAbort = null;
   active.cleanupAbort?.();
   active.cleanupAbort = null;
+  active.idleGuard?.stop();
+  clearTimeout(active.acceptTimer);
   ctx.providers.noteTurnSettled(ctx.sessionProfileId);
 
   if (outcome.skipPersist === true) {
@@ -212,7 +245,7 @@ export function settleActiveTurn(
   active.liveItems.clear();
   active.openRequests.clear();
 
-  const resolvedTokens = outcome.tokens ?? active.lastTokens;
+  const resolvedTokens = sumTokens(active.earlierTokens, outcome.tokens ?? active.lastTokens);
   const failure =
     outcome.status === "failed"
       ? (outcome.failure ?? {
@@ -283,10 +316,11 @@ export function settleActiveTurn(
     });
   }
 
+  active.markDone();
   active.resolveTeam?.({
     runId: active.runId,
     status: outcome.status,
-    finalText: extractFinalText(active),
+    finalText: [...active.earlierReplies, extractFinalText(active)].filter(Boolean).join("\n\n"),
     failure,
     tokens: resolvedTokens,
   });
@@ -478,6 +512,17 @@ function handleTokensUpdated(
 function persistThreadUpdate(tx: StoreWriter, thread: Thread): void {
   tx.putThread(thread);
   emitThreadUpsert(tx, thread);
+}
+
+/** Adds up two parts of a turn; how full the context is stays as the later part reported it. */
+function sumTokens(earlier: TokenUsage | null, latest: TokenUsage | null): TokenUsage | null {
+  if (earlier === null || latest === null) return latest ?? earlier;
+  return {
+    ...latest,
+    inputTokens: earlier.inputTokens + latest.inputTokens,
+    outputTokens: earlier.outputTokens + latest.outputTokens,
+    cachedInputTokens: (earlier.cachedInputTokens ?? 0) + (latest.cachedInputTokens ?? 0),
+  };
 }
 
 function isTerminalItemStatus(status: TurnItem["status"]): boolean {

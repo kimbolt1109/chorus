@@ -71,6 +71,43 @@ export class ThreadQueueStore {
     });
   }
 
+  /** A run for a turn the CLI started by itself; no message of ours began it. */
+  createBackgroundRun(thread: Thread): string {
+    const now = this.clock();
+    const runId = this.newId();
+    this.unitOfWork.run((tx) => {
+      const latestThread = tx.getThread(thread.id) ?? thread;
+      const latestRun = tx.listRuns(thread.id, { limit: 1 })[0];
+      const run: Run = {
+        id: runId,
+        threadId: thread.id,
+        ordinal: latestRun === undefined ? 1 : latestRun.ordinal + 1,
+        status: "running",
+        input: { text: "", attachments: [] },
+        model: latestThread.model,
+        mode: latestThread.mode,
+        checkpointRef: null,
+        failure: null,
+        tokens: null,
+        queuedAt: now,
+        startedAt: now,
+        endedAt: null,
+      };
+      const updated: Thread = {
+        ...latestThread,
+        status: "running",
+        lastRunId: runId,
+        lastError: null,
+        updatedAt: now,
+      };
+      tx.putRun(run);
+      tx.putThread(updated);
+      emitThreadEvent(tx, thread.id, { type: "run.upserted", run });
+      emitThreadUpsert(tx, updated);
+    });
+    return runId;
+  }
+
   markStarting(threadId: string, runId: string, remainingQueue: number): void {
     const now = this.clock();
     this.unitOfWork.run((tx) => {

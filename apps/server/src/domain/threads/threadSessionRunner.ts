@@ -3,6 +3,7 @@ import {
   isReadOnlyTeamRole,
   UnsupportedError,
   ValidationError,
+  type Failure,
   type McpServerSpec,
   type OpenSessionOptions,
   type ProviderCapabilities,
@@ -16,6 +17,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { idleFailure, TurnIdleGuard, turnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
@@ -29,11 +31,21 @@ import type { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure } from "./threadRecovery.js";
 import {
   applyAdapterEvent,
+  createActiveTurn,
   noteProviderSession,
   settleActiveTurn,
   type ActiveTurn,
   type TurnEventContext,
 } from "./threadTurnEvents.js";
+import {
+  followAgents,
+  holdTeamTurn,
+  isSelfStartedTurn,
+  keepWithItsRun,
+  releaseTurn,
+  turnOf,
+  untilBackgroundSettles,
+} from "./unattendedTurns.js";
 
 export interface PendingRun {
   runId: string;
@@ -60,8 +72,14 @@ export interface ThreadRuntime {
   paragraphBuffer: ParagraphBuffer;
   starting: Promise<void> | null;
   deleted: boolean;
+  /** A turn the CLI started by itself, such as a wake-up after background work. */
+  background: ActiveTurn | null;
   /** Background work the provider last reported still running; blocks resting the session. */
   backgroundPending: number;
+  /** How much of that work is agents, which a team turn waits for. */
+  backgroundAgents: number;
+  /** The run each subagent item of this session belongs to. */
+  itemRuns: Map<string, string>;
   /** When the session last opened or produced an event, so the sweep can rest a quiet one. */
   lastActivityMs: number;
 }
@@ -103,6 +121,11 @@ export class ThreadSessionRunner {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       active.cleanupAbort = () => signal.removeEventListener("abort", onAbort);
+    }
+
+    if (runtime.background !== null && !(await this.waitItsTurn(runtime, pending.runId, active))) {
+      this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
+      return;
     }
 
     const thread = this.deps.store.getThread(runtime.threadId);
@@ -183,7 +206,10 @@ export class ThreadSessionRunner {
 
       active.session = session;
       try {
-        await this.sendToSession(runtime, session, thread, run, pending.input);
+        if (!(await this.sendWhenFree(runtime, session, thread, run, active, pending.input))) {
+          this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
+          return;
+        }
       } catch (error) {
         if (
           reused &&
@@ -192,6 +218,8 @@ export class ThreadSessionRunner {
           !(error instanceof ValidationError) &&
           !(error instanceof UnsupportedError)
         ) {
+          // The end of the session being replaced must not end this turn with it.
+          active.session = null;
           await this.closeSession(runtime);
           session = await this.openFreshSession(
             runtime,
@@ -235,19 +263,25 @@ export class ThreadSessionRunner {
   }
 
   async interruptActive(runtime: ThreadRuntime): Promise<void> {
-    const active = runtime.active;
-    if (active === null || active.settled) return;
-    if (active.started && runtime.session !== null) {
-      await interruptLiveSession(runtime.session);
-    } else {
+    const active = runtime.active?.settled === false ? runtime.active : null;
+    const sent = active !== null && active.started && runtime.session !== null;
+    if (active !== null && !sent) {
       active.cancellingStartup = true;
       active.openAbort?.abort();
+    }
+    if (active?.held === true) {
+      // The CLI has no turn to interrupt; closing the session stops the agents still running.
+      this.endAndClose(runtime, active, "interrupted", null);
+    } else if ((sent || runtime.background !== null) && runtime.session !== null) {
+      await interruptLiveSession(runtime.session);
     }
   }
 
   async closeSession(runtime: ThreadRuntime): Promise<void> {
     const session = runtime.session;
     const eventsTask = runtime.eventsTask;
+    // Closing on purpose interrupts a turn the CLI started by itself; it did not fail.
+    if (runtime.background !== null) runtime.background.cancellingStartup = true;
     detachSession(runtime);
     if (session !== null) {
       try {
@@ -273,7 +307,98 @@ export class ThreadSessionRunner {
   ): void {
     const ctx = this.eventContext(runtime, runtime.sessionProfileId ?? "");
     settleActiveTurn(ctx, active, { status, failure, tokens: null, skipPersist });
-    if (runtime.active === active) runtime.active = null;
+    releaseTurn(runtime, active);
+  }
+
+  /** Ends a turn that will get no terminal event, and closes the session behind it. */
+  private endAndClose(
+    runtime: ThreadRuntime,
+    active: ActiveTurn,
+    status: "interrupted" | "failed",
+    failure: Failure | null,
+  ): void {
+    if (active.settled) return;
+    let closed = (): void => {};
+    const closing = new Promise<void>((resolve) => {
+      closed = resolve;
+    });
+    // Holds the queue until the old process is gone, unless a turn is already waiting its turn.
+    if (runtime.active === null || runtime.active === active) runtime.starting = closing;
+    this.finishNow(runtime, active, status, failure);
+    void this.closeSession(runtime).finally(() => {
+      closed();
+      if (runtime.starting === closing) runtime.starting = null;
+      this.drainNext(runtime);
+    });
+  }
+
+  private watchForSilence(runtime: ThreadRuntime, active: ActiveTurn): void {
+    active.idleGuard?.stop();
+    active.idleGuard = new TurnIdleGuard(
+      () => turnIdleLimits(this.deps.projects.getPreferences()),
+      (silentMs) => this.endAndClose(runtime, active, "failed", idleFailure(silentMs)),
+    );
+  }
+
+  /** The agents a held team turn waited for are done, and the CLI added nothing. */
+  private acceptHeldTurn(runtime: ThreadRuntime, active: ActiveTurn): void {
+    if (active.settled || active.held !== true) return;
+    this.finishNow(runtime, active, "completed", null);
+    this.drainNext(runtime);
+  }
+
+  private drainNext(runtime: ThreadRuntime): void {
+    if (!runtime.deleted && !this.deps.isShuttingDown()) this.deps.onTurnSettled(runtime);
+  }
+
+  private openBackgroundTurn(runtime: ThreadRuntime, session: ProviderSession): void {
+    const thread = this.deps.store.getThread(runtime.threadId);
+    if (thread === null) return;
+    const runId = this.deps.queueStore.createBackgroundRun(thread);
+    const turn = createActiveTurn(runId, thread.model, thread.mode);
+    turn.session = session;
+    turn.started = true;
+    turn.openAbort = null;
+    runtime.background = turn;
+    this.watchForSilence(runtime, turn);
+  }
+
+  /** Waits behind a turn the CLI started by itself; false when this one was cancelled meanwhile. */
+  private async waitItsTurn(
+    runtime: ThreadRuntime,
+    runId: string,
+    active: ActiveTurn,
+  ): Promise<boolean> {
+    await untilBackgroundSettles(runtime);
+    if (this.shouldCancel(runtime, active)) return false;
+    this.deps.queueStore.markStarting(runtime.threadId, runId, runtime.queue.length);
+    return true;
+  }
+
+  private async sendWhenFree(
+    runtime: ThreadRuntime,
+    session: ProviderSession,
+    thread: Thread,
+    run: Run,
+    active: ActiveTurn,
+    input: TurnInput,
+  ): Promise<boolean> {
+    for (;;) {
+      if (runtime.background !== null) {
+        active.idleGuard?.stop();
+        if (!(await this.waitItsTurn(runtime, run.id, active))) return false;
+      }
+      this.watchForSilence(runtime, active);
+      try {
+        await this.sendToSession(runtime, session, thread, run, input);
+        return true;
+      } catch (error) {
+        if (!(error instanceof ConflictError)) throw error;
+        // Hands over the event of a turn the CLI started just before this one was sent.
+        await new Promise((resolve) => setImmediate(resolve));
+        if (runtime.background === null) throw error;
+      }
+    }
   }
 
   private async openFreshSession(
@@ -392,9 +517,23 @@ export class ThreadSessionRunner {
         if (runtime.deleted || runtime.session !== session) break;
         const activityMs = Date.parse(this.deps.clock());
         if (Number.isFinite(activityMs)) runtime.lastActivityMs = activityMs;
-        if (event.type === "background.updated") runtime.backgroundPending = event.pendingCount;
-        const active = runtime.active?.session === session ? runtime.active : null;
+        if (event.type === "background.updated") {
+          runtime.backgroundPending = event.pendingCount;
+          runtime.backgroundAgents = event.agentCount ?? event.pendingCount;
+        }
+        if (event.type === "turn.started" && isSelfStartedTurn(runtime, session, event)) {
+          this.openBackgroundTurn(runtime, session);
+        }
+        const active = turnOf(runtime, session);
         const ctx = this.eventContext(runtime, sessionProfileId);
+        const accept = (): void => {
+          if (active !== null) this.acceptHeldTurn(runtime, active);
+        };
+        if (active !== null) {
+          active.idleGuard?.observe(event);
+          followAgents(runtime, active, event, accept);
+        }
+        if (event.type === "item.updated" && keepWithItsRun(runtime, active, event.item)) continue;
         const terminal = applyAdapterEvent(ctx, active, event);
         if (terminal !== null && active !== null) {
           if (active.resumed === true && terminal.failure?.code === LOST_SESSION) {
@@ -406,12 +545,13 @@ export class ThreadSessionRunner {
             active.restart?.();
             return;
           }
+          if (holdTeamTurn(runtime, active, terminal, accept)) continue;
           settleActiveTurn(ctx, active, {
             status: terminal.status,
             failure: terminal.failure,
             tokens: terminal.tokens,
           });
-          if (runtime.active === active) runtime.active = null;
+          releaseTurn(runtime, active);
           if (!terminal.sessionReusable && runtime.session === session) {
             detachSession(runtime);
             void session.close().catch((err: unknown) => {
@@ -439,30 +579,32 @@ export class ThreadSessionRunner {
       streamError = error;
     } finally {
       if (runtime.session === session) detachSession(runtime);
-      const active = runtime.active;
-      if (active !== null && !active.settled && active.session === session) {
+      const unfinished = [runtime.background, runtime.active].filter(
+        (turn): turn is ActiveTurn => turn !== null && !turn.settled && turn.session === session,
+      );
+      for (const turn of unfinished) {
         const ctx = this.eventContext(runtime, sessionProfileId);
         if (runtime.deleted) {
-          settleActiveTurn(ctx, active, {
+          settleActiveTurn(ctx, turn, {
             status: "interrupted",
             failure: null,
             tokens: null,
             skipPersist: true,
           });
-        } else if (active.cancellingStartup || this.deps.isShuttingDown()) {
-          settleActiveTurn(ctx, active, { status: "interrupted", failure: null, tokens: null });
+        } else if (turn.cancellingStartup || this.deps.isShuttingDown()) {
+          settleActiveTurn(ctx, turn, { status: "interrupted", failure: null, tokens: null });
         } else {
           const failure = classifyRuntimeFailure(
             streamError,
             "Provider session ended unexpectedly before completing the turn",
           );
-          settleActiveTurn(ctx, active, { status: "failed", failure, tokens: null });
+          settleActiveTurn(ctx, turn, { status: "failed", failure, tokens: null });
         }
-        if (runtime.active === active) runtime.active = null;
+        releaseTurn(runtime, turn);
+      }
+      if (unfinished.length > 0) {
         void session.close().catch(() => undefined);
-        if (!runtime.deleted && !this.deps.isShuttingDown()) {
-          this.deps.onTurnSettled(runtime);
-        }
+        this.drainNext(runtime);
       }
     }
   }
@@ -582,6 +724,8 @@ export async function interruptLiveSession(session: ProviderSession): Promise<vo
 
 function detachSession(runtime: ThreadRuntime): void {
   runtime.backgroundPending = 0;
+  runtime.backgroundAgents = 0;
+  runtime.itemRuns.clear();
   runtime.session = null;
   runtime.sessionProfileId = null;
   runtime.sessionCwd = null;

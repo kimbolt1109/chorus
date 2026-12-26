@@ -24,12 +24,7 @@ import { ParagraphBuffer } from "./paragraphBuffer.js";
 import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
 import { emitThreadEvent } from "./threadRecovery.js";
-import {
-  interruptLiveSession,
-  ThreadSessionRunner,
-  type PendingRun,
-  type ThreadRuntime,
-} from "./threadSessionRunner.js";
+import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
 
 export type DeliveryMode = "queue" | "steer" | "interrupt";
@@ -123,12 +118,10 @@ export class ThreadSessionManager {
       return runtime.queue.length;
     });
 
-    if (runtime.active !== null && !runtime.active.settled) {
-      if (delivery === "interrupt") {
-        await this.runner.interruptActive(runtime);
-      }
-    } else {
+    if (!isRunning(runtime)) {
       void this.drainQueue(runtime);
+    } else if (delivery === "interrupt") {
+      await this.runner.interruptActive(runtime);
     }
     return { runId: run.id };
   }
@@ -188,13 +181,8 @@ export class ThreadSessionManager {
       this.cancelPendingRuns(runtime, cancelled);
     }
 
-    if (runtime.active !== null && !runtime.active.settled) {
-      if (runtime.active.started && runtime.session !== null) {
-        await interruptLiveSession(runtime.session);
-        return;
-      }
-      runtime.active.cancellingStartup = true;
-      runtime.active.openAbort?.abort();
+    if (isRunning(runtime)) {
+      await this.runner.interruptActive(runtime);
       return;
     }
 
@@ -271,7 +259,7 @@ export class ThreadSessionManager {
   isBusy(threadId: string): boolean {
     const runtime = this.runtimes.get(threadId);
     if (runtime === undefined) return false;
-    return (runtime.active !== null && !runtime.active.settled) || runtime.queue.length > 0;
+    return isRunning(runtime) || runtime.queue.length > 0;
   }
 
   /** Threads holding a live provider session, so the Maintenance panel can list and stop them. */
@@ -397,7 +385,10 @@ export class ThreadSessionManager {
         }),
         starting: null,
         deleted: false,
+        background: null,
         backgroundPending: 0,
+        backgroundAgents: 0,
+        itemRuns: new Map(),
         lastActivityMs: 0,
       };
       this.runtimes.set(threadId, runtime);
@@ -409,6 +400,7 @@ export class ThreadSessionManager {
     if (
       runtime.starting !== null ||
       runtime.active !== null ||
+      runtime.background !== null ||
       runtime.deleted ||
       this.shuttingDown
     )
@@ -471,6 +463,11 @@ export class ThreadSessionManager {
       pending.resolveTeam?.(interruptedOutcome(pending.runId));
     }
   }
+}
+
+/** A turn is under way: one that was sent, or one the CLI started by itself. */
+function isRunning(runtime: ThreadRuntime): boolean {
+  return (runtime.active !== null && !runtime.active.settled) || runtime.background !== null;
 }
 
 function interruptedOutcome(runId: string): TeamTurnOutcome {
