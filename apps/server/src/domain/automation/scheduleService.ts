@@ -16,6 +16,7 @@ import {
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { runGuarded } from "@/lib/guarded.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { emitDelivery, emitSchedule, emitScheduleRemoved } from "./automationEvents.js";
@@ -202,29 +203,16 @@ export class ScheduleService implements ScheduleServicePort {
   recoverOnStartup(): void {
     if (this.stopping) return;
     const now = new Date(this.clock());
-    for (const task of this.store.listScheduledTasks()) {
-      if (!task.enabled) continue;
-      if (task.schedule.kind === "webhook") continue;
-      if (!isDue(task.nextRunAt, now)) {
-        if (task.nextRunAt === null) {
-          this.saveTimes(task, { nextRunAt: nextSlot(task, now), lastRunAt: task.lastRunAt });
-        }
-        continue;
-      }
-      const slot = nextSlot(task, now);
-      this.saveTimes(task, { nextRunAt: slot, lastRunAt: now.toISOString() });
-      void this.trackDelivery(
-        this.deliver(task, "catchup", null).catch((error: unknown) => {
-          this.logger.warn("catch-up delivery failed", { taskId: task.id, error });
-        }),
-      );
-    }
-    this.fireDueTasks(now);
+    this.fireDueTasks(now, "catchup");
   }
 
   startTimers(): void {
     if (this.stopping || this.tickTimer !== null) return;
-    const timer = setInterval(() => this.fireDueTasks(new Date(this.clock())), this.tickIntervalMs);
+    const tick = (): void => this.fireDueTasks(new Date(this.clock()), "timer");
+    const timer = setInterval(
+      () => runGuarded(this.logger, "schedule tick failed", {}, tick),
+      this.tickIntervalMs,
+    );
     timer.unref?.();
     this.tickTimer = timer;
   }
@@ -238,24 +226,39 @@ export class ScheduleService implements ScheduleServicePort {
     await Promise.allSettled([...this.inFlight]);
   }
 
-  private fireDueTasks(now: Date): void {
+  /** One schedule that cannot be saved keeps its slot for the next tick and stops no other. */
+  private fireDueTasks(now: Date, triggerKind: "timer" | "catchup"): void {
     if (this.stopping) return;
     for (const task of this.store.listScheduledTasks()) {
       if (!task.enabled || task.schedule.kind === "webhook") continue;
-      if (!isDue(task.nextRunAt, now)) continue;
-      this.saveTimes(task, { nextRunAt: nextSlot(task, now), lastRunAt: now.toISOString() });
-      void this.trackDelivery(
-        this.deliver(task, "timer", null).catch((error: unknown) => {
-          this.logger.warn("scheduled delivery failed", { taskId: task.id, error });
-        }),
+      runGuarded(this.logger, "schedule could not be fired", { taskId: task.id }, () =>
+        this.fireIfDue(task, now, triggerKind),
       );
     }
   }
 
-  private trackDelivery<T>(promise: Promise<T>): Promise<T> {
-    this.inFlight.add(promise);
-    void promise.finally(() => this.inFlight.delete(promise));
-    return promise;
+  private fireIfDue(task: ScheduledTask, now: Date, triggerKind: "timer" | "catchup"): void {
+    if (task.nextRunAt === null) {
+      this.saveTimes(task, { nextRunAt: nextSlot(task, now), lastRunAt: task.lastRunAt });
+      return;
+    }
+    if (!isDue(task.nextRunAt, now)) return;
+    this.saveTimes(task, { nextRunAt: nextSlot(task, now), lastRunAt: now.toISOString() });
+    this.trackDelivery(this.deliver(task, triggerKind, null)).catch((error: unknown) => {
+      this.logger.error("scheduled delivery failed", { taskId: task.id, triggerKind, error });
+    });
+  }
+
+  /** Lets shutdown wait for the delivery; its error stays with the caller. */
+  private trackDelivery<T>(delivery: Promise<T>): Promise<T> {
+    const settled = delivery
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => this.inFlight.delete(settled));
+    this.inFlight.add(settled);
+    return delivery;
   }
 
   /** Runs the task's destination once and records the delivery whatever happens. */

@@ -10,6 +10,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { runGuarded } from "@/lib/guarded.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { emitRun } from "./automationEvents.js";
@@ -20,6 +21,9 @@ import { compareText, isTerminalRun, isTerminalStep, retryRemainingMs } from "./
 /** The note a restart leaves on an agent step it interrupted; the user resumes when ready. */
 export const PAUSED_AFTER_RESTART =
   "Paused because the server restarted while the agent step was running. Resume when ready.";
+
+/** How long a retry waits when the database refused it at its planned time. */
+const RETRY_AGAIN_MS = 15_000;
 
 export interface WorkflowRunnerDeps {
   store: Store;
@@ -214,8 +218,9 @@ export class WorkflowRunner {
     this.stopping = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
-    const threads = this.store.listWorkflowRuns({ activeOnly: true }).flatMap((run) => {
-      const state = run.stepStates[run.stepIndex];
+    const threads = [...this.drivers.keys()].flatMap((runId) => {
+      const run = this.store.getWorkflowRun(runId);
+      const state = run?.stepStates[run.stepIndex];
       return state?.status === "running" && state.threadId !== null ? [state.threadId] : [];
     });
     for (const controller of this.controllers.values()) controller.abort();
@@ -394,7 +399,10 @@ export class WorkflowRunner {
     const timer = setTimeout(
       () => {
         this.timers.delete(runId);
-        this.retryNow(runId);
+        const started = runGuarded(this.logger, "workflow retry failed", { runId }, () =>
+          this.retryNow(runId),
+        );
+        if (!started && !this.stopping) this.armRetry(runId, RETRY_AGAIN_MS);
       },
       Math.max(0, delayMs),
     );
