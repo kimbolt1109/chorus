@@ -150,6 +150,8 @@ export const TeamTaskSchema = z.object({
   activeThreadId: z.string().nullable(),
   branch: z.string().nullable(),
   attempts: z.number().int().nonnegative(),
+  /** How often in a row Uriel stopped during a turn of this task; absent once one has ended. */
+  restarts: z.number().int().nonnegative().optional(),
   reviewRound: z.number().int().nonnegative(),
   result: TaskResultSchema.nullable(),
   verdicts: z.array(ReviewVerdictSchema),

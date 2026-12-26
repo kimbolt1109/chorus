@@ -8,6 +8,7 @@ import type { CommitSummary, MergeResult, UnfinishedOperation } from "@/domain/g
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { parseStatus } from "@/infrastructure/git-parsing/statusParser.js";
 import { CHECKPOINT_REF_PREFIX } from "@/infrastructure/git-snapshots/gitRefs.js";
 import { stageWorkingTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 
@@ -112,6 +113,16 @@ async function commitNamed(git: ToolRunner, cwd: string, spec: string): Promise<
     if (result.code === 0) return result.stdout.trim();
   }
   return null;
+}
+
+export async function uncommittedPaths(git: ToolRunner, cwd: string): Promise<string[]> {
+  const result = await git.run(["status", "--porcelain=v2", "--untracked-files=all", "-z"], {
+    cwd,
+    env: { GIT_OPTIONAL_LOCKS: "0" },
+  });
+  const paths = parseStatus(result.stdout).files.map((file) => file.path);
+  // Git shows a nested repository as a folder.
+  return paths.filter((path) => !path.endsWith("/"));
 }
 
 /**

@@ -34,6 +34,8 @@ export interface WorktreeInfo {
   /** Null for a detached or bare worktree. */
   branch: string | null;
   head: string;
+  /** Set for a worktree someone locked, which `removeWorktree` refuses. */
+  locked?: true;
 }
 
 export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };
@@ -62,6 +64,8 @@ export interface WorkspaceGit {
    * name. False when either is not there.
    */
   isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /** Paths that differ from HEAD, untracked ones included; what snapshot() leaves out is not listed. */
+  uncommittedPaths(cwd: string): Promise<string[]>;
   /**
    * Tree id of the whole working tree incl. untracked, honouring .gitignore, without touching the
    * real index. A directory that is its own git repository (a nested clone, a `git init`, a

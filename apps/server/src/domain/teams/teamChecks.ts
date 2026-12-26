@@ -12,10 +12,11 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { runAndRestore } from "./checkRestore.js";
+import { removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
 import type { CheckOutput } from "./teamPrompts.js";
-import { BASELINE_PREFIX, removeWorktreeSafely } from "./teamSessionPool.js";
+import { BASELINE_PREFIX } from "./teamSessionPool.js";
 
 /** Kept on tasks and put in prompts; a check's failure is at the end of its output. */
 const MAX_CHECK_TAIL_CHARS = 4_000;

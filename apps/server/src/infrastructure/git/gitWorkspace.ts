@@ -24,6 +24,7 @@ import {
   listCommits,
   mergeBranch,
   resetWorktreeClean,
+  uncommittedPaths,
   unfinishedOperation,
 } from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
@@ -42,6 +43,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     status: (cwd) => readStatus(git, cwd, () => github.canOpenPullRequest(cwd)),
     headCommit: (cwd) => headCommit(git, cwd),
     isAncestor: (cwd, commit, of) => isAncestor(git, cwd, commit, of),
+    uncommittedPaths: (cwd) => uncommittedPaths(git, cwd),
     snapshot: (cwd) => snapshotTree(git, cwd),
     changedOnDisk: (cwd, commit, paths, except) => changedOnDisk(git, cwd, commit, paths, except),
     createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),

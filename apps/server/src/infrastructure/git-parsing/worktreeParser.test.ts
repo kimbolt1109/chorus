@@ -33,6 +33,17 @@ describe("parseWorktreeList", () => {
     ]);
   });
 
+  it("marks a locked worktree, with a reason or without", () => {
+    const output = [
+      `worktree /srv/kept\0HEAD ${A}\0branch refs/heads/a\0locked it holds work\0`,
+      `worktree /srv/plain\0HEAD ${B}\0branch refs/heads/b\0locked\0`,
+    ].join("\0");
+    expect(parseWorktreeList(output)).toEqual([
+      { path: normalize("/srv/kept"), branch: "a", head: A, locked: true },
+      { path: normalize("/srv/plain"), branch: "b", head: B, locked: true },
+    ]);
+  });
+
   it("returns nothing for empty output", () => {
     expect(parseWorktreeList("")).toEqual([]);
   });

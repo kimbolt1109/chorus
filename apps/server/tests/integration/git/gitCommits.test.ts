@@ -263,6 +263,41 @@ describe("isAncestor", () => {
   });
 });
 
+describe("uncommittedPaths", () => {
+  it("lists edited, staged, deleted, renamed and new files, and nothing for a clean tree", async () => {
+    const repo = createRepo();
+    for (const name of ["edited", "staged", "deleted", "old"])
+      repo.write(`${name}.txt`, `${name}\n`);
+    repo.write(".gitignore", "ignored.txt\n");
+    repo.commit("five files");
+    expect(await git.uncommittedPaths(repo.dir)).toEqual([]);
+
+    repo.write("edited.txt", "changed\n");
+    repo.write("staged.txt", "changed\n");
+    repo.git("add", "staged.txt");
+    repo.git("rm", "--quiet", "deleted.txt");
+    repo.git("mv", "old.txt", "renamed.txt");
+    repo.write("dir/new.txt", "new\n");
+    repo.write("ignored.txt", "x\n");
+
+    expect((await git.uncommittedPaths(repo.dir)).sort()).toEqual([
+      "deleted.txt",
+      "dir/new.txt",
+      "edited.txt",
+      "renamed.txt",
+      "staged.txt",
+    ]);
+  });
+
+  it("leaves a nested repository out, as a commit of everything does", async () => {
+    const repo = createRepo();
+    repo.write("nested/inside.txt", "x\n");
+    repo.git("init", "--quiet", "nested");
+
+    expect(await git.uncommittedPaths(repo.dir)).toEqual([]);
+  });
+});
+
 describe("unfinishedOperation", () => {
   it.each([
     { operation: "merge", begin: (repo: TempRepo) => repo.git("merge", "feature") },

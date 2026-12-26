@@ -135,6 +135,7 @@ export class TeamService implements TeamServicePort {
       ...deps,
       persistence: this.persistence,
       integration: this.integration,
+      startOver: (run, task, restarts) => this.taskActions.startOver(run, task, { restarts }),
       driverFor: (runId) => this.ensureDriver(runId),
       logger: this.logger,
     });
@@ -229,15 +230,18 @@ export class TeamService implements TeamServicePort {
     return { ok: true };
   }
 
-  assign(params: RpcParams<"teams.assign">): Promise<{ ok: true }> {
+  async assign(params: RpcParams<"teams.assign">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
     return this.taskActions.assign(params);
   }
 
-  retryTask(params: RpcParams<"teams.retryTask">): Promise<{ ok: true }> {
+  async retryTask(params: RpcParams<"teams.retryTask">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
     return this.taskActions.retry(params);
   }
 
-  skipTask(params: RpcParams<"teams.skipTask">): Promise<{ ok: true }> {
+  async skipTask(params: RpcParams<"teams.skipTask">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
     return this.taskActions.skip(params);
   }
 
@@ -354,6 +358,7 @@ export class TeamService implements TeamServicePort {
     return cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
+      persistence: this.persistence,
       integration: this.integration,
       run,
       projectPath,
@@ -365,11 +370,6 @@ export class TeamService implements TeamServicePort {
   private assertRunUnlocked(runId: string): void {
     // A retry still busy with a folder would otherwise start a driver that nobody stops.
     if (this.closing) throw new ConflictError("Uriel is closing");
-    if (this.recovery.isRecovering(runId)) {
-      throw new ConflictError(
-        "This run is being picked up after a restart. Try again in a moment.",
-      );
-    }
     const lock = this.runLocks.get(runId);
     if (lock !== undefined) throw new ConflictError(`Team run "${runId}" is currently ${lock}`);
   }

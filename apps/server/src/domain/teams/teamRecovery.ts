@@ -1,4 +1,4 @@
-import type { Project, TeamRun, TeamTask } from "@chorus/core";
+import type { PriorAttempt, Project, TeamRun, TeamTask } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
@@ -6,24 +6,31 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { undoInterruptedCheck } from "./checkRestore.js";
+import { reviewStands } from "./failedWork.js";
+import { afterRestart } from "./interruptedTasks.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 import { describeError } from "./teamSessionPool.js";
 
+/** Told to the worker that goes on from the cut-off one's work. */
+const CUT_OFF = "Uriel stopped during its turn, so what it left is unfinished";
+
 export interface TeamRecoveryDeps {
   store: Store;
   git: WorkspaceGit;
-  providers: Pick<ProviderRegistryPort, "listEntries">;
+  providers: ProviderRegistryPort;
   persistence: TeamPersistence;
   integration: TeamIntegration;
+  /** Saves what a cut-off worker left and readies its task for the next one. */
+  startOver: (run: TeamRun, task: TeamTask, restarts: number) => Promise<PriorAttempt | undefined>;
   driverFor: (runId: string) => TeamRunDriver;
   logger: Logger;
 }
 
 /**
  * Picks up the runs that were going on when Uriel stopped. Their folders are looked after first,
- * before any agent or check runs in them, so until then a run belongs to its recovery alone.
+ * before any agent or check runs in them, and what the owner asks of a run waits for that.
  */
 export class TeamRecovery {
   private readonly underWay = new Map<string, Promise<void>>();
@@ -39,10 +46,6 @@ export class TeamRecovery {
         this.begin(run);
       }
     }
-  }
-
-  isRecovering(runId: string): boolean {
-    return this.underWay.has(runId);
   }
 
   /** Waits until the run is picked up; at once when it is not being recovered. */
@@ -71,13 +74,47 @@ export class TeamRecovery {
       this.deps.driverFor(run.id).startIntegration();
       return;
     }
-    const routing = buildRoutingContext(
-      this.deps.providers.listEntries(),
-      {},
-      run.options.usageCutoffPercent,
+    for (const task of this.deps.persistence.listTasks(run.id)) {
+      await this.recoverTask(run, task);
+      if (this.closed) return;
+    }
+    this.deps.driverFor(run.id).startRunning({ abortDanglingMerge: true });
+  }
+
+  private async recoverTask(run: TeamRun, task: TeamTask): Promise<void> {
+    const { persistence } = this.deps;
+    const { reviewersPerTask, usageCutoffPercent } = run.options;
+    const routing = buildRoutingContext(this.deps.providers.listEntries(), {}, usageCutoffPercent);
+    const next = afterRestart(task, {
+      reviewersPerTask,
+      routing,
+      reviewStands: task.status === "in_review" && (await reviewStands(this.deps, task)),
+    });
+    if (next === null) return;
+    if (next !== "start_over") {
+      persistence.updateTask(run.id, task.id, () => next);
+      return;
+    }
+    const restarts = (task.restarts ?? 0) + 1;
+    // Counted before the folder work, so that even a crash in the middle of that is not for ever.
+    persistence.updateTask(run.id, task.id, (current) => ({ ...current, restarts }));
+    const prior = await this.deps.startOver(run, { ...task, escalation: CUT_OFF }, restarts);
+    this.sayWhereWorkIs(run, task, prior?.branch);
+  }
+
+  private sayWhereWorkIs(run: TeamRun, task: TeamTask, goesOnFrom: string | undefined): void {
+    const post = (text: string) =>
+      this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${text}`);
+    if (goesOnFrom !== undefined) {
+      post(`Uriel stopped during its turn. The next worker goes on from branch ${goesOnFrom}.`);
+      return;
+    }
+    const branches = task.workerThreadIds.flatMap(
+      (id) => this.deps.store.getThread(id)?.worktree?.branch ?? [],
     );
-    const hadMerging = this.deps.persistence.resetInterruptedTasks(run, routing);
-    this.deps.driverFor(run.id).startRunning({ abortDanglingMerge: hadMerging });
+    if (branches.length === 0) return;
+    const named = [...new Set(branches)].join(", ");
+    post(`Uriel stopped before it was done, so it starts again. Earlier commits stay on ${named}.`);
   }
 
   private giveUp(run: TeamRun, error: unknown): void {

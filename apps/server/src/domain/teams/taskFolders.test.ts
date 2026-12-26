@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
+import type { Logger } from "@/lib/logger.js";
+import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+
+import { keepLeftFiles, removeTaskFolders } from "./taskFolders.js";
+
+const COPY = "0123456789abcdef0123456789abcdef01234567";
+
+afterEach(removeTempDirs);
+
+function rig(files: string[], copy: () => Promise<string> = async () => COPY) {
+  const path = createTempDir("task folder ");
+  const listed: WorktreeInfo[] = [{ path, branch: "b", head: "h" }];
+  const posts: string[] = [];
+  const git = {
+    listWorktrees: vi.fn(async () => listed),
+    uncommittedPaths: vi.fn(async () => files),
+    createCheckpoint: vi.fn(copy),
+    removeWorktree: vi.fn(async () => undefined),
+  };
+  const logger = { warn: vi.fn() } as unknown as Logger;
+  const persistence = {
+    postSystem: (_runId: string, text: string) => posts.push(text) as never,
+  };
+  const deps = { git: git as unknown as WorkspaceGit, logger, persistence };
+  return { deps, git, listed, path, posts };
+}
+
+describe("keepLeftFiles", () => {
+  it("names the files and the commit that holds them", async () => {
+    const { deps } = rig(["1", "2", "3", "4", "5", "6", "7"]);
+
+    const line = await keepLeftFiles(deps.git, "C:/wt", "team/r/t");
+
+    expect(line).toContain("1, 2, 3, 4, 5 and 2 more");
+    expect(line).toContain("commit 0123456789ab");
+  });
+
+  it("copies nothing when everything is committed", async () => {
+    const { deps, git } = rig([]);
+
+    expect(await keepLeftFiles(deps.git, "C:/wt", "team/r/t")).toBeNull();
+    expect(git.createCheckpoint).not.toHaveBeenCalled();
+  });
+});
+
+describe("removeTaskFolders", () => {
+  it("removes a folder once its uncommitted files are in a copy, and says where", async () => {
+    const { deps, git, path, posts } = rig(["a.txt"]);
+
+    await removeTaskFolders(deps, "run", "C:/repo", [path]);
+
+    expect(git.removeWorktree).toHaveBeenCalledWith("C:/repo", path);
+    expect(posts).toEqual([expect.stringMatching(/a\.txt.*commit 0123456789ab/)]);
+  });
+
+  it("keeps a folder that cannot be copied, and says so", async () => {
+    const { deps, git, path, posts } = rig(["a.txt"], async () => {
+      throw new Error("disk full");
+    });
+
+    await removeTaskFolders(deps, "run", "C:/repo", [path]);
+
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+    expect(posts).toEqual([expect.stringContaining(`${path} was not removed`)]);
+  });
+
+  it("leaves a locked folder and a folder that is no worktree alone", async () => {
+    const { deps, git, listed, path, posts } = rig(["a.txt"]);
+    listed[0] = { ...listed[0]!, locked: true };
+
+    await removeTaskFolders(deps, "run", "C:/repo", [path, "C:/elsewhere"]);
+
+    expect(git.uncommittedPaths).not.toHaveBeenCalled();
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+    expect(posts).toEqual([]);
+  });
+});

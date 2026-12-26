@@ -3,9 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { nameFiles } from "./taskFolders.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
-
-const NAMED = 5;
 
 export interface CheckScope {
   cwd: string;
@@ -59,7 +58,5 @@ async function putBack(git: WorkspaceGit, { cwd, scope, onReplaced }: CheckScope
 }
 
 function replacedNote(files: readonly string[], commit: string): string {
-  const named = files.slice(0, NAMED).join(", ");
-  const more = files.length > NAMED ? ` and ${files.length - NAMED} more` : "";
-  return `files changed while the check ran (${named}${more}) and were put back. A copy is in commit ${commit.slice(0, 12)}`;
+  return `files changed while the check ran (${nameFiles(files)}) and were put back. A copy is in commit ${commit.slice(0, 12)}`;
 }
