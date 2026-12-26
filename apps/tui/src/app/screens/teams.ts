@@ -2,6 +2,7 @@ import type { TeamRun, TeamSnapshot, TeamTask } from "@chorus/core";
 
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo } from "./format.js";
+import { openQuestionLines } from "./openQuestions.js";
 import type { Screen, ScreenHost } from "./types.js";
 
 interface TeamData {
@@ -63,7 +64,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     return data.runs.find((run) => run.id === selectedRunId) ?? data.runs[0] ?? null;
   }
 
-  function detail(hostRef: ScreenHost, data: TeamData): string[] {
+  function detail(hostRef: ScreenHost, data: TeamData, width: number): string[] {
     const run = runFor(data);
     if (run === null)
       return ["No team runs yet.", "", "Start one in the web workspace: Teams → New team run."];
@@ -77,6 +78,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       `Integration: ${run.integrationBranch ?? "—"} · base ${run.baseBranch ?? run.baseRef ?? "—"}`,
       `Updated ${timeAgo(run.updatedAt, Date.now())}${run.conductorThreadId === null ? "" : " · Enter opens the conductor thread"}`,
       "",
+      ...openQuestionLines(tasks, width),
     ];
     if (run.plan !== null) lines.push(`Plan: ${run.plan.summary}`);
     if (run.summary !== null) lines.push(`Summary: ${run.summary}`);
@@ -139,7 +141,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail: (screenHost, data) => detail(screenHost, data),
+    detail: (screenHost, data, _rowId, width) => detail(screenHost, data, width),
 
     onSelect(_screenHost, _data, runId) {
       if (runId === null || runId === selectedRunId) return;
