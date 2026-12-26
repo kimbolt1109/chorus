@@ -124,6 +124,16 @@ describe("loadConfig", () => {
     expect(config.env.PATH).toBe("C:\\bin");
   });
 
+  it("keeps the server's own compile cache out of the environment children inherit", () => {
+    const config = loadConfig(
+      { NODE_COMPILE_CACHE: "C:\\data\\cache", PATH: "C:\\bin" },
+      NO_WEB_DIR,
+    );
+
+    expect(config.env.NODE_COMPILE_CACHE).toBeUndefined();
+    expect(config.env.PATH).toBe("C:\\bin");
+  });
+
   it("rejects an unknown log level", () => {
     expect(() => loadConfig({ APP_LOG_LEVEL: "loud" }, NO_WEB_DIR)).toThrow(/APP_LOG_LEVEL/);
   });

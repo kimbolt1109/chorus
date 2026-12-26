@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
+import { flushCompileCache } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -152,6 +153,8 @@ export interface ChorusApp {
   /** Stops background work, shuts every service down and closes the HTTP server. */
   close(): Promise<void>;
 }
+
+const COMPILE_CACHE_FLUSH_MS = 5_000;
 
 const QUOTA_POLL_INTERVAL_MS: Record<PerformanceProfile, number> = {
   performance: 30_000,
@@ -803,6 +806,9 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     const port = bound?.port ?? config.port;
     const host = bound?.host ?? config.host;
     logger.info("listening", { host, port });
+    // Node writes its compile cache only when the process ends by itself, and the desktop shell
+    // may end a slow shutdown. Without a cache folder this does nothing.
+    setTimeout(flushCompileCache, COMPILE_CACHE_FLUSH_MS).unref();
     shell?.send({ type: "chorus.ready", port });
     if (shell !== null) {
       app.attachShell({ shell, isWindowFocused: () => shellState.windowFocused });

@@ -50,10 +50,15 @@ const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DEFAULT_PORT = 3001;
 const DEFAULT_HOST = "127.0.0.1";
 const MIN_TOKEN_BYTES = 32;
-// Never inherited by terminals, Git or agents: the session secret, and the flag Electron hosts
+// Never inherited by terminals, Git or agents: the session secret; the flag Electron hosts
 // (VS Code among them) set to run Node, which would make any Electron app started from a Uriel
-// terminal run as plain Node instead of opening.
-const CHILD_ENV_EXCLUDED = new Set(["APP_SESSION_TOKEN", "ELECTRON_RUN_AS_NODE"]);
+// terminal run as plain Node instead of opening; and the folder the desktop app gives Node for the
+// server's compiled code, which other Node programs would fill with theirs.
+const CHILD_ENV_EXCLUDED = new Set([
+  "APP_SESSION_TOKEN",
+  "ELECTRON_RUN_AS_NODE",
+  "NODE_COMPILE_CACHE",
+]);
 const DEFAULT_WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 
 export function loadConfig(

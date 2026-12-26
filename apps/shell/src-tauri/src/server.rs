@@ -44,7 +44,8 @@ pub struct ServerLaunch {
     pub env_remove: Vec<String>,
 }
 
-/// The same environment the Electron shell passed, plus `APP_SHELL_STDIO=1`.
+/// The same environment the Electron shell passed, plus `APP_SHELL_STDIO=1` and Node's compile
+/// cache.
 pub fn build_launch(config: &ShellConfig, paths: RuntimePaths) -> ServerLaunch {
     let path_text = |path: &std::path::Path| path.to_string_lossy().into_owned();
     ServerLaunch {
@@ -61,6 +62,11 @@ pub fn build_launch(config: &ShellConfig, paths: RuntimePaths) -> ServerLaunch {
             ("APP_DATA_DIR".to_owned(), path_text(&config.data_dir)),
             ("APP_LOG_LEVEL".to_owned(), config.log_level.clone()),
             ("APP_SHELL_STDIO".to_owned(), "1".to_owned()),
+            // Node keeps the server's compiled code here, so later starts need less CPU time.
+            (
+                "NODE_COMPILE_CACHE".to_owned(),
+                path_text(&config.data_dir.join("node-compile-cache")),
+            ),
         ],
         env_remove: vec!["ELECTRON_RUN_AS_NODE".to_owned()],
     }
@@ -511,6 +517,10 @@ mod tests {
         assert_eq!(value(&launch, "APP_DATA_DIR"), Some("D:\\chorus-data"));
         assert_eq!(value(&launch, "APP_LOG_LEVEL"), Some("debug"));
         assert_eq!(value(&launch, "APP_SHELL_STDIO"), Some("1"));
+        assert_eq!(
+            value(&launch, "NODE_COMPILE_CACHE").map(PathBuf::from),
+            Some(PathBuf::from("D:\\chorus-data").join("node-compile-cache"))
+        );
         assert_eq!(launch.env_remove, vec!["ELECTRON_RUN_AS_NODE".to_owned()]);
     }
 

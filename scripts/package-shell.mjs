@@ -5,6 +5,7 @@
 //
 //   node/node.exe                 the Node that runs this script, copied (Node 24 only)
 //   server/index.js               apps/server bundled by esbuild (everything but node-pty)
+//   server/package.json           says index.js is an ES module; without it Node compiles it twice
 //   server/native/                uriel-launcher.exe, which starts the agent CLIs, and
 //                                 win-console-helper.exe, when the .NET compiler built it
 //   web/                          apps/web/dist
@@ -44,6 +45,7 @@ const REQUIRE_BANNER =
 const REQUIRED_FILES = [
   ["node", "node.exe"],
   ["server", "index.js"],
+  ["server", "package.json"],
   ["server", "native", "uriel-launcher.exe"],
   ["web", "index.html"],
   ["node_modules", "node-pty", "package.json"],
@@ -83,6 +85,7 @@ await build({
   external: ["node-pty", "bufferutil", "utf-8-validate"],
   banner: { js: REQUIRE_BANNER },
 });
+await writeFile(join(stageDir, "server", "package.json"), '{ "type": "module" }\n');
 await addNativePrograms();
 
 step("Copying the web UI and node-pty");
@@ -214,12 +217,14 @@ function verifyNodePty() {
 /** Runs the staged server on the staged Node the way the shell does, and talks to it. */
 async function verifyServer(env) {
   const dataDir = await mkdtemp(join(tmpdir(), "uriel-stage-check-"));
+  const compileCache = join(dataDir, "node-compile-cache");
   const child = spawn(join(stageDir, "node", "node.exe"), [join(stageDir, "server", "index.js")], {
     env: {
       ...env,
       APP_PORT: "0",
       APP_HOST: "127.0.0.1",
       APP_DATA_DIR: dataDir,
+      NODE_COMPILE_CACHE: compileCache,
       APP_WEB_DIR: join(stageDir, "web"),
       APP_LOG_LEVEL: "warn",
       APP_SHELL_STDIO: "1",
@@ -244,7 +249,10 @@ async function verifyServer(env) {
     if (page.status !== 200 || !html.includes("<html")) {
       throw new Error(`The web UI did not load: GET / answered ${page.status}`);
     }
-    process.stdout.write(`  server on port ${port}: health ok, web UI served\n`);
+    await waitForFiles(compileCache);
+    process.stdout.write(
+      `  server on port ${port}: health ok, web UI served, compiled code kept for the next start\n`,
+    );
     // Stopping is cleanup here, not part of what is checked: the server takes 7 to 12 s to stop
     // when idle, bundled or not (and the shell ends it after 8 s anyway), so do not wait for it.
     child.stdin.write('{"type":"chorus.shutdown"}\n');
@@ -289,6 +297,15 @@ function readyPort(child, exited) {
       }
     });
   });
+}
+
+/** The server keeps its compiled code a while after its start, so that a kill does not lose it. */
+async function waitForFiles(folder) {
+  const deadline = Date.now() + 20_000;
+  while (!existsSync(folder) || (await measure(folder)).files === 0) {
+    if (Date.now() > deadline) throw new Error(`The staged server wrote nothing to ${folder}.`);
+    await delay(250);
+  }
 }
 
 function delay(ms) {
