@@ -70,3 +70,39 @@ Item 7 limits:
   What Antigravity loads from a project folder was not checked.
 - A later pipeline stage still loads settings an earlier stage wrote. Both are workers with the same
   permissions.
+
+## Round 2
+
+| #   | Change                                                                      | Commits                                     | Local evidence                                                                                    |
+| --- | --------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| 8   | History is read by rows; streamed text is saved in snapshots; old events go | 1466c63                                     | 111,000 usage rows in under 30 MB of live heap, same totals; 1,000 deltas write under 3x the text |
+| 9   | A best-of-N judge sees each attempt's diff and check result                 | 230a383                                     | seeded order and evidence tests; a winner that fails review or check scores as failed             |
+| 10  | The lesson screen reads clause by clause and holds risky lessons            | ef70e3d, 9cce49f, 3b03793, 17bd48b          | the audit's and the reviewers' probe rules are tests                                              |
+| 11  | A failed check is compared with the branch point; an empty diff goes back   | d947d3f, 71ad0f4, a8b4b36                   | red-base, missing-dependency and empty-diff tests                                                 |
+| 12  | A paired device without write access is refused write-class calls           | 2b0414c, f6223b3, bef104b, 1fce010, 3460cc0 | a table test names every RPC method; end-to-end tests with a read-only device                     |
+| 13  | Every council ballot counts once; a pass must show its checks               | eef6c44, a7b7a7e, 670fbad                   | a ballot passes only as a permutation; the audit's empty pass is refused                          |
+| 14  | A silent turn fails at a limit; turns a CLI starts by itself are kept       | cdf7914, 14223d5, 588b3a6, 4f375d2          | fake-clock tests                                                                                  |
+
+An adversarial review of the round's diff (four areas, a reviewer and a skeptic for each) reported
+21 problems and the skeptics confirmed 20. Each was reproduced and then fixed with a test. The
+serious ones: a device without write access could read every webhook token and signing secret,
+which is all it takes to fire a hook; an "always allow" the owner gave carried over to that
+device's next turn; and a check that failed for missing dependencies was reported as failing
+before the task.
+
+Limits:
+
+- The lesson screen matches English words. It can be reworded around (ADR 037), refuses some honest
+  rules, and does not say why a lesson is held.
+- A new paired device still starts with write access. In ask mode the CLI's own saved allow rules
+  apply. A thread once given "always allow" stays closed to read-only devices, without saying why.
+- The branch-point comparison reads failure lines as text and was not tried on captured real runs.
+- With no reviewers in a team, a "no change" that gives a reason passes from the second round.
+- Events older than 30 days are deleted at start and once a day. A killed server keeps only the
+  last snapshot of a running thought or command.
+- The web cross-check and verification sections, the terminal's seat positions and the gateway's
+  `verificationPassed` still read the latest round, not the one the chair decided on.
+- The idle limits have no settings control, and an ACP agent's own limit fires first.
+- Not checked against a live CLI or a real model.
+- Over the 400-line guide: `threadSessionRunner.ts` (791), `teamReviewMergeRunner.ts` (603),
+  `councilRounds.ts` (571), `councilView.ts` (547), `teamWorkerRunner.ts` (519).
