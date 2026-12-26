@@ -16,6 +16,10 @@ const ATTACHMENTS_LIMIT = 120;
 const HEADING =
   "State of the work, from Uriel's records. The files in the folder are the truth, not this list.";
 
+/** Only a fork can have such a turn before its first message: one of the thread it came from. */
+const AT_WORK =
+  "The last turn had not finished yet in the thread this was forked from; its agent may still be changing files.";
+
 type TodoList = Extract<TurnItem, { type: "todo_list" }>;
 type Command = Extract<TurnItem, { type: "command" }>;
 
@@ -88,7 +92,9 @@ export class HandoffState {
 
   private ending(): string | null {
     if (this.last === null || this.last.status === "completed") return null;
-    const reason = oneLine(this.last.failure?.message ?? "", REASON_LIMIT);
+    const { status, failure } = this.last;
+    if (status === "running" || status === "waiting") return AT_WORK;
+    const reason = oneLine(failure?.message ?? "", REASON_LIMIT);
     return reason === ""
       ? "The last turn was stopped before it finished."
       : `The last turn ended early: ${reason}`;

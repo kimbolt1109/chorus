@@ -61,6 +61,15 @@ describe("the state of the work a fresh session is told", () => {
     expect(stateOf(failed, {})).toEqual([]);
   });
 
+  it.each(["running", "waiting"] as const)(
+    "does not call a turn stopped that is still %s in the parent of a fork",
+    (status) => {
+      expect(stateOf({ run: { status, endedAt: null } })).toEqual([
+        "The last turn had not finished yet in the thread this was forked from; its agent may still be changing files.",
+      ]);
+    },
+  );
+
   it("lists what is still open in the newest to-do list", () => {
     expect(
       stateOf(

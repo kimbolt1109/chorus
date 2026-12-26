@@ -34,6 +34,23 @@ const LIMITED: ReplayScenario = {
   ],
 };
 
+/** Stays in its turn until somebody answers. */
+const ASKS: ReplayScenario = {
+  id: "asks",
+  title: "Asks before it goes on",
+  match: "^build",
+  steps: [
+    { type: "text", text: "Working on it." },
+    {
+      type: "question",
+      title: "Go on?",
+      questions: [
+        { id: "go", prompt: "Go on?", choices: ["yes"], multiSelect: false, allowFreeText: false },
+      ],
+    },
+  ],
+};
+
 describe("what a provider is told of a conversation it did not have", () => {
   const rigs: ConversationRig[] = [];
 
@@ -95,6 +112,24 @@ describe("what a provider is told of a conversation it did not have", () => {
 
       expect(sent.at(-1)!.text).toContain(RULE);
       expect(sent.at(-1)!.text).not.toContain("a later idea");
+    });
+
+    it("says that the parent is still at work when it was forked during a turn", async () => {
+      const { start, say, sent, rig } = await open({ ...noFork, scenarios: [ASKS] });
+      const parent = await start("qwen", RULE);
+      await rig.threads.send({
+        threadId: parent.id,
+        text: "build the importer",
+        attachments: [],
+        delivery: "queue",
+      });
+      await rig.waitFor(() => rig.store.getThread(parent.id)?.status === "waiting", 30_000);
+      const fork = await rig.threads.fork({ threadId: parent.id });
+      await say(fork.id, "Which port?");
+
+      expect(rig.store.getThread(parent.id)?.status).toBe("waiting");
+      expect(sent.at(-1)!.text).toContain("its agent may still be changing files");
+      expect(sent.at(-1)!.text).not.toContain("stopped");
     });
 
     it("finds the fork point of a fork stored before it was recorded", async () => {
