@@ -38,9 +38,9 @@ export class TaskClaims {
     }
   }
 
-  /** Waits until no task of the run is being changed. */
-  async released(runId: string): Promise<void> {
-    const claims = [...this.held.values()].filter((claim) => claim.runId === runId);
+  /** Waits until no task of the run, or of any run, is being changed. */
+  async released(runId?: string): Promise<void> {
+    const claims = [...this.held.values()].filter((c) => runId === undefined || c.runId === runId);
     await Promise.all(claims.map((claim) => claim.released));
   }
 

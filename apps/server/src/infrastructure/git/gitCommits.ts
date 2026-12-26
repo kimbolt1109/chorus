@@ -8,6 +8,7 @@ import type { CommitSummary, MergeResult, UnfinishedOperation } from "@/domain/g
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { CHECKPOINT_REF_PREFIX } from "@/infrastructure/git-snapshots/gitRefs.js";
 import { stageWorkingTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 
 /** `\x1f` cannot appear in a subject or an author name, so it separates the log fields. */
@@ -88,6 +89,29 @@ async function mergeBase(git: ToolRunner, cwd: string, ref: string): Promise<str
   const result = await git.run(["merge-base", "HEAD", ref], { cwd, okCodes: "any" });
   const sha = result.stdout.trim();
   return result.code === 0 && sha !== "" ? sha : null;
+}
+
+export async function isAncestor(
+  git: ToolRunner,
+  cwd: string,
+  commit: string,
+  of: string,
+): Promise<boolean> {
+  const [older, newer] = [await commitNamed(git, cwd, commit), await commitNamed(git, cwd, of)];
+  if (older === null || newer === null) return false;
+  const args = ["merge-base", "--is-ancestor", older, newer];
+  return (await git.run(args, { cwd, okCodes: [0, 1] })).code === 0;
+}
+
+async function commitNamed(git: ToolRunner, cwd: string, spec: string): Promise<string | null> {
+  for (const name of [`${CHECKPOINT_REF_PREFIX}${spec}`, spec]) {
+    const result = await git.run(
+      ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`],
+      { cwd, okCodes: "any" },
+    );
+    if (result.code === 0) return result.stdout.trim();
+  }
+  return null;
 }
 
 /**

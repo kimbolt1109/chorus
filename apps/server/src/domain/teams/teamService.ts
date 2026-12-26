@@ -23,13 +23,14 @@ import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
 import { TaskClaims } from "./taskClaims.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
-import { buildRoutingContext, TeamPersistence } from "./teamPersistence.js";
+import { TeamPersistence } from "./teamPersistence.js";
 import type {
   CheckCommandRunner,
   HandoffRecorderPort,
   LessonGuidePort,
   TeamServicePort,
 } from "./teamPorts.js";
+import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
@@ -64,8 +65,10 @@ export class TeamService implements TeamServicePort {
   private readonly integration: TeamIntegration;
   private readonly claims = new TaskClaims();
   private readonly taskActions: TaskActions;
+  private readonly recovery: TeamRecovery;
   private readonly drivers = new Map<string, TeamRunDriver>();
   private readonly runLocks = new Map<string, "finishing" | "cancelling">();
+  private closing = false;
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
   private readonly logger: Logger;
@@ -126,6 +129,13 @@ export class TeamService implements TeamServicePort {
       driverOf: (runId) => this.drivers.get(runId),
       startRunning: (runId) => this.ensureDriver(runId).startRunning(),
       assertRunUnlocked: (runId) => this.assertRunUnlocked(runId),
+      logger: this.logger,
+    });
+    this.recovery = new TeamRecovery({
+      ...deps,
+      persistence: this.persistence,
+      integration: this.integration,
+      driverFor: (runId) => this.ensureDriver(runId),
       logger: this.logger,
     });
   }
@@ -289,6 +299,7 @@ export class TeamService implements TeamServicePort {
   }
 
   async cancel(params: RpcParams<"teams.cancel">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
     const existing = this.cancelInFlight.get(params.runId);
     if (existing !== undefined) return existing;
     this.assertRunUnlocked(params.runId);
@@ -320,27 +331,18 @@ export class TeamService implements TeamServicePort {
   }
 
   recoverOnStartup(): void {
-    for (const run of this.deps.store.listTeamRuns({ activeOnly: true })) {
-      if (run.status === "planning") {
-        this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
-      } else if (run.status === "integrating") {
-        this.ensureDriver(run.id).startIntegration();
-      } else if (run.status === "running") {
-        const routing = buildRoutingContext(
-          this.deps.providers.listEntries(),
-          {},
-          run.options.usageCutoffPercent,
-        );
-        const hadMerging = this.persistence.resetInterruptedTasks(run, routing);
-        this.ensureDriver(run.id).startRunning({ abortDanglingMerge: hadMerging });
-      }
-    }
+    this.recovery.recoverAll();
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true;
     const active = [...this.drivers.values()];
     this.drivers.clear();
-    await Promise.all(active.map((driver) => driver.stop()));
+    await Promise.all([
+      this.recovery.close(),
+      this.claims.released(),
+      ...active.map((driver) => driver.stop()),
+    ]);
     this.deps.bridge.revokeAll();
   }
 
@@ -361,6 +363,13 @@ export class TeamService implements TeamServicePort {
   }
 
   private assertRunUnlocked(runId: string): void {
+    // A retry still busy with a folder would otherwise start a driver that nobody stops.
+    if (this.closing) throw new ConflictError("Uriel is closing");
+    if (this.recovery.isRecovering(runId)) {
+      throw new ConflictError(
+        "This run is being picked up after a restart. Try again in a moment.",
+      );
+    }
     const lock = this.runLocks.get(runId);
     if (lock !== undefined) throw new ConflictError(`Team run "${runId}" is currently ${lock}`);
   }

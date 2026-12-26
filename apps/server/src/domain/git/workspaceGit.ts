@@ -58,6 +58,11 @@ export interface WorkspaceGit {
   status(cwd: string): Promise<GitStatus>;
   headCommit(cwd: string): Promise<string | null>;
   /**
+   * Whether `commit` is `of` itself or one of its ancestors, each a commit, branch or checkpoint
+   * name. False when either is not there.
+   */
+  isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /**
    * Tree id of the whole working tree incl. untracked, honouring .gitignore, without touching the
    * real index. A directory that is its own git repository (a nested clone, a `git init`, a
    * worktree placed inside the repository) is left out.

@@ -85,17 +85,22 @@ export class TeamIntegration {
     return task;
   }
 
+  /** The run's integration folder, or null when it has none now. */
+  async existingWorktree(run: TeamRun, projectPath: string): Promise<string | null> {
+    const existing = await this.deps.git.listWorktrees(projectPath);
+    const expected = normalizeComparePath(this.integrationPath(run.id));
+    const match = existing.find(
+      (wt) =>
+        (run.integrationBranch !== null && wt.branch === run.integrationBranch) ||
+        normalizeComparePath(wt.path) === expected,
+    );
+    return match?.path ?? null;
+  }
+
   async removeIntegrationWorktree(run: TeamRun, projectPath: string): Promise<void> {
     try {
-      const existing = await this.deps.git.listWorktrees(projectPath);
-      const expected = normalizeComparePath(this.integrationPath(run.id));
-      const match = existing.find(
-        (wt) =>
-          (run.integrationBranch !== null && wt.branch === run.integrationBranch) ||
-          normalizeComparePath(wt.path) === expected,
-      );
-      if (match === undefined) return;
-      await this.deps.git.removeWorktree(projectPath, match.path);
+      const path = await this.existingWorktree(run, projectPath);
+      if (path !== null) await this.deps.git.removeWorktree(projectPath, path);
     } catch (error) {
       this.logger.warn("failed to remove integration worktree", {
         runId: run.id,

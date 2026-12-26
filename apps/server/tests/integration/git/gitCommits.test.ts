@@ -245,6 +245,24 @@ describe("merge", () => {
   });
 });
 
+describe("isAncestor", () => {
+  it("answers for commits, branches and checkpoints, and no for what is not there", async () => {
+    const repo = divergedRepo();
+    await git.createCheckpoint(repo.dir, "team/r/t/check", "before");
+
+    expect(await git.isAncestor(repo.dir, "main~1", "feature")).toBe(true);
+    expect(await git.isAncestor(repo.dir, "main", "main")).toBe(true);
+    expect(await git.isAncestor(repo.dir, "main", "feature")).toBe(false);
+    expect(await git.isAncestor(repo.dir, "HEAD", "team/r/t/check")).toBe(true);
+    expect(await git.isAncestor(repo.dir, "HEAD", "team/r/other/check")).toBe(false);
+    expect(await git.isAncestor(repo.dir, "gone", "main")).toBe(false);
+
+    repo.write("next.txt", "n\n");
+    repo.commit("moved on");
+    expect(await git.isAncestor(repo.dir, "HEAD", "team/r/t/check")).toBe(false);
+  });
+});
+
 describe("unfinishedOperation", () => {
   it.each([
     { operation: "merge", begin: (repo: TempRepo) => repo.git("merge", "feature") },
