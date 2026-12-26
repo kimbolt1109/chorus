@@ -144,7 +144,7 @@ export function createHermesAdapter(
   async function open(openOptions: OpenSessionOptions): Promise<ProviderSession> {
     if (!HERMES_CAPABILITIES.permissionModes.includes(openOptions.mode)) {
       throw new ValidationError(
-        "Hermes runs every command without asking. Switch this thread to Full access to use it.",
+        "Hermes runs every command without asking. Type /full to give this thread Full access, or choose another model.",
       );
     }
     const binary = findHermes(profile, deps);
