@@ -271,6 +271,39 @@ describe("a council decided on an earlier round", () => {
     expect(latestVerification(council)?.round).toBe(1);
   });
 
+  /** Decided on round 2, in which voice C gave no answer. */
+  function withoutCInRound2(): Council {
+    const council = earlierRoundFixture();
+    const { decision } = council;
+    if (decision === null) throw new Error("No decision");
+    return {
+      ...council,
+      decision: { ...decision, round: 2, block: { ...decision.block, dissent: [] } },
+      answers: council.answers.filter((answer) => answer.round === 1 || answer.label !== "C"),
+    };
+  }
+
+  const heard = (council: Council) =>
+    latestAnswers(asDecided(council)).map((answer) => [answer.label, answer.round]);
+
+  it("leaves out a voice the chair did not hear in the round it decided on", () => {
+    const council = withoutCInRound2();
+
+    expect(heard(council)).toEqual([
+      ["A", 2],
+      ["B", 2],
+    ]);
+    expect(decisionChips(council)?.agreement.text).toBe("Majority, 2 of 2");
+  });
+
+  it("keeps the first round of a debate, which its chair reads beside the second", () => {
+    expect(heard({ ...withoutCInRound2(), format: "debate" })).toEqual([
+      ["A", 2],
+      ["B", 2],
+      ["C", 1],
+    ]);
+  });
+
   it("claims no verification when the round it decided on was never checked", () => {
     const council = earlierRoundFixture();
     const { decision } = council;

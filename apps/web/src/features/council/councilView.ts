@@ -236,9 +236,11 @@ export function latestVerification(council: Council): CouncilVerificationRecord 
 export function asDecided(council: Council): Council {
   const round = decidedRound(council);
   if (round === null) return council;
+  // A debate's chair reads the rebuttals beside the openings; every other chair reads one round.
+  const first = council.format === "debate" ? round - 1 : round;
   return {
     ...council,
-    answers: council.answers.filter((answer) => answer.round <= round),
+    answers: council.answers.filter((answer) => answer.round >= first && answer.round <= round),
     // Only that round's own rankings and verdict: one nobody could check has none.
     critiques: council.critiques.filter((critique) => critique.round === round),
     verifications: council.verifications.filter((verification) => verification.round === round),
