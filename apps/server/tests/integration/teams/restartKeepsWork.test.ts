@@ -317,4 +317,31 @@ describe("work that is cleared away while Uriel runs", () => {
       expect(harness.repo.git("show", `${copy}:alpha.txt`)).toBe("not committed");
     },
   );
+
+  it("keeps the folder of a worker that made a repository in it, and says so once", async () => {
+    const started = await startRun({
+      options: { reviewersPerTask: 0 },
+      worker: (turn, call) => {
+        if (call > 1) {
+          write(turn, "alpha.txt");
+          return result();
+        }
+        const own = repoAt(join(folderOf(turn), "sub"));
+        own.write("work.txt", "an hour of work\n");
+        own.git("init", "--quiet");
+        return failed("boom");
+      },
+    });
+    const task = await started.escalate();
+    const { harness, run } = started;
+    const folder = harness.rig.store.getThread(task.activeThreadId!)!.worktree!.path;
+
+    await started.retry();
+    await started.settle();
+    await harness.service.finish({ runId: run.id, action: "merge" });
+
+    expect(readIfThere(join(folder, "sub"), "work.txt")).toBe("an hour of work\n");
+    expect(started.messages().split(folder)).toHaveLength(2);
+    expect(started.merged("alpha.txt")).toBe("alpha");
+  });
 });

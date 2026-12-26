@@ -69,6 +69,11 @@ export interface WorkspaceGit {
   /** Paths that differ from HEAD, untracked ones included; what snapshot() leaves out is not listed. */
   uncommittedPaths(cwd: string): Promise<string[]>;
   /**
+   * Folders in `cwd` that are a git repository of their own and hold work no commit or checkpoint of
+   * `cwd` can: new ones, ones somebody committed as a mere link, and submodules with changes.
+   */
+  nestedRepositories(cwd: string): Promise<string[]>;
+  /**
    * Tree id of the whole working tree incl. untracked, honouring .gitignore, without touching the
    * real index. A directory that is its own git repository (a nested clone, a `git init`, a
    * worktree placed inside the repository) is left out.

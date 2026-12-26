@@ -86,7 +86,8 @@ above differ, this section is current, and most of it holds for every topology.
   holds exactly the commit they were given for.
 - Uncommitted files are not discarded any more. Before a stage reuses its folder, and before any task
   folder is removed, they are copied to a checkpoint and a line in the run names the commit. A
-  folder that cannot be copied stays where it is.
+  folder that cannot be copied stays where it is. So does one with a git repository of its own in
+  it, whose files no checkpoint holds; it is locked, and a line in the run names it once.
 
 ## Consequences
 

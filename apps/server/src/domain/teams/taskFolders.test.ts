@@ -26,6 +26,8 @@ function rig(files: string[], copy: () => Promise<string> = async () => COPY) {
   const git = {
     listWorktrees: vi.fn(async () => listed),
     uncommittedPaths: vi.fn(async () => files),
+    nestedRepositories: vi.fn(async (): Promise<string[]> => []),
+    lockWorktree: vi.fn(async () => undefined),
     createCheckpoint: vi.fn(copy),
     removeWorktree: vi.fn(async () => undefined),
     createWorktree: vi.fn(async () => undefined),
@@ -135,6 +137,21 @@ describe("removeTaskFolders", () => {
     expect(clean.git.removeWorktree).toHaveBeenCalledWith("C:/repo", clean.path);
     expect(clean.posts).toEqual([]);
   });
+
+  it.each(["copy", "keep"] as const)(
+    "keeps and locks a folder that holds a repository of its own, and says so (%s)",
+    async (unsaved) => {
+      const { deps, git, path, posts } = rig(["a.txt"]);
+      git.nestedRepositories.mockResolvedValue(["sub/"]);
+
+      await removeTaskFolders(deps, "run", "C:/repo", [path], unsaved);
+
+      expect(git.removeWorktree).not.toHaveBeenCalled();
+      expect(git.lockWorktree).toHaveBeenCalledWith("C:/repo", path, expect.any(String));
+      expect(posts).toEqual([expect.stringContaining(`${path} stays`)]);
+      expect(posts[0]).toContain("sub/");
+    },
+  );
 
   it("leaves a locked folder and a folder that is no worktree alone", async () => {
     const { deps, git, listed, path, posts } = rig(["a.txt"]);

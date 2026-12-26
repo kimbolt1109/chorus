@@ -298,6 +298,40 @@ describe("uncommittedPaths", () => {
   });
 });
 
+describe("nestedRepositories", () => {
+  it("lists the folders whose history no commit of this repository holds", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "new", { commit: false });
+    createNestedRepo(repo, "deep/tool");
+    createNestedRepo(repo, "ignored");
+    repo.write(".gitignore", "ignored/\n");
+    repo.write("plain/file.txt", "1\n");
+
+    expect((await git.nestedRepositories(repo.dir)).sort()).toEqual(["deep/tool/", "new/"]);
+  });
+
+  it("lists one that somebody committed, which is only a link to it", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "linked");
+    repo.commit("adds the folder");
+    expect(await git.uncommittedPaths(repo.dir)).toEqual([]);
+
+    expect(await git.nestedRepositories(repo.dir)).toEqual(["linked"]);
+  });
+
+  it("does not list a submodule at rest, but does once something in it changed", async () => {
+    const library = createRepo();
+    const repo = createRepo();
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", library.dir, "lib");
+    repo.commit("adds a submodule");
+    expect(await git.nestedRepositories(repo.dir)).toEqual([]);
+
+    repo.write("lib/README.md", "# edited\n");
+
+    expect(await git.nestedRepositories(repo.dir)).toEqual(["lib"]);
+  });
+});
+
 describe("unfinishedOperation", () => {
   it.each([
     { operation: "merge", begin: (repo: TempRepo) => repo.git("merge", "feature") },

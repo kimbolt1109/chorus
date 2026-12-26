@@ -1,5 +1,5 @@
-import { access } from "node:fs/promises";
-import { resolve } from "node:path";
+import { access, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 import { ConflictError, ValidationError } from "@chorus/core";
 
@@ -116,13 +116,37 @@ async function commitNamed(git: ToolRunner, cwd: string, spec: string): Promise<
 }
 
 export async function uncommittedPaths(git: ToolRunner, cwd: string): Promise<string[]> {
+  return (await changedPaths(git, cwd)).filter((path) => !isNewRepository(path));
+}
+
+export async function nestedRepositories(git: ToolRunner, cwd: string): Promise<string[]> {
+  const changed = await changedPaths(git, cwd);
+  const nested = changed.filter(isNewRepository);
+  const index = await git.run(["ls-files", "--stage", "-z"], { cwd });
+  for (const entry of index.stdout.split("\0")) {
+    if (!entry.startsWith(LINK_MODE)) continue;
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    // A submodule has a file there: its commits are kept elsewhere and can be fetched again.
+    const history = await stat(join(cwd, path, ".git")).catch(() => null);
+    if (history?.isDirectory() === true || changed.includes(path)) nested.push(path);
+  }
+  return nested;
+}
+
+/** How the index marks an entry that only names a commit of another repository. */
+const LINK_MODE = "160000 ";
+
+async function changedPaths(git: ToolRunner, cwd: string): Promise<string[]> {
   const result = await git.run(["status", "--porcelain=v2", "--untracked-files=all", "-z"], {
     cwd,
     env: { GIT_OPTIONAL_LOCKS: "0" },
   });
-  const paths = parseStatus(result.stdout).files.map((file) => file.path);
-  // Git shows a nested repository as a folder.
-  return paths.filter((path) => !path.endsWith("/"));
+  return parseStatus(result.stdout).files.map((file) => file.path);
+}
+
+/** Git shows a repository it does not know as a folder, and every other new thing file by file. */
+function isNewRepository(path: string): boolean {
+  return path.endsWith("/");
 }
 
 /**

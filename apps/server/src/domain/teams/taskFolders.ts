@@ -43,8 +43,9 @@ export async function keepLeftFiles(
 
 /**
  * Removes task folders of a run, after keeping a copy of what was never committed in them. A folder
- * that cannot be copied stays, and so does a locked one, which is being kept on purpose. With
- * `unsaved: "keep"` a folder with such files is left as it is instead.
+ * that cannot be copied stays, as does one with a repository of its own in it, which no copy holds,
+ * and a locked one, which is being kept on purpose. With `unsaved: "keep"` a folder with such files
+ * is left as it is instead.
  */
 export async function removeTaskFolders(
   deps: TaskFolderDeps,
@@ -73,6 +74,15 @@ async function removeTaskFolder(
   const { runId, projectPath, path } = folder;
   const name = basename(path);
   try {
+    const nested = existsSync(path) ? await deps.git.nestedRepositories(path) : [];
+    if (nested.length > 0) {
+      await keepForGood(deps, projectPath, path);
+      deps.persistence.postSystem(
+        runId,
+        `Folder ${path} stays, because it holds a git repository of its own (${nameFiles(nested)}), which cannot be copied.`,
+      );
+      return;
+    }
     const left =
       folder.unsaved === "keep" && existsSync(path) ? await deps.git.uncommittedPaths(path) : [];
     if (left.length > 0) {
@@ -93,6 +103,15 @@ async function removeTaskFolder(
     return;
   }
   await removeWorktreeSafely(deps.git, projectPath, path, deps.logger);
+}
+
+/** Locks the folder, so that no later clean-up looks at it, or says that it stays, once more. */
+async function keepForGood(deps: TaskFolderDeps, projectPath: string, path: string): Promise<void> {
+  try {
+    await deps.git.lockWorktree(projectPath, path, "Uriel kept this folder: it holds a repository");
+  } catch (error) {
+    deps.logger.warn("could not lock the kept folder", { path, error });
+  }
 }
 
 /**
