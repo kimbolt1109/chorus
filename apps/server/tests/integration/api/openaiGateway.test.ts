@@ -34,7 +34,7 @@ function aCouncilService(): CouncilServicePort {
     followUp: vi.fn(async () => aCouncil()),
     cancel: vi.fn(async () => aCouncil()),
     get: vi.fn(() => null),
-    list: vi.fn(() => []),
+    list: vi.fn(() => ({ councils: [], nextCursor: null })),
     listEvents: vi.fn(() => []),
     listGroups: vi.fn(() => [aGroup()]),
     subscribe: vi.fn(() => () => undefined),

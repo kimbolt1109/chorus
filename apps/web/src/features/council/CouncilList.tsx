@@ -1,10 +1,11 @@
-import type { Council } from "@chorus/core";
+import type { CouncilSummary, RpcResult } from "@chorus/core";
 import { useCallback, useEffect, useState } from "react";
 
 import { Link } from "@/features/routing/Link";
 import { relativeAge } from "@/features/shell/activityTime";
 import { useConnectionState } from "@/features/sync/useConnectionState";
 import { useRpc } from "@/features/sync/useRpc";
+import type { RpcClient } from "@/lib/rpc/createRpcClient";
 import { Icon } from "@/ui/icons/Icon";
 
 import { councilTitle, FORMAT_LABELS, isSettled, statusChip, voiceCount } from "./councilView";
@@ -14,28 +15,49 @@ import "./Council.css";
 
 const LIST_POLL_MS = 3000;
 
-/** `/council`: every council, newest first, and the way to ask a new one. */
+interface LoadedCouncils {
+  councils: CouncilSummary[];
+  hasOlder: boolean;
+}
+
+/** The newest `pages` pages of the list, read again from the top so that all of it is current. */
+async function readPages(client: RpcClient, pages: number): Promise<LoadedCouncils> {
+  const councils: CouncilSummary[] = [];
+  let cursor: string | null = null;
+  for (let read = 0; read < pages; read += 1) {
+    const page: RpcResult<"councils.list"> = await client.call(
+      "councils.list",
+      cursor === null ? {} : { cursor },
+    );
+    councils.push(...page.councils);
+    cursor = page.nextCursor ?? null;
+    if (cursor === null) break;
+  }
+  councils.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return { councils, hasOlder: cursor !== null };
+}
+
+/** `/council`: the councils, newest first, and the way to ask a new one. */
 export function CouncilList() {
   const { client } = useRpc();
   const connection = useConnectionState();
-  const [councils, setCouncils] = useState<Council[] | null>(null);
+  const [loaded, setLoaded] = useState<LoadedCouncils | null>(null);
+  const [pages, setPages] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(
     () => new URLSearchParams(location.search).get("sheet") === "new",
   );
+  const councils = loaded?.councils ?? null;
   const working = councils?.some((council) => !isSettled(council.status)) ?? false;
 
   const load = useCallback(async () => {
     try {
-      const loaded = await client.call("councils.list", {});
-      setCouncils(
-        [...loaded.councils].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
-      );
+      setLoaded(await readPages(client, pages));
       setError(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not read the councils.");
     }
-  }, [client]);
+  }, [client, pages]);
 
   useEffect(() => {
     if (connection === "open") void load();
@@ -114,6 +136,14 @@ export function CouncilList() {
                 );
               })}
             </section>
+          )}
+          {loaded?.hasOlder === true && (
+            <button
+              className="council-btn council-btn--secondary council-btn--mini"
+              onClick={() => setPages(pages + 1)}
+            >
+              Show older councils
+            </button>
           )}
         </div>
       </div>

@@ -14,6 +14,7 @@ import { vi } from "vitest";
 
 import type { RpcRouterDeps } from "@/api/rpcRouter.js";
 import type { BackendServicePort } from "@/domain/backends/backendServicePort.js";
+import { summarizeCouncil } from "@/domain/council/councilSummary.js";
 
 import { aCouncil } from "./councils.js";
 import { aLesson, aPlaybookSnapshot, aReflection } from "./playbook.js";
@@ -122,7 +123,10 @@ export function aV2RpcStubs(): Pick<
     },
     councils: {
       start: vi.fn(() => aCouncil()),
-      list: vi.fn(() => [aCouncil()]),
+      list: vi.fn(() => ({
+        councils: [summarizeCouncil(aCouncil())],
+        nextCursor: "council-1",
+      })),
       get: vi.fn((id: string) => (id === "council-1" ? aCouncil() : null)),
       startFollowUp: vi.fn(() => aCouncil()),
       cancel: vi.fn(async () => aCouncil({ status: "cancelled" })),

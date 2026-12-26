@@ -1,21 +1,37 @@
-import type { Council } from "@chorus/core";
+import type { Council, CouncilSummary, RpcResult } from "@chorus/core";
 
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
 
 interface CouncilData {
-  readonly councils: readonly Council[];
+  readonly councils: readonly CouncilSummary[];
+  readonly hasOlder: boolean;
 }
 
-function detail(data: CouncilData, councilId: string | null): string[] {
-  const council = data.councils.find((candidate) => candidate.id === councilId) ?? data.councils[0];
-  if (council === undefined) {
+/** A council read in full, or why it could not be. */
+type OpenedCouncil = Council | { readonly problem: string };
+
+function detail(
+  data: CouncilData,
+  councilId: string | null,
+  opened: ReadonlyMap<string, OpenedCouncil>,
+): string[] {
+  const listed = data.councils.find((candidate) => candidate.id === councilId) ?? data.councils[0];
+  if (listed === undefined) {
     return [
       "No councils yet.",
       "",
       "Press n to ask several models the same question and have a chair decide.",
     ];
+  }
+  const keys = ["n new council · f follow-up · c cancel · r refresh"];
+  if (data.hasOlder) keys.push("o older councils");
+  const council = opened.get(listed.id);
+  if (council === undefined || "problem" in council) {
+    const state =
+      council === undefined ? "Loading…" : `Could not read this council: ${council.problem}`;
+    return [`Question: ${listed.question}`, `Format: ${listed.format}`, "", state, "", ...keys];
   }
   const lines = [
     `Question: ${council.question}`,
@@ -42,21 +58,50 @@ function detail(data: CouncilData, councilId: string | null): string[] {
       `${council.answers.length} answer(s) in · ${council.critiques.length} critique(s)`,
     );
   }
-  lines.push("", "n new council · f follow-up · c cancel · r refresh");
+  lines.push("", ...keys);
   return lines;
 }
 
 export function createCouncilsScreen(host: ScreenHost): Screen {
   let selectedId: string | null = null;
+  let pages = 1;
+  const opened = new Map<string, OpenedCouncil>();
+
+  async function open(councilId: string): Promise<void> {
+    try {
+      const { council } = await host.client.request("councils.get", { councilId });
+      opened.set(councilId, council);
+    } catch (error) {
+      opened.set(councilId, { problem: error instanceof Error ? error.message : String(error) });
+    }
+    host.repaint();
+  }
 
   const spec: ListScreenSpec<CouncilData> = {
     id: "councils",
     title: "Councils",
-    help: "j/k select · Enter detail · n new · f follow-up · c cancel · r refresh",
+    help: "j/k select · Enter detail · n new · f follow-up · c cancel · o older · r refresh",
 
     async load() {
-      const result = await host.client.request("councils.list", {});
-      return { councils: result.councils };
+      const councils: CouncilSummary[] = [];
+      let cursor: string | null = null;
+      for (let read = 0; read < pages; read += 1) {
+        const page: RpcResult<"councils.list"> = await host.client.request(
+          "councils.list",
+          cursor === null ? {} : { cursor },
+        );
+        councils.push(...page.councils);
+        cursor = page.nextCursor;
+        if (cursor === null) break;
+      }
+      for (const id of [...opened.keys()]) if (id !== selectedId) opened.delete(id);
+      if (selectedId !== null) void open(selectedId);
+      return { councils, hasOlder: cursor !== null };
+    },
+
+    onSelect(_host, _data, councilId) {
+      selectedId = councilId;
+      if (councilId !== null && !opened.has(councilId)) void open(councilId);
     },
 
     sections(_host, data) {
@@ -81,10 +126,19 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
 
     detail(_host, data, councilId) {
       selectedId = councilId;
-      return detail(data, councilId);
+      return detail(data, councilId, opened);
     },
 
     actions: [
+      {
+        key: "o",
+        label: "Older councils",
+        async run(_screenHost, data) {
+          if (!data.hasOlder) return;
+          pages += 1;
+          return "refresh";
+        },
+      },
       {
         key: "enter",
         label: "Council detail",
@@ -94,7 +148,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
           screenHost.openModal({
             kind: "notice",
             title: `Council · ${council.format}`,
-            rows: detail(data, council.id).slice(0, 22),
+            rows: detail(data, council.id, opened).slice(0, 22),
           });
         },
       },

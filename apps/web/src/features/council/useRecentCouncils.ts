@@ -1,22 +1,22 @@
-import type { Council } from "@chorus/core";
+import type { CouncilSummary } from "@chorus/core";
 import { useEffect, useState } from "react";
 
 import { useConnectionState } from "@/features/sync/useConnectionState";
 import { useRpc } from "@/features/sync/useRpc";
 
 /**
- * The councils asked so far, read once the connection is open, so a new council can start from
- * the last one's seats. Null until they arrive; empty when they cannot be read.
+ * The newest council, read once the connection is open, so a new one can start from its seats.
+ * Null until it arrives; empty when there is none or it cannot be read.
  */
-export function useRecentCouncils(): Council[] | null {
+export function useRecentCouncils(): CouncilSummary[] | null {
   const { client } = useRpc();
   const connection = useConnectionState();
-  const [councils, setCouncils] = useState<Council[] | null>(null);
+  const [councils, setCouncils] = useState<CouncilSummary[] | null>(null);
 
   useEffect(() => {
     if (connection !== "open") return;
     let live = true;
-    client.call("councils.list", {}).then(
+    client.call("councils.list", { limit: 1 }).then(
       (loaded) => {
         if (live) setCouncils(loaded.councils);
       },

@@ -6,6 +6,7 @@ import {
   type CouncilFormat,
   type CouncilSeat,
   type CouncilStatus,
+  type CouncilSummary,
   type CouncilVerificationRecord,
   type ModelRef,
   type ProviderEntry,
@@ -140,7 +141,7 @@ export function voiceSeat(council: Council, label: string): CouncilSeat | undefi
   return council.seats.find((seat) => seat.role === "voice" && seat.label === label);
 }
 
-export function voiceCount(council: Council): number {
+export function voiceCount(council: Pick<CouncilSummary, "seats">): number {
   return council.seats.filter((seat) => seat.role === "voice").length;
 }
 

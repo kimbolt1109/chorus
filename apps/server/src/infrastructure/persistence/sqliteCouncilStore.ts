@@ -9,10 +9,15 @@ import {
   type CouncilEvent,
 } from "@chorus/core";
 
-import type { CouncilStore } from "@/domain/council/councilPorts.js";
+import type {
+  CouncilPage,
+  CouncilPageRequest,
+  CouncilStore,
+} from "@/domain/council/councilPorts.js";
 
 import { applyMigrations } from "./migrations.js";
 import { decodePayload, encodePayload, readNumber, readString } from "./rowCodec.js";
+import { readCouncilPage } from "./sqliteCouncilSummaries.js";
 import { StatementCache } from "./statementCache.js";
 import { readRows, UnreadableRows } from "./unreadableRows.js";
 import { limitWalFile } from "./walFile.js";
@@ -117,6 +122,10 @@ export class SqliteCouncilStore implements CouncilStore {
       (row) => toCouncil(readString(row, "id"), readString(row, "state_json")),
       this.unreadableRows.leaveOut,
     );
+  }
+
+  listCouncilSummaries(page: CouncilPageRequest): CouncilPage {
+    return readCouncilPage(this.statements, page, this.unreadableRows.leaveOut);
   }
 
   listEvents(councilId: string): CouncilEvent[] {

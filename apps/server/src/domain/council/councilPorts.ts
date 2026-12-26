@@ -3,6 +3,7 @@ import type {
   CouncilEvent,
   CouncilFormat,
   CouncilSeatRole,
+  CouncilSummary,
   Group,
   ModelRef,
 } from "@chorus/core";
@@ -38,11 +39,28 @@ export interface CouncilTurnRunner {
   canResume?(model: ModelRef): boolean;
 }
 
+export interface CouncilPageRequest {
+  /** Every council when left out; null for those without a project. */
+  readonly projectId?: string | null;
+  readonly limit: number;
+  /** The `nextCursor` of the page before. */
+  readonly cursor?: string;
+}
+
+export interface CouncilPage {
+  /** Newest first. */
+  readonly councils: CouncilSummary[];
+  /** Null on the last page. */
+  readonly nextCursor: string | null;
+}
+
 /** Persistence port storing council event streams and their reduced projections. */
 export interface CouncilStore {
   appendEvent(councilId: string, event: CouncilEvent, nextState: Council): void;
   getCouncil(councilId: string): Council | null;
   listCouncils(projectId?: string | null): Council[];
+  /** What a list shows of each council, read without its answers. */
+  listCouncilSummaries(page: CouncilPageRequest): CouncilPage;
   listEvents(councilId: string): CouncilEvent[];
 }
 
@@ -104,7 +122,7 @@ export interface CouncilServicePort {
   followUp(councilId: string, question: string, options?: CouncilRunOptions): Promise<Council>;
   cancel(councilId: string): Promise<Council>;
   get(councilId: string): Council | null;
-  list(projectId?: string | null): Council[];
+  list(page: CouncilPageRequest): CouncilPage;
   listEvents(councilId: string): CouncilEvent[];
   listGroups(): Group[];
   subscribe(councilId: string, listener: (event: CouncilEvent, state: Council) => void): () => void;

@@ -1,4 +1,4 @@
-import type { Council, ModelRef, ProviderEntry } from "@chorus/core";
+import type { CouncilSummary, ModelRef, ProviderEntry } from "@chorus/core";
 
 import { firstModelRef, planModeToolIds, readyTools } from "@/features/models/modelAvailability";
 
@@ -48,7 +48,7 @@ export function defaultCouncilSeats(providers: readonly ProviderEntry[]): Counci
 }
 
 /** The seats a past council sat, to start the next one from. */
-export function seatsFromCouncil(council: Council): CouncilSeats {
+export function seatsFromCouncil(council: Pick<CouncilSummary, "seats">): CouncilSeats {
   const voices = council.seats.filter((seat) => seat.role === "voice").map((seat) => seat.model);
   const chair = council.seats.find((seat) => seat.role === "chair")?.model ?? voices[0] ?? null;
   const verifier = council.seats.find((seat) => seat.role === "verifier")?.model;
@@ -57,7 +57,7 @@ export function seatsFromCouncil(council: Council): CouncilSeats {
 
 /** Where a new council starts: the newest council's seats, else the ready tools. */
 export function initialCouncilSeats(
-  councils: readonly Council[],
+  councils: readonly CouncilSummary[],
   providers: readonly ProviderEntry[],
 ): CouncilSeats {
   const newest = [...councils].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
