@@ -145,6 +145,13 @@ summary.tool__row:hover {
   padding: 4px 10px 10px;
 }
 
+.tool__label,
+.tool__cut {
+  margin: 0;
+  color: var(--ink-3);
+  font: var(--text-caption);
+}
+
 .tool--reasoning .tool__target {
   color: var(--ink-3);
   font: var(--text-small);

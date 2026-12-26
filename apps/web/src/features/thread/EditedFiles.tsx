@@ -4,6 +4,8 @@ import type { PanelTab } from "@/features/panel/Panel";
 import { diffStat } from "@/ui/display/Diff";
 import { Button } from "@/ui/controls/Button";
 
+import { CutNote } from "./CutNote";
+
 type FileChangeItem = Extract<TurnItem, { type: "file_change" }>;
 
 /** "+12 -3" in the added and removed colours; a side with nothing on it is left out. */
@@ -56,6 +58,7 @@ export function EditedFiles({
           {item.status === "failed" ? "Failed" : "Declined"}
         </span>
       )}
+      {item.changes.some((change) => change.diffTruncated) && <CutNote />}
       {onOpenPanel && (
         <Button variant="ghost" className="btn--chip" onClick={() => onOpenPanel("diff")}>
           Review changes

@@ -69,3 +69,95 @@ describe("TranscriptItem nested subagent", () => {
     expect(screen.getAllByText("nested-only.ts")).toHaveLength(1);
   });
 });
+
+const CUT = "Showing part of the output";
+
+function show(item: TurnItem, step = false) {
+  render(<TranscriptItem item={item} threadId="t1" step={step} />);
+}
+
+describe("TranscriptItem tool row", () => {
+  const READ: Extract<TurnItem, { type: "tool_call" }> = {
+    id: "read-1",
+    type: "tool_call",
+    status: "failed",
+    toolName: "Read",
+    kind: "read",
+    title: "src/a.ts, lines 1-40",
+    inputPreview: '{"file_path":"src/a.ts","limit":40}',
+    resultPreview: "export const a = 1;",
+  };
+  const bodyText = () => document.querySelector(".tool__body")?.textContent ?? "";
+
+  it("names its target and shows what was asked above what came back", () => {
+    show(READ);
+
+    expect(document.querySelector(".tool__verb")?.textContent).toBe("Read");
+    expect(document.querySelector(".tool__target")?.textContent).toBe("src/a.ts, lines 1-40");
+    expect(
+      [...document.querySelectorAll(".tool__body pre")].map((node) => node.textContent),
+    ).toEqual([READ.inputPreview, READ.resultPreview]);
+    expect(bodyText()).not.toContain(CUT);
+  });
+
+  it("says when part of the result was left out", () => {
+    show({ ...READ, resultTruncated: true });
+    expect(bodyText()).toContain(CUT);
+  });
+
+  it("does not repeat the tool's name when an older item has no other title", () => {
+    show({ ...READ, title: "Read" });
+    expect(document.querySelector(".tool__row")?.textContent).toBe("ReadFailed");
+  });
+
+  it("has nothing to open when there is neither input nor result", () => {
+    show({ ...READ, inputPreview: undefined, resultPreview: undefined });
+    expect(document.querySelector("details")).toBeNull();
+  });
+});
+
+describe("TranscriptItem command", () => {
+  it("says when part of its output was left out", () => {
+    const command: TurnItem = {
+      id: "cmd-1",
+      type: "command",
+      status: "completed",
+      command: "pnpm test",
+      exitCode: 1,
+      outputPreview: "1 failed",
+      outputTruncated: true,
+    };
+    show(command);
+    expect(screen.getByText(CUT)).toBeTruthy();
+    cleanup();
+    show({ ...command, outputTruncated: false });
+    expect(screen.queryByText(CUT)).toBeNull();
+  });
+});
+
+describe("TranscriptItem file change", () => {
+  const EDIT: Extract<TurnItem, { type: "file_change" }> = {
+    id: "edit-1",
+    type: "file_change",
+    status: "failed",
+    changes: [{ path: "src/a.ts", kind: "modify" }],
+    failure: "String to replace not found",
+  };
+
+  it.each([true, false])("shows why an edit failed (as a step: %s)", (step) => {
+    show(EDIT, step);
+    expect(screen.getByText("String to replace not found")).toBeTruthy();
+    expect(screen.getByText("Failed")).toBeTruthy();
+  });
+
+  it("says when a diff leaves part of the change out", () => {
+    const change = { path: "src/a.ts", kind: "modify" as const, diff: "+a\n-b" };
+    show({
+      ...EDIT,
+      status: "completed",
+      failure: undefined,
+      changes: [change, { ...change, path: "src/b.ts", diffTruncated: true }],
+    });
+    expect(screen.getAllByText(CUT)).toHaveLength(1);
+  });
+});

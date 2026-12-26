@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/ui/controls/Button";
 import { Spinner } from "@/ui/display/Spinner";
 
+import { CutNote } from "./CutNote";
 import { useFollowStream } from "./useFollowStream";
 import { useLiveOutput } from "./useLiveOutput";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
@@ -67,6 +68,7 @@ export function CommandCard({
 
   const failed = item.status === "failed" || item.status === "declined";
   const hasBody = displayedOutput !== "" || running;
+  const cut = item.outputTruncated && displayedOutput === item.outputPreview;
 
   return (
     <details
@@ -110,6 +112,7 @@ export function CommandCard({
               Stop command
             </Button>
           )}
+          {cut && <CutNote />}
           <pre
             ref={outRef}
             className="cmdcard__out"

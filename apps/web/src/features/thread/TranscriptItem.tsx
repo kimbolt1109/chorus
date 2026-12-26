@@ -7,6 +7,7 @@ import { Spinner } from "@/ui/display/Spinner";
 import { Icon } from "@/ui/icons/Icon";
 
 import { CommandCard } from "./CommandCard";
+import { CutNote } from "./CutNote";
 import { DiffStat, EditedFiles } from "./EditedFiles";
 import { formatBytes } from "./composerMenus";
 import { renderMarkdown } from "./markdown";
@@ -45,7 +46,7 @@ export function ToolRow({
   const row = (
     <>
       <span className="tool__verb">{verb}</span>
-      <code className="tool__target truncate">{target}</code>
+      {target !== "" && <code className="tool__target truncate">{target}</code>}
       {after}
       {failed && (
         <span className="thread-chip thread-chip--warn">
@@ -77,6 +78,20 @@ function attachmentImageUrl(attachment: Attachment): string | null {
   const token = readSessionToken();
   const base = `/api/attachments/${encodeURIComponent(attachment.id)}`;
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+}
+
+/** What a tool was asked, above what it answered. */
+function ToolTexts({ input, result, cut }: { input?: string; result?: string; cut?: boolean }) {
+  const labelled = Boolean(input) && Boolean(result);
+  return (
+    <>
+      {labelled && <span className="tool__label">Input</span>}
+      {input && <pre className="snippet">{input}</pre>}
+      {labelled && <span className="tool__label">Result</span>}
+      {result && <pre className="snippet">{result}</pre>}
+      {cut && <CutNote />}
+    </>
+  );
 }
 
 /** Renders one transcript turn item. */
@@ -191,7 +206,15 @@ export function TranscriptItem({
       return <CommandCard item={item} threadId={threadId} onStop={onStop} />;
 
     case "file_change": {
-      if (!step) return <EditedFiles item={item} onOpenPanel={onOpenPanel} />;
+      const failure = item.failure ? <pre className="snippet">{item.failure}</pre> : null;
+      if (!step) {
+        return (
+          <>
+            <EditedFiles item={item} onOpenPanel={onOpenPanel} />
+            {failure}
+          </>
+        );
+      }
       const added = item.changes.filter((change) => change.kind === "add").length;
       const only = item.changes.length === 1 ? item.changes[0] : undefined;
       const verb =
@@ -214,15 +237,24 @@ export function TranscriptItem({
           verb={verb}
           target={target}
           after={only?.diff ? <DiffStat diff={only.diff} /> : undefined}
-        />
+        >
+          {failure}
+        </ToolRow>
       );
     }
 
     case "tool_call": {
-      const preview = item.resultPreview ?? item.inputPreview ?? "";
+      const { inputPreview, resultPreview, resultTruncated, title, toolName } = item;
       return (
-        <ToolRow item={item} verb={item.toolName} target={item.title} standalone={standaloneTool}>
-          {preview !== "" && <pre className="snippet">{preview}</pre>}
+        <ToolRow
+          item={item}
+          verb={toolName}
+          target={title === toolName ? "" : title}
+          standalone={standaloneTool}
+        >
+          {inputPreview || resultPreview ? (
+            <ToolTexts input={inputPreview} result={resultPreview} cut={resultTruncated} />
+          ) : null}
         </ToolRow>
       );
     }
