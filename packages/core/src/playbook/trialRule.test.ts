@@ -20,6 +20,14 @@ interface Branch {
   readonly likelihood: number;
 }
 
+const verdicts = new Map<string, string>();
+/** A verdict depends on the counts alone, so walks at other rates need not compute it again. */
+function verdictOf(key: string, trial: Omit<Branch, "likelihood">): string {
+  const verdict = verdicts.get(key) ?? judgeTrial(trial).verdict;
+  verdicts.set(key, verdict);
+  return verdict;
+}
+
 /**
  * Walks every possible trial, weighted by how likely it is, and returns how often it keeps the lesson
  * and how many results it takes. It judges after every single result and either side of a pair can
@@ -40,11 +48,11 @@ function walkTrial(usedRate: number, heldRate: number): { kept: number; results:
           side(from.passed + passed, from.total + 1);
         const used = toUsed ? grow(branch.used) : branch.used;
         const heldBack = toUsed ? branch.heldBack : grow(branch.heldBack);
-        const { verdict } = judgeTrial({ used, heldBack });
+        const key = [used.passed, used.total, heldBack.passed, heldBack.total].join();
+        const verdict = verdictOf(key, { used, heldBack });
         results += likelihood;
         if (verdict === "keep") kept += likelihood;
         if (verdict !== "running") continue;
-        const key = [used.passed, used.total, heldBack.passed, heldBack.total].join();
         const prior = merged.get(key)?.likelihood ?? 0;
         merged.set(key, { used, heldBack, likelihood: prior + likelihood });
       }
