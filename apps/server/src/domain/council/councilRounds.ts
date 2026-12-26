@@ -16,6 +16,7 @@ import {
   type CouncilEvent,
   type CouncilPlanBlock,
   type CouncilSeat,
+  type CouncilVerificationBlock,
   type CouncilVerificationRecord,
 } from "@chorus/core";
 
@@ -494,6 +495,10 @@ async function runVerifierPhase(
   const shown = orderForReader(roundAnswers, reader);
   const labels = shown.map((answer) => answer.label);
 
+  // A pass the rules refuse is still a verdict. It is kept as a failed one, so that the loop goes
+  // on with what it asked to have fixed and the chair sees it.
+  const kept: { refused?: { rawText: string; block: CouncilVerificationBlock } } = {};
+
   const outcome = await runStructuredCouncilTurn({
     turnRunner: ctx.turnRunner,
     councilId: ctx.councilId,
@@ -513,43 +518,41 @@ async function runVerifierPhase(
     usage: ctx.usage,
     tag: "uriel-verification",
     exampleJson: verificationExample(labels),
-    parse: (rawText) =>
-      parseCouncilVerificationBlock(rawText, {
+    parse: (rawText) => {
+      const parsed = parseCouncilVerificationBlock(rawText, {
         labels,
         acceptanceChecks: plan?.acceptanceChecks ?? [],
-      }),
+      });
+      if (!parsed.ok && parsed.refused !== undefined) {
+        // A repair that only drops a fix to get past the rule does not make the fix go away.
+        const earlier = kept.refused?.block.requiredFixes ?? [];
+        const requiredFixes = [...new Set([...earlier, ...parsed.refused.requiredFixes])];
+        kept.refused = { rawText, block: { ...parsed.refused, passed: false, requiredFixes } };
+      }
+      return parsed;
+    },
   });
 
   if (ctx.isCancelled()) return null;
 
-  if (!outcome.ok) {
-    ctx.emit({
-      type: "council.seat.updated",
-      seatId: verifier.seatId,
-      status: "absent",
-      threadId: outcome.threadId,
-      absentReason: outcome.reason,
-      at: ctx.clock(),
-    });
-    return null;
-  }
-
+  const verdict = outcome.ok ? { rawText: outcome.rawText, block: outcome.value } : kept.refused;
   const now = ctx.clock();
-  const record: CouncilVerificationRecord = {
-    seatId: verifier.seatId,
-    round,
-    rawText: outcome.rawText,
-    block: outcome.value,
-    at: now,
-  };
   ctx.emit({
     type: "council.seat.updated",
     seatId: verifier.seatId,
-    status: "done",
+    status: verdict === undefined ? "absent" : "done",
     threadId: outcome.threadId,
-    absentReason: null,
+    absentReason: outcome.ok ? null : outcome.reason,
     at: now,
   });
+  if (verdict === undefined) return null;
+
+  const record: CouncilVerificationRecord = {
+    seatId: verifier.seatId,
+    round,
+    ...verdict,
+    at: now,
+  };
   ctx.emit({ type: "council.verification.recorded", verification: record });
   return record;
 }

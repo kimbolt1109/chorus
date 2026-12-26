@@ -114,10 +114,13 @@ export interface VerdictExpectation {
   readonly acceptanceChecks: readonly string[];
 }
 
+/** A pass the rules refuse comes back as `refused`, so that the verdict is not lost with it. */
 export function parseCouncilVerificationBlock(
   text: string,
   expected: VerdictExpectation,
-): { ok: true; data: CouncilVerificationBlock } | { ok: false; error: string } {
+):
+  | { ok: true; data: CouncilVerificationBlock }
+  | { ok: false; error: string; refused?: CouncilVerificationBlock } {
   const result = parseFencedBlock(
     text,
     ["uriel-verification", "chorus-verification"],
@@ -125,7 +128,7 @@ export function parseCouncilVerificationBlock(
   );
   if (!result.ok || !result.data.passed) return result;
   const problem = passProblem(result.data, expected);
-  return problem === null ? result : { ok: false, error: problem };
+  return problem === null ? result : { ok: false, error: problem, refused: result.data };
 }
 
 /** A pass ends the loop, so it has to show its work; a failing verdict is taken as it comes. */

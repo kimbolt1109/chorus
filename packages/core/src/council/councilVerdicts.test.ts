@@ -72,6 +72,19 @@ describe("a passing verdict", () => {
     expect(verdict({ checks: [check("Answers the request")] }, none).ok).toBe(true);
   });
 
+  it("hands back the block of a pass it refuses, so the verdict is not lost", () => {
+    expect(verdict({ requiredFixes: ["bound the cache"] })).toMatchObject({
+      ok: false,
+      refused: { passed: true, score: 90, requiredFixes: ["bound the cache"] },
+    });
+  });
+
+  it("hands back no block for a reply that held none", () => {
+    const result = parseCouncilVerificationBlock("It passes.", expected);
+    expect(result.ok).toBe(false);
+    expect(result).not.toHaveProperty("refused");
+  });
+
   it("asks nothing of a failing verdict", () => {
     const failed = { passed: false, winningLabel: null, checks: [], requiredFixes: ["x"] };
     expect(verdict(failed).ok).toBe(true);
