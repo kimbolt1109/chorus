@@ -19,6 +19,8 @@ function isAlive(pid: number): boolean {
   }
 }
 
+const startFolder = process.cwd();
+
 describe("a server started by the terminal", { timeout: 60_000 }, () => {
   let root = "";
   let entry = "";
@@ -37,9 +39,12 @@ describe("a server started by the terminal", { timeout: 60_000 }, () => {
     };
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    process.chdir(startFolder);
+    vi.unstubAllEnvs();
     for (const pid of pids()) if (isAlive(pid)) process.kill(pid, "SIGKILL");
-    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    // The hidden cmd.exe works in this folder too and ends just after its server.
+    await vi.waitFor(() => rmSync(root, { recursive: true, force: true }), 10_000);
   });
 
   function pids(): number[] {
@@ -66,6 +71,24 @@ describe("a server started by the terminal", { timeout: 60_000 }, () => {
     await expect(server.stop()).resolves.toBe(true);
     await vi.waitFor(() => expect(pids().map(isAlive)).toEqual([false, false, false]), 5_000);
   });
+
+  it.runIf(process.platform === "win32")(
+    "is started and ended by Windows' own programs, not by those in the current folder",
+    async () => {
+      const repository = join(root, "repository");
+      mkdirSync(repository);
+      for (const name of ["cmd.exe", "taskkill.exe"]) {
+        copyFileSync("C:\\Windows\\System32\\whoami.exe", join(repository, name));
+      }
+      // Claude Code sets it for everything it starts, and with it this test could not fail.
+      vi.stubEnv("NoDefaultCurrentDirectoryInExePath", undefined);
+      process.chdir(repository);
+      env.FAKE_SERVER_MODE = "stubborn";
+      const server = await startServer({ entry, env, stopGraceMs: 200 });
+      await expect(server.stop()).resolves.toBe(true);
+      await vi.waitFor(() => expect(pids().map(isAlive)).toEqual([false, false, false]), 5_000);
+    },
+  );
 
   it("still ends its agents and itself when the terminal is killed", async () => {
     const terminal = spawn(

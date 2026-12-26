@@ -174,9 +174,13 @@ export function applyEdit(input: TextInput, op: EditOp): TextInput {
 }
 
 /** Runs the OS handler for a URL. */
-export function openInBrowser(url: string, env: NodeJS.ProcessEnv): void {
+export function openInBrowser(
+  url: string,
+  env: NodeJS.ProcessEnv,
+  spawnFn: typeof spawn = spawn,
+): void {
   if (process.platform === "win32") {
-    spawn(systemProgram("cmd", env), ["/c", "start", "", url], {
+    spawnFn(systemProgram("cmd", env), ["/c", "start", "", url], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -184,7 +188,7 @@ export function openInBrowser(url: string, env: NodeJS.ProcessEnv): void {
     return;
   }
   const command = process.platform === "darwin" ? "open" : "xdg-open";
-  spawn(command, [url], { detached: true, stdio: "ignore" }).unref();
+  spawnFn(command, [url], { detached: true, stdio: "ignore" }).unref();
 }
 
 /** The modal a fresh `/new` opens, with the launch project, last provider and mode preselected. */
