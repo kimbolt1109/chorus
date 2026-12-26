@@ -57,7 +57,8 @@ Still open:
   are gone. At startup it becomes failed, "The server stopped during this council", and its waiting
   seats are marked absent.
 - **Lean seats.** With "lean team agents" on (the default), every seat starts without the owner's
-  hooks, plugins and MCP servers, about 500 MB less for each Claude Code seat.
+  hooks, plugins and MCP servers. With four small stand-in MCP servers and two seats at a time, the
+  server and its agents peaked at 301 MB instead of 517 MB, and started 0 MCP servers instead of 24.
 - **Ranking.** Voices are ordered by points per ballot, so a lost ballot no longer favours its author.
   Ties are shown as ties, and there is no ranking for fewer than three answers. The server, the
   terminal and the web page use the same function (`voiceRanking.ts` in core).
