@@ -44,7 +44,11 @@ function planned(id: string, overrides: Partial<PlannedTask> = {}): PlannedTask 
 }
 
 /** A worker writes its task's file once `writes` says so; every reviewer passes. */
-function script(tasks: PlannedTask[], writes: (turn: RecordedTurn) => boolean = () => true) {
+function script(
+  tasks: PlannedTask[],
+  writes: (turn: RecordedTurn) => boolean = () => true,
+  openQuestions: string[] = [],
+) {
   return (turn: RecordedTurn): string => {
     const role = turn.thread.team?.role;
     if (role === "conductor") {
@@ -60,7 +64,7 @@ function script(tasks: PlannedTask[], writes: (turn: RecordedTurn) => boolean = 
       summary: `Wrote ${taskId}`,
       filesChanged: [`${taskId}.txt`],
       checks: [],
-      openQuestions: [],
+      openQuestions,
     });
   };
 }
@@ -178,7 +182,34 @@ describe("an implementation task that changed nothing", () => {
     expect(harness.rig.store.listTeamTasks(runId)[0]?.status).toBe("merged");
   });
 
-  it("is never passed, even with no reviewers", async () => {
+  it("goes to reviewers from the second round on when the worker says why", async () => {
+    const reason = "alpha.txt already says this, so nothing needs to change.";
+    const harness = createTeamHarness({
+      script: script([planned("alpha")], () => false, [reason]),
+    });
+    const runId = await start(harness);
+    await finished(harness, runId);
+
+    expect(turnsOf(harness, "worker")).toHaveLength(2);
+    const reviews = turnsOf(harness, "reviewer");
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]!.prompt).toContain(reason);
+    expect(reviews[0]!.prompt).toContain("no file changed");
+    expect(harness.rig.store.listTeamTasks(runId)[0]?.status).toBe("merged");
+  });
+
+  it("passes with a reason on the second round when the run wants no reviewers", async () => {
+    const harness = createTeamHarness({
+      script: script([planned("alpha")], () => false, ["Nothing needs to change."]),
+    });
+    const runId = await start(harness, { reviewersPerTask: 0 });
+    await finished(harness, runId);
+
+    expect(turnsOf(harness, "worker")).toHaveLength(2);
+    expect(harness.rig.store.listTeamTasks(runId)[0]?.status).toBe("merged");
+  });
+
+  it("is never passed without a reason, even with no reviewers", async () => {
     const harness = createTeamHarness({ script: script([planned("alpha")], () => false) });
     const runId = await start(harness, { reviewersPerTask: 0, maxReviewRounds: 2 });
     const task = await harness.waitForTask(

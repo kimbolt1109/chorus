@@ -69,6 +69,9 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   test every side of every trial would score zero.
 - **Two gates need no reviewer.** The round runs with `reviewersPerTask: 0` too, so the check still
   runs, and an implementation task whose branch holds no change fails the round without a reviewer.
+  That second gate applies to the first round, and later only while the worker gives no reason in
+  `openQuestions`. A stated reason goes to the reviewers, since some tasks rightly need no change;
+  with no reviewers it passes.
 - **Storage** is the existing key-value table. A task records which lessons each worker thread got.
   `apps/server/src/domain/playbook` implements `LessonGuidePort` from the team engine, and an error in
   it is logged and never reaches a run.

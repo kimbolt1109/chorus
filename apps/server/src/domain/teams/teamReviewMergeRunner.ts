@@ -194,8 +194,11 @@ export class TeamReviewMergeRunner {
         return;
       }
 
+      // Once a round has said nothing changed, a worker's reason for that is for reviewers to judge.
+      const unexplained = action.round === 1 || !result.openQuestions.some((q) => q.trim() !== "");
       if (
         task.planned.kind === "implement" &&
+        unexplained &&
         reviewWorktree !== null &&
         (await this.deps.git.diffStat(reviewWorktree.path, reviewWorktree.baseRef, "worktree"))
           .files === 0
