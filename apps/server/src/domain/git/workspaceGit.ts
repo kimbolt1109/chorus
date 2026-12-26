@@ -38,6 +38,10 @@ export interface WorktreeInfo {
 
 export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };
 
+/** What someone began in a checkout and did not end; "conflict" is unmerged files on their own. */
+export type UnfinishedOperation =
+  "merge" | "rebase" | "git am" | "cherry-pick" | "revert" | "bisect" | "conflict";
+
 export interface PullRequestOptions {
   title: string;
   body: string;
@@ -107,7 +111,12 @@ export interface WorkspaceGit {
   listWorktrees(repoCwd: string): Promise<WorktreeInfo[]>;
   /** Stage everything, commit, return the id; ConflictError when nothing to commit. */
   commitAll(cwd: string, message: string): Promise<string>;
-  /** --no-ff; on conflict the merge stays in progress for a resolver. */
+  /** The git operation left half done in `cwd`, whoever began it; null when there is none. */
+  unfinishedOperation(cwd: string): Promise<UnfinishedOperation | null>;
+  /**
+   * --no-ff; on conflict the merge stays in progress for a resolver. Conflicts are only reported
+   * for a merge this call began: one that git refused to begin throws and changes nothing.
+   */
   merge(cwd: string, branch: string, message: string): Promise<MergeResult>;
   abortMerge(cwd: string): Promise<void>;
   /**

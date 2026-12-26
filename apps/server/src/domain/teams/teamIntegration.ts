@@ -16,6 +16,8 @@ import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldT
 import { HelperTurns, type TurnStarts } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
 import { IntegrationCheck } from "./integrationCheck.js";
+import { mergeIntoProject } from "./mergeIntoProject.js";
+import { ProjectQueue } from "./projectQueue.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
@@ -38,6 +40,8 @@ export type MergeTaskOutcome =
   /** `held`: why the owner must approve this merge, which a helper made by weakening tests. */
   { ok: true; commit: string; held?: string } | { ok: false; reason: string; conflicts: string[] };
 
+type FinishAction = "merge" | "pull_request" | "keep_branch";
+
 const DEFAULT_MAX_FIXER_ATTEMPTS = 2;
 
 /**
@@ -48,6 +52,7 @@ export class TeamIntegration {
   private readonly maxFixerAttempts: number;
   private readonly logger: Logger;
   private readonly pendingWorktrees = new Map<string, Promise<string>>();
+  private readonly finishes = new ProjectQueue();
   private readonly checked: IntegrationCheck;
   private readonly turns: HelperTurns;
 
@@ -215,10 +220,19 @@ export class TeamIntegration {
     return { command: result.command, passed: result.passed, tail: result.tail };
   }
 
-  async finishRun(
+  /** Two runs of one project never finish at the same time: both would write in its checkout. */
+  finishRun(
     run: TeamRun,
     projectPath: string,
-    action: "merge" | "pull_request" | "keep_branch",
+    action: FinishAction,
+  ): Promise<RpcResult<"teams.finish">> {
+    return this.finishes.run(projectPath, () => this.doFinishRun(run, projectPath, action));
+  }
+
+  private async doFinishRun(
+    run: TeamRun,
+    projectPath: string,
+    action: FinishAction,
   ): Promise<RpcResult<"teams.finish">> {
     if (run.integrationBranch === null) {
       throw new ConflictError(`Team run "${run.id}" has no integration branch`);
@@ -232,27 +246,12 @@ export class TeamIntegration {
     }
 
     if (action === "merge") {
-      if (run.baseBranch !== null) {
-        const { current } = await this.deps.git.branches(projectPath);
-        if (current !== run.baseBranch) {
-          throw new ConflictError(
-            `Cannot merge "${run.integrationBranch}" into "${run.baseBranch}": repository is on "${current ?? "(detached HEAD)"}"`,
-          );
-        }
-      }
-      const merged = await this.deps.git.merge(
-        projectPath,
-        run.integrationBranch,
-        `team(${run.id}): ${oneLine(run.goal, 72)}`,
-      );
-      if (!merged.ok) {
-        await this.safeAbortMerge(projectPath);
-        throw new ConflictError(
-          `Merging "${run.integrationBranch}" into base branch conflicted on: ${merged.conflicts.join(", ")}`,
-        );
-      }
+      const message = `team(${run.id}): ${oneLine(run.goal, 72)}`;
+      const { git } = this.deps;
+      const branch = run.integrationBranch;
+      const commit = await mergeIntoProject(git, run, branch, projectPath, message);
       await this.removeIntegrationWorktree(run, projectPath);
-      return { commit: merged.commit, url: null };
+      return { commit, url: null };
     }
 
     const worktreePath = await this.ensureIntegrationWorktree(run, projectPath);

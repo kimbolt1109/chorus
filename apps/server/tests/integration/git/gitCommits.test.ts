@@ -1,3 +1,4 @@
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 
 import { ConflictError, ValidationError } from "@chorus/core";
@@ -196,6 +197,36 @@ describe("merge", () => {
     expect(repo.read("clash.txt")).toBe("resolved\n");
   });
 
+  it("does not take the conflicts of someone else's merge for its own", async () => {
+    const repo = divergedRepo();
+    repo.git("branch", "other", "main~1");
+    expect(() => repo.git("merge", "feature")).toThrow();
+    const status = repo.git("status", "--porcelain");
+    const merging = repo.git("rev-parse", "MERGE_HEAD");
+
+    await expect(git.merge(repo.dir, "other", "Merge other")).rejects.toBeInstanceOf(GitError);
+
+    expect(repo.git("rev-parse", "MERGE_HEAD")).toBe(merging);
+    expect(repo.git("status", "--porcelain")).toBe(status);
+  });
+
+  it("leaves nothing half done when a hook refuses the merge commit", async () => {
+    const repo = createRepo();
+    repo.git("switch", "--quiet", "--create", "feature");
+    repo.write("feature.txt", "f\n");
+    repo.commit("feature");
+    repo.git("switch", "--quiet", "main");
+    repo.write(".git/hooks/pre-merge-commit", "#!/bin/sh\necho not today >&2\nexit 1\n");
+    chmodSync(join(repo.dir, ".git/hooks/pre-merge-commit"), 0o755);
+
+    const failure = await git.merge(repo.dir, "feature", "x").catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(GitError);
+    expect((failure as GitError).stderr).toContain("not today");
+    expect(repo.exists(".git/MERGE_HEAD")).toBe(false);
+    expect(repo.git("status", "--porcelain")).toBe("");
+  });
+
   it("reports git's message when the branch does not exist", async () => {
     const repo = createRepo();
     await expect(git.merge(repo.dir, "no-such-branch", "x")).rejects.toBeInstanceOf(GitError);
@@ -211,6 +242,56 @@ describe("merge", () => {
     repo.git("branch", "same");
     const result = await git.merge(repo.dir, "same", "Merge same");
     expect(result).toEqual({ ok: true, commit: repo.git("rev-parse", "HEAD") });
+  });
+});
+
+describe("unfinishedOperation", () => {
+  it.each([
+    { operation: "merge", begin: (repo: TempRepo) => repo.git("merge", "feature") },
+    { operation: "rebase", begin: (repo: TempRepo) => repo.git("rebase", "feature") },
+    { operation: "cherry-pick", begin: (repo: TempRepo) => repo.git("cherry-pick", "feature") },
+    { operation: "revert", begin: (repo: TempRepo) => repo.git("revert", "main~1") },
+  ])("names a $operation that stopped on a conflict", async ({ operation, begin }) => {
+    const repo = divergedRepo();
+    expect(() => begin(repo)).toThrow();
+
+    expect(await git.unfinishedOperation(repo.dir)).toBe(operation);
+  });
+
+  it("still names a merge whose conflicts are all resolved", async () => {
+    const repo = divergedRepo();
+    expect(() => repo.git("merge", "feature")).toThrow();
+    repo.write("clash.txt", "resolved\n");
+    repo.git("add", "clash.txt");
+
+    expect(await git.unfinishedOperation(repo.dir)).toBe("merge");
+  });
+
+  it("names a bisect, and the conflicts a stash left with no operation behind them", async () => {
+    const bisecting = divergedRepo();
+    bisecting.git("bisect", "start");
+    expect(await git.unfinishedOperation(bisecting.dir)).toBe("bisect");
+
+    const stashed = createRepo();
+    stashed.write("a.txt", "base\n");
+    stashed.commit("base");
+    stashed.write("a.txt", "stashed\n");
+    stashed.git("stash");
+    stashed.write("a.txt", "committed\n");
+    stashed.commit("moved on");
+    expect(() => stashed.git("stash", "pop")).toThrow();
+    expect(await git.unfinishedOperation(stashed.dir)).toBe("conflict");
+  });
+
+  it("is null in a project at rest, whatever a worktree of it is doing", async () => {
+    const repo = divergedRepo();
+    const path = join(createTempDir("chorus worktrees "), "task");
+    await git.createWorktree(repo.dir, { path, branch: "task", baseRef: "main" });
+    repo.write("edited.txt", "not committed\n");
+    expect((await git.merge(path, "feature", "Merge feature")).ok).toBe(false);
+
+    expect(await git.unfinishedOperation(repo.dir)).toBeNull();
+    expect(await git.unfinishedOperation(path)).toBe("merge");
   });
 });
 

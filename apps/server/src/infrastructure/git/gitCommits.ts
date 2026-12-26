@@ -1,6 +1,9 @@
+import { access } from "node:fs/promises";
+import { resolve } from "node:path";
+
 import { ConflictError, ValidationError } from "@chorus/core";
 
-import type { CommitSummary, MergeResult } from "@/domain/git/workspaceGit.js";
+import type { CommitSummary, MergeResult, UnfinishedOperation } from "@/domain/git/workspaceGit.js";
 
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
@@ -102,7 +105,10 @@ export async function commitAll(git: ToolRunner, cwd: string, message: string): 
   return headOrThrow(git, cwd);
 }
 
-/** Merges `branch` with a merge commit. Conflicts leave the merge in progress for a resolver. */
+/**
+ * Merges `branch` with a merge commit. Conflicts leave the merge in progress for a resolver. Files
+ * that were unmerged before belong to someone else's merge, so they are never reported as ours.
+ */
 export async function mergeBranch(
   git: ToolRunner,
   cwd: string,
@@ -112,13 +118,18 @@ export async function mergeBranch(
   if (branch === "" || branch.startsWith("-")) {
     throw new ValidationError(`"${branch}" is not a valid branch to merge`);
   }
+  const before = await isMergeInProgress(git, cwd);
   const result = await git.run(
     ["merge", "--no-ff", "--no-edit", `--message=${message}`, "--", branch],
     { cwd, env: { GIT_MERGE_AUTOEDIT: "no" }, okCodes: "any" },
   );
   if (result.code === 0) return { ok: true, commit: await headOrThrow(git, cwd) };
-  const conflicts = await conflictedPaths(git, cwd);
-  if (conflicts.length > 0) return { ok: false, conflicts };
+  if (!before && (await isMergeInProgress(git, cwd))) {
+    const conflicts = await conflictedPaths(git, cwd);
+    if (conflicts.length > 0) return { ok: false, conflicts };
+    // Merged but not committed, as when a hook says no: there is nothing for a resolver to do.
+    await abortMerge(git, cwd).catch(() => undefined);
+  }
   throw new GitError("git merge failed", {
     stderr: result.stderr.trim() === "" ? result.stdout : result.stderr,
     exitCode: result.code,
@@ -127,6 +138,38 @@ export async function mergeBranch(
 
 export async function abortMerge(git: ToolRunner, cwd: string): Promise<void> {
   await git.run(["merge", "--abort"], { cwd });
+}
+
+/** What git leaves in its folder while an operation is half done; the first that is there wins. */
+const OPERATION_MARKS: ReadonlyArray<readonly [string, UnfinishedOperation]> = [
+  ["MERGE_HEAD", "merge"],
+  ["rebase-merge", "rebase"],
+  ["rebase-apply/applying", "git am"],
+  ["rebase-apply", "rebase"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  ["BISECT_LOG", "bisect"],
+];
+
+export async function unfinishedOperation(
+  git: ToolRunner,
+  cwd: string,
+): Promise<UnfinishedOperation | null> {
+  const asked = OPERATION_MARKS.flatMap(([mark]) => ["--git-path", mark]);
+  const { stdout } = await git.run(["rev-parse", ...asked], { cwd });
+  const paths = stdout.split(/\r?\n/);
+  for (const [index, [, operation]] of OPERATION_MARKS.entries()) {
+    const path = paths[index];
+    if (path !== undefined && path !== "" && (await exists(resolve(cwd, path)))) return operation;
+  }
+  return (await conflictedPaths(git, cwd)).length > 0 ? "conflict" : null;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
 }
 
 export async function resetWorktreeClean(

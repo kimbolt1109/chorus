@@ -23,6 +23,7 @@ import {
   listCommits,
   mergeBranch,
   resetWorktreeClean,
+  unfinishedOperation,
 } from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
 import { createWorktree, listWorktrees, lockWorktree, removeWorktree } from "./gitWorktrees.js";
@@ -55,6 +56,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     commitAll: (cwd, message) => commitAll(git, cwd, message),
     merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),
     abortMerge: (cwd) => abortMerge(git, cwd),
+    unfinishedOperation: (cwd) => unfinishedOperation(git, cwd),
     resetWorktreeClean: (cwd, to) => resetWorktreeClean(git, cwd, to),
     branches: (cwd) => listBranches(git, cwd),
     push: (cwd) => pushCurrentBranch(git, cwd),
