@@ -208,8 +208,8 @@ These are my own calculations, not findings from a source.
 | Judges need context                       | council judges, follow-up chair and repairs keep what was said     | done, round 1     |
 | Judge on executed evidence; baseline red  | check per candidate, compared with each task's branch point        | done, round 2     |
 | Stall detection; verdict integrity        | idle guard; ballots as permutations; a pass shows its checks       | done, round 2     |
-| Constraints survive compaction and hops   | pin constraints outside lossy context                              | round 3, planned  |
-| Verify every merge; bound council cost    | merge gate; cost caps                                              | round 3, planned  |
+| Constraints survive compaction and hops   | the goal goes to every agent whole; handoffs keep your messages    | done, round 3     |
+| Verify every merge; bound council cost    | check after each merge; held test changes; capped quotes           | done, round 3     |
 
 The full plan, with acceptance checks and commit ids, is in
 `docs/superpowers/plans/2026-12-26-harness-rounds.md`.
@@ -225,6 +225,8 @@ The full plan, with acceptance checks and commit ids, is in
   to 2.5 s.
 - A 41,000-character streamed thought: characters written to the database fell from 41 million to
   110,000.
+- Five council voices of 3,000 tokens each: the cross-check prompts fell to 28% of their old size (34%
+  when a CLI cannot resume a session).
 
 ## Where sources disagree
 
@@ -257,7 +259,7 @@ The full plan, with acceptance checks and commit ids, is in
 | all the recent papers                        | Partly. Many 2025 and 2026 preprints.                             |
 | use your mathematical skills explicitly      | Yes, see "Arithmetic used".                                       |
 | memory efficient, using rust and etc         | Yes for what measurements support; a Rust rewrite was rejected.   |
-| 2~3 rounds of improvement                    | In progress: one done, a second running, a third planned.         |
+| 2~3 rounds of improvement                    | Yes: three rounds, each attacked by fresh reviewers and fixed.    |
 
 ## Check these yourself
 

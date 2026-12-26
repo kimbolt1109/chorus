@@ -38,7 +38,8 @@ the running Uriel is never stopped.
       3 skipped (core 560, server 3,045, web 1,146, terminal 303).
 - [x] Round 2: items 8-14, reviewed and fixed. Build and lint pass; core 727, server 3,389 with
       3 skipped, web 1,157 and terminal 308 tests pass.
-- [ ] Round 3
+- [x] Round 3: items 15-18, reviewed and fixed. Build and lint pass, and 5,885 tests pass with
+      3 skipped (core 894, server 3,520, web 1,162, terminal 309).
 - [x] Research report: `docs/research/harness-research-2026-12-26.md` (34 cited sentences judged
       against their sources).
 
@@ -107,3 +108,37 @@ Limits:
 - Not checked against a live CLI or a real model.
 - Over the 400-line guide: `threadSessionRunner.ts` (791), `teamReviewMergeRunner.ts` (603),
   `councilRounds.ts` (571), `councilView.ts` (547), `teamWorkerRunner.ts` (519).
+
+## Round 3
+
+| #   | Change                                                                             | Commits                                                       | Local evidence                                                |
+| --- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------- |
+| 15  | The goal reaches every agent whole; a long handoff keeps turn one and last reply   | 365a414, 6d30e70, b8a637f                                     | a goal limit appears once in each prompt; 40-run handoff test |
+| 16  | The check runs after each merge and names the culprit; weakened tests wait for you | a22b20f, 094a6a7, 760c7c4, 807ee4d, 980b2fe                   | two branches that fail together; a fixer that deletes a test  |
+| 17  | An unknown model runs a plain council; quotes are capped; usage is stored          | d78ae81, 413926a, 1845c83, 904d3f3, 5f6688f                   | five voices: cross-check prompts at 28% of their old size     |
+| 18  | A passing provider error is retried once; a retry keeps the work already done      | b5d5f07, 14910eb, 60d40bf, 59a1fda, 5df99d5, 3ab1d1a, 4899e45 | fake-clock retry and kept-work tests                          |
+
+A second adversarial review covered round 3 and round 2's fixes (five areas, a reviewer and a
+skeptic for each). It reported 20 problems and the skeptics confirmed 19. One of those is older
+behaviour (a message steered into a running turn is not stored) and is left. The other 18 were
+fixed, with four gaps found alongside them (3f69268 closes one in item 12's permissions). The
+serious ones: a resolver that failed could leave a deleted test for the next merge to commit
+unseen; a retry could delete a failed worker's uncommitted files without a word; a long handoff
+could drop every reply; and a read-only device's message could reach a session still in auto mode.
+
+Limits:
+
+- The fix commits of this round have their tests and a spot check, not a second review.
+- The check runs after every merge, so a run with N merges runs it about N times.
+- Weakened tests are found line by line: an emptied test body, a test inside a block comment, or
+  one excluded by configuration is not seen. A held change is approved at the run's final gate.
+- A folder kept because its work could not be carried over is locked; remove it with
+  `git worktree remove -f -f <path>`.
+- Retries of best-of-N and debate tasks start new branches, and a server restart drops verdicts
+  already returned in an unfinished review round.
+- A gateway request with no model name still runs `fugu`. The chair and the second debate round
+  still quote answers in full.
+- Not checked against a live CLI or a real model.
+- Over the 400-line guide: `threadSessionRunner.ts` (793), `teamReviewMergeRunner.ts` (643),
+  `councilView.ts` (550), `teamService.ts` (535), `teamWorkerRunner.ts` (530), `prompts.ts` (426),
+  `teamPipelineRunner.ts` (426), `teamIntegration.ts` (409).
