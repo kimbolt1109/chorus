@@ -1,6 +1,7 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
 import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
+import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
 
 /** What a flavor extracts from a tool call beyond the ACP standard fields. */
 export interface ToolCallFacts {
@@ -24,7 +25,6 @@ interface FileDiff {
 }
 
 const PREVIEW_MAX = 16_384;
-const DIFF_MAX = 200_000;
 
 export function mergeToolCall(
   previous: ToolCallRecord | undefined,
@@ -147,18 +147,6 @@ export function contentText(content: unknown[] | undefined): string {
   return parts.join("");
 }
 
-/** A whole-file replacement diff; ACP carries old and new text, not hunks. */
-export function unifiedDiff(path: string, oldText: string | null, newText: string): string {
-  const shown = path.replace(/\\/g, "/");
-  const before = oldText === null ? [] : splitLines(oldText);
-  const after = splitLines(newText);
-  const header = `--- ${oldText === null ? "/dev/null" : `a/${shown}`}\n+++ b/${shown}\n`;
-  const range = (lines: string[]): string => (lines.length === 0 ? "0,0" : `1,${lines.length}`);
-  const body = [...before.map((line) => `-${line}`), ...after.map((line) => `+${line}`)];
-  const diff = `${header}@@ -${range(before)} +${range(after)} @@\n${body.join("\n")}\n`;
-  return diff.length <= DIFF_MAX ? diff : `${diff.slice(0, DIFF_MAX)}\n[diff truncated]\n`;
-}
-
 export function previewOf(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   const text = typeof value === "string" ? value : safeStringify(value);
@@ -189,11 +177,15 @@ function fileChanges(
 ): Extract<TurnItem, { type: "file_change" }>["changes"] {
   const diffs = diffEntries(record.content);
   if (diffs.length > 0) {
-    return diffs.map((diff) => ({
-      path: diff.path,
-      kind: record.kind === "delete" ? "delete" : diff.oldText === null ? "add" : "modify",
-      diff: unifiedDiff(diff.path, diff.oldText, diff.newText),
-    }));
+    return diffs.map(({ path, oldText, newText }) => {
+      const { diff, truncated } = textChangeDiff(path, oldText, newText);
+      return {
+        path,
+        kind: record.kind === "delete" ? "delete" : oldText === null ? "add" : "modify",
+        diff,
+        ...(truncated ? { diffTruncated: true } : {}),
+      };
+    });
   }
   const paths = locationPaths(record);
   const known = paths.length > 0 ? paths : (facts.paths ?? []).map(normalizeToolPath);
@@ -226,11 +218,6 @@ function genericToolItem(
   const result = output !== "" ? output.slice(0, PREVIEW_MAX) : previewOf(record.rawOutput);
   if (result !== undefined) item.resultPreview = result;
   return item;
-}
-
-function splitLines(text: string): string[] {
-  if (text === "") return [];
-  return text.replace(/\r?\n$/, "").split(/\r?\n/);
 }
 
 function safeStringify(value: unknown): string | undefined {

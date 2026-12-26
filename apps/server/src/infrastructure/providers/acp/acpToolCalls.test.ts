@@ -12,7 +12,6 @@ import {
   readExitCode,
   toolCallItem,
   toolCallStatus,
-  unifiedDiff,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
 
 function record(fields: Partial<ToolCallRecord> & { toolCallId?: string } = {}): ToolCallRecord {
@@ -121,6 +120,33 @@ describe("toolCallItem", () => {
     expect(item.type === "file_change" && item.changes[0]?.diff).toContain("+hi");
   });
 
+  it("shows the changed line of an edit that carries the whole file", () => {
+    const lines = Array.from({ length: 3000 }, (_, index) => `${index} ${"x".repeat(45)}`);
+    const oldText = lines.join("\n") + "\n";
+    lines[1499] = "the new line";
+    const call = record({
+      kind: "edit",
+      status: "completed",
+      content: [{ type: "diff", path: "big.ts", oldText, newText: lines.join("\n") + "\n" }],
+    });
+    const item = toolCallItem(call, genericToolFacts(call));
+    const change = item.type === "file_change" ? item.changes[0] : undefined;
+    expect(change?.diff).toContain("@@ -1497,7 +1497,7 @@");
+    expect(change?.diff?.match(/^[-+][^-+].*$/gm)).toEqual([
+      `-1499 ${"x".repeat(45)}`,
+      "+the new line",
+    ]);
+    expect(change).not.toHaveProperty("diffTruncated");
+  });
+
+  it("marks a diff that had to be cut", () => {
+    const newText = "line\n".repeat(100_000);
+    const call = record({ kind: "edit", content: [{ type: "diff", path: "big.txt", newText }] });
+    expect(toolCallItem(call, genericToolFacts(call))).toMatchObject({
+      changes: [{ kind: "add", diffTruncated: true }],
+    });
+  });
+
   it("marks an edit with old text as modify and a delete call as delete", () => {
     const edit = record({
       kind: "edit",
@@ -218,28 +244,6 @@ describe("paths and diffs", () => {
         { type: "content", content: { type: "text", text: "b" } },
       ]),
     ).toBe("ab");
-  });
-
-  it("writes a whole-file unified diff", () => {
-    expect(unifiedDiff("C:\\a\\b.txt", "one\ntwo\n", "one\nTWO\n")).toBe(
-      [
-        "--- a/C:/a/b.txt",
-        "+++ b/C:/a/b.txt",
-        "@@ -1,2 +1,2 @@",
-        "-one",
-        "-two",
-        "+one",
-        "+TWO",
-        "",
-      ].join("\n"),
-    );
-    expect(unifiedDiff("n.txt", null, "x")).toContain("--- /dev/null");
-    expect(unifiedDiff("n.txt", null, "x")).toContain("@@ -0,0 +1,1 @@");
-  });
-
-  it("cuts an enormous diff", () => {
-    const diff = unifiedDiff("big.txt", null, "line\n".repeat(100_000));
-    expect(diff.endsWith("[diff truncated]\n")).toBe(true);
   });
 });
 

@@ -13,9 +13,9 @@ import {
   diffEntries,
   locationPaths,
   previewOf,
-  unifiedDiff,
   type ToolCallFacts,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
+import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
 
 export type ApprovalRequest = Extract<RuntimeRequest, { kind: "approval" }>;
 
@@ -77,7 +77,9 @@ export function buildApproval(
     openedAt: ids.openedAt,
   };
   if (diffs.length > 0) {
-    approval.diff = diffs.map((d) => unifiedDiff(d.path, d.oldText, d.newText)).join("\n");
+    approval.diff = diffs
+      .map(({ path, oldText, newText }) => textChangeDiff(path, oldText, newText).diff)
+      .join("\n");
   }
   return approval;
 }

@@ -63,7 +63,9 @@ describe("agy over ACP: permission round trip", () => {
       {
         path: "C:\\lab\\agy\\hello.txt",
         kind: "add",
-        diff: "--- /dev/null\n+++ b/C:/lab/agy/hello.txt\n@@ -0,0 +1,1 @@\n+hi\n",
+        diff:
+          "--- /dev/null\n+++ b/C:/lab/agy/hello.txt\n@@ -0,0 +1,1 @@\n+hi\n" +
+          "\\ No newline at end of file\n",
       },
     ]);
 

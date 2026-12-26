@@ -91,6 +91,19 @@ describe("buildApproval", () => {
     expect(approval.diff).toContain("+x");
   });
 
+  it("shows the line an edit changes within the first lines of its diff", () => {
+    const lines = Array.from({ length: 5000 }, (_, index) => `line ${index}`);
+    const oldText = lines.join("\n");
+    lines[4000] = "the new line";
+    const newText = lines.join("\n");
+    const approval = approvalFor(
+      params({ kind: "edit", content: [{ type: "diff", path: "big.ts", oldText, newText }] }),
+    );
+    const shown = approval.diff?.split("\n").slice(0, 12);
+    expect(shown).toContain("-line 4000");
+    expect(shown).toContain("+the new line");
+  });
+
   it.each([
     ["switch_mode", "plan_exit"],
     ["read", "tool"],
