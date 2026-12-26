@@ -47,9 +47,9 @@ A second gap made any measurement weak: reviewers were told which checks passed 
 - **Deciding** is arithmetic, not a model: with 6 or more results on each side, keep at 97.5%
   probability that the pass rate is higher, drop at 10% or below, and drop at 20 on each side without
   a clear winner. Looking after every task finds false winners, so the rule was computed exactly: a
-  useless lesson is kept less than 9% of the time (a plain 95% rule: about 15%), a harmful one less
-  than 2%, one that lifts the pass rate from 50% to 90% is kept in 89% of trials, and from 50% to 70%
-  in 40%.
+  useless lesson is kept less than 9% of the time (a plain 95% rule: about 15%); one that drops the
+  pass rate from 50% to 45% is kept 5% of the time, and from 50% to 35% less than 2%; one that lifts
+  it from 50% to 90% is kept in 89% of trials, and from 50% to 70% in 40%.
 - **A best-of-N contest gives one result.** One attempt winning means the others lost. Counting every
   attempt kept useless lessons 21% of the time. It is recorded after the winner's first review and
   check, and counts as passed only if the winner passed them, so a judge cannot be won by a better
