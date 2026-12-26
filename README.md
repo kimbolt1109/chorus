@@ -156,10 +156,11 @@ expires after 60 seconds. Any other browser, such as a paired device or a page o
 origin, and revoking a device ends its preview on the next request. Comments and annotations become
 removable chips on the thread composer and are sent with the next message. While **Can edit
 files** is off for a paired device, it can read, talk to agents in Plan or Ask mode, use councils
-and turn approvals down. It cannot write files, start anything that runs unattended, open or watch a terminal
-or a preview, change settings, or see webhook secrets. It can still read your projects, and an agent
-in Ask mode follows the allow rules saved in that CLI's own settings. With the setting on, a paired
-device controls Chorus as the host does, so pair only devices you trust.
+and turn approvals down. It cannot write files, start anything that runs unattended, open or watch a
+terminal or a preview, change settings, or see webhook secrets, and the files it attaches may take
+200 MB in all. It can still read your projects, and an agent in Ask mode follows the allow rules
+saved in that CLI's own settings. With the setting on, a paired device controls Chorus as the host
+does, so pair only devices you trust.
 
 ## Councils
 
@@ -310,7 +311,9 @@ refreshes them. How the totals are counted is in [ADR 019](docs/adr/019-usage-ac
 which has no default key. A shortcut applies only where its condition holds, so it does not capture
 the key elsewhere, and most shortcuts do not fire behind an open dialog. Hints and the command palette
 show the key you set. **Settings → Maintenance** shows server diagnostics, a dry-run reclaim, and
-the active threads and terminals; **Settings → About** lists the bundled open-source licenses. The
+the active threads and terminals. Deleting a chat deletes the files that only it used; a reclaim
+also deletes uploads older than a day that nothing uses. **Settings → About** lists the bundled
+open-source licenses. The
 **Preferences** page holds the transcript display, announcements, diff, sidebar, auto-settle, and
 usage-retention controls. A preference change applies at once and is rolled back, with an error
 message, if the server rejects it. A save sends only the keys you changed, and the server applies

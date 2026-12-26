@@ -181,6 +181,8 @@ export interface Store extends StoreReader {
   transaction<T>(fn: (tx: StoreWriter) => T): T;
   /** Deletes events with `at < olderThan`, records each stream's pruned-through seq, returns the count. */
   pruneEvents(olderThan: string): number;
+  /** Which of these ids any stored message, prompt or setting names, queued messages included. */
+  findMentionedIds(ids: ReadonlySet<string>): Set<string>;
   /** Compacts the database file; must run outside a transaction. */
   vacuum(): void;
 

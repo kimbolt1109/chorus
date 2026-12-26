@@ -3,7 +3,6 @@ import type {
   MaintenanceDiagnostics,
   PerformanceProfile,
   Preferences,
-  ReclaimResult,
 } from "@chorus/core";
 import { useEffect, useState } from "react";
 
@@ -17,6 +16,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { GrokBotSetting } from "./GrokBotSetting";
+import { reclaimText } from "./reclaimText";
 
 import "./Maintenance.css";
 
@@ -84,7 +84,7 @@ export function MaintenanceSection({
       toast({
         kind: "success",
         title: dryRun ? "Dry run complete" : "Space reclaimed",
-        message: reclaimMessage(result),
+        message: reclaimText(result),
       });
       if (!dryRun) {
         const refreshed = await client.call("maintenance.diagnostics", {});
@@ -288,11 +288,4 @@ export function MaintenanceSection({
       </details>
     </div>
   );
-}
-
-function reclaimMessage(result: ReclaimResult): string {
-  if (result.dryRun) {
-    return `${result.prunedEvents.toLocaleString()} events and ${result.prunedUsageRecords.toLocaleString()} usage rows can be pruned, about ${formatBytes(result.reclaimedBytes)}.`;
-  }
-  return `${formatBytes(result.reclaimedBytes)} freed; the database is now ${formatBytes(result.afterBytes)}.`;
 }

@@ -6,6 +6,7 @@ import type {
   RpcParams,
 } from "@chorus/core";
 
+import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { TerminalServicePort } from "@/domain/terminals/terminalPort.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
@@ -34,6 +35,7 @@ export interface MaintenanceServiceDeps {
   store: Store;
   threads: MaintenanceThreadsPort;
   terminals: MaintenanceTerminalsPort;
+  attachments: Pick<AttachmentUsesPort, "reclaim">;
   preferences: () => Preferences;
   logs: LogRingBuffer;
   clock: () => string;
@@ -103,7 +105,11 @@ export class MaintenanceService implements MaintenanceServicePort {
       now - this.deps.preferences().usageRetentionDays * DAY_MS,
     ).toISOString();
 
-    if (params.dryRun ?? false) {
+    const dryRun = params.dryRun ?? false;
+    const uploads = this.deps.attachments.reclaim(now, dryRun);
+    const attachments = { unusedAttachments: uploads.files, unusedAttachmentBytes: uploads.bytes };
+
+    if (dryRun) {
       return {
         dryRun: true,
         prunedEvents: store.countEvents(eventsCutoff),
@@ -111,6 +117,7 @@ export class MaintenanceService implements MaintenanceServicePort {
         beforeBytes: before.sizeBytes,
         afterBytes: before.sizeBytes,
         reclaimedBytes: before.reclaimableBytes,
+        ...attachments,
       };
     }
 
@@ -125,6 +132,7 @@ export class MaintenanceService implements MaintenanceServicePort {
       beforeBytes: before.sizeBytes,
       afterBytes: after.sizeBytes,
       reclaimedBytes: Math.max(0, before.sizeBytes - after.sizeBytes),
+      ...attachments,
     };
   }
 

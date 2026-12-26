@@ -11,6 +11,7 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { AuthServicePort, RpcCallerContext } from "@/domain/auth/authPort.js";
 import { HOST_CALLER } from "@/domain/auth/authPort.js";
 import type {
@@ -73,6 +74,8 @@ export interface RpcRouterDeps {
   threadLookup: ThreadLookup;
   /** Asked about the attachments such a device sends. */
   uploads: UploadCheck;
+  /** Told which attachments are being sent, so none is deleted on the way. */
+  attachmentUses: Pick<AttachmentUsesPort, "during" | "sendTo">;
 }
 
 export interface RpcRouter {
@@ -97,8 +100,14 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     // Only the host gets here, so every search shares one key: a newer one replaces an older one.
     "folders.search": (params) => deps.folders.search(params, "host"),
 
-    "threads.create": (params, caller) => deps.threads.create(params, sendOptions(caller, deps)),
-    "threads.send": (params, caller) => deps.threads.send(params, sendOptions(caller, deps)),
+    "threads.create": (params, caller) =>
+      deps.attachmentUses.during(params.message?.attachments ?? [], () =>
+        deps.threads.create(params, sendOptions(caller, deps)),
+      ),
+    "threads.send": (params, caller) =>
+      deps.attachmentUses.sendTo(params.threadId, params.attachments, () =>
+        deps.threads.send(params, sendOptions(caller, deps)),
+      ),
     "threads.interrupt": (params) => deps.threads.interrupt(params),
     "threads.respond": (params) => deps.threads.respond(params),
     "threads.update": (params) => deps.threads.update(params),

@@ -23,6 +23,7 @@ import {
 } from "@/api/remoteListener.js";
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
 import { ignoreProgramsInWorkingFolder, loadConfig, type Config } from "@/config.js";
+import { AttachmentUses } from "@/domain/attachments/attachmentUses.js";
 import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
@@ -234,6 +235,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const terminalsRef = { current: null as TerminalService | null };
   const providerSessions = new ProviderSessionLedger({ store, clock });
 
+  const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
+  const attachmentUses = new AttachmentUses({ store, files: attachments, logger });
+
   const threads = new ThreadService({
     store,
     unitOfWork,
@@ -247,6 +251,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     onThreadSettled: (threadId) => {
       terminalsRef.current?.closeByThread(threadId);
     },
+    attachments: attachmentUses,
     clock,
     newId,
     logger,
@@ -397,6 +402,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     store,
     threads,
     terminals,
+    attachments: attachmentUses,
     preferences: () => projects.getPreferences(),
     logs: logBuffer,
     clock,
@@ -455,7 +461,11 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       const threadsInProject = store
         .listThreads({ projectId: params.projectId, includeArchived: true })
         .filter((thread) => !thread.scratch);
+      const deleteTheirAttachments = attachmentUses.beforeDelete(
+        threadsInProject.map((thread) => thread.id),
+      );
       const result = projects.removeProject(params);
+      deleteTheirAttachments();
       terminals.closeByProject(params.projectId);
       for (const thread of threadsInProject) {
         terminals.closeByThread(thread.id);
@@ -512,7 +522,6 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     projectPaths: () => projects.listProjects().map((project) => project.path),
   });
 
-  const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
   const innerRpc = createRpcRouter({
     projects: rpcProjects,
     providers,
@@ -534,6 +543,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     playbook,
     threadLookup: store,
     uploads: attachments,
+    attachmentUses,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {

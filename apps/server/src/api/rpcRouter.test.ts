@@ -290,6 +290,10 @@ function createStubDeps(): RpcRouterDeps {
       listRequests: vi.fn(() => []),
     },
     uploads: { holds: vi.fn(() => true) },
+    attachmentUses: {
+      during: (_attachments, send) => send(),
+      sendTo: (_threadId, _attachments, send) => send(),
+    },
   };
 }
 

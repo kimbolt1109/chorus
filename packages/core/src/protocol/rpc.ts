@@ -226,6 +226,9 @@ export const ReclaimResultSchema = z.object({
   beforeBytes: z.number().nonnegative(),
   afterBytes: z.number().nonnegative(),
   reclaimedBytes: z.number().nonnegative(),
+  /** Uploads older than a day that nothing uses, and what they take on disk beside the database. */
+  unusedAttachments: z.number().int().nonnegative().optional(),
+  unusedAttachmentBytes: z.number().nonnegative().optional(),
 });
 export type ReclaimResult = z.infer<typeof ReclaimResultSchema>;
 

@@ -14,6 +14,7 @@ import {
   type TurnInput,
 } from "@chorus/core";
 
+import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -59,6 +60,8 @@ export interface ThreadServiceDeps {
   onThreadSettled?: (threadId: string) => void;
   /** Told which provider session each thread runs, so its usage can be marked "via Chorus". */
   providerSessions?: ProviderSessionLedgerPort;
+  /** Deletes the uploads that only a deleted thread used. */
+  attachments?: Pick<AttachmentUsesPort, "beforeDelete">;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -80,6 +83,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly workspace: ThreadWorkspace;
   private readonly lifecycle: ThreadLifecycleSweep;
   private readonly onThreadClosed?: (threadId: string) => void;
+  private readonly attachments: ThreadServiceDeps["attachments"];
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -90,6 +94,7 @@ export class ThreadService implements ThreadServicePort {
     this.worktreesDir = deps.worktreesDir;
     this.scratchDir = deps.scratchDir;
     this.onThreadClosed = deps.onThreadSettled;
+    this.attachments = deps.attachments;
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
@@ -338,6 +343,7 @@ export class ThreadService implements ThreadServicePort {
 
   async delete(params: RpcParams<"threads.delete">): Promise<{ ok: true }> {
     this.requireThread(params.threadId);
+    const deleteItsAttachments = this.attachments?.beforeDelete([params.threadId]);
     this.onThreadClosed?.(params.threadId);
     await this.sessions.deleteThreadRuntime(params.threadId);
 
@@ -347,6 +353,7 @@ export class ThreadService implements ThreadServicePort {
       emitShellEvent(tx, { type: "thread.removed", threadId: params.threadId });
       emitThreadEvent(tx, params.threadId, { type: "thread.removed", threadId: params.threadId });
     });
+    deleteItsAttachments?.();
     return { ok: true };
   }
 
