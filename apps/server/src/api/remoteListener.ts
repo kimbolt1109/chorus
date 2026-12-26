@@ -2,7 +2,12 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
-import { ConflictError, isTailscaleHost, ValidationError, type Preferences } from "@chorus/core";
+import {
+  ConflictError,
+  looksLikeTailscaleHost,
+  ValidationError,
+  type Preferences,
+} from "@chorus/core";
 
 import { getLogger, type Logger } from "@/lib/logger.js";
 
@@ -235,7 +240,7 @@ function conflictsWithPrimary(primary: BoundAddress, target: RemoteAccessConfig)
   return primary.host.toLowerCase() === target.host.toLowerCase();
 }
 
-/** Every address of this computer a phone could reach, Tailscale's first: that link is encrypted. */
+/** Every address of this computer a phone could reach, first the one that looks like Tailscale's. */
 function collectNetworkUrls(
   port: number,
   readInterfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]>,
@@ -246,7 +251,7 @@ function collectNetworkUrls(
     if (!entry.internal && isIpv4) addresses.add(entry.address);
   }
   const ordered = [...addresses].sort(
-    (a, b) => Number(isTailscaleHost(b)) - Number(isTailscaleHost(a)),
+    (a, b) => Number(looksLikeTailscaleHost(b)) - Number(looksLikeTailscaleHost(a)),
   );
   return ordered.map((address) => `http://${address}:${port}/pair`);
 }

@@ -113,6 +113,21 @@ describe("PhoneSection", () => {
     }
   });
 
+  it("does not promise encryption for an address that only looks like Tailscale's", async () => {
+    const { user, answerCode, client } = mountPhone();
+    try {
+      await user.click(screen.getByRole("button", { name: "New pairing code" }));
+      // Some Wi-Fi networks and carriers hand out addresses from the range Tailscale uses.
+      await answerCode(["http://100.70.1.5:4317/pair"]);
+      const pair = screen.getByRole("group", { name: "Pair a device" });
+      const note = within(pair).getByText(/Tailscale address/).textContent;
+      expect(note).toMatch(/looks like/);
+      expect(note).toMatch(/do not use Tailscale, others on this network can read/);
+    } finally {
+      client.close();
+    }
+  });
+
   it("does not warn about a link that is encrypted by https", async () => {
     const { user, answerCode, client } = mountPhone();
     try {

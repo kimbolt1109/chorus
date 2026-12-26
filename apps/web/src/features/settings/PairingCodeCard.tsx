@@ -9,8 +9,8 @@ import { PhoneAccessChoice } from "./PhoneAccessChoice";
 import {
   formatCountdown,
   isLoopbackUrl,
-  isReadableByOthers,
-  isTailscaleUrl,
+  isUnencryptedLink,
+  looksLikeTailscaleUrl,
   pairingLink,
 } from "./phoneLink";
 import { QrCode } from "./QrCode";
@@ -61,6 +61,8 @@ export function PairingCodeCard({
   const link = pairingLink(url, code.code);
   const countdown = formatCountdown(code.expiresAt, now);
   const canEdit = code.permissions.filesystemWrite;
+  const unencrypted = isUnencryptedLink(url);
+  const tailscale = looksLikeTailscaleUrl(url);
   const otherUrls = code.urls.filter((other) => other !== url && !isLoopbackUrl(other));
 
   return (
@@ -100,7 +102,7 @@ export function PairingCodeCard({
             </p>
           </div>
         )}
-        {isReadableByOthers(url) && (
+        {unencrypted && !tailscale && (
           <div className="notice notice--warning" role="status">
             <Icon name="alert-triangle" />
             <p>
@@ -110,9 +112,12 @@ export function PairingCodeCard({
             </p>
           </div>
         )}
-        {isTailscaleUrl(url) && (
+        {tailscale && (
           <p className="setting__help">
-            This is a Tailscale address, so the link is encrypted. The phone needs Tailscale too.
+            {"This looks like a Tailscale address. The phone needs Tailscale too." +
+              (unencrypted
+                ? " Tailscale encrypts the link. If you do not use Tailscale, others on this network can read it and take over the phone's access."
+                : "")}
           </p>
         )}
         {otherUrls.length > 0 && (

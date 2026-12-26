@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { isTailscaleHost } from "./tailscaleAddress.js";
+import { looksLikeTailscaleHost } from "./tailscaleAddress.js";
 
-describe("isTailscaleHost", () => {
+describe("looksLikeTailscaleHost", () => {
   it("knows the whole range Tailscale gives out, and nothing beside it", () => {
     for (const host of ["100.64.0.0", "100.84.12.7", "100.127.255.255"]) {
-      expect(isTailscaleHost(host), host).toBe(true);
+      expect(looksLikeTailscaleHost(host), host).toBe(true);
     }
     for (const host of [
       "100.63.255.255",
@@ -14,14 +14,14 @@ describe("isTailscaleHost", () => {
       "10.100.64.1",
       "1100.64.0.1",
     ]) {
-      expect(isTailscaleHost(host), host).toBe(false);
+      expect(looksLikeTailscaleHost(host), host).toBe(false);
     }
   });
 
   it("knows a Tailscale name, but not a name that only contains one", () => {
-    expect(isTailscaleHost("desk.tail1234.ts.net")).toBe(true);
-    expect(isTailscaleHost("DESK.Tail1234.TS.NET")).toBe(true);
-    expect(isTailscaleHost("ts.net.example.com")).toBe(false);
-    expect(isTailscaleHost("localhost")).toBe(false);
+    expect(looksLikeTailscaleHost("desk.tail1234.ts.net")).toBe(true);
+    expect(looksLikeTailscaleHost("DESK.Tail1234.TS.NET")).toBe(true);
+    expect(looksLikeTailscaleHost("ts.net.example.com")).toBe(false);
+    expect(looksLikeTailscaleHost("localhost")).toBe(false);
   });
 });

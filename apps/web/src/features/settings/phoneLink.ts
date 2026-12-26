@@ -1,4 +1,4 @@
-import { isTailscaleHost } from "@chorus/core";
+import { looksLikeTailscaleHost } from "@chorus/core";
 
 /** The pairing page with the code filled in, so scanning it pairs the phone in one step. */
 export function pairingLink(url: string, code: string): string {
@@ -14,14 +14,14 @@ export function isLoopbackUrl(url: string): boolean {
   return host === "localhost" || host.startsWith("127.") || host === "[::1]" || host === "::1";
 }
 
-/** True for an address reached over Tailscale, which encrypts whatever passes over it. */
-export function isTailscaleUrl(url: string): boolean {
-  return isTailscaleHost(parseUrl(url)?.hostname ?? "");
+/** True for an address that is probably Tailscale's; some Wi-Fi networks use the same range. */
+export function looksLikeTailscaleUrl(url: string): boolean {
+  return looksLikeTailscaleHost(parseUrl(url)?.hostname ?? "");
 }
 
-/** True when the link crosses a network in the clear, so others on it can read the code. */
-export function isReadableByOthers(url: string): boolean {
-  return parseUrl(url)?.protocol === "http:" && !isLoopbackUrl(url) && !isTailscaleUrl(url);
+/** True when only the network itself, such as Tailscale, can keep others from reading the link. */
+export function isUnencryptedLink(url: string): boolean {
+  return parseUrl(url)?.protocol === "http:" && !isLoopbackUrl(url);
 }
 
 function parseUrl(url: string): URL | null {

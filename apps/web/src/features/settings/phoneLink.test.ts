@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   formatCountdown,
   isLoopbackUrl,
-  isReadableByOthers,
-  isTailscaleUrl,
+  isUnencryptedLink,
+  looksLikeTailscaleUrl,
   pairingLink,
   phoneUrl,
 } from "./phoneLink";
@@ -35,19 +35,19 @@ describe("phoneUrl", () => {
   });
 });
 
-describe("isReadableByOthers", () => {
-  it("is true only for a plain link on a network that does not encrypt it", () => {
-    expect(isReadableByOthers("http://192.168.1.20:4317/pair")).toBe(true);
-    expect(isReadableByOthers("http://100.84.12.7:4317/pair")).toBe(false);
-    expect(isReadableByOthers("https://192.168.1.20:4317/pair")).toBe(false);
-    expect(isReadableByOthers("http://127.0.0.1:4317/pair")).toBe(false);
-    expect(isReadableByOthers("not a url")).toBe(false);
+describe("isUnencryptedLink", () => {
+  it("is true only for a plain link that leaves this computer", () => {
+    expect(isUnencryptedLink("http://192.168.1.20:4317/pair")).toBe(true);
+    expect(isUnencryptedLink("http://100.84.12.7:4317/pair")).toBe(true);
+    expect(isUnencryptedLink("https://192.168.1.20:4317/pair")).toBe(false);
+    expect(isUnencryptedLink("http://127.0.0.1:4317/pair")).toBe(false);
+    expect(isUnencryptedLink("not a url")).toBe(false);
   });
 
   it("tells a Tailscale address apart", () => {
-    expect(isTailscaleUrl("http://100.84.12.7:4317/pair")).toBe(true);
-    expect(isTailscaleUrl("http://192.168.1.20:4317/pair")).toBe(false);
-    expect(isTailscaleUrl("not a url")).toBe(false);
+    expect(looksLikeTailscaleUrl("http://100.84.12.7:4317/pair")).toBe(true);
+    expect(looksLikeTailscaleUrl("http://192.168.1.20:4317/pair")).toBe(false);
+    expect(looksLikeTailscaleUrl("not a url")).toBe(false);
   });
 });
 

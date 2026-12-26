@@ -40,7 +40,7 @@ describe("buildPairingUrls and getBridgeBaseUrl", () => {
     expect(urls).toEqual(["https://chorus.tail.ts.net/pair"]);
   });
 
-  it("lists the network addresses for a wildcard listener, the encrypted Tailscale one first", () => {
+  it("lists the network addresses for a wildcard listener, the Tailscale one first", () => {
     const fakeInterfaces = (): NodeJS.Dict<NetworkInterfaceInfo[]> => ({
       lo: [
         {
