@@ -191,8 +191,10 @@ export async function startServer(options: StartServerOptions): Promise<StartedS
   // The server may be gone before it is asked to stop; its exit is what counts.
   child.stdin.on("error", () => undefined);
 
+  let hasExited = false;
   const exited = new Promise<string>((done) => {
     child.once("exit", (code, signal) => {
+      hasExited = true;
       child.stdin.end();
       done(signal === null ? `exit code ${code ?? "unknown"}` : signal);
     });
@@ -201,8 +203,9 @@ export async function startServer(options: StartServerOptions): Promise<StartedS
     const text = stderr.trim();
     return text === "" ? "" : `\n${text.split("\n").slice(-5).join("\n")}`;
   };
+  /** Not after the exit: from then on the system may give the process id to another program. */
   const killAll = async (): Promise<void> => {
-    if (child.pid !== undefined) await killTree(child.pid);
+    if (child.pid !== undefined && !hasExited) await killTree(child.pid);
   };
 
   let stopping: Promise<boolean> | null = null;

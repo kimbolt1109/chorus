@@ -267,11 +267,13 @@ describe("startServer", () => {
   });
 
   it("fails with the server's last words when it exits before it is ready", async () => {
-    const { child, options } = fakeServer();
+    const { child, options, killTreeFn } = fakeServer();
     const starting = startServer(options);
     child.stderr.write("boom");
     child.emit("exit", 1, null);
     await expect(starting).rejects.toThrow(/exited before it was ready \(exit code 1\)[\s\S]*boom/);
+    // Its process id is free again and may already belong to another program.
+    expect(killTreeFn).not.toHaveBeenCalled();
   });
 
   it("fails and ends the tree when the server is never ready", async () => {
