@@ -42,3 +42,24 @@ Still open:
 
 - Saving a council decision as an ADR.
 - Starting a team run from a council decision.
+
+## Amended 2026-12-27: what a council does when something goes wrong
+
+- **Follow-ups.** A question can follow up on any council that has a decision, also when its last
+  round failed or was cancelled. If a seat's provider no longer has the old session, the seat opens a
+  fresh one, once, and gets the earlier questions in its prompt: the newest decision in full, one
+  line for each older one, and "Not answered" for a round that stopped early.
+- **Verdicts.** A verifier's reply that fails the round, in its `passed` field or in plain words,
+  stays failed: asking it to repair the block can no longer turn it into a pass. A pass with a small
+  mistake in its block is still repaired. When a reply says neither, a fresh session of the same
+  verifier is asked once.
+- **Startup.** A council that was running when the server stopped cannot go on, because its sessions
+  are gone. At startup it becomes failed, "The server stopped during this council", and its waiting
+  seats are marked absent.
+- **Lean seats.** With "lean team agents" on (the default), every seat starts without the owner's
+  hooks, plugins and MCP servers, about 500 MB less for each Claude Code seat.
+- **Ranking.** Voices are ordered by points per ballot, so a lost ballot no longer favours its author.
+  Ties are shown as ties, and there is no ranking for fewer than three answers. The server, the
+  terminal and the web page use the same function (`voiceRanking.ts` in core).
+- **Three voices by default,** not five: 7 turns instead of 11, and models agree with each other too
+  much for the last two to change many choices. Named voices (up to eight) and groups are unchanged.
