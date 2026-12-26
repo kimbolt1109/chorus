@@ -43,6 +43,13 @@ export function projectFolders(cwd: string): string[] {
   }
 }
 
+/** Whether the project has rules for Claude and none that Codex reads by itself. */
+export function hasOnlyClaudeRules(cwd: string): boolean {
+  const folders = projectFolders(cwd);
+  const has = (name: string) => folders.some((folder) => existsSync(join(folder, name)));
+  return has("CLAUDE.md") && !has("AGENTS.md") && !has("AGENTS.override.md");
+}
+
 /**
  * Names the configuration a session in `cwd` starts with, so that what was read for one folder is
  * known for the next: every folder without Codex files of its own shares the owner's. A folder

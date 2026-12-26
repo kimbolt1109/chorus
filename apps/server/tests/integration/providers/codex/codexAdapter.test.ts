@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -170,7 +172,7 @@ describe("Codex app-server replay", () => {
           id: "image",
           kind: "image",
           name: "test.png",
-          path: `${CWD}test.png`,
+          path: join(CWD, "test.png"),
           bytes: 4,
           mime: "image/png",
         },

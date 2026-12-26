@@ -65,7 +65,7 @@ export class CodexSession implements ProviderSession {
   }
 
   async initialize(): Promise<void> {
-    const thread = await this.appServer.openThread(this.options, this.profile.id);
+    const thread = await this.appServer.openThread(this.options, this.profile.id, this.deps.logger);
     if (this.dead || this.closing !== undefined || this.options.signal?.aborted)
       throw new ProviderError(
         this.appServer.transportFailure("Codex startup ended before the thread was ready"),

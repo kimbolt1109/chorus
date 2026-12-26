@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 import process from "node:process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +22,8 @@ import { nodeScript } from "@tests/support/nodeScript.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
 import { fakeCliCommand } from "@tests/support/transcript.js";
 
-export const CWD = fileURLToPath(new URL(".", import.meta.url));
+/** A folder without project rules, as in the recordings. This repository has a CLAUDE.md. */
+export const CWD = tmpdir();
 export const DEFAULT_CWD = dirname(process.execPath);
 export const NOW = "2026-12-05T17:00:00.000Z";
 export const THREAD = "01a246ed-42cf-7901-ac90-6d12094f73f0";

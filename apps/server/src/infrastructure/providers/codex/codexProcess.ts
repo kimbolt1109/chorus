@@ -20,7 +20,7 @@ import {
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { redactText } from "./codexFailure.js";
-import { codexEnv, readEnv } from "./codexFolders.js";
+import { codexEnv, hasOnlyClaudeRules, readEnv } from "./codexFolders.js";
 import { modelSettings, permissionSettings } from "./codexOptions.js";
 
 const STARTUP_TIMEOUT_MS = 30_000;
@@ -119,6 +119,10 @@ const initializeResponse = z.object({
 const threadResponse = z.object({
   thread: z.object({ id: z.string().min(1) }),
   model: z.string().optional(),
+  instructionSources: z.array(z.string()).optional().catch(undefined),
+});
+const ruleFilesResponse = z.object({
+  config: z.object({ project_doc_fallback_filenames: z.array(z.string()).nullish() }),
 });
 
 export class CodexProcess {
@@ -198,7 +202,7 @@ export class CodexProcess {
     };
   }
 
-  openThread(options: OpenSessionOptions, profileId: string) {
+  openThread(options: OpenSessionOptions, profileId: string, logger: AdapterDeps["logger"]) {
     return duringStartup(options.signal, async () => {
       const { version } = await this.initialize();
       const { cwd, resume } = options;
@@ -213,7 +217,7 @@ export class CodexProcess {
         approvalPolicy,
         approvalsReviewer,
         sandbox,
-        config: { model_reasoning_effort: effort },
+        config: { model_reasoning_effort: effort, ...(await this.ruleFiles(cwd)) },
       };
       const raw =
         resume === undefined
@@ -226,8 +230,25 @@ export class CodexProcess {
       const response = threadResponse.safeParse(raw);
       if (!response.success)
         throw new ProviderError(this.transportFailure("Malformed Codex thread response"));
+      const { instructionSources } = response.data;
+      logger.info("Codex opened a thread", { cwd, instructionSources });
       return { version, model: response.data.model, threadId: response.data.thread.id };
     });
+  }
+
+  /**
+   * Codex reads AGENTS.md only, so a project with nothing but a CLAUDE.md would give it no rules.
+   * The setting replaces the owner's own list, which is therefore kept in front.
+   */
+  private async ruleFiles(cwd: string): Promise<Record<string, string[]>> {
+    if (!hasOnlyClaudeRules(cwd)) return {};
+    const raw = await this.peer
+      .request("config/read", { includeLayers: false, cwd })
+      .catch(() => undefined);
+    const own = ruleFilesResponse.safeParse(raw).data?.config;
+    if (own === undefined) return {};
+    const names = new Set([...(own.project_doc_fallback_filenames ?? []), "CLAUDE.md"]);
+    return { project_doc_fallback_filenames: [...names] };
   }
 
   async runtimeRequest(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {

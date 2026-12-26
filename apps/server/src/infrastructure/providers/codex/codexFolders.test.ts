@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { codexEnv, configurationKey, projectFolders, readEnv } from "./codexFolders.js";
+import {
+  codexEnv,
+  configurationKey,
+  hasOnlyClaudeRules,
+  projectFolders,
+  readEnv,
+} from "./codexFolders.js";
 
 function put(folder: string, name: string, text = ""): void {
   mkdirSync(folder, { recursive: true });
@@ -35,6 +41,21 @@ describe("the folders Codex reads", () => {
     const folder = createTempDir("chorus-codex-");
 
     expect(projectFolders(folder)).toEqual([folder]);
+  });
+
+  it("knows a project with rules for Claude and none for Codex in the folders it reads", () => {
+    const root = repository();
+    const inner = join(root, "app");
+    mkdirSync(inner);
+    expect(hasOnlyClaudeRules(inner)).toBe(false);
+
+    put(root, "CLAUDE.md");
+    expect(hasOnlyClaudeRules(inner)).toBe(true);
+    put(inner, "AGENTS.md");
+    expect(hasOnlyClaudeRules(inner)).toBe(false);
+    expect(hasOnlyClaudeRules(root)).toBe(true);
+    put(root, "AGENTS.override.md");
+    expect(hasOnlyClaudeRules(root)).toBe(false);
   });
 
   it("gives folders without Codex files one key, which follows the owner's configuration", () => {
