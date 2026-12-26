@@ -288,6 +288,15 @@ describe("recommendGroup", () => {
       expect(leadWith(scored("claude", "claude-fable-5-1", 95, 5))).toBe("claude-fable-5-1");
     });
 
+    it.each([
+      ["below it by 1", "claude-opus-5-5", 79, "claude-fable-5-1"],
+      ["above it by 1", "claude-fable-5-1", 81, "claude-fable-5-1"],
+      ["equal, first in the list", "claude-opus-5-5", 80, "claude-opus-5-5"],
+      ["equal, last in the list", "claude-fable-5-1", 80, "claude-opus-5-5"],
+    ])("counts an untested model as 80: a score %s", (_what, tested, score, lead) => {
+      expect(leadWith(scored("claude", tested, score, 5))).toBe(lead);
+    });
+
     it("keeps the tool's own order when a score has too few tasks behind it", () => {
       expect(leadWith(scored("claude", "claude-fable-5-1", 99, 2))).toBe("claude-opus-5-5");
       expect(leadWith(scored("claude", "claude-opus-5-5", 5, 2))).toBe("claude-opus-5-5");
