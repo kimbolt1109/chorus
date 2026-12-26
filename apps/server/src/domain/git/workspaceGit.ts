@@ -44,7 +44,14 @@ export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts:
 
 /** What someone began in a checkout and did not end; "conflict" is unmerged files on their own. */
 export type UnfinishedOperation =
-  "merge" | "rebase" | "git am" | "cherry-pick" | "revert" | "bisect" | "conflict";
+  | "merge"
+  | "rebase"
+  | "git am"
+  | "cherry-pick"
+  | "revert"
+  | "cherry-pick or revert"
+  | "bisect"
+  | "conflict";
 
 export interface PullRequestOptions {
   title: string;

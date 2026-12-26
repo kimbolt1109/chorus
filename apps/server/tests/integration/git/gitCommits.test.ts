@@ -354,6 +354,35 @@ describe("unfinishedOperation", () => {
     expect(await git.unfinishedOperation(repo.dir)).toBe("merge");
   });
 
+  it.each(["cherry-pick", "revert"])(
+    "still names a %s of several commits after one conflict was committed",
+    async (command) => {
+      const repo = createRepo();
+      repo.write("clash.txt", "base\n");
+      repo.commit("base");
+      repo.git("switch", "--quiet", "--create", "side");
+      repo.write("clash.txt", "side\n");
+      const clashing = repo.commit("clashes");
+      repo.write("more.txt", "1\n");
+      const second = repo.commit("second");
+      repo.write("more.txt", "2\n");
+      const third = repo.commit("third");
+      if (command === "cherry-pick") repo.git("switch", "--quiet", "main");
+      repo.write("clash.txt", "in the way\n");
+      repo.commit("in the way");
+      const picks = [clashing, second, third];
+      expect(() => repo.git(command, "--no-edit", ...picks)).toThrow();
+      repo.write("clash.txt", "resolved\n");
+      repo.commit("resolved by hand");
+      expect(repo.git("status")).toMatch(/currently in progress/);
+
+      expect(await git.unfinishedOperation(repo.dir)).toBe("cherry-pick or revert");
+
+      repo.git(command, "--quit");
+      expect(await git.unfinishedOperation(repo.dir)).toBeNull();
+    },
+  );
+
   it("names a bisect, and the conflicts a stash left with no operation behind them", async () => {
     const bisecting = divergedRepo();
     bisecting.git("bisect", "start");

@@ -207,6 +207,8 @@ const OPERATION_MARKS: ReadonlyArray<readonly [string, UnfinishedOperation]> = [
   ["rebase-apply", "rebase"],
   ["CHERRY_PICK_HEAD", "cherry-pick"],
   ["REVERT_HEAD", "revert"],
+  // Between two commits of a longer one, when neither of the marks above is there.
+  ["sequencer/todo", "cherry-pick or revert"],
   ["BISECT_LOG", "bisect"],
 ];
 
