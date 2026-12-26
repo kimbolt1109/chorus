@@ -262,7 +262,8 @@ folder and it opens the workbench there: the folder becomes a project (registere
 when it sits inside one), the transcript streams tool cards, a side panel shows context use and what
 else is running, and the composer takes `/` commands, approvals and questions in place (`y`/`a`/`n`
 or the arrow keys and Enter, or a choice number). It starts the built server on an ephemeral port
-when none answers and stops it on exit, so no browser is needed.
+when none answers and stops it on exit, so no browser is needed. That server is always the one beside
+the terminal client, never one found in the folder you are in; `APP_SERVER_ENTRY` names another.
 
 The steps between two messages fold into one line, such as `+ 1 command, 5 edits, 3 reads`. Click it to
 see them and click again to fold them away; a step that is still running stays in view. Inside, long
