@@ -5,7 +5,8 @@
 //
 //   node/node.exe                 the Node that runs this script, copied (Node 24 only)
 //   server/index.js               apps/server bundled by esbuild (everything but node-pty)
-//   server/package.json           says index.js is an ES module; without it Node compiles it twice
+//   server/package.json           says index.js is an ES module; without it Node first tries to
+//                                 compile it as CommonJS, and warns
 //   server/native/                uriel-launcher.exe, which starts the agent CLIs, and
 //                                 win-console-helper.exe, when the .NET compiler built it
 //   web/                          apps/web/dist
@@ -16,7 +17,17 @@
 /* global fetch -- Node's */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  cp,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -214,11 +225,19 @@ function verifyNodePty() {
   });
 }
 
-/** Runs the staged server on the staged Node the way the shell does, and talks to it. */
+/**
+ * Runs the staged server on the staged Node the way the shell does, and talks to it. It runs from a
+ * copy outside this repository, because Node looks upwards for a package.json and for modules: in
+ * the stage folder it would find the repository's, and on a user's PC perhaps one without a type.
+ */
 async function verifyServer(env) {
   const dataDir = await mkdtemp(join(tmpdir(), "uriel-stage-check-"));
   const compileCache = join(dataDir, "node-compile-cache");
-  const child = spawn(join(stageDir, "node", "node.exe"), [join(stageDir, "server", "index.js")], {
+  const app = join(dataDir, "app");
+  await cp(join(stageDir, "server"), join(app, "server"), { recursive: true });
+  await symlink(join(stageDir, "node_modules"), join(app, "node_modules"), "junction");
+  await writeFile(join(app, "package.json"), "{}\n");
+  const child = spawn(join(stageDir, "node", "node.exe"), [join(app, "server", "index.js")], {
     env: {
       ...env,
       APP_PORT: "0",
@@ -248,6 +267,9 @@ async function verifyServer(env) {
     const html = await page.text();
     if (page.status !== 200 || !html.includes("<html")) {
       throw new Error(`The web UI did not load: GET / answered ${page.status}`);
+    }
+    if (stderr.includes("MODULE_TYPELESS_PACKAGE_JSON")) {
+      throw new Error("Node had to find out that server/index.js is an ES module.");
     }
     await waitForFiles(compileCache);
     process.stdout.write(
@@ -302,7 +324,12 @@ function readyPort(child, exited) {
 /** The server keeps its compiled code a while after its start, so that a kill does not lose it. */
 async function waitForFiles(folder) {
   const deadline = Date.now() + 20_000;
-  while (!existsSync(folder) || (await measure(folder)).files === 0) {
+  const hasFiles = async () =>
+    existsSync(folder) &&
+    (await readdir(folder, { recursive: true, withFileTypes: true })).some((entry) =>
+      entry.isFile(),
+    );
+  while (!(await hasFiles())) {
     if (Date.now() > deadline) throw new Error(`The staged server wrote nothing to ${folder}.`);
     await delay(250);
   }
