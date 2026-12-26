@@ -23,15 +23,24 @@ const SKIP_MARKERS: ReadonlyArray<{ files: RegExp; marker: RegExp }> = [
   {
     files: /\.[cm]?[jt]sx?$/i,
     marker:
-      /\b(?:it|test|describe|suite|context|bench)(?:\.\w+)*\.(?:skip|only|todo|fixme|skipIf|failing)\b|(?<![.\w])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b(?:it|test|describe|suite)\s*\(.*\b(?:skip|only|todo)\s*:\s*true/,
+      /\b(?:it|test|describe|suite|context|bench)(?:\.\w+)*\.(?:skip|only|todo|fixme|skipIf|runIf|failing)\b|(?<![.\w])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b(?:it|test|describe|suite)\s*\(.*\b(?:skip|only|todo)\s*:\s*true/,
+  },
+  // Skipping from inside the test, and an options object on a line of its own.
+  {
+    files: /\.[cm]?[jt]sx?$/i,
+    marker:
+      /(?<![.\w])(?:this|ctx|context|t)\.skip\s*\(|^\s*\{\s*(?:skip|only|todo)\s*:\s*(?:true\b|["'`])[^{}]*\}\s*,?\s*$/,
   },
   {
     files: /\.py$/i,
     marker:
-      /\b(?:pytest\.(?:mark\.)?(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|skipTest)\b/,
+      /\b(?:pytest\.(?:mark\.)?(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|skipTest)\b|^\s*@(?:skip|skipIf|skipUnless|expectedFailure)\b|\braise\s+(?:unittest\.)?SkipTest\b/,
   },
   { files: /\.rs$/i, marker: /#\[\s*ignore\b/ },
-  { files: /\.go$/i, marker: /\b[tb]\.(?:Skip|SkipNow|Skipf)\s*\(/ },
+  {
+    files: /\.go$/i,
+    marker: /\b[tb]\.(?:Skip|SkipNow|Skipf)\s*\(|^\s*\/\/\s*(?:go:build|\+build)\s+ignore\b/,
+  },
   { files: /\.(?:java|kt|kts|scala)$/i, marker: /@(?:Disabled|Ignore)\b/ },
   { files: /\.cs$/i, marker: /\[\s*Ignore\b|\bSkip\s*=\s*"/ },
   { files: /\.rb$/i, marker: /^\s*(?:xit|xdescribe|xcontext|skip|pending)\b/ },
@@ -41,11 +50,18 @@ const SKIP_MARKERS: ReadonlyArray<{ files: RegExp; marker: RegExp }> = [
 /** A marker line quoted to the owner is cut here. */
 const QUOTED_CHARS = 120;
 
+/** Named the way a runner finds tests, wherever it sits. */
+function isNamedTest(path: string): boolean {
+  return CODE_FILE.test(path) && (TEST_NAME.test(path) || TEST_CLASS.test(path));
+}
+
 function isTestFile(path: string): boolean {
-  return (
-    CODE_FILE.test(path) &&
-    (TEST_NAME.test(path) || TEST_CLASS.test(path) || TEST_FOLDER.test(path))
-  );
+  return isNamedTest(path) || (CODE_FILE.test(path) && TEST_FOLDER.test(path));
+}
+
+/** Whether a test moved from `before` to `after` is no longer run. */
+function stopsRunning(before: string, after: string): boolean {
+  return (isNamedTest(before) && !isNamedTest(after)) || (isTestFile(before) && !isTestFile(after));
 }
 
 /** The first skip marker the patch adds; null when it adds no more than it takes away. */
@@ -67,15 +83,16 @@ function findingFor(file: DiffFile): string | null {
   if (file.kind === "delete") {
     return isTestFile(before) ? `deleted the test file ${before}` : null;
   }
-  if (file.kind === "rename" && isTestFile(before) && !isTestFile(file.path)) {
+  if (file.kind === "rename" && stopsRunning(before, file.path)) {
     return `renamed the test file ${before} to ${file.path}`;
   }
   // Rust keeps tests beside the code, so any of its files may hold one.
   if (!isTestFile(file.path) && !/\.rs$/i.test(file.path)) return null;
   if (file.truncated) return `changed ${file.path} by more than could be read`;
-  const rule = SKIP_MARKERS.find(({ files }) => files.test(file.path));
-  const line = rule === undefined ? null : addedSkipMarker(file.patch, rule.marker);
-  return line === null ? null : `added a skip marker in ${file.path}: ${line}`;
+  const line = SKIP_MARKERS.filter(({ files }) => files.test(file.path))
+    .map(({ marker }) => addedSkipMarker(file.patch, marker))
+    .find((found) => found !== null);
+  return line === undefined ? null : `added a skip marker in ${file.path}: ${line}`;
 }
 
 /** Test files a change deletes and skip markers it adds, one line each; empty when neither. */
