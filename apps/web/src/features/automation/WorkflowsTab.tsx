@@ -13,6 +13,7 @@ import { useToast } from "@/ui/overlays/useToast";
 
 import { ConfirmActionDialog } from "./ConfirmActionDialog";
 import { isRunActive, runStatusTone, stepStatusLabel, whenLabel } from "./automationModel";
+import { StepOutput } from "./StepOutput";
 import { WorkflowEditorDialog } from "./WorkflowEditorDialog";
 
 type Notify = ReturnType<typeof useToast>;
@@ -266,6 +267,13 @@ export function WorkflowsTab({
                       <Icon name="alert-triangle" />
                       <p>{run.failure.message}</p>
                     </div>
+                  )}
+                  {run.stepStates.map((step) =>
+                    (step.status === "failed" || step.status === "retrying") &&
+                    step.output !== null &&
+                    step.output.trim() !== "" ? (
+                      <StepOutput key={step.stepId} stepId={step.stepId} output={step.output} />
+                    ) : null,
                   )}
                   <div className="automation-card__actions">
                     {canResume && (
