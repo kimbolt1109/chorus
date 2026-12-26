@@ -170,7 +170,31 @@ describe("Codex discovery and startup", () => {
     await run.assertExit([0, 0, 0]);
   });
 
-  it("closes malformed passive discovery without opening an unisolated lean session", async () => {
+  it("starts a session with everything when Codex cannot start lean and the owner did not ask for it", async () => {
+    const run = replay("03-fork", {
+      profileLean: false,
+      launches: [
+        { role: "discovery", fixture: "lean-config-failure", configReadCwd: CWD },
+        { role: "session", fixture: "03-fork", lean: false },
+      ],
+    });
+    const session = await run.open({
+      lean: true,
+      resume: { nativeSessionId: THREAD, fork: true },
+    });
+    await session.close();
+
+    expect(run.logger.warn.mock.calls).toEqual([
+      ["Codex did not give its MCP server names", { reason: "Malformed Codex MCP table" }],
+      [
+        "Codex could not start lean, so this session has the owner's hooks, plugins and MCP servers",
+        { cwd: CWD },
+      ],
+    ]);
+    await run.assertExit([0, 0]);
+  });
+
+  it("closes malformed passive discovery without opening an unisolated session for a lean profile", async () => {
     const run = replay("lean-config-failure", {
       launches: [{ role: "discovery", fixture: "lean-config-failure", configReadCwd: CWD }],
     });

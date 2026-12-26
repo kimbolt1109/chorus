@@ -229,6 +229,31 @@ async function closeDiscovery(
   }
 }
 
+/**
+ * What a lean start needs, or undefined for a normal one. A Codex that knows fewer features refuses
+ * to start lean. The owner can ask for lean in the profile, and then that is an error; for a team
+ * it only saves memory, so the work goes on without it.
+ */
+async function leanStart(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  options: OpenSessionOptions,
+  leanServers: LeanMcpServers,
+  binary: string,
+): Promise<{ userMcpNames: readonly string[] } | undefined> {
+  if (!profile.lean && options.lean !== true) return undefined;
+  try {
+    return { userMcpNames: await leanServers.forSession(binary, options.cwd, options.signal) };
+  } catch (error) {
+    if (profile.lean || options.signal?.aborted) throw error;
+    deps.logger.warn(
+      "Codex could not start lean, so this session has the owner's hooks, plugins and MCP servers",
+      { cwd: options.cwd },
+    );
+    return undefined;
+  }
+}
+
 async function open(
   profile: ProviderProfile,
   deps: AdapterDeps,
@@ -247,10 +272,7 @@ async function open(
     });
   let session: CodexSession | undefined;
   try {
-    const lean =
-      profile.lean || options.lean === true
-        ? { userMcpNames: await leanServers.forSession(binary, options.cwd, options.signal) }
-        : undefined;
+    const lean = await leanStart(profile, deps, options, leanServers, binary);
     if (options.signal?.aborted) throw startupAborted();
     session = new CodexSession(binary, profile, deps, options, lean, timeouts);
     await session.initialize();

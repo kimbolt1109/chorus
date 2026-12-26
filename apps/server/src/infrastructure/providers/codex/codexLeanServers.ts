@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
-import { redactText } from "./codexFailure.js";
+import { codexFailure, redactText } from "./codexFailure.js";
 import { configurationKey } from "./codexFolders.js";
 import {
   canDisableMcpServer,
@@ -101,18 +101,28 @@ export class LeanMcpServers {
         await appServer.initialize();
         return configuredMcpNames(appServer, cwd);
       });
-    } catch {
+    } catch (error) {
       if (signal.aborted) throw startupAborted();
+      const { message } = codexFailure(error);
+      // Codex says on stderr why it did not start, for example over a feature it does not know.
+      await this.close(appServer);
+      this.deps.logger.warn("Codex did not give its MCP server names", {
+        reason: appServer?.transportFailure(message).message ?? message,
+      });
       throw new ProviderError({
         class: "provider_error",
         message: "Codex could not read user MCP server names for lean mode",
         retryable: true,
       });
     } finally {
-      await appServer?.close().catch(() => {
-        this.deps.logger.debug("Codex discovery process shutdown failed");
-      });
+      await this.close(appServer);
     }
+  }
+
+  private async close(appServer: CodexProcess | undefined): Promise<void> {
+    await appServer?.close().catch(() => {
+      this.deps.logger.debug("Codex discovery process shutdown failed");
+    });
   }
 
   private warnUnsupportedNames(names: readonly string[]): string[] {

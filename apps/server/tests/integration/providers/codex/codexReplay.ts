@@ -48,6 +48,8 @@ interface Launch {
   mcpOverrides?: string[];
   cwd?: string;
   configReadCwd?: string;
+  /** Whether this process starts lean, where that differs from the sessions. */
+  lean?: boolean;
 }
 
 interface ReplayOptions {
@@ -121,7 +123,7 @@ export function replay(
               "app-server",
               "-c",
               "notify=[]",
-              ...(lean
+              ...((launch.lean ?? lean)
                 ? [
                     "--disable",
                     "hooks",
