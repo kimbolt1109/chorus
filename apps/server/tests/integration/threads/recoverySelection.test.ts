@@ -20,7 +20,6 @@ import {
   settleOpenItems,
   threadStreamKey,
 } from "@/domain/threads/threadRecovery.js";
-import { RUN_IS_UNFINISHED } from "@/infrastructure/persistence/migrations.js";
 
 import {
   createStepClock,
@@ -205,16 +204,22 @@ describe("which runs startup recovery settles", () => {
 
   it("finds unfinished runs through an index an older build can live with", () => {
     const backend = fileBackend();
-    backend.close(open(backend));
+    const store = open(backend);
+    const prepared = vi.spyOn(DatabaseSync.prototype, "prepare");
+    store.listUnfinishedRuns();
+    const statements = prepared.mock.calls.map(([sql]) => sql);
+    prepared.mockRestore();
+    backend.close(store);
     const db = new DatabaseSync(backend.path);
     const indexOf = () =>
       db.prepare("SELECT sql FROM sqlite_master WHERE name = 'runs_unfinished'").get();
     try {
       expect(indexOf()).toBeDefined();
-      const plan = db
-        .prepare(`EXPLAIN QUERY PLAN SELECT payload_json FROM runs WHERE ${RUN_IS_UNFINISHED}`)
-        .get();
-      expect(plan?.["detail"]).toContain("runs_unfinished");
+      expect(statements).toHaveLength(1);
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${statements[0]}`).all();
+      expect(plan.map((step) => step["detail"])).toContainEqual(
+        expect.stringMatching(/^SCAN runs USING INDEX runs_unfinished/),
+      );
       // Builds without the index know version 7 and refuse any higher one.
       expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
 
