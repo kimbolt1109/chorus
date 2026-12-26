@@ -173,7 +173,7 @@ export interface RpcAccessDeps {
   uploads: UploadCheck;
 }
 
-const WRITE_REFUSAL = "This paired device does not have filesystem:write permission";
+export const WRITE_REFUSAL = "This paired device does not have filesystem:write permission";
 
 /** In this mode and below, an agent changes nothing until somebody approves it. */
 const HIGHEST_UNATTENDED_MODE: PermissionMode = "ask";
