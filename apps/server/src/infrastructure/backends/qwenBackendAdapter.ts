@@ -15,9 +15,11 @@ import type {
   CliAdapter,
   CliEnvironmentSnapshot,
   CommandRunner,
+  KeepOfficialSettings,
 } from "@/domain/backends/backendPorts.js";
 
 import { fileExists, readTextOrNull, writeTextAtomic } from "./atomicFile.js";
+import { switchSettingsFile } from "./settingsSwitch.js";
 
 export class QwenAdapter implements CliAdapter {
   readonly cliId = "qwen" as const;
@@ -64,18 +66,23 @@ export class QwenAdapter implements CliAdapter {
   async applyCustomProvider(
     profile: Backend,
     alreadyInCustomMode: boolean,
-  ): Promise<Partial<OfficialAccountSnapshot>> {
-    const raw = await readTextOrNull(this.configPath);
-    const result = applyQwenCustomProvider(raw, profile, alreadyInCustomMode);
-    await writeTextAtomic(this.configPath, result.content, { createInitialBackup: true });
-    const captured: Partial<OfficialAccountSnapshot> = {};
-    if (result.capturedOfficialModel !== undefined) {
-      captured.qwenModel = result.capturedOfficialModel;
-    }
-    if (result.capturedOfficialAuthType !== undefined) {
-      captured.qwenAuthType = result.capturedOfficialAuthType;
-    }
-    return captured;
+    keep?: KeepOfficialSettings,
+  ): Promise<OfficialAccountSnapshot> {
+    return switchSettingsFile(
+      this.configPath,
+      (raw) => {
+        const result = applyQwenCustomProvider(raw, profile, alreadyInCustomMode);
+        const { capturedOfficialModel: qwenModel, capturedOfficialAuthType: qwenAuthType } = result;
+        return {
+          content: result.content,
+          captured: {
+            ...(qwenModel === undefined ? {} : { qwenModel }),
+            ...(qwenAuthType === undefined ? {} : { qwenAuthType }),
+          },
+        };
+      },
+      keep,
+    );
   }
 
   async launchOfficialAuth(): Promise<AuthLaunchResult> {

@@ -102,7 +102,7 @@ export const BackendRpc = {
   "backends.test": [z.object({ id: z.string() }), BackendTestResultSchema],
   /** Host only: refused for paired devices. */
   "backends.reveal": [z.object({ id: z.string() }), z.object({ authToken: z.string() })],
-  /** Host only: refused for paired devices. A null backend switches the tool back to its official account. */
+  /** Host only: refused for paired devices. A null backend puts the tool's previous setup back. */
   "backends.useEverywhere": [
     z.object({ cli: BackendCliSchema, backendId: z.string().nullable() }),
     BackendCliOverviewSchema,

@@ -82,7 +82,7 @@ export function ToolCard({
               disabled={busy}
               onClick={() => actions.useEverywhere(overview, null)}
             >
-              Use official account
+              Restore previous setup
             </button>
           )}
           {overview.installed && !overview.auth.loggedIn && (

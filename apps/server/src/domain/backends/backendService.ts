@@ -14,8 +14,8 @@ import { BACKEND_CLI_IDS, BACKEND_CLI_SPECS, type BackendCliId } from "./backend
 import {
   cloneName,
   optionsOf,
-  parseSnapshot,
-  serializeSnapshot,
+  openSnapshot,
+  sealSnapshot,
   toBackend,
   toBackendView,
 } from "./backendRecords.js";
@@ -57,6 +57,8 @@ export class BackendService implements BackendServicePort {
   private readonly deps: BackendServiceDeps;
   /** Masks by sealed text, so a list does not unseal every token again. */
   private readonly masks = new Map<string, string>();
+  /** The last settings change of each tool; the next one waits for it. */
+  private readonly changes = new Map<BackendCli, Promise<unknown>>();
 
   constructor(deps: BackendServiceDeps) {
     this.deps = deps;
@@ -80,13 +82,10 @@ export class BackendService implements BackendServicePort {
     params: BackendParams<"backends.remove">,
   ): Promise<BackendResult<"backends.remove">> {
     const existing = this.require(params.id);
-    const selection = this.deps.store.getBackendSelection(existing.cli);
-    if (selection?.mode === "custom" && selection.backendId === existing.id) {
-      await this.adapterOf(existing.cli).applyOfficialAccount(
-        parseSnapshot(selection.officialSnapshot),
-      );
-    }
-    this.deps.store.removeBackend(existing.id);
+    await this.oneAtATime(existing.cli, async () => {
+      if (this.isInUse(existing)) await this.restoreOwnSetup(existing.cli);
+      this.deps.store.removeBackend(existing.id);
+    });
     log.info("backend removed", { backendId: existing.id, cli: existing.cli });
     return {};
   }
@@ -133,38 +132,9 @@ export class BackendService implements BackendServicePort {
     params: BackendParams<"backends.useEverywhere">,
   ): Promise<BackendResult<"backends.useEverywhere">> {
     const { cli, backendId } = params;
-    const adapter = this.adapterOf(cli);
-    const current = this.deps.store.getBackendSelection(cli);
-    const snapshot = parseSnapshot(current?.officialSnapshot ?? null);
-
-    if (backendId === null) {
-      await adapter.applyOfficialAccount(snapshot);
-      this.deps.store.saveBackendSelection({
-        cli,
-        mode: "official",
-        backendId: null,
-        officialSnapshot: current?.officialSnapshot ?? null,
-        updatedAt: this.deps.clock(),
-      });
-      log.info("tool switched to its official account", { cli });
-    } else {
-      const backend = this.require(backendId);
-      if (backend.cli !== cli) {
-        throw new ValidationError(`Backend "${backendId}" belongs to a different tool`);
-      }
-      const captured = await adapter.applyCustomProvider(
-        toBackend(backend, await this.unseal(backend)),
-        current?.mode === "custom",
-      );
-      this.deps.store.saveBackendSelection({
-        cli,
-        mode: "custom",
-        backendId: backend.id,
-        officialSnapshot: serializeSnapshot({ ...snapshot, ...captured }),
-        updatedAt: this.deps.clock(),
-      });
-      log.info("tool switched to a backend", { cli, backendId: backend.id });
-    }
+    await this.oneAtATime(cli, () =>
+      backendId === null ? this.restoreOwnSetup(cli) : this.switchTo(cli, backendId),
+    );
 
     const views = await Promise.all(
       this.deps.store.listBackends().map((backend) => this.viewOf(backend)),
@@ -249,14 +219,85 @@ export class BackendService implements BackendServicePort {
       updatedAt: this.deps.clock(),
     };
 
-    const selection = this.deps.store.getBackendSelection(cli);
-    if (selection?.mode === "custom" && selection.backendId === id) {
-      const plain = authToken ?? (await this.unseal(existing));
-      await this.adapterOf(cli).applyCustomProvider(toBackend(updated, plain), true);
-    }
-    this.deps.store.saveBackend(updated);
+    await this.oneAtATime(cli, async () => {
+      this.require(id);
+      if (this.isInUse(existing)) {
+        const plain = authToken ?? (await this.unseal(existing));
+        await this.adapterOf(cli).applyCustomProvider(toBackend(updated, plain), true);
+      }
+      this.deps.store.saveBackend(updated);
+    });
     log.info("backend saved", { backendId: id, cli });
     return this.viewOf(updated);
+  }
+
+  /** Writes the backend into the tool's file, after the owner's own values are safely stored. */
+  private async switchTo(cli: BackendCli, backendId: string): Promise<void> {
+    const backend = this.require(backendId);
+    if (backend.cli !== cli) {
+      throw new ValidationError(`Backend "${backendId}" belongs to a different tool`);
+    }
+    const { store, vault, clock } = this.deps;
+    const profile = toBackend(backend, await this.unseal(backend));
+    const previous = store.getBackendSelection(cli);
+    const select = (officialSnapshot: string | null): void =>
+      store.saveBackendSelection({
+        cli,
+        mode: "custom",
+        backendId,
+        officialSnapshot,
+        updatedAt: clock(),
+      });
+    try {
+      await this.adapterOf(cli).applyCustomProvider(
+        profile,
+        previous?.mode === "custom",
+        async (replaced) => select(await sealSnapshot(replaced, vault)),
+      );
+    } catch (error) {
+      if (previous?.mode !== "custom") this.selectOwnSetup(cli);
+      throw error;
+    }
+    if (previous?.mode === "custom") select(previous.officialSnapshot);
+    log.info("tool switched to a backend", { cli, backendId });
+  }
+
+  /** Puts back what the backend replaced. A tool that is on no backend is left as it is. */
+  private async restoreOwnSetup(cli: BackendCli): Promise<void> {
+    const { store, vault } = this.deps;
+    const current = store.getBackendSelection(cli);
+    if (current?.mode !== "custom") return;
+    await this.adapterOf(cli).applyOfficialAccount(
+      await openSnapshot(current.officialSnapshot, vault),
+      current.backendId === null ? null : store.getBackend(current.backendId),
+    );
+    this.selectOwnSetup(cli);
+    log.info("tool switched back to the owner's setup", { cli });
+  }
+
+  private selectOwnSetup(cli: BackendCli): void {
+    this.deps.store.saveBackendSelection({
+      cli,
+      mode: "official",
+      backendId: null,
+      officialSnapshot: null,
+      updatedAt: this.deps.clock(),
+    });
+  }
+
+  private isInUse(backend: StoredBackend): boolean {
+    const selection = this.deps.store.getBackendSelection(backend.cli);
+    return selection?.mode === "custom" && selection.backendId === backend.id;
+  }
+
+  /** Two changes of one tool's settings file at the same time would save each other's values. */
+  private oneAtATime(cli: BackendCli, change: () => Promise<void>): Promise<void> {
+    const turn = (this.changes.get(cli) ?? Promise.resolve()).then(change);
+    this.changes.set(
+      cli,
+      turn.catch(() => undefined),
+    );
+    return turn;
   }
 
   private async overviewOf(cli: BackendCliId, views: BackendView[]): Promise<BackendCliOverview> {

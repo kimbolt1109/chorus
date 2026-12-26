@@ -124,4 +124,65 @@ describe("claudeConfig", () => {
       expect(message).not.toContain("sk-live");
     }
   });
+
+  it("puts back every value the backend replaced", () => {
+    const original = {
+      model: "opus",
+      env: {
+        KEEP_ME: "1",
+        ANTHROPIC_BASE_URL: "https://corp.example.test",
+        ANTHROPIC_API_KEY: "sk-owner",
+        ANTHROPIC_MODEL: "claude-opus-5-5",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "500000",
+      },
+    };
+    const custom = applyClaudeCustomProvider(JSON.stringify(original), SAMPLE_PROFILE, false);
+
+    const restored = applyClaudeOfficialAccount(custom.content, custom.capturedOfficialModel, {
+      env: custom.capturedOfficialEnv,
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(JSON.parse(restored)).toEqual(original);
+  });
+
+  it("without saved values removes only what the backend wrote", () => {
+    const settings = {
+      model: "deepseek-r1",
+      env: {
+        ANTHROPIC_BASE_URL: "https://proxy.example.com/",
+        ANTHROPIC_AUTH_TOKEN: "sk-custom-secret",
+        ANTHROPIC_MODEL: "my-own-choice",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "64000",
+      },
+    };
+
+    const restored = applyClaudeOfficialAccount(JSON.stringify(settings), undefined, {
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(JSON.parse(restored)).toEqual({
+      env: { ANTHROPIC_MODEL: "my-own-choice", CLAUDE_CODE_MAX_CONTEXT_TOKENS: "64000" },
+    });
+  });
+
+  it("keeps a gateway the owner set by hand while the backend was in use", () => {
+    const custom = applyClaudeCustomProvider(
+      JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://old.example.test" } }),
+      SAMPLE_PROFILE,
+      false,
+    );
+    const edited = JSON.parse(custom.content) as { env: Record<string, string> };
+    edited.env.ANTHROPIC_BASE_URL = "https://new.example.test";
+    edited.env.ANTHROPIC_AUTH_TOKEN = "sk-new";
+
+    const restored = applyClaudeOfficialAccount(JSON.stringify(edited), null, {
+      env: custom.capturedOfficialEnv,
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(JSON.parse(restored)).toEqual({
+      env: { ANTHROPIC_BASE_URL: "https://new.example.test", ANTHROPIC_AUTH_TOKEN: "sk-new" },
+    });
+  });
 });

@@ -1,6 +1,6 @@
 import { ValidationError } from "@chorus/core";
 
-import type { Backend } from "./backendModel.js";
+import type { Backend, WrittenBackend } from "./backendModel.js";
 import { slugifyProviderId } from "./backendValidation.js";
 import {
   TomlSyntaxError,
@@ -17,6 +17,15 @@ export interface CodexPatchResult {
   content: string;
   providerKey: string;
   capturedOfficialModel: string | null | undefined;
+  /** The managed root lines the backend replaces; undefined when only the model was set. */
+  capturedOfficialLines: Record<string, string> | undefined;
+}
+
+export interface CodexRestore {
+  /** The root lines saved before the switch. */
+  lines?: Record<string, string> | undefined;
+  /** The backend in use. Without it every managed value counts as written by the backend. */
+  written?: WrittenBackend | null | undefined;
 }
 
 export interface CodexConfigInspection {
@@ -65,25 +74,60 @@ export function applyCodexCustomProvider(
     }),
     providerKey,
     capturedOfficialModel: alreadyInCustomMode ? undefined : existingModel,
+    capturedOfficialLines: alreadyInCustomMode ? undefined : managedLines(original),
   };
 }
 
+/**
+ * Takes the backend's values out and puts the owner's back. A value that is neither is a later
+ * edit by the owner and stays.
+ */
 export function applyCodexOfficialAccount(
   rawToml: string | null,
   restoreModel: string | null | undefined,
+  { lines, written }: CodexRestore = {},
 ): string {
   const original = rawToml ?? "";
-  const model = restoreModel === undefined ? readRootString(original, "model") : restoreModel;
-  let text = setRootKey(removeOwnProviders(original), "model_provider", null);
-  text = setRootKey(text, "model_context_window", null);
-  if (restoreModel !== undefined) {
-    text = setRootKey(text, "model", restoreModel === null ? null : formatTomlString(restoreModel));
+  let text = removeOwnProviders(original);
+  const wanted: Record<ManagedKey, string | null> = {
+    model: readRootString(text, "model"),
+    model_provider: readRootString(text, "model_provider"),
+    model_context_window: readRootString(text, "model_context_window"),
+  };
+  for (const key of MANAGED_KEYS) {
+    if (!isFromBackend(key, wanted[key], written)) continue;
+    const line = lines?.[key];
+    if (line !== undefined) {
+      text = setRootLine(text, key, line);
+      wanted[key] = readRootString(line, key);
+      continue;
+    }
+    // Without saved lines only the model is known, and maybe not even that.
+    if (key === "model" && lines === undefined && restoreModel === undefined && written == null) {
+      continue;
+    }
+    const model = key === "model" && lines === undefined ? (restoreModel ?? null) : null;
+    text = setRootKey(text, key, model === null ? null : formatTomlString(model));
+    wanted[key] = model;
   }
-  return checkedChange(original, text, {
-    model,
-    model_provider: null,
-    model_context_window: null,
-  });
+  return checkedChange(original, text, wanted);
+}
+
+/** True when the backend wrote this value, or when it took the owner's value away. */
+function isFromBackend(
+  key: ManagedKey,
+  value: string | null,
+  written: WrittenBackend | null | undefined,
+): boolean {
+  if (value === null) return true;
+  switch (key) {
+    case "model":
+      return written == null || value === written.modelName;
+    case "model_provider":
+      return value.startsWith("switchboard_");
+    case "model_context_window":
+      return written == null || value === String(written.maxContextLength);
+  }
 }
 
 export function inspectCodexConfig(rawToml: string | null): CodexConfigInspection {
@@ -139,6 +183,22 @@ function setRootKey(text: string, key: ManagedKey, value: string | null): string
       : text.slice(0, pair.valueStart) + value + text.slice(pair.valueEnd);
   }
   return value === null ? text : insertRootLine(text, `${key} = ${value}`);
+}
+
+/** Puts a whole root line in the place of the key's line. */
+function setRootLine(text: string, key: ManagedKey, line: string): string {
+  const pair = findRootKey(text, key);
+  if (pair === undefined) return insertRootLine(text, line);
+  return `${text.slice(0, pair.start)}${line}${lineBreakOf(text)}${text.slice(pair.end)}`;
+}
+
+function managedLines(text: string): Record<string, string> | undefined {
+  const lines: Record<string, string> = {};
+  for (const key of MANAGED_KEYS) {
+    const pair = findRootKey(text, key);
+    if (pair !== undefined) lines[key] = text.slice(pair.start, pair.end).trimEnd();
+  }
+  return Object.keys(lines).some((key) => key !== "model") ? lines : undefined;
 }
 
 /** A new root line goes right behind the last root pair, or on top when there is none. */

@@ -1,6 +1,6 @@
 import { ValidationError } from "@chorus/core";
 
-import type { Backend } from "./backendModel.js";
+import type { Backend, WrittenBackend } from "./backendModel.js";
 
 export const CLAUDE_MANAGED_ENV_KEYS = [
   "ANTHROPIC_BASE_URL",
@@ -13,6 +13,15 @@ export const CLAUDE_MANAGED_ENV_KEYS = [
 export interface ClaudePatchResult {
   content: string;
   capturedOfficialModel: string | null | undefined;
+  /** The managed env values the backend replaces; undefined when there are none to keep. */
+  capturedOfficialEnv: Record<string, unknown> | undefined;
+}
+
+export interface ClaudeRestore {
+  /** The env values saved before the switch. */
+  env?: Record<string, unknown> | undefined;
+  /** The backend in use. Without it every managed value counts as written by the backend. */
+  written?: WrittenBackend | null | undefined;
 }
 
 export interface ClaudeConfigInspection {
@@ -32,6 +41,7 @@ export function applyClaudeCustomProvider(
   const capturedOfficialModel = alreadyInCustomMode ? undefined : existingModel;
 
   const env = readStringRecord(doc.env);
+  const capturedOfficialEnv = alreadyInCustomMode ? undefined : managedValues(env);
   env.ANTHROPIC_BASE_URL = profile.baseUrl;
   env.ANTHROPIC_MODEL = profile.modelName;
 
@@ -55,36 +65,75 @@ export function applyClaudeCustomProvider(
   return {
     content: `${JSON.stringify(doc, null, 2)}\n`,
     capturedOfficialModel,
+    capturedOfficialEnv,
   };
 }
 
+/**
+ * Takes the backend's values out and puts the owner's back. A value that is neither is a later
+ * edit by the owner and stays.
+ */
 export function applyClaudeOfficialAccount(
   rawJson: string | null,
   restoreModel: string | null | undefined,
+  { env: savedEnv = {}, written }: ClaudeRestore = {},
 ): string {
   const doc = parseJsonObject(rawJson, "Claude settings.json");
-
-  if (isPlainRecord(doc.env)) {
-    const env = { ...doc.env };
-    for (const key of CLAUDE_MANAGED_ENV_KEYS) {
-      delete env[key];
-    }
-    if (Object.keys(env).length === 0) {
-      delete doc.env;
-    } else {
-      doc.env = env;
-    }
+  const env = readStringRecord(doc.env);
+  const replaceable = CLAUDE_MANAGED_ENV_KEYS.filter((key) => isFromBackend(env, key, written));
+  for (const key of replaceable) {
+    if (Object.hasOwn(savedEnv, key)) env[key] = savedEnv[key];
+    else delete env[key];
+  }
+  if (Object.keys(env).length === 0) {
+    delete doc.env;
+  } else {
+    doc.env = env;
   }
 
-  if (restoreModel !== undefined) {
-    if (restoreModel === null) {
-      delete doc.model;
-    } else {
-      doc.model = restoreModel;
-    }
+  const modelIsFromBackend = written == null || doc.model === written.modelName;
+  if (typeof restoreModel === "string") {
+    if (modelIsFromBackend || doc.model === undefined) doc.model = restoreModel;
+  } else if (modelIsFromBackend && (restoreModel === null || written != null)) {
+    delete doc.model;
   }
 
   return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/** True when the backend wrote this value, or when it took the owner's value away. */
+function isFromBackend(
+  env: Record<string, unknown>,
+  key: (typeof CLAUDE_MANAGED_ENV_KEYS)[number],
+  written: WrittenBackend | null | undefined,
+): boolean {
+  const value = env[key];
+  if (written == null || value === undefined) return true;
+  switch (key) {
+    case "ANTHROPIC_MODEL":
+      return value === written.modelName;
+    case "CLAUDE_CODE_MAX_CONTEXT_TOKENS":
+      return value === String(written.maxContextLength);
+    default: {
+      // A key belongs to the address it is sent to, so the three are judged together.
+      const address = env.ANTHROPIC_BASE_URL;
+      return (
+        address === undefined ||
+        (typeof address === "string" && trimSlashes(address) === trimSlashes(written.baseUrl))
+      );
+    }
+  }
+}
+
+function managedValues(env: Record<string, unknown>): Record<string, unknown> | undefined {
+  const present = CLAUDE_MANAGED_ENV_KEYS.filter((key) => env[key] !== undefined);
+  return present.length === 0
+    ? undefined
+    : Object.fromEntries(present.map((key) => [key, env[key]]));
+}
+
+function trimSlashes(address: string): string {
+  return address.replace(/\/+$/, "");
 }
 
 export function inspectClaudeConfig(rawJson: string | null): ClaudeConfigInspection {

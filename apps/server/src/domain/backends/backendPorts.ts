@@ -7,6 +7,7 @@ import type {
   ConnectionTestResult,
   EnvConflict,
   OfficialAccountSnapshot,
+  WrittenBackend,
 } from "./backendModel.js";
 
 export interface CliEnvironmentSnapshot {
@@ -41,14 +42,22 @@ export interface StateStore {
   save(state: BackendState): Promise<void>;
 }
 
+/** Stores the owner's settings. It runs before the file changes, so nothing is lost if it fails. */
+export type KeepOfficialSettings = (replaced: OfficialAccountSnapshot) => Promise<void>;
+
 export interface CliAdapter {
   readonly cliId: BackendCliId;
   inspectEnvironment(): Promise<CliEnvironmentSnapshot>;
-  applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<void>;
+  /** Puts the owner's settings back. `written` is the backend in use, null when it is unknown. */
+  applyOfficialAccount(
+    snapshots: OfficialAccountSnapshot,
+    written?: WrittenBackend | null,
+  ): Promise<void>;
   applyCustomProvider(
     profile: Backend,
     alreadyInCustomMode: boolean,
-  ): Promise<Partial<OfficialAccountSnapshot>>;
+    keep?: KeepOfficialSettings,
+  ): Promise<OfficialAccountSnapshot>;
   launchOfficialAuth(): Promise<AuthLaunchResult>;
 }
 

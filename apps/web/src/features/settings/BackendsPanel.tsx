@@ -88,7 +88,7 @@ export function BackendsPanel({
             kind: "success",
             title:
               backend === null
-                ? `${overview.displayName} uses its official account`
+                ? `${overview.displayName} is back on its previous setup`
                 : `${overview.displayName} now uses ${backend.name} everywhere`,
           });
         },

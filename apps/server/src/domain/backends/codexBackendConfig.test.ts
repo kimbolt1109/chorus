@@ -186,3 +186,53 @@ describe("codexConfig on ordinary files with unusual shapes", () => {
     expect(attempt).not.toThrow(/sk-live/);
   });
 });
+
+describe("codexConfig going back to the owner's own provider", () => {
+  const OWN = `model = "gpt-5.6" # daily
+model_provider = "azure"
+model_context_window = 400_000
+
+[model_providers.azure]
+name = "Azure"
+`;
+
+  it("puts back the model, the provider and the context window word for word", () => {
+    const patched = applyCodexCustomProvider(OWN, SAMPLE_PROFILE, false);
+
+    const restored = applyCodexOfficialAccount(patched.content, patched.capturedOfficialModel, {
+      lines: patched.capturedOfficialLines,
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(restored).toBe(OWN);
+  });
+
+  it("without saved values removes only what the backend wrote", () => {
+    const patched = applyCodexCustomProvider(OWN, SAMPLE_PROFILE, false);
+    const edited = patched.content.replace("= 256000", "= 300000");
+
+    const restored = applyCodexOfficialAccount(edited, undefined, { written: SAMPLE_PROFILE });
+
+    expect(inspectCodexConfig(restored)).toEqual({
+      model: null,
+      modelProvider: null,
+      modelContextWindow: 300000,
+    });
+  });
+
+  it("keeps a provider the owner chose by hand while the backend was in use", () => {
+    const patched = applyCodexCustomProvider(OWN, SAMPLE_PROFILE, false);
+    const edited = patched.content.replace('"switchboard_openrouter-1"', '"corp"');
+
+    const restored = applyCodexOfficialAccount(edited, patched.capturedOfficialModel, {
+      lines: patched.capturedOfficialLines,
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(inspectCodexConfig(restored)).toEqual({
+      model: "gpt-5.6",
+      modelProvider: "corp",
+      modelContextWindow: 400000,
+    });
+  });
+});

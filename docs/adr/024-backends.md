@@ -2,6 +2,7 @@
 
 Date: 2026-12-09
 Status: accepted
+Amended: 2026-12-26 (see "Going back to the previous setup")
 
 ## Context
 
@@ -37,6 +38,31 @@ second app. Its rules are that tokens are stored encrypted for the current Windo
   Tokens go straight into the encrypted store and are not shown.
 - Independence follows the backend. For a reviewer on a different provider (ADR 011), a backend is
   its own provider, so Claude Code on a custom backend may review Claude Code on the owner's account.
+
+## Going back to the previous setup (2026-12-26)
+
+Going back used to remove every key a backend can set, so an owner with a gateway, key or Codex
+provider of their own lost it. Where this section and the Decision differ, this section is current.
+
+- Before the first switch away from the owner's setup, Uriel saves the values it is about to
+  replace: for Claude Code the model and the five managed `env` keys, for Codex the root lines
+  `model`, `model_provider` and `model_context_window`. The part that can hold a key is sealed with
+  the same Windows vault as the tokens, and it is stored before the settings file changes. If the
+  vault cannot seal it, nothing is changed.
+- "Restore previous setup" puts exactly those values back. It replaces the button "Use official
+  account", because the previous setup may be the owner's own gateway.
+- A value that is neither the backend's nor missing was changed by the owner while the backend was
+  in use. It stays. In Claude Code the address and its two keys are judged together.
+- Without saved values, only values the backend wrote are removed. This is the case for a switch
+  made by an earlier version, which saved only the model. The other values are then in the one-time
+  backup beside the settings file (`settings.json.switchboard.bak`, `config.toml.switchboard.bak`),
+  if that backup was made by that switch.
+- A tool that is on no backend is left alone when its previous setup is asked for.
+- One change of a tool's settings file runs at a time. A second switch waits, so it cannot save the
+  first backend's values as the owner's.
+- Codex's file is changed only where its root section really is, and it is read again before it is
+  written. A file that cannot be read, or that sets all of `model_providers` in one value, is
+  refused with the line number.
 
 ## Consequences
 

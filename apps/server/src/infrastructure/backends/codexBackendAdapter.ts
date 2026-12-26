@@ -4,6 +4,7 @@ import type {
   AuthStatus,
   Backend,
   OfficialAccountSnapshot,
+  WrittenBackend,
 } from "@/domain/backends/backendModel.js";
 import {
   applyCodexCustomProvider,
@@ -15,9 +16,11 @@ import type {
   CliAdapter,
   CliEnvironmentSnapshot,
   CommandRunner,
+  KeepOfficialSettings,
 } from "@/domain/backends/backendPorts.js";
 
 import { readTextOrNull, writeTextAtomic } from "./atomicFile.js";
+import { switchSettingsFile } from "./settingsSwitch.js";
 
 export class CodexAdapter implements CliAdapter {
   readonly cliId = "codex" as const;
@@ -56,22 +59,38 @@ export class CodexAdapter implements CliAdapter {
     };
   }
 
-  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<void> {
+  async applyOfficialAccount(
+    snapshots: OfficialAccountSnapshot,
+    written?: WrittenBackend | null,
+  ): Promise<void> {
     const raw = await readTextOrNull(this.configPath);
-    const updated = applyCodexOfficialAccount(raw, snapshots.codexModel);
+    const updated = applyCodexOfficialAccount(raw, snapshots.codexModel, {
+      lines: snapshots.codexLines,
+      written,
+    });
     await writeTextAtomic(this.configPath, updated, { createInitialBackup: true });
   }
 
   async applyCustomProvider(
     profile: Backend,
     alreadyInCustomMode: boolean,
-  ): Promise<Partial<OfficialAccountSnapshot>> {
-    const raw = await readTextOrNull(this.configPath);
-    const result = applyCodexCustomProvider(raw, profile, alreadyInCustomMode);
-    await writeTextAtomic(this.configPath, result.content, { createInitialBackup: true });
-    return result.capturedOfficialModel !== undefined
-      ? { codexModel: result.capturedOfficialModel }
-      : {};
+    keep?: KeepOfficialSettings,
+  ): Promise<OfficialAccountSnapshot> {
+    return switchSettingsFile(
+      this.configPath,
+      (raw) => {
+        const result = applyCodexCustomProvider(raw, profile, alreadyInCustomMode);
+        const { capturedOfficialModel: codexModel, capturedOfficialLines: codexLines } = result;
+        return {
+          content: result.content,
+          captured: {
+            ...(codexModel === undefined ? {} : { codexModel }),
+            ...(codexLines === undefined ? {} : { codexLines }),
+          },
+        };
+      },
+      keep,
+    );
   }
 
   async launchOfficialAuth(): Promise<AuthLaunchResult> {
