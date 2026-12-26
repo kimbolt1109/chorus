@@ -38,6 +38,7 @@ import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import { SqliteWriter } from "./sqliteWriter.js";
 import { StatementCache } from "./statementCache.js";
 import { UnreadableRows } from "./unreadableRows.js";
+import { emptyWalFile, limitWalFile } from "./walFile.js";
 
 export interface SqliteStoreOptions {
   /** A file path, or ":memory:" for a throwaway database. */
@@ -73,6 +74,7 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
 function configure(db: DatabaseSync, path: string): void {
   db.exec("PRAGMA busy_timeout = 5000");
   if (path !== IN_MEMORY) db.exec("PRAGMA journal_mode = WAL");
+  limitWalFile(db);
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA temp_store = MEMORY");
@@ -122,6 +124,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
       throw new AppError("internal", "VACUUM cannot run inside a store transaction");
     }
     this.db.exec("VACUUM");
+    emptyWalFile(this.db);
   }
 
   upsertExternalUsage(rows: readonly ExternalUsageRow[]): void {

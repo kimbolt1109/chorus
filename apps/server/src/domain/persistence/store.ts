@@ -198,7 +198,7 @@ export interface Store extends StoreReader {
   transaction<T>(fn: (tx: StoreWriter) => T): T;
   /** Deletes events with `at < olderThan`, records each stream's pruned-through seq, returns the count. */
   pruneEvents(olderThan: string): number;
-  /** Compacts the database file; must run outside a transaction. */
+  /** Compacts the database file and empties its log; must run outside a transaction. */
   vacuum(): void;
   /** How many different rows lists have left out, being unreadable, since the server started. */
   unreadableRowCount(): number;

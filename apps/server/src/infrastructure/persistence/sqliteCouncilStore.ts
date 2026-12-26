@@ -15,6 +15,7 @@ import { applyMigrations } from "./migrations.js";
 import { decodePayload, encodePayload, readNumber, readString } from "./rowCodec.js";
 import { StatementCache } from "./statementCache.js";
 import { readRows, UnreadableRows } from "./unreadableRows.js";
+import { limitWalFile } from "./walFile.js";
 
 export interface SqliteCouncilStoreOptions {
   /** The database file the main store uses, or ":memory:" for a throwaway database. */
@@ -34,6 +35,7 @@ export function openSqliteCouncilStore(options: SqliteCouncilStoreOptions): Sqli
   try {
     db.exec("PRAGMA busy_timeout = 5000");
     if (options.path !== IN_MEMORY) db.exec("PRAGMA journal_mode = WAL");
+    limitWalFile(db);
     db.exec("PRAGMA synchronous = NORMAL");
     applyMigrations(db);
   } catch (error) {
