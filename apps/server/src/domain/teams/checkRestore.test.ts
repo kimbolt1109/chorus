@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
+import { createRepo, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
+import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
 
 function setUp(changed: string[], copyFails = false, headAtCheck = true) {
   const steps: string[] = [];
@@ -65,6 +66,22 @@ describe("running a check and putting the files back", () => {
 });
 
 describe("undoing a check that was cut off", () => {
+  afterEach(removeTempDirs);
+
+  it("is needed only while the check's checkpoint is there", async () => {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    const logger = { warn: vi.fn() } as unknown as Logger;
+    const scope = "team/run/task";
+    const isCutOff = () => isCheckCutOff(git, repo.dir, scope);
+    expect(await isCutOff()).toBe(false);
+
+    const work = async () => expect(await isCutOff()).toBe(true);
+    await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), logger });
+
+    expect(await isCutOff()).toBe(false);
+  });
+
   it("copies what the check left, puts the files back and drops the checkpoint", async () => {
     const { undo, steps, notes, git } = setUp(["coverage.out"]);
 

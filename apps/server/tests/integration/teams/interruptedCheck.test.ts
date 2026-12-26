@@ -121,4 +121,27 @@ describe("a check that was cut off when the server died", () => {
     const copy = /commit ([0-9a-f]{12})/.exec(undone[0]!)![1]!;
     expect(harness.repo.git("show", `${copy}:coverage.out`)).toBe("partial");
   });
+
+  it("is still undone when git fails once at it, and is told of once", async () => {
+    const { harness, run, restart, messages } = await killedDuringCheck((cwd) =>
+      cwd.endsWith("integration"),
+    );
+    const { restoreCheckpoint } = harness.git;
+    harness.git.restoreCheckpoint = async () => {
+      harness.git.restoreCheckpoint = restoreCheckpoint;
+      throw new Error("index.lock: File exists");
+    };
+
+    restart();
+    const settled = await harness.waitForRun(
+      run.id,
+      (r) => r.status === "awaiting_final_approval",
+      WAIT_MS,
+    );
+
+    const files = harness.repo.git("ls-tree", "--name-only", settled.integrationBranch!);
+    expect(files.split("\n")).not.toContain("coverage.out");
+    const undone = messages().filter((text) => text.includes("cut off when Uriel stopped"));
+    expect(undone).toEqual([expect.stringMatching(/were put back.*commit [0-9a-f]{12}/)]);
+  });
 });

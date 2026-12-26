@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { retryTransientTurns, RETRY_BACKOFF_MS, sleepUnlessAborted } from "./transientRetry.js";
+import {
+  retryTransientTurns,
+  RETRY_BACKOFF_MS,
+  sleepUnlessAborted,
+  STEP_RETRY_MS,
+  tryTwice,
+} from "./transientRetry.js";
 
 const NOW = Date.parse("2026-01-01T00:00:00.000Z");
 const OVERLOADED: Failure = { class: "provider_error", message: "overloaded", retryable: true };
@@ -33,6 +39,36 @@ function setup(...outcomes: TeamTurnOutcome[]) {
     threads.runTeamTurn("t1", { text: "go", attachments: [] }, { signal });
   return { threads, run, runTeamTurn, slept, retried };
 }
+
+describe("tryTwice", () => {
+  it("runs a step again, once and after a wait, when it fails", async () => {
+    const slept: number[] = [];
+    const sleep = async (ms: number) => void slept.push(ms);
+    const onRetry = vi.fn();
+    const busy = new Error("busy");
+    const step = vi.fn().mockRejectedValueOnce(busy).mockResolvedValueOnce("done");
+
+    await expect(tryTwice(step, { sleep, onRetry })).resolves.toBe("done");
+    expect(slept).toEqual([STEP_RETRY_MS]);
+    expect(onRetry).toHaveBeenCalledWith(busy);
+
+    const broken = vi.fn().mockRejectedValue(busy);
+    await expect(tryTwice(broken, { sleep })).rejects.toBe(busy);
+    expect(broken).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not run it again once it was aborted, before or during the wait", async () => {
+    const busy = new Error("busy");
+    const step = vi.fn().mockRejectedValue(busy);
+    const controller = new AbortController();
+    const sleep = async () => controller.abort();
+
+    await expect(tryTwice(step, { sleep, signal: controller.signal })).rejects.toBe(busy);
+    expect(step).toHaveBeenCalledTimes(1);
+    await expect(tryTwice(step, { signal: controller.signal })).rejects.toBe(busy);
+    expect(step).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("retryTransientTurns", () => {
   it("tries a retryable failure once more after the backoff", async () => {

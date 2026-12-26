@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import type { PriorAttempt, Project, TeamRun, TeamTask } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -5,7 +7,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { undoInterruptedCheck } from "./checkRestore.js";
+import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
 import { afterRestart } from "./interruptedTasks.js";
@@ -14,6 +16,7 @@ import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 import { describeError } from "./teamSessionPool.js";
+import { tryTwice, type Sleep } from "./transientRetry.js";
 
 /** Told to the worker that goes on from the cut-off one's work. */
 const CUT_OFF = "The run stopped during its turn, so what it left is unfinished";
@@ -27,6 +30,8 @@ export interface TeamRecoveryDeps {
   /** Saves what a cut-off worker left and readies its task for the next one. */
   startOver: (run: TeamRun, task: TeamTask, restarts: number) => Promise<PriorAttempt | undefined>;
   driverFor: (runId: string) => TeamRunDriver;
+  /** The wait before a failed git step is tried again; omitted means a real timer. */
+  sleep?: Sleep;
   logger: Logger;
 }
 
@@ -37,7 +42,7 @@ export interface TeamRecoveryDeps {
  */
 export class TeamRecovery {
   private readonly underWay = new Map<string, Promise<void>>();
-  private closed = false;
+  private readonly closing = new AbortController();
 
   constructor(private readonly deps: TeamRecoveryDeps) {}
 
@@ -58,7 +63,7 @@ export class TeamRecovery {
 
   /** Starts nothing more, and waits for the folder work that already began. */
   async close(): Promise<void> {
-    this.closed = true;
+    this.closing.abort();
     await Promise.all(this.underWay.values());
   }
 
@@ -79,9 +84,26 @@ export class TeamRecovery {
 
   private begin(run: TeamRun, prepare?: (project: Project) => Promise<void>): void {
     const recovery = this.recover(run, prepare)
-      .catch((error: unknown) => this.giveUp(run, error))
+      .catch((error: unknown) => {
+        // Stopped, the run is picked up at the next start.
+        if (!this.isClosed()) this.giveUp(run, error);
+      })
       .finally(() => this.underWay.delete(run.id));
     this.underWay.set(run.id, recovery);
+  }
+
+  private isClosed(): boolean {
+    return this.closing.signal.aborted;
+  }
+
+  /** One busy moment of git is not worth a run. */
+  private twice<T>(run: TeamRun, step: () => Promise<T>): Promise<T> {
+    return tryTwice(step, {
+      sleep: this.deps.sleep,
+      signal: this.closing.signal,
+      onRetry: (error) =>
+        this.deps.logger.warn("a git step failed; trying it once more", { runId: run.id, error }),
+    });
   }
 
   private async recover(
@@ -91,14 +113,14 @@ export class TeamRecovery {
     const project = this.deps.store.getProject(run.projectId);
     if (project !== null) await prepare?.(project);
     if (project !== null) await this.undoChecks(run, project);
-    if (this.closed) return;
+    if (this.isClosed()) return;
     if (run.status === "integrating") {
       this.deps.driverFor(run.id).startIntegration();
       return;
     }
     for (const task of this.deps.persistence.listTasks(run.id)) {
       await this.recoverTask(run, task);
-      if (this.closed) return;
+      if (this.isClosed()) return;
     }
     this.deps.driverFor(run.id).startRunning({ abortDanglingMerge: true });
   }
@@ -109,7 +131,7 @@ export class TeamRecovery {
     const worktree = this.deps.store.getThread(task.activeThreadId)?.worktree ?? null;
     if (worktree === null) return;
     try {
-      await restoreFolder(this.deps.git, project.path, worktree);
+      await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree));
     } catch (error) {
       const { path } = worktree;
       this.deps.logger.warn("could not put a task folder back", { runId: run.id, path, error });
@@ -167,25 +189,37 @@ export class TeamRecovery {
       const cwd = task.status === "in_review" ? this.folderOf(task) : null;
       if (cwd === null) continue;
       const label = `Task "${task.planned.id}"`;
-      await this.undoCheck(run, { cwd, scope: `team/${run.id}/${task.id}`, label });
+      await this.undoCheck(run, project, { cwd, scope: `team/${run.id}/${task.id}`, label });
     }
-    const cwd = await integration.existingWorktree(run, project.path);
+    const cwd = await this.twice(run, () => integration.existingWorktree(run, project.path));
     if (cwd === null) return;
-    await this.undoCheck(run, { cwd, scope: `team/${run.id}/integration`, label: "Integration" });
+    const scope = `team/${run.id}/integration`;
+    await this.undoCheck(run, project, { cwd, scope, label: "Integration" });
   }
 
   private async undoCheck(
     run: TeamRun,
+    project: Project,
     { cwd, scope, label }: { cwd: string; scope: string; label: string },
   ): Promise<void> {
-    const post = (text: string) => this.deps.persistence.postSystem(run.id, `${label}: ${text}`);
-    const onReplaced = (note: string) => post(`the check was cut off when Uriel stopped; ${note}`);
+    const { git, logger, persistence } = this.deps;
+    if (!existsSync(cwd)) return;
+    if (!(await this.twice(run, () => isCheckCutOff(git, project.path, scope)))) return;
+    const post = (text: string) =>
+      persistence.postSystem(run.id, `${label}: the check was cut off when Uriel stopped${text}`);
+    let isTold = false;
+    const onReplaced = (note: string) => {
+      // A second try finds only what the first one left, so the first copy is the whole one.
+      if (!isTold) post(`; ${note}`);
+      isTold = true;
+    };
     try {
-      await undoInterruptedCheck(this.deps.git, { cwd, scope, onReplaced });
+      await this.twice(run, () => undoInterruptedCheck(git, { cwd, scope, onReplaced }));
     } catch (error) {
-      this.deps.logger.warn("could not undo a check that was cut off", { cwd, error });
+      if (this.isClosed()) throw error;
+      logger.warn("could not undo a check that was cut off", { cwd, error });
       post(
-        `the check was cut off when Uriel stopped, and what it changed could not be put back (${describeError(error)}). Look at ${cwd} before you merge this run.`,
+        `, and what it changed could not be put back (${describeError(error)}). Look at ${cwd} before you merge this run.`,
       );
     }
   }

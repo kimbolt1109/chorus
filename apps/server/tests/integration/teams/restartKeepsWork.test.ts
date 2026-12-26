@@ -1,12 +1,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { PlannedTask, TeamOptions, TeamTask } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { TeamTurnOutcome } from "@/domain/threads/threadPorts.js";
 import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
 
+import { busyTurns, quitDuring } from "./restartRig.js";
 import {
   agents,
   ALPHA,
@@ -19,14 +18,7 @@ import {
   WAIT_MS,
   write,
 } from "./retryRig.js";
-import {
-  cleanupTeamHarnesses,
-  createTeamHarness,
-  defaultTeamOptions,
-  fencedBlock,
-  type RecordedTurn,
-  type TurnScript,
-} from "./teamHarness.js";
+import { cleanupTeamHarnesses, fencedBlock, type RecordedTurn } from "./teamHarness.js";
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
@@ -35,95 +27,12 @@ afterEach(async () => {
   removeTempDirs();
 });
 
-type Reply = string | TeamTurnOutcome;
 const verdict = (over: object = {}) => fencedBlock("chorus-verdict", { ...PASS, ...over });
 const SENT_BACK = {
   decision: "fail",
   score: 20,
   issues: [{ severity: "major", description: "Missing beta.txt" }],
 };
-
-/** Turns that stay busy until the server is stopped, as an agent's turn does. */
-function busyTurns(count: number) {
-  const ends: Array<(outcome: TeamTurnOutcome) => void> = [];
-  let allBusy = (): void => undefined;
-  const busy = new Promise<void>((resolve) => (allBusy = resolve));
-  return {
-    busy,
-    stay: () =>
-      new Promise<TeamTurnOutcome>((resolve) => {
-        ends.push(resolve);
-        if (ends.length === count) allBusy();
-      }),
-    end: () => ends.splice(0).forEach((end) => end(failed("interrupted"))),
-  };
-}
-
-type Predicate = (task: TeamTask) => boolean;
-
-interface Roles {
-  worker: (turn: RecordedTurn) => Reply | Promise<Reply>;
-  reviewer?: (turn: RecordedTurn) => Reply | Promise<Reply>;
-}
-
-function scriptOf(roles: Roles, plan: Partial<PlannedTask>): TurnScript {
-  return (turn) => {
-    const role = turn.thread.team?.role;
-    if (role === "conductor") {
-      if (turn.prompt.includes("Write the summary")) return "Done.";
-      const tasks = [{ ...ALPHA, ...plan }];
-      return fencedBlock("chorus-plan", { summary: "One", risks: [], tasks });
-    }
-    if (role === "reviewer") return roles.reviewer?.(turn) ?? verdict();
-    return roles.worker(turn);
-  };
-}
-
-/** Starts a run, waits for `stopping.busy`, quits in an orderly way, and can start again. */
-async function quitDuring(
-  stopping: ReturnType<typeof busyTurns>,
-  roles: Roles,
-  options: Partial<TeamOptions>,
-  { plan = {}, until = () => true }: { plan?: Partial<PlannedTask>; until?: Predicate } = {},
-) {
-  const harness = createTeamHarness({ entries: agents(), script: scriptOf(roles, plan) });
-  const { store } = harness.rig;
-  const run = await harness.service.create({
-    projectId: harness.project.id,
-    goal: "Ship alpha",
-    options: defaultTeamOptions({ requirePlanApproval: false, ...options }),
-  });
-  await stopping.busy;
-  await harness.waitForTask(run.id, "alpha", until, WAIT_MS);
-  const task = (): TeamTask => store.listTeamTasks(run.id)[0]!;
-  const cut = task();
-  const down = harness.service.shutdown();
-  stopping.end();
-  await down;
-  const turnsBefore = harness.turns.length;
-  return {
-    harness,
-    run,
-    cut,
-    task,
-    restart: (after: Roles) => {
-      const next = harness.rebuildService(scriptOf(after, plan));
-      next.recoverOnStartup();
-      return next;
-    },
-    turnsAfter: (role: string) =>
-      harness.turns.slice(turnsBefore).filter((turn) => turn.thread.team?.role === role),
-    messages: () => store.listTeamMessages(run.id, { limit: 100 }).map((message) => message.text),
-    settled: async () => {
-      const done = await harness.waitForRun(
-        run.id,
-        (r) => r.status === "awaiting_final_approval",
-        WAIT_MS,
-      );
-      return harness.repo.git("ls-tree", "--name-only", done.integrationBranch!).split("\n");
-    },
-  };
-}
 
 /** The first line of the run that names a commit, with that commit. */
 function copyIn(messages: readonly string[], file: string): string {
@@ -214,18 +123,23 @@ describe("work that was under way when Uriel stopped", () => {
 
   it("hands the task to the owner, folder and all, once restarts keep cutting it off", async () => {
     const stopping = busyTurns(1);
-    const started = await quitDuring(
-      stopping,
-      {
-        worker: (turn) => {
-          write(turn, "alpha.txt", "unfinished\n");
-          return stopping.stay();
-        },
+    const cutOff = (turns: ReturnType<typeof busyTurns>) => ({
+      worker: (turn: RecordedTurn) => {
+        write(turn, "alpha.txt", "unfinished\n");
+        return turns.stay();
       },
-      { reviewersPerTask: 0 },
-    );
-    const { store, unitOfWork } = started.harness.rig;
-    unitOfWork.run((tx) => tx.putTeamTask({ ...started.task(), restarts: 2 }));
+    });
+    const started = await quitDuring(stopping, cutOff(stopping), { reviewersPerTask: 0 });
+    const { store } = started.harness.rig;
+    for (const restarts of [1, 2]) {
+      const again = busyTurns(1);
+      const service = started.restart(cutOff(again));
+      await again.busy;
+      expect(started.task()).toMatchObject({ status: "running", restarts });
+      const down = service.shutdown();
+      again.end();
+      await down;
+    }
 
     const next = started.restart({ worker: () => result() });
     const task = await started.harness.waitForTask(

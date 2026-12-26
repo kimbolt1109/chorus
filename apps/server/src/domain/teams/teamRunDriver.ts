@@ -31,7 +31,7 @@ import {
   runConductorPlanningTurn,
 } from "./teamStructuredTurn.js";
 import { TeamWorkerRunner } from "./teamWorkerRunner.js";
-import { sleepUnlessAborted, type Sleep } from "./transientRetry.js";
+import { tryTwice, type Sleep } from "./transientRetry.js";
 
 export interface TeamRunDriverDeps {
   runId: string;
@@ -61,8 +61,6 @@ export interface TeamRunDriverDeps {
   sleep?: Sleep;
 }
 
-const PREPARE_RETRY_MS = 1_000;
-
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 
 /**
@@ -75,7 +73,6 @@ export class TeamRunDriver {
   private readonly reviewMerge: TeamReviewMergeRunner;
   private readonly logger: Logger;
   private readonly lessons: LessonGuidePort;
-  private readonly sleep: Sleep;
   private readonly controller = new AbortController();
   private readonly unregisterAsk: () => void;
   private readonly phases = new Set<Promise<void>>();
@@ -95,7 +92,6 @@ export class TeamRunDriver {
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
     this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
-    this.sleep = deps.sleep ?? sleepUnlessAborted;
     this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
@@ -276,11 +272,12 @@ export class TeamRunDriver {
       }
     };
     try {
-      await prepare().catch(async (error: unknown) => {
-        // Failing the run stops every worker of it, which one busy moment of git is not worth.
-        this.logger.warn("a git step failed; trying it once more", { runId: ctx.run.id, error });
-        await this.sleep(PREPARE_RETRY_MS, this.controller.signal);
-        if (!this.isAborted()) await prepare();
+      // Failing the run stops every worker of it, which one busy moment of git is not worth.
+      await tryTwice(prepare, {
+        sleep: this.deps.sleep,
+        signal: this.controller.signal,
+        onRetry: (error) =>
+          this.logger.warn("a git step failed; trying it once more", { runId: ctx.run.id, error }),
       });
       this.prepared = true;
     } catch (error) {

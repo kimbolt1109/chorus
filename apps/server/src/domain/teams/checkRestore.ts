@@ -37,6 +37,12 @@ export async function runAndRestore<T>(
   }
 }
 
+/** Whether a check of `scope` began and its files were never put back; `cwd` is any folder there is. */
+export function isCheckCutOff(git: WorkspaceGit, cwd: string, scope: string): Promise<boolean> {
+  const before = `${scope}/check`;
+  return git.isAncestor(cwd, before, before);
+}
+
 /**
  * Puts back what a check left in `cwd` when the server died before it could. Nothing to do when no
  * check was cut off there, or when the folder has moved on since: then its files are newer work.
