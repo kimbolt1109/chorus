@@ -9,9 +9,9 @@
  *   uriel-launcher.exe      native/uriel-launcher, with cargo. It starts the agent CLIs, so that
  *                           nothing they started is left behind when they die.
  *
- * Nothing is built on other systems. A missing compiler is reported and is not an error: without
- * the helper Uriel sees no ordinary consoles for timers, and without the launcher it starts the
- * agent CLIs directly. Source that does not compile fails the build.
+ * Nothing is built on other systems. A compiler that is missing or too old is reported and is not an
+ * error: without the helper Uriel sees no ordinary consoles for timers, and without the launcher it
+ * starts the agent CLIs directly. Source that does not compile fails the build.
  */
 
 import { spawnSync } from "node:child_process";
@@ -72,12 +72,12 @@ function findCompiler() {
 
 function buildLauncher() {
   const without = "agent CLIs will be started directly, and what they leave behind is not cleared";
-  // `cargo --version` also fails where rustup is installed without a toolchain.
-  if (spawnSync("cargo", ["--version"], { stdio: "ignore" }).status !== 0) {
-    process.stderr.write(`warning: cargo (Rust) not found; ${without}\n`);
+  const crate = path.join(projectRoot, "native", "uriel-launcher");
+  const problem = rustProblem(path.join(crate, "Cargo.toml"));
+  if (problem !== null) {
+    process.stderr.write(`warning: ${problem}; ${without}\n`);
     return;
   }
-  const crate = path.join(projectRoot, "native", "uriel-launcher");
   const targetDir = path.join(crate, "target");
   const result = spawnSync(
     "cargo",
@@ -103,6 +103,25 @@ function buildLauncher() {
   const outputPath = path.join(outputDir, "uriel-launcher.exe");
   replaceProgram(path.join(targetDir, "release", "uriel-launcher.exe"), outputPath);
   report(outputPath);
+}
+
+/**
+ * Why Rust cannot build the launcher here, or null. Cargo refuses a version that is too old by
+ * itself, but as an error like any other, in words that changed over time.
+ */
+function rustProblem(manifest) {
+  // `--version` also fails where rustup is installed without a toolchain.
+  const [cargo, rustc] = ["cargo", "rustc"].map((tool) =>
+    spawnSync(tool, ["--version"], { encoding: "utf8" }),
+  );
+  if (cargo.status !== 0 || rustc.status !== 0) return "cargo (Rust) not found";
+  const installed = /^rustc (\d+)\.(\d+)\.\d+/.exec(rustc.stdout);
+  const needed = /^rust-version = "(\d+)\.(\d+)"/m.exec(fs.readFileSync(manifest, "utf8"));
+  if (installed === null || needed === null) return null;
+  const [major, minor] = [1, 2].map((part) => Number(installed[part]) - Number(needed[part]));
+  if (major > 0 || (major === 0 && minor >= 0)) return null;
+  const [version, minimum] = [installed[0].slice("rustc ".length), `${needed[1]}.${needed[2]}`];
+  return `Rust ${version} is too old, the launcher needs at least ${minimum}`;
 }
 
 /**
