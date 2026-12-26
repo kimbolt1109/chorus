@@ -199,6 +199,60 @@ describe("the decision", () => {
     expect(room.requests("councils.get")).toHaveLength(2);
   });
 
+  describe("after a follow-up that did not finish", () => {
+    /** The decision of the first question is still stored; the second question got no answer. */
+    const unfinished = (status: Council["status"]): Council => ({
+      ...councilFixture("wal"),
+      status,
+      question: "What if the disk is a network drive?",
+      round: 2,
+      error: status === "failed" ? "Usage limit reached" : null,
+    });
+
+    it.each(["failed", "cancelled"] as const)("can be asked again when it %s", async (status) => {
+      const user = userEvent.setup();
+      const room = await mountCouncil(<CouncilRoom councilId="wal" />);
+      await room.respond("councils.get", { council: unfinished(status) });
+
+      const box = screen.getByRole("textbox", { name: "Follow-up question" });
+      expect(box.getAttribute("placeholder")).toMatch(/last decision/);
+      await user.type(box, "And on a network drive?");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(room.pending("councils.followUp").params).toEqual({
+        councilId: "wal",
+        question: "And on a network drive?",
+      });
+      await room.respond("councils.followUp", unfinished("answering"));
+      expect(screen.queryByRole("textbox", { name: "Follow-up question" })).toBeNull();
+    });
+
+    it("keeps the question typed and says why when the server refuses it", async () => {
+      const user = userEvent.setup();
+      const room = await mountCouncil(<CouncilRoom councilId="wal" />);
+      await room.respond("councils.get", { council: unfinished("failed") });
+
+      const box = screen.getByRole("textbox", { name: "Follow-up question" });
+      await user.type(box, "And on a network drive?");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await room.fail("councils.followUp", "conflict", "Cannot follow up on this council");
+
+      expect(await screen.findByText("Cannot follow up on this council")).toBeTruthy();
+      expect((box as HTMLTextAreaElement).value).toBe("And on a network drive?");
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+
+    it("offers no follow-up when no question was ever decided", async () => {
+      const room = await mountCouncil(<CouncilRoom councilId="wal" />);
+      await room.respond("councils.get", {
+        council: { ...unfinished("failed"), decision: null, round: 1 },
+      });
+      expect(screen.getByText("The council stopped")).toBeTruthy();
+      expect(screen.queryByRole("textbox", { name: "Follow-up question" })).toBeNull();
+    });
+  });
+
   it("starts a thread whose first message is the decision, then opens it", async () => {
     const user = userEvent.setup();
     const room = await mountCouncil(<CouncilRoom councilId="wal" />);

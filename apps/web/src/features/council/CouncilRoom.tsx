@@ -143,7 +143,7 @@ function Room({
           <Verification council={council} providers={providers} />
         </div>
       </div>
-      {council.status === "decided" && (
+      {settled && council.decision !== null && (
         <FollowUp council={council} groupName={groupName} onAsked={accept} />
       )}
       {sheetOpen && (
