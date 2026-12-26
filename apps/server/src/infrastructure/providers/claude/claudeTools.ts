@@ -12,6 +12,13 @@ const TOOL_KINDS: Record<string, "read" | "search" | "fetch" | "web_search"> = {
   WebSearch: "web_search",
 };
 
+const SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell"]);
+
+/** True for the tools that run a command line in `input.command`. */
+export function isShellTool(name: string): boolean {
+  return SHELL_TOOLS.has(name);
+}
+
 export function openTool(
   block: WireObject,
   parentItemId: string | undefined,
@@ -22,14 +29,15 @@ export function openTool(
   if (id === undefined || name === undefined || input === undefined) return undefined;
   const base = { id, status: "running" as const, parentItemId };
   const description = wireString(input.description);
+  if (isShellTool(name)) {
+    return {
+      ...base,
+      type: "command",
+      command: textPreview(input.command),
+      outputTruncated: false,
+    };
+  }
   switch (name) {
-    case "Bash":
-      return {
-        ...base,
-        type: "command",
-        command: textPreview(input.command),
-        outputTruncated: false,
-      };
     case "Edit":
     case "Write":
     case "MultiEdit":

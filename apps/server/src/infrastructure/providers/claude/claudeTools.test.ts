@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { finishTool, openTool, toolResultStatus } from "./claudeTools.js";
+import { finishTool, isShellTool, openTool, toolResultStatus } from "./claudeTools.js";
 
 describe("Claude tool mapping", () => {
   it("maps built-in and MCP tools to their corresponding item kinds", () => {
@@ -44,6 +44,28 @@ describe("Claude tool mapping", () => {
         undefined,
       ),
     ).toMatchObject({ type: "subagent", description: "Review", name: "reviewer" });
+  });
+
+  it.each(["Bash", "PowerShell"])("shows a %s call as a command with its exit code", (name) => {
+    const command = "Remove-Item -Recurse -Force C:\\other";
+    const open = openTool(
+      { id: "shell-1", name, input: { command, description: "Clear the folder" } },
+      undefined,
+    );
+    if (open === undefined) throw new Error("Expected a command item");
+    expect(isShellTool(name)).toBe(true);
+    expect(open).toMatchObject({ type: "command", command, status: "running" });
+    expect(
+      finishTool(open, { content: "Exit code 1\nAccess is denied.", is_error: true }, "", "failed"),
+    ).toMatchObject({
+      status: "failed",
+      exitCode: 1,
+      outputPreview: "Exit code 1\nAccess is denied.",
+    });
+    expect(finishTool(open, {}, { stdout: "gone", stderr: "" }, "completed")).toMatchObject({
+      exitCode: 0,
+      outputPreview: "gone",
+    });
   });
 
   it("projects an edited file's structured patch and interrupted command metadata", () => {
