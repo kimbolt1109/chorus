@@ -121,6 +121,52 @@ describe("handing a long thread to a fresh session", () => {
     expect(sizeOf(carried)).toBeLessThanOrEqual(BUDGET);
   });
 
+  it("carries the last reply beside a long first request and a long newest message", () => {
+    const { carried } = handoffAfter([
+      { user: `${FIRST} ${"a".repeat(9_000)}`, reply: "noted" },
+      { user: "please keep port 3000", reply: "ok, port 3000" },
+      { user: `request ${"b".repeat(4_000)}`, reply: `answer ${"c".repeat(4_000)}` },
+    ]);
+
+    expect(carried[0]!.text.startsWith(FIRST)).toBe(true);
+    expect(userTexts(carried)).toContain("please keep port 3000");
+    expect(carried.slice(-2).map(({ role }) => role)).toEqual(["user", "assistant"]);
+    expect(carried.at(-1)!.text.endsWith("ccc")).toBe(true);
+    expect(sizeOf(carried)).toBeLessThanOrEqual(BUDGET);
+  });
+
+  it.each([
+    ["fits whole", '{"a": 1},\n'],
+    ["has to be cut", '"a",\n'],
+  ])(
+    "keeps the user's later messages when the newest one grows in JSON and the first request %s",
+    (_first, line) => {
+      const reply = "r".repeat(900);
+      const { carried } = handoffAfter([
+        { user: `${FIRST} ${line.repeat(9_000 / line.length)}`, reply },
+        { user: "Never touch queue.db", reply },
+        { user: "Use pnpm only", reply },
+        { user: `log ${'\\"'.repeat(2_100)} end of log`, reply },
+      ]);
+      const users = userTexts(carried);
+
+      expect(users.slice(1, 3)).toEqual(["Never touch queue.db", "Use pnpm only"]);
+      expect(users[3]!.endsWith("end of log")).toBe(true);
+      expect(carried.at(-1)).toEqual({ role: "assistant", text: reply });
+      expect(sizeOf(carried)).toBeLessThanOrEqual(BUDGET);
+    },
+  );
+
+  it("carries the newest message whole when there is room, however long its JSON", () => {
+    const newest = `log ${"x\n".repeat(1_900)}`;
+    const { carried } = handoffAfter([
+      { user: FIRST, reply: "ok" },
+      { user: newest, reply: "read it" },
+    ]);
+
+    expect(userTexts(carried)).toEqual([FIRST, newest]);
+  });
+
   it("keeps both ends of a first request too long to carry whole", () => {
     const first = `OPENING RULE. ${"x".repeat(40_000)} CLOSING RULE.`;
     const { carried } = handoffAfter([{ user: first, reply: "ok" }]);
