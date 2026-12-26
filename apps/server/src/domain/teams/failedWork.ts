@@ -1,4 +1,5 @@
 import {
+  ConflictError,
   priorAttemptOf,
   type PriorAttempt,
   type Project,
@@ -13,6 +14,7 @@ import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { pathsChangedSince } from "./teamHandoffs.js";
 import { commitIfDirty, describeError } from "./teamSessionPool.js";
 
 export interface FailedWorkDeps {
@@ -117,18 +119,28 @@ async function holdFolder(
 
 /**
  * Whether a retry can just ask the reviewers who are missing: the last round lost one, the user
- * added no note, and the work is still the commit the others judged.
+ * added no note, and the folder holds exactly the commit the others judged. A solo retry commits
+ * what was edited since; a staged or competing one would reset or remove it, so it is refused.
  */
 export async function canResumeReview(
   deps: FailedWorkDeps,
   task: TeamTask,
   note: string,
 ): Promise<boolean> {
-  if (!task.reviewGap || note !== "" || task.result === null) return false;
+  if (!task.reviewGap || task.result === null) return false;
   const worktree = workerWorktree(deps, task);
   if (worktree === null || task.reviewedCommit === undefined) return false;
   const head = await deps.git.headCommit(worktree.path).catch(() => null);
-  return head === task.reviewedCommit;
+  if (head !== task.reviewedCommit) return false;
+  // The reviewers read the folder, the merge takes the commit, so the two have to be the same.
+  const edited = await pathsChangedSince(deps.git, worktree.path, "HEAD").catch(() => null);
+  if (edited?.length === 0) return note === "";
+  if (edited !== null && task.planned.topology !== "solo") {
+    throw new ConflictError(
+      `Task "${task.planned.id}" was edited after its review (${edited.join(", ")}), and a retry would delete that. Commit or discard it in ${worktree.path}, then retry.`,
+    );
+  }
+  return false;
 }
 
 function workerWorktree(deps: FailedWorkDeps, task: TeamTask) {

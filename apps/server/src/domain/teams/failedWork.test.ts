@@ -15,6 +15,8 @@ interface Setup {
   /** Files changed on disk. */
   settings?: string[];
   head?: string;
+  /** Files the folder holds that its commit does not. */
+  edited?: string[];
   /** The run's only agent loads the project .env. */
   readsEnv?: boolean;
 }
@@ -34,6 +36,7 @@ function setup(options: Setup = {}) {
       ),
     commitAll,
     headCommit: async () => options.head ?? "seen",
+    diff: async () => ({ files: (options.edited ?? []).map((path) => ({ path })) }),
   } as unknown as WorkspaceGit;
   const thread = aThread({ id: "th", worktree: WORKTREE });
   const store = { getThread: () => thread } as unknown as Store;
@@ -162,5 +165,21 @@ describe("canResumeReview", () => {
     await expect(canResumeReview(setup().deps, gap(), "Use tabs")).resolves.toBe(false);
     await expect(canResumeReview(setup({ head: "moved" }).deps, gap(), "")).resolves.toBe(false);
     await expect(canResumeReview(setup().deps, failedTask(), "")).resolves.toBe(false);
+  });
+
+  it("is false for a solo task with uncommitted edits, so the retry commits them", async () => {
+    await expect(canResumeReview(setup({ edited: ["a.txt"] }).deps, gap(), "")).resolves.toBe(
+      false,
+    );
+  });
+
+  it("refuses to retry a staged task over edits its reset would delete", async () => {
+    const staged = gap();
+    staged.planned = { ...staged.planned, topology: "pipeline" };
+
+    await expect(canResumeReview(setup({ edited: ["a.txt"] }).deps, staged, "")).rejects.toThrow(
+      "a.txt",
+    );
+    await expect(canResumeReview(setup().deps, staged, "")).resolves.toBe(true);
   });
 });

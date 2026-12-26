@@ -14,7 +14,7 @@ import {
   startRun,
   write,
 } from "./retryRig.js";
-import { cleanupTeamHarnesses, makeProviderEntry } from "./teamHarness.js";
+import { cleanupTeamHarnesses, fencedBlock, makeProviderEntry } from "./teamHarness.js";
 
 vi.setConfig({ testTimeout: 200_000 });
 
@@ -141,6 +141,39 @@ describe("a retry after the worker wrote an env file", () => {
     expect(existsSync(old)).toBe(true);
     expect(run.messages()).toContain(old);
     expect(run.messages()).toContain(".env");
+  });
+});
+
+describe("retrying a review that lost a reviewer after the folder was edited by hand", () => {
+  it("merges the edit instead of showing it to a reviewer and dropping it", async () => {
+    let lost = false;
+    const run = await startRun({
+      worker: (turn, call) => {
+        if (call === 1) write(turn, "alpha.txt", "as reviewed\n");
+        else write(turn, "note.txt");
+        return result();
+      },
+      reviewer: (turn) => {
+        if (turn.thread.profileId === "agy-main" && !lost) {
+          lost = true;
+          return failed("not signed in");
+        }
+        return fencedBlock("chorus-verdict", {
+          decision: "pass",
+          score: 95,
+          summary: "Fine",
+          issues: [],
+        });
+      },
+    });
+    await run.escalate();
+    write(run.turnsOf("worker")[0]!, "alpha.txt", "hand fixed\n");
+
+    await run.retry();
+    await run.settle();
+
+    expect(run.merged("alpha.txt")).toContain("hand fixed");
+    expect(run.turnsOf("reviewer")).toHaveLength(4);
   });
 });
 
