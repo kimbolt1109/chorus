@@ -70,9 +70,9 @@ function startThroughLauncher(
   options: SpawnCliOptions,
   launcherPath: string | null,
 ): CliProcess | null {
-  const start = launcherStart(options, launcherPath);
-  if (start === null) return null;
   try {
+    const start = launcherStart(options, launcherPath);
+    if (start === null) return null;
     const child = spawn(start.file, start.args, {
       ...spawnOptions(options),
       stdio: ["pipe", "pipe", "pipe", "pipe"],

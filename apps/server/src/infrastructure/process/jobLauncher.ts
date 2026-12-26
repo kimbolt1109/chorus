@@ -31,7 +31,7 @@ const ERROR_NAMES = new Map([
 /**
  * How to start a program through native/uriel-launcher, which clears everything the program
  * started when the program or this server dies. Null means: start it directly. That is so when
- * the launcher was not built, and for everything but the full path of an existing `.exe`, because
+ * the launcher was not built, and for everything but the full path of a readable `.exe`, because
  * only a direct start gives Node's own error for a missing file or a script.
  */
 export function launcherStart(
@@ -83,6 +83,11 @@ export class LauncherLink {
   }
 }
 
+/** False too for a file nobody may look at: Windows starts Store app aliases, but Node gets EACCES. */
 function isFile(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }

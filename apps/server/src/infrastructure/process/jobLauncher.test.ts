@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -66,6 +66,15 @@ describe("launcherStart", () => {
       expect(launcherStart({ command, args: [] }, launcher, "win32")).toBeNull();
     }
   });
+
+  it.runIf(process.platform === "win32")(
+    "starts directly what Node cannot look at, as with the EACCES of a Store app alias",
+    () => {
+      const command = join(dir, "a\\".repeat(17_000), "python.exe");
+      expect(() => statSync(command, { throwIfNoEntry: false })).toThrow("ENAMETOOLONG");
+      expect(launcherStart({ command, args: [] }, launcher, "win32")).toBeNull();
+    },
+  );
 });
 
 describe("launcherStartError", () => {

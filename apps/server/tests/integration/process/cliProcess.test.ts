@@ -242,6 +242,18 @@ describe.each(STARTS)("spawnCli, started %s", (_how, launcherPath) => {
     },
   );
 
+  it.runIf(process.platform === "win32")(
+    "rejects exited, and does not throw, when the file cannot even be looked at",
+    async () => {
+      const command = join(workDir, "a\\".repeat(17_000), "python.exe");
+      const proc = spawnCli({ command, args: [], cwd: workDir, env: {} }, launcher);
+      expect(proc.pid).toBe(-1);
+      expect(await rejection(proc.exited)).toMatchObject({
+        failure: { class: "transport_error", message: `could not start ${command}: ENOENT` },
+      });
+    },
+  );
+
   it("throws a transport error when writing after the process failed to start", async () => {
     const proc = spawnCli(
       { command: join(workDir, "none.exe"), args: [], cwd: workDir, env: {} },
