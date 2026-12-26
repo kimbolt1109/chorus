@@ -83,6 +83,29 @@ function sameSizeSameTime(file: string): void {
   utimesSync(file, atime, mtime);
 }
 
+/** Three committed files, and a snapshot that tells which files git read for it. */
+function repoThatLogsReads(): { repo: TempRepo; readDuringSnapshot(): Promise<string[]> } {
+  const repo = createRepo();
+  // A filter runs for each file git reads.
+  const log = join(createTempDir("chorus filter "), "read.txt").replaceAll("\\", "/");
+  repo.git("config", "filter.log.clean", `echo %f >> '${log}'; cat`);
+  repo.write(".gitattributes", "*.txt filter=log\n");
+  const names = ["one.txt", "two.txt", "three.txt"];
+  for (const name of names) repo.write(name, `${name}\n`);
+  repo.commit("files");
+  const past = new Date(Date.now() - 60_000);
+  for (const name of names) utimesSync(join(repo.dir, name), past, past);
+  return {
+    repo,
+    async readDuringSnapshot() {
+      writeFileSync(log, "");
+      await snapshotTree(git, repo.dir);
+      // Git can read a file it is about to add once more to compare it.
+      return [...new Set(readFileSync(log, "utf8").split("\n").filter(Boolean))].sort();
+    },
+  };
+}
+
 /** Left alone by the random changes, for the edits that land while a snapshot runs. */
 const RACING = "racing.txt";
 
@@ -244,28 +267,22 @@ describe("the index kept between snapshots", () => {
   });
 
   it("reads no file again that has not changed", async () => {
-    const repo = createRepo();
-    // A filter runs for each file git reads.
-    const log = join(createTempDir("chorus filter "), "read.txt").replaceAll("\\", "/");
-    repo.git("config", "filter.log.clean", `echo %f >> '${log}'; cat`);
-    repo.write(".gitattributes", "*.txt filter=log\n");
-    for (const name of ["one.txt", "two.txt", "three.txt"]) repo.write(name, `${name}\n`);
-    repo.commit("files");
-    const past = new Date(Date.now() - 60_000);
-    for (const name of ["one.txt", "two.txt", "three.txt"]) {
-      utimesSync(join(repo.dir, name), past, past);
-    }
-    const readDuringSnapshot = async (): Promise<string[]> => {
-      writeFileSync(log, "");
-      await snapshotTree(git, repo.dir);
-      // Git can read a file it is about to add once more to compare it.
-      return [...new Set(readFileSync(log, "utf8").split("\n").filter(Boolean))].sort();
-    };
-
+    const { repo, readDuringSnapshot } = repoThatLogsReads();
     expect(await readDuringSnapshot()).toEqual(["one.txt", "three.txt", "two.txt"]);
     expect(await readDuringSnapshot()).toEqual([]);
     repo.write("two.txt", "TWO.txt\n");
     expect(await readDuringSnapshot()).toEqual(["two.txt"]);
+  });
+
+  it("reads only the edited files when the same ones change before every snapshot", async () => {
+    const { repo, readDuringSnapshot } = repoThatLogsReads();
+    await readDuringSnapshot();
+    for (let edit = 1; edit <= 4; edit += 1) {
+      repo.write("two.txt", `edit ${"x".repeat(edit)}\n`);
+      repo.write("new.txt", `new ${"y".repeat(edit)}\n`);
+      expect(await readDuringSnapshot(), `edit ${edit}`).toEqual(["new.txt", "two.txt"]);
+    }
+    expect(await snapshotTree(git, repo.dir)).toBe(await treeReadInFull(repo.dir));
   });
 
   it.each([
