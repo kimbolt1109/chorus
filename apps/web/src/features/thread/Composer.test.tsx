@@ -76,6 +76,98 @@ async function type(message: string) {
   await userEvent.type(screen.getByLabelText("Message"), message);
 }
 
+const message = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+
+describe("an unsent message", () => {
+  const here = { ...idleThread(), id: "thread-here" };
+  const elsewhere = { ...idleThread(), id: "thread-elsewhere" };
+
+  it("is still there after a look at another thread, and only in its own thread", async () => {
+    mount(here);
+    await type("A long half-written message");
+    cleanup();
+
+    mount(elsewhere);
+    expect(message().value).toBe("");
+    cleanup();
+
+    mount(here);
+    expect(message().value).toBe("A long half-written message");
+    expect(message().selectionStart).toBe("A long half-written message".length);
+  });
+
+  it("is gone for good once it is sent", async () => {
+    const rig = mount(here);
+    await type("send this");
+    await userEvent.keyboard("{Enter}");
+    rig.respondLast({ runId: "run-1" });
+    cleanup();
+
+    mount(here);
+    expect(message().value).toBe("");
+  });
+
+  it("comes back when sending fails after the thread was left", async () => {
+    const rig = mount(here);
+    await type("keep me");
+    await userEvent.keyboard("{Enter}");
+    const send = rig.requests("threads.send").at(-1)!;
+    cleanup();
+
+    await act(async () => {
+      rig.socket().receive({
+        t: "err",
+        id: send.id,
+        error: { code: "internal", message: "provider offline" },
+      });
+    });
+
+    mount(here);
+    expect(message().value).toBe("keep me");
+  });
+
+  it("keeps its files, also one that finished uploading while another thread was open", async () => {
+    let finishUpload: ((response: Response) => void) | undefined;
+    vi.spyOn(globalThis, "fetch").mockReturnValue(
+      new Promise((resolve) => (finishUpload = resolve)),
+    );
+    const rig = mount(here);
+    fireEvent.change(screen.getByLabelText("Upload attachment"), {
+      target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] },
+    });
+    cleanup();
+    mount(here);
+    expect(screen.getByRole("button", { name: /Uploading/ })).toBeTruthy();
+    cleanup();
+
+    await act(async () => {
+      finishUpload?.(
+        new Response(
+          JSON.stringify({
+            id: "att-1",
+            kind: "file",
+            name: "notes.txt",
+            mime: "text/plain",
+            path: "/tmp/att-1",
+            bytes: 5,
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        ),
+      );
+    });
+
+    const back = mount(here);
+    expect(await screen.findByText("notes.txt")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    back.respondLast({ runId: "run-1" });
+    expect(back.requests("threads.send")).toHaveLength(1);
+    expect(rig.requests("threads.send")).toHaveLength(0);
+    cleanup();
+    mount(here);
+    expect(screen.queryByText("notes.txt")).toBeNull();
+  });
+});
+
 describe("Composer", () => {
   it("keeps reviewer permissions and model fixed in the composer", async () => {
     const rig = mount({

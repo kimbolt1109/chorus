@@ -31,7 +31,7 @@ import { Pill } from "@/ui/controls/Pill";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { AttachmentChips, useComposerAttachments } from "./ComposerAttachments";
+import { AttachmentChips, releasePreviews, useComposerAttachments } from "./ComposerAttachments";
 import {
   clearComposerReferences,
   formatReferencesForMessage,
@@ -57,6 +57,7 @@ import {
   modeTone,
   nextMode,
 } from "./permissionModes";
+import { restoreDraft, updateDraftFiles, useDraftText, writeDraftText } from "./threadDrafts";
 import { Voice } from "./Voice";
 import "./Composer.css";
 
@@ -87,10 +88,11 @@ export function Composer({
   const { preferences } = usePreferences();
   const compact = useCompactLayout();
   const popoverId = useId();
-  const draftFiles = useComposerAttachments();
+  const draftFiles = useComposerAttachments(thread.id);
   const references = useComposerReferences(thread.id);
 
-  const [text, setText] = useState("");
+  const text = useDraftText(thread.id);
+  const setText = (next: string) => writeDraftText(thread.id, next);
   const [caret, setCaret] = useState(0);
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<PermissionMode>(thread.mode);
@@ -133,7 +135,10 @@ export function Composer({
   }, [text]);
 
   useEffect(() => {
-    if (!compact) innerRef.current?.focus();
+    const element = innerRef.current;
+    if (compact || element === null) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
   }, [thread.id, compact]);
 
   // A suggested prompt lands in the draft for editing; it is never sent on the user's behalf.
@@ -335,7 +340,7 @@ export function Composer({
         if (!synced) return;
       }
       setText("");
-      draftFiles.setAttachments([]);
+      updateDraftFiles(thread.id, (draft) => ({ ...draft, attachments: [] }));
       await client.call("threads.send", {
         threadId: thread.id,
         text: body,
@@ -343,13 +348,10 @@ export function Composer({
         delivery: busy ? delivery : "queue",
       });
       clearComposerReferences(thread.id);
-      for (const item of snapshot) {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      }
+      releasePreviews(snapshot);
       onSent?.();
     } catch (error) {
-      setText(draftText);
-      draftFiles.setAttachments(snapshot);
+      restoreDraft(thread.id, { text: draftText, attachments: snapshot });
       toast({
         kind: "danger",
         title: "Message not sent",

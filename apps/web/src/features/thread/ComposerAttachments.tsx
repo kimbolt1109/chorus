@@ -1,76 +1,68 @@
-import type { Attachment } from "@chorus/core";
-import { useEffect, useRef, useState } from "react";
-
 import { readSessionToken } from "@/lib/rpc/sessionToken";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { formatBytes, uploadAttachment } from "./composerMenus";
+import { updateDraftFiles, useDraftFiles, type DraftAttachment } from "./threadDrafts";
 
-export interface DraftAttachment {
-  attachment: Attachment;
-  previewUrl?: string;
+/** Drops previews the browser holds in memory, once their files leave the draft. */
+export function releasePreviews(attachments: readonly DraftAttachment[]) {
+  for (const { previewUrl } of attachments) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }
 }
 
-export function useComposerAttachments() {
+/** The files of a thread's draft. An upload ends in that draft even when the thread was left. */
+export function useComposerAttachments(threadId: string) {
   const toast = useToast();
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
-  const [uploading, setUploading] = useState(0);
-  const attachmentsRef = useRef<DraftAttachment[]>([]);
-
-  useEffect(() => {
-    attachmentsRef.current = attachments;
-  }, [attachments]);
-
-  useEffect(() => {
-    return () => {
-      for (const item of attachmentsRef.current) {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      }
-    };
-  }, []);
+  const { attachments, uploading } = useDraftFiles(threadId);
 
   async function addFiles(files: readonly File[]) {
     if (files.length === 0) return;
     const token = readSessionToken();
-    setUploading((count) => count + files.length);
+    updateDraftFiles(threadId, (draft) => ({
+      ...draft,
+      uploading: draft.uploading + files.length,
+    }));
     for (const file of files) {
+      const added: DraftAttachment[] = [];
       try {
         const uploaded = await uploadAttachment(file, token);
         const previewUrl =
           uploaded.kind === "image" && typeof URL.createObjectURL === "function"
             ? URL.createObjectURL(file)
             : undefined;
-        setAttachments((current) => [...current, { attachment: uploaded, previewUrl }]);
+        added.push({ attachment: uploaded, previewUrl });
       } catch (error) {
         toast({
           kind: "danger",
           title: "Could not attach file",
           message: error instanceof Error ? error.message : file.name,
         });
-      } finally {
-        setUploading((count) => Math.max(0, count - 1));
       }
+      updateDraftFiles(threadId, (draft) => ({
+        attachments: [...draft.attachments, ...added],
+        uploading: Math.max(0, draft.uploading - 1),
+      }));
     }
   }
 
-  function remove(id: string) {
-    setAttachments((current) => {
-      const target = current.find((entry) => entry.attachment.id === id);
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
-      return current.filter((entry) => entry.attachment.id !== id);
-    });
+  function drop(isDropped: (entry: DraftAttachment) => boolean) {
+    releasePreviews(attachments.filter(isDropped));
+    updateDraftFiles(threadId, (draft) => ({
+      ...draft,
+      attachments: draft.attachments.filter((entry) => !isDropped(entry)),
+    }));
   }
 
-  function clearAll() {
-    for (const item of attachmentsRef.current) {
-      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-    }
-    setAttachments([]);
-  }
-
-  return { attachments, setAttachments, uploading, addFiles, remove, clearAll };
+  return {
+    attachments,
+    uploading,
+    addFiles,
+    remove: (id: string) => drop((entry) => entry.attachment.id === id),
+    clearAll: () => drop(() => true),
+  };
 }
 
 export function AttachmentChips({
