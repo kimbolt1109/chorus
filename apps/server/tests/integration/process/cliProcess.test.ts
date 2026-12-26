@@ -41,10 +41,6 @@ process.stdout.write(grandchild.pid + '\\n');
 setInterval(() => {}, 1000);
 `;
 
-/** Everything here must hold whether the CLI is started directly or through the launcher. */
-const STARTS: Array<[string, string | null]> = [["directly", null]];
-if (builtLauncher !== null) STARTS.push(["through the launcher", builtLauncher]);
-
 let workDir: string;
 let launcher: string | null = null;
 const started: CliProcess[] = [];
@@ -53,6 +49,17 @@ function start(source: string, overrides: Partial<SpawnCliOptions> = {}): CliPro
   const proc = spawnCli({ ...nodeScript(source), cwd: workDir, env: {}, ...overrides }, launcher);
   started.push(proc);
   return proc;
+}
+
+/**
+ * What must hold whether the CLI is started directly or through the launcher. Where the launcher
+ * was not built, its half is listed as skipped.
+ */
+function describeBothStarts(name: string, body: (launcherPath: string | null) => void): void {
+  describe(`${name}, started directly`, () => body(null));
+  describe.skipIf(builtLauncher === null)(`${name}, started through the launcher`, () =>
+    body(builtLauncher),
+  );
 }
 
 async function collect(source: AsyncIterable<string>): Promise<string[]> {
@@ -102,7 +109,7 @@ afterEach(async () => {
   launcher = null;
 });
 
-describe.each(STARTS)("spawnCli, started %s", (_how, launcherPath) => {
+describeBothStarts("spawnCli", (launcherPath) => {
   beforeEach(() => {
     launcher = launcherPath;
   });
@@ -306,7 +313,7 @@ describe.each(STARTS)("spawnCli, started %s", (_how, launcherPath) => {
   });
 });
 
-describe.each(STARTS)("terminate, started %s", (_how, launcherPath) => {
+describeBothStarts("terminate", (launcherPath) => {
   beforeEach(() => {
     launcher = launcherPath;
   });
