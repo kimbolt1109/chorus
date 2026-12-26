@@ -20,20 +20,26 @@ import {
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { redactText } from "./codexFailure.js";
+import { codexEnv, hasOnlyClaudeRules, readEnv } from "./codexFolders.js";
 import { modelSettings, permissionSettings } from "./codexOptions.js";
 
 const STARTUP_TIMEOUT_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 120_000;
+/** For a question to an app-server that serves no session. */
+export const DISCOVERY_TIMEOUT_MS = 30_000;
 const EXIT_STATUS_GRACE_MS = 250;
 const SHUTDOWN_GRACE_MS = 1_500;
 const STDERR_TAIL_BYTES = 8192;
 const NON_NATIVE = /\.(?:cmd|bat|ps1|js|cjs|mjs|sh)$/i;
-const LEAN_FEATURES = ["hooks", "apps", "computer_use", "browser_use", "in_app_browser"];
+/** Plugins bring MCP servers of their own, which `config/read` does not name. */
+const LEAN_FEATURES = ["hooks", "plugins", "apps", "computer_use", "browser_use", "in_app_browser"];
 
 type Environment = AdapterDeps["env"];
 type PeerHandlers = Pick<JsonRpcPeerOptions, "onRequest" | "onNotification">;
 interface CodexProcessOptions {
   handlers?: PeerHandlers;
+  /** Start without the owner's hooks, plugins, apps and MCP servers. */
+  lean?: boolean;
   userMcpNames?: readonly string[];
   requestTimeoutMs?: number;
 }
@@ -71,25 +77,6 @@ function nativePath(path: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-function readEnv(env: Environment, key: string): string | undefined {
-  if (platform() !== "win32") return env[key];
-  return Object.entries(env).find(
-    ([name, value]) => name.toUpperCase() === key && value !== undefined,
-  )?.[1];
-}
-
-function codexEnv(env: Environment): Environment {
-  const codexHome = readEnv(env, "CODEX_HOME");
-  if (codexHome === undefined || !/^~(?:[\\/]|$)/.test(codexHome)) return env;
-  const home = readEnv(env, platform() === "win32" ? "USERPROFILE" : "HOME");
-  if (home === undefined || !isAbsolute(home)) return env;
-  const key =
-    Object.keys(env).find((name) =>
-      platform() === "win32" ? name.toUpperCase() === "CODEX_HOME" : name === "CODEX_HOME",
-    ) ?? "CODEX_HOME";
-  return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
 export function canDisableMcpServer(name: string): boolean {
@@ -135,6 +122,12 @@ const initializeResponse = z.object({
 const threadResponse = z.object({
   thread: z.object({ id: z.string().min(1) }),
   model: z.string().optional(),
+  instructionSources: z.array(z.string()).optional().catch(undefined),
+});
+/** Codex 0.180.0 obeys these for one thread, and passes over a name it does not know. */
+const NO_MEMORY = { "memories.use_memories": false, "memories.generate_memories": false };
+const ruleFilesResponse = z.object({
+  config: z.object({ project_doc_fallback_filenames: z.array(z.string()).nullish() }),
 });
 
 export class CodexProcess {
@@ -149,11 +142,16 @@ export class CodexProcess {
     cwd: string,
     profile: ProviderProfile,
     deps: AdapterDeps,
-    { handlers, userMcpNames, requestTimeoutMs = REQUEST_TIMEOUT_MS }: CodexProcessOptions = {},
+    {
+      handlers,
+      lean = profile.lean,
+      userMcpNames,
+      requestTimeoutMs = REQUEST_TIMEOUT_MS,
+    }: CodexProcessOptions = {},
   ) {
     this.child = deps.spawn({
       command: binary,
-      args: codexArgs(profile.lean, userMcpNames),
+      args: codexArgs(lean, userMcpNames),
       cwd,
       env: codexEnv(deps.env),
       stderrTailBytes: STDERR_TAIL_BYTES,
@@ -209,7 +207,7 @@ export class CodexProcess {
     };
   }
 
-  openThread(options: OpenSessionOptions, profileId: string) {
+  openThread(options: OpenSessionOptions, profileId: string, logger: AdapterDeps["logger"]) {
     return duringStartup(options.signal, async () => {
       const { version } = await this.initialize();
       const { cwd, resume } = options;
@@ -224,7 +222,11 @@ export class CodexProcess {
         approvalPolicy,
         approvalsReviewer,
         sandbox,
-        config: { model_reasoning_effort: effort },
+        config: {
+          model_reasoning_effort: effort,
+          ...(options.disableMemory === true ? NO_MEMORY : {}),
+          ...(await this.ruleFiles(cwd)),
+        },
       };
       const raw =
         resume === undefined
@@ -237,8 +239,25 @@ export class CodexProcess {
       const response = threadResponse.safeParse(raw);
       if (!response.success)
         throw new ProviderError(this.transportFailure("Malformed Codex thread response"));
+      const { instructionSources } = response.data;
+      logger.info("Codex opened a thread", { cwd, instructionSources });
       return { version, model: response.data.model, threadId: response.data.thread.id };
     });
+  }
+
+  /**
+   * Codex reads AGENTS.md only, so a project with nothing but a CLAUDE.md would give it no rules.
+   * The setting replaces the owner's own list, which is therefore kept in front.
+   */
+  private async ruleFiles(cwd: string): Promise<Record<string, string[]>> {
+    if (!hasOnlyClaudeRules(cwd)) return {};
+    const raw = await this.peer
+      .request("config/read", { includeLayers: false, cwd })
+      .catch(() => undefined);
+    const own = ruleFilesResponse.safeParse(raw).data?.config;
+    if (own === undefined) return {};
+    const names = new Set([...(own.project_doc_fallback_filenames ?? []), "CLAUDE.md"]);
+    return { project_doc_fallback_filenames: [...names] };
   }
 
   async runtimeRequest(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {

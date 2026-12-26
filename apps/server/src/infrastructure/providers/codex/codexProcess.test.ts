@@ -38,6 +38,8 @@ it("turns off notify and uses only the researched lean feature arguments", () =>
     "--disable",
     "hooks",
     "--disable",
+    "plugins",
+    "--disable",
     "apps",
     "--disable",
     "computer_use",

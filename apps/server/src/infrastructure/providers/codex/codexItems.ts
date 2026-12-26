@@ -1,6 +1,7 @@
 import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
+import { compactionNotice } from "@/infrastructure/providers/compactionNotice.js";
 import { unwrapShellCommand } from "@/infrastructure/providers/shellCommand.js";
 import { extendedEnd, previewEnd, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
 
@@ -173,6 +174,10 @@ export class CodexItems {
         const raw = itemFrame.safeParse(params.item).data;
         if (raw === undefined) return false;
         const { id } = raw;
+        if (raw.type === "contextCompaction") {
+          if (method === "item/completed") this.put(compactionNotice(id));
+          return true;
+        }
         if (raw.type === "commandExecution") {
           const output = commandOutput(string(raw.aggregatedOutput), this.output.get(id));
           if (output !== undefined) this.output.set(id, output);

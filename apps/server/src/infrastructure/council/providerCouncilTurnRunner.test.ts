@@ -26,6 +26,7 @@ import { AsyncQueue } from "@/lib/asyncQueue.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { depsStub } from "@tests/support/adapterDepsStub.js";
+import { recordingLogger } from "@tests/support/loggers.js";
 
 import { ProviderCouncilTurnRunner, type CouncilSessionInfo } from "./providerCouncilTurnRunner.js";
 
@@ -105,6 +106,7 @@ function runnerFor(
   options: {
     onProviderSession?: (info: CouncilSessionInfo) => void;
     idleLimits?: () => TurnIdleLimits;
+    logger?: Logger;
   } = {},
 ): ProviderCouncilTurnRunner {
   return new ProviderCouncilTurnRunner({
@@ -148,6 +150,7 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
       cwd: workspace,
       mode: "plan",
       model: { model: "replay-fast", effort: "high" },
+      disableMemory: true,
     });
     expect(spy.opened[0]?.resume).toBeUndefined();
   });
@@ -494,6 +497,40 @@ describe("ProviderCouncilTurnRunner with a fake session", () => {
 
     expect((error as ProviderError).failure.code).toBe("turn_idle_timeout");
     expect(session.closeCalls).toBeGreaterThan(0);
+  });
+
+  it("waits for a member whose CLI is still trying, and logs how long it was silent", async () => {
+    vi.useFakeTimers();
+    try {
+      const { logger, entries } = recordingLogger();
+      const minute = 60_000;
+      const session = new FakeSession("native-1", (queue) => {
+        setTimeout(() => queue.push({ type: "alive" }), 20 * minute);
+        setTimeout(() => {
+          queue.push(assistant("m1", "Late, but here."));
+          queue.push(COMPLETED);
+        }, 40 * minute);
+      });
+      const idleLimits = () => ({ idleMs: 30 * minute, commandMs: 120 * minute });
+
+      const turn = runnerFor(fakeAdapter(session), { idleLimits, logger }).runTurn(aRequest());
+      await vi.advanceTimersByTimeAsync(40 * minute);
+
+      expect((await turn).rawText).toBe("Late, but here.");
+      expect(entries).toContainEqual({
+        level: "info",
+        message: "council turn ended",
+        fields: {
+          councilId: "council-1",
+          seatId: "seat-voice-a",
+          profileId: PROFILE.id,
+          longestSilenceMs: 40 * minute,
+          stoppedForSilence: false,
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails when the turn was interrupted without a cancel", async () => {

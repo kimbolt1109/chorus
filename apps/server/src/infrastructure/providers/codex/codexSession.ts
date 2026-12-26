@@ -45,7 +45,7 @@ export class CodexSession implements ProviderSession {
     private readonly profile: ProviderProfile,
     private readonly deps: AdapterDeps,
     private readonly options: OpenSessionOptions,
-    userMcpNames: readonly string[] | undefined,
+    lean: { userMcpNames: readonly string[] } | undefined,
     private readonly timeouts: CodexTimeouts,
   ) {
     this.model = modelSettings(options.model);
@@ -53,7 +53,8 @@ export class CodexSession implements ProviderSession {
     this.output = new CodexEvents(profile.id, deps, options.cwd);
     this.events = this.output.stream;
     this.appServer = new CodexProcess(binary, options.cwd, profile, deps, {
-      userMcpNames,
+      lean: lean !== undefined,
+      userMcpNames: lean?.userMcpNames,
       requestTimeoutMs: timeouts.requestTimeoutMs,
       handlers: {
         onNotification: (method, params) => this.notify(method, params),
@@ -64,7 +65,7 @@ export class CodexSession implements ProviderSession {
   }
 
   async initialize(): Promise<void> {
-    const thread = await this.appServer.openThread(this.options, this.profile.id);
+    const thread = await this.appServer.openThread(this.options, this.profile.id, this.deps.logger);
     if (this.dead || this.closing !== undefined || this.options.signal?.aborted)
       throw new ProviderError(
         this.appServer.transportFailure("Codex startup ended before the thread was ready"),

@@ -30,6 +30,7 @@ import { ThreadQueueStore } from "./threadQueueStore.js";
 import { emitThreadEvent } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
+import { worksUnattended } from "./unattendedTurns.js";
 import { userMessage } from "./userMessages.js";
 
 export type DeliveryMode = "queue" | "steer" | "interrupt";
@@ -195,7 +196,7 @@ export class ThreadSessionManager {
       this.cancelPendingRuns(runtime, cancelled);
     }
 
-    if (isRunning(runtime)) {
+    if (isRunning(runtime) || worksUnattended(runtime)) {
       await this.runner.interruptActive(runtime);
       return;
     }

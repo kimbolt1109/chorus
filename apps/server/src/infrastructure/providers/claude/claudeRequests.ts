@@ -1,10 +1,16 @@
 import {
   ValidationError,
   type AdapterEvent,
+  type McpServerSpec,
   type RequestDecision,
   type RequestOption,
   type RuntimeRequest,
 } from "@chorus/core";
+
+import {
+  TEAM_BRIDGE_SERVER,
+  TEAM_BRIDGE_TOOLS,
+} from "@/infrastructure/providers/teamBridgeTools.js";
 
 import { isShellTool } from "./claudeTools.js";
 import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
@@ -199,24 +205,44 @@ function forSession(request: WireObject): WireObject {
   return { ...request, permission_suggestions: suggestions };
 }
 
+/**
+ * The tools a session may use without asking: those of the team bridge, when Uriel gave it one.
+ * A server of the project with the same name cannot take its place, because Claude Code prefers
+ * the one from its command line (seen on 2.1.358).
+ */
+export function ownTools(servers: readonly McpServerSpec[] = []): ReadonlySet<string> {
+  const hasBridge = servers.some(({ name }) => name === TEAM_BRIDGE_SERVER);
+  return new Set(
+    hasBridge ? TEAM_BRIDGE_TOOLS.map((tool) => `mcp__${TEAM_BRIDGE_SERVER}__${tool}`) : [],
+  );
+}
+
+interface ClaudeRequestOptions {
+  sessionGrantsOnly?: boolean;
+  /** Tools whose use is allowed at once and not shown. */
+  allowedTools?: ReadonlySet<string>;
+}
+
 export class ClaudeRequests {
   private readonly pending = new Map<string, ClaudeToolRequest>();
+  /** Open requests that an agent of the CLI asked, which can outlive the turn. */
+  private readonly ofAgents = new Set<string>();
   private readonly seen = new Set<string>();
 
   constructor(
     private readonly send: (frame: WireObject) => void,
     private readonly emit: (event: AdapterEvent) => void,
     private readonly clock: () => string,
-    private readonly options: { sessionGrantsOnly?: boolean } = {},
+    private readonly options: ClaudeRequestOptions = {},
   ) {}
 
-  open(frame: WireObject, duringTurn: boolean): boolean {
+  open(frame: WireObject, someoneAtWork: boolean): boolean {
     const id = wireString(frame.request_id);
     if (id === undefined) return false;
     if (this.seen.has(id)) return true;
     const request = wireObject(frame.request);
     const mapped =
-      duringTurn && request?.subtype === "can_use_tool"
+      someoneAtWork && request?.subtype === "can_use_tool"
         ? toolRequest(
             this.options.sessionGrantsOnly === true ? forSession(request) : request,
             id,
@@ -234,8 +260,13 @@ export class ClaudeRequests {
       });
       return false;
     }
-    this.pending.set(id, mapped);
     this.seen.add(id);
+    if (this.options.allowedTools?.has(wireString(request?.tool_name) ?? "") === true) {
+      this.answer(id, toolDecision(mapped, { type: "option", optionId: "allow_once" }));
+      return true;
+    }
+    this.pending.set(id, mapped);
+    if (wireString(request?.agent_id) !== undefined) this.ofAgents.add(id);
     this.emit({ type: "request.opened", request: mapped.request });
     return true;
   }
@@ -245,12 +276,16 @@ export class ClaudeRequests {
     if (pending === undefined)
       throw new ValidationError("The Claude request is no longer answerable");
     const answer = toolDecision(pending, decision);
-    this.send({
-      type: "control_response",
-      response: { subtype: "success", request_id: id, response: answer },
-    });
+    this.answer(id, answer);
     this.resolve(id, "answered");
     return answer.behavior === "deny" ? pending.toolUseId : undefined;
+  }
+
+  private answer(id: string, response: WireObject): void {
+    this.send({
+      type: "control_response",
+      response: { subtype: "success", request_id: id, response },
+    });
   }
 
   cancel(id: string): void {
@@ -261,7 +296,13 @@ export class ClaudeRequests {
     for (const id of this.pending.keys()) this.cancel(id);
   }
 
+  /** The CLI goes on waiting for the answers its background agents need after a turn has ended. */
+  cancelAllButAgents(): void {
+    for (const id of this.pending.keys()) if (!this.ofAgents.has(id)) this.cancel(id);
+  }
+
   private resolve(id: string, outcome: "answered" | "cancelled"): void {
+    this.ofAgents.delete(id);
     if (this.pending.delete(id)) this.emit({ type: "request.resolved", requestId: id, outcome });
   }
 }

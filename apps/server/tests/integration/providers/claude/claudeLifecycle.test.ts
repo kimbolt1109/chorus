@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -5,7 +6,9 @@ import { describe, expect, it, vi } from "vitest";
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { parseWireLine } from "@/infrastructure/providers/claude/claudeWire.js";
+import { depsStub } from "@tests/support/adapterDepsStub.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
+import { ScriptedClaude } from "@tests/support/scriptedClaude.js";
 
 import { items, NOW, PASSIVE_ARGS, profile, replay, verifyEvents } from "./replaySession.js";
 
@@ -266,6 +269,27 @@ describe("Claude session lifecycle", () => {
     const child = vi.mocked(scenario.deps.spawn).mock.results[0]?.value;
     expect(child).toBeDefined();
     await expect(child.exited).resolves.toBeDefined();
+  });
+
+  it("keeps the CLI's private notes away from a session that must not have them", async () => {
+    const environments: Array<Record<string, string | undefined>> = [];
+    const adapter = createClaudeAdapter(
+      profile(),
+      depsStub({
+        env: { LANG: "en_US" },
+        spawn: ({ env }) => {
+          environments.push(env);
+          return new ScriptedClaude();
+        },
+      }),
+    );
+    const options = { cwd: tmpdir(), model: { model: "haiku" }, mode: "plan" } as const;
+    for (const disableMemory of [true, undefined]) {
+      await (await adapter.open({ ...options, disableMemory })).close();
+    }
+
+    const owners = { LANG: "en_US", CLAUDE_CODE_ENTRYPOINT: "chorus" };
+    expect(environments).toEqual([{ ...owners, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, owners]);
   });
 
   it("rejects a startup failure sent before initialization finishes", async () => {

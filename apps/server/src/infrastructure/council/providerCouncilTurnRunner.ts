@@ -88,6 +88,8 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
         ...(request.model.effort === undefined ? {} : { effort: request.model.effort }),
       },
       mode: "plan",
+      // Voices are asked for independent answers, not for what one model noted down earlier.
+      disableMemory: true,
       ...(request.threadId != null && capabilities.supportsResume
         ? { resume: { nativeSessionId: request.threadId, fork: false } }
         : {}),
@@ -163,6 +165,12 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
       return toResult(collected, reported.current() ?? session.nativeSessionId());
     } finally {
       silence.stop();
+      this.logger.info("council turn ended", {
+        councilId: request.councilId,
+        seatId: request.seatId,
+        profileId: profile.id,
+        ...silence.outcome(),
+      });
       signal?.removeEventListener("abort", interrupt);
     }
   }
@@ -254,7 +262,9 @@ function watchForSilence(limits: (() => TurnIdleLimits) | undefined): {
   failed: Promise<never>;
   observe: (event: AdapterEvent) => void;
   stop: () => void;
+  outcome: () => { longestSilenceMs: number | undefined; stoppedForSilence: boolean };
 } {
+  let stoppedForSilence = false;
   let fail: (error: ProviderError) => void = () => {};
   const failed = new Promise<never>((_resolve, reject) => {
     fail = reject;
@@ -263,11 +273,15 @@ function watchForSilence(limits: (() => TurnIdleLimits) | undefined): {
   const guard =
     limits === undefined
       ? undefined
-      : new TurnIdleGuard(limits, (silentMs) => fail(new ProviderError(idleFailure(silentMs))));
+      : new TurnIdleGuard(limits, (silentMs) => {
+          stoppedForSilence = true;
+          fail(new ProviderError(idleFailure(silentMs)));
+        });
   return {
     failed,
     observe: (event) => guard?.observe(event),
     stop: () => guard?.stop(),
+    outcome: () => ({ longestSilenceMs: guard?.longestSilenceMs, stoppedForSilence }),
   };
 }
 

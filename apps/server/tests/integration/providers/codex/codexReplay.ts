@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 import process from "node:process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +22,8 @@ import { nodeScript } from "@tests/support/nodeScript.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
 import { fakeCliCommand, withCwd } from "@tests/support/transcript.js";
 
-export const CWD = fileURLToPath(new URL(".", import.meta.url));
+/** A folder without project rules, as in the recordings. This repository has a CLAUDE.md. */
+export const CWD = tmpdir();
 export const DEFAULT_CWD = dirname(process.execPath);
 export const NOW = "2026-12-05T17:00:00.000Z";
 export const THREAD = "01a246ed-42cf-7901-ac90-6d12094f73f0";
@@ -46,10 +48,15 @@ interface Launch {
   mcpOverrides?: string[];
   cwd?: string;
   configReadCwd?: string;
+  /** Whether this process starts lean, where that differs from the sessions. */
+  lean?: boolean;
 }
 
 interface ReplayOptions {
+  /** Whether the sessions are expected to start lean. */
   lean?: boolean;
+  /** What the profile itself says; the same unless the session asks for lean on its own. */
+  profileLean?: boolean;
   spawned?: () => void;
   launches?: Launch[];
   timeouts?: CodexTimeouts;
@@ -62,7 +69,14 @@ afterEach(async () => {
 
 export function replay(
   fixture: string,
-  { lean = true, spawned, launches, timeouts, beforeInbound }: ReplayOptions = {},
+  {
+    lean = true,
+    profileLean = lean,
+    spawned,
+    launches,
+    timeouts,
+    beforeInbound,
+  }: ReplayOptions = {},
 ) {
   const probe = fixture === "01-probe" || fixture === "09-killed-discovery";
   const discovery = probe || fixture === "01-quota";
@@ -85,7 +99,7 @@ export function replay(
     label: "Codex",
     binaryPath: process.execPath,
     enabled: true,
-    lean,
+    lean: profileLean,
     maxConcurrentSessions: 2,
   };
   const env = { CHORUS_REPLAY: "1" };
@@ -109,10 +123,12 @@ export function replay(
               "app-server",
               "-c",
               "notify=[]",
-              ...(lean
+              ...((launch.lean ?? lean)
                 ? [
                     "--disable",
                     "hooks",
+                    "--disable",
+                    "plugins",
                     "--disable",
                     "apps",
                     "--disable",

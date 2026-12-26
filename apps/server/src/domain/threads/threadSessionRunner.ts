@@ -27,7 +27,7 @@ import type { Logger } from "@/lib/logger.js";
 import { wellFormed } from "@/lib/wellFormed.js";
 
 import { markNoteTold, owedNote } from "./fileRestore.js";
-import { startsLean } from "./leanSession.js";
+import { isTeamHelper, startsLean } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
@@ -46,6 +46,7 @@ import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
 import type { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure } from "./threadRecovery.js";
+import { dropRequests } from "./threadRequests.js";
 import {
   applyAdapterEvent,
   createActiveTurn,
@@ -56,6 +57,7 @@ import {
   type TurnEventContext,
 } from "./threadTurnEvents.js";
 import {
+  endAgentWork,
   followAgents,
   holdTeamTurn,
   isSelfStartedTurn,
@@ -63,6 +65,7 @@ import {
   releaseTurn,
   turnOf,
   untilBackgroundSettles,
+  worksUnattended,
 } from "./unattendedTurns.js";
 import { firstMessageOf } from "./userMessages.js";
 
@@ -293,7 +296,7 @@ export class ThreadSessionRunner {
     if (active?.held === true) {
       // The CLI has no turn to interrupt; closing the session stops the agents still running.
       this.endAndClose(runtime, active, "interrupted", null);
-    } else if ((sent || runtime.background !== null) && runtime.session !== null) {
+    } else if ((sent || worksUnattended(runtime)) && runtime.session !== null) {
       await interruptLiveSession(runtime.session);
     }
   }
@@ -515,6 +518,7 @@ export class ThreadSessionRunner {
       ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
         ? { lean: true }
         : {}),
+      ...(isTeamHelper(thread.team?.role) ? { disableMemory: true } : {}),
       // A reviewer starts in the worker's folder, where the worker can write hooks.
       ...(isReadOnlyTeamRole(thread.team?.role) || teamOptions?.disableHooks === true
         ? { disableHooks: true }
@@ -597,6 +601,8 @@ export class ThreadSessionRunner {
     sessionProfileId: string,
   ): Promise<void> {
     let streamError: unknown;
+    const asked = new Set<string>();
+    const { itemRuns } = runtime;
     try {
       for await (const event of session.events) {
         if (runtime.deleted || runtime.session !== session) break;
@@ -609,6 +615,7 @@ export class ThreadSessionRunner {
         if (event.type === "turn.started" && isSelfStartedTurn(runtime, session, event)) {
           this.openBackgroundTurn(runtime, session);
         }
+        if (event.type === "request.opened") asked.add(event.request.id);
         const active = turnOf(runtime, session);
         const ctx = this.eventContext(runtime, sessionProfileId);
         const accept = (): void => {
@@ -635,6 +642,7 @@ export class ThreadSessionRunner {
             status: terminal.status,
             failure: terminal.failure,
             tokens: terminal.tokens,
+            keepRequests: terminal.sessionReusable && runtime.backgroundPending > 0,
           });
           settleModel(this.deps, runtime, terminal);
           releaseTurn(runtime, active);
@@ -665,6 +673,10 @@ export class ThreadSessionRunner {
       streamError = error;
     } finally {
       if (runtime.session === session) detachSession(runtime);
+      if (!runtime.deleted) {
+        const turn = runtime.background ?? runtime.active;
+        dropRequests(this.eventContext(runtime, sessionProfileId), turn, asked);
+      }
       const unfinished = [runtime.background, runtime.active].filter(
         (turn): turn is ActiveTurn => turn !== null && !turn.settled && turn.session === session,
       );
@@ -687,6 +699,9 @@ export class ThreadSessionRunner {
           settleActiveTurn(ctx, turn, { status: "failed", failure, tokens: null });
         }
         releaseTurn(runtime, turn);
+      }
+      if (!runtime.deleted) {
+        endAgentWork(this.eventContext(runtime, sessionProfileId), new Set(itemRuns.values()));
       }
       if (unfinished.length > 0) {
         void session.close().catch(() => undefined);
@@ -815,7 +830,7 @@ export async function interruptLiveSession(session: ProviderSession): Promise<vo
 function detachSession(runtime: ThreadRuntime): void {
   runtime.backgroundPending = 0;
   runtime.backgroundAgents = 0;
-  runtime.itemRuns.clear();
+  runtime.itemRuns = new Map();
   runtime.session = null;
   runtime.sessionProfileId = null;
   runtime.sessionCwd = null;

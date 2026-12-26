@@ -14,6 +14,7 @@ import {
   prepareSessionArgs,
   resolveClaude,
   sessionArgs,
+  sessionEnv,
 } from "./claudeLaunch.js";
 
 const PROFILE: ProviderProfile = {
@@ -71,6 +72,15 @@ describe("Claude launch configuration", () => {
       CLAUDE_CODE_GIT_BASH_PATH: "fixture-bash.exe",
       CLAUDE_CODE_USER_SETTING: "fixture",
     });
+  });
+
+  it("turns Claude's own notes off when asked, over what the owner's environment says", () => {
+    const env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" };
+
+    expect(sessionEnv(env, { disableMemory: true })).toEqual({
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    });
+    expect(sessionEnv(env, {})).toEqual(env);
   });
 
   it("maps each permission mode and launches a full-access fork with explicit native flags", () => {

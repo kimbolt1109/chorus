@@ -185,7 +185,7 @@ describe("Codex app-server replay", () => {
           id: "image",
           kind: "image",
           name: "test.png",
-          path: `${CWD}test.png`,
+          path: join(CWD, "test.png"),
           bytes: 4,
           mime: "image/png",
         },

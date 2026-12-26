@@ -4,7 +4,6 @@ import {
   type ModelSelection,
   type PermissionMode,
   type ProviderSession,
-  type RequestState,
   type Run,
   type Thread,
   type TokenUsage,
@@ -28,6 +27,7 @@ import {
   emitThreadUpsert,
   settleOpenItems,
 } from "./threadRecovery.js";
+import { openRequest, resolveRequest, statusAfterTurn } from "./threadRequests.js";
 
 export interface ActiveTurn {
   runId: string;
@@ -157,6 +157,9 @@ export function applyAdapterEvent(
       });
       return null;
 
+    case "alive":
+      return null;
+
     case "turn.started":
       if (active !== null && !active.settled) {
         markThreadRunning(ctx);
@@ -177,13 +180,11 @@ export function applyAdapterEvent(
       return null;
 
     case "request.opened":
-      if (active !== null && !active.settled) {
-        handleRequestOpened(ctx, active, event.request);
-      }
+      if (active?.settled !== true) openRequest(ctx, active, event.request);
       return null;
 
     case "request.resolved":
-      handleRequestResolved(ctx, active, event.requestId, event.outcome);
+      resolveRequest(ctx, active, event.requestId, event.outcome);
       return null;
 
     case "tokens.updated":
@@ -222,6 +223,8 @@ export function settleActiveTurn(
     failure: Failure | null;
     tokens: TokenUsage | null;
     skipPersist?: boolean;
+    /** The session goes on with background agents, and what is still open is theirs. */
+    keepRequests?: boolean;
   },
 ): void {
   if (active.settled) return;
@@ -230,6 +233,13 @@ export function settleActiveTurn(
   active.cleanupAbort?.();
   active.cleanupAbort = null;
   active.idleGuard?.stop();
+  ctx.logger.info("turn ended", {
+    threadId: ctx.threadId,
+    runId: active.runId,
+    status: outcome.status,
+    failureCode: outcome.failure?.code,
+    longestSilenceMs: active.idleGuard?.longestSilenceMs,
+  });
   clearTimeout(active.acceptTimer);
   ctx.providers.noteTurnSettled(ctx.sessionProfileId);
 
@@ -262,7 +272,7 @@ export function settleActiveTurn(
       const run = tx.getRun(active.runId);
       if (thread === null) return;
 
-      cancelOpenRequests(tx, thread.id, now, active.runId);
+      if (outcome.keepRequests !== true) cancelOpenRequests(tx, thread.id, now, active.runId);
       if (outcome.status !== "completed" && run !== null) {
         settleOpenItems(tx, thread.id, run.id, outcome.status);
       }
@@ -279,18 +289,12 @@ export function settleActiveTurn(
         emitThreadEvent(tx, thread.id, { type: "run.upserted", run: settledRun });
       }
 
-      const nextStatus: Thread["status"] =
-        outcome.status === "completed"
-          ? "idle"
-          : outcome.status === "interrupted"
-            ? "stopped"
-            : "error";
       // A failed turn wakes the thread, exactly like an approval or question waiting for input.
       const woken =
         outcome.status === "failed" && needsWake(thread) ? awakeThread(thread, now) : thread;
       const settledThread: Thread = {
         ...woken,
-        status: nextStatus,
+        status: statusAfterTurn(tx, thread.id, outcome.status),
         lastError: outcome.status === "failed" ? failure : null,
         tokens: resolvedTokens ?? thread.tokens,
         queuedCount: ctx.getQueuedCount(),
@@ -413,78 +417,6 @@ function followLive(
     ctx.liveOutput.replace(key, text);
   }
   active.liveItems.set(item.id, text);
-}
-
-function handleRequestOpened(
-  ctx: TurnEventContext,
-  active: ActiveTurn,
-  request: Extract<AdapterEvent, { type: "request.opened" }>["request"],
-): void {
-  active.openRequests.add(request.id);
-  const now = ctx.clock();
-  const state: RequestState = {
-    threadId: ctx.threadId,
-    runId: active.runId,
-    request,
-    status: "open",
-    decision: null,
-    resolvedAt: null,
-  };
-  ctx.unitOfWork.run((tx) => {
-    const thread = tx.getThread(ctx.threadId);
-    const run = tx.getRun(active.runId);
-    if (thread === null) return;
-    tx.putRequest(state);
-    emitThreadEvent(tx, thread.id, { type: "request.upserted", request: state });
-
-    if (run !== null && run.status !== "waiting") {
-      const waitingRun: Run = { ...run, status: "waiting" };
-      tx.putRun(waitingRun);
-      emitThreadEvent(tx, thread.id, { type: "run.upserted", run: waitingRun });
-    }
-    if (thread.status !== "waiting") {
-      const waiting: Thread = { ...thread, status: "waiting", updatedAt: now };
-      persistThreadUpdate(tx, needsWake(thread) ? awakeThread(waiting, now) : waiting);
-    } else if (needsWake(thread)) {
-      persistThreadUpdate(tx, awakeThread(thread, now));
-    }
-  });
-}
-
-function handleRequestResolved(
-  ctx: TurnEventContext,
-  active: ActiveTurn | null,
-  requestId: string,
-  outcome: "answered" | "cancelled" | "expired",
-): void {
-  active?.openRequests.delete(requestId);
-  const now = ctx.clock();
-  ctx.unitOfWork.run((tx) => {
-    const thread = tx.getThread(ctx.threadId);
-    if (thread === null) return;
-    const existing = tx.getRequest(ctx.threadId, requestId);
-    if (existing !== null) {
-      const resolved: RequestState = {
-        ...existing,
-        status: existing.status === "answered" && outcome === "answered" ? "answered" : outcome,
-        resolvedAt: existing.resolvedAt ?? now,
-      };
-      tx.putRequest(resolved);
-      emitThreadEvent(tx, thread.id, { type: "request.upserted", request: resolved });
-    }
-
-    if (active !== null && !active.settled && active.openRequests.size === 0) {
-      const run = tx.getRun(active.runId);
-      if (run !== null && run.status === "waiting") {
-        const resumedRun: Run = { ...run, status: "running" };
-        tx.putRun(resumedRun);
-        emitThreadEvent(tx, thread.id, { type: "run.upserted", run: resumedRun });
-      }
-      if (thread.status === "waiting") {
-        persistThreadUpdate(tx, { ...thread, status: "running", updatedAt: now });
-      }
-    }
-  });
 }
 
 function handleTokensUpdated(

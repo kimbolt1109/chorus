@@ -37,6 +37,11 @@ export interface OpenSessionOptions {
    */
   disableHooks?: boolean;
   /**
+   * Neither read nor write the notes a CLI keeps for itself about a repository. All worktrees share
+   * them, so one agent could tell another what to do there. Adapters without such notes ignore it.
+   */
+  disableMemory?: boolean;
+  /**
    * An "always" approval lasts for this session and writes no settings file, because the folder is
    * thrown away. Adapters that save no approvals ignore it.
    */
@@ -52,6 +57,8 @@ export interface TurnInput {
  * A live CLI session. Contract every adapter honours (enforced by the shared adapter test suite):
  * - `events` has exactly one consumer and ends after close() or process exit.
  * - Every turn ends with exactly one `turn.terminal`, after open items and requests are settled.
+ *   What background agents have open stays open; their requests can still be answered after it, and
+ *   `interrupt()` between turns stops them.
  * - Methods guarded by a false capability reject with an error whose `code` is "unsupported".
  * - A crashed process yields `session.updated {status:"error"}` and, if a turn was running,
  *   `turn.terminal {status:"failed", sessionReusable:false}`; it never hangs.

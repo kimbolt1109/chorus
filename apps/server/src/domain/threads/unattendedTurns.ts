@@ -1,7 +1,13 @@
 import type { AdapterEvent, ProviderSession, TurnItem } from "@chorus/core";
 
 import type { ThreadRuntime } from "./threadSessionRunner.js";
-import { keepReplySoFar, type ActiveTurn, type TerminalSignal } from "./threadTurnEvents.js";
+import { settleOpenItems } from "./threadRecovery.js";
+import {
+  keepReplySoFar,
+  type ActiveTurn,
+  type TerminalSignal,
+  type TurnEventContext,
+} from "./threadTurnEvents.js";
 
 /** How long a held team turn waits for the CLI to take up what its agents found. */
 export const WAKE_GRACE_MS = 15_000;
@@ -23,6 +29,11 @@ export function isSelfStartedTurn(
   if (active === null) return true;
   // A held team turn goes on; any other turn has its own input still to be answered.
   return event.unprompted === true && !(active.session === session && active.held === true);
+}
+
+/** The CLI is at work without a turn of ours: in one it started by itself, or through its agents. */
+export function worksUnattended(runtime: ThreadRuntime): boolean {
+  return runtime.background !== null || (runtime.active === null && runtime.backgroundPending > 0);
 }
 
 export function releaseTurn(runtime: ThreadRuntime, turn: ActiveTurn): void {
@@ -99,7 +110,19 @@ export function keepWithItsRun(
     if (item.type === "subagent" && reportsLate) runtime.itemRuns.set(item.id, active.runId);
     return false;
   }
+  // Its own agents report under it, so their items are found through it.
+  if (item.type === "subagent") runtime.itemRuns.set(item.id, owner);
   if (owner === active?.runId) return false;
   runtime.paragraphBuffer.push(owner, item);
   return true;
+}
+
+/** The session of these runs' agents has ended, so nothing they still had open goes on. */
+export function endAgentWork(ctx: TurnEventContext, runIds: ReadonlySet<string>): void {
+  if (runIds.size === 0) return;
+  // A snapshot written later than this would show the item as running again.
+  ctx.paragraphBuffer.flushAll();
+  ctx.unitOfWork.run((tx) => {
+    for (const runId of runIds) settleOpenItems(tx, ctx.threadId, runId, "interrupted");
+  });
 }

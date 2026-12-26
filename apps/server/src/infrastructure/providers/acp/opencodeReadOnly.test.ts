@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import type { TeamSessionPoolDeps } from "@/domain/teams/teamSessionPool.js";
 import { TeamSessionPool } from "@/domain/teams/teamSessionPool.js";
+import { readOnlyConfigContent } from "@/infrastructure/providers/acp/opencodeReadOnly.js";
 import {
   TEAM_BRIDGE_SERVER,
   TEAM_BRIDGE_TOOLS,
-  readOnlyConfigContent,
-} from "@/infrastructure/providers/acp/opencodeReadOnly.js";
+} from "@/infrastructure/providers/teamBridgeTools.js";
 import { createStreamRig } from "@tests/support/streams.js";
 
 interface Rule {

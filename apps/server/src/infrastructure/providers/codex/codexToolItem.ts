@@ -30,7 +30,6 @@ const TOOL_KINDS = {
   enteredReviewMode: "other",
   exitedReviewMode: "other",
   hookPrompt: "other",
-  contextCompaction: "other",
 } as const;
 
 const mcpResult = z.object({

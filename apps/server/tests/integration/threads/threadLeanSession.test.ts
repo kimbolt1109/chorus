@@ -70,7 +70,21 @@ describe("lean team sessions (integration)", () => {
     expect(leanCalls.every((lean) => lean !== true)).toBe(true);
   });
 
-  it("never starts a normal thread lean", async () => {
+  it("keeps the CLI's own notes from every role but the conductor, even when not lean", async () => {
+    const { rig } = makeRig();
+    rig.projects.updatePreferences({ patch: { leanTeamAgents: false } });
+    await runOnePerRole(rig);
+    expect(rig.openCalls.map(({ options }) => options.disableMemory)).toEqual([
+      undefined,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it("never starts a normal thread lean or without the CLI's own notes", async () => {
     const { rig, leanCalls } = makeRig();
     const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
     const thread = await rig.threads.create({
@@ -89,6 +103,7 @@ describe("lean team sessions (integration)", () => {
     });
     await rig.waitFor(() => rig.store.getRun(run.runId)?.status === "completed");
     expect(leanCalls).toEqual([undefined]);
+    expect(rig.openCalls.map(({ options }) => options.disableMemory)).toEqual([undefined]);
   });
 
   it("applies a switch change to the next opened worker session without breaking its turn", async () => {

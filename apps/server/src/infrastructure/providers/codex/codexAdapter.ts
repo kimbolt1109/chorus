@@ -15,11 +15,11 @@ import { z } from "zod";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { codexFailure, redactText } from "./codexFailure.js";
+import { LeanMcpServers } from "./codexLeanServers.js";
 import { codexCapabilities, permissionSettings } from "./codexOptions.js";
 import {
-  canDisableMcpServer,
   CodexProcess,
-  duringStartup,
+  DISCOVERY_TIMEOUT_MS,
   readCodexVersion,
   resolveCodexBinary,
   startupAborted,
@@ -27,7 +27,6 @@ import {
 import { CodexSession, type CodexTimeouts } from "./codexSession.js";
 import { mergeRateLimits, quotaSnapshot } from "./codexUsage.js";
 
-const DISCOVERY_TIMEOUT_MS = 30_000;
 const RESEARCH_VERSION = "0.173.0";
 
 // Decode the fields Chorus consumes from ModelListResponse, Model and GetAccountResponse.
@@ -77,7 +76,7 @@ export function createCodexAdapter(
   deps: AdapterDeps,
   timeouts: CodexTimeouts = {},
 ): ProviderAdapter {
-  const leanServers = profile.lean ? new LeanMcpServers(profile, deps) : undefined;
+  const leanServers = new LeanMcpServers(profile, deps);
   return {
     profile,
     capabilities: codexCapabilities,
@@ -87,86 +86,10 @@ export function createCodexAdapter(
   };
 }
 
-const configResponse = z.object({ config: z.object({ mcp_servers: z.unknown().optional() }) });
-
-async function configuredMcpNames(appServer: CodexProcess, cwd: string): Promise<string[]> {
-  const response = configResponse.safeParse(
-    await appServer.peer.request(
-      "config/read",
-      { includeLayers: false, cwd },
-      { timeoutMs: DISCOVERY_TIMEOUT_MS },
-    ),
-  );
-  if (!response.success) throw new Error("Malformed Codex configuration response");
-  const table = response.data.config.mcp_servers;
-  if (table == null) return [];
-  if (typeof table !== "object" || Array.isArray(table))
-    throw new Error("Malformed Codex MCP table");
-  return Object.keys(table).sort();
-}
-
-class LeanMcpServers {
-  private readonly namesByCwd = new Map<string, readonly string[]>();
-
-  constructor(
-    private readonly profile: ProviderProfile,
-    private readonly deps: AdapterDeps,
-  ) {}
-
-  invalidateAll(): void {
-    this.namesByCwd.clear();
-  }
-
-  async refresh(appServer: CodexProcess, cwd: string): Promise<string[]> {
-    const names = await configuredMcpNames(appServer, cwd);
-    this.namesByCwd.set(cwd, names);
-    return this.warnUnsupportedNames(names);
-  }
-
-  async forSession(binary: string, cwd: string, signal?: AbortSignal): Promise<readonly string[]> {
-    const cached = this.namesByCwd.get(cwd);
-    if (cached !== undefined) return cached;
-    let appServer: CodexProcess | undefined;
-    try {
-      const names = await duringStartup(signal, async () => {
-        appServer = new CodexProcess(binary, dirname(binary), this.profile, this.deps);
-        await appServer.initialize();
-        return configuredMcpNames(appServer, cwd);
-      });
-      const concurrent = this.namesByCwd.get(cwd);
-      if (concurrent !== undefined) return concurrent;
-      this.namesByCwd.set(cwd, names);
-      this.warnUnsupportedNames(names);
-      return names;
-    } catch {
-      if (signal?.aborted) throw startupAborted();
-      throw new ProviderError({
-        class: "provider_error",
-        message: "Codex could not read user MCP server names for lean mode",
-        retryable: true,
-      });
-    } finally {
-      await closeDiscovery(appServer, this.deps);
-    }
-  }
-
-  private warnUnsupportedNames(names: readonly string[]): string[] {
-    const warnings: string[] = [];
-    for (const name of names) {
-      if (canDisableMcpServer(name)) continue;
-      this.deps.logger.warn("Codex lean mode cannot disable this MCP server", {
-        server: redactText(name),
-      });
-      warnings.push(`Codex lean mode cannot disable MCP server ${JSON.stringify(name)}.`);
-    }
-    return warnings;
-  }
-}
-
 async function probe(
   profile: ProviderProfile,
   deps: AdapterDeps,
-  leanServers?: LeanMcpServers,
+  leanServers: LeanMcpServers,
 ): Promise<ProviderStatus> {
   const binaryPath = resolveCodexBinary(profile, deps.env);
   const status: ProviderStatus = {
@@ -181,7 +104,7 @@ async function probe(
   };
   if (binaryPath === null) return status;
   const cwd = dirname(binaryPath);
-  leanServers?.invalidateAll();
+  leanServers.invalidateAll();
 
   try {
     status.version = await readCodexVersion(binaryPath, deps);
@@ -219,7 +142,7 @@ async function probe(
     }
     if (initialized.platformFamily === "windows")
       await checkWindowsSandbox(appServer, status.warnings);
-    if (leanServers !== undefined) {
+    if (profile.lean) {
       try {
         status.warnings.push(...(await leanServers.refresh(appServer, cwd)));
       } catch {
@@ -306,11 +229,36 @@ async function closeDiscovery(
   }
 }
 
+/**
+ * What a lean start needs, or undefined for a normal one. A Codex that knows fewer features refuses
+ * to start lean. The owner can ask for lean in the profile, and then that is an error; for a team
+ * it only saves memory, so the work goes on without it.
+ */
+async function leanStart(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  options: OpenSessionOptions,
+  leanServers: LeanMcpServers,
+  binary: string,
+): Promise<{ userMcpNames: readonly string[] } | undefined> {
+  if (!profile.lean && options.lean !== true) return undefined;
+  try {
+    return { userMcpNames: await leanServers.forSession(binary, options.cwd, options.signal) };
+  } catch (error) {
+    if (profile.lean || options.signal?.aborted) throw error;
+    deps.logger.warn(
+      "Codex could not start lean, so this session has the owner's hooks, plugins and MCP servers",
+      { cwd: options.cwd },
+    );
+    return undefined;
+  }
+}
+
 async function open(
   profile: ProviderProfile,
   deps: AdapterDeps,
   options: OpenSessionOptions,
-  leanServers: LeanMcpServers | undefined,
+  leanServers: LeanMcpServers,
   timeouts: CodexTimeouts,
 ): Promise<CodexSession> {
   permissionSettings(options.mode, profile.id);
@@ -324,9 +272,9 @@ async function open(
     });
   let session: CodexSession | undefined;
   try {
-    const mcpNames = await leanServers?.forSession(binary, options.cwd, options.signal);
+    const lean = await leanStart(profile, deps, options, leanServers, binary);
     if (options.signal?.aborted) throw startupAborted();
-    session = new CodexSession(binary, profile, deps, options, mcpNames, timeouts);
+    session = new CodexSession(binary, profile, deps, options, lean, timeouts);
     await session.initialize();
     return session;
   } catch (error) {

@@ -1,7 +1,13 @@
 import type { TeamRole } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { startsLean } from "./leanSession.js";
+import { isTeamHelper, startsLean } from "./leanSession.js";
+
+it("counts every team role but the conductor as a helper", () => {
+  const roles: TeamRole[] = ["conductor", "worker", "reviewer", "judge", "resolver", "fixer"];
+  expect(roles.filter(isTeamHelper)).toEqual(roles.slice(1));
+  expect([null, undefined].some(isTeamHelper)).toBe(false);
+});
 
 describe("startsLean", () => {
   it("is false for a normal thread and for the conductor", () => {
