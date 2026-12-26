@@ -192,6 +192,9 @@ export class ClaudeItems {
       summary: typeof frame.summary === "string" ? frame.summary : base.summary,
     });
     if (frame.subtype === "task_notification") {
+      for (const item of this.items.values()) {
+        if (item.parentItemId === id && isToolAtWork(item)) this.upsert({ ...item, status });
+      }
       this.background.delete(id);
       this.taskItems.delete(taskId);
     }
@@ -202,6 +205,9 @@ export class ClaudeItems {
     const outstandingTasks = new Set(keepBackground ? this.taskItems.values() : []);
     for (const item of this.items.values()) {
       if (keepBackground && this.background.has(item.id)) continue;
+      // What a background agent is doing goes on after the turn, or waits for the owner's yes.
+      if (keepBackground && this.background.has(item.parentItemId ?? "") && isToolAtWork(item))
+        continue;
       if (item.status === "running" || item.status === "pending") {
         this.upsert(
           item.type === "assistant_message" || item.type === "reasoning"
@@ -262,4 +268,8 @@ export class ClaudeItems {
     if (status === "stopped" || status === "killed" || status === "cancelled") return "interrupted";
     return previous ?? "running";
   }
+}
+
+function isToolAtWork(item: TurnItem): boolean {
+  return item.status === "running" && item.type !== "assistant_message" && item.type !== "reasoning";
 }

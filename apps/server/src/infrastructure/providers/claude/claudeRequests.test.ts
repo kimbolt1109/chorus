@@ -77,6 +77,24 @@ describe("Claude request mapping", () => {
     ]);
   });
 
+  it("keeps what an agent asks when the main agent's requests end with its turn", () => {
+    const emit = vi.fn();
+    const requests = new ClaudeRequests(vi.fn(), emit, () => OPENED_AT);
+    const request = { subtype: "can_use_tool", ...PLAN };
+    requests.open({ request_id: "main", request }, true);
+    requests.open({ request_id: "agent", request: { ...request, agent_id: "task-1" } }, true);
+
+    requests.cancelAllButAgents();
+
+    expect(emit).toHaveBeenLastCalledWith({
+      type: "request.resolved",
+      requestId: "main",
+      outcome: "cancelled",
+    });
+    expect(() => requests.respond("main", { type: "decline" })).toThrow("no longer answerable");
+    expect(requests.respond("agent", { type: "decline" })).toBe("plan-1");
+  });
+
   it("describes directory changes alongside the rule being approved", () => {
     const suggestions = [
       {

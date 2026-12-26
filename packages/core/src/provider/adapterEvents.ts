@@ -87,7 +87,10 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("tokens.updated"), tokens: TokenUsageSchema }),
   z.object({ type: z.literal("quota.updated"), usage: UsageSnapshotSchema }),
-  /** Every terminal path settles open items and requests before emitting this. */
+  /**
+   * Every terminal path settles open items and requests before emitting this, except those of
+   * background agents while the session goes on.
+   */
   z.object({
     type: z.literal("turn.terminal"),
     status: z.enum(["completed", "interrupted", "failed"]),

@@ -25,6 +25,11 @@ export function isSelfStartedTurn(
   return event.unprompted === true && !(active.session === session && active.held === true);
 }
 
+/** The CLI is at work without a turn of ours: in one it started by itself, or through its agents. */
+export function worksUnattended(runtime: ThreadRuntime): boolean {
+  return runtime.background !== null || (runtime.active === null && runtime.backgroundPending > 0);
+}
+
 export function releaseTurn(runtime: ThreadRuntime, turn: ActiveTurn): void {
   if (runtime.active === turn) runtime.active = null;
   if (runtime.background === turn) runtime.background = null;

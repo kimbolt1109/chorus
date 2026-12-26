@@ -197,6 +197,8 @@ function forSession(request: WireObject): WireObject {
 
 export class ClaudeRequests {
   private readonly pending = new Map<string, ClaudeToolRequest>();
+  /** Open requests that an agent of the CLI asked, which can outlive the turn. */
+  private readonly ofAgents = new Set<string>();
   private readonly seen = new Set<string>();
 
   constructor(
@@ -206,13 +208,13 @@ export class ClaudeRequests {
     private readonly options: { sessionGrantsOnly?: boolean } = {},
   ) {}
 
-  open(frame: WireObject, duringTurn: boolean): boolean {
+  open(frame: WireObject, someoneAtWork: boolean): boolean {
     const id = wireString(frame.request_id);
     if (id === undefined) return false;
     if (this.seen.has(id)) return true;
     const request = wireObject(frame.request);
     const mapped =
-      duringTurn && request?.subtype === "can_use_tool"
+      someoneAtWork && request?.subtype === "can_use_tool"
         ? toolRequest(
             this.options.sessionGrantsOnly === true ? forSession(request) : request,
             id,
@@ -231,6 +233,7 @@ export class ClaudeRequests {
       return false;
     }
     this.pending.set(id, mapped);
+    if (wireString(request?.agent_id) !== undefined) this.ofAgents.add(id);
     this.seen.add(id);
     this.emit({ type: "request.opened", request: mapped.request });
     return true;
@@ -257,7 +260,13 @@ export class ClaudeRequests {
     for (const id of this.pending.keys()) this.cancel(id);
   }
 
+  /** The CLI goes on waiting for the answers its background agents need after a turn has ended. */
+  cancelAllButAgents(): void {
+    for (const id of this.pending.keys()) if (!this.ofAgents.has(id)) this.cancel(id);
+  }
+
   private resolve(id: string, outcome: "answered" | "cancelled"): void {
+    this.ofAgents.delete(id);
     if (this.pending.delete(id)) this.emit({ type: "request.resolved", requestId: id, outcome });
   }
 }

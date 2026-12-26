@@ -31,6 +31,7 @@ import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
 import type { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure } from "./threadRecovery.js";
+import { dropRequests } from "./threadRequests.js";
 import {
   applyAdapterEvent,
   createActiveTurn,
@@ -47,6 +48,7 @@ import {
   releaseTurn,
   turnOf,
   untilBackgroundSettles,
+  worksUnattended,
 } from "./unattendedTurns.js";
 
 export interface PendingRun {
@@ -278,7 +280,7 @@ export class ThreadSessionRunner {
     if (active?.held === true) {
       // The CLI has no turn to interrupt; closing the session stops the agents still running.
       this.endAndClose(runtime, active, "interrupted", null);
-    } else if ((sent || runtime.background !== null) && runtime.session !== null) {
+    } else if ((sent || worksUnattended(runtime)) && runtime.session !== null) {
       await interruptLiveSession(runtime.session);
     }
   }
@@ -536,6 +538,7 @@ export class ThreadSessionRunner {
     sessionProfileId: string,
   ): Promise<void> {
     let streamError: unknown;
+    const asked = new Set<string>();
     try {
       for await (const event of session.events) {
         if (runtime.deleted || runtime.session !== session) break;
@@ -548,6 +551,7 @@ export class ThreadSessionRunner {
         if (event.type === "turn.started" && isSelfStartedTurn(runtime, session, event)) {
           this.openBackgroundTurn(runtime, session);
         }
+        if (event.type === "request.opened") asked.add(event.request.id);
         const active = turnOf(runtime, session);
         const ctx = this.eventContext(runtime, sessionProfileId);
         const accept = (): void => {
@@ -574,6 +578,7 @@ export class ThreadSessionRunner {
             status: terminal.status,
             failure: terminal.failure,
             tokens: terminal.tokens,
+            keepRequests: terminal.sessionReusable && runtime.backgroundPending > 0,
           });
           releaseTurn(runtime, active);
           if (!terminal.sessionReusable && runtime.session === session) {
@@ -603,6 +608,10 @@ export class ThreadSessionRunner {
       streamError = error;
     } finally {
       if (runtime.session === session) detachSession(runtime);
+      if (!runtime.deleted) {
+        const turn = runtime.background ?? runtime.active;
+        dropRequests(this.eventContext(runtime, sessionProfileId), turn, asked);
+      }
       const unfinished = [runtime.background, runtime.active].filter(
         (turn): turn is ActiveTurn => turn !== null && !turn.settled && turn.session === session,
       );

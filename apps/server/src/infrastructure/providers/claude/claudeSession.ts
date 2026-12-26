@@ -157,16 +157,26 @@ export class ClaudeSession implements ProviderSession {
   }
 
   interrupt(): Promise<void> {
-    return this.turns.interrupt(
-      () =>
-        this.connection.request({ subtype: "interrupt" }, this.timeouts.interruptRequestTimeoutMs),
-      () => this.requests.cancelAll(),
-      () => {
-        void this.close().catch(() => {
-          this.deps.logger.warn("Claude CLI could not be stopped after the interrupt failed");
-        });
-      },
-    );
+    const request = () =>
+      this.connection.request({ subtype: "interrupt" }, this.timeouts.interruptRequestTimeoutMs);
+    const giveUp = () => {
+      void this.close().catch(() => {
+        this.deps.logger.warn("Claude CLI could not be stopped after the interrupt failed");
+      });
+    };
+    if (!this.turns.running && this.pendingCount > 0) return this.stopAgents(request, giveUp);
+    return this.turns.interrupt(request, () => this.requests.cancelAll(), giveUp);
+  }
+
+  /** Outside a turn the same request ends the background agents; no result follows it. */
+  private async stopAgents(request: () => Promise<unknown>, giveUp: () => void): Promise<void> {
+    try {
+      await request();
+    } catch (error) {
+      giveUp();
+      throw error;
+    }
+    if (!this.turns.running) this.requests.cancelAll();
   }
 
   async respond(requestId: string, decision: RequestDecision): Promise<void> {
@@ -274,7 +284,8 @@ export class ClaudeSession implements ProviderSession {
   }
 
   private finishTurn(terminal: ClaudeTerminal): void {
-    this.requests.cancelAll();
+    if (terminal.sessionReusable && this.pendingCount > 0) this.requests.cancelAllButAgents();
+    else this.requests.cancelAll();
     this.items.finish(terminal.status, terminal.sessionReusable);
     this.turns.finish(terminal);
   }
@@ -336,7 +347,7 @@ export class ClaudeSession implements ProviderSession {
         return rate !== undefined;
       }
       case "control_request":
-        return this.requests.open(frame, this.turns.running);
+        return this.requests.open(frame, this.turns.running || this.pendingCount > 0);
       case "control_cancel_request": {
         const id = wireString(frame.request_id);
         if (id !== undefined) this.requests.cancel(id);
@@ -364,6 +375,7 @@ export class ClaudeSession implements ProviderSession {
       case "background_tasks_changed": {
         if (!Array.isArray(frame.tasks)) return false;
         this.pendingCount = frame.tasks.length;
+        if (this.pendingCount === 0 && !this.turns.running) this.requests.cancelAll();
         const agents = countBackgroundAgents(frame.tasks);
         this.queue.push({
           type: "background.updated",
