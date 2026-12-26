@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { ShellSnapshotSchema, type ServerFrame, type ShellSnapshot } from "@chorus/core";
+import { AutomationSnapshotSchema, ShellSnapshotSchema, type ServerFrame } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
@@ -43,6 +43,7 @@ const DAMAGED: { table: string; where: string; field: string; column?: string }[
   { table: "requests", where: "request_id = 'bad-request'", field: "status" },
   { table: "team_runs", where: "id = 'bad'", field: "status" },
   { table: "team_tasks", where: "task_id = 'bad-task'", field: "status" },
+  { table: "workflows", where: "id = 'bad'", field: "steps" },
   { table: "workflow_runs", where: "id = 'bad'", field: "status" },
   { table: "human_questions", where: "id = 'bad'", field: "status" },
   { table: "scheduled_tasks", where: "id = 'bad'", field: "mode" },
@@ -58,7 +59,7 @@ function withDatabase<T>(path: string, work: (db: DatabaseSync) => T): T {
   }
 }
 
-/** One database a stopped server left behind, with an unreadable row in every recovered table. */
+/** A database that a stopped server left behind, with the unreadable rows above among good ones. */
 function seedDamagedDatabase(path: string, projectPath: string): void {
   const store = openSqliteStore({ path, clock: () => "2026-12-06T12:00:00.000Z" });
   store.transaction((tx) => {
@@ -77,6 +78,8 @@ function seedDamagedDatabase(path: string, projectPath: string): void {
     tx.putTeamTask(aTeamTask({ id: "bad-task", runId: "half", status: "running" }));
     tx.putTeamTask(aTeamTask({ id: "merged-task", runId: "half", status: "merged" }));
     tx.putWorkflow(aWorkflow({ id: "good" }));
+    tx.putWorkflow(aWorkflow({ id: "bad" }));
+    tx.putWorkflowRun(aWorkflowRun({ id: "asks", workflowId: "bad", status: "awaiting_human" }));
     tx.putWorkflowRun(aWorkflowRun({ id: "bad", workflowId: "good" }));
     tx.putWorkflowRun(aWorkflowRun({ id: "good", workflowId: "good", status: "queued" }));
     tx.putHumanQuestion(aHumanQuestion({ id: "bad", workflowRunId: "good" }));
@@ -105,15 +108,22 @@ function damagedRows(path: string): unknown[] {
   );
 }
 
-async function readShell(url: string): Promise<ShellSnapshot> {
+function damagedPerTable(): { table: string; rows: number }[] {
+  return [...new Set(DAMAGED.map(({ table }) => table))].map((table) => ({
+    table,
+    rows: DAMAGED.filter((row) => row.table === table).length,
+  }));
+}
+
+async function readSnapshot(url: string, kind: "shell" | "automation"): Promise<unknown> {
   const socket = new WebSocket(url);
   try {
     await once(socket, "open");
-    socket.send(JSON.stringify({ t: "sub", id: 0, topic: { kind: "shell" }, afterSeq: null }));
+    socket.send(JSON.stringify({ t: "sub", id: 0, topic: { kind }, afterSeq: null }));
     for (;;) {
       const [raw] = (await once(socket, "message")) as [WebSocket.RawData];
       const frame = JSON.parse(String(raw)) as ServerFrame;
-      if (frame.t === "snap") return ShellSnapshotSchema.parse(frame.data);
+      if (frame.t === "snap") return frame.data;
     }
   } finally {
     socket.close();
@@ -180,7 +190,7 @@ describe("starting on a database with rows this build cannot read", () => {
     client = new RpcSocket(url);
     await client.ready();
 
-    const shell = await readShell(url);
+    const shell = ShellSnapshotSchema.parse(await readSnapshot(url, "shell"));
     expect(shell.threads.map((thread) => [thread.id, thread.status, thread.queuedCount])).toEqual([
       ["good", "stopped", 0],
     ]);
@@ -188,17 +198,23 @@ describe("starting on a database with rows this build cannot read", () => {
     await expect(client.call("threads.listArchived", {})).resolves.toEqual([]);
     expect((await client.call("councils.list", {})).councils.map(({ id }) => id)).toEqual(["good"]);
     expect((await client.call("workflows.list", {})).map(({ id }) => id)).toEqual(["good"]);
+    const automation = AutomationSnapshotSchema.parse(await readSnapshot(url, "automation"));
+    expect(automation.workflows.map(({ id }) => id)).toEqual(["good"]);
+    expect(automation.runs.map(({ id }) => id)).not.toContain("bad");
+    expect(automation.questions).toEqual([]);
     expect((await client.call("schedules.list", {})).map(({ id }) => id)).toEqual(["good"]);
+
+    await client.call("teams.cancel", { runId: "half" });
 
     const diagnostics = await client.call("maintenance.diagnostics", {});
     const warned = lines.filter((line) => line.includes("Left out an unreadable row"));
     expect(diagnostics.unreadableRows).toBe(warned.length);
-    for (const table of ["threads", "runs", "items", "requests", "team_runs", "councils"]) {
-      expect(warned.filter((line) => line.includes(`"table":"${table}"`))).toHaveLength(
-        table === "threads" ? 2 : 1,
-      );
+    for (const { table, rows } of damagedPerTable()) {
+      expect(
+        warned.filter((line) => line.includes(`"table":"${table}"`)),
+        table,
+      ).toHaveLength(rows);
     }
-    expect(warned.filter((line) => line.includes('"table":"workflow_runs"'))).toHaveLength(1);
     expect(lines.filter((line) => line.includes("could not resume a team run"))).toHaveLength(1);
 
     client.close();
@@ -209,6 +225,7 @@ describe("starting on a database with rows this build cannot read", () => {
     try {
       expect(store.getRun("good-run")?.status).toBe("interrupted");
       expect(store.getRequest("good", "good-request")?.status).toBe("cancelled");
+      expect(store.getTeamRun("half")?.status).toBe("cancelled");
       expect(store.listTeamTasks("half").map((task) => task.status)).toEqual(["merged"]);
     } finally {
       store.close();
