@@ -253,6 +253,36 @@ describe("RequestCard", () => {
     expect(decisions).toEqual([{ type: "option", optionId: "yes" }]);
   });
 
+  it("cannot be answered by any key while a dialog covers it", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    const page = (dialog: boolean) => (
+      <>
+        <RequestCard request={aState(APPROVAL)} busy={false} onDecide={(d) => decisions.push(d)} />
+        {dialog && (
+          <dialog open aria-label="Revert to before this turn?">
+            <button type="button">Cancel</button>
+          </dialog>
+        )}
+      </>
+    );
+    const { rerender } = render(page(true));
+    pass(500);
+
+    for (const target of [document.body, screen.getByRole("button", { name: "Cancel" })]) {
+      for (const key of ["y", "a", "n"]) {
+        fireEvent.keyDown(target, { key });
+        fireEvent.keyDown(target, { key, altKey: true });
+      }
+    }
+    expect(decisions).toEqual([]);
+
+    rerender(page(false));
+    fireEvent.keyDown(document.body, { key: "n", altKey: true });
+    expect(decisions).toEqual([{ type: "option", optionId: "no" }]);
+  });
+
   it("starts the half second again when a waiting card moves to the front", () => {
     const pass = freezeClock();
     const decisions: RequestDecision[] = [];

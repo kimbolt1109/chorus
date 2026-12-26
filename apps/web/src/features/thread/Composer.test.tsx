@@ -128,34 +128,34 @@ describe("an unsent message", () => {
 
   it("can be typed while the last one is on its way, and stays when that one arrives", async () => {
     const rig = mount(here);
-    await type("first message");
+    await type("first");
     await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard("also run the tests");
-    expect(message().value).toBe("also run the tests");
+    await userEvent.keyboard("next");
+    expect(message().value).toBe("next");
 
     await act(async () => rig.respondLast({ runId: "run-1" }));
-    await userEvent.keyboard(" now");
-    expect(message().value).toBe("also run the tests now");
+    await userEvent.keyboard(" one");
+    expect(message().value).toBe("next one");
     expect(rig.requests("threads.send")).toHaveLength(1);
   });
 
   it("can be typed while a sent one waits for a mode change, and is no part of it", async () => {
     const rig = mount(here);
     await userEvent.click(message());
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}first message{Enter}");
-    await userEvent.keyboard("the next one");
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}first{Enter}");
+    await userEvent.keyboard("next");
     expect(rig.requests("threads.send")).toHaveLength(0);
 
     await act(async () => rig.respondLast({ ...here, mode: "edits" }));
-    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({ text: "first message" });
-    expect(message().value).toBe("the next one");
+    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({ text: "first" });
+    expect(message().value).toBe("next");
   });
 
   it("goes behind the last one when that one could not be sent", async () => {
     const rig = mount(here);
-    await type("first message");
+    await type("first");
     await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard("also this");
+    await userEvent.keyboard("next");
     await act(async () => {
       rig.socket().receive({
         t: "err",
@@ -164,17 +164,17 @@ describe("an unsent message", () => {
       });
     });
 
-    expect(message().value).toBe("first message\n\nalso this");
+    expect(message().value).toBe("first\n\nnext");
   });
 
   it("can be typed right after a click on Send", async () => {
     mount(here);
-    await type("first message");
+    await type("first");
     await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await userEvent.keyboard("also this");
+    await userEvent.keyboard("next");
 
     expect(document.activeElement).toBe(message());
-    expect(message().value).toBe("also this");
+    expect(message().value).toBe("next");
   });
 
   it("keeps its files, also one that finished uploading while another thread was open", async () => {

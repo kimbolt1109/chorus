@@ -165,6 +165,41 @@ describe("ThreadView", () => {
     });
   });
 
+  it("keeps the text the reader is at in place when earlier messages are put above it", async () => {
+    const rig = mountThread((snap) => ({
+      ...snap,
+      runs: snap.runs.map((run) => ({ ...run, ordinal: run.ordinal + 2 })),
+      hasOlder: true,
+    }));
+    const log = screen.getByRole("log", { name: "Conversation transcript" });
+    Object.defineProperties(log, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => document.querySelectorAll(".run").length * 800 },
+      scrollTop: { value: 120, writable: true },
+    });
+    fireEvent.scroll(log);
+    const turns = document.querySelectorAll(".run").length;
+
+    await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    const first = rig.snapshot.runs[0]!;
+    await act(async () => {
+      rig.socket().receive({
+        t: "res",
+        id: rig.requests("threads.history").at(-1)!.id,
+        ok: true,
+        result: {
+          runs: [1, 2].map((ordinal) => ({ ...first, id: `early-${ordinal}`, ordinal })),
+          items: [],
+          requests: [],
+          hasOlder: false,
+        },
+      });
+    });
+
+    expect(document.querySelectorAll(".run")).toHaveLength(turns + 2);
+    expect(log.scrollTop).toBe(120 + 2 * 800);
+  });
+
   it("offers earlier messages again when a reconnect leaves a hole behind the loaded pages", async () => {
     const turns = (from: number, to: number) => {
       const ordinals = Array.from({ length: to - from + 1 }, (_, index) => from + index);
@@ -525,15 +560,15 @@ describe("ThreadView", () => {
       const rig = mountThread((snap) => ({ ...snap, requests: snap.requests.map(asOpenApproval) }));
       act(() => vi.advanceTimersByTime(3_000));
       const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
-      await userEvent.type(box, "first message");
+      await userEvent.type(box, "go");
       if (sendWith === "{Enter}") await userEvent.keyboard(sendWith);
       else await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
       expect(rig.requests("threads.send")).toHaveLength(1);
 
-      await userEvent.keyboard("also run the tests, yes");
+      await userEvent.keyboard("any");
 
       expect(rig.requests("threads.respond")).toHaveLength(0);
-      expect(box.value).toBe("also run the tests, yes");
+      expect(box.value).toBe("any");
     },
   );
 

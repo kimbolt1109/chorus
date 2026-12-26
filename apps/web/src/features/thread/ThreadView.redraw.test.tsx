@@ -14,12 +14,14 @@ import { createDemoData } from "@/features/demo/demoData";
 import { RpcProvider } from "@/features/sync/RpcProvider";
 import { PreferencesContext } from "@/features/sync/usePreferences";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
+import * as diff from "@/ui/display/Diff";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import * as markdown from "./markdown";
 import { ThreadView } from "./ThreadView";
 import * as workLog from "./workLog";
 
+vi.mock("@/ui/display/Diff", { spy: true });
 vi.mock("./markdown", { spy: true });
 vi.mock("./workLog", { spy: true });
 
@@ -60,6 +62,12 @@ const read = (id: string, title: string, parentItemId?: string): TurnItem => ({
   resultPreview: "the text of the file",
   parentItemId,
 });
+const EDIT: TurnItem = {
+  id: "edit",
+  type: "file_change",
+  status: "completed",
+  changes: [{ path: "src/four.ts", kind: "modify", diff: "@@ -1 +1 @@\n-old\n+new" }],
+};
 const HELPER: TurnItem = {
   id: "helper",
   type: "subagent",
@@ -103,6 +111,7 @@ function mountThread() {
       { runId: "run-2", item: read("t2", "two.ts") },
       { runId: "run-3", item: reply("a3", "third answer") },
       { runId: "run-3", item: read("t3", "three.ts") },
+      { runId: "run-3", item: EDIT },
       { runId: "run-3", item: reply("a4", "still wri") },
     ],
     requests: [REQUEST],
@@ -142,6 +151,7 @@ function mountThread() {
   });
   vi.mocked(markdown.renderMarkdown).mockClear();
   vi.mocked(workLog.workSummary).mockClear();
+  vi.mocked(diff.diffStat).mockClear();
   return {
     emit: (...events: ThreadEvent[]) =>
       act(() => {
@@ -213,6 +223,19 @@ describe("ThreadView while a reply streams in", () => {
     expect(screen.getByText("still writing")).toBeTruthy();
     expect(drawnMessages()).toEqual(["still writing"]);
     expect(drawnTurns()).toEqual(["run-3"]);
+  });
+
+  it("does not count the changed lines of the turn's edits again", () => {
+    const rig = mountThread();
+    expect(
+      within(screen.getByRole("group", { name: "Changed files" })).getByText("+1"),
+    ).toBeTruthy();
+
+    rig.emit(upsert("run-3", reply("a4", "still writing")));
+    expect(diff.diffStat).not.toHaveBeenCalled();
+
+    rig.emit(upsert("run-3", { ...EDIT, status: "failed" }));
+    expect(diff.diffStat).toHaveBeenCalled();
   });
 
   it("draws no turn again when only the page around it changes", () => {
