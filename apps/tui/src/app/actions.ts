@@ -97,7 +97,10 @@ export interface Actions {
   loadDiff(scope: DiffScope): Promise<void>;
   loadOlder(): Promise<void>;
   revertLastTurn(): Promise<void>;
-  updateThread(patch: Record<string, unknown>): Promise<void>;
+  /** Changes the open thread. False when nothing changed; a refusal is shown as a toast. */
+  updateThread(patch: Record<string, unknown>): Promise<boolean>;
+  /** Deletes the open thread and leaves it. False when it is still there, with the reason shown. */
+  deleteThread(): Promise<boolean>;
   attachProvider(): Promise<void>;
   uploadAttachment(path: string): Promise<Attachment | null>;
   attachImage(path: string): Promise<Attachment | null>;
@@ -747,14 +750,31 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  async function updateThread(patch: Record<string, unknown>): Promise<void> {
+  async function updateThread(patch: Record<string, unknown>): Promise<boolean> {
     const threadId = get().thread?.thread.id;
-    if (threadId === undefined) return;
+    if (threadId === undefined) return false;
     try {
       await client.request("threads.update", { threadId, patch });
+      return true;
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
     }
+  }
+
+  async function deleteThread(): Promise<boolean> {
+    const threadId = get().thread?.thread.id;
+    if (threadId === undefined) return false;
+    try {
+      await client.request("threads.delete", { threadId });
+    } catch (error) {
+      notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
+    }
+    set((previous) =>
+      previous.thread?.thread.id === threadId ? { ...previous, thread: null } : previous,
+    );
+    return true;
   }
 
   async function attachProvider(): Promise<void> {
@@ -829,6 +849,7 @@ export function createActions(deps: ActionDeps): Actions {
     loadOlder,
     revertLastTurn,
     updateThread,
+    deleteThread,
     attachProvider,
     uploadAttachment,
     attachImage,

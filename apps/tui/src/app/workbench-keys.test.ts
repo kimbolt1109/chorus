@@ -126,6 +126,8 @@ async function open(
     motion?: string;
     env?: NodeJS.ProcessEnv;
     attachFn?: typeof attachTui;
+    /** The method the server answers with an error. */
+    refuse?: string;
   } = {},
 ) {
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
@@ -162,6 +164,7 @@ async function open(
     uploadAttachment: vi.fn(),
     request: vi.fn(async (method: string, params: unknown) => {
       calls.push({ method, params });
+      if (method === options.refuse) throw new Error("The database is locked");
       return method === "preferences.get" ? { defaultProfileId: null, defaultMode: "ask" } : {};
     }),
     subscribe: vi.fn(
@@ -555,5 +558,38 @@ describe("opening and closing long items", () => {
     const before = app.screen();
     await app.workbench.handleMouse({ kind: "click", row: 5, col: 5 });
     expect(app.screen()).toBe(before);
+  });
+});
+
+describe("settling, archiving and deleting", () => {
+  const cases = [
+    { action: "settle", method: "threads.update", done: "Settled." },
+    { action: "archive", method: "threads.update", done: "Archived." },
+    { action: "delete", method: "threads.delete", done: "Deleted." },
+  ];
+  async function carryOut(action: string, refuse?: string) {
+    const app = await open(refuse === undefined ? {} : { refuse });
+    await app.openThread();
+    await app.type(`/${action}`);
+    await app.press("return");
+    if (app.workbench.state().modal?.kind === "confirm") await app.press("return");
+    return app;
+  }
+
+  it.each(cases)("says $done only after the server did it", async ({ action, method, done }) => {
+    const app = await carryOut(action);
+    expect(app.calls.map((call) => call.method)).toContain(method);
+    expect(app.workbench.state().toast?.text).toBe(done);
+    expect(app.workbench.state().thread === null).toBe(action === "delete");
+  });
+
+  it.each(cases)("keeps the thread and shows why $action failed", async ({ action, method }) => {
+    const app = await carryOut(action, method);
+    expect(app.calls.map((call) => call.method)).toContain(method);
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "The database is locked",
+    });
+    expect(app.workbench.state().thread?.thread.id).toBe("t1");
   });
 });

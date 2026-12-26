@@ -1013,10 +1013,10 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "settle": {
         const thread = state.thread?.thread;
         if (thread !== undefined) {
-          await actions.updateThread({
-            lifecycle: thread.lifecycle === "settled" ? "active" : "settled",
-          });
-          actions.toast("info", thread.lifecycle === "settled" ? "Reopened." : "Settled.");
+          const reopen = thread.lifecycle === "settled";
+          if (await actions.updateThread({ lifecycle: reopen ? "active" : "settled" })) {
+            actions.toast("info", reopen ? "Reopened." : "Settled.");
+          }
         }
         return;
       }
@@ -1034,8 +1034,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "archiveDo":
-        await actions.updateThread({ archived: true });
-        actions.toast("success", "Archived.");
+        if (await actions.updateThread({ archived: true })) actions.toast("success", "Archived.");
         return;
       case "revert":
         set((previous) => ({
@@ -1067,13 +1066,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "deleteDo":
-        if (state.thread !== null) {
-          await client
-            .request("threads.delete", { threadId: state.thread.thread.id })
-            .catch(() => undefined);
-        }
-        set((previous) => ({ ...previous, thread: null, modal: null }));
-        actions.toast("success", "Deleted.");
+        if (await actions.deleteThread()) actions.toast("success", "Deleted.");
         return;
       case "sidebar":
         set((previous) => ({ ...previous, sidebarHidden: !previous.sidebarHidden }));
