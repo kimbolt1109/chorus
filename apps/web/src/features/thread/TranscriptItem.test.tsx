@@ -1,7 +1,9 @@
 import type { ThreadItem, TurnItem } from "@chorus/core";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { findMatches } from "./threadFind";
 import { TranscriptItem } from "./TranscriptItem";
 
 const SUBAGENT: TurnItem = {
@@ -48,25 +50,97 @@ function mount(item: TurnItem, items: TurnItem[], toolDisplay: "all" | "hide_all
 afterEach(cleanup);
 
 describe("TranscriptItem nested subagent", () => {
-  it("renders nested tool rows and reasoning inside the subagent body", () => {
+  it("renders nested tool rows and reasoning inside the subagent body", async () => {
     mount(SUBAGENT, [SUBAGENT, NESTED_TOOL, NESTED_REASONING], "all");
     expect(screen.getByText("nested-only.ts")).toBeTruthy();
+    await userEvent.click(screen.getByText("Thinking").closest("summary")!);
     expect(document.querySelector("pre.snippet--reasoning")?.textContent).toBe(
       "private chain of thought",
     );
   });
 
-  it("hides nested tool rows but keeps reasoning when tools are hidden", () => {
+  it("hides nested tool rows but keeps reasoning when tools are hidden", async () => {
     mount(SUBAGENT, [SUBAGENT, NESTED_TOOL, NESTED_REASONING], "hide_all");
     expect(screen.queryByText("nested-only.ts")).toBeNull();
+    await userEvent.click(screen.getByText("Thinking").closest("summary")!);
     expect(document.querySelector("pre.snippet--reasoning")?.textContent).toBe(
       "private chain of thought",
     );
+  });
+
+  it("lets the find bar reach the rows of a closed subagent", () => {
+    mount(SUBAGENT, [SUBAGENT, NESTED_TOOL], "all");
+    expect(document.querySelector("details.subagent")?.hasAttribute("open")).toBe(false);
+    expect(findMatches(document.body, "nested-only")).toHaveLength(1);
   });
 
   it("does not repeat a nested child outside its subagent", () => {
     mount(SUBAGENT, [SUBAGENT, NESTED_TOOL], "all");
     expect(screen.getAllByText("nested-only.ts")).toHaveLength(1);
+  });
+});
+
+describe("the body of a closed row", () => {
+  const ROWS: [string, TurnItem, string][] = [
+    [
+      "a tool call",
+      { ...NESTED_TOOL, parentItemId: undefined, resultPreview: "the whole file" },
+      "the whole file",
+    ],
+    [
+      "a command",
+      {
+        id: "cmd-1",
+        type: "command",
+        status: "completed",
+        command: "pnpm build",
+        exitCode: 0,
+        outputPreview: "built in 2 s",
+        outputTruncated: false,
+      },
+      "built in 2 s",
+    ],
+    [
+      "a thought",
+      { ...NESTED_REASONING, text: "first line\nsecond line" } as TurnItem,
+      "second line",
+    ],
+  ];
+  const summary = () => document.querySelector("summary")!;
+
+  it.each(ROWS)("is built when %s is first opened, and then stays", async (_name, item, text) => {
+    show(item);
+    expect(document.querySelector(".tool__body")).toBeNull();
+
+    await userEvent.click(summary());
+    expect(document.querySelector(".tool__body")?.textContent).toContain(text);
+
+    await userEvent.click(summary());
+    expect(document.querySelector("details")?.hasAttribute("open")).toBe(false);
+    expect(document.querySelector(".tool__body")).not.toBeNull();
+  });
+
+  it.each(ROWS)("leaves the page again when %s ends and closes by itself", (_name, item) => {
+    const running = {
+      ...item,
+      status: "running",
+      streaming: true,
+      exitCode: undefined,
+    } as unknown as TurnItem;
+    const view = render(<TranscriptItem item={running} threadId="t1" />);
+    expect(document.querySelector(".tool__body")).not.toBeNull();
+
+    view.rerender(<TranscriptItem item={item} threadId="t1" />);
+    expect(document.querySelector(".tool__body")).toBeNull();
+  });
+
+  it("costs a finished command no measuring, not even when it is open because it failed", () => {
+    const measured = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get");
+    show(ROWS[1]![1]);
+    show({ ...ROWS[1]![1], id: "cmd-2", exitCode: 1 } as TurnItem);
+    expect(screen.getByLabelText("Command output").textContent).toBe("built in 2 s");
+    expect(measured).not.toHaveBeenCalled();
+    measured.mockRestore();
   });
 });
 

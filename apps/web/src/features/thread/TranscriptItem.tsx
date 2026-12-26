@@ -15,6 +15,7 @@ import { ReasoningRow } from "./ReasoningRow";
 import { RequestCard } from "./RequestCard";
 import { childrenOf } from "./transcript";
 import { visibleAgentItems } from "./toolDisplay";
+import { useRowBody } from "./useRowBody";
 import "./TurnItems.css";
 
 /**
@@ -41,6 +42,7 @@ export function ToolRow({
 }) {
   const failed = item.status === "failed" || item.status === "declined";
   const running = item.status === "running";
+  const { hasBody, onToggle } = useRowBody(failed || running);
   const className = standalone ? "tool tool--standalone" : "tool";
   const status = failed ? "error" : running ? "running" : undefined;
   const row = (
@@ -65,9 +67,14 @@ export function ToolRow({
     );
   }
   return (
-    <details className={className} data-status={status} open={failed || running}>
+    <details
+      className={className}
+      data-status={status}
+      open={failed || running}
+      onToggle={onToggle}
+    >
       <summary className="tool__row">{row}</summary>
-      <div className="tool__body">{children}</div>
+      {hasBody && <div className="tool__body">{children}</div>}
     </details>
   );
 }

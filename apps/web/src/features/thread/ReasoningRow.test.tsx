@@ -1,5 +1,5 @@
 import type { TurnItem } from "@chorus/core";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RpcContext } from "@/features/sync/useRpc";
@@ -88,6 +88,7 @@ describe("a thought that is still being written", () => {
       </RpcContext.Provider>,
     );
 
+    fireEvent.click(document.querySelector("summary")!);
     expect(shown()).toBe("Final thought.");
     expect(rpc.closed()).toBe(1);
     expect(rpc.topics).toHaveLength(1);

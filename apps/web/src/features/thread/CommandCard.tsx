@@ -7,6 +7,7 @@ import { Spinner } from "@/ui/display/Spinner";
 import { CutNote } from "./CutNote";
 import { useFollowStream } from "./useFollowStream";
 import { useLiveOutput } from "./useLiveOutput";
+import { useRowBody } from "./useRowBody";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 import { relativeToRoot } from "./workspacePaths";
 
@@ -77,13 +78,17 @@ export function CommandCard({
   }
 
   const failed = item.status === "failed" || item.status === "declined";
-  const hasBody = displayedOutput !== "" || running;
+  const hasOutput = displayedOutput !== "" || running;
+  const holdsOpen =
+    hasOutput && (running || failed || (item.exitCode !== undefined && item.exitCode !== 0));
+  const { hasBody, onToggle } = useRowBody(holdsOpen);
 
   return (
     <details
       className="tool cmdcard"
       data-status={failed ? "error" : running ? "running" : undefined}
-      open={hasBody && (running || failed || (item.exitCode !== undefined && item.exitCode !== 0))}
+      open={holdsOpen}
+      onToggle={onToggle}
     >
       <summary className="tool__row">
         <span className="tool__verb">{running ? "Running" : "Ran"}</span>
@@ -114,7 +119,7 @@ export function CommandCard({
           </span>
         )}
       </summary>
-      {hasBody && (
+      {hasOutput && hasBody && (
         <div className="tool__body">
           {running && onStop && (
             <Button variant="ghost" className="btn--chip cmdcard__stop" onClick={onStop}>
