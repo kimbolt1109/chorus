@@ -31,8 +31,9 @@ export interface TeamRecoveryDeps {
 }
 
 /**
- * Picks up the runs that were going on when Uriel stopped, and failed ones the owner resumes. Their folders are looked after first,
- * before any agent or check runs in them, and what the owner asks of a run waits for that.
+ * Picks up the runs that were going on when Uriel stopped, and failed ones the owner resumes. Their
+ * folders are looked after first, before any agent or check runs in them, and what the owner asks of
+ * a run waits for that.
  */
 export class TeamRecovery {
   private readonly underWay = new Map<string, Promise<void>>();
