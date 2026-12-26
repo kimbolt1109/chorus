@@ -20,6 +20,7 @@ import {
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { redactText } from "./codexFailure.js";
+import { codexEnv, readEnv } from "./codexFolders.js";
 import { modelSettings, permissionSettings } from "./codexOptions.js";
 
 const STARTUP_TIMEOUT_MS = 30_000;
@@ -34,6 +35,8 @@ type Environment = AdapterDeps["env"];
 type PeerHandlers = Pick<JsonRpcPeerOptions, "onRequest" | "onNotification">;
 interface CodexProcessOptions {
   handlers?: PeerHandlers;
+  /** Start without the owner's hooks, apps and MCP servers. */
+  lean?: boolean;
   userMcpNames?: readonly string[];
   requestTimeoutMs?: number;
 }
@@ -71,25 +74,6 @@ function nativePath(path: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-function readEnv(env: Environment, key: string): string | undefined {
-  if (platform() !== "win32") return env[key];
-  return Object.entries(env).find(
-    ([name, value]) => name.toUpperCase() === key && value !== undefined,
-  )?.[1];
-}
-
-function codexEnv(env: Environment): Environment {
-  const codexHome = readEnv(env, "CODEX_HOME");
-  if (codexHome === undefined || !/^~(?:[\\/]|$)/.test(codexHome)) return env;
-  const home = readEnv(env, platform() === "win32" ? "USERPROFILE" : "HOME");
-  if (home === undefined || !isAbsolute(home)) return env;
-  const key =
-    Object.keys(env).find((name) =>
-      platform() === "win32" ? name.toUpperCase() === "CODEX_HOME" : name === "CODEX_HOME",
-    ) ?? "CODEX_HOME";
-  return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
 export function canDisableMcpServer(name: string): boolean {
@@ -149,11 +133,16 @@ export class CodexProcess {
     cwd: string,
     profile: ProviderProfile,
     deps: AdapterDeps,
-    { handlers, userMcpNames, requestTimeoutMs = REQUEST_TIMEOUT_MS }: CodexProcessOptions = {},
+    {
+      handlers,
+      lean = profile.lean,
+      userMcpNames,
+      requestTimeoutMs = REQUEST_TIMEOUT_MS,
+    }: CodexProcessOptions = {},
   ) {
     this.child = deps.spawn({
       command: binary,
-      args: codexArgs(profile.lean, userMcpNames),
+      args: codexArgs(lean, userMcpNames),
       cwd,
       env: codexEnv(deps.env),
       stderrTailBytes: STDERR_TAIL_BYTES,

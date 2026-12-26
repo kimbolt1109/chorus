@@ -49,7 +49,10 @@ interface Launch {
 }
 
 interface ReplayOptions {
+  /** Whether the sessions are expected to start lean. */
   lean?: boolean;
+  /** What the profile itself says; the same unless the session asks for lean on its own. */
+  profileLean?: boolean;
   spawned?: () => void;
   launches?: Launch[];
   timeouts?: CodexTimeouts;
@@ -62,7 +65,14 @@ afterEach(async () => {
 
 export function replay(
   fixture: string,
-  { lean = true, spawned, launches, timeouts, beforeInbound }: ReplayOptions = {},
+  {
+    lean = true,
+    profileLean = lean,
+    spawned,
+    launches,
+    timeouts,
+    beforeInbound,
+  }: ReplayOptions = {},
 ) {
   const probe = fixture === "01-probe" || fixture === "09-killed-discovery";
   const discovery = probe || fixture === "01-quota";
@@ -85,7 +95,7 @@ export function replay(
     label: "Codex",
     binaryPath: process.execPath,
     enabled: true,
-    lean,
+    lean: profileLean,
     maxConcurrentSessions: 2,
   };
   const env = { CHORUS_REPLAY: "1" };

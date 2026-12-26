@@ -72,7 +72,7 @@ export const PreferencesSchema = z.object({
   recentModels: z.array(RecentModelSchema).max(MAX_RECENT_MODELS).default([]),
   /** GrokBot layers (Chief of Staff, specialists, runtime, connectors): off runs plain teams. */
   grokBotEnabled: z.boolean().default(true),
-  /** Team agents other than the Conductor start lean on Claude Code. */
+  /** Team agents other than the Conductor start lean on Claude Code and Codex. */
   leanTeamAgents: z.boolean().default(true),
   /** How Uriel learns from its own team runs; see playbook/playbookModel.ts. */
   playbookMode: PlaybookModeSchema.default("suggest"),

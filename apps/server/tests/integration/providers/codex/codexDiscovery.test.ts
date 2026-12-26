@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
+import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { assertContract, CWD, DEFAULT_CWD, NOW, replay, THREAD, watch } from "./codexReplay.js";
 
@@ -11,8 +15,19 @@ const defaultWarnings = [
   'Codex lean mode cannot disable MCP server "team.dev".',
 ];
 
+/** A folder whose own Codex configuration can add MCP servers. */
+function projectWithCodexConfig(): string {
+  const folder = createTempDir("chorus-codex-");
+  mkdirSync(join(folder, ".codex"));
+  writeFileSync(join(folder, ".codex", "config.toml"), "");
+  return folder;
+}
+
 describe("Codex discovery and startup", () => {
-  it("caches MCP names per cwd, clears all cwds on probe and warns about unsupported keys", async () => {
+  afterEach(removeTempDirs);
+
+  it("caches MCP names per configuration, clears them on probe and warns about unsupported keys", async () => {
+    const project = projectWithCodexConfig();
     const defaultLaunch = {
       role: "session" as const,
       fixture: "03-fork",
@@ -22,7 +37,7 @@ describe("Codex discovery and startup", () => {
     const projectLaunch = {
       role: "session" as const,
       fixture: "03-fork",
-      cwd: CWD,
+      cwd: project,
       mcpOverrides: ["-c", "mcp_servers.project_tools.enabled=false"],
     };
     const run = replay("01-probe", {
@@ -30,7 +45,7 @@ describe("Codex discovery and startup", () => {
         { role: "version" },
         { role: "discovery", fixture: "01-probe", configReadCwd: DEFAULT_CWD },
         defaultLaunch,
-        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: CWD },
+        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: project },
         projectLaunch,
         defaultLaunch,
         { role: "version" },
@@ -39,7 +54,7 @@ describe("Codex discovery and startup", () => {
           ...defaultLaunch,
           mcpOverrides: ["-c", "mcp_servers.refreshed.enabled=false"],
         },
-        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: CWD },
+        { role: "discovery", fixture: "lean-project-mcp", configReadCwd: project },
         projectLaunch,
       ],
     });
@@ -53,11 +68,11 @@ describe("Codex discovery and startup", () => {
     expect(first.warnings).toEqual(defaultWarnings);
     expect(JSON.stringify(first)).not.toContain("synthetic-config-value");
     await fork(DEFAULT_CWD);
-    await fork(CWD);
+    await fork(project);
     await fork(DEFAULT_CWD);
     expect((await run.adapter.probe()).warnings).toEqual([defaultWarnings[0]]);
     await fork(DEFAULT_CWD);
-    await fork(CWD);
+    await fork(project);
     expect(run.logger.warn.mock.calls).toEqual(
       ["review team", "team.dev", "project.tool", "review team", "project.tool"].map((server) => [
         "Codex lean mode cannot disable this MCP server",
@@ -66,6 +81,31 @@ describe("Codex discovery and startup", () => {
     );
     expect(JSON.stringify(run.logger.debug.mock.calls)).not.toContain("synthetic-config-value");
     await run.assertExit([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("starts lean when only the session asks for it, and reads the server names once", async () => {
+    const worktrees = [createTempDir("chorus-codex-"), createTempDir("chorus-codex-")];
+    const run = replay("03-fork", {
+      profileLean: false,
+      launches: [
+        { role: "discovery", fixture: "lean-user-mcp", configReadCwd: worktrees[0] },
+        ...worktrees.map((cwd) => ({
+          role: "session" as const,
+          fixture: "03-fork",
+          cwd,
+          mcpOverrides: ["-c", "mcp_servers.codegraph.enabled=false"],
+        })),
+      ],
+    });
+    for (const cwd of worktrees) {
+      const session = await run.open({
+        cwd,
+        lean: true,
+        resume: { nativeSessionId: THREAD, fork: true },
+      });
+      await session.close();
+    }
+    await run.assertExit([0, 0, 0]);
   });
 
   it("closes malformed passive discovery without opening an unisolated lean session", async () => {
