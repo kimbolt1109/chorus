@@ -101,6 +101,7 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
       output: row.outputTokens,
       cacheRead: row.cacheReadTokens,
       cacheWrite: row.cacheWriteTokens,
+      cacheWrite1h: row.cacheWrite1hTokens ?? 0,
       reasoning: row.reasoningTokens,
     };
     totals.add({

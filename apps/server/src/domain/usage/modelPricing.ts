@@ -21,7 +21,7 @@ interface PriceTableEntry {
 /**
  * USD per million tokens, first match wins. Claude prices are Anthropic's list prices of
  * 2026-12-11 (https://platform.claude.com/docs/en/about-claude/pricing.md), cache write at the
- * 5-minute rate, matched per version: a version not listed here matches none of the Claude
+ * 5-minute rate (`valueStep` prices the one-hour part), matched per version: a version not listed here matches none of the Claude
  * entries and is shown as unpriced until it is added.
  */
 const PRICE_TABLE: ReadonlyArray<PriceTableEntry> = [

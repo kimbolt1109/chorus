@@ -17,6 +17,8 @@ export interface ExternalUsageRow {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** The part of `cacheWriteTokens` kept for one hour, which costs more; absent when there is none. */
+  cacheWrite1hTokens?: number;
   /** The part of `outputTokens` that was reasoning; 0 when the tool does not say. */
   reasoningTokens: number;
   /** A cost the tool itself recorded; null when it records none. */

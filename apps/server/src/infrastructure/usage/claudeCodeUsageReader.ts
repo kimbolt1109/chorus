@@ -12,6 +12,11 @@ import { listFilesUnder, readSinceCursor } from "./jsonlTail.js";
 /** Only these lines carry token counts; in real transcripts they are a few percent of the bytes. */
 const USAGE_MARKER = Buffer.from('"usage"');
 const SYNTHETIC_MODEL = "<synthetic>";
+/**
+ * Left in every cursor. A cursor without it comes from a version that did not keep the one-hour part
+ * of a cache write, so its file is read again once; the rows replace the ones stored before.
+ */
+const ROW_FORMAT = "cache-write-1h";
 
 type ParsedLine =
   { kind: "row"; row: ExternalUsageRow } | { kind: "ignored" } | { kind: "unreadable" };
@@ -34,7 +39,8 @@ export class ClaudeCodeUsageReader implements ExternalUsageReader {
   }
 
   async readFile(path: string, previous: UsageFileCursor | null): Promise<UsageFileRead> {
-    const tail = await readSinceCursor(path, previous, (raw) => raw.includes(USAGE_MARKER));
+    const resumable = previous?.carry === ROW_FORMAT ? previous : null;
+    const tail = await readSinceCursor(path, resumable, (raw) => raw.includes(USAGE_MARKER));
     const rows = new Map<string, ExternalUsageRow>();
     let skippedLines = 0;
 
@@ -51,7 +57,7 @@ export class ClaudeCodeUsageReader implements ExternalUsageReader {
         size: tail.size,
         mtimeMs: tail.mtimeMs,
         offset: tail.nextOffset,
-        carry: null,
+        carry: ROW_FORMAT,
       },
       skippedLines,
     };
@@ -83,6 +89,7 @@ function parseLine(text: string): ParsedLine {
     return { kind: "unreadable" };
   }
 
+  const cacheWrite1hTokens = countOf(asObject(usage.cache_creation)?.ephemeral_1h_input_tokens);
   const requestId = typeof record.requestId === "string" ? record.requestId : "";
   return {
     kind: "row",
@@ -97,6 +104,7 @@ function parseLine(text: string): ParsedLine {
       outputTokens: countOf(usage.output_tokens),
       cacheReadTokens: countOf(usage.cache_read_input_tokens),
       cacheWriteTokens: countOf(usage.cache_creation_input_tokens),
+      ...(cacheWrite1hTokens === 0 ? {} : { cacheWrite1hTokens }),
       reasoningTokens: 0,
       reportedCostUsd: null,
       startedByChorus: false,

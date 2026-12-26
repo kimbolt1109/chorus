@@ -15,6 +15,8 @@ export interface TokenCounts {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The part of `cacheWrite` kept for one hour. */
+  cacheWrite1h?: number;
   reasoning: number;
 }
 
@@ -44,7 +46,7 @@ export function valueStep(
         (counts.input * price.inputPerMillion +
           counts.output * price.outputPerMillion +
           counts.cacheRead * price.cachedInputPerMillion +
-          counts.cacheWrite * (price.cacheWritePerMillion ?? price.inputPerMillion)) /
+          cacheWriteCost(counts, price, Object.hasOwn(customPrices, model))) /
         1_000_000;
     } else if (totalTokens > 0) {
       unpriced.add(model);
@@ -59,4 +61,19 @@ export function valueStep(
     totalTokens,
     valueUsd,
   };
+}
+
+/**
+ * Anthropic charges twice the input price to keep a cache write for one hour, where the table holds
+ * the five-minute rate. A price the owner typed in names one cache-write rate, and it is used as is.
+ */
+const ONE_HOUR_WRITE_FACTOR = 2;
+
+function cacheWriteCost(counts: TokenCounts, price: ModelPrice, isOwnPrice: boolean): number {
+  const oneHour = isOwnPrice ? 0 : Math.min(counts.cacheWrite1h ?? 0, counts.cacheWrite);
+  const fiveMinutes = counts.cacheWrite - oneHour;
+  return (
+    fiveMinutes * (price.cacheWritePerMillion ?? price.inputPerMillion) +
+    oneHour * price.inputPerMillion * ONE_HOUR_WRITE_FACTOR
+  );
 }
