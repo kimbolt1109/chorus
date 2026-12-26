@@ -22,7 +22,7 @@ import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
 import { claudeFailure, redactDiagnostic, resultFailure } from "./claudeFailure.js";
 import { ClaudeItems } from "./claudeItems.js";
 import { CLAUDE_CAPABILITIES, permissionMode } from "./claudeLaunch.js";
-import { ClaudeRequests } from "./claudeRequests.js";
+import { ClaudeRequests, ownTools } from "./claudeRequests.js";
 import { ClaudeTurns, countBackgroundAgents, type ClaudeTerminal } from "./claudeTurns.js";
 import { liveQuota, usageTime } from "./claudeUsage.js";
 import { wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
@@ -77,7 +77,10 @@ export class ClaudeSession implements ProviderSession {
       (frame) => this.connection.send(frame),
       (event) => this.queue.push(event),
       deps.clock,
-      { sessionGrantsOnly: options.sessionGrantsOnly },
+      {
+        sessionGrantsOnly: options.sessionGrantsOnly,
+        allowedTools: ownTools(options.mcpServers),
+      },
     );
     void this.connection.closed.then((failure) => this.processExited(failure));
   }
