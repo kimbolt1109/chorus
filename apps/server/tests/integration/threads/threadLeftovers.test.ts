@@ -4,7 +4,13 @@ import { join } from "node:path";
 import type { Thread } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createRepo, removeTempDirs, repoAt, type TempRepo } from "@tests/support/gitRepo.js";
+import {
+  createNestedRepo,
+  createRepo,
+  removeTempDirs,
+  repoAt,
+  type TempRepo,
+} from "@tests/support/gitRepo.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
@@ -96,6 +102,19 @@ describe("what a deleted thread leaves behind", () => {
     expect(readdirSync(pathOf(thread))).toEqual(before);
     expect(checkpoints()).toEqual([]);
   });
+
+  it.each(["normal", "no"])(
+    "keeps a worktree that holds another repository when git's showUntrackedFiles is %s",
+    async (setting) => {
+      repo.git("config", "status.showUntrackedFiles", setting);
+      const thread = await threadWithTurn();
+      const nested = createNestedRepo(repoAt(pathOf(thread)), "tool");
+
+      const { keptWorktree } = await rig.threads.delete({ threadId: thread.id });
+      expect(keptWorktree?.path).toBe(pathOf(thread));
+      expect(nested.git("log", "--format=%s")).toBe("nested initial");
+    },
+  );
 
   it("keeps a worktree whose commits are on no branch, and one that is locked", async () => {
     const [detached, locked] = [await threadWithTurn(), await threadWithTurn()];

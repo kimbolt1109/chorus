@@ -11,6 +11,8 @@ import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { parseWorktreeList } from "@/infrastructure/git-parsing/worktreeParser.js";
 
 const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
+/** Git asks its own status before it removes a worktree, and the owner's settings can hide new files there. */
+const SHOW_NEW_FILES = ["-c", "status.showUntrackedFiles=normal"];
 
 /**
  * Adds a worktree on a new branch cut from `baseRef`. The branch tracks nothing, even when the base
@@ -65,7 +67,7 @@ export async function removeCleanWorktree(
 ): Promise<void> {
   const target = resolve(repoCwd, path);
   try {
-    await git.run(["worktree", "remove", "--", target], { cwd: repoCwd });
+    await git.run([...SHOW_NEW_FILES, "worktree", "remove", "--", target], { cwd: repoCwd });
   } catch (error) {
     // Git checks everything before it deletes anything, and `.git` goes with the rest. Without it,
     // git had begun, and what is left is a folder that something still held open.
