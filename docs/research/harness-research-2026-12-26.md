@@ -202,12 +202,12 @@ These are my own calculations, not findings from a source.
 
 | Finding                                   | Change in Uriel                                                    | Status            |
 | ----------------------------------------- | ------------------------------------------------------------------ | ----------------- |
-| Bound what is captured and parsed         | streaming transcript scanner; linear, capped command output        | done, round 1     |
+| Bound what is captured and parsed         | streaming scanner; capped output; history read by rows             | done, rounds 1, 2 |
 | A judge that did not write the work       | reviewers load no settings a worker wrote; one pass rule           | done, round 1     |
 | Verify, do not trust a claim of success   | checks restored and never committed; failed attempts are scored    | done, round 1     |
 | Judges need context                       | council judges, follow-up chair and repairs keep what was said     | done, round 1     |
-| Judge on executed evidence; baseline red  | check per candidate, check once on the base commit                 | round 2, planned  |
-| Stall detection; verdict integrity        | idle guard; ballots as permutations                                | round 2, planned  |
+| Judge on executed evidence; baseline red  | check per candidate, compared with each task's branch point        | done, round 2     |
+| Stall detection; verdict integrity        | idle guard; ballots as permutations; a pass shows its checks       | done, round 2     |
 | Constraints survive compaction and hops   | pin constraints outside lossy context                              | round 3, planned  |
 | Verify every merge; bound council cost    | merge gate; cost caps                                              | round 3, planned  |
 
@@ -219,6 +219,12 @@ The full plan, with acceptance checks and commit ids, is in
 - Transcript scanner over 1.2 GB: peak resident memory fell from 1556 MB to 202 MB and the scan went
   from 91 s to 50 s.
 - A 32 MB line of command output: 4879 ms to 25 ms. 20,000 appends at a 256K tail: 2571 ms to 6 ms.
+- The usage summary over 111,000 rows: peak heap growth in a fresh process fell from about 200 MB to
+  26 MB with the same totals, and it takes about a quarter longer (2.3 s to 2.9 s).
+- An OpenCode history of 105,000 rows: peak resident memory fell from about 475 MB to 150 MB, 3.5 s
+  to 2.5 s.
+- A 41,000-character streamed thought: characters written to the database fell from 41 million to
+  110,000.
 
 ## Where sources disagree
 
