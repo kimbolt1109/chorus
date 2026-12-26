@@ -74,6 +74,7 @@
 .todo,
 .subagent {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding: 6px;
   border-radius: var(--radius-control);
   background: var(--paper-2);
