@@ -1,9 +1,10 @@
 import type { TurnItem } from "@chorus/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/ui/controls/Button";
 import { Spinner } from "@/ui/display/Spinner";
 
+import { useFollowStream } from "./useFollowStream";
 import { useLiveOutput } from "./useLiveOutput";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
 import { relativeToRoot } from "./workspacePaths";
@@ -46,6 +47,11 @@ export function CommandCard({
   const displayedOutput = running
     ? (liveOutput ?? item.outputPreview ?? "")
     : (item.outputPreview ?? liveOutput ?? "");
+
+  const follow = useFollowStream();
+  useLayoutEffect(() => {
+    if (running) follow();
+  }, [follow, running, displayedOutput]);
 
   useEffect(() => {
     const element = outRef.current;
