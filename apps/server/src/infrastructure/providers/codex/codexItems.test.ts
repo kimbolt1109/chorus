@@ -1,7 +1,7 @@
 import type { AdapterEvent } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { CodexItems, commandText, contentPreview, itemSnapshot } from "./codexItems.js";
+import { CodexItems, commandText, itemSnapshot } from "./codexItems.js";
 import { patchChanges } from "./codexPatch.js";
 
 describe("Codex item conversion", () => {
@@ -60,13 +60,22 @@ describe("Codex item conversion", () => {
     expect(itemSnapshot({ type: "futureItem", id: "future" }, true)).toBeUndefined();
   });
 
-  it("keeps tool payloads intact within the preview limit", () => {
+  it("keeps tool payloads intact within the preview limit and marks a longer one", () => {
+    const call = { type: "dynamicToolCall", id: "call", tool: "lookup" };
     const payload = {
       name: "test",
       data: [{ refreshToken: "demo-token", Authorization: "Bearer demo-auth" }],
     };
-    expect(contentPreview(payload)).toBe(JSON.stringify(payload));
-    expect(contentPreview("x".repeat(18_000))).toHaveLength(16_384);
+    const short = itemSnapshot({ ...call, arguments: payload, result: payload }, true);
+    expect(short).toMatchObject({
+      inputPreview: JSON.stringify(payload),
+      resultPreview: JSON.stringify(payload),
+    });
+    expect(short).not.toHaveProperty("resultTruncated");
+    expect(itemSnapshot({ ...call, result: `start${"x".repeat(18_000)}` }, true)).toMatchObject({
+      resultPreview: `start${"x".repeat(16_379)}`,
+      resultTruncated: true,
+    });
   });
 
   it("streams each raw command chunk immediately and retains the full preview for short output", () => {

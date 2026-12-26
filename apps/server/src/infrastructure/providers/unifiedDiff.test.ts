@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DIFF_MAX, renderDiff, type DiffHunk } from "./unifiedDiff.js";
+import { DIFF_MAX, limitDiff, renderDiff, type DiffHunk } from "./unifiedDiff.js";
 
 const HEADER = "--- a/x\n+++ b/x\n";
 
@@ -76,5 +76,36 @@ describe("renderDiff", () => {
     expect(diff.length).toBeLessThanOrEqual(DIFF_MAX);
     expect(diff).toMatch(/^-a+… \([\d,]+ more characters\)$/m);
     expect(diff).toMatch(/^\+b+… \([\d,]+ more characters\)$/m);
+  });
+});
+
+describe("limitDiff", () => {
+  it("returns a diff that fits unchanged", () => {
+    const diff = `${HEADER}@@ -1 +1 @@\n-a\n+b\n`;
+    expect(limitDiff(diff)).toEqual({ diff, truncated: false });
+  });
+
+  it("cuts a diff that comes as text the same way as one built from hunks", () => {
+    const hunks = [
+      hunk(1, 1, ["-early", "+first"]),
+      hunk(10, 10, [...repeated("-", 20_000), ...repeated("+", 20_000)]),
+      hunk(40_000, 40_000, [" x", "+last", "\\ No newline at end of file"]),
+    ];
+    const text =
+      HEADER +
+      hunks
+        .map(
+          ({ oldStart, oldLines, newStart, newLines, lines }) =>
+            `@@ -${oldStart},${oldLines} +${newStart},${newLines} @@ function name()\n${lines.join("\n")}\n`,
+        )
+        .join("");
+    expect(limitDiff(text)).toEqual(renderDiff(HEADER, hunks));
+  });
+
+  it("keeps the start of a text that has no hunks", () => {
+    const { diff, truncated } = limitDiff(`begin ${"x".repeat(DIFF_MAX)}`);
+    expect(truncated).toBe(true);
+    expect(diff).toHaveLength(DIFF_MAX);
+    expect(diff.startsWith("begin x")).toBe(true);
   });
 });

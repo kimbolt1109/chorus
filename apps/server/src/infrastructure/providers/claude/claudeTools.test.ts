@@ -101,6 +101,55 @@ describe("Claude tool mapping", () => {
     ).toBe("declined");
   });
 
+  it("keeps the start of a long read, the end of a long command, and marks both as cut", () => {
+    const text = `first line\n${"x".repeat(20_000)}\nlast line`;
+    const read = openTool({ id: "r", name: "Read", input: { file_path: "a.ts" } }, undefined);
+    const shell = openTool({ id: "c", name: "Bash", input: { command: "cat a.ts" } }, undefined);
+    if (read === undefined || shell === undefined) throw new Error("Expected two items");
+    expect(finishTool(read, { content: text }, undefined, "completed")).toMatchObject({
+      resultPreview: text.slice(0, 16_384),
+      resultTruncated: true,
+    });
+    expect(finishTool(shell, { content: text }, undefined, "completed")).toMatchObject({
+      outputPreview: text.slice(-16_384),
+      outputTruncated: true,
+    });
+    expect(finishTool(read, { content: "all" }, undefined, "completed")).not.toHaveProperty(
+      "resultTruncated",
+    );
+  });
+
+  it.each([
+    ["create", { type: "create", content: "line of text\n".repeat(80_000) }],
+    [
+      "update",
+      {
+        type: "update",
+        structuredPatch: [
+          {
+            oldStart: 1,
+            oldLines: 40_000,
+            newStart: 1,
+            newLines: 40_000,
+            lines: [
+              ...Array.from({ length: 40_000 }, () => "-an old line"),
+              ...Array.from({ length: 40_000 }, () => "+a new line"),
+            ],
+          },
+        ],
+      },
+    ],
+  ])("limits the diff of a very large %s", (_kind, payload) => {
+    const write = openTool({ id: "w", name: "Write", input: { file_path: "b.txt" } }, undefined);
+    if (write === undefined) throw new Error("Expected a file item");
+    const done = finishTool(write, {}, { filePath: "b.txt", ...payload }, "completed");
+    const change = done.type === "file_change" ? done.changes[0] : undefined;
+    expect(change?.diffTruncated).toBe(true);
+    expect(change?.diff?.length).toBeLessThanOrEqual(200_000);
+    expect(change?.diff).toMatch(/^\+(line of text|a new line)$/m);
+    expect(change?.diff).toMatch(/ added lines left out\n/);
+  });
+
   it("preserves source text in a file diff and data in a tool input preview", () => {
     const code = "interface Login { password: string; }";
     const write = openTool(

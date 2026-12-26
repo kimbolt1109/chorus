@@ -2,6 +2,13 @@ import type { ItemStatus, TurnItem } from "@chorus/core";
 
 import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
 import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
+import {
+  previewEnd,
+  previewStart,
+  PREVIEW_MAX,
+  resultFields,
+  valueText,
+} from "@/infrastructure/providers/toolPreviews.js";
 
 /** What a flavor extracts from a tool call beyond the ACP standard fields. */
 export interface ToolCallFacts {
@@ -23,8 +30,6 @@ interface FileDiff {
   oldText: string | null;
   newText: string;
 }
-
-const PREVIEW_MAX = 16_384;
 
 export function mergeToolCall(
   previous: ToolCallRecord | undefined,
@@ -147,27 +152,20 @@ export function contentText(content: unknown[] | undefined): string {
   return parts.join("");
 }
 
-export function previewOf(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const text = typeof value === "string" ? value : safeStringify(value);
-  return text === undefined ? undefined : text.slice(0, PREVIEW_MAX);
-}
-
 function commandItem(
   record: ToolCallRecord,
   facts: ToolCallFacts,
   base: { id: string; status: ItemStatus },
 ): TurnItem {
   const output = facts.output ?? contentText(record.content);
-  const truncated = output.length > PREVIEW_MAX;
   const item: TurnItem = {
     ...base,
     type: "command",
     command: facts.command ?? record.title ?? facts.toolName,
-    outputTruncated: truncated,
+    outputTruncated: output.length > PREVIEW_MAX,
   };
   if (facts.exitCode !== undefined) item.exitCode = facts.exitCode;
-  if (output !== "") item.outputPreview = truncated ? output.slice(-PREVIEW_MAX) : output;
+  if (output !== "") item.outputPreview = previewEnd(output);
   return item;
 }
 
@@ -212,20 +210,10 @@ function genericToolItem(
     kind,
     title: record.title ?? facts.toolName,
   };
-  const input = previewOf(facts.input ?? record.rawInput);
-  if (input !== undefined) item.inputPreview = input;
+  const input = valueText(facts.input ?? record.rawInput);
+  if (input !== undefined) item.inputPreview = previewStart(input);
   const output = facts.output ?? contentText(record.content);
-  const result = output !== "" ? output.slice(0, PREVIEW_MAX) : previewOf(record.rawOutput);
-  if (result !== undefined) item.resultPreview = result;
-  return item;
-}
-
-function safeStringify(value: unknown): string | undefined {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return undefined;
-  }
+  return { ...item, ...resultFields(output !== "" ? output : valueText(record.rawOutput)) };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

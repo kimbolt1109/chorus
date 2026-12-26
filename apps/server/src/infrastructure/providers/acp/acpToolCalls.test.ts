@@ -8,7 +8,6 @@ import {
   locationPaths,
   mergeToolCall,
   normalizeToolPath,
-  previewOf,
   readExitCode,
   toolCallItem,
   toolCallStatus,
@@ -202,6 +201,18 @@ describe("toolCallItem", () => {
     });
   });
 
+  it("keeps the start of a long result and marks it as cut", () => {
+    const text = `first line\n${"x".repeat(20_000)}`;
+    const content = [{ type: "content", content: { type: "text", text } }];
+    for (const result of [{ content }, { rawOutput: text }]) {
+      const call = record({ kind: "read", status: "completed", ...result });
+      expect(toolCallItem(call, genericToolFacts(call))).toMatchObject({
+        resultPreview: text.slice(0, 16_384),
+        resultTruncated: true,
+      });
+    }
+  });
+
   it("uses a flavor's isMcp flag to report an mcp tool", () => {
     const call = record({ kind: "execute", title: "MCP Tool report" });
     const facts = { ...genericToolFacts(call), isMcp: true, toolName: "report" };
@@ -247,15 +258,7 @@ describe("paths and diffs", () => {
   });
 });
 
-describe("previewOf and mergeToolCall", () => {
-  it("previews strings whole, objects as JSON and nothing as undefined", () => {
-    expect(previewOf("text")).toBe("text");
-    expect(previewOf({ a: 1 })).toBe('{"a":1}');
-    expect(previewOf(undefined)).toBeUndefined();
-    expect(previewOf(null)).toBeUndefined();
-    expect(previewOf(10n)).toBeUndefined();
-  });
-
+describe("mergeToolCall", () => {
   it("lets a later update override fields of the earlier call but keep the rest", () => {
     const merged = mergeToolCall(
       record({ kind: "execute", status: "in_progress", title: "ls" }),

@@ -2,11 +2,17 @@ import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
 import { unwrapShellCommand } from "@/infrastructure/providers/shellCommand.js";
+import {
+  previewEnd,
+  previewStart,
+  PREVIEW_MAX,
+  resultFields,
+  valueText,
+} from "@/infrastructure/providers/toolPreviews.js";
 
 import { patchChanges } from "./codexPatch.js";
 
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" | "todo_list" }>;
-const PREVIEW_LIMIT = 16_384;
 
 // ThreadItem is an open tagged union. Only fields used by Chorus are interpreted.
 const itemFrame = z.looseObject({
@@ -30,11 +36,6 @@ export function commandText(command: unknown, actions: unknown): string {
   if (text) return unwrapShellCommand(text);
   const parsed = z.array(z.object({ command: z.string() })).safeParse(actions);
   return parsed.data?.map(({ command }) => command).join("\n") || "Codex command";
-}
-
-export function contentPreview(value: unknown): string | undefined {
-  if (value == null) return undefined;
-  return (typeof value === "string" ? value : JSON.stringify(value))?.slice(0, PREVIEW_LIMIT);
 }
 
 function statusOf(status: string | undefined, completed: boolean): ItemStatus {
@@ -139,9 +140,7 @@ export function itemSnapshot(
         exitCode: z.number().int().safeParse(item.exitCode).data ?? command?.exitCode,
         outputPreview: output?.tail ?? command?.outputPreview,
         outputTruncated:
-          output === undefined
-            ? (command?.outputTruncated ?? false)
-            : output.length > PREVIEW_LIMIT,
+          output === undefined ? (command?.outputTruncated ?? false) : output.length > PREVIEW_MAX,
       };
     }
     case "fileChange": {
@@ -156,6 +155,7 @@ export function itemSnapshot(
       const tool = string(item.tool) ?? string(item.name) ?? item.type;
       const server = string(item.server);
       const toolName = server === undefined ? tool : `${server}/${tool}`;
+      const input = valueText(item.arguments ?? item.query ?? item.path);
       return {
         id,
         type: "tool_call",
@@ -163,10 +163,8 @@ export function itemSnapshot(
         kind,
         toolName,
         title: kind === "web_search" ? "Web search" : toolName,
-        inputPreview: contentPreview(item.arguments ?? item.query ?? item.path),
-        resultPreview: contentPreview(
-          item.result ?? item.output ?? item.contentItems ?? item.error,
-        ),
+        inputPreview: input === undefined ? undefined : previewStart(input),
+        ...resultFields(valueText(item.result ?? item.output ?? item.contentItems ?? item.error)),
       };
     }
   }
@@ -178,19 +176,12 @@ interface CommandOutput {
   length: number;
 }
 
-/** The end of `text` as its own string, so a long aggregate is not kept alive behind a slice. */
-function previewTail(text: string): string {
-  return text.length <= PREVIEW_LIMIT
-    ? text
-    : Buffer.from(text.slice(-PREVIEW_LIMIT), "utf16le").toString("utf16le");
-}
-
 function commandOutput(
   aggregate: string | undefined,
   accumulated: CommandOutput | undefined,
 ): CommandOutput | undefined {
   return aggregate !== undefined && aggregate.length >= (accumulated?.length ?? 0)
-    ? { tail: previewTail(aggregate), length: aggregate.length }
+    ? { tail: previewEnd(aggregate), length: aggregate.length }
     : accumulated;
 }
 
@@ -320,13 +311,13 @@ export class CodexItems {
     if (!isCommand) return true;
     const previous = this.output.get(id);
     const length = (previous?.length ?? 0) + delta.length;
-    this.output.set(id, { tail: ((previous?.tail ?? "") + delta).slice(-PREVIEW_LIMIT), length });
+    this.output.set(id, { tail: previewEnd((previous?.tail ?? "") + delta), length });
     const item = this.items.get(id);
     if (item?.type === "command") {
       this.put({
         ...item,
-        outputPreview: ((item.outputPreview ?? "") + delta).slice(-PREVIEW_LIMIT),
-        outputTruncated: length > PREVIEW_LIMIT,
+        outputPreview: previewEnd((item.outputPreview ?? "") + delta),
+        outputTruncated: length > PREVIEW_MAX,
       });
     }
     return true;

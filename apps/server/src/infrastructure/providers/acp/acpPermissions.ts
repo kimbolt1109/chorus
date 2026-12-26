@@ -12,10 +12,10 @@ import type {
 import {
   diffEntries,
   locationPaths,
-  previewOf,
   type ToolCallFacts,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
 import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
+import { valueText } from "@/infrastructure/providers/toolPreviews.js";
 
 export type ApprovalRequest = Extract<RuntimeRequest, { kind: "approval" }>;
 
@@ -134,6 +134,6 @@ function detailOf(record: ToolCallRecord, facts: ToolCallFacts): string {
   if (facts.command !== undefined) return facts.command;
   const paths = locationPaths(record);
   if (paths.length > 0) return paths.join("\n").slice(0, DETAIL_MAX);
-  const input = previewOf(facts.input ?? record.rawInput);
+  const input = valueText(facts.input ?? record.rawInput);
   return (input ?? record.title ?? facts.toolName).slice(0, DETAIL_MAX);
 }

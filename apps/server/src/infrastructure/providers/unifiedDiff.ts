@@ -25,6 +25,7 @@ interface Run {
 }
 
 export const DIFF_MAX = 200_000;
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const SMALLEST_SHARE = 400;
 /** Enough for the two `@@` lines a cut run can need. */
 const HEADER_ROOM = 150;
@@ -47,6 +48,27 @@ export function renderDiff(
   return whole.length <= room
     ? { diff: header + whole, truncated: false }
     : { diff: header + cutHunks(hunks, note, room), truncated: true };
+}
+
+/** The same limit for a diff that arrives as text. */
+export function limitDiff(diff: string): BoundedDiff {
+  if (diff.length <= DIFF_MAX) return { diff, truncated: false };
+  const header: string[] = [];
+  const hunks: (DiffHunk & { lines: string[] })[] = [];
+  for (const line of diff.replace(/\n$/, "").split("\n")) {
+    const match = HUNK_HEADER.exec(line);
+    if (match !== null) {
+      const [oldStart = 0, oldLines = 1, newStart = 0, newLines = 1] = match
+        .slice(1)
+        .map((part: string | undefined) => (part === undefined ? undefined : Number(part)));
+      hunks.push({ oldStart, oldLines, newStart, newLines, lines: [] });
+    } else {
+      (hunks.at(-1)?.lines ?? header).push(line);
+    }
+  }
+  return hunks.length === 0
+    ? { diff: Buffer.from(diff.slice(0, DIFF_MAX)).toString(), truncated: true }
+    : renderDiff(header.map((line) => `${line}\n`).join(""), hunks);
 }
 
 function hunkText(hunk: DiffHunk, note: string): string {

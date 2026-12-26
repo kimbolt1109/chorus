@@ -1,8 +1,18 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
-import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
+import {
+  previewEnd,
+  previewStart,
+  PREVIEW_MAX,
+  resultFields,
+} from "@/infrastructure/providers/toolPreviews.js";
+import {
+  renderDiff,
+  type BoundedDiff,
+  type DiffHunk,
+} from "@/infrastructure/providers/unifiedDiff.js";
 
-const PREVIEW_LIMIT = 16_384;
+import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const TOOL_KINDS: Record<string, "read" | "search" | "fetch" | "web_search"> = {
   Read: "read",
@@ -91,7 +101,7 @@ export function openTool(
             : "other",
         toolName: name,
         title: description ?? name,
-        inputPreview: textPreview(input).slice(0, PREVIEW_LIMIT),
+        inputPreview: previewStart(textPreview(input)),
       };
   }
 }
@@ -127,8 +137,8 @@ export function finishTool(
             ? 0
             : undefined
           : Number(reportedCode),
-      outputPreview: preview === "" ? undefined : preview.slice(-PREVIEW_LIMIT),
-      outputTruncated: preview.length > PREVIEW_LIMIT,
+      outputPreview: preview === "" ? undefined : previewEnd(preview),
+      outputTruncated: preview.length > PREVIEW_MAX,
     };
   }
   if (item.type === "file_change" && status === "completed" && structured !== undefined) {
@@ -142,47 +152,53 @@ export function finishTool(
           : {
               ...change,
               kind: structured.type === "create" ? "add" : change.kind,
-              diff: unifiedDiff(change.path, structured),
+              ...editDiff(change.path, structured),
             },
       ),
     };
   }
   if (item.type === "tool_call") {
-    return { ...item, status, resultPreview: text.slice(-PREVIEW_LIMIT) || undefined };
+    return { ...item, status, ...resultFields(text) };
   }
   return { ...item, status };
 }
 
-function unifiedDiff(path: string, result: WireObject): string | undefined {
-  const patch = wireObjects(result.structuredPatch).flatMap((hunk) => {
+function editDiff(path: string, result: WireObject): { diff?: string; diffTruncated?: boolean } {
+  const bounded = patchDiff(path, result) ?? createdDiff(path, result);
+  if (bounded === undefined) return {};
+  return { diff: bounded.diff, ...(bounded.truncated ? { diffTruncated: true } : {}) };
+}
+
+function patchDiff(path: string, result: WireObject): BoundedDiff | undefined {
+  const hunks = wireObjects(result.structuredPatch).flatMap<DiffHunk>((hunk) => {
     const { oldStart, oldLines, newStart, newLines, lines } = hunk;
-    if (
-      ![oldStart, oldLines, newStart, newLines].every(
-        (field) => typeof field === "number" && Number.isSafeInteger(field),
-      ) ||
-      !Array.isArray(lines) ||
-      lines.some((line) => typeof line !== "string")
-    )
-      return [];
-    return [
-      "@@ -" + oldStart + "," + oldLines + " +" + newStart + "," + newLines + " @@",
-      ...lines,
-    ];
+    return isLineNumber(oldStart) &&
+      isLineNumber(oldLines) &&
+      isLineNumber(newStart) &&
+      isLineNumber(newLines) &&
+      Array.isArray(lines) &&
+      lines.every((line) => typeof line === "string")
+      ? [{ oldStart, oldLines, newStart, newLines, lines }]
+      : [];
   });
-  if (patch.length > 0) return ["--- " + path, "+++ " + path, ...patch].join("\n") + "\n";
+  return hunks.length === 0 ? undefined : renderDiff(`--- ${path}\n+++ ${path}\n`, hunks);
+}
+
+function createdDiff(path: string, result: WireObject): BoundedDiff | undefined {
   if (result.type !== "create" || typeof result.content !== "string" || result.content === "")
     return undefined;
   const content = result.content.split("\n");
   const hasNewline = content.at(-1) === "";
   if (hasNewline) content.pop();
-  const lines = [
-    "--- /dev/null",
-    "+++ " + path,
-    "@@ -0,0 +1," + content.length + " @@",
-    ...content.map((line) => "+" + line),
-  ];
+  const lines = content.map((line) => "+" + line);
   if (!hasNewline) lines.push("\\ No newline at end of file");
-  return lines.join("\n") + "\n";
+  return renderDiff(`--- /dev/null\n+++ ${path}\n`, [
+    { oldStart: 0, oldLines: 0, newStart: 1, newLines: content.length, lines },
+  ]);
+}
+
+function isLineNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
 }
 
 export function toolResultStatus(
