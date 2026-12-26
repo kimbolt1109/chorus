@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 
-import { commandText } from "./codexItems.js";
+import { commandText, UNNAMED_COMMAND } from "./codexItems.js";
 import { unifiedApprovalDiff } from "./codexPatch.js";
 
 export interface CodexRequest {
@@ -179,10 +179,7 @@ export function mapRequest(
   const changes = item?.type === "file_change" ? item.changes : [];
   const reason = typeof params.reason === "string" ? params.reason : undefined;
   const detail = command
-    ? commandText(
-        params.command ?? (params.commandActions ? null : params.reason),
-        params.commandActions,
-      )
+    ? (commandText(params.command, params.commandActions) ?? (reason || UNNAMED_COMMAND))
     : changes.map(({ path }) => path).join("\n") || reason || "Apply the requested changes";
   return {
     request: {

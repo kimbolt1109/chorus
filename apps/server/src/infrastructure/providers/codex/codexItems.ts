@@ -22,15 +22,18 @@ function string(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** What a command is called when Codex says nothing about it. */
+export const UNNAMED_COMMAND = "Codex command";
+
 /**
  * The whole command. Codex's `actions` are a short form for display that can leave out what
- * follows a pipe, so they are used only when it sends no command.
+ * follows a pipe, so they are used only when it sends no command. Undefined without either.
  */
-export function commandText(command: unknown, actions: unknown): string {
+export function commandText(command: unknown, actions: unknown): string | undefined {
   const text = string(command);
   if (text) return unwrapShellCommand(text);
   const parsed = z.array(z.object({ command: z.string() })).safeParse(actions);
-  return parsed.data?.map(({ command }) => command).join("\n") || "Codex command";
+  return parsed.data?.map(({ command }) => command).join("\n") || undefined;
 }
 
 function statusOf(status: string | undefined, completed: boolean): ItemStatus {
@@ -113,9 +116,7 @@ export function itemSnapshot(
         type: "command",
         status,
         command:
-          item.command == null && item.commandActions == null
-            ? (command?.command ?? "Codex command")
-            : commandText(item.command, item.commandActions),
+          commandText(item.command, item.commandActions) ?? command?.command ?? UNNAMED_COMMAND,
         cwd: string(item.cwd) ?? command?.cwd,
         exitCode: z.number().int().safeParse(item.exitCode).data ?? command?.exitCode,
         outputPreview: output?.tail ?? command?.outputPreview,

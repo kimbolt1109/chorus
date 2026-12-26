@@ -51,13 +51,19 @@ describe("Codex request mapping", () => {
     expect(mapping?.request).toMatchObject({ subject: "command", detail });
   });
 
-  it("shows Codex's reason when it sends no command", () => {
-    const mapping = mapRequest(
-      "item/commandExecution/requestApproval",
-      { command: null, commandActions: null, reason: "Reach example.com" },
-      envelope,
-    );
-    expect(mapping?.request).toMatchObject({ detail: "Reach example.com" });
+  it.each([
+    [{ command: null, commandActions: null, reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: null, commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: "", commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
+    [
+      { command: null, commandActions: [{ type: "read", command: "cat a" }], reason: "Look" },
+      "cat a",
+    ],
+    [{ command: "ls", commandActions: null, reason: "Look" }, "ls"],
+    [{ command: null, commandActions: [], reason: null }, "Codex command"],
+  ])("shows the best text Codex sends for an approval: %j", (params, detail) => {
+    const mapping = mapRequest("item/commandExecution/requestApproval", params, envelope);
+    expect(mapping?.request).toMatchObject({ subject: "command", detail });
   });
 
   it("declines a permissions request with an empty grant and turn scope", () => {

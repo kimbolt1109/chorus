@@ -34,7 +34,26 @@ describe("Codex item conversion", () => {
       ),
     ).toMatchObject({ type: "command", command: "rg -l TODO | xargs rm" });
     expect(commandText(null, actions)).toBe("rg -l TODO");
-    expect(commandText(undefined, undefined)).toBe("Codex command");
+    expect(commandText(undefined, undefined)).toBeUndefined();
+    expect(commandText(null, [])).toBeUndefined();
+  });
+
+  it("keeps the command of an item when an update carries neither command nor actions", () => {
+    const items = new CodexItems(
+      () => undefined,
+      () => "generated",
+    );
+    const update = (method: string, fields: Record<string, unknown>) => {
+      items.update(method, { item: { id: "command", type: "commandExecution", ...fields } });
+      return items.get("command");
+    };
+    expect(update("item/started", { command: null, commandActions: [] })).toMatchObject({
+      command: "Codex command",
+    });
+    update("item/updated", { command: "npm test" });
+    expect(update("item/completed", { command: null, commandActions: [] })).toMatchObject({
+      command: "npm test",
+    });
   });
 
   it("projects tool results and ignores unknown item variants", () => {
