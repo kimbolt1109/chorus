@@ -50,6 +50,9 @@ const meta = (id: string, atMs: number, extra: object = {}) =>
   line("session_meta", { id, cwd: "C:\\work", originator: "codex_cli_rs", ...extra }, atMs);
 const ownSettings = (id: string, atMs: number) =>
   line("event_msg", { type: "thread_settings_applied", thread_id: id }, atMs);
+/** The line Codex writes for each answer of the model, just before the new total. */
+const usageRecord = (id: string, atMs: number) =>
+  line("token_usage_record", { thread_id: id }, atMs);
 const turnContext = (atMs: number) => line("turn_context", { model: "gpt-6.2-sol" }, atMs);
 
 describe("forked Codex sessions in the usage summary (integration)", () => {
@@ -192,11 +195,13 @@ describe("forked Codex sessions in the usage summary (integration)", () => {
       meta(fork, forkedAt, base),
       ownSettings(fork, forkedAt),
       turnContext(forkedAt),
+      usageRecord(fork, forkedAt + 1_000),
       tokenCount(
         { input: 10_000, cached: 6_000, output: 100 },
         { input: 4_000, cached: 2_400, output: 40 },
         forkedAt + 1_000,
       ),
+      usageRecord(fork, forkedAt + 2_000),
       tokenCount(
         { input: 15_000, cached: 9_000, output: 150 },
         { input: 5_000, cached: 3_000, output: 50 },
@@ -213,6 +218,46 @@ describe("forked Codex sessions in the usage summary (integration)", () => {
     await service.rescan();
 
     expect(codexTotals()).toEqual({ tokens: 6_060 + 9_090, sessions: 2 });
+  });
+
+  it("counts a fork whose first turn hit the usage limit by the turns that ran", async () => {
+    const forkedAt = START + HOUR_MS;
+    const [fork = "", waiting = ""] = FORK_IDS;
+    const parentsLast = [
+      { input: 6_000, cached: 3_600, output: 60 },
+      { input: 3_000, cached: 1_800, output: 30 },
+    ] as const;
+    const limitedFork = (id: string) => [
+      meta(id, forkedAt, { forked_from_id: PARENT, history_base: { thread_id: PARENT } }),
+      ownSettings(id, forkedAt),
+      turnContext(forkedAt),
+      tokenCount(...parentsLast, forkedAt + 1_000),
+    ];
+    await writeRollout(PARENT, [
+      meta(PARENT, START),
+      turnContext(START),
+      usageRecord(PARENT, START + 1_000),
+      tokenCount(...parentsLast, START + 1_000),
+    ]);
+    await writeRollout(fork, [
+      ...limitedFork(fork),
+      usageRecord(fork, forkedAt + 5 * HOUR_MS),
+      tokenCount(
+        { input: 11_000, cached: 6_600, output: 110 },
+        { input: 5_000, cached: 3_000, output: 50 },
+        forkedAt + 5 * HOUR_MS,
+      ),
+    ]);
+    await writeRollout(waiting, limitedFork(waiting));
+    writeThreadTotals([
+      { id: PARENT, tokens: 6_060 },
+      { id: fork, tokens: 11_110 },
+      { id: waiting, tokens: 6_060 },
+    ]);
+
+    await service.rescan();
+
+    expect(codexTotals()).toEqual({ tokens: 6_060 + 5_050, sessions: 2 });
   });
 
   it("does not count a fork that has not been used as a session", async () => {

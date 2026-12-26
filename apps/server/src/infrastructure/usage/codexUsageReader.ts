@@ -11,6 +11,7 @@ import { findUnread, listFilesUnder, readLines } from "./jsonlTail.js";
 
 const MARKERS = [
   '"token_count"',
+  '"token_usage_record"',
   '"session_meta"',
   '"turn_context"',
   '"thread_settings_applied"',
@@ -43,6 +44,8 @@ interface CarryState {
   forked: boolean;
   /** Until when the end of the copied lines may still show; null once it did, and without a fork. */
   copyEndsByMs: number | null;
+  /** Whether a fork that refers to its parent has not had an answer from the model yet. */
+  awaitsOwnUse: boolean;
 }
 
 export interface CodexUsageReaderOptions {
@@ -57,6 +60,10 @@ export interface CodexUsageReaderOptions {
  * so the first total holds tokens this file has no lines for; older ones copy the parent's lines
  * into the file and then apply the fork's own settings. Both are kept as `inheritedTokens`. A fork
  * without either sign is counted like any other session: too much rather than too little.
+ *
+ * A turn that ends at the usage limit repeats the last total. In a fork that is the parent's total
+ * with the parent's last turn, so it only counts after a `token_usage_record`, which Codex writes
+ * for each answer of the model.
  */
 export class CodexUsageReader implements ExternalUsageReader {
   readonly source = "codex" as const;
@@ -155,10 +162,15 @@ function applyLine(
         originator: textOf(payload.originator),
         forked,
         copyEndsByMs: forked && startedAt !== null ? startedAt + COPY_WINDOW_MS : null,
+        awaitsOwnUse: forked && asObject(payload.history_base) !== null,
       },
       row: null,
       unreadable: false,
     };
+  }
+
+  if (record.type === "token_usage_record") {
+    return { state: { ...state, awaitsOwnUse: false }, row: null, unreadable: false };
   }
 
   if (record.type === "turn_context") {
@@ -199,7 +211,7 @@ function applyLine(
   const next: CarryState = { ...state, last: current };
   const parent =
     state.forked && state.last === null
-      ? totalBefore(current, asObject(info?.last_token_usage))
+      ? inheritedTotal(state, current, asObject(info?.last_token_usage))
       : null;
   const growth = growthSince(state.last ?? parent, current);
   if (growth === null && parent === null) return { state: next, row: null, unreadable: false };
@@ -239,6 +251,16 @@ function asInherited(row: ExternalUsageRow): ExternalUsageRow {
     inheritedTokens:
       row.inputTokens + row.cacheReadTokens + row.outputTokens + (row.inheritedTokens ?? 0),
   };
+}
+
+/** What a fork's first total took over from its parent, or null when that is nothing or unknown. */
+function inheritedTotal(
+  state: CarryState,
+  current: Totals,
+  lastTurn: Record<string, unknown> | null,
+): Totals | null {
+  if (state.awaitsOwnUse) return isEmpty(current) ? null : current;
+  return totalBefore(current, lastTurn);
 }
 
 /** The running total before the last turn, or null when the turn's size is missing or impossible. */
@@ -303,6 +325,7 @@ function freshState(): CarryState {
     last: null,
     forked: false,
     copyEndsByMs: null,
+    awaitsOwnUse: false,
   };
 }
 
@@ -315,8 +338,8 @@ function parseCarry(carry: string | null): CarryState | null {
     return null;
   }
   const record = asObject(value);
-  // State without `forked` comes from a version that did not look for forks: read the file again.
-  if (typeof record?.forked !== "boolean") return null;
+  // State without these comes from a version that knew less about forks: read the file again.
+  if (typeof record?.forked !== "boolean" || typeof record.awaitsOwnUse !== "boolean") return null;
   const last = record.last === null ? null : asObject(record.last);
   if (record.last !== null && last === null) return null;
   return {
@@ -327,6 +350,7 @@ function parseCarry(carry: string | null): CarryState | null {
     last: last === null ? null : readCarriedTotals(last),
     forked: record.forked,
     copyEndsByMs: typeof record.copyEndsByMs === "number" ? record.copyEndsByMs : null,
+    awaitsOwnUse: record.awaitsOwnUse,
   };
 }
 

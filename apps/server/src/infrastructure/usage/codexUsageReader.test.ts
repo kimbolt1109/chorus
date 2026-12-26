@@ -436,6 +436,9 @@ describe("CodexUsageReader", () => {
           info: { total_token_usage: usageOf(total), last_token_usage: usageOf(last) },
         },
       });
+    /** The line Codex writes for each answer of the model, just before the new total. */
+    const usageRecord = (timestamp: string) =>
+      JSON.stringify({ timestamp, type: "token_usage_record", payload: { thread_id: FORK } });
     const plain = (input: number, cached: number, output: number): Totals => ({
       input,
       cached,
@@ -448,8 +451,22 @@ describe("CodexUsageReader", () => {
       forkMeta({ history_base: { thread_id: PARENT, end_ordinal_exclusive: 32 } }),
       settingsApplied(FORK),
       turnContext(),
+      usageRecord("2026-12-02T09:00:10.000Z"),
       countWithLast(plain(10_000, 6_000, 100), plain(4_000, 2_400, 40), "2026-12-02T09:00:10.000Z"),
+      usageRecord("2026-12-02T09:00:20.000Z"),
       countWithLast(plain(15_000, 9_000, 150), plain(5_000, 3_000, 50), "2026-12-02T09:00:20.000Z"),
+    ];
+
+    // The same, when the fork's first turn hits the usage limit: Codex repeats the parent's last
+    // total and its last turn.
+    const LIMITED_FORK = [
+      ...REFERENCING_FORK.slice(0, 3),
+      countWithLast(plain(6_000, 3_600, 60), plain(3_000, 1_800, 30), "2026-12-02T09:00:05.000Z"),
+    ];
+    const TURN_AFTER_THE_LIMIT = [
+      turnContext(),
+      usageRecord("2026-12-02T14:00:20.000Z"),
+      countWithLast(plain(11_000, 6_600, 110), plain(5_000, 3_000, 50), "2026-12-02T14:00:20.000Z"),
     ];
 
     // The older kind: the parent's lines are copied into the fork's own file.
@@ -485,6 +502,42 @@ describe("CodexUsageReader", () => {
         outputTokens: 50,
       });
       expect(rows[1]?.inheritedTokens).toBeUndefined();
+    });
+
+    it("does not count the parent's last turn again when the first turn hit the limit", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", [
+        ...LIMITED_FORK,
+        ...TURN_AFTER_THE_LIMIT,
+      ]);
+
+      const { rows } = await reader().readFile(path, null);
+
+      const used = rows.map((row) => row.inputTokens + row.cacheReadTokens + row.outputTokens);
+      expect(used).toEqual([0, 5_050]);
+      expect(rows.map((row) => row.inheritedTokens ?? 0)).toEqual([6_060, 0]);
+    });
+
+    it.each([3, 4, 5, 6])(
+      "reads a fork the same in two passes, split after line %i",
+      async (at) => {
+        const lines = [...LIMITED_FORK, ...TURN_AFTER_THE_LIMIT];
+        const path = await writeRollout("sessions/rollout-fork.jsonl", lines.slice(0, at));
+        const first = await reader().readFile(path, null);
+        await appendFile(path, `${lines.slice(at).join("\n")}\n`);
+
+        const second = await reader().readFile(path, first.cursor);
+
+        expect([...first.rows, ...second.rows]).toEqual((await reader().readFile(path, null)).rows);
+      },
+    );
+
+    it("adds nothing for a fork of a session that had used nothing when the limit hit", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", [
+        ...REFERENCING_FORK.slice(0, 3),
+        countWithLast(plain(0, 0, 0), plain(0, 0, 0), "2026-12-02T09:00:05.000Z"),
+      ]);
+
+      expect((await reader().readFile(path, null)).rows).toEqual([]);
     });
 
     it("keeps the lines copied from the parent as inherited, not as use", async () => {
@@ -556,7 +609,10 @@ describe("CodexUsageReader", () => {
       expect(rows[0]).toMatchObject({ inputTokens: 1_000, cacheReadTokens: 1_500 });
     });
 
-    it("reads a file again once when an earlier version counted it without looking for a fork", async () => {
+    it.each([
+      ["without looking for a fork", {}],
+      ["without looking for a limited first turn", { forked: true, copyEndsByMs: null }],
+    ])("reads a file again once when an earlier version counted it %s", async (_what, extra) => {
       const path = await writeRollout("sessions/rollout-fork.jsonl", REFERENCING_FORK);
       const { rows, cursor } = await reader().readFile(path, null);
       const carryBefore = JSON.stringify({
@@ -565,6 +621,7 @@ describe("CodexUsageReader", () => {
         originator: "codex-tui",
         model: "gpt-6.2-sol",
         last: { input: 15_000, cached: 9_000, output: 150, reasoning: 0, cacheWrite: 0 },
+        ...extra,
       });
 
       const again = await reader().readFile(path, { ...cursor, carry: carryBefore });

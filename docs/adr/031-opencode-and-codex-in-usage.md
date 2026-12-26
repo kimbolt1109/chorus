@@ -52,7 +52,10 @@ files Uriel reads.
   (`last_token_usage`); in the older layout, which copies the parent's lines into the fork's file,
   everything before the fork's own `thread_settings_applied` line is the parent's. The parent's part
   is stored as `inherited_tokens`: it is no use, but it covers its share of `tokens_used`, so it
-  does not come back as a total-only amount. Checked with a real fork made by Codex 0.172.0 in an
+  does not come back as a total-only amount. A first turn that ends at the usage limit repeats the
+  parent's total with the parent's last turn. Codex writes a `token_usage_record` line for each
+  answer of the model, so a first total without one before it is the parent's as a whole. Checked
+  with real forks made by Codex 0.172.0 (with and without the limit) and 0.180.0 (without it) in an
   empty home against a loopback stand-in for the API; the older layout is known from Codex's source
   only. Every rollout file is read again once. A fork whose file shows neither sign, or whose file
   Codex has deleted, is still counted with its parent's tokens: too much rather than too little.
