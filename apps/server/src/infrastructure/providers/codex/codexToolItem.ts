@@ -2,8 +2,13 @@ import type { ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
 import { relativeToFolder } from "@/infrastructure/providers/relativePath.js";
-import { previewStart, resultFields } from "@/infrastructure/providers/toolPreviews.js";
-import { mediaMarker, resultText, valueText } from "@/infrastructure/providers/toolResults.js";
+import { previewStart } from "@/infrastructure/providers/toolPreviews.js";
+import {
+  mediaMarker,
+  resultFields,
+  resultText,
+  valueText,
+} from "@/infrastructure/providers/toolResults.js";
 import { mcpTitle, shortLine } from "@/infrastructure/providers/toolTitles.js";
 
 interface WireItem {

@@ -1,7 +1,3 @@
-import type { TurnItem } from "@chorus/core";
-
-type ToolCall = Extract<TurnItem, { type: "tool_call" }>;
-
 /** The longest preview an item may carry. */
 export const PREVIEW_MAX = 16_384;
 
@@ -13,17 +9,6 @@ export function previewStart(text: string, max = PREVIEW_MAX): string {
 /** The end of a text: what a reader wants of a command's output. */
 export function previewEnd(text: string): string {
   return text.length <= PREVIEW_MAX ? text : copied(text.slice(-PREVIEW_MAX));
-}
-
-/** The result fields of a tool row, with a mark when the result is longer than its preview. */
-export function resultFields(
-  text: string | undefined,
-): Pick<ToolCall, "resultPreview" | "resultTruncated"> {
-  if (text === undefined || text === "") return {};
-  return {
-    resultPreview: previewStart(text),
-    ...(text.length > PREVIEW_MAX ? { resultTruncated: true } : {}),
-  };
 }
 
 /**

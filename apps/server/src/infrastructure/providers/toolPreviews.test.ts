@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PREVIEW_MAX, previewEnd, previewStart, resultFields } from "./toolPreviews.js";
+import { PREVIEW_MAX, previewEnd, previewStart } from "./toolPreviews.js";
 
 describe("tool previews", () => {
   it("keeps the start or the end of a long text and leaves a short one alone", () => {
@@ -18,15 +18,5 @@ describe("tool previews", () => {
       expect(() => encodeURIComponent(cut)).not.toThrow();
       expect(cut).toHaveLength(PREVIEW_MAX - 1);
     }
-  });
-
-  it("marks a result only when part of it is left out", () => {
-    expect(resultFields("short")).toEqual({ resultPreview: "short" });
-    expect(resultFields("")).toEqual({});
-    expect(resultFields(undefined)).toEqual({});
-    expect(resultFields("y".repeat(PREVIEW_MAX + 1))).toEqual({
-      resultPreview: "y".repeat(PREVIEW_MAX),
-      resultTruncated: true,
-    });
   });
 });

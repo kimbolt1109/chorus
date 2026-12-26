@@ -2,14 +2,14 @@ import type { ItemStatus, TurnItem } from "@chorus/core";
 
 import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
 import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
-import {
-  previewEnd,
-  previewStart,
-  PREVIEW_MAX,
-  resultFields,
-} from "@/infrastructure/providers/toolPreviews.js";
+import { previewEnd, previewStart, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
 import { mcpTitle, targetTitle } from "@/infrastructure/providers/toolTitles.js";
-import { blockText, failureFields, valueText } from "@/infrastructure/providers/toolResults.js";
+import {
+  blockText,
+  failureFields,
+  resultFields,
+  valueText,
+} from "@/infrastructure/providers/toolResults.js";
 
 type ToolCall = Extract<TurnItem, { type: "tool_call" }>;
 

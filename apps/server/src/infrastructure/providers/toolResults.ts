@@ -1,8 +1,13 @@
 import type { TurnItem } from "@chorus/core";
 
-import { previewStart } from "./toolPreviews.js";
+import { previewStart, PREVIEW_MAX } from "./toolPreviews.js";
+
+type ToolCall = Extract<TurnItem, { type: "tool_call" }>;
 
 const FAILURE_MAX = 4096;
+/** A data URL inside a longer text. Each part is bounded, so a near miss stays cheap. */
+const EMBEDDED_DATA_URL =
+  /data:([\w.+-]{1,64}\/[\w.+-]{1,64})(?:;[\w.+-]{1,64}=[\w.+%-]{1,128}){0,4};base64,([A-Za-z0-9+/]+={0,2})/g;
 /** How the base64 of common image files begins. */
 const IMAGE_STARTS: ReadonlyArray<readonly [string, string]> = [
   ["iVBOR", "image/png"],
@@ -45,6 +50,20 @@ export function mediaMarker(mime: string | undefined, base64: string): string {
         ? `${Math.round(bytes / 1024)} KB`
         : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `[${known}, ${size}]`;
+}
+
+/** The result fields of a tool row, with a mark when the result is longer than its preview. */
+export function resultFields(
+  text: string | undefined,
+): Pick<ToolCall, "resultPreview" | "resultTruncated"> {
+  if (text === undefined || text === "") return {};
+  const shown = text.replace(EMBEDDED_DATA_URL, (_url, mime: string, base64: string) =>
+    mediaMarker(mime, base64),
+  );
+  return {
+    resultPreview: previewStart(shown),
+    ...(shown.length > PREVIEW_MAX ? { resultTruncated: true } : {}),
+  };
 }
 
 /** Why an edit failed, in the CLI's own words. */

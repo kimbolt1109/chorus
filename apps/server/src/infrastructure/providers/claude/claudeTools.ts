@@ -1,12 +1,12 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
+import { previewEnd, previewStart, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
 import {
-  previewEnd,
-  previewStart,
-  PREVIEW_MAX,
+  failureFields,
   resultFields,
-} from "@/infrastructure/providers/toolPreviews.js";
-import { failureFields, resultText, valueText } from "@/infrastructure/providers/toolResults.js";
+  resultText,
+  valueText,
+} from "@/infrastructure/providers/toolResults.js";
 import { mcpTitle, targetTitle } from "@/infrastructure/providers/toolTitles.js";
 import {
   renderDiff,

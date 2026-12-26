@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { failureFields, mediaMarker, resultText, valueText } from "./toolResults.js";
+import { PREVIEW_MAX } from "./toolPreviews.js";
+import { failureFields, mediaMarker, resultFields, resultText, valueText } from "./toolResults.js";
 
 const PNG = `iVBORw0KGgo${"A".repeat(161_100)}`;
 
@@ -77,6 +78,35 @@ describe("tool results", () => {
     expect(resultText([])).toBeUndefined();
     expect(resultText("plain")).toBe("plain");
     expect(resultText({ matched: true })).toBe('{"matched":true}');
+  });
+
+  it("marks a result only when part of it is left out", () => {
+    expect(resultFields("short")).toEqual({ resultPreview: "short" });
+    expect(resultFields("")).toEqual({});
+    expect(resultFields(undefined)).toEqual({});
+    expect(resultFields("y".repeat(PREVIEW_MAX + 1))).toEqual({
+      resultPreview: "y".repeat(PREVIEW_MAX),
+      resultTruncated: true,
+    });
+  });
+
+  it("names an image whose data URL is part of a longer result", () => {
+    const url = `data:image/png;base64,${PNG}`;
+    expect(resultFields(JSON.stringify({ shot: url, ok: true }))).toEqual({
+      resultPreview: '{"shot":"[image/png, 118 KB]","ok":true}',
+    });
+    expect(resultFields(`<img src="${url}"> <img src='${url}'>`)).toEqual({
+      resultPreview: `<img src="[image/png, 118 KB]"> <img src='[image/png, 118 KB]'>`,
+    });
+    const words = "Use data:image/png;base64, then the bytes, or data:image/svg+xml,<svg/>";
+    expect(resultFields(words)).toEqual({ resultPreview: words });
+  });
+
+  it("looks for data URLs in a long result without stalling the server", () => {
+    const text = "data:a/".repeat(50_000) + `data:a/${"a;b=".repeat(50_000)}`;
+    const started = performance.now();
+    expect(resultFields(text).resultTruncated).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it("keeps a failure reason short and leaves out an empty one", () => {
