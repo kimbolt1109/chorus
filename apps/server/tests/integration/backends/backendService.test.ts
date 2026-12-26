@@ -362,6 +362,29 @@ describe("BackendService against temporary home folders", () => {
     expect(second.store.getBackendSelection("claude")?.officialSnapshot).toBeNull();
   });
 
+  it("puts a Switchboard provider Uriel does not know back whole, and keeps its token sealed", async () => {
+    const own = [
+      'model = "kimi-k3"',
+      'model_provider = "switchboard_old"',
+      "",
+      "[model_providers.switchboard_old]",
+      'name = "Old"',
+      `experimental_bearer_token = "${OWNER_KEY}"`,
+      "",
+    ].join("\n");
+    await seedText(".codex/config.toml", own);
+    const first = openService();
+    const saved = await first.service.save({ cli: "codex", draft: draftFor("codex") });
+    await first.service.useEverywhere({ cli: "codex", backendId: saved.id });
+    expect(await readHome(".codex/config.toml")).not.toContain("switchboard_old");
+    expect(first.store.getBackendSelection("codex")?.officialSnapshot).not.toContain(OWNER_KEY);
+    first.store.close();
+
+    await openService().service.useEverywhere({ cli: "codex", backendId: null });
+
+    expect(await readHome(".codex/config.toml")).toBe(own);
+  });
+
   it("keeps an address changed by hand away from the owner's key, and goes back when asked again", async () => {
     const own = {
       model: "opus",

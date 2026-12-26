@@ -67,6 +67,7 @@ export class CodexAdapter implements CliAdapter {
     const raw = await readTextOrNull(this.configPath);
     const updated = applyCodexOfficialAccount(raw, snapshots.codexModel, {
       lines: snapshots.codexLines,
+      providerTables: snapshots.codexProviderTables,
       written,
     });
     await writeTextAtomic(this.configPath, updated, { createInitialBackup: true });
@@ -82,12 +83,17 @@ export class CodexAdapter implements CliAdapter {
       this.configPath,
       (raw) => {
         const result = applyCodexCustomProvider(raw, profile, alreadyInCustomMode);
-        const { capturedOfficialModel: codexModel, capturedOfficialLines: codexLines } = result;
+        const {
+          capturedOfficialModel: codexModel,
+          capturedOfficialLines: codexLines,
+          capturedProviderTables: codexProviderTables,
+        } = result;
         return {
           content: result.content,
           captured: {
             ...(codexModel === undefined ? {} : { codexModel }),
             ...(codexLines === undefined ? {} : { codexLines }),
+            ...(codexProviderTables === undefined ? {} : { codexProviderTables }),
           },
         };
       },

@@ -49,6 +49,9 @@ provider of their own lost it. Where this section and the Decision differ, this 
   `model`, `model_provider` and `model_context_window`. The part that can hold a key is sealed with
   the same Windows vault as the tokens, and it is stored before the settings file changes. If the
   vault cannot seal it, nothing is changed.
+- A switch also takes every `switchboard_*` provider table out of Codex's file. When the owner's
+  `model_provider` names one of them, its tables are saved and put back too, because Codex refuses
+  to load a file that names a provider it does not describe.
 - "Restore previous setup" puts exactly those values back. It replaces the button "Use official
   account", because the previous setup may be the owner's own gateway. A model or context size that
   changed while the backend was in use is replaced too: it was picked for the backend.

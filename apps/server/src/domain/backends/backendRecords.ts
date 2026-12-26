@@ -30,6 +30,7 @@ const SnapshotSchema = z.object({
 const SealedPartSchema = z.object({
   claudeEnv: z.record(z.string(), z.unknown()).optional(),
   codexLines: z.record(z.string(), z.string()).optional(),
+  codexProviderTables: z.string().optional(),
 });
 const StoredSnapshotSchema = SnapshotSchema.extend({ sealed: z.string().optional() });
 
@@ -131,9 +132,11 @@ export async function sealSnapshot(
   snapshot: OfficialAccountSnapshot,
   vault: TokenVault,
 ): Promise<string> {
-  const { claudeEnv, codexLines, ...plain } = snapshot;
+  const { claudeEnv, codexLines, codexProviderTables, ...plain } = snapshot;
   if (claudeEnv === undefined && codexLines === undefined) return JSON.stringify(plain);
-  const sealed = await vault.protect(JSON.stringify({ claudeEnv, codexLines }));
+  const sealed = await vault.protect(
+    JSON.stringify({ claudeEnv, codexLines, codexProviderTables }),
+  );
   return JSON.stringify({ ...plain, sealed });
 }
 

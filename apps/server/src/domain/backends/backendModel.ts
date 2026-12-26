@@ -74,6 +74,8 @@ export interface OfficialAccountSnapshot {
   claudeEnv?: Record<string, unknown>;
   /** Codex's root lines that a backend replaces, word for word. */
   codexLines?: Record<string, string>;
+  /** The tables of the Switchboard provider those lines name, word for word, token included. */
+  codexProviderTables?: string;
 }
 
 /** What a backend put into a tool's settings, to tell it apart from the owner's own values. */

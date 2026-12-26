@@ -21,11 +21,15 @@ export interface CodexPatchResult {
   capturedOfficialModel: string | null | undefined;
   /** The managed root lines the backend replaces; undefined when it replaced another backend. */
   capturedOfficialLines: Record<string, string> | undefined;
+  /** The tables of a Switchboard provider that was in use: the switch takes them out of the file. */
+  capturedProviderTables: string | undefined;
 }
 
 export interface CodexRestore {
   /** The root lines saved before the switch; undefined when only the model was saved, if at all. */
   lines?: Record<string, string> | undefined;
+  /** The tables of the provider those lines name, when the switch took them out. */
+  providerTables?: string | undefined;
   /** The backend in use. Without it every managed value counts as written by the backend. */
   written?: WrittenBackend | null | undefined;
 }
@@ -52,20 +56,25 @@ export function applyCodexCustomProvider(
   }
   const existingModel = readRootString(original, "model");
 
-  let text = setRootKey(removeOwnProviders(original), "model", formatTomlString(profile.modelName));
+  const { kept, cut } = cutOwnProviders(original);
+  let text = setRootKey(kept, "model", formatTomlString(profile.modelName));
   text = setRootKey(text, "model_provider", formatTomlString(providerKey));
   text = setRootKey(
     text,
     "model_context_window",
     profile.maxContextLength === null ? null : String(profile.maxContextLength),
   );
-  text = appendBlock(text, [
-    `[model_providers.${providerKey}]`,
-    `name = ${formatTomlString(profile.name)}`,
-    `base_url = ${formatTomlString(profile.baseUrl)}`,
-    `experimental_bearer_token = ${formatTomlString(profile.authToken)}`,
-    `wire_api = ${formatTomlString(profile.codexWireApi ?? "responses")}`,
-  ]);
+  const eol = lineBreakOf(text);
+  text = appendTables(
+    text,
+    [
+      `[model_providers.${providerKey}]`,
+      `name = ${formatTomlString(profile.name)}`,
+      `base_url = ${formatTomlString(profile.baseUrl)}`,
+      `experimental_bearer_token = ${formatTomlString(profile.authToken)}`,
+      `wire_api = ${formatTomlString(profile.codexWireApi ?? "responses")}${eol}`,
+    ].join(eol),
+  );
 
   return {
     content: checkedChange(original, text, {
@@ -77,6 +86,9 @@ export function applyCodexCustomProvider(
     providerKey,
     capturedOfficialModel: alreadyInCustomMode ? undefined : existingModel,
     capturedOfficialLines: alreadyInCustomMode ? undefined : managedLines(original),
+    capturedProviderTables: alreadyInCustomMode
+      ? undefined
+      : cut.get(readRootString(original, "model_provider") ?? ""),
   };
 }
 
@@ -88,11 +100,12 @@ export function applyCodexCustomProvider(
 export function applyCodexOfficialAccount(
   rawToml: string | null,
   restoreModel: string | null | undefined,
-  { lines, written }: CodexRestore = {},
+  { lines, providerTables, written }: CodexRestore = {},
 ): string {
   const original = rawToml ?? "";
   const onBackend = isCodexOnBackend(original, written);
-  let text = removeOwnProviders(original);
+  let text = cutOwnProviders(original).kept;
+  if (onBackend && providerTables !== undefined) text = appendTables(text, providerTables);
   const wanted: Record<ManagedKey, string | null> = {
     model: readRootString(text, "model"),
     model_provider: readRootString(text, "model_provider"),
@@ -102,7 +115,7 @@ export function applyCodexOfficialAccount(
     const isSaved = lines !== undefined || (key === "model" && restoreModel !== undefined);
     if (!(onBackend && isSaved) && !isWrittenValue(key, wanted[key], written)) continue;
     const line = lines?.[key];
-    if (line !== undefined) {
+    if (line !== undefined && !(key === "model_provider" && namesLostProvider(text, line))) {
       text = setRootLine(text, key, line);
       wanted[key] = readRootString(line, key);
       continue;
@@ -221,31 +234,51 @@ function insertRootLine(text: string, line: string): string {
   return `${before}${gap}${line}${eol}${text.slice(at)}`;
 }
 
-/** Cuts the provider tables Uriel or Switchboard wrote, up to the last key of each. */
-function removeOwnProviders(text: string): string {
-  const statements = readStatements(text);
+/**
+ * Cuts the provider tables Uriel or Switchboard wrote, up to the last key of each. `cut` holds the
+ * text of each provider's tables by its name.
+ */
+function cutOwnProviders(text: string): { kept: string; cut: Map<string, string> } {
+  const cut = new Map<string, string>();
   let kept = "";
   let copied = 0;
-  let cutting = false;
-  for (const statement of statements) {
-    if (statement.kind === "header") cutting = isOwnProvider(statement.path);
-    if (!cutting) continue;
+  let provider: string | null = null;
+  for (const statement of readStatements(text)) {
+    if (statement.kind === "header") provider = ownProviderOf(statement.path);
+    if (provider === null) continue;
     if (statement.kind === "header") {
       kept += text.slice(copied, statement.start).replace(/(^|\n)\r?\n$/, "$1");
+      const before = cut.get(provider);
+      cut.set(provider, before === undefined ? "" : `${before}${lineBreakOf(text)}`);
+      copied = statement.start;
     }
+    cut.set(provider, `${cut.get(provider) ?? ""}${text.slice(copied, statement.end)}`);
     copied = statement.end;
   }
-  return kept + text.slice(copied);
+  return { kept: kept + text.slice(copied), cut };
 }
 
-function isOwnProvider(path: readonly string[]): boolean {
-  return path[0] === "model_providers" && path[1]?.startsWith(OWN_PROVIDER_PREFIX) === true;
+function ownProviderOf(path: readonly string[]): string | null {
+  const name = path[0] === "model_providers" ? path[1] : undefined;
+  return name?.startsWith(OWN_PROVIDER_PREFIX) === true ? name : null;
 }
 
-function appendBlock(text: string, lines: string[]): string {
+/** Codex does not start with a provider it finds nothing about, so such a line stays out. */
+function namesLostProvider(text: string, line: string): boolean {
+  const name = readRootString(line, "model_provider");
+  if (name?.startsWith(OWN_PROVIDER_PREFIX) !== true) return false;
+  let table: string[] = [];
+  return !readStatements(text).some((statement) => {
+    if (statement.kind === "header") table = statement.path;
+    const path = statement.kind === "header" ? table : [...table, ...statement.path];
+    return path[0] === "model_providers" && path[1] === name;
+  });
+}
+
+function appendTables(text: string, tables: string): string {
   const eol = lineBreakOf(text);
   const gap = text === "" ? "" : text.endsWith("\n") ? eol : eol + eol;
-  return `${text}${gap}${lines.join(eol)}${eol}`;
+  return `${text}${gap}${tables}`;
 }
 
 function lineBreakOf(text: string): string {
@@ -268,7 +301,7 @@ function checkedChange(
 function unmanagedText(text: string): string {
   return MANAGED_KEYS.reduce(
     (rest, key) => setRootKey(rest, key, null),
-    removeOwnProviders(text),
+    cutOwnProviders(text).kept,
   ).trimEnd();
 }
 

@@ -288,3 +288,44 @@ name = "Azure"
     expect(isCodexOnBackend('model_provider = "corp"\n', GATEWAY)).toBe(false);
   });
 });
+
+describe("codexConfig leaving a Switchboard provider that Uriel does not know", () => {
+  const TABLES = `[model_providers.switchboard_old]
+name = "Old"
+# the address of the old gateway
+base_url = "https://old.example.test/v1"
+experimental_bearer_token = "tok-old"
+
+[model_providers.switchboard_old.http_headers]
+X-Team = "a"
+`;
+  const ROOT = 'model = "kimi-k3"\nmodel_provider = "switchboard_old"\n\n';
+
+  function thereAndBack(original: string): string {
+    const patched = applyCodexCustomProvider(original, GATEWAY, false);
+    expect(patched.content).not.toContain("tok-old");
+    return applyCodexOfficialAccount(patched.content, patched.capturedOfficialModel, {
+      lines: patched.capturedOfficialLines,
+      providerTables: patched.capturedProviderTables,
+      written: GATEWAY,
+    });
+  }
+
+  it("puts its tables back with the line that names it", () => {
+    const original = `${ROOT}[tui]\ntheme = "dark"\n\n${TABLES}`;
+
+    expect(thereAndBack(original)).toBe(original);
+  });
+
+  it("keeps the rest of the file when the tables stood in the middle", () => {
+    const restored = thereAndBack(`${ROOT}${TABLES}\n[tui]\ntheme = "dark"\n`);
+
+    expect(restored).toBe(`${ROOT}[tui]\ntheme = "dark"\n\n${TABLES}`);
+  });
+
+  it("does not name a provider whose table is nowhere to be found", () => {
+    const restored = thereAndBack(`${ROOT}[tui]\ntheme = "dark"\n`);
+
+    expect(inspectCodexConfig(restored)).toMatchObject({ model: "kimi-k3", modelProvider: null });
+  });
+});
