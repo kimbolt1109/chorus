@@ -237,7 +237,7 @@ describe("file database external usage", () => {
     }
   });
 
-  it("adds the one-hour column to a database without it and lets the previous build work on", () => {
+  it("adds its later columns to a database without them and lets the previous build work on", () => {
     const backend = fileBackend();
     const withRaw = <T>(use: (raw: DatabaseSync) => T): T => {
       const raw = new DatabaseSync(backend.path);
@@ -262,7 +262,7 @@ describe("file database external usage", () => {
       writeAsBefore("before");
 
       const store = backend.open();
-      const split = aRow({ messageKey: "split", cacheWrite1hTokens: 7 });
+      const split = aRow({ messageKey: "split", cacheWrite1hTokens: 7, inheritedTokens: 9 });
       store.upsertExternalUsage([split]);
       expect(store.listExternalUsage(null)).toEqual([aRow({ messageKey: "before" }), split]);
       backend.close(store);

@@ -18,6 +18,11 @@ const ADDED_COLUMNS: readonly AddedColumn[] = [
     column: "cache_write_1h_tokens",
     definition: "INTEGER NOT NULL DEFAULT 0",
   },
+  {
+    table: "external_usage",
+    column: "inherited_tokens",
+    definition: "INTEGER NOT NULL DEFAULT 0",
+  },
 ];
 
 /** Adds the columns this build needs and the database does not have yet. */

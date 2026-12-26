@@ -75,15 +75,18 @@ export function summarizeUsage(input: UsageSummaryInput): UsageSummary {
   for (const row of input.rows) {
     const at = new Date(row.at);
     if (Number.isNaN(at.getTime())) continue;
+    const used = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+    const inherited = row.inheritedTokens ?? 0;
+    if (codexThreads !== null && row.source === "codex") {
+      const known = seenInCodexSessions.get(row.sessionId) ?? 0;
+      seenInCodexSessions.set(row.sessionId, known + used + inherited);
+    }
+    if (used === 0 && inherited > 0) continue;
     noteOldest(oldest, row.source, at);
     if (row.source === "claude_code" && lifetime !== null && input.range === "all") {
       const day = dayOf(at);
       const known = claudeSessionStart.get(row.sessionId);
       if (known === undefined || day < known) claudeSessionStart.set(row.sessionId, day);
-    }
-    if (codexThreads !== null && row.source === "codex") {
-      const total = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
-      seenInCodexSessions.set(row.sessionId, (seenInCodexSessions.get(row.sessionId) ?? 0) + total);
     }
     // Claude Code reads the transcripts again from the day its totals name, so those totals are
     // taken to hold the days before it, whatever the range asked for.

@@ -397,4 +397,181 @@ describe("CodexUsageReader", () => {
     expect(result.rows[0]?.sessionId).toBe("rollout-2026-12-01T09-00-00-abc");
     expect(result.rows[0]?.projectPath).toBeNull();
   });
+
+  describe("a forked session", () => {
+    const PARENT = "cx-parent";
+    const FORK = "cx-fork";
+    const FORKED_AT = "2026-12-02T09:00:00.000Z";
+
+    const forkMeta = (extra: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        timestamp: FORKED_AT,
+        type: "session_meta",
+        payload: {
+          id: FORK,
+          forked_from_id: PARENT,
+          cwd: "C:\\work\\demo",
+          originator: "codex-tui",
+          ...extra,
+        },
+      });
+    const settingsApplied = (threadId: string, timestamp = FORKED_AT) =>
+      JSON.stringify({
+        timestamp,
+        type: "event_msg",
+        payload: { type: "thread_settings_applied", thread_id: threadId, thread_settings: {} },
+      });
+    const usageOf = (totals: Totals) => ({
+      input_tokens: totals.input,
+      cached_input_tokens: totals.cached,
+      output_tokens: totals.output,
+      reasoning_output_tokens: totals.reasoning,
+    });
+    const countWithLast = (total: Totals, last: Totals, timestamp: string) =>
+      JSON.stringify({
+        timestamp,
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { total_token_usage: usageOf(total), last_token_usage: usageOf(last) },
+        },
+      });
+    const plain = (input: number, cached: number, output: number): Totals => ({
+      input,
+      cached,
+      output,
+      reasoning: 0,
+    });
+
+    // What `thread/fork` of codex app-server 0.172.0 wrote, cut down to the fields that are read.
+    const REFERENCING_FORK = [
+      forkMeta({ history_base: { thread_id: PARENT, end_ordinal_exclusive: 32 } }),
+      settingsApplied(FORK),
+      turnContext(),
+      countWithLast(plain(10_000, 6_000, 100), plain(4_000, 2_400, 40), "2026-12-02T09:00:10.000Z"),
+      countWithLast(plain(15_000, 9_000, 150), plain(5_000, 3_000, 50), "2026-12-02T09:00:20.000Z"),
+    ];
+
+    // The older kind: the parent's lines are copied into the fork's own file.
+    const COPIED_LINES = [
+      forkMeta(),
+      sessionMeta("codex-tui", PARENT),
+      settingsApplied(PARENT),
+      turnContext(),
+      tokenCount(FIRST, FORKED_AT),
+      tokenCount(SECOND, FORKED_AT),
+    ];
+    const OWN_COUNT = tokenCount(
+      { input: 2500, cached: 1500, output: 130, reasoning: 40 },
+      "2026-12-02T09:05:00.000Z",
+    );
+
+    it("counts the first turn by its own size when the total goes on from the parent's", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", REFERENCING_FORK);
+
+      const { rows } = await reader().readFile(path, null);
+
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({
+        sessionId: FORK,
+        inputTokens: 1_600,
+        cacheReadTokens: 2_400,
+        outputTokens: 40,
+        inheritedTokens: 6_060,
+      });
+      expect(rows[1]).toMatchObject({
+        inputTokens: 2_000,
+        cacheReadTokens: 3_000,
+        outputTokens: 50,
+      });
+      expect(rows[1]?.inheritedTokens).toBeUndefined();
+    });
+
+    it("keeps the lines copied from the parent as inherited, not as use", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", [
+        ...COPIED_LINES,
+        settingsApplied(FORK),
+        turnContext(),
+        OWN_COUNT,
+      ]);
+
+      const { rows } = await reader().readFile(path, null);
+
+      const used = rows.map((row) => row.inputTokens + row.cacheReadTokens + row.outputTokens);
+      expect(used).toEqual([0, 0, 1_050]);
+      expect(rows.map((row) => row.inheritedTokens ?? 0)).toEqual([1_050, 530, 0]);
+      expect(rows[2]).toMatchObject({ inputTokens: 400, cacheReadTokens: 600, outputTokens: 50 });
+    });
+
+    it("takes the copied lines back when their end only shows on a later pass", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", COPIED_LINES);
+      const first = await reader().readFile(path, null);
+      await appendFile(path, `${[settingsApplied(FORK), OWN_COUNT].join("\n")}\n`);
+
+      const second = await reader().readFile(path, first.cursor);
+
+      expect(second.rows.slice(0, 2).map((row) => row.messageKey)).toEqual(
+        first.rows.map((row) => row.messageKey),
+      );
+      expect(second.rows).toEqual((await reader().readFile(path, null)).rows);
+    });
+
+    it("never takes away the fork's own turns when its settings change later", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", [
+        ...COPIED_LINES,
+        OWN_COUNT,
+        settingsApplied(FORK, "2026-12-02T09:06:00.000Z"),
+      ]);
+
+      const { rows } = await reader().readFile(path, null);
+
+      const used = rows.map((row) => row.inputTokens + row.cacheReadTokens + row.outputTokens);
+      expect(used).toEqual([1_050, 530, 1_050]);
+    });
+
+    it("keeps a quick first turn when the settings change right after it", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", [
+        ...COPIED_LINES,
+        settingsApplied(FORK),
+        tokenCount({ input: 2500, cached: 1500, output: 130, reasoning: 40 }, FORKED_AT),
+        settingsApplied(FORK, "2026-12-02T09:00:04.000Z"),
+      ]);
+
+      const { rows } = await reader().readFile(path, null);
+
+      const used = rows.map((row) => row.inputTokens + row.cacheReadTokens + row.outputTokens);
+      expect(used).toEqual([0, 0, 1_050]);
+    });
+
+    it("counts the whole total when the size of the first turn is not given", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", [
+        forkMeta(),
+        settingsApplied(FORK),
+        OWN_COUNT,
+      ]);
+
+      const { rows } = await reader().readFile(path, null);
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ inputTokens: 1_000, cacheReadTokens: 1_500 });
+    });
+
+    it("reads a file again once when an earlier version counted it without looking for a fork", async () => {
+      const path = await writeRollout("sessions/rollout-fork.jsonl", REFERENCING_FORK);
+      const { rows, cursor } = await reader().readFile(path, null);
+      const carryBefore = JSON.stringify({
+        sessionId: FORK,
+        cwd: "C:\\work\\demo",
+        originator: "codex-tui",
+        model: "gpt-6.2-sol",
+        last: { input: 15_000, cached: 9_000, output: 150, reasoning: 0, cacheWrite: 0 },
+      });
+
+      const again = await reader().readFile(path, { ...cursor, carry: carryBefore });
+      const after = await reader().readFile(path, again.cursor);
+
+      expect(again.rows).toEqual(rows);
+      expect(after.rows).toEqual([]);
+    });
+  });
 });
