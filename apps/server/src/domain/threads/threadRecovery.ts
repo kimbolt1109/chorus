@@ -76,7 +76,10 @@ export function classifyRuntimeFailure(error: unknown, fallbackMessage: string):
   };
 }
 
-export function listAllRunsAscending(store: StoreReader, threadId: string): Run[] {
+export function listAllRunsAscending(
+  store: Pick<StoreReader, "listRuns">,
+  threadId: string,
+): Run[] {
   const collected: Run[] = [];
   let beforeOrdinal: number | undefined;
   for (;;) {

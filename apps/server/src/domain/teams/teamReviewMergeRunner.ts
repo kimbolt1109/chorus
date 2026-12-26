@@ -259,6 +259,7 @@ export class TeamReviewMergeRunner {
               threads: this.deps.threads,
               threadId: thread.id,
               prompt: buildReviewerPrompt({
+                goal: run.goal,
                 task: task.planned,
                 result,
                 baseRef,
@@ -531,6 +532,8 @@ export class TeamReviewMergeRunner {
         threads: this.deps.threads,
         threadId,
         prompt: buildFixPrompt({
+          goal: run.goal,
+          task: task.planned,
           issues,
           round: task.reviewRound,
           maxRounds: run.options.maxReviewRounds,

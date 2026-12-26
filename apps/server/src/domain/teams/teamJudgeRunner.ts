@@ -175,6 +175,7 @@ export class TeamJudgeRunner {
         threads: this.deps.threads,
         threadId: opened.thread.id,
         prompt: buildJudgePrompt({
+          goal: run.goal,
           task: task.planned,
           mode,
           candidates: shown.map((c) => ({

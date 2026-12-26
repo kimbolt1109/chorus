@@ -7,6 +7,7 @@ import { parseTeamBlock, TEAM_BLOCK_SCHEMAS } from "./resultBlocks.js";
 describe("buildReviewerPrompt", () => {
   const reviewedTask = task(1);
   const input = {
+    goal: "Add offline mode to the sync engine",
     task: reviewedTask,
     result: result(),
     baseRef: "abc1234",
@@ -123,7 +124,13 @@ describe("buildReviewerPrompt", () => {
 });
 
 describe("buildFixPrompt", () => {
-  const input = { issues: issues(), round: 1, maxRounds: 3 };
+  const input = {
+    goal: "Add offline mode to the sync engine",
+    task: task(1),
+    issues: issues(),
+    round: 1,
+    maxRounds: 3,
+  };
 
   it("lists the issues from blocker to nit", () => {
     const prompt = buildFixPrompt(input);
@@ -167,6 +174,7 @@ describe("buildFixPrompt", () => {
 });
 
 describe("buildJudgePrompt", () => {
+  const goal = "Add offline mode to the sync engine";
   const judged = task(3, { difficulty: "hardest", topology: "best_of_n", n: 3 });
   const candidates = [
     {
@@ -183,7 +191,7 @@ describe("buildJudgePrompt", () => {
   ];
 
   it("contains the task, every candidate label, result and diff stat", () => {
-    const prompt = buildJudgePrompt({ task: judged, mode: "best_of_n", candidates });
+    const prompt = buildJudgePrompt({ goal, task: judged, mode: "best_of_n", candidates });
     expect(prompt).toContain("task-3");
     expect(prompt).toContain("Task number 3");
     for (const item of judged.acceptance) expect(prompt).toContain(item);
@@ -195,13 +203,13 @@ describe("buildJudgePrompt", () => {
   });
 
   it("asks for the best candidate and optional ideas to graft in best_of_n mode", () => {
-    const prompt = buildJudgePrompt({ task: judged, mode: "best_of_n", candidates });
+    const prompt = buildJudgePrompt({ goal, task: judged, mode: "best_of_n", candidates });
     expect(prompt).toContain("attempted this task separately");
     expect(prompt).toContain("worth adding to the winner");
   });
 
   it("asks for a combined approach in synthesis in debate mode", () => {
-    const prompt = buildJudgePrompt({ task: judged, mode: "debate", candidates });
+    const prompt = buildJudgePrompt({ goal, task: judged, mode: "debate", candidates });
     expect(prompt).toContain("Proposal A");
     expect(prompt).toContain("proposed approaches");
     expect(prompt).toContain("combined approach the implementer must follow");
@@ -210,7 +218,7 @@ describe("buildJudgePrompt", () => {
 
   it("ends with an example judge block that passes the judge schema", () => {
     for (const mode of ["best_of_n", "debate"] as const) {
-      const prompt = buildJudgePrompt({ task: judged, mode, candidates });
+      const prompt = buildJudgePrompt({ goal, task: judged, mode, candidates });
       expect(prompt.endsWith("```")).toBe(true);
       const parsed = parseTeamBlock(prompt, "chorus-judge", TEAM_BLOCK_SCHEMAS["chorus-judge"]);
       expect(parsed.ok && parsed.value.winner).toBe("A");
@@ -231,7 +239,7 @@ describe("buildJudgePrompt", () => {
   ];
 
   it("shows each candidate's diff and Uriel's check result under its own label", () => {
-    const prompt = buildJudgePrompt({ task: judged, mode: "best_of_n", candidates: checked });
+    const prompt = buildJudgePrompt({ goal, task: judged, mode: "best_of_n", candidates: checked });
     const second = prompt.indexOf("Candidate B\n\nSummary:");
     const [a, b] = [prompt.slice(0, second), prompt.slice(second)];
 
@@ -245,6 +253,7 @@ describe("buildJudgePrompt", () => {
 
   it("names only the labels that may win, and leads its example with one of them", () => {
     const prompt = buildJudgePrompt({
+      goal,
       task: judged,
       mode: "best_of_n",
       candidates: checked,
@@ -257,7 +266,7 @@ describe("buildJudgePrompt", () => {
   });
 
   it("says whose check was failing before the task", () => {
-    const input = { task: judged, mode: "best_of_n" as const, candidates: checked };
+    const input = { goal, task: judged, mode: "best_of_n" as const, candidates: checked };
     expect(buildJudgePrompt({ ...input, failedBefore: ["A"] })).toContain(
       "The check fails for A the same way as on the commit this task started from",
     );
@@ -273,7 +282,7 @@ describe("buildJudgePrompt", () => {
       result: result("Implemented the queue with retries and tests. ".repeat(5)),
       diffStat: " src/queue.ts | 40 ++++++\n 1 file changed",
     }));
-    const prompt = buildJudgePrompt({ task: judged, mode: "best_of_n", candidates: five });
+    const prompt = buildJudgePrompt({ goal, task: judged, mode: "best_of_n", candidates: five });
     expect(prompt.length).toBeLessThan(MAX_PROMPT_CHARS);
   });
 });

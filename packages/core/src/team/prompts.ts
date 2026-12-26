@@ -1,4 +1,5 @@
 import type { ModelRef } from "../provider/models.js";
+import { renderGoal } from "./goalSection.js";
 import {
   fenced,
   introduceBlockFormat,
@@ -203,8 +204,11 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.variant?.mode === "proposal"
       ? "You are a software engineer on a team of AI coding agents. Your job on this task is to propose an approach, not to implement it."
       : "You are a software engineer on a team of AI coding agents. Implement only the task below.",
-    `Overall goal (context only; other agents handle the rest):\n${safeUserText(input.goal)}`,
-    `Plan summary:\n${safeUserText(input.planSummary)}`,
+    renderGoal(input.goal, "worker"),
+    // A plan with no summary of its own is described by the goal, which is already above.
+    input.planSummary.trim() === input.goal.trim()
+      ? null
+      : `Plan summary:\n${safeUserText(input.planSummary)}`,
     renderDependencies(input.dependencies),
     input.pipelineStage === undefined ? null : renderPipelineStage(input.pipelineStage, input.task),
     renderTask(input.task),
@@ -217,6 +221,8 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
 }
 
 export interface ReviewerPromptInput {
+  /** The run's goal. */
+  goal: string;
   task: PlannedTask;
   result: TaskResult;
   baseRef: string;
@@ -266,6 +272,7 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
   return joinSections([
     "You are a code reviewer on a team of AI coding agents. This is a read-only review: do not edit, create or delete any file, and do not run commands that change the repository.",
     `Review round: ${input.round}`,
+    renderGoal(input.goal, "reviewer"),
     renderTask(input.task),
     `What the worker reports (unverified, check it against the code):\n${renderResult(input.result)}`,
     input.checkOutput === null ? null : renderCheckOutput(input.checkOutput),
@@ -278,6 +285,10 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
 }
 
 export interface FixPromptInput {
+  /** The run's goal. */
+  goal: string;
+  /** The task under review, restated in case the session no longer holds its first message. */
+  task: PlannedTask;
   issues: ReviewIssue[];
   round: number;
   maxRounds: number;
@@ -293,6 +304,8 @@ export function buildFixPrompt(input: FixPromptInput): string {
   ];
   return joinSections([
     `A reviewer found problems with your work on this task (review round ${input.round} of ${input.maxRounds}). Issues, most severe first:\n${renderIssues(input.issues)}`,
+    renderGoal(input.goal, "fixer"),
+    renderTask(input.task),
     `What to do:\n${renderNumbered(steps)}`,
     introduceBlockFormat("chorus-result"),
     renderBlockFormat("chorus-result", RESULT_EXAMPLE),
@@ -300,6 +313,8 @@ export function buildFixPrompt(input: FixPromptInput): string {
 }
 
 export interface JudgePromptInput {
+  /** The run's goal. */
+  goal: string;
   task: PlannedTask;
   mode: "best_of_n" | "debate";
   candidates: Array<{
@@ -380,6 +395,7 @@ export function buildJudgePrompt(input: JudgePromptInput): string {
   const first = labels[0] ?? "A";
   return joinSections([
     "You are the judge on a team of AI coding agents. Do not modify any file. Decide from the material below.",
+    renderGoal(input.goal, "judge"),
     renderTask(input.task),
     ...input.candidates.map((candidate) => renderCandidate(candidate, input.mode)),
     judgeEvidenceNotes(input),

@@ -73,6 +73,7 @@ export function workerPrompt(task: PlannedTask): string {
 
 export function reviewerPrompt(): string {
   return buildReviewerPrompt({
+    goal: GOAL,
     task: OUTLINE_TASK,
     result: RESULT,
     baseRef: "main",
@@ -85,6 +86,8 @@ export function reviewerPrompt(): string {
 
 export function fixPrompt(): string {
   return buildFixPrompt({
+    goal: GOAL,
+    task: OUTLINE_TASK,
     issues: [{ severity: "major", description: "outline.txt does not state the retry rule" }],
     round: 2,
     maxRounds: 3,
@@ -93,6 +96,7 @@ export function fixPrompt(): string {
 
 export function judgePrompt(): string {
   return buildJudgePrompt({
+    goal: GOAL,
     task: OUTLINE_TASK,
     mode: "best_of_n",
     candidates: [
