@@ -10,15 +10,22 @@ export const CLAUDE_MANAGED_ENV_KEYS = [
   "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
 ] as const;
 
+/** A key belongs to the address it is sent to, so these three move together or not at all. */
+const ADDRESS_AND_KEYS: ReadonlySet<string> = new Set([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+]);
+
 export interface ClaudePatchResult {
   content: string;
   capturedOfficialModel: string | null | undefined;
-  /** The managed env values the backend replaces; undefined when there are none to keep. */
+  /** The managed env values the backend replaces; undefined when it replaced another backend. */
   capturedOfficialEnv: Record<string, unknown> | undefined;
 }
 
 export interface ClaudeRestore {
-  /** The env values saved before the switch. */
+  /** The env values saved before the switch; undefined when they were not saved. */
   env?: Record<string, unknown> | undefined;
   /** The backend in use. Without it every managed value counts as written by the backend. */
   written?: WrittenBackend | null | undefined;
@@ -70,19 +77,24 @@ export function applyClaudeCustomProvider(
 }
 
 /**
- * Takes the backend's values out and puts the owner's back. A value that is neither is a later
- * edit by the owner and stays.
+ * Puts the saved values back while the file is still on the backend: a model picked since then was
+ * picked for the backend. Once the file names another address, that setup stays with its keys, and
+ * only values the backend wrote are replaced. The same goes for a value that was never saved.
  */
 export function applyClaudeOfficialAccount(
   rawJson: string | null,
   restoreModel: string | null | undefined,
-  { env: savedEnv = {}, written }: ClaudeRestore = {},
+  { env: savedEnv, written }: ClaudeRestore = {},
 ): string {
   const doc = parseJsonObject(rawJson, "Claude settings.json");
   const env = readStringRecord(doc.env);
-  const replaceable = CLAUDE_MANAGED_ENV_KEYS.filter((key) => isFromBackend(env, key, written));
-  for (const key of replaceable) {
-    if (Object.hasOwn(savedEnv, key)) env[key] = savedEnv[key];
+  const onBackend = isBackendAddress(env.ANTHROPIC_BASE_URL, written);
+  for (const key of CLAUDE_MANAGED_ENV_KEYS) {
+    const isReplaced = ADDRESS_AND_KEYS.has(key)
+      ? onBackend
+      : (onBackend && savedEnv !== undefined) || isWrittenValue(key, env[key], written);
+    if (!isReplaced) continue;
+    if (savedEnv !== undefined && Object.hasOwn(savedEnv, key)) env[key] = savedEnv[key];
     else delete env[key];
   }
   if (Object.keys(env).length === 0) {
@@ -91,45 +103,46 @@ export function applyClaudeOfficialAccount(
     doc.env = env;
   }
 
-  const modelIsFromBackend = written == null || doc.model === written.modelName;
-  if (typeof restoreModel === "string") {
-    if (modelIsFromBackend || doc.model === undefined) doc.model = restoreModel;
-  } else if (modelIsFromBackend && (restoreModel === null || written != null)) {
-    delete doc.model;
+  if (
+    (onBackend && restoreModel !== undefined) ||
+    (written != null && doc.model === written.modelName)
+  ) {
+    if (typeof restoreModel === "string") doc.model = restoreModel;
+    else delete doc.model;
   }
 
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
-/** True when the backend wrote this value, or when it took the owner's value away. */
-function isFromBackend(
-  env: Record<string, unknown>,
-  key: (typeof CLAUDE_MANAGED_ENV_KEYS)[number],
+/** False once the file names an address that is not the backend's, so another setup is in use. */
+export function isClaudeOnBackend(
+  rawJson: string | null,
   written: WrittenBackend | null | undefined,
 ): boolean {
-  const value = env[key];
-  if (written == null || value === undefined) return true;
-  switch (key) {
-    case "ANTHROPIC_MODEL":
-      return value === written.modelName;
-    case "CLAUDE_CODE_MAX_CONTEXT_TOKENS":
-      return value === String(written.maxContextLength);
-    default: {
-      // A key belongs to the address it is sent to, so the three are judged together.
-      const address = env.ANTHROPIC_BASE_URL;
-      return (
-        address === undefined ||
-        (typeof address === "string" && trimSlashes(address) === trimSlashes(written.baseUrl))
-      );
-    }
-  }
+  const env = readStringRecord(parseJsonObject(rawJson, "Claude settings.json").env);
+  return isBackendAddress(env.ANTHROPIC_BASE_URL, written);
 }
 
-function managedValues(env: Record<string, unknown>): Record<string, unknown> | undefined {
+function isBackendAddress(address: unknown, written: WrittenBackend | null | undefined): boolean {
+  if (written == null || address === undefined) return true;
+  return typeof address === "string" && trimSlashes(address) === trimSlashes(written.baseUrl);
+}
+
+/** True when the value is as the backend left it: what it wrote, or missing if it wrote none. */
+function isWrittenValue(
+  key: string,
+  value: unknown,
+  written: WrittenBackend | null | undefined,
+): boolean {
+  if (written == null) return true;
+  if (key === "ANTHROPIC_MODEL") return value === written.modelName;
+  const { maxContextLength } = written;
+  return value === (maxContextLength === null ? undefined : String(maxContextLength));
+}
+
+function managedValues(env: Record<string, unknown>): Record<string, unknown> {
   const present = CLAUDE_MANAGED_ENV_KEYS.filter((key) => env[key] !== undefined);
-  return present.length === 0
-    ? undefined
-    : Object.fromEntries(present.map((key) => [key, env[key]]));
+  return Object.fromEntries(present.map((key) => [key, env[key]]));
 }
 
 function trimSlashes(address: string): string {

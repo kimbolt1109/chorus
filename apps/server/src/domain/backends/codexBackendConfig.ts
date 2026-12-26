@@ -12,17 +12,19 @@ import {
 const CONFIG_NAME = "~/.codex/config.toml";
 const MANAGED_KEYS = ["model", "model_provider", "model_context_window"] as const;
 type ManagedKey = (typeof MANAGED_KEYS)[number];
+/** How the providers that Uriel and Switchboard write are named. */
+const OWN_PROVIDER_PREFIX = "switchboard_";
 
 export interface CodexPatchResult {
   content: string;
   providerKey: string;
   capturedOfficialModel: string | null | undefined;
-  /** The managed root lines the backend replaces; undefined when only the model was set. */
+  /** The managed root lines the backend replaces; undefined when it replaced another backend. */
   capturedOfficialLines: Record<string, string> | undefined;
 }
 
 export interface CodexRestore {
-  /** The root lines saved before the switch. */
+  /** The root lines saved before the switch; undefined when only the model was saved, if at all. */
   lines?: Record<string, string> | undefined;
   /** The backend in use. Without it every managed value counts as written by the backend. */
   written?: WrittenBackend | null | undefined;
@@ -79,8 +81,9 @@ export function applyCodexCustomProvider(
 }
 
 /**
- * Takes the backend's values out and puts the owner's back. A value that is neither is a later
- * edit by the owner and stays.
+ * Puts the saved values back while the file is still on the backend: a model picked since then was
+ * picked for the backend. Once the file names another provider, that one stays, and only values the
+ * backend wrote are replaced. The same goes for a value that was never saved.
  */
 export function applyCodexOfficialAccount(
   rawToml: string | null,
@@ -88,6 +91,7 @@ export function applyCodexOfficialAccount(
   { lines, written }: CodexRestore = {},
 ): string {
   const original = rawToml ?? "";
+  const onBackend = isCodexOnBackend(original, written);
   let text = removeOwnProviders(original);
   const wanted: Record<ManagedKey, string | null> = {
     model: readRootString(text, "model"),
@@ -95,15 +99,12 @@ export function applyCodexOfficialAccount(
     model_context_window: readRootString(text, "model_context_window"),
   };
   for (const key of MANAGED_KEYS) {
-    if (!isFromBackend(key, wanted[key], written)) continue;
+    const isSaved = lines !== undefined || (key === "model" && restoreModel !== undefined);
+    if (!(onBackend && isSaved) && !isWrittenValue(key, wanted[key], written)) continue;
     const line = lines?.[key];
     if (line !== undefined) {
       text = setRootLine(text, key, line);
       wanted[key] = readRootString(line, key);
-      continue;
-    }
-    // Without saved lines only the model is known, and maybe not even that.
-    if (key === "model" && lines === undefined && restoreModel === undefined && written == null) {
       continue;
     }
     const model = key === "model" && lines === undefined ? (restoreModel ?? null) : null;
@@ -113,20 +114,30 @@ export function applyCodexOfficialAccount(
   return checkedChange(original, text, wanted);
 }
 
-/** True when the backend wrote this value, or when it took the owner's value away. */
-function isFromBackend(
+/** False once the file names a provider that is not a backend's, so another setup is in use. */
+export function isCodexOnBackend(
+  rawToml: string | null,
+  written: WrittenBackend | null | undefined,
+): boolean {
+  if (written == null) return true;
+  const provider = readRootString(rawToml ?? "", "model_provider");
+  return provider === null || provider.startsWith(OWN_PROVIDER_PREFIX);
+}
+
+/** True when the value is as the backend left it: what it wrote, or missing if it wrote none. */
+function isWrittenValue(
   key: ManagedKey,
   value: string | null,
   written: WrittenBackend | null | undefined,
 ): boolean {
-  if (value === null) return true;
   switch (key) {
     case "model":
-      return written == null || value === written.modelName;
+      return written != null && value === written.modelName;
     case "model_provider":
-      return value.startsWith("switchboard_");
+      return value?.startsWith(OWN_PROVIDER_PREFIX) === true;
     case "model_context_window":
-      return written == null || value === String(written.maxContextLength);
+      if (written == null) return true;
+      return value === (written.maxContextLength?.toString() ?? null);
   }
 }
 
@@ -192,13 +203,13 @@ function setRootLine(text: string, key: ManagedKey, line: string): string {
   return `${text.slice(0, pair.start)}${line}${lineBreakOf(text)}${text.slice(pair.end)}`;
 }
 
-function managedLines(text: string): Record<string, string> | undefined {
+function managedLines(text: string): Record<string, string> {
   const lines: Record<string, string> = {};
   for (const key of MANAGED_KEYS) {
     const pair = findRootKey(text, key);
     if (pair !== undefined) lines[key] = text.slice(pair.start, pair.end).trimEnd();
   }
-  return Object.keys(lines).some((key) => key !== "model") ? lines : undefined;
+  return lines;
 }
 
 /** A new root line goes right behind the last root pair, or on top when there is none. */
@@ -228,7 +239,7 @@ function removeOwnProviders(text: string): string {
 }
 
 function isOwnProvider(path: readonly string[]): boolean {
-  return path[0] === "model_providers" && path[1]?.startsWith("switchboard_") === true;
+  return path[0] === "model_providers" && path[1]?.startsWith(OWN_PROVIDER_PREFIX) === true;
 }
 
 function appendBlock(text: string, lines: string[]): string {

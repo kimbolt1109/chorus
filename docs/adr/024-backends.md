@@ -50,14 +50,21 @@ provider of their own lost it. Where this section and the Decision differ, this 
   the same Windows vault as the tokens, and it is stored before the settings file changes. If the
   vault cannot seal it, nothing is changed.
 - "Restore previous setup" puts exactly those values back. It replaces the button "Use official
-  account", because the previous setup may be the owner's own gateway.
-- A value that is neither the backend's nor missing was changed by the owner while the backend was
-  in use. It stays. In Claude Code the address and its two keys are judged together.
-- Without saved values, only values the backend wrote are removed. This is the case for a switch
-  made by an earlier version, which saved only the model. The other values are then in the one-time
-  backup beside the settings file (`settings.json.switchboard.bak`, `config.toml.switchboard.bak`),
-  if that backup was made by that switch.
-- A tool that is on no backend is left alone when its previous setup is asked for.
+  account", because the previous setup may be the owner's own gateway. A model or context size that
+  changed while the backend was in use is replaced too: it was picked for the backend.
+- The address decides whose setup the file holds: `ANTHROPIC_BASE_URL` for Claude Code,
+  `model_provider` for Codex. When it names something else than the backend, the owner or another
+  program changed it after the switch. That address stays, with the keys beside it as they are,
+  because a saved key must never reach an address it was not saved with. Of the other values, only
+  those the backend wrote are replaced.
+- The saved setup is kept in that case, and the answer says so (`previousSetupSaved`). The page
+  offers "Restore previous setup" again, and the second time it replaces the newer address too.
+- A value that was never saved is removed only if the backend wrote it. This is the case for a
+  switch made by an earlier version, which saved only the model. The other values are then in the
+  one-time backup beside the settings file (`settings.json.switchboard.bak`,
+  `config.toml.switchboard.bak`), if that backup was made by that switch.
+- A tool that is on no backend and has no setup saved is left alone when its previous setup is
+  asked for.
 - One change of a tool's settings file runs at a time. A second switch waits, so it cannot save the
   first backend's values as the owner's.
 - Codex's file is changed only where its root section really is, and it is read again before it is

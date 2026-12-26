@@ -10,6 +10,7 @@ import {
   applyClaudeCustomProvider,
   applyClaudeOfficialAccount,
   inspectClaudeConfig,
+  isClaudeOnBackend,
 } from "@/domain/backends/claudeBackendConfig.js";
 import type {
   AuthLaunchResult,
@@ -70,13 +71,14 @@ export class ClaudeAdapter implements CliAdapter {
   async applyOfficialAccount(
     snapshots: OfficialAccountSnapshot,
     written?: WrittenBackend | null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const raw = await readTextOrNull(this.configPath);
     const updated = applyClaudeOfficialAccount(raw, snapshots.claudeModel, {
       env: snapshots.claudeEnv,
       written,
     });
     await writeTextAtomic(this.configPath, updated, { createInitialBackup: true });
+    return isClaudeOnBackend(raw, written);
   }
 
   async applyCustomProvider(

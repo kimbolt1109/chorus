@@ -57,10 +57,11 @@ export class QwenAdapter implements CliAdapter {
     };
   }
 
-  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<void> {
+  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<boolean> {
     const raw = await readTextOrNull(this.configPath);
     const updated = applyQwenOfficialAccount(raw, snapshots.qwenModel, snapshots.qwenAuthType);
     await writeTextAtomic(this.configPath, updated, { createInitialBackup: true });
+    return true;
   }
 
   async applyCustomProvider(

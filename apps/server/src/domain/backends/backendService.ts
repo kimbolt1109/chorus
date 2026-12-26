@@ -13,6 +13,7 @@ import { getLogger } from "@/lib/logger.js";
 import { BACKEND_CLI_IDS, BACKEND_CLI_SPECS, type BackendCliId } from "./backendModel.js";
 import {
   cloneName,
+  isSealedSnapshot,
   optionsOf,
   openSnapshot,
   sealSnapshot,
@@ -255,32 +256,39 @@ export class BackendService implements BackendServicePort {
         async (replaced) => select(await sealSnapshot(replaced, vault)),
       );
     } catch (error) {
-      if (previous?.mode !== "custom") this.selectOwnSetup(cli);
+      if (previous?.mode !== "custom") {
+        this.selectOwnSetup(cli, previous?.officialSnapshot ?? null);
+      }
       throw error;
     }
     if (previous?.mode === "custom") select(previous.officialSnapshot);
     log.info("tool switched to a backend", { cli, backendId });
   }
 
-  /** Puts back what the backend replaced. A tool that is on no backend is left as it is. */
+  /**
+   * Puts back what the backend replaced. When the tool's file names another provider by then, that
+   * one stays and the saved setup is kept, so that asking a second time still puts it back.
+   */
   private async restoreOwnSetup(cli: BackendCli): Promise<void> {
     const { store, vault } = this.deps;
     const current = store.getBackendSelection(cli);
-    if (current?.mode !== "custom") return;
-    await this.adapterOf(cli).applyOfficialAccount(
+    if (current === null) return;
+    if (current.mode !== "custom" && !isSealedSnapshot(current.officialSnapshot)) return;
+    const isBack = await this.adapterOf(cli).applyOfficialAccount(
       await openSnapshot(current.officialSnapshot, vault),
       current.backendId === null ? null : store.getBackend(current.backendId),
     );
-    this.selectOwnSetup(cli);
-    log.info("tool switched back to the owner's setup", { cli });
+    this.selectOwnSetup(cli, isBack ? null : current.officialSnapshot);
+    if (isBack) log.info("tool switched back to the owner's setup", { cli });
+    else log.warn("the tool's settings name another provider, which was kept", { cli });
   }
 
-  private selectOwnSetup(cli: BackendCli): void {
+  private selectOwnSetup(cli: BackendCli, officialSnapshot: string | null): void {
     this.deps.store.saveBackendSelection({
       cli,
       mode: "official",
       backendId: null,
-      officialSnapshot: null,
+      officialSnapshot,
       updatedAt: this.deps.clock(),
     });
   }
@@ -331,6 +339,9 @@ export class BackendService implements BackendServicePort {
         active === null
           ? { mode: "official", backendId: null }
           : { mode: "custom", backendId: active.id },
+      ...(selection?.mode === "official" && isSealedSnapshot(selection.officialSnapshot)
+        ? { previousSetupSaved: true }
+        : {}),
       activeSummary: active === null ? officialSummary : `${active.name} (${active.modelName})`,
       externalOverride: active === null ? env.detectedExternalOverride : null,
       envConflicts: this.deps.envDetector

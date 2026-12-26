@@ -120,6 +120,12 @@ export async function openSnapshot(
   return { ...plain, ...SealedPartSchema.parse(readJson(await vault.unprotect(sealed))) };
 }
 
+/** True for the settings a switch kept; an earlier version saved the model alone, unsealed. */
+export function isSealedSnapshot(text: string | null): boolean {
+  const stored = StoredSnapshotSchema.safeParse(text === null ? {} : readJson(text));
+  return stored.success && stored.data.sealed !== undefined;
+}
+
 /** The snapshot as stored text, with everything that can hold a key sealed. */
 export async function sealSnapshot(
   snapshot: OfficialAccountSnapshot,

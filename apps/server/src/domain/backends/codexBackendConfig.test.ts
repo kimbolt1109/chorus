@@ -5,6 +5,7 @@ import {
   applyCodexCustomProvider,
   applyCodexOfficialAccount,
   inspectCodexConfig,
+  isCodexOnBackend,
 } from "./codexBackendConfig.js";
 import type { Backend } from "./backendModel.js";
 
@@ -234,5 +235,56 @@ name = "Azure"
       modelProvider: "corp",
       modelContextWindow: 400000,
     });
+  });
+
+  it("does not keep a model or a window picked for the backend", () => {
+    const patched = applyCodexCustomProvider(SAMPLE_TOML, SAMPLE_PROFILE, false);
+    const edited = patched.content
+      .replace('"openai/gpt-5.4"', '"openai/gpt-5.4-mini"')
+      .replace("= 256000", "= 64000");
+
+    const restored = applyCodexOfficialAccount(edited, patched.capturedOfficialModel, {
+      lines: patched.capturedOfficialLines,
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(restored).toBe(SAMPLE_TOML);
+  });
+
+  it("puts every saved value back when the backend is not known any more", () => {
+    const patched = applyCodexCustomProvider(OWN, SAMPLE_PROFILE, false);
+    const edited = patched.content
+      .replace('"switchboard_openrouter-1"', '"corp"')
+      .replace('"openai/gpt-5.4"', '"corp-model"');
+
+    const restored = applyCodexOfficialAccount(edited, patched.capturedOfficialModel, {
+      lines: patched.capturedOfficialLines,
+    });
+
+    expect(restored).toBe(OWN);
+  });
+
+  it("keeps a model picked together with another provider", () => {
+    const patched = applyCodexCustomProvider(OWN, SAMPLE_PROFILE, false);
+    const edited = patched.content
+      .replace('"switchboard_openrouter-1"', '"corp"')
+      .replace('"openai/gpt-5.4"', '"corp-model"');
+
+    const restored = applyCodexOfficialAccount(edited, patched.capturedOfficialModel, {
+      lines: patched.capturedOfficialLines,
+      written: SAMPLE_PROFILE,
+    });
+
+    expect(inspectCodexConfig(restored)).toMatchObject({
+      model: "corp-model",
+      modelProvider: "corp",
+    });
+  });
+
+  it("tells a file that is on a backend from one that names another provider", () => {
+    expect(isCodexOnBackend('model_provider = "switchboard_b1"\n', GATEWAY)).toBe(true);
+    expect(isCodexOnBackend(null, GATEWAY)).toBe(true);
+    expect(isCodexOnBackend('model_provider = "corp"\n', null)).toBe(true);
+    expect(isCodexOnBackend('model_provider = "corp"\n', GATEWAY)).toBe(false);
   });
 });

@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { configureLogging } from "@/lib/logger.js";
 
-import type { Backend, BackendCliId, OfficialAccountSnapshot } from "./backendModel.js";
+import type {
+  Backend,
+  BackendCliId,
+  OfficialAccountSnapshot,
+  WrittenBackend,
+} from "./backendModel.js";
 import { BACKEND_CLI_IDS } from "./backendModel.js";
 import type {
   AuthLaunchResult,
@@ -73,6 +78,8 @@ class FakeAdapter implements CliAdapter {
   readonly customCalls: CustomCall[] = [];
   readonly officialCalls: OfficialAccountSnapshot[] = [];
   captured: Partial<OfficialAccountSnapshot> = {};
+  /** False when the tool's file names another provider by the time the owner goes back. */
+  onBackend = true;
   environment: Partial<CliEnvironmentSnapshot> = {};
   authLaunches = 0;
   authResult: AuthLaunchResult = { command: "", launched: false, message: "" };
@@ -96,9 +103,12 @@ class FakeAdapter implements CliAdapter {
       ...this.environment,
     });
   }
-  applyOfficialAccount(snapshot: OfficialAccountSnapshot): Promise<void> {
+  applyOfficialAccount(
+    snapshot: OfficialAccountSnapshot,
+    written?: WrittenBackend | null,
+  ): Promise<boolean> {
     this.officialCalls.push(snapshot);
-    return Promise.resolve();
+    return Promise.resolve(this.onBackend || written == null);
   }
   async applyCustomProvider(
     backend: Backend,
@@ -483,6 +493,67 @@ describe("BackendService.useEverywhere", () => {
     );
     expect(adapters.claude.officialCalls).toEqual([]);
     expect(store.getBackendSelection("claude")?.mode).toBe("custom");
+  });
+
+  describe("when the tool's file names another provider by then", () => {
+    const OWN = { claudeModel: "opus", claudeEnv: { ANTHROPIC_API_KEY: "sk-owner" } };
+    const claude = async () => (await service.list({})).clis[0];
+
+    beforeEach(async () => {
+      adapters.claude.captured = OWN;
+      const created = await service.save({ cli: "claude", draft: draft() });
+      await service.useEverywhere({ cli: "claude", backendId: created.id });
+      adapters.claude.onBackend = false;
+    });
+
+    it("says that the previous setup is still saved, and puts it back when asked again", async () => {
+      expect(await claude()).not.toHaveProperty("previousSetupSaved");
+
+      const first = await service.useEverywhere({ cli: "claude", backendId: null });
+
+      expect(first).toMatchObject({ everywhere: { mode: "official" }, previousSetupSaved: true });
+      expect(await claude()).toMatchObject({ previousSetupSaved: true });
+      expect(JSON.stringify([...store.selections.values()])).not.toContain("sk-owner");
+
+      const second = await service.useEverywhere({ cli: "claude", backendId: null });
+
+      expect(adapters.claude.officialCalls).toEqual([OWN, OWN]);
+      expect(second).not.toHaveProperty("previousSetupSaved");
+      expect(store.getBackendSelection("claude")?.officialSnapshot).toBeNull();
+    });
+
+    it("still has it after a switch that failed", async () => {
+      await service.useEverywhere({ cli: "claude", backendId: null });
+      const other = await service.save({ cli: "claude", draft: draft({ name: "Other" }) });
+      adapters.claude.captured = { claudeModel: "newer", claudeEnv: {} };
+      adapters.claude.duringSwitch = () => Promise.reject(new Error("the file is locked"));
+
+      await expect(service.useEverywhere({ cli: "claude", backendId: other.id })).rejects.toThrow(
+        /locked/,
+      );
+
+      expect(await claude()).toMatchObject({
+        everywhere: { mode: "official" },
+        previousSetupSaved: true,
+      });
+      await service.useEverywhere({ cli: "claude", backendId: null });
+      expect(adapters.claude.officialCalls.at(-1)).toEqual(OWN);
+    });
+  });
+
+  it("does nothing with a model that an earlier version left saved for a tool on no backend", async () => {
+    store.saveBackendSelection({
+      cli: "claude",
+      mode: "official",
+      backendId: null,
+      officialSnapshot: JSON.stringify({ claudeModel: "old-model" }),
+      updatedAt: "2026-12-09T00:00:00.000Z",
+    });
+
+    const overview = await service.useEverywhere({ cli: "claude", backendId: null });
+
+    expect(overview).not.toHaveProperty("previousSetupSaved");
+    expect(adapters.claude.officialCalls).toEqual([]);
   });
 
   it("refuses a backend of another tool and one that does not exist", async () => {

@@ -46,7 +46,7 @@ export function ToolCard({
 }) {
   const headingId = `set-tool-${overview.cli}-h`;
   const busy = pendingKey !== null;
-  const custom = overview.everywhere.mode === "custom";
+  const canRestore = overview.everywhere.mode === "custom" || overview.previousSetupSaved === true;
   const accountText = accountLabel(overview);
 
   return (
@@ -75,7 +75,7 @@ export function ToolCard({
               {overview.auth.loggedIn ? "Signed in" : "Not signed in"}
             </span>
           )}
-          {custom && (
+          {canRestore && (
             <button
               type="button"
               className="set-btn set-btn--secondary set-btn--mini"

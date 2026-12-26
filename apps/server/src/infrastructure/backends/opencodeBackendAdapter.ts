@@ -59,11 +59,12 @@ export class OpenCodeAdapter implements CliAdapter {
     };
   }
 
-  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<void> {
+  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<boolean> {
     const activeConfigPath = await this.resolveConfigPath();
     const raw = await readTextOrNull(activeConfigPath);
     const updated = applyOpenCodeOfficialAccount(raw, snapshots.openCodeModel);
     await writeTextAtomic(activeConfigPath, updated, { createInitialBackup: true });
+    return true;
   }
 
   async applyCustomProvider(

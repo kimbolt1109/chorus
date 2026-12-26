@@ -10,6 +10,7 @@ import {
   applyCodexCustomProvider,
   applyCodexOfficialAccount,
   inspectCodexConfig,
+  isCodexOnBackend,
 } from "@/domain/backends/codexBackendConfig.js";
 import type {
   AuthLaunchResult,
@@ -62,13 +63,14 @@ export class CodexAdapter implements CliAdapter {
   async applyOfficialAccount(
     snapshots: OfficialAccountSnapshot,
     written?: WrittenBackend | null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const raw = await readTextOrNull(this.configPath);
     const updated = applyCodexOfficialAccount(raw, snapshots.codexModel, {
       lines: snapshots.codexLines,
       written,
     });
     await writeTextAtomic(this.configPath, updated, { createInitialBackup: true });
+    return isCodexOnBackend(raw, written);
   }
 
   async applyCustomProvider(

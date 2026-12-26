@@ -362,6 +362,33 @@ describe("BackendService against temporary home folders", () => {
     expect(second.store.getBackendSelection("claude")?.officialSnapshot).toBeNull();
   });
 
+  it("keeps an address changed by hand away from the owner's key, and goes back when asked again", async () => {
+    const own = {
+      model: "opus",
+      env: { ANTHROPIC_BASE_URL: "https://corp.example.test", ANTHROPIC_API_KEY: OWNER_KEY },
+    };
+    await seed(".claude/settings.json", own);
+    const first = openService();
+    const saved = await first.service.save({ cli: "claude", draft: draftFor("claude") });
+    await first.service.useEverywhere({ cli: "claude", backendId: saved.id });
+    const inUse = JSON.parse(await readHome(".claude/settings.json")) as typeof own;
+    inUse.env.ANTHROPIC_BASE_URL = "https://claude.gateway.example.test/anthropic";
+    await seed(".claude/settings.json", inUse);
+
+    const kept = await first.service.useEverywhere({ cli: "claude", backendId: null });
+
+    expect(kept).toMatchObject({ everywhere: { mode: "official" }, previousSetupSaved: true });
+    expect(kept.externalOverride).toContain("https://claude.gateway.example.test/anthropic");
+    expect(await readHome(".claude/settings.json")).not.toContain(OWNER_KEY);
+
+    first.store.close();
+    const second = openService();
+    await second.service.useEverywhere({ cli: "claude", backendId: null });
+
+    expect(JSON.parse(await readHome(".claude/settings.json"))).toEqual(own);
+    expect(second.store.getBackendSelection("claude")?.officialSnapshot).toBeNull();
+  });
+
   it("leaves the tool's file alone when it is not on a backend", async () => {
     const own = { env: { ANTHROPIC_BASE_URL: "https://corp.example.test" } };
     await seed(".claude/settings.json", own);

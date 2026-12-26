@@ -48,11 +48,14 @@ export type KeepOfficialSettings = (replaced: OfficialAccountSnapshot) => Promis
 export interface CliAdapter {
   readonly cliId: BackendCliId;
   inspectEnvironment(): Promise<CliEnvironmentSnapshot>;
-  /** Puts the owner's settings back. `written` is the backend in use, null when it is unknown. */
+  /**
+   * Puts the owner's settings back. `written` is the backend in use, null when it is unknown.
+   * Resolves to false when the file names another provider by now, which then stays as it is.
+   */
   applyOfficialAccount(
     snapshots: OfficialAccountSnapshot,
     written?: WrittenBackend | null,
-  ): Promise<void>;
+  ): Promise<boolean>;
   applyCustomProvider(
     profile: Backend,
     alreadyInCustomMode: boolean,

@@ -5,6 +5,7 @@ import {
   applyClaudeCustomProvider,
   applyClaudeOfficialAccount,
   inspectClaudeConfig,
+  isClaudeOnBackend,
 } from "./claudeBackendConfig.js";
 import type { Backend } from "./backendModel.js";
 
@@ -166,23 +167,95 @@ describe("claudeConfig", () => {
     });
   });
 
-  it("keeps a gateway the owner set by hand while the backend was in use", () => {
-    const custom = applyClaudeCustomProvider(
-      JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://old.example.test" } }),
-      SAMPLE_PROFILE,
-      false,
-    );
-    const edited = JSON.parse(custom.content) as { env: Record<string, string> };
-    edited.env.ANTHROPIC_BASE_URL = "https://new.example.test";
-    edited.env.ANTHROPIC_AUTH_TOKEN = "sk-new";
+  describe("when the settings changed while the backend was in use", () => {
+    const OWN = {
+      model: "opus",
+      env: { ANTHROPIC_BASE_URL: "https://corp.example.test", ANTHROPIC_API_KEY: "sk-owner" },
+    };
 
-    const restored = applyClaudeOfficialAccount(JSON.stringify(edited), null, {
-      env: custom.capturedOfficialEnv,
-      written: SAMPLE_PROFILE,
+    /** Switches `original` to the backend, lets `edit` change the file, and goes back. */
+    function restoreAfter(
+      original: Record<string, unknown>,
+      edit: (settings: { model?: string; env: Record<string, string> }) => void,
+    ): unknown {
+      const custom = applyClaudeCustomProvider(JSON.stringify(original), SAMPLE_PROFILE, false);
+      const settings = JSON.parse(custom.content) as {
+        model?: string;
+        env: Record<string, string>;
+      };
+      edit(settings);
+      return JSON.parse(
+        applyClaudeOfficialAccount(JSON.stringify(settings), custom.capturedOfficialModel, {
+          env: custom.capturedOfficialEnv,
+          written: SAMPLE_PROFILE,
+        }),
+      );
+    }
+
+    it("keeps a gateway the owner set by hand, with its key alone", () => {
+      const restored = restoreAfter(OWN, ({ env }) => {
+        env.ANTHROPIC_BASE_URL = "https://new.example.test";
+        env.ANTHROPIC_AUTH_TOKEN = "sk-new";
+      });
+
+      expect(restored).toEqual({
+        model: "opus",
+        env: { ANTHROPIC_BASE_URL: "https://new.example.test", ANTHROPIC_AUTH_TOKEN: "sk-new" },
+      });
     });
 
-    expect(JSON.parse(restored)).toEqual({
-      env: { ANTHROPIC_BASE_URL: "https://new.example.test", ANTHROPIC_AUTH_TOKEN: "sk-new" },
+    it.each([
+      ["another address", "https://proxy.example.com/anthropic"],
+      ["another host", "https://elsewhere.example.test"],
+    ])("never puts the owner's key next to %s", (_what, address) => {
+      const restored = restoreAfter(OWN, ({ env }) => {
+        env.ANTHROPIC_BASE_URL = address;
+      });
+
+      expect(JSON.stringify(restored)).not.toContain("sk-owner");
+      expect(restored).toMatchObject({ env: { ANTHROPIC_BASE_URL: address } });
     });
+
+    it("puts the address and the key back together when the address was taken out", () => {
+      const restored = restoreAfter(OWN, ({ env }) => {
+        delete env.ANTHROPIC_BASE_URL;
+      });
+
+      expect(restored).toEqual(OWN);
+    });
+
+    it.each([
+      ["with settings of its own", OWN],
+      ["without any", { model: "opus" }],
+    ])("does not keep a model picked for the backend, for an owner %s", (_what, original) => {
+      const restored = restoreAfter(original, (settings) => {
+        settings.model = "deepseek-r1-lite";
+        settings.env.ANTHROPIC_MODEL = "deepseek-r1-lite";
+        settings.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = "64000";
+      });
+
+      expect(restored).toEqual(original);
+    });
+
+    it("keeps a model picked together with another address", () => {
+      const restored = restoreAfter(OWN, (settings) => {
+        settings.model = "glm-5";
+        settings.env.ANTHROPIC_MODEL = "glm-5";
+        settings.env.ANTHROPIC_BASE_URL = "https://new.example.test";
+      });
+
+      expect(restored).toMatchObject({ model: "glm-5", env: { ANTHROPIC_MODEL: "glm-5" } });
+    });
+  });
+
+  it("tells a file that is on the backend from one that names another address", () => {
+    const at = (address: string | undefined) =>
+      JSON.stringify({ env: address === undefined ? {} : { ANTHROPIC_BASE_URL: address } });
+
+    expect(isClaudeOnBackend(at("https://proxy.example.com/"), SAMPLE_PROFILE)).toBe(true);
+    expect(isClaudeOnBackend(at(undefined), SAMPLE_PROFILE)).toBe(true);
+    expect(isClaudeOnBackend(null, SAMPLE_PROFILE)).toBe(true);
+    expect(isClaudeOnBackend(at("https://elsewhere.example.test"), null)).toBe(true);
+    expect(isClaudeOnBackend(at("https://elsewhere.example.test"), SAMPLE_PROFILE)).toBe(false);
   });
 });
