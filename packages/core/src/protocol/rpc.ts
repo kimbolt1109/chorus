@@ -637,9 +637,15 @@ export const RpcMethods = {
   ),
   "terminals.close": method(z.object({ terminalId: id }), Ok),
 
+  /** The device that redeems the code starts with these permissions; left out, it may write. */
   "devices.createPairingCode": method(
-    Empty,
-    z.object({ code: z.string(), expiresAt: z.string(), urls: z.array(z.string()) }),
+    z.object({ permissions: DevicePermissionsSchema.optional() }),
+    z.object({
+      code: z.string(),
+      expiresAt: z.string(),
+      urls: z.array(z.string()),
+      permissions: DevicePermissionsSchema.default({ filesystemWrite: true }),
+    }),
   ),
   "devices.list": method(Empty, z.array(DeviceSchema)),
   "devices.revoke": method(z.object({ deviceId: id }), Ok),

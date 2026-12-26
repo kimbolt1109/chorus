@@ -2,7 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
-import { ConflictError, ValidationError, type Preferences } from "@chorus/core";
+import { ConflictError, isTailscaleHost, ValidationError, type Preferences } from "@chorus/core";
 
 import { getLogger, type Logger } from "@/lib/logger.js";
 
@@ -179,8 +179,8 @@ export function buildPairingUrls(input: PairingUrlsInput): string[] {
   if (input.remoteAddress !== null) {
     const { host, port } = input.remoteAddress;
     if (isWildcardHost(host)) {
-      const lanUrls = collectLanIpv4Urls(port, input.readNetworkInterfaces ?? networkInterfaces);
-      if (lanUrls.length > 0) return lanUrls;
+      const urls = collectNetworkUrls(port, input.readNetworkInterfaces ?? networkInterfaces);
+      if (urls.length > 0) return urls;
       return [`http://127.0.0.1:${port}/pair`];
     }
     return [`http://${formatUrlHost(host)}:${port}/pair`];
@@ -235,24 +235,20 @@ function conflictsWithPrimary(primary: BoundAddress, target: RemoteAccessConfig)
   return primary.host.toLowerCase() === target.host.toLowerCase();
 }
 
-function collectLanIpv4Urls(
+/** Every address of this computer a phone could reach, Tailscale's first: that link is encrypted. */
+function collectNetworkUrls(
   port: number,
   readInterfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]>,
 ): string[] {
-  const seen = new Set<string>();
-  const urls: string[] = [];
-  const interfaces = readInterfaces();
-  for (const entries of Object.values(interfaces)) {
-    if (entries === undefined) continue;
-    for (const entry of entries) {
-      const isIpv4 = entry.family === "IPv4" || (entry.family as unknown) === 4;
-      if (entry.internal || !isIpv4) continue;
-      if (seen.has(entry.address)) continue;
-      seen.add(entry.address);
-      urls.push(`http://${entry.address}:${port}/pair`);
-    }
+  const addresses = new Set<string>();
+  for (const entry of Object.values(readInterfaces()).flatMap((entries) => entries ?? [])) {
+    const isIpv4 = entry.family === "IPv4" || (entry.family as unknown) === 4;
+    if (!entry.internal && isIpv4) addresses.add(entry.address);
   }
-  return urls;
+  const ordered = [...addresses].sort(
+    (a, b) => Number(isTailscaleHost(b)) - Number(isTailscaleHost(a)),
+  );
+  return ordered.map((address) => `http://${address}:${port}/pair`);
 }
 
 function isWildcardHost(host: string): boolean {

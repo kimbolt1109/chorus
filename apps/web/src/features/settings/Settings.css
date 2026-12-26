@@ -777,9 +777,17 @@
   overflow-wrap: anywhere;
 }
 
+.phone-access {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+
 .phone-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-3);
 }
 

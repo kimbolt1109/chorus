@@ -52,6 +52,7 @@ export interface AuthServiceDeps {
 
 interface PendingCode {
   expiresAtMs: number;
+  permissions: DevicePermissions;
 }
 
 export class AuthService implements AuthServicePort {
@@ -127,18 +128,19 @@ export class AuthService implements AuthServicePort {
     return () => this.revocationListeners.delete(listener);
   }
 
-  createPairingCode(): PairingCodeResult {
+  createPairingCode(permissions: DevicePermissions = { filesystemWrite: true }): PairingCodeResult {
     const nowMs = parseTimestamp(this.deps.clock());
     this.pruneExpiredCodes(nowMs);
 
     const normalized = this.mintUniqueCode();
     const expiresAtMs = nowMs + this.codeTtlMs;
-    this.pendingCodes.set(normalized, { expiresAtMs });
+    this.pendingCodes.set(normalized, { expiresAtMs, permissions });
 
     return {
       code: `${normalized.slice(0, 3)}-${normalized.slice(3)}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
       urls: this.deps.pairingUrls(),
+      permissions,
     };
   }
 
@@ -174,7 +176,7 @@ export class AuthService implements AuthServicePort {
       tokenHash: sha256Hex(token),
       createdAt: now,
       lastSeenAt: null,
-      permissions: { filesystemWrite: true },
+      permissions: entry.permissions,
     };
 
     this.deps.store.transaction((tx) => {

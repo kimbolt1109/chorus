@@ -173,6 +173,7 @@ function createStubDeps(): RpcRouterDeps {
       code: "ABC-DEF",
       expiresAt: "2026-12-06T12:10:00.000Z",
       urls: ["http://127.0.0.1:4317"],
+      permissions: { filesystemWrite: true },
     })),
     redeemPairingCode: vi.fn(() => {
       throw new Error("unused");

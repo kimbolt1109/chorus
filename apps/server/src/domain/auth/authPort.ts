@@ -4,6 +4,8 @@ export interface PairingCodeResult {
   code: string;
   expiresAt: string;
   urls: string[];
+  /** What the device that redeems this code may do. */
+  permissions: DevicePermissions;
 }
 
 export interface PairedDeviceToken {
@@ -33,7 +35,8 @@ export interface AuthServicePort {
   getDevicePermissions(deviceId: string | null): DevicePermissions;
   updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device;
   onDeviceRevoked(listener: (deviceId: string) => void): () => void;
-  createPairingCode(): PairingCodeResult;
+  /** The device that redeems the code gets `permissions`; without them it may write. */
+  createPairingCode(permissions?: DevicePermissions): PairingCodeResult;
   redeemPairingCode(code: string, deviceName: string): PairedDeviceToken;
   listDevices(): Device[];
   revokeDevice(deviceId: string): { ok: true };

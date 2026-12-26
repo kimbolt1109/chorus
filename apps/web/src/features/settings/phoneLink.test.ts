@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCountdown, isLoopbackUrl, pairingLink, phoneUrl } from "./phoneLink";
+import {
+  formatCountdown,
+  isLoopbackUrl,
+  isReadableByOthers,
+  isTailscaleUrl,
+  pairingLink,
+  phoneUrl,
+} from "./phoneLink";
 
 describe("pairingLink", () => {
   it("fills the code into the pairing page, so one scan pairs the phone", () => {
@@ -25,6 +32,22 @@ describe("phoneUrl", () => {
     expect(isLoopbackUrl("http://[::1]:4317/pair")).toBe(true);
     expect(isLoopbackUrl("http://100.84.12.7:4317/pair")).toBe(false);
     expect(isLoopbackUrl("not a url")).toBe(false);
+  });
+});
+
+describe("isReadableByOthers", () => {
+  it("is true only for a plain link on a network that does not encrypt it", () => {
+    expect(isReadableByOthers("http://192.168.1.20:4317/pair")).toBe(true);
+    expect(isReadableByOthers("http://100.84.12.7:4317/pair")).toBe(false);
+    expect(isReadableByOthers("https://192.168.1.20:4317/pair")).toBe(false);
+    expect(isReadableByOthers("http://127.0.0.1:4317/pair")).toBe(false);
+    expect(isReadableByOthers("not a url")).toBe(false);
+  });
+
+  it("tells a Tailscale address apart", () => {
+    expect(isTailscaleUrl("http://100.84.12.7:4317/pair")).toBe(true);
+    expect(isTailscaleUrl("http://192.168.1.20:4317/pair")).toBe(false);
+    expect(isTailscaleUrl("not a url")).toBe(false);
   });
 });
 
