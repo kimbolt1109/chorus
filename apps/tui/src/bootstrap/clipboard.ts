@@ -3,6 +3,8 @@ import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { systemProgram } from "./systemPrograms.js";
+
 /** What the system clipboard held when the paste key was pressed. */
 export type ClipboardContent =
   | { readonly kind: "image"; readonly path: string }
@@ -77,10 +79,14 @@ const WINDOWS_SCRIPT = (path: string): string =>
     "}",
   ].join("; ");
 
-function readWindows(run: CommandRunner, scratchDir: () => string): Promise<ClipboardContent> {
+function readWindows(
+  run: CommandRunner,
+  scratchDir: () => string,
+  env: NodeJS.ProcessEnv,
+): Promise<ClipboardContent> {
   const path = join(scratchDir(), "uriel-clipboard.png");
   return run(
-    "powershell.exe",
+    systemProgram("powershell", env),
     ["-Sta", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SCRIPT(path)],
     5_000,
   ).then((result) => decodeWindows(result, path));
@@ -154,7 +160,7 @@ export async function readClipboard(deps: ClipboardDeps = {}): Promise<Clipboard
   const run = deps.run ?? runCommand;
   const scratchDir = deps.scratchDir ?? (() => mkdtempSync(join(tmpdir(), "uriel-paste-")));
   try {
-    if (platform === "win32") return await readWindows(run, scratchDir);
+    if (platform === "win32") return await readWindows(run, scratchDir, deps.env ?? {});
     if (platform === "darwin") return await readMac(run, scratchDir);
     return await readLinux(run, scratchDir);
   } catch {

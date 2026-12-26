@@ -42,11 +42,13 @@ describe("clipboard reading", () => {
     expect(savedPath).toBe(join(dir, "uriel-clipboard.png"));
   });
 
-  it("reads Windows clipboard text from the base64 payload", async () => {
+  it("reads Windows clipboard text through Windows' own PowerShell, named by its full path", async () => {
     const base64 = Buffer.from("hello from clipboard", "utf8").toString("base64");
+    const powershell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
     const content = await readClipboard({
       platform: "win32",
-      run: runner({ "powershell.exe": { code: 0, stdout: `TEXT ${base64}\r\n` } }),
+      env: { SystemRoot: "C:\\Windows" },
+      run: runner({ [powershell]: { code: 0, stdout: `TEXT ${base64}\r\n` } }),
       scratchDir: scratch,
     });
     expect(content).toEqual({ kind: "text", text: "hello from clipboard" });

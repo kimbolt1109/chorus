@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 
+import { consoleProgram } from "@/bootstrap/systemPrograms.js";
+
 export interface AttachTuiOptions {
-  readonly env?: NodeJS.ProcessEnv;
+  readonly env: NodeJS.ProcessEnv;
   readonly cwd?: string;
   readonly spawnFn?: typeof spawn;
   readonly beforeSpawn?: () => void;
@@ -30,20 +32,21 @@ export async function withoutInterrupts<T>(run: () => Promise<T>): Promise<T> {
 /** Spawns an interactive external TUI (opencode, claude, codex, qwen, hermes) inheriting stdio. */
 export async function attachTui(
   command: string,
-  args: readonly string[] = [],
-  options: AttachTuiOptions = {},
+  args: readonly string[],
+  options: AttachTuiOptions,
 ): Promise<AttachTuiResult> {
   const spawnFn = options.spawnFn ?? spawn;
+  const { file, shell } = consoleProgram(command, options.env);
   options.beforeSpawn?.();
   try {
     return await withoutInterrupts(
       () =>
         new Promise<AttachTuiResult>((resolve, reject) => {
-          const child = spawnFn(command, [...args], {
+          const child = spawnFn(file, [...args], {
             stdio: "inherit",
-            ...(options.env !== undefined ? { env: options.env } : {}),
+            env: options.env,
             ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
-            shell: process.platform === "win32",
+            shell,
           });
           child.once("error", (error) => reject(error));
           child.once("exit", (exitCode, signal) => resolve({ exitCode, signal }));

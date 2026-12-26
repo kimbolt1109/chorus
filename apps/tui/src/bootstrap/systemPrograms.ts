@@ -1,4 +1,10 @@
+import { existsSync } from "node:fs";
 import { win32 } from "node:path";
+
+/*
+ * Windows looks in the current folder before PATH, so a bare name would run a file of that name
+ * from whatever repository `uriel` was typed in. Everything the terminal starts is named in full.
+ */
 
 const PROGRAMS = {
   cmd: "cmd.exe",
@@ -6,13 +12,60 @@ const PROGRAMS = {
   taskkill: "taskkill.exe",
 } as const;
 
-/**
- * Full path of a program that ships with Windows. Windows looks in the current folder before PATH,
- * so a bare name would run a file of that name from whatever repository `uriel` was typed in.
- */
-export function systemProgram(name: keyof typeof PROGRAMS, env: NodeJS.ProcessEnv): string {
-  const root = Object.entries(env).find(
-    ([key, value]) => key.toLowerCase() === "systemroot" && value !== undefined && value !== "",
+/** Windows ignores the case of variable names; a copy of the environment does not. */
+function readVariable(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  return Object.entries(env).find(
+    ([key, value]) => key.toUpperCase() === name && value !== undefined && value !== "",
   )?.[1];
-  return win32.join(root ?? "C:\\Windows", "System32", PROGRAMS[name]);
+}
+
+/** Full path of a program that ships with Windows. */
+export function systemProgram(name: keyof typeof PROGRAMS, env: NodeJS.ProcessEnv): string {
+  return win32.join(readVariable(env, "SYSTEMROOT") ?? "C:\\Windows", "System32", PROGRAMS[name]);
+}
+
+export interface FindProgramDeps {
+  readonly platform?: NodeJS.Platform;
+  readonly exists?: (path: string) => boolean;
+}
+
+/**
+ * Full path of a program on PATH, or null. PATH entries that mean the current folder are skipped. A
+ * name that already holds a folder is returned as it is, and so is every name outside Windows,
+ * where the current folder is not searched.
+ */
+export function findProgram(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  deps: FindProgramDeps = {},
+): string | null {
+  const exists = deps.exists ?? existsSync;
+  if ((deps.platform ?? process.platform) !== "win32" || /[\\/]/.test(command)) return command;
+  const endings = (readVariable(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";");
+  const names = endings.some((ending) => ending !== "" && command.toLowerCase().endsWith(ending))
+    ? [command]
+    : endings.map((ending) => `${command}${ending}`);
+  for (const entry of (readVariable(env, "PATH") ?? "").split(";")) {
+    const folder = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!win32.isAbsolute(folder)) continue;
+    const found = names.map((name) => win32.join(folder, name)).find((path) => exists(path));
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
+/**
+ * How to start a program that takes over the console. On Windows it may be a .cmd file, which only
+ * cmd.exe can run. Throws when it is not installed.
+ */
+export function consoleProgram(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  deps: FindProgramDeps = {},
+): { readonly file: string; readonly shell: string | false } {
+  const program = findProgram(command, env, deps);
+  if (program === null) throw new Error(`${command} was not found on PATH.`);
+  return (deps.platform ?? process.platform) === "win32"
+    ? { file: `"${program}"`, shell: systemProgram("cmd", env) }
+    : { file: program, shell: false };
 }

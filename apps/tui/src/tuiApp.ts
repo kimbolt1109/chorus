@@ -36,11 +36,7 @@ export interface TuiAppDeps {
   readonly client: UrielClient;
   readonly stdin?: NodeJS.ReadStream;
   readonly stdout?: NodeJS.WriteStream;
-  readonly attachFn?: (
-    command: string,
-    args?: readonly string[],
-    options?: AttachTuiOptions,
-  ) => Promise<AttachTuiResult>;
+  readonly attachFn?: typeof attachTui;
   readonly renderWidth?: number;
 }
 

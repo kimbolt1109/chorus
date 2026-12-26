@@ -9,6 +9,7 @@ import type { PermissionMode } from "@chorus/core";
 
 import type { UrielClient } from "@/client/urielClient.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
+import { consoleProgram, systemProgram } from "@/bootstrap/systemPrograms.js";
 import type { TuiConfig } from "@/config.js";
 import { attachTui, withoutInterrupts } from "@/terminalAttach.js";
 import {
@@ -182,9 +183,9 @@ export function editorCommand(env: NodeJS.ProcessEnv): { command: string; args: 
 }
 
 /** Runs the OS handler for a URL. */
-export function openInBrowser(url: string): void {
+export function openInBrowser(url: string, env: NodeJS.ProcessEnv): void {
   if (process.platform === "win32") {
-    spawn("cmd", ["/c", "start", "", url], {
+    spawn(systemProgram("cmd", env), ["/c", "start", "", url], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -330,7 +331,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     workspace: () => workspaceFor(state),
     theme: () => theme,
     editText: (title, initial) => editText(title, initial),
-    openUrl: (url) => openInBrowser(url),
+    openUrl: (url) => openInBrowser(url, config.env),
     repaint: () => paintSoon(),
   };
 
@@ -434,20 +435,27 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   async function editText(title: string, initial: string): Promise<string | null> {
     const stdin = deps.stdin ?? process.stdin;
     const stdout = deps.stdout ?? process.stdout;
+    const editor = editorCommand(config.env);
+    let program: ReturnType<typeof consoleProgram>;
+    try {
+      program = consoleProgram(editor.command, config.env);
+    } catch (error) {
+      host.toast("danger", error instanceof Error ? error.message : String(error));
+      return null;
+    }
     const dir = mkdtempSync(join(tmpdir(), "uriel-edit-"));
     const file = join(dir, basename(title).replace(/[^\w.-]/g, "_") || "note.md");
     writeFileSync(file, initial, "utf8");
     suspended = true;
     if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(false);
     stdout.write(leaveAltScreen());
-    const editor = editorCommand(config.env);
     try {
       await withoutInterrupts(
         () =>
           new Promise<void>((resolve) => {
-            const child = spawn(editor.command, [...editor.args, file], {
+            const child = spawn(program.file, [...editor.args, file], {
               stdio: "inherit",
-              shell: process.platform === "win32",
+              shell: program.shell,
             });
             child.once("exit", () => resolve());
             child.once("error", () => resolve());
@@ -1380,7 +1388,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
 
   /** Ctrl+V / Alt+V: reads the system clipboard (image or text) and feeds it to `handlePaste`. */
   async function pasteFromClipboard(): Promise<void> {
-    const read = deps.readClipboardFn ?? (() => readClipboard());
+    const read = deps.readClipboardFn ?? (() => readClipboard({ env: config.env }));
     const content = await read();
     if (content === null) {
       set((previous) =>

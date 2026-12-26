@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
@@ -26,7 +27,8 @@ export interface StartServerOptions {
   /** Absolute path to the built server entry (`apps/server/dist/index.js`). */
   readonly entry: string;
   readonly env: NodeJS.ProcessEnv;
-  readonly cwd?: string;
+  /** The folder `uriel` was typed in: relative folders in `env` are meant from there. */
+  readonly startDir?: string;
   readonly platform?: NodeJS.Platform;
   readonly spawnFn?: typeof spawn;
   /** Ends a process and everything it started. */
@@ -45,6 +47,8 @@ const FORCED_EXIT_WAIT_MS = 2_000;
 const STDERR_SETTLE_MS = 100;
 const STDERR_TAIL_CHARS = 8_000;
 const LOOPBACK_HOST = "127.0.0.1";
+/** The folders the server takes from its environment. */
+const FOLDER_VARIABLES = ["APP_DATA_DIR", "APP_WEB_DIR", "APP_HOME_DIR"] as const;
 const SHUTDOWN_LINE = `${JSON.stringify({ type: "chorus.shutdown" })}\n`;
 
 /**
@@ -91,7 +95,19 @@ export function findServerEntry(options: FindServerEntryOptions): string | null 
   return isAbsolute(entry) ? entry : resolve(entry);
 }
 
-function serverEnv(env: NodeJS.ProcessEnv, sessionToken: string): NodeJS.ProcessEnv {
+/** The folder the server keeps its data in; the same rule as `loadConfig` in apps/server. */
+export function serverDataDir(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const configured = env.APP_DATA_DIR?.trim() ?? "";
+  if (configured !== "") return configured;
+  if (platform !== "win32") return join(homedir(), ".chorus");
+  return join(env.APPDATA?.trim() || homedir(), "chorus");
+}
+
+function serverEnv(options: StartServerOptions, sessionToken: string): NodeJS.ProcessEnv {
+  const { env } = options;
   const result: NodeJS.ProcessEnv = {
     ...env,
     APP_HOST: LOOPBACK_HOST,
@@ -102,6 +118,10 @@ function serverEnv(env: NodeJS.ProcessEnv, sessionToken: string): NodeJS.Process
   };
   delete result.APP_URIEL_URL;
   delete result.APP_SERVER_URL;
+  for (const name of FOLDER_VARIABLES) {
+    const folder = env[name]?.trim() ?? "";
+    if (folder !== "") result[name] = resolve(options.startDir ?? process.cwd(), folder);
+  }
   return result;
 }
 
@@ -110,19 +130,23 @@ function serverEnv(env: NodeJS.ProcessEnv, sessionToken: string): NodeJS.Process
  * agents. On Windows libuv puts a direct child in a job that dies with its parent, and a detached
  * child has no console, so programs it starts open windows of their own. A hidden cmd.exe in
  * between avoids both. Elsewhere the server gets a process group of its own.
+ *
+ * It runs in its data folder: in the folder `uriel` was typed in, Windows would let a repository's
+ * own `cmd.exe` or `claude.cmd` answer when the server starts a program by name.
  */
 function spawnServer(options: StartServerOptions, sessionToken: string): ServerChild {
   const spawnFn = options.spawnFn ?? spawn;
-  const env = serverEnv(options.env, sessionToken);
-  const cwd = options.cwd === undefined ? {} : { cwd: options.cwd };
+  const env = serverEnv(options, sessionToken);
+  const cwd = serverDataDir(env);
+  mkdirSync(cwd, { recursive: true });
   const stdio: ["pipe", "pipe", "pipe"] = ["pipe", "pipe", "pipe"];
   if ((options.platform ?? process.platform) !== "win32") {
-    return spawnFn(process.execPath, [options.entry], { ...cwd, env, stdio, detached: true });
+    return spawnFn(process.execPath, [options.entry], { cwd, env, stdio, detached: true });
   }
   return spawnFn(
     systemProgram("cmd", options.env),
     ["/d", "/s", "/c", `""${process.execPath}" "${options.entry}""`],
-    { ...cwd, env, stdio, windowsHide: true, windowsVerbatimArguments: true },
+    { cwd, env, stdio, windowsHide: true, windowsVerbatimArguments: true },
   );
 }
 

@@ -30,7 +30,11 @@ describe("a server started by the terminal", { timeout: 60_000 }, () => {
     mkdirSync(join(root, "a & (b)"));
     entry = join(root, "a & (b)", "server.mjs");
     copyFileSync(fixture("fakeServer.mjs"), entry);
-    env = { ...process.env, FAKE_SERVER_REPORT: join(root, "report.json") };
+    env = {
+      ...process.env,
+      APP_DATA_DIR: join(root, "data"),
+      FAKE_SERVER_REPORT: join(root, "report.json"),
+    };
   });
 
   afterEach(() => {

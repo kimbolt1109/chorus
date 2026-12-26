@@ -19,7 +19,7 @@ import {
   type UrielClientOptions,
 } from "@/client/urielClient.js";
 import { normalizeServerUrl, type TuiConfig } from "@/config.js";
-import { attachTui, createTuiApp, type AttachTuiOptions, type AttachTuiResult } from "@/tuiApp.js";
+import { attachTui, createTuiApp } from "@/tuiApp.js";
 import { createWorkbench } from "@/app/workbench.js";
 import type { LaunchMode, WorkbenchLaunch } from "@/app/launch.js";
 
@@ -67,11 +67,7 @@ export class CliUsageError extends Error {
 
 export interface CliDeps extends LocalServerDeps {
   readonly createClient?: (options: UrielClientOptions) => UrielClient;
-  readonly attachFn?: (
-    command: string,
-    args?: readonly string[],
-    options?: AttachTuiOptions,
-  ) => Promise<AttachTuiResult>;
+  readonly attachFn?: typeof attachTui;
   /** Runs the thread-first workbench. */
   readonly runWorkbench?: (
     config: TuiConfig,
@@ -83,6 +79,7 @@ export interface CliDeps extends LocalServerDeps {
   readonly stdout?: Pick<NodeJS.WriteStream, "write">;
   readonly stderr?: Pick<NodeJS.WriteStream, "write">;
   readonly statusTimeoutMs?: number;
+  readonly cwd?: string;
 }
 
 function takeFlagValue(argv: readonly string[], index: number, flag: string): string {

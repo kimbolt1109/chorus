@@ -14,7 +14,6 @@ export interface LocalServerDeps {
   }) => Promise<StartedServer>;
   readonly findServerEntryFn?: (options: { readonly env: NodeJS.ProcessEnv }) => string | null;
   readonly probeServer?: (url: string) => Promise<boolean>;
-  readonly cwd?: string;
 }
 
 /** The server the terminal talks to. */

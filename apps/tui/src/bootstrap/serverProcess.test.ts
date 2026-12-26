@@ -1,10 +1,12 @@
 import type { spawn, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { findServerEntry, parseReadyPort, startServer } from "./serverProcess.js";
+import { findServerEntry, parseReadyPort, serverDataDir, startServer } from "./serverProcess.js";
 
 describe("parseReadyPort", () => {
   it("reads the port the server reports to whoever started it", () => {
@@ -77,7 +79,27 @@ describe("findServerEntry", () => {
   });
 });
 
+describe("serverDataDir", () => {
+  it("is the folder the server would pick by itself", () => {
+    expect(serverDataDir({ APPDATA: "C:\\Users\\me\\AppData\\Roaming" }, "win32")).toBe(
+      join("C:\\Users\\me\\AppData\\Roaming", "chorus"),
+    );
+    expect(serverDataDir({}, "linux")).toMatch(/[\\/]\.chorus$/);
+  });
+
+  it("is the folder APP_DATA_DIR names", () => {
+    expect(serverDataDir({ APP_DATA_DIR: resolve("/data/uriel"), APPDATA: "x" }, "win32")).toBe(
+      resolve("/data/uriel"),
+    );
+  });
+});
+
 describe("startServer", () => {
+  let root = "";
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "uriel-start-"));
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
   const READY = '{"type":"chorus.ready","port":5555}\n';
 
   function fakeServer() {
@@ -97,7 +119,12 @@ describe("startServer", () => {
     const killTreeFn = vi.fn<(pid: number) => Promise<void>>(async () => {});
     const options = {
       entry: "C:/repo/apps/server/dist/index.js",
-      env: { SystemRoot: "C:\\Windows", APP_URIEL_URL: "http://x", APP_SESSION_TOKEN: "old" },
+      env: {
+        SystemRoot: "C:\\Windows",
+        APP_DATA_DIR: join(root, "data"),
+        APP_URIEL_URL: "http://x",
+        APP_SESSION_TOKEN: "old",
+      } as NodeJS.ProcessEnv,
       spawnFn: spawnFn as unknown as typeof spawn,
       killTreeFn,
       timeoutMs: 2_000,
@@ -126,6 +153,26 @@ describe("startServer", () => {
       APP_SESSION_TOKEN: server.sessionToken,
     });
     expect(env).not.toHaveProperty("APP_URIEL_URL");
+  });
+
+  it("runs the server in its data folder, never in the folder uriel was typed in", async () => {
+    const { child, spawnFn, options } = fakeServer();
+    const starting = startServer({
+      ...options,
+      env: { ...options.env, APP_DATA_DIR: "own/data", APP_WEB_DIR: "web", APP_HOME_DIR: "" },
+      startDir: root,
+    });
+    child.stdout.write(READY);
+    await starting;
+    const spawnOptions = spawnFn.mock.calls[0]?.[2];
+    expect(spawnOptions?.cwd).toBe(join(root, "own", "data"));
+    expect(existsSync(join(root, "own", "data"))).toBe(true);
+    // The server would read these against its new folder, so they are spelled out.
+    expect(spawnOptions?.env).toMatchObject({
+      APP_DATA_DIR: join(root, "own", "data"),
+      APP_WEB_DIR: join(root, "web"),
+      APP_HOME_DIR: "",
+    });
   });
 
   it("puts a hidden cmd between itself and the server on Windows, and never detaches there", async () => {
