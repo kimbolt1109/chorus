@@ -103,9 +103,10 @@ export function settleOpenItems(
   threadId: string,
   runId: string,
   terminalStatus: "interrupted" | "failed",
+  reader: Pick<StoreReader, "listItems"> = tx,
 ): void {
   const stream = threadStreamKey(threadId);
-  for (const entry of tx.listItems([runId])) {
+  for (const entry of reader.listItems([runId])) {
     if (entry.item.status !== "running" && entry.item.status !== "pending") continue;
     const settled = settleItem(entry.item, terminalStatus);
     tx.putItem(threadId, runId, settled);
@@ -119,9 +120,10 @@ export function cancelOpenRequests(
   threadId: string,
   now: string,
   runId?: string,
+  reader: Pick<StoreReader, "listRequests"> = tx,
 ): void {
   const stream = threadStreamKey(threadId);
-  const open = tx.listRequests(
+  const open = reader.listRequests(
     threadId,
     runId === undefined ? { status: "open" } : { status: "open", runIds: [runId] },
   );
@@ -137,7 +139,11 @@ export function cancelOpenRequests(
   }
 }
 
-/** Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. */
+/**
+ * Settles any threads, runs, items, or requests left mid-flight when a prior server stopped. It
+ * lists through the store, not the transaction, so an unreadable row is left as it is and the
+ * others are still settled.
+ */
 export function recoverThreadsOnStartup(
   store: Store,
   unitOfWork: UnitOfWork,
@@ -158,10 +164,10 @@ export function recoverThreadsOnStartup(
       if (latest === null) return;
       const stream = threadStreamKey(latest.id);
 
-      cancelOpenRequests(tx, latest.id, now);
+      cancelOpenRequests(tx, latest.id, now, undefined, store);
 
       for (const run of runs) {
-        settleOpenItems(tx, latest.id, run.id, "interrupted");
+        settleOpenItems(tx, latest.id, run.id, "interrupted", store);
         const settledRun: Run = {
           ...run,
           status: "interrupted",

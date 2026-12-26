@@ -14,10 +14,13 @@ import type { CouncilStore } from "@/domain/council/councilPorts.js";
 import { applyMigrations } from "./migrations.js";
 import { decodePayload, encodePayload, readNumber, readString } from "./rowCodec.js";
 import { StatementCache } from "./statementCache.js";
+import { readRows, UnreadableRows } from "./unreadableRows.js";
 
 export interface SqliteCouncilStoreOptions {
   /** The database file the main store uses, or ":memory:" for a throwaway database. */
   path: string;
+  /** Shared with the main store, so its count covers councils too. */
+  unreadableRows?: UnreadableRows;
 }
 
 const IN_MEMORY = ":memory:";
@@ -37,14 +40,17 @@ export function openSqliteCouncilStore(options: SqliteCouncilStoreOptions): Sqli
     db.close();
     throw error;
   }
-  return new SqliteCouncilStore(db);
+  return new SqliteCouncilStore(db, options.unreadableRows);
 }
 
 /** Council event streams and their latest reduced state, in the `councils` and `council_events` tables. */
 export class SqliteCouncilStore implements CouncilStore {
   private readonly statements: StatementCache;
 
-  constructor(private readonly db: DatabaseSync) {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly unreadableRows: UnreadableRows = new UnreadableRows(),
+  ) {
     this.statements = new StatementCache(db);
   }
 
@@ -103,7 +109,12 @@ export class SqliteCouncilStore implements CouncilStore {
                ORDER BY created_at DESC, id DESC`,
               [projectId],
             );
-    return rows.map((row) => toCouncil(readString(row, "id"), readString(row, "state_json")));
+    return readRows(
+      "councils",
+      rows,
+      (row) => toCouncil(readString(row, "id"), readString(row, "state_json")),
+      this.unreadableRows.leaveOut,
+    );
   }
 
   listEvents(councilId: string): CouncilEvent[] {

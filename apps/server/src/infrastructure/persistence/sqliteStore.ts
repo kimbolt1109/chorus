@@ -37,12 +37,15 @@ import { deleteTimer, readTimer, readTimers, writeTimer } from "./sqliteTimers.j
 import { SqliteUsageReader } from "./sqliteUsageReader.js";
 import { SqliteWriter } from "./sqliteWriter.js";
 import { StatementCache } from "./statementCache.js";
+import { UnreadableRows } from "./unreadableRows.js";
 
 export interface SqliteStoreOptions {
   /** A file path, or ":memory:" for a throwaway database. */
   path: string;
   /** ISO-8601 timestamps for appended events. */
   clock: () => string;
+  /** Shared with the other stores on the same database, so the count covers them all. */
+  unreadableRows?: UnreadableRows;
 }
 
 const IN_MEMORY = ":memory:";
@@ -62,6 +65,7 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
     statements,
     new SqliteEventFeed(statements, options.clock),
     options.clock,
+    options.unreadableRows ?? new UnreadableRows(),
   );
 }
 
@@ -82,11 +86,16 @@ class SqliteStore extends SqliteUsageReader implements Store {
     statements: StatementCache,
     feed: SqliteEventFeed,
     private readonly clock: () => string,
+    private readonly unreadableRows: UnreadableRows,
   ) {
-    super(statements, feed);
+    super(statements, feed, unreadableRows.leaveOut);
     this.writer = new SqliteWriter(statements, feed, () => {
       this.usageVersion += 1;
     });
+  }
+
+  unreadableRowCount(): number {
+    return this.unreadableRows.count;
   }
 
   usageDataVersion(): number {
@@ -152,7 +161,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
   }
 
   listBackends(): StoredBackend[] {
-    return readBackends(this.statements);
+    return readBackends(this.statements, this.onUnreadable);
   }
 
   getBackend(id: string): StoredBackend | null {
@@ -180,7 +189,7 @@ class SqliteStore extends SqliteUsageReader implements Store {
   }
 
   listTimers(): Timer[] {
-    return readTimers(this.statements);
+    return readTimers(this.statements, this.onUnreadable);
   }
 
   getTimer(id: string): Timer | null {

@@ -313,16 +313,22 @@ export class ThreadWorkspace {
     return { path: nextPath, branch, baseRef };
   }
 
+  /** Lists in a transaction, which refuses a partial list: a thread left out may use the folder. */
   private isWorktreeShared(threadId: string, path: string): boolean {
     const key = worktreePathKey(path);
-    return this.deps.store
-      .listThreads({ includeArchived: true })
-      .some(
-        (other) =>
-          other.id !== threadId &&
-          other.worktree !== null &&
-          worktreePathKey(other.worktree.path) === key,
-      );
+    try {
+      return this.deps.store
+        .transaction((tx) => tx.listThreads({ includeArchived: true }))
+        .some(
+          (other) =>
+            other.id !== threadId &&
+            other.worktree !== null &&
+            worktreePathKey(other.worktree.path) === key,
+        );
+    } catch (error) {
+      this.deps.logger.warn("kept a worktree that another thread may use", { threadId, error });
+      return true;
+    }
   }
 
   private persistWorktree(

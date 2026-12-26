@@ -403,19 +403,27 @@ export class TeamService implements TeamServicePort {
 
   recoverOnStartup(): void {
     for (const run of this.deps.store.listTeamRuns({ activeOnly: true })) {
-      if (run.status === "planning") {
-        this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
-      } else if (run.status === "integrating") {
-        this.ensureDriver(run.id).startIntegration();
-      } else if (run.status === "running") {
-        const routing = buildRoutingContext(
-          this.deps.providers.listEntries(),
-          {},
-          run.options.usageCutoffPercent,
-        );
-        const hadMerging = this.persistence.resetInterruptedTasks(run, routing);
-        this.ensureDriver(run.id).startRunning({ abortDanglingMerge: hadMerging });
+      try {
+        this.recoverRun(run);
+      } catch (error) {
+        this.logger.warn("could not resume a team run", { runId: run.id, error });
       }
+    }
+  }
+
+  private recoverRun(run: TeamRun): void {
+    if (run.status === "planning") {
+      this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
+    } else if (run.status === "integrating") {
+      this.ensureDriver(run.id).startIntegration();
+    } else if (run.status === "running") {
+      const routing = buildRoutingContext(
+        this.deps.providers.listEntries(),
+        {},
+        run.options.usageCutoffPercent,
+      );
+      const hadMerging = this.persistence.resetInterruptedTasks(run, routing);
+      this.ensureDriver(run.id).startRunning({ abortDanglingMerge: hadMerging });
     }
   }
 

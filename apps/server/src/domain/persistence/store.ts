@@ -73,7 +73,12 @@ export interface DbStats {
   usageRecordCount: number;
 }
 
-/** Persisted projections are the source of truth; the event table is a resumable change feed. */
+/**
+ * Persisted projections are the source of truth; the event table is a resumable change feed.
+ *
+ * A row can be damaged or written by a newer version. Asking for that one row throws. A list leaves
+ * it out, so one bad row cannot stop the server; the row stays stored as it is.
+ */
 export interface StoreReader {
   getProject(id: string): Project | null;
   listProjects(): Project[];
@@ -138,6 +143,7 @@ export interface StoreReader {
   ): { events: StoredEvent[]; complete: boolean };
 }
 
+/** Unlike the store's own lists, a list read in a transaction throws when a row cannot be read. */
 export interface StoreWriter extends StoreReader {
   putProject(project: Project): void;
   deleteProject(id: string): void;
@@ -183,6 +189,8 @@ export interface Store extends StoreReader {
   pruneEvents(olderThan: string): number;
   /** Compacts the database file; must run outside a transaction. */
   vacuum(): void;
+  /** How many different rows lists have left out, being unreadable, since the server started. */
+  unreadableRowCount(): number;
 
   /**
    * Inserts rows in one write; a row with the same source and messageKey replaces the stored one.

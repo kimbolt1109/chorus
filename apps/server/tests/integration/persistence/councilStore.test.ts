@@ -239,7 +239,7 @@ describe("sqlite council store", () => {
     }
 
     expect(() => store.getCouncil("council-1")).toThrow(AppError);
-    expect(() => store.listCouncils()).toThrow(AppError);
+    expect(store.listCouncils()).toEqual([]);
   });
 
   it("refuses to read a stored event that fails the contract's schema", () => {
