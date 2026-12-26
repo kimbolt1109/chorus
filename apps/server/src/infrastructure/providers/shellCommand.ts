@@ -1,5 +1,12 @@
 const POSIX_SHELLS = new Set(["bash", "sh", "zsh"]);
 const POWERSHELLS = new Set(["powershell", "pwsh"]);
+/** Folders only an administrator can write to. A shell-named program elsewhere can be anything. */
+const SYSTEM_SHELLS = [
+  /^\/(?:usr\/)?bin\/(?:bash|sh|zsh|pwsh)$/,
+  /^c:\\windows\\(?:system32|syswow64|sysnative)\\windowspowershell\\v1\.0\\powershell\.exe$/i,
+  /^c:\\program files(?: \(x86\))?\\powershell\\\d[\w.-]*\\pwsh\.exe$/i,
+  /^c:\\program files(?: \(x86\))?\\git\\(?:usr\\)?bin\\(?:bash|sh)\.exe$/i,
+];
 const POSIX_FLAG = /^-l?c$/;
 const POWERSHELL_FLAGS = /^(?:-(?:nologo|noprofile|noninteractive) )*-c(?:ommand)?$/i;
 
@@ -15,15 +22,23 @@ export function unwrapShellCommand(command: string): string {
   const words = quotedWords(command);
   const script = words?.at(-1);
   if (words === undefined || script === undefined || script.trim() === "") return command;
-  const shell = (words[0] ?? "")
-    .replace(/^.*[\\/]/, "")
-    .toLowerCase()
-    .replace(/\.exe$/, "");
+  const shell = shellName(words[0] ?? "");
   const flags = words.slice(1, -1).join(" ");
   const isWrapper =
     (POSIX_SHELLS.has(shell) && POSIX_FLAG.test(flags)) ||
     (POWERSHELLS.has(shell) && POWERSHELL_FLAGS.test(flags));
   return isWrapper ? script : command;
+}
+
+/** The shell a program path stands for; empty when the path could lead to another program. */
+function shellName(program: string): string {
+  const path = /^c:/i.test(program) ? program.replaceAll("/", "\\") : program;
+  const isKnown = !/[\\/]/.test(path) || SYSTEM_SHELLS.some((shell) => shell.test(path));
+  if (!isKnown) return "";
+  return path
+    .replace(/^.*[\\/]/, "")
+    .toLowerCase()
+    .replace(/\.exe$/, "");
 }
 
 /** Splits a line quoted by Codex into its words, or undefined when it uses any other syntax. */

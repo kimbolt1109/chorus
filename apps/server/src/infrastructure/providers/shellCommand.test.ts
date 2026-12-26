@@ -14,7 +14,8 @@ describe("unwrapShellCommand", () => {
     ["\"C:\\\\Program Files\\\\Git\\\\bin\\\\bash.exe\" -lc 'git push'", "git push"],
     ["powershell.exe -Command 'echo yes'", "echo yes"],
     ["pwsh -NoLogo -NoProfile -Command 'Get-Date'", "Get-Date"],
-    ["C:\\tools\\pwsh.exe -c 'Get-Date'", "Get-Date"],
+    ["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -c 'Get-Date'", "Get-Date"],
+    ["\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'Get-Date'", "Get-Date"],
     [WINDOWS_POWERSHELL + " -Command 'echo hello > approved.txt'", "echo hello > approved.txt"],
     [
       '"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-Content \\"a b.txt\\""',
@@ -41,6 +42,16 @@ describe("unwrapShellCommand", () => {
     "PATH=evil bash -lc 'ls'",
     "sudo bash -lc 'ls'",
     "",
+    // A program that only has a shell's name can be one the agent wrote.
+    "./bash -lc 'git status'",
+    "bin/bash -lc 'git status'",
+    "/work/project/bash -lc 'git status'",
+    "/usr/bin/../../work/bash -lc 'git status'",
+    "C:/w/.cache/pwsh.exe -Command 'git status'",
+    ".\\powershell.exe -Command 'git status'",
+    "\"C:/Program Files/Git/../../w/bash.exe\" -lc 'git status'",
+    "D:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -Command 'git status'",
+    "//server/bin/bash -lc 'git status'",
   ])("shows %s as it is", (command) => {
     expect(unwrapShellCommand(command)).toBe(command);
   });
