@@ -1,7 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
 
@@ -10,9 +8,9 @@ import type { PermissionMode } from "@chorus/core";
 import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
-import { consoleProgram, systemProgram } from "@/bootstrap/systemPrograms.js";
+import { systemProgram } from "@/bootstrap/systemPrograms.js";
 import type { TuiConfig } from "@/config.js";
-import { attachTui, withoutInterrupts } from "@/terminalAttach.js";
+import type { attachTui } from "@/terminalAttach.js";
 import {
   CURSOR_HIDE,
   CURSOR_SHOW,
@@ -47,6 +45,7 @@ import {
   type TextInput,
 } from "@/ui/textInput.js";
 import { createActions, keyContext, type Actions } from "./actions.js";
+import { editInEditor } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
 import { serverLostNotice } from "./serverLost.js";
@@ -172,18 +171,6 @@ export function applyEdit(input: TextInput, op: EditOp): TextInput {
     case "clear":
       return clearDraft(input);
   }
-}
-
-/** The editor the owner configured, or the platform's default. */
-export function editorCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
-  const configured = (env.VISUAL ?? env.EDITOR ?? "").trim();
-  if (configured !== "") {
-    const [command, ...args] = configured.split(/\s+/);
-    return { command: command ?? configured, args };
-  }
-  return process.platform === "win32"
-    ? { command: "notepad.exe", args: [] }
-    : { command: "vi", args: [] };
 }
 
 /** Runs the OS handler for a URL. */
@@ -445,38 +432,15 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   async function editText(title: string, initial: string): Promise<string | null> {
     const stdin = deps.stdin ?? process.stdin;
     const stdout = deps.stdout ?? process.stdout;
-    const editor = editorCommand(config.env);
-    let program: ReturnType<typeof consoleProgram>;
-    try {
-      program = consoleProgram(editor.command, config.env);
-    } catch (error) {
-      host.toast("danger", error instanceof Error ? error.message : String(error));
-      return null;
-    }
-    const dir = mkdtempSync(join(tmpdir(), "uriel-edit-"));
-    const file = join(dir, basename(title).replace(/[^\w.-]/g, "_") || "note.md");
-    writeFileSync(file, initial, "utf8");
     suspended = true;
     if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(false);
     stdout.write(leaveAltScreen());
     try {
-      await withoutInterrupts(
-        () =>
-          new Promise<void>((resolve) => {
-            const child = spawn(program.file, [...editor.args, file], {
-              stdio: "inherit",
-              shell: program.shell,
-            });
-            child.once("exit", () => resolve());
-            child.once("error", () => resolve());
-          }),
-      );
-      const text = readFileSync(file, "utf8");
-      return text === initial ? null : text;
-    } catch {
+      return await editInEditor(title, initial, config.env);
+    } catch (error) {
+      host.toast("danger", error instanceof Error ? error.message : String(error));
       return null;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
       suspended = false;
       if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(true);
       previousFrame = null;
