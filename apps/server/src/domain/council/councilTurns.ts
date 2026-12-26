@@ -21,7 +21,8 @@ const DEFAULT_DEBATE_LENS_PRO =
 const DEFAULT_DEBATE_LENS_CON =
   "Skeptic: argue forcefully for the strongest counter-position, expose hidden trade-offs, and surface failure modes.";
 const MAX_REPAIR_REFERENCE_CHARS = 4000;
-const DEFAULT_FALLBACK_VOICE_CAP = 5;
+/** A fourth and fifth voice cost over half as many turns again and seldom change the choice. */
+const DEFAULT_FALLBACK_VOICE_CAP = 3;
 /** The failure code an adapter gives when the CLI no longer has the session it was asked for. */
 const LOST_SESSION = "resume_target_not_found";
 
