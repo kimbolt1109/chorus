@@ -1,5 +1,5 @@
 import type { AdapterEvent } from "@chorus/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CodexItems, commandText, itemSnapshot } from "./codexItems.js";
 import { patchChanges } from "./codexPatch.js";
@@ -241,6 +241,27 @@ describe("Codex item conversion", () => {
       outputPreview: "a".repeat(16_384),
       outputTruncated: true,
     });
+  });
+
+  it("does not copy the kept output again for every further piece", () => {
+    const items = new CodexItems(
+      () => undefined,
+      () => "generated",
+    );
+    const update = (delta: string) =>
+      items.update("item/commandExecution/outputDelta", { itemId: "command", delta });
+    items.update("item/started", {
+      item: { id: "command", type: "commandExecution", command: "build" },
+    });
+    update("a".repeat(20_000));
+    const copy = vi.spyOn(Buffer, "from");
+    for (let line = 0; line < 1000; line += 1) update(`line ${line}\n`);
+    const copies = copy.mock.calls.length;
+    copy.mockRestore();
+    expect(copies).toBe(0);
+    const item = items.get("command");
+    expect(item).toMatchObject({ outputTruncated: true });
+    expect(item?.type === "command" && item.outputPreview).toMatch(/^a+line 0\n[^]*line 999\n$/);
   });
 
   it("streams a long line and keeps its tail when the command arrives after a delta", () => {

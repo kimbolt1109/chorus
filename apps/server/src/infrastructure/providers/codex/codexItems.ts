@@ -2,7 +2,7 @@ import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
 import { unwrapShellCommand } from "@/infrastructure/providers/shellCommand.js";
-import { previewEnd, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
+import { extendedEnd, previewEnd, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
 
 import { patchChanges } from "./codexPatch.js";
 import { codexToolItem } from "./codexToolItem.js";
@@ -277,14 +277,11 @@ export class CodexItems {
     if (!isCommand) return true;
     const previous = this.output.get(id);
     const length = (previous?.length ?? 0) + delta.length;
-    this.output.set(id, { tail: previewEnd((previous?.tail ?? "") + delta), length });
+    const tail = extendedEnd(previous?.tail ?? "", delta);
+    this.output.set(id, { tail, length });
     const item = this.items.get(id);
     if (item?.type === "command") {
-      this.put({
-        ...item,
-        outputPreview: previewEnd((item.outputPreview ?? "") + delta),
-        outputTruncated: length > PREVIEW_MAX,
-      });
+      this.put({ ...item, outputPreview: tail, outputTruncated: length > PREVIEW_MAX });
     }
     return true;
   }
