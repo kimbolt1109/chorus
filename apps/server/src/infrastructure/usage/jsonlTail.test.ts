@@ -1,10 +1,16 @@
+import { appendFileSync, truncateSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile, appendFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { listFilesUnder, readAppendedLines, readSinceCursor } from "./jsonlTail.js";
+import type { UsageFileCursor } from "@/domain/usage/externalUsage.js";
+
+import { findUnread, listFilesUnder, readLines, type LineFilter } from "./jsonlTail.js";
+
+/** One read block; a line or a character can lie across its end. */
+const BLOCK = 1024 * 1024;
 
 let dir: string;
 
@@ -16,7 +22,24 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe("readAppendedLines", () => {
+async function readSinceCursor(
+  path: string,
+  previous: UsageFileCursor | null,
+  accept: LineFilter = () => true,
+) {
+  const part = await findUnread(path, previous);
+  const lines: { text: string; offset: number }[] = [];
+  const nextOffset = await readLines(path, part, accept, (text, offset) => {
+    lines.push({ text, offset });
+  });
+  return { ...part, lines, nextOffset };
+}
+
+function readAppendedLines(path: string, offset: number, accept?: LineFilter) {
+  return readSinceCursor(path, { path, size: 0, mtimeMs: 0, offset, carry: null }, accept);
+}
+
+describe("reading appended lines", () => {
   it("returns complete lines with their byte offsets", async () => {
     const path = join(dir, "a.jsonl");
     await writeFile(path, "aa\nbbb\n");
@@ -144,7 +167,7 @@ describe("readAppendedLines", () => {
   });
 });
 
-describe("readSinceCursor", () => {
+describe("reading since a cursor", () => {
   const cursorFor = (path: string, size: number, offset: number, mtimeMs: number) => ({
     path,
     size,
@@ -208,6 +231,147 @@ describe("readSinceCursor", () => {
     const result = await readSinceCursor(path, cursorFor(join(dir, "other.jsonl"), 6, 6, 0));
 
     expect(result.lines.map((line) => line.text)).toEqual(["aa", "bb"]);
+  });
+});
+
+describe("reading in blocks", () => {
+  it("reads a line of several blocks between short ones", async () => {
+    const path = join(dir, "a.jsonl");
+    const long = `${"x".repeat(3 * BLOCK)}end`;
+    await writeFile(path, `first\n${long}\nlast\n`);
+
+    const result = await readAppendedLines(path, 0);
+
+    expect(result.lines.map((line) => line.offset)).toEqual([0, 6, 6 + long.length + 1]);
+    expect(result.lines[1]?.text === long).toBe(true);
+    expect(result.lines[2]?.text).toBe("last");
+  });
+
+  it("leaves an unfinished last line of several blocks for the next pass", async () => {
+    const path = join(dir, "a.jsonl");
+    const long = "y".repeat(2 * BLOCK + 7);
+    await writeFile(path, `first\n${long}`);
+
+    const first = await readAppendedLines(path, 0);
+    expect(first.lines).toEqual([{ text: "first", offset: 0 }]);
+    expect(first.nextOffset).toBe(6);
+
+    await appendFile(path, "\n");
+    const second = await readAppendedLines(path, first.nextOffset);
+    expect(second.lines.map((line) => line.text.length)).toEqual([long.length]);
+  });
+
+  it.each([
+    ["the two bytes of a Windows line ending", BLOCK - 1, "\r\nnext\r\n", ["", "next"]],
+    ["the bytes of one character", BLOCK - 1, "한\nnext\n", ["한", "next"]],
+    ["a line ending and the next line", BLOCK - 1, "\nnext\n", ["", "next"]],
+  ])("reads on when a block ends between %s", async (_name, filler, rest, endings) => {
+    const path = join(dir, "a.jsonl");
+    await writeFile(path, `${"z".repeat(filler)}${rest}`);
+
+    const { lines, nextOffset, size } = await readAppendedLines(path, 0);
+
+    expect(lines.map((line) => line.text.replace(/^z+/, ""))).toEqual(endings);
+    expect(nextOffset).toBe(size);
+  });
+
+  it("gives the lines a plain split gives, whatever their lengths", async () => {
+    const path = join(dir, "a.jsonl");
+    let seed = 7;
+    const next = (limit: number) => (seed = (seed * 48_271) % 2_147_483_647) % limit;
+    const written = Array.from({ length: 400 }, (_, index) => {
+      const length = next(10) === 0 ? next(400_000) : next(3_000);
+      return `${index}:${"é".repeat(length)}${next(2) === 0 ? "\r" : ""}`;
+    });
+    await writeFile(path, `${written.join("\n")}\n`);
+
+    const { lines } = await readAppendedLines(path, 0);
+
+    let offset = 0;
+    const expected = written.map((text) => {
+      const line = { text: text.replace(/\r$/, ""), offset };
+      offset += Buffer.byteLength(text) + 1;
+      return line;
+    });
+    expect(lines.length).toBe(expected.length);
+    expect(lines.every((line, index) => line.text === expected[index]?.text)).toBe(true);
+    expect(lines.map((line) => line.offset)).toEqual(expected.map((line) => line.offset));
+  });
+
+  it("leaves what is appended while it reads for the next pass", async () => {
+    const path = join(dir, "a.jsonl");
+    await writeFile(path, "aa\nbb\n");
+    const part = await findUnread(path, null);
+    const seen: string[] = [];
+
+    const offset = await readLines(
+      path,
+      part,
+      () => true,
+      (text) => {
+        seen.push(text);
+        appendFileSync(path, "new\n");
+      },
+    );
+
+    expect(seen).toEqual(["aa", "bb"]);
+    const after = await readSinceCursor(path, { ...part, path, offset, carry: null });
+    expect(after.lines.map((line) => line.text)).toEqual(["new", "new"]);
+  });
+
+  it("stops at the new end of a file that is cut while it reads, and starts over next time", async () => {
+    const path = join(dir, "a.jsonl");
+    await writeFile(path, `first\n${"x".repeat(2 * BLOCK)}\nlast\n`);
+    const part = await findUnread(path, null);
+    const seen: string[] = [];
+
+    const offset = await readLines(
+      path,
+      part,
+      () => true,
+      (text) => {
+        seen.push(text);
+        truncateSync(path, 6);
+      },
+    );
+
+    expect(seen).toEqual(["first"]);
+    expect(offset).toBe(6);
+    const after = await readSinceCursor(path, { ...part, path, offset, carry: null });
+    expect(after.restarted).toBe(true);
+    expect(after.lines).toEqual([{ text: "first", offset: 0 }]);
+  });
+
+  it("keeps two files apart that are read at the same time", async () => {
+    const names = ["a", "b", "c"];
+    for (const name of names) {
+      await writeFile(join(dir, name), `${`${name.repeat(5_000)}\n`.repeat(700)}`);
+    }
+
+    const results = await Promise.all(names.map((name) => readAppendedLines(join(dir, name), 0)));
+
+    for (const [index, { lines }] of results.entries()) {
+      const expected = (names[index] ?? "").repeat(5_000);
+      expect(lines).toHaveLength(700);
+      expect(lines.every((line) => line.text === expected)).toBe(true);
+    }
+  });
+
+  it("does not open a file that has nothing new", async () => {
+    const path = join(dir, "a.jsonl");
+    await writeFile(path, "aa\n");
+    const first = await readSinceCursor(path, null);
+    const part = await findUnread(path, { ...first, path, offset: first.nextOffset, carry: null });
+    await rm(path);
+
+    const offset = await readLines(
+      path,
+      part,
+      () => true,
+      () => undefined,
+    );
+
+    expect(offset).toBe(3);
   });
 });
 

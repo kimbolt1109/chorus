@@ -7,7 +7,7 @@ import type {
   UsageFileRead,
 } from "@/domain/usage/externalUsage.js";
 
-import { listFilesUnder, readSinceCursor } from "./jsonlTail.js";
+import { findUnread, listFilesUnder, readLines } from "./jsonlTail.js";
 
 /** Only these lines carry token counts; in real transcripts they are a few percent of the bytes. */
 const USAGE_MARKER = Buffer.from('"usage"');
@@ -40,28 +40,26 @@ export class ClaudeCodeUsageReader implements ExternalUsageReader {
 
   async readFile(path: string, previous: UsageFileCursor | null): Promise<UsageFileRead> {
     const resumable = previous?.carry === ROW_FORMAT ? previous : null;
-    const tail = await readSinceCursor(path, resumable, (raw) => raw.includes(USAGE_MARKER));
+    const part = await findUnread(path, resumable);
     const rows = new Map<string, ExternalUsageRow>();
     let skippedLines = 0;
 
-    for (const line of tail.lines) {
-      const parsed = parseLine(line.text);
+    const offset = await readLines(path, part, hasUsage, (text) => {
+      const parsed = parseLine(text);
       if (parsed.kind === "unreadable") skippedLines += 1;
       else if (parsed.kind === "row") rows.set(parsed.row.messageKey, parsed.row);
-    }
+    });
 
     return {
       rows: [...rows.values()],
-      cursor: {
-        path,
-        size: tail.size,
-        mtimeMs: tail.mtimeMs,
-        offset: tail.nextOffset,
-        carry: ROW_FORMAT,
-      },
+      cursor: { path, size: part.size, mtimeMs: part.mtimeMs, offset, carry: ROW_FORMAT },
       skippedLines,
     };
   }
+}
+
+function hasUsage(raw: Buffer): boolean {
+  return raw.includes(USAGE_MARKER);
 }
 
 function parseLine(text: string): ParsedLine {

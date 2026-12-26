@@ -7,7 +7,7 @@ import type {
   UsageFileRead,
 } from "@/domain/usage/externalUsage.js";
 
-import { listFilesUnder, readSinceCursor } from "./jsonlTail.js";
+import { findUnread, listFilesUnder, readLines } from "./jsonlTail.js";
 
 const MARKERS = [
   '"token_count"',
@@ -79,41 +79,44 @@ export class CodexUsageReader implements ExternalUsageReader {
       previous !== null && previous.path === path && (carried !== null || previous.offset === 0)
         ? previous
         : null;
-    const tail = await readSinceCursor(path, resumable, (raw) =>
-      MARKERS.some((marker) => raw.includes(marker)),
-    );
+    const part = await findUnread(path, resumable);
     const fallbackSessionId = basename(path, ".jsonl");
+    const goesOn = resumable !== null && carried !== null && !part.restarted;
 
-    let state: CarryState =
-      resumable === null || tail.restarted || carried === null ? freshState() : carried;
-    const startedOver = resumable === null || tail.restarted;
+    let state: CarryState = goesOn ? carried : freshState();
     let rows: ExternalUsageRow[] = [];
     let skippedLines = 0;
+    let storedCopies = false;
 
-    for (const line of tail.lines) {
-      const outcome = applyLine(state, line.text, line.offset, fallbackSessionId);
+    const offset = await readLines(path, part, hasMarker, (text, lineOffset) => {
+      const outcome = applyLine(state, text, lineOffset, fallbackSessionId);
       state = outcome.state;
       if (outcome.copiedSoFar) {
-        // An earlier pass stored copied lines as use. Read again, they get the same keys.
-        if (!startedOver) return this.readFile(path, null);
         rows = rows.map(asInherited);
+        storedCopies = goesOn;
       }
       if (outcome.row !== null) rows.push(outcome.row);
       if (outcome.unreadable) skippedLines += 1;
-    }
+    });
+    // An earlier pass stored copied lines as use. Read again, they get the same keys.
+    if (storedCopies) return this.readFile(path, null);
 
     return {
       rows,
       cursor: {
         path,
-        size: tail.size,
-        mtimeMs: tail.mtimeMs,
-        offset: tail.nextOffset,
+        size: part.size,
+        mtimeMs: part.mtimeMs,
+        offset,
         carry: JSON.stringify(state),
       },
       skippedLines,
     };
   }
+}
+
+function hasMarker(raw: Buffer): boolean {
+  return MARKERS.some((marker) => raw.includes(marker));
 }
 
 interface LineOutcome {
