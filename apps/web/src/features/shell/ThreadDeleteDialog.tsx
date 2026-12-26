@@ -22,10 +22,18 @@ export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close():
       return current.name === "thread" && current.threadId === thread.id;
     })();
     try {
-      await client.call("threads.delete", { threadId: thread.id });
+      const { keptWorktree } = await client.call("threads.delete", { threadId: thread.id });
       close();
       if (viewingDeletedThread) navigate("/");
-      toast({ kind: "success", title: "Thread deleted" });
+      toast(
+        keptWorktree === undefined
+          ? { kind: "success", title: "Thread deleted" }
+          : {
+              kind: "warning",
+              title: "Thread deleted, but its worktree was kept",
+              message: `${keptWorktree.reason} ${keptWorktree.path}`,
+            },
+      );
     } catch (error) {
       toast({
         kind: "danger",

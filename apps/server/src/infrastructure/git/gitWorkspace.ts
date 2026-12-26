@@ -9,13 +9,15 @@ import { createToolRunners, type ToolRunnerSetDeps } from "@/infrastructure/git-
 import {
   createCheckpoint,
   deleteCheckpoints,
+  dropCheckpoints,
+  listCheckpoints,
 } from "@/infrastructure/git-snapshots/gitCheckpoints.js";
 import { diffTreeStat, diffTrees } from "@/infrastructure/git-snapshots/gitDiffs.js";
 import { restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
 import { changedOnDisk, snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
 
-import { listBranches, pushCurrentBranch } from "./gitBranches.js";
+import { deleteMergedBranches, listBranches, pushCurrentBranch } from "./gitBranches.js";
 import {
   abortMerge,
   baseBranchRef,
@@ -25,7 +27,13 @@ import {
   resetWorktreeClean,
 } from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
-import { createWorktree, listWorktrees, lockWorktree, removeWorktree } from "./gitWorktrees.js";
+import {
+  createWorktree,
+  listWorktrees,
+  lockWorktree,
+  removeCleanWorktree,
+  removeWorktree,
+} from "./gitWorktrees.js";
 
 export type GitWorkspaceDeps = ToolRunnerSetDeps;
 
@@ -43,12 +51,15 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     changedOnDisk: (cwd, commit, paths, except) => changedOnDisk(git, cwd, commit, paths, except),
     createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),
     restoreCheckpoint: (cwd, refName) => restoreCheckpoint(git, cwd, refName),
-    deleteCheckpoints: (cwd, prefix) => deleteCheckpoints(git, cwd, prefix),
+    deleteCheckpoints: (cwd, name) => deleteCheckpoints(git, cwd, name),
+    listCheckpoints: (cwd) => listCheckpoints(git, cwd),
+    dropCheckpoints: (cwd, names) => dropCheckpoints(git, cwd, names),
     diff: (cwd, from, to, options) => diffTrees(git, cwd, from, to, options),
     listCommits: (cwd, limit) => listCommits(git, cwd, limit),
     baseBranchRef: (cwd) => baseBranchRef(git, cwd),
     diffStat: (cwd, from, to) => diffTreeStat(git, cwd, from, to),
     createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
+    removeCleanWorktree: (repoCwd, path) => removeCleanWorktree(git, repoCwd, path),
     removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
     lockWorktree: (repoCwd, path, reason) => lockWorktree(git, repoCwd, path, reason),
     listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),
@@ -57,6 +68,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     abortMerge: (cwd) => abortMerge(git, cwd),
     resetWorktreeClean: (cwd, to) => resetWorktreeClean(git, cwd, to),
     branches: (cwd) => listBranches(git, cwd),
+    deleteMergedBranches: (cwd, branches, into) => deleteMergedBranches(git, cwd, branches, into),
     push: (cwd) => pushCurrentBranch(git, cwd),
     canOpenPullRequest: (cwd) => github.canOpenPullRequest(cwd),
     openPullRequest: (cwd, options) => github.openPullRequest(cwd, options),

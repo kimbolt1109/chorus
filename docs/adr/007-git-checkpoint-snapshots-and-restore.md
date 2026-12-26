@@ -69,3 +69,12 @@ the load of a busy machine, a snapshot took 2.3 s; with the index of the last on
   only when they are older than the index, so an edit during a snapshot is read again by the next.
 - An edit that keeps both the size and the modification time of a file is not seen, as with
   `git status`.
+
+## 2026-12-27: when checkpoints are deleted
+
+- Deleting a thread deletes its checkpoints. A merged team run deletes its own and those of its
+  threads.
+- The checkpoints of a chat that is kept go only when the owner agrees to a reclaim that shows how
+  many are older than thirty days. No timer deletes them. Those runs lose `checkpointRef`, so no
+  client offers a revert that cannot work.
+- Only the refs are deleted. Git frees the space at its next garbage collection.

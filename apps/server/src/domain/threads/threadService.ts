@@ -25,6 +25,7 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { ThreadGitActions } from "./threadGitActions.js";
+import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
 import type {
   ActiveThreadSession,
@@ -83,7 +84,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly workspace: ThreadWorkspace;
   private readonly lifecycle: ThreadLifecycleSweep;
   private readonly onThreadClosed?: (threadId: string) => void;
-  private readonly attachments: ThreadServiceDeps["attachments"];
+  private readonly leftovers: ThreadLeftovers;
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -94,10 +95,10 @@ export class ThreadService implements ThreadServicePort {
     this.worktreesDir = deps.worktreesDir;
     this.scratchDir = deps.scratchDir;
     this.onThreadClosed = deps.onThreadSettled;
-    this.attachments = deps.attachments;
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
+    this.leftovers = new ThreadLeftovers({ ...deps, logger });
 
     this.sessions = new ThreadSessionManager({
       store: deps.store,
@@ -341,9 +342,8 @@ export class ThreadService implements ThreadServicePort {
     return updated;
   }
 
-  async delete(params: RpcParams<"threads.delete">): Promise<{ ok: true }> {
-    this.requireThread(params.threadId);
-    const deleteItsAttachments = this.attachments?.beforeDelete([params.threadId]);
+  async delete(params: RpcParams<"threads.delete">): Promise<RpcResult<"threads.delete">> {
+    const removeLeftovers = this.leftovers.beforeDelete(this.requireThread(params.threadId));
     this.onThreadClosed?.(params.threadId);
     await this.sessions.deleteThreadRuntime(params.threadId);
 
@@ -353,8 +353,7 @@ export class ThreadService implements ThreadServicePort {
       emitShellEvent(tx, { type: "thread.removed", threadId: params.threadId });
       emitThreadEvent(tx, params.threadId, { type: "thread.removed", threadId: params.threadId });
     });
-    deleteItsAttachments?.();
-    return { ok: true };
+    return { ok: true, ...(await removeLeftovers()) };
   }
 
   history(params: RpcParams<"threads.history">): RpcResult<"threads.history"> {

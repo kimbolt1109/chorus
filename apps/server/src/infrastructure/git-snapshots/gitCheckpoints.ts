@@ -30,20 +30,53 @@ export async function createCheckpoint(
   return id;
 }
 
-/** Deletes every checkpoint whose name starts with `prefix`; returns how many were removed. */
+/** Deletes the checkpoint called `name` and those below it (`name/...`); returns how many there were. */
 export async function deleteCheckpoints(
   git: ToolRunner,
   cwd: string,
-  prefix: string,
+  name: string,
 ): Promise<number> {
-  const listed = await git.run(["for-each-ref", "--format=%(refname)", CHECKPOINT_REF_PREFIX], {
-    cwd,
-  });
+  const ref = `${CHECKPOINT_REF_PREFIX}${name.replace(/\/$/, "")}`;
+  // Git is asked for these alone: a repository can hold thousands of other checkpoints.
+  const listed = await git.run(["for-each-ref", "--format=%(refname)", ref], { cwd });
   const refs = listed.stdout
     .split("\n")
-    .filter((ref) => ref.startsWith(`${CHECKPOINT_REF_PREFIX}${prefix}`));
-  if (refs.length === 0) return 0;
+    .filter((found) => found === ref || found.startsWith(`${ref}/`));
+  await deleteRefs(git, cwd, refs);
+  return refs.length;
+}
+
+export async function listCheckpoints(
+  git: ToolRunner,
+  cwd: string,
+): Promise<{ name: string; createdAtMs: number }[]> {
+  const listed = await git.run(
+    ["for-each-ref", "--format=%(creatordate:unix) %(refname)", CHECKPOINT_REF_PREFIX],
+    { cwd },
+  );
+  return listed.stdout.split("\n").flatMap((line) => {
+    const [seconds = "", ref = ""] = line.split(" ");
+    if (seconds === "" || !ref.startsWith(CHECKPOINT_REF_PREFIX)) return [];
+    const name = ref.slice(CHECKPOINT_REF_PREFIX.length);
+    return [{ name, createdAtMs: Number(seconds) * 1000 }];
+  });
+}
+
+/** Deletes exactly these checkpoints, all of them or, when it throws, none. */
+export function dropCheckpoints(
+  git: ToolRunner,
+  cwd: string,
+  names: readonly string[],
+): Promise<void> {
+  return deleteRefs(
+    git,
+    cwd,
+    names.map((name) => `${CHECKPOINT_REF_PREFIX}${name}`),
+  );
+}
+
+async function deleteRefs(git: ToolRunner, cwd: string, refs: readonly string[]): Promise<void> {
+  if (refs.length === 0) return;
   const transaction = `${refs.map((ref) => `delete ${ref}`).join("\n")}\n`;
   await git.run(["update-ref", "--stdin"], { cwd, input: transaction });
-  return refs.length;
 }

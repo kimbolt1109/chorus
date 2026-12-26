@@ -35,6 +35,7 @@ import { CouncilService } from "@/domain/council/councilService.js";
 import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
 import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
+import { OldCheckpoints } from "@/domain/maintenance/oldCheckpoints.js";
 import { PlaybookService } from "@/domain/playbook/playbookService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -403,6 +404,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     threads,
     terminals,
     attachments: attachmentUses,
+    checkpoints: new OldCheckpoints({ store, unitOfWork, git, logger }),
     preferences: () => projects.getPreferences(),
     logs: logBuffer,
     clock,

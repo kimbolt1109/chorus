@@ -282,7 +282,7 @@ export async function startApiTestHarness(
         activeChildren: [],
         recentLogs: [],
       })),
-      reclaim: vi.fn((params) => ({
+      reclaim: vi.fn(async (params) => ({
         dryRun: params.dryRun,
         prunedEvents: 0,
         prunedUsageRecords: 0,

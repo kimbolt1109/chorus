@@ -22,6 +22,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { canResumeReview, keepFailedWork, type FailedWorkDeps } from "./failedWork.js";
 import { turnStartsOn } from "./helperTurns.js";
 import type { MemoryProbe } from "./memoryCap.js";
+import { cleanUpMergedRun } from "./mergedRunCleanup.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, canKeepPipelineStages, TeamPersistence } from "./teamPersistence.js";
@@ -348,6 +349,9 @@ export class TeamService implements TeamServicePort {
       }));
       await this.stopDriver(run.id);
       await this.cleanupWorktrees(run, project.path, false);
+      if (params.action === "merge") {
+        await cleanUpMergedRun({ ...this.deps, logger: this.logger }, run, project.path);
+      }
       return outcome;
     } finally {
       this.runLocks.delete(run.id);

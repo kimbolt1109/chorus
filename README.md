@@ -73,7 +73,9 @@ watch mode. See [.env.example](.env.example) for configuration and the location 
 3. For a team run, use a Git project with at least one commit. In the **New team run** window,
    choose the lead, the builders and the reviewers, each with the model picker; the window starts
    with the team of your last run. Review the proposed plan, approve it, then choose whether to
-   merge, open a pull request, or keep the integration branch at the final gate.
+   merge, open a pull request, or keep the integration branch at the final gate. After a merge the
+   run's branches that your branch now contains are deleted; an attempt that was not merged keeps
+   its branch.
 4. A task that needs several steps can use the `pipeline` topology: two to six ordered stages run
    in one shared worktree, commit after each stage, and pass their outputs forward before the
    usual cross-provider review.
@@ -130,7 +132,9 @@ Chorus's data directory and can **Turn into project** in place, keeping its thre
 and files. **Thread actions** also settles, snoozes, reopens, moves a thread to another project,
 and manages auto-settle. Settling closes the thread's terminals and idle provider session; a new
 message reopens it. A thread whose worktree directory disappeared shows a banner with **Recreate
-worktree** or **Switch to project checkout**. The sidebar groups threads into Working, Pinned,
+worktree** or **Switch to project checkout**. Deleting a thread also removes its worktree, but keeps
+the branch; a worktree with uncommitted changes stays, and the message names its folder. The
+sidebar groups threads into Working, Pinned,
 Scratch, projects, Snoozed, and Settled; drag a row to reorder it, and use Undo within five
 seconds for unpin, settle, snooze, or archive.
 
@@ -312,8 +316,10 @@ which has no default key. A shortcut applies only where its condition holds, so 
 the key elsewhere, and most shortcuts do not fire behind an open dialog. Hints and the command palette
 show the key you set. **Settings → Maintenance** shows server diagnostics, a dry-run reclaim, and
 the active threads and terminals. Deleting a chat deletes the files that only it used; a reclaim
-also deletes uploads older than a day that nothing uses. **Settings → About** lists the bundled
-open-source licenses. The
+also deletes uploads older than a day that nothing uses, and the checkpoints of chat turns older
+than thirty days, after which those turns can no longer be reverted or show their changes. It shows
+the counts and asks first; no timer deletes checkpoints. **Settings →
+About** lists the bundled open-source licenses. The
 **Preferences** page holds the transcript display, announcements, diff, sidebar, auto-settle, and
 usage-retention controls. A preference change applies at once and is rolled back, with an error
 message, if the server rejects it. A save sends only the keys you changed, and the server applies

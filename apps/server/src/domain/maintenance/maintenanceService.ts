@@ -14,6 +14,7 @@ import type { LogRingBuffer } from "@/lib/logBuffer.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import type { MaintenanceServicePort } from "./maintenancePort.js";
+import type { OldCheckpointsPort } from "./oldCheckpoints.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_LOG_LIMIT = 100;
@@ -36,6 +37,7 @@ export interface MaintenanceServiceDeps {
   threads: MaintenanceThreadsPort;
   terminals: MaintenanceTerminalsPort;
   attachments: Pick<AttachmentUsesPort, "reclaim">;
+  checkpoints: OldCheckpointsPort;
   preferences: () => Preferences;
   logs: LogRingBuffer;
   clock: () => string;
@@ -95,9 +97,14 @@ export class MaintenanceService implements MaintenanceServicePort {
     };
   }
 
-  reclaim(params: RpcParams<"maintenance.reclaim">): ReclaimResult {
+  async reclaim(params: RpcParams<"maintenance.reclaim">): Promise<ReclaimResult> {
     const { store } = this.deps;
     const now = Date.parse(this.deps.clock());
+    const dryRun = params.dryRun ?? false;
+    const oldCheckpoints = await this.deps.checkpoints.reclaim(
+      now,
+      dryRun || params.deleteOldCheckpoints !== true,
+    );
     const before = store.readDbStats();
     const pruneDays = params.pruneEventsOlderThanDays ?? EVENT_RETENTION_DAYS;
     const eventsCutoff = new Date(now - pruneDays * DAY_MS).toISOString();
@@ -105,9 +112,12 @@ export class MaintenanceService implements MaintenanceServicePort {
       now - this.deps.preferences().usageRetentionDays * DAY_MS,
     ).toISOString();
 
-    const dryRun = params.dryRun ?? false;
     const uploads = this.deps.attachments.reclaim(now, dryRun);
-    const attachments = { unusedAttachments: uploads.files, unusedAttachmentBytes: uploads.bytes };
+    const outsideDatabase = {
+      unusedAttachments: uploads.files,
+      unusedAttachmentBytes: uploads.bytes,
+      oldCheckpoints,
+    };
 
     if (dryRun) {
       return {
@@ -117,7 +127,7 @@ export class MaintenanceService implements MaintenanceServicePort {
         beforeBytes: before.sizeBytes,
         afterBytes: before.sizeBytes,
         reclaimedBytes: before.reclaimableBytes,
-        ...attachments,
+        ...outsideDatabase,
       };
     }
 
@@ -132,7 +142,7 @@ export class MaintenanceService implements MaintenanceServicePort {
       beforeBytes: before.sizeBytes,
       afterBytes: after.sizeBytes,
       reclaimedBytes: Math.max(0, before.sizeBytes - after.sizeBytes),
-      ...attachments,
+      ...outsideDatabase,
     };
   }
 

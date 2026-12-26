@@ -64,7 +64,7 @@ export interface ThreadServicePort {
   interrupt(params: RpcParams<"threads.interrupt">): Promise<{ ok: true }>;
   respond(params: RpcParams<"threads.respond">): Promise<{ ok: true }>;
   update(params: RpcParams<"threads.update">): Promise<Thread>;
-  delete(params: RpcParams<"threads.delete">): Promise<{ ok: true }>;
+  delete(params: RpcParams<"threads.delete">): Promise<RpcResult<"threads.delete">>;
   history(params: RpcParams<"threads.history">): RpcResult<"threads.history">;
   fork(params: RpcParams<"threads.fork">): Promise<Thread>;
   revert(params: RpcParams<"threads.revert">): Promise<{ ok: true }>;

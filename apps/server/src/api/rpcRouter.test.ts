@@ -273,7 +273,7 @@ function createStubDeps(): RpcRouterDeps {
         activeChildren: [],
         recentLogs: [],
       })),
-      reclaim: vi.fn((params) => ({
+      reclaim: vi.fn(async (params) => ({
         dryRun: params.dryRun ?? false,
         prunedEvents: 0,
         prunedUsageRecords: 0,

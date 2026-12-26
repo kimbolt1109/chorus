@@ -16,7 +16,8 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { GrokBotSetting } from "./GrokBotSetting";
-import { reclaimText } from "./reclaimText";
+import { ReclaimButton } from "./ReclaimButton";
+import { RECLAIM_EVENTS_AFTER_DAYS, reclaimText } from "./reclaimText";
 
 import "./Maintenance.css";
 
@@ -47,7 +48,7 @@ export function MaintenanceSection({
   const toast = useToast();
   const [diagnostics, setDiagnostics] = useState<MaintenanceDiagnostics | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [reclaiming, setReclaiming] = useState(false);
+  const [counting, setCounting] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState(client.state);
 
@@ -74,30 +75,31 @@ export function MaintenanceSection({
     };
   }, [client, connectionState]);
 
-  async function reclaim(dryRun: boolean) {
-    setReclaiming(true);
+  function refresh() {
+    client
+      .call("maintenance.diagnostics", {})
+      .then(setDiagnostics)
+      .catch((error: unknown) =>
+        setLoadError(error instanceof Error ? error.message : "Could not read diagnostics."),
+      );
+  }
+
+  async function countReclaimable() {
+    setCounting(true);
     try {
       const result = await client.call("maintenance.reclaim", {
-        dryRun,
-        pruneEventsOlderThanDays: 30,
+        dryRun: true,
+        pruneEventsOlderThanDays: RECLAIM_EVENTS_AFTER_DAYS,
       });
-      toast({
-        kind: "success",
-        title: dryRun ? "Dry run complete" : "Space reclaimed",
-        message: reclaimText(result),
-      });
-      if (!dryRun) {
-        const refreshed = await client.call("maintenance.diagnostics", {});
-        setDiagnostics(refreshed);
-      }
+      toast({ kind: "success", title: "Dry run complete", message: reclaimText(result) });
     } catch (error) {
       toast({
         kind: "danger",
-        title: dryRun ? "Could not run the dry run" : "Could not reclaim space",
+        title: "Could not run the dry run",
         message: error instanceof Error ? error.message : "Try again.",
       });
     } finally {
-      setReclaiming(false);
+      setCounting(false);
     }
   }
 
@@ -167,20 +169,7 @@ export function MaintenanceSection({
       <div className="maint__card" role="group" aria-label="Diagnostics">
         <header className="maint__head">
           <h3>Diagnostics</h3>
-          <Button
-            variant="ghost"
-            icon="refresh"
-            onClick={() => {
-              client
-                .call("maintenance.diagnostics", {})
-                .then(setDiagnostics)
-                .catch((error: unknown) =>
-                  setLoadError(
-                    error instanceof Error ? error.message : "Could not read diagnostics.",
-                  ),
-                );
-            }}
-          >
+          <Button variant="ghost" icon="refresh" onClick={refresh}>
             Refresh
           </Button>
         </header>
@@ -218,21 +207,14 @@ export function MaintenanceSection({
             <div className="maint__actions">
               <Button
                 variant="secondary"
-                disabled={reclaiming}
-                loading={reclaiming}
-                loadingLabel="Reclaiming…"
-                onClick={() => void reclaim(true)}
+                disabled={counting}
+                loading={counting}
+                loadingLabel="Counting…"
+                onClick={() => void countReclaimable()}
               >
                 Dry run
               </Button>
-              <Button
-                variant="danger"
-                icon="trash"
-                disabled={reclaiming}
-                onClick={() => void reclaim(false)}
-              >
-                Reclaim space
-              </Button>
+              <ReclaimButton disabled={counting} onReclaimed={refresh} />
             </div>
           </>
         )}

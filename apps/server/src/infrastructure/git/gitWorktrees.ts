@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 import { ValidationError } from "@chorus/core";
 
@@ -53,6 +55,24 @@ export async function createWorktree(
     ],
     { cwd: repoCwd },
   );
+}
+
+/** Removes the worktree, unless git refuses because something in it would be lost. */
+export async function removeCleanWorktree(
+  git: ToolRunner,
+  repoCwd: string,
+  path: string,
+): Promise<void> {
+  const target = resolve(repoCwd, path);
+  try {
+    await git.run(["worktree", "remove", "--", target], { cwd: repoCwd });
+  } catch (error) {
+    // Git checks everything before it deletes anything, and `.git` goes with the rest. Without it,
+    // git had begun, and what is left is a folder that something still held open.
+    if (existsSync(join(target, ".git"))) throw error;
+    await rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await git.run(["worktree", "prune"], { cwd: repoCwd });
+  }
 }
 
 /** Removes the worktree even when it has changes, then prunes records of worktrees that no longer exist. */

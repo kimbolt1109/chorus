@@ -1,0 +1,113 @@
+import { existsSync } from "node:fs";
+
+import type { RpcResult, Thread } from "@chorus/core";
+
+import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { Store } from "@/domain/persistence/store.js";
+import type { Logger } from "@/lib/logger.js";
+
+import { listAllRunsAscending } from "./threadRecovery.js";
+import { isWorktreesChild, worktreePathKey } from "./threadWorkspace.js";
+
+type KeptWorktree = NonNullable<RpcResult<"threads.delete">["keptWorktree"]>;
+
+export interface ThreadLeftoversDeps {
+  store: Store;
+  git: WorkspaceGit;
+  /** Parent directory of every thread worktree, `<dataDir>/worktrees`. */
+  worktreesDir: string;
+  attachments?: Pick<AttachmentUsesPort, "beforeDelete">;
+  logger: Logger;
+}
+
+/** Removes what a deleted thread would leave behind outside the database. */
+export class ThreadLeftovers {
+  constructor(private readonly deps: ThreadLeftoversDeps) {}
+
+  /**
+   * Call before the thread is deleted, and the result once it is gone. That deletes the uploads only
+   * it used, its checkpoints and its worktree, and answers the worktree that had to be kept, if any.
+   * The branch stays: it holds the thread's commits.
+   */
+  beforeDelete(thread: Thread): () => Promise<{ keptWorktree?: KeptWorktree }> {
+    const deleteAttachments = this.deps.attachments?.beforeDelete([thread.id]);
+    const checkpoints = listAllRunsAscending(this.deps.store, thread.id).filter(
+      (run) => run.checkpointRef !== null,
+    ).length;
+    return async () => {
+      deleteAttachments?.();
+      await this.deleteCheckpoints(thread, checkpoints);
+      const keptWorktree = await this.removeWorktree(thread);
+      return keptWorktree === null ? {} : { keptWorktree };
+    };
+  }
+
+  private async deleteCheckpoints(thread: Thread, count: number): Promise<void> {
+    const projects = this.deps.store.listProjects();
+    const own = projects.filter(({ id }) => id === thread.projectId);
+    // A thread that was moved left its earlier checkpoints in the project it came from.
+    const others = projects.filter(({ id }) => id !== thread.projectId);
+    const folders = [...own, ...others].map(({ path }) => path);
+    if (thread.scratchDir !== null) folders.unshift(thread.scratchDir);
+    let left = count;
+    for (const folder of folders) {
+      if (left <= 0) return;
+      try {
+        if (!(await this.deps.git.isRepository(folder))) continue;
+        left -= await this.deps.git.deleteCheckpoints(folder, thread.id);
+      } catch (error) {
+        this.deps.logger.warn("could not delete the checkpoints of a deleted thread", {
+          threadId: thread.id,
+          folder,
+          error,
+        });
+      }
+    }
+  }
+
+  private async removeWorktree(thread: Thread): Promise<KeptWorktree | null> {
+    const { store, git, worktreesDir, logger } = this.deps;
+    const { worktree } = thread;
+    const project = thread.projectId === null ? null : store.getProject(thread.projectId);
+    if (
+      worktree === null ||
+      project === null ||
+      !isWorktreesChild(worktreesDir, worktree.path) ||
+      !existsSync(worktree.path) ||
+      this.isUsedByAnother(worktree.path)
+    ) {
+      return null;
+    }
+    const kept = (reason: string): KeptWorktree => ({ path: worktree.path, reason });
+    try {
+      const key = worktreePathKey(worktree.path);
+      const known = (await git.listWorktrees(project.path)).find(
+        ({ path }) => worktreePathKey(path) === key,
+      );
+      if (known === undefined) return kept("Git no longer knows it as a worktree of this project.");
+      if (known.branch === null) return kept("It is on no branch, so its commits could be lost.");
+      if ((await git.diffStat(worktree.path, "HEAD", "worktree")).files > 0) {
+        return kept("It has changes that are not committed.");
+      }
+      // Once more: a thread can have been opened in it while git was looking.
+      if (this.isUsedByAnother(worktree.path)) return null;
+      await git.removeCleanWorktree(project.path, worktree.path);
+      return null;
+    } catch (error) {
+      logger.warn("could not remove the worktree of a deleted thread", {
+        threadId: thread.id,
+        path: worktree.path,
+        error,
+      });
+      return kept("Git could not remove it.");
+    }
+  }
+
+  private isUsedByAnother(path: string): boolean {
+    const key = worktreePathKey(path);
+    return this.deps.store
+      .listThreads({ includeArchived: true })
+      .some((thread) => thread.worktree !== null && worktreePathKey(thread.worktree.path) === key);
+  }
+}

@@ -29,6 +29,30 @@ export async function listBranches(
   return { current, branches };
 }
 
+/** Deletes those of `branches` whose every commit is in `into`, unless a worktree has them open. */
+export async function deleteMergedBranches(
+  git: ToolRunner,
+  cwd: string,
+  branches: readonly string[],
+  into: string,
+): Promise<void> {
+  if (branches.length === 0) return;
+  const target = into === "HEAD" ? into : `${HEADS_PREFIX}${into}`;
+  const listed = await git.run(
+    ["for-each-ref", `--merged=${target}`, "--format=%(refname) %(worktreepath)", HEADS_PREFIX],
+    { cwd },
+  );
+  const merged = new Set(
+    listed.stdout
+      .split("\n")
+      .filter((line) => line.startsWith(HEADS_PREFIX) && line.endsWith(" "))
+      .map((line) => line.slice(HEADS_PREFIX.length, -1)),
+  );
+  const names = branches.filter((branch) => merged.has(branch));
+  // `-d` looks once more: git refuses a branch that got a commit in the meantime.
+  if (names.length > 0) await git.run(["branch", "-d", "--", ...names], { cwd });
+}
+
 /**
  * Pushes the current branch and nothing else, whatever `push.default` says, and only to a remote
  * branch of the same name. The upstream is reused when it is refs/heads/<branch> on its remote;

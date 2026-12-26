@@ -1,0 +1,161 @@
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { Thread } from "@chorus/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createRepo, removeTempDirs, repoAt, type TempRepo } from "@tests/support/gitRepo.js";
+
+import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+describe("what a deleted thread leaves behind", () => {
+  let rig: ThreadTestRig;
+  let repo: TempRepo;
+  let projectId: string;
+
+  beforeEach(async () => {
+    rig = createThreadTestRig();
+    repo = createRepo();
+    projectId = (await rig.projects.addProject({ path: repo.dir })).id;
+  });
+  afterEach(async () => {
+    await rig.close();
+    removeTempDirs();
+  });
+
+  async function threadWithTurn(worktree: { branch?: string } | null = {}): Promise<Thread> {
+    const thread = await rig.threads.create({
+      projectId,
+      profileId: "claude",
+      model: { model: "replay-fast" },
+      mode: "full",
+      worktree,
+    });
+    const { runId } = await rig.threads.send({
+      threadId: thread.id,
+      text: "hello",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => rig.store.getRun(runId)?.endedAt != null, 20_000);
+    expect(rig.store.getRun(runId)?.checkpointRef).toBe(`${thread.id}/${runId}`);
+    return thread;
+  }
+
+  function checkpoints(of: TempRepo = repo): string[] {
+    const listed = of.git("for-each-ref", "--format=%(refname)", "refs/chorus/checkpoints");
+    return listed.split("\n").filter(Boolean);
+  }
+
+  function pathOf(thread: Thread): string {
+    if (thread.worktree === null) throw new Error("the thread has no worktree");
+    return thread.worktree.path;
+  }
+
+  it("deletes its checkpoints and its clean worktree, and keeps its branch and other threads", async () => {
+    const [gone, stays] = [await threadWithTurn(), await threadWithTurn()];
+    const own = repoAt(pathOf(gone));
+    own.write("work.txt", "committed\n");
+    const commit = own.commit("work");
+
+    expect(await rig.threads.delete({ threadId: gone.id })).toEqual({ ok: true });
+
+    expect(existsSync(pathOf(gone))).toBe(false);
+    expect(repo.git("worktree", "list")).not.toContain(gone.id);
+    expect(repo.git("rev-parse", gone.worktree?.branch ?? "")).toBe(commit);
+    expect(checkpoints().every((ref) => ref.includes(`/${stays.id}/`))).toBe(true);
+    expect(checkpoints()).toHaveLength(1);
+    expect(existsSync(pathOf(stays))).toBe(true);
+  });
+
+  it.each([
+    ["a new file", (own: TempRepo) => own.write("new.txt", "1\n")],
+    ["an edited file", (own: TempRepo) => own.write("README.md", "edited\n")],
+    ["a staged file", (own: TempRepo) => (own.write("new.txt", "1\n"), own.git("add", "-A"))],
+    [
+      "an edit that a flag hides from git status",
+      (own: TempRepo) => {
+        own.git("update-index", "--assume-unchanged", "README.md");
+        own.write("README.md", "hidden\n");
+      },
+    ],
+  ])("keeps and names a worktree with %s", async (_, change) => {
+    const thread = await threadWithTurn();
+    change(repoAt(pathOf(thread)));
+    const before = readdirSync(pathOf(thread));
+
+    expect(await rig.threads.delete({ threadId: thread.id })).toEqual({
+      ok: true,
+      keptWorktree: {
+        path: pathOf(thread),
+        reason: "It has changes that are not committed.",
+      },
+    });
+    expect(readdirSync(pathOf(thread))).toEqual(before);
+    expect(checkpoints()).toEqual([]);
+  });
+
+  it("keeps a worktree whose commits are on no branch, and one that is locked", async () => {
+    const [detached, locked] = [await threadWithTurn(), await threadWithTurn()];
+    const own = repoAt(pathOf(detached));
+    own.git("checkout", "--quiet", "--detach");
+    own.write("work.txt", "1\n");
+    own.commit("on no branch");
+    repo.git("worktree", "lock", pathOf(locked));
+
+    const results = [
+      await rig.threads.delete({ threadId: detached.id }),
+      await rig.threads.delete({ threadId: locked.id }),
+    ];
+    expect(results.map(({ keptWorktree }) => keptWorktree)).toEqual([
+      { path: pathOf(detached), reason: "It is on no branch, so its commits could be lost." },
+      { path: pathOf(locked), reason: "Git could not remove it." },
+    ]);
+    expect(existsSync(join(pathOf(detached), "work.txt"))).toBe(true);
+    expect(existsSync(join(pathOf(locked), "README.md"))).toBe(true);
+  });
+
+  it("leaves a worktree that a fork still uses to the last of the two", async () => {
+    const parent = await threadWithTurn();
+    const fork = await rig.threads.fork({ threadId: parent.id });
+
+    expect(await rig.threads.delete({ threadId: parent.id })).toEqual({ ok: true });
+    expect(existsSync(pathOf(parent))).toBe(true);
+    expect(await rig.threads.delete({ threadId: fork.id })).toEqual({ ok: true });
+    expect(existsSync(pathOf(parent))).toBe(false);
+  });
+
+  it("never removes a folder that is not the thread's own", async () => {
+    const thread = rig.threads.createTeamThread({
+      projectId,
+      profileId: "claude",
+      model: { model: "replay-fast" },
+      mode: "full",
+      title: "Worker",
+      worktree: { path: join(rig.worktreesDir, "team-1", "task"), branch: "task", baseRef: "main" },
+      team: { runId: "1", taskId: "task", role: "worker" },
+    });
+    repo.git("worktree", "add", "--quiet", "-b", "task", pathOf(thread));
+
+    expect(await rig.threads.delete({ threadId: thread.id })).toEqual({ ok: true });
+    expect(existsSync(pathOf(thread))).toBe(true);
+  });
+
+  it("deletes the checkpoints that a moved thread left in its earlier project", async () => {
+    const other = createRepo();
+    const target = await rig.projects.addProject({ path: other.dir });
+    const thread = await threadWithTurn();
+    writeFileSync(join(repo.dir, "unrelated.txt"), "1\n");
+    await rig.threads.move({
+      threadId: thread.id,
+      targetProjectId: target.id,
+      keepWorktreeBranch: true,
+    });
+    expect(checkpoints()).toHaveLength(1);
+
+    await rig.threads.delete({ threadId: thread.id });
+    expect([...checkpoints(), ...checkpoints(other)]).toEqual([]);
+  });
+});
