@@ -13,6 +13,7 @@ import { ServerFrameSchema, TeamEventSchema, TeamSnapshotSchema } from "@chorus/
 import WebSocket from "ws";
 
 import { createChorusApp } from "../../dist/index.js";
+import { descendantsOf, STARTED_MS_PROPERTY } from "../support/processTree.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_USED_PERCENT = 95;
@@ -64,8 +65,7 @@ async function rpc(method, params) {
 }
 
 async function listProcesses() {
-  const script =
-    "@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";
+  const script = `@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,${STARTED_MS_PROPERTY}) | ConvertTo-Json -Compress`;
   const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
@@ -73,25 +73,6 @@ async function listProcesses() {
   });
   const parsed = JSON.parse(stdout);
   return Array.isArray(parsed) ? parsed : [parsed];
-}
-
-function descendantsOf(rows, rootPid) {
-  const childrenByParent = new Map();
-  for (const row of rows) {
-    const siblings = childrenByParent.get(row.ParentProcessId) ?? [];
-    siblings.push(row);
-    childrenByParent.set(row.ParentProcessId, siblings);
-  }
-  const found = [];
-  const queue = [rootPid];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    for (const child of childrenByParent.get(current) ?? []) {
-      found.push(child);
-      queue.push(child.ProcessId);
-    }
-  }
-  return found;
 }
 
 async function sampleRun(state) {
@@ -215,12 +196,22 @@ async function stopLeftoverClaudeProcesses() {
   const leftovers = descendantsOf(rows, process.pid).filter(
     (row) => typeof row.Name === "string" && row.Name.toLowerCase() === "claude.exe",
   );
-  for (const row of leftovers) {
-    await execFileAsync("taskkill", ["/PID", String(row.ProcessId), "/T", "/F"], {
-      windowsHide: true,
-    }).catch(() => undefined);
+  // Each process by its own id: `taskkill /T` walks parent ids without looking at start times.
+  const pids = new Set(
+    leftovers.flatMap((row) => [row, ...descendantsOf(rows, row.ProcessId)]).map(pidOf),
+  );
+  for (const pid of pids) {
+    try {
+      process.kill(pid);
+    } catch {
+      // It ended by itself.
+    }
   }
-  return leftovers.map((row) => row.ProcessId);
+  return leftovers.map(pidOf);
+}
+
+function pidOf(row) {
+  return row.ProcessId;
 }
 
 try {
