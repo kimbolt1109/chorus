@@ -6,11 +6,13 @@ import { join } from "node:path";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
+import { attributesIn, KeptIndex } from "./keptIndex.js";
+
 const WHOLE_TREE = ":/";
 
 /** Runs `use` with GIT_INDEX_FILE pointing at a throwaway index that is deleted afterwards. */
 export async function withTemporaryIndex<T>(
-  use: (env: Record<string, string>) => Promise<T>,
+  use: (env: { GIT_INDEX_FILE: string }) => Promise<T>,
 ): Promise<T> {
   const indexFile = join(tmpdir(), `chorus-index-${randomUUID()}`);
   try {
@@ -25,13 +27,47 @@ export async function withTemporaryIndex<T>(
  * Tree of the whole working tree, untracked files included and ignored ones left out. The real
  * index is not touched. A directory that is its own repository (`git init`, `cargo new`, a
  * worktree placed inside the repository) is left out, because `git add` cannot record one that has
- * no commit yet and its history is not part of this tree.
+ * no commit yet and its history is not part of this tree. Reads only the files that changed since
+ * the last snapshot of this worktree (see `KeptIndex`).
  */
-export function snapshotTree(git: ToolRunner, cwd: string): Promise<string> {
+export async function snapshotTree(git: ToolRunner, cwd: string): Promise<string> {
+  const [head, kept] = await Promise.all([headCommit(git, cwd), KeptIndex.open(git, cwd)]);
+  try {
+    if (head === null || kept === null) return await treeFromEmptyIndex(git, cwd, head, null);
+    const tree = await treeFromKeptIndex(git, cwd, kept).catch(() => null);
+    return tree ?? (await treeFromEmptyIndex(git, cwd, head, kept));
+  } finally {
+    await kept?.close();
+  }
+}
+
+/** Null when there is no kept index, or an attribute file changed and every file must be read. */
+function treeFromKeptIndex(git: ToolRunner, cwd: string, kept: KeptIndex): Promise<string | null> {
   return withTemporaryIndex(async (env) => {
-    if ((await headCommit(git, cwd)) !== null) await git.run(["read-tree", "HEAD"], { cwd, env });
+    const attributes = await kept.copyTo(env.GIT_INDEX_FILE);
+    if (attributes === null) return null;
+    // Back to the files of HEAD; what git knows of the unchanged ones stays. `-i`: disk is not asked.
+    await git.run(["read-tree", "-m", "-i", "HEAD"], { cwd, env });
     await stageWorkingTree(git, cwd, env);
-    return (await git.run(["write-tree"], { cwd, env })).stdout.trim();
+    if ((await attributesIn(git, cwd, env)) !== attributes) return null;
+    const tree = (await git.run(["write-tree"], { cwd, env })).stdout.trim();
+    await kept.replaceWith(env.GIT_INDEX_FILE, attributes);
+    return tree;
+  });
+}
+
+function treeFromEmptyIndex(
+  git: ToolRunner,
+  cwd: string,
+  head: string | null,
+  kept: KeptIndex | null,
+): Promise<string> {
+  return withTemporaryIndex(async (env) => {
+    if (head !== null) await git.run(["read-tree", "HEAD"], { cwd, env });
+    await stageWorkingTree(git, cwd, env);
+    const tree = (await git.run(["write-tree"], { cwd, env })).stdout.trim();
+    await kept?.replaceWith(env.GIT_INDEX_FILE, await attributesIn(git, cwd, env));
+    return tree;
   });
 }
 

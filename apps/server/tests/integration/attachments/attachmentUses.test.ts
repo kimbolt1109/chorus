@@ -19,20 +19,10 @@ import {
   aWorkflow,
 } from "@tests/support/entities.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import { randomFrom } from "@tests/support/randomFrom.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const T0 = Date.parse("2026-12-06T10:00:00.000Z");
-
-/** Mulberry32: the same numbers for the same seed, so a failing sequence can be run again. */
-function randomFrom(seed: number): (below: number) => number {
-  let state = seed;
-  return (below) => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * below);
-  };
-}
 
 /** Threads, prompts and uploads over a real database and folder, with the uses kept beside them. */
 class World {
