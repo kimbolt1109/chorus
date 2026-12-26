@@ -56,6 +56,11 @@ export class HelperTurns {
     return from;
   }
 
+  /** Whether a turn has begun whose change was neither kept nor thrown away yet. */
+  isUnderWay(runId: string): boolean {
+    return this.starts.get(runId) !== null;
+  }
+
   /** The change of the turn under way was examined and stays. */
   keep(runId: string): void {
     this.starts.set(runId, null);

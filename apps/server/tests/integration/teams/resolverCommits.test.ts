@@ -26,7 +26,10 @@ const BOTH = "from one\nfrom two\n";
 
 type Folder = ReturnType<typeof repoAt> & { put: (file: string, text: string) => void };
 
-/** Task one is merged; task two changed the same line, so merging it needs the scripted resolver. */
+/**
+ * Task one is merged; task two changed the same line, so merging it needs the scripted resolver. Task
+ * three conflicts with nothing.
+ */
 async function mergeWith(resolver: (folder: Folder) => void) {
   const repo = createRepo();
   repo.write("shared.txt", "base\n");
@@ -34,10 +37,10 @@ async function mergeWith(resolver: (folder: Folder) => void) {
   const baseRef = repo.commit("base");
   const worktreesDir = createTempDir("chorus wt ");
   const git = createWorkspaceForTests();
-  for (const id of ["one", "two"]) {
+  for (const id of ["one", "two", "three"]) {
     const path = join(worktreesDir, id);
     await git.createWorktree(repo.dir, { path, branch: id, baseRef });
-    writeFileSync(join(path, "shared.txt"), `from ${id}\n`);
+    if (id !== "three") writeFileSync(join(path, "shared.txt"), `from ${id}\n`);
     writeFileSync(join(path, `${id}.txt`), `${id}\n`);
     await git.commitAll(path, `task ${id}`);
   }
@@ -55,6 +58,7 @@ async function mergeWith(resolver: (folder: Folder) => void) {
     closeThreadSession: async () => undefined,
   } as unknown as ThreadServicePort;
   const held: string[] = [];
+  const notices: string[] = [];
   const integration = new TeamIntegration({
     git,
     threads,
@@ -67,6 +71,7 @@ async function mergeWith(resolver: (folder: Folder) => void) {
       run: async (_cwd, command) => ({ command, passed: true, exitCode: 0, tail: "" }),
     },
     onHeld: (_runId, reason) => held.push(reason),
+    onNotice: (_runId, text) => notices.push(text),
   });
   const run = aTeamRun({ id: "run-1", baseRef, baseBranch: "main", integrationBranch: BRANCH });
   const project = aProject({ path: repo.dir, defaultMode: "full" });
@@ -77,16 +82,22 @@ async function mergeWith(resolver: (folder: Folder) => void) {
 
   const outcome = await merge("two");
 
+  const folder = repoAt(integration.integrationPath("run-1"));
   return {
     outcome,
     held,
+    notices,
     before,
+    repo,
+    folder,
+    mergeThree: () => merge("three"),
+    finish: () => integration.finishRun(run, repo.dir, "merge"),
     tip: repo.git("rev-parse", BRANCH),
     parents: () => repo.git("show", "--no-patch", "--format=%P", BRANCH).split(" "),
     taskTip: repo.git("rev-parse", "two"),
     show: (file: string) => repo.git("show", `${BRANCH}:${file}`),
     onBranch: repo.git("ls-tree", "-r", "--name-only", BRANCH).split("\n"),
-    leftInFolder: repoAt(integration.integrationPath("run-1")).git("status", "--porcelain"),
+    leftInFolder: folder.git("status", "--porcelain"),
   };
 }
 
@@ -168,5 +179,61 @@ describe("a resolver that leaves the task out of the integration branch", () => 
     expect(merged.onBranch).toContain("one.txt");
     expect(merged.onBranch).not.toContain("two.txt");
     expect(merged.leftInFolder).toBe("");
+  });
+});
+
+describe("an integration folder that was left off the run's branch", () => {
+  it.each<[string, string[]]>([
+    ["on no branch", ["switch", "--quiet", "--detach"]],
+    ["on a branch of its own", ["switch", "--quiet", "--create", "backup"]],
+  ])("is back on it for the next task after a resolver left it %s", async (_where, leave) => {
+    const merged = await mergeWith((folder) => {
+      resolveAndCommit(folder);
+      folder.git(...leave);
+    });
+
+    expect(merged.outcome).toEqual({ ok: true, commit: merged.tip });
+    expect(merged.folder.git("branch", "--show-current")).toBe(BRANCH);
+    expect(await merged.mergeThree()).toMatchObject({ ok: true });
+    await merged.finish();
+
+    expect(merged.repo.git("ls-files").split("\n")).toEqual(
+      expect.arrayContaining(["one.txt", "two.txt", "three.txt"]),
+    );
+  });
+
+  it("is put back before a merge, with a copy of what was only there", async () => {
+    const merged = await mergeWith(resolveAndCommit);
+    merged.folder.git("switch", "--quiet", "--detach");
+    merged.folder.write("tried.txt", "a commit on no branch\n");
+    merged.folder.commit("tried something");
+    merged.folder.write("half.txt", "not committed\n");
+    merged.notices.length = 0;
+
+    expect(await merged.mergeThree()).toMatchObject({ ok: true });
+
+    const onBranch = merged.repo.git("ls-tree", "-r", "--name-only", BRANCH).split("\n");
+    expect(onBranch).toEqual(expect.arrayContaining(["one.txt", "two.txt", "three.txt"]));
+    expect(onBranch).not.toContain("tried.txt");
+    expect(merged.notices).toEqual([expect.stringContaining(`was not on ${BRANCH}`)]);
+    const copy = /commit ([0-9a-f]{12})/.exec(merged.notices[0]!)![1]!;
+    expect(merged.repo.git("show", `${copy}:half.txt`)).toBe("not committed");
+    expect(merged.repo.git("show", `${copy}:tried.txt`)).toBe("a commit on no branch");
+  });
+
+  it("is put back without a word when everything in it is on some branch", async () => {
+    const merged = await mergeWith(resolveAndCommit);
+    merged.folder.git("switch", "--quiet", "--create", "owners-try");
+    merged.folder.write("tried.txt", "on the owner's branch\n");
+    merged.folder.commit("tried something");
+    merged.notices.length = 0;
+
+    expect(await merged.mergeThree()).toMatchObject({ ok: true });
+
+    const onBranch = merged.repo.git("ls-tree", "-r", "--name-only", BRANCH).split("\n");
+    expect(onBranch).toContain("three.txt");
+    expect(onBranch).not.toContain("tried.txt");
+    expect(merged.repo.git("show", "owners-try:tried.txt")).toBe("on the owner's branch");
+    expect(merged.notices).toEqual([]);
   });
 });

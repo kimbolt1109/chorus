@@ -43,3 +43,6 @@ so it could turn a run green by deleting a test.
   tip of the integration branch and holds both the branch as it was before the turn and the task's
   commit. Its changes to tests are looked at like any other. Whoever drops one of the two sides fails,
   also when the files look resolved.
+- The integration folder is put back on the run's branch when a resolver, or the owner, left it on
+  another one or on none; a merge there would be missing from the run. What was in the folder and on
+  no branch is copied to a checkpoint first, and a line in the run names the commit.

@@ -15,12 +15,15 @@ export interface IntegrationFolderDeps {
   git: WorkspaceGit;
   /** Holds one folder per run, with the run's integration folder inside. */
   worktreesDir: string;
+  /** Whether a helper is at work in the run's folder, which it may have switched for a while. */
+  isTurnUnderWay: (runId: string) => boolean;
+  onNotice?: (runId: string, text: string) => void;
   logger: Logger;
 }
 
 /**
- * The folder a run's branches are merged in. Only one made here is ever used, reset or removed: the
- * owner may have the run's branch checked out in a folder of their own.
+ * The folder a run's branches are merged in, on the run's integration branch. Only one made here is
+ * ever used, reset or removed: the owner may have the branch checked out in a folder of their own.
  */
 export class IntegrationFolder {
   private readonly pending = new Map<string, Promise<string>>();
@@ -40,7 +43,10 @@ export class IntegrationFolder {
     return worktreePathKey(dirname(path)) === worktreePathKey(runFolder);
   }
 
-  /** The folder of the run's branch, made first when it is not there. */
+  /**
+   * The folder, on the run's branch: made first when it is not there, and put back when it was left
+   * on another. While a helper is at work in it, it is handed out as it is.
+   */
   ensure(run: TeamRun, projectPath: string): Promise<string> {
     const inFlight = this.pending.get(run.id);
     if (inFlight !== undefined) return inFlight;
@@ -73,16 +79,49 @@ export class IntegrationFolder {
     this.refuseTaken(run, await this.deps.git.listWorktrees(projectPath));
   }
 
+  /**
+   * Puts the folder back on the run's branch when it was left on another or on none, where merges
+   * would be missing from the run. What is in the folder and on no branch is copied first.
+   */
+  async putOnBranch(run: TeamRun, path: string): Promise<void> {
+    const { git, onNotice } = this.deps;
+    const { integrationBranch: branch } = run;
+    const { current } = await git.branches(path);
+    if (branch === null || current === branch) return;
+    if (git.resetWorktreeClean === undefined) {
+      throw new ConflictError(`The integration folder ${path} is not on "${branch}" any more`);
+    }
+    const onlyThere =
+      (await git.uncommittedPaths(path)).length > 0 ||
+      (current === null && !(await git.isAncestor(path, "HEAD", branch)));
+    if (onlyThere) {
+      const name = `team/${run.id}/integration/off-branch-${randomUUID().slice(0, 8)}`;
+      const copy = await git.createCheckpoint(path, name, "left off the run's branch");
+      onNotice?.(
+        run.id,
+        `The integration folder was not on ${branch} any more, so it was put back. A copy of what was only there is in commit ${copy.slice(0, 12)}`,
+      );
+    }
+    await git.resetWorktreeClean(path, { branch, commit: `refs/heads/${branch}` });
+  }
+
   private async make(run: TeamRun, projectPath: string): Promise<string> {
-    const { git } = this.deps;
+    const { git, isTurnUnderWay } = this.deps;
     const { baseRef, integrationBranch: branch } = run;
     if (baseRef === null || branch === null) {
       throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
     }
+    const wasUnderWay = isTurnUnderWay(run.id);
     const listed = await git.listWorktrees(projectPath);
     const own = this.present(run, listed);
-    if (own !== undefined) return own.path;
+    if (own !== undefined && (own.branch === branch || wasUnderWay || isTurnUnderWay(run.id))) {
+      return own.path;
+    }
     this.refuseTaken(run, listed);
+    if (own !== undefined) {
+      await this.putOnBranch(run, own.path);
+      return own.path;
+    }
     const gone = listed.find((entry) => entry.branch === branch || this.isOwn(run.id, entry.path));
     // Git gives out neither the path nor the branch of a folder it still has on its list.
     if (gone !== undefined) await git.removeWorktree(projectPath, gone.path);

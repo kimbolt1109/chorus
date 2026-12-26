@@ -27,11 +27,19 @@ function project() {
   const worktreesDir = createTempDir("chorus wt ");
   const git = createWorkspaceForTests();
   const logger = { warn: vi.fn() } as unknown as Logger;
-  const folder = new IntegrationFolder({ git, worktreesDir, logger });
+  const helper = { atWork: false };
+  const notices: string[] = [];
+  const folder = new IntegrationFolder({
+    git,
+    worktreesDir,
+    logger,
+    isTurnUnderWay: () => helper.atWork,
+    onNotice: (_runId, text) => notices.push(text),
+  });
   const baseRef = repo.git("rev-parse", "HEAD");
   const run = aTeamRun({ id: "run-1", baseRef, integrationBranch: BRANCH });
   const branchIn = (path: string) => repo.gitIn(path, "branch", "--show-current");
-  return { repo, worktreesDir, git, folder, run, branchIn };
+  return { repo, worktreesDir, git, folder, run, branchIn, helper, notices };
 }
 
 describe("the integration folder of a run", () => {
@@ -102,6 +110,24 @@ describe("the integration folder of a run", () => {
     rmSync(owners, { recursive: true, force: true });
 
     expect(branchIn(await folder.ensure(run, repo.dir))).toBe(BRANCH);
+  });
+
+  it("is put back on the run's branch, but not while a helper is at work in it", async () => {
+    const { repo, folder, run, branchIn, helper, notices } = project();
+    const path = await folder.ensure(run, repo.dir);
+    repo.gitIn(path, "switch", "--quiet", "--create", "for-a-while");
+    repoAt(path).write("half.txt", "half\n");
+
+    helper.atWork = true;
+    expect(await folder.ensure(run, repo.dir)).toBe(path);
+    expect(branchIn(path)).toBe("for-a-while");
+    expect(existsSync(join(path, "half.txt"))).toBe(true);
+
+    helper.atWork = false;
+    expect(await folder.ensure(run, repo.dir)).toBe(path);
+    expect(branchIn(path)).toBe(BRANCH);
+    const copy = /commit ([0-9a-f]{12})/.exec(notices.join())![1]!;
+    expect(repo.git("show", `${copy}:half.txt`)).toBe("half");
   });
 
   it("is told apart from a task's folder and from another run's", () => {

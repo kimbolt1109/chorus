@@ -59,7 +59,11 @@ export class TeamIntegration {
   constructor(private readonly deps: TeamIntegrationDeps) {
     this.maxFixerAttempts = deps.maxFixerAttempts ?? DEFAULT_MAX_FIXER_ATTEMPTS;
     this.logger = deps.logger ?? getLogger("teams.integration");
-    this.folder = new IntegrationFolder({ ...deps, logger: this.logger });
+    this.folder = new IntegrationFolder({
+      ...deps,
+      isTurnUnderWay: (runId) => this.turns.isUnderWay(runId),
+      logger: this.logger,
+    });
     this.checked = new IntegrationCheck({ ...deps, logger: this.logger });
     this.turns = new HelperTurns({
       ...deps,
@@ -334,7 +338,7 @@ export class TeamIntegration {
       const message = `team(${run.id}): resolve merge for ${task.planned.id}`;
       // Told not to, many agents still commit, and then there may be nothing left to commit.
       await commitIfDirty(this.deps.git, worktreePath, message);
-      const commit = await this.mergedHead(worktreePath, input.integrationBranch, [
+      const commit = await this.mergedHead(run, worktreePath, input.integrationBranch, [
         before,
         task.reviewedCommit ?? input.taskBranch,
       ]);
@@ -350,8 +354,12 @@ export class TeamIntegration {
     }
   }
 
-  /** The commit in the folder when it is the tip of `branch` and holds all of `parts`, else null. */
+  /**
+   * The commit in the folder when it is the tip of `branch` and holds all of `parts`, else null. The
+   * folder is on the branch afterwards.
+   */
   private async mergedHead(
+    run: TeamRun,
     cwd: string,
     branch: string,
     parts: readonly string[],
@@ -363,6 +371,7 @@ export class TeamIntegration {
     for (const part of parts) {
       if (!(await git.isAncestor(cwd, part, "HEAD"))) return null;
     }
+    await this.folder.putOnBranch(run, cwd);
     return git.headCommit(cwd);
   }
 
