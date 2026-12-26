@@ -1,0 +1,83 @@
+# Harness round 4 (started 2026-12-26)
+
+Continues `2026-12-26-harness-rounds.md` on branch `feat/harness-rounds`. The owner asked for less
+memory per session, better tool use and reading, a full review, a free choice of language, and rules
+that are derived and checked with mathematics.
+
+## Brief
+
+Goal: Uriel holds less memory per session, shows and reads tool output truthfully, survives restarts and
+failures without losing work, and decides with rules whose gain and worst case are known.
+
+Keep: stored data, current behaviour that is not named below, and today's number wherever a new formula
+gains little.
+
+Avoid: a rewrite for its own sake; a formula with a small gain; a saving that hides work from the owner.
+
+Done when:
+
+- Memory: the process tree for 1, 3 and 5 sessions, measured before and after the same way.
+- Tokens and bytes: size of prompts, snapshots and streams before and after.
+- Rules: gain and worst case computed, and a second independent derivation agrees.
+- Safety: build, lint and all tests pass, and a fresh review of the diff has no confirmed bug left.
+
+Assumed: no push, merge, release or real-model quota without the owner's yes.
+
+## What the review found
+
+Three groups of agents worked first: 11 audits, each with a skeptic who re-ran the evidence; 7
+mathematical areas, each derived twice; and a research pass with an opponent. About 100 findings came
+back, nearly all reproduced on temporary folders with stand-in agents.
+
+### Decided against
+
+| Idea                                         | Why not                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Rewrite the server in Rust                   | Saves about 73 MB once, a tenth of one full Claude Code session                             |
+| Rust scanner for transcripts                 | The TypeScript fix takes the lasting memory gain; Rust adds only the first scan             |
+| Charge a lean agent 300 MB instead of 700 MB | The commands an agent runs cost more than the agent; overflow would rise from 1-2% to 2-14% |
+| Always-valid tests for lessons               | No gain over the exact rule at the same error                                               |
+| Batch or bisect merges                       | There is almost never a queue of merges to batch                                            |
+| Reorder tasks by critical path               | 4-5% at best, and one run in five gets slower                                               |
+| Learned ranking of the eight lessons         | The limit of eight rarely binds                                                             |
+| Shorter compaction window for Haiku          | Saves cents and risks a failed session                                                      |
+| Ranked file list for the planner             | 49% of files found against 40% for the most recent files                                    |
+| One attempt at a time in best-of-N           | Safe only when the check decides the task, which is rare                                    |
+| A stronger model for the last fix            | One benchmark, one model; wait for own records                                              |
+
+## Work
+
+Status: `[ ]` open, `[x]` merged into the branch with its checks, `[-]` dropped with a reason.
+
+### Wave 1
+
+- [ ] W1 Team safety: merge on top of the owner's own merge, dead runs, restarts that drop work, double
+      retries, killed checks, resolvers that commit.
+- [ ] W2 Tool events: the full command on approvals, PowerShell as a command, real diffs for ACP edits,
+      titles that name the target, failure reasons, marked cuts.
+- [ ] W3 Web thread view: redraw only what changed, no lost turns after a long disconnect, kept drafts,
+      approval keys that cannot fire while typing.
+- [ ] W4 Web around the thread: sidebar, council, team, automation and phone pages.
+- [ ] W5 Terminal client: orderly stop, reconnect, truthful messages, starting the right server.
+- [ ] W6 Provider sessions: background approvals, lean Codex agents, project rules for Codex, signs of
+      life, private memory notes off for judges and reviewers.
+- [ ] W7 Conversation memory: failed turns, forks, lost sessions, reverts, compaction, Hermes.
+- [ ] W8 Streams and storage: snapshot size limit, council summaries, unreadable rows, quick start.
+- [ ] W9 Automation, backends and usage: pile-ups, crashes, settings that get deleted, prices, scanner.
+- [ ] W10 Councils and learning: lean voices, repaired verdicts, ballots, three voices, trial limits.
+- [ ] W11 Git and files: snapshot index, clean-up, attachments, read-only devices.
+- [ ] W12 Processes: job launcher, terminal leak, start-up, measuring script.
+
+### Wave 2
+
+- [ ] X1 Team scheduling: wait for memory, rest at once, seat reviewers one by one, merged before check.
+- [ ] X2 Team context: owner messages, team tools, failure excerpts, fair diff shares, culprit merges.
+- [ ] X3 Shared, lazily started MCP servers.
+- [ ] X4 Streamed answers without resending the whole text.
+- [ ] X5 Light mode for one chat thread.
+- [ ] X6 Team against one agent: the experiment.
+
+### Wave 3
+
+- [ ] Y1 Quota: wait for the reset, a reserve that depends on time left, longer outages.
+- [ ] Y2 "Remember this": a project fact into the instruction file that every CLI reads.
