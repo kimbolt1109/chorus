@@ -137,6 +137,14 @@ export class SqliteReader {
     }
   }
 
+  lastRunOrdinal(threadId: string): number {
+    const row = this.statements.one(
+      "SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM runs WHERE thread_id = ?",
+      [threadId],
+    );
+    return row === undefined ? 0 : readNumber(row, "ordinal");
+  }
+
   listUnfinishedRuns(): Run[] {
     return this.findMany(
       RunSchema,

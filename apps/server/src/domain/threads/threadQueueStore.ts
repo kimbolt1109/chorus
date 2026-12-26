@@ -19,11 +19,10 @@ export class ThreadQueueStore {
     const runId = this.newId();
     return this.unitOfWork.run((tx) => {
       const latestThread = tx.getThread(thread.id) ?? thread;
-      const latestRun = tx.listRuns(thread.id, { limit: 1 })[0];
       const run: Run = {
         id: runId,
         threadId: thread.id,
-        ordinal: latestRun === undefined ? 1 : latestRun.ordinal + 1,
+        ordinal: tx.lastRunOrdinal(thread.id) + 1,
         status: "queued",
         input,
         model: latestThread.model,
@@ -49,11 +48,10 @@ export class ThreadQueueStore {
     const now = this.clock();
     const runId = this.newId();
     return this.unitOfWork.run((tx) => {
-      const latestRun = tx.listRuns(thread.id, { limit: 1 })[0];
       const run: Run = {
         id: runId,
         threadId: thread.id,
-        ordinal: latestRun === undefined ? 1 : latestRun.ordinal + 1,
+        ordinal: tx.lastRunOrdinal(thread.id) + 1,
         status: "interrupted",
         input,
         model: thread.model,
@@ -77,11 +75,10 @@ export class ThreadQueueStore {
     const runId = this.newId();
     this.unitOfWork.run((tx) => {
       const latestThread = tx.getThread(thread.id) ?? thread;
-      const latestRun = tx.listRuns(thread.id, { limit: 1 })[0];
       const run: Run = {
         id: runId,
         threadId: thread.id,
-        ordinal: latestRun === undefined ? 1 : latestRun.ordinal + 1,
+        ordinal: tx.lastRunOrdinal(thread.id) + 1,
         status: "running",
         input: { text: "", attachments: [] },
         model: latestThread.model,

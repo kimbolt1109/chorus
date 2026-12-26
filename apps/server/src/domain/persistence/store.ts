@@ -89,6 +89,8 @@ export interface StoreReader {
   getRun(id: string): Run | null;
   /** Newest first. */
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[];
+  /** The highest ordinal a run of the thread has, readable or not; 0 when there is no run. */
+  lastRunOrdinal(threadId: string): number;
 
   /** Every run of any thread that has not ended, by thread and then oldest first. */
   listUnfinishedRuns(): Run[];
