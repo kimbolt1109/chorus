@@ -41,6 +41,7 @@ export * from "./orchestration/groups.js";
 export * from "./orchestration/recommendGroup.js";
 export * from "./council/councilModel.js";
 export * from "./council/councilBlocks.js";
+export type { VerdictObjections } from "./council/verdictObjections.js";
 export * from "./council/councilPrompts.js";
 export * from "./council/reduceCouncil.js";
 export * from "./council/councilExamples.js";

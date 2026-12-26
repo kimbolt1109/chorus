@@ -13,6 +13,9 @@ import {
   type CouncilVerificationBlock,
 } from "./councilModel.js";
 import { lastFencedBlock } from "./fencedBlocks.js";
+import { readVerdictObjections, type VerdictObjections } from "./verdictObjections.js";
+
+const VERIFICATION_TAGS = ["uriel-verification", "chorus-verification"];
 
 /**
  * Extracts the last fenced JSON block matching any of `tags` from an agent reply.
@@ -102,21 +105,30 @@ export interface VerdictExpectation {
   readonly acceptanceChecks: readonly string[];
 }
 
-/** A pass the rules refuse comes back as `refused`, so that the verdict is not lost with it. */
+/**
+ * A pass the rules refuse comes back as `refused`, so that the verdict is not lost with it. A reply
+ * that is not taken also says what it held against a pass, in `objections`.
+ */
 export function parseCouncilVerificationBlock(
   text: string,
   expected: VerdictExpectation,
 ):
   | { ok: true; data: CouncilVerificationBlock }
-  | { ok: false; error: string; refused?: CouncilVerificationBlock } {
-  const result = parseFencedBlock(
-    text,
-    ["uriel-verification", "chorus-verification"],
-    CouncilVerificationBlockSchema,
-  );
-  if (!result.ok || !result.data.passed) return result;
+  | {
+      ok: false;
+      error: string;
+      refused?: CouncilVerificationBlock;
+      objections?: VerdictObjections;
+    } {
+  const result = parseFencedBlock(text, VERIFICATION_TAGS, CouncilVerificationBlockSchema);
+  const held = readVerdictObjections(text, VERIFICATION_TAGS);
+  const objections = held === null ? {} : { objections: held };
+  if (!result.ok) return { ...result, ...objections };
+  if (!result.data.passed) return result;
   const problem = passProblem(result.data, expected);
-  return problem === null ? result : { ok: false, error: problem, refused: result.data };
+  return problem === null
+    ? result
+    : { ok: false, error: problem, refused: result.data, ...objections };
 }
 
 /** A pass ends the loop, so it has to show its work; a failing verdict is taken as it comes. */

@@ -85,6 +85,40 @@ describe("a passing verdict", () => {
     expect(result).not.toHaveProperty("refused");
   });
 
+  const unmet = { check: "Bounded", met: false, evidence: "grows" };
+  const held = { requiredFixes: ["bound the cache"], unmetChecks: ["Bounded"] };
+  const against = {
+    checks: [check("Survives restart"), unmet],
+    requiredFixes: ["bound the cache"],
+  };
+  const block = JSON.stringify({ ...pass, ...against });
+
+  it.each([
+    ["refuses", fenced("uriel-verification", { ...pass, ...against })],
+    ["cannot shape", fenced("uriel-verification", { ...pass, ...against, score: 92.5 })],
+    ["cannot parse", `\`\`\`uriel-verification\n${block.slice(0, -1)},}\n\`\`\``],
+    ["finds under another tag", fenced("json", { ...pass, ...against })],
+  ])("says what a reply it %s held against a pass", (_what, reply) => {
+    expect(parseCouncilVerificationBlock(reply, expected)).toMatchObject({
+      ok: false,
+      objections: held,
+    });
+  });
+
+  it("counts an unmet check it cannot name", () => {
+    const reply = `{"checks":[{"check":"Keeps {}","met":false,"evidence":"no"}],}`;
+    expect(parseCouncilVerificationBlock(reply, expected)).toMatchObject({
+      objections: { requiredFixes: [], unmetChecks: [""] },
+    });
+  });
+
+  it("holds nothing against a pass when an unreadable reply named nothing", () => {
+    const slip = fenced("uriel-verification", { ...pass, score: 92.5 });
+    expect(parseCouncilVerificationBlock(slip, expected)).not.toHaveProperty("objections");
+    const template = verificationExample(["A"]);
+    expect(parseCouncilVerificationBlock(template, expected)).not.toHaveProperty("objections");
+  });
+
   it("asks nothing of a failing verdict", () => {
     const failed = { passed: false, winningLabel: null, checks: [], requiredFixes: ["x"] };
     expect(verdict(failed).ok).toBe(true);

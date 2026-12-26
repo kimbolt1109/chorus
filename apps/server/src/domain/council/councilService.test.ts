@@ -1286,6 +1286,75 @@ describe("CouncilService", () => {
     ]);
   });
 
+  /** The reply with a comma too many, so that it is not JSON. */
+  const withStrayComma = (reply: string): string => reply.replace(/\}\n```$/, ",}\n```");
+  const NO_EVIDENCE = PLAN_CHECKS.map((check) => ({ check, met: true, evidence: "" }));
+
+  it.each([
+    ["a score with a decimal", claimedPass({ score: 92.5, requiredFixes: [RESTART_FIX] })],
+    [
+      "a check without evidence",
+      claimedPass({ checks: NO_EVIDENCE, requiredFixes: [RESTART_FIX] }),
+    ],
+    ["a fix that is not in a list", claimedPass({ requiredFixes: RESTART_FIX })],
+    ["a stray comma", withStrayComma(claimedPass({ requiredFixes: [RESTART_FIX] }))],
+  ])("keeps the fixes of a pass with %s when the repair drops them", async (_what, first) => {
+    const { run, calls, chairPrompts, store } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block.requiredFixes).toEqual([RESTART_FIX]);
+    expect(
+      calls.filter((call) => call.role === "voice" && call.prompt.includes(RESTART_FIX)),
+    ).toHaveLength(2);
+    expect(chairPrompts[0]).toContain(`Open issues: ${RESTART_FIX}`);
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+  });
+
+  const ONE_UNMET = PLAN_CHECKS.map((check, index) => ({
+    check,
+    met: index > 0,
+    evidence: "seen",
+  }));
+
+  it.each([
+    ["a pass the rules refuse", claimedPass({ checks: ONE_UNMET })],
+    ["a pass with a score with a decimal", claimedPass({ checks: ONE_UNMET, score: 92.5 })],
+    [
+      "a failure that could not be read",
+      claimedPass({ passed: false, checks: ONE_UNMET, score: 1.5 }),
+    ],
+    ["a reply with a stray comma", withStrayComma(claimedPass({ checks: ONE_UNMET }))],
+    [
+      "a block under another tag",
+      claimedPass({ checks: ONE_UNMET }).replace("uriel-verification", "json"),
+    ],
+  ])("does not let the repair turn pass a check left unmet in %s", async (_what, first) => {
+    const { run } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block.checks.map((check) => check.met)).toEqual([false, true]);
+  });
+
+  it("accepts the repair of an unreadable reply that held nothing against the answers", async () => {
+    const { run } = refusedFugu([claimedPass({ score: 92.5 }), claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, true],
+    ]);
+  });
+
   it("shows each reader the answers in an order of its own, the same every time", async () => {
     const voices = [VOICE_CLAUDE, VOICE_CODEX, VOICE_GEMINI, VOICE_CLAUDE, VOICE_CODEX];
     const labels = ["A", "B", "C", "D", "E"];

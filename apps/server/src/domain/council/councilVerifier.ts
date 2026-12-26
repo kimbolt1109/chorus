@@ -7,11 +7,30 @@ import {
   type CouncilPlanBlock,
   type CouncilVerificationBlock,
   type CouncilVerificationRecord,
+  type VerdictObjections,
 } from "@chorus/core";
 
 import { runStructuredCouncilTurn } from "./councilTurns.js";
 import { orderForReader } from "./readerOrder.js";
 import type { RoundContext } from "./roundContext.js";
+
+/** A verdict kept as failed, with everything the replies held against the answers. */
+function asFailed(
+  block: CouncilVerificationBlock,
+  ...held: (VerdictObjections | undefined)[]
+): CouncilVerificationBlock {
+  const named = (check: string) => check.trim().toLowerCase();
+  const unmet = new Set(held.flatMap((entry) => entry?.unmetChecks ?? []).map(named));
+  const fixes = held.flatMap((entry) => entry?.requiredFixes ?? []);
+  return {
+    ...block,
+    passed: false,
+    checks: block.checks.map((check) =>
+      unmet.has(named(check.check)) ? { ...check, met: false } : check,
+    ),
+    requiredFixes: [...new Set([...fixes, ...block.requiredFixes])],
+  };
+}
 
 /**
  * Has the verifier seat check one round's answers. Null when there is no verifier, the council was
@@ -43,6 +62,8 @@ export async function runVerifierPhase(
   // A pass the rules refuse is still a verdict. It is kept as a failed one, so that the loop goes
   // on with what it asked to have fixed and the chair sees it.
   const kept: { refused?: { rawText: string; block: CouncilVerificationBlock } } = {};
+  // What a reply that was not taken held against a pass, whether or not it could be read.
+  let held: { rawText: string; objections: VerdictObjections } | undefined;
 
   const outcome = await runStructuredCouncilTurn({
     turnRunner: ctx.turnRunner,
@@ -68,18 +89,20 @@ export async function runVerifierPhase(
         labels,
         acceptanceChecks: plan?.acceptanceChecks ?? [],
       });
-      const earlier = kept.refused?.block.requiredFixes ?? [];
-      // A repair is asked for a readable verdict. Leaving the fixes out does not make them done.
-      if (parsed.ok && parsed.data.passed && earlier.some((fix) => fix.trim() !== "")) {
+      if (parsed.ok) {
+        if (!parsed.data.passed || held === undefined) return parsed;
+        // A repair is asked for a readable verdict. Leaving something out does not make it done.
+        kept.refused ??= { rawText: held.rawText, block: asFailed(parsed.data, held.objections) };
         return {
           ok: false,
-          error: "Verification cannot mark passed: true after asking for fixes",
+          error: "Verification cannot mark passed: true after asking for fixes or an unmet check",
         };
       }
-      if (!parsed.ok && parsed.refused !== undefined) {
-        const requiredFixes = [...new Set([...earlier, ...parsed.refused.requiredFixes])];
-        kept.refused = { rawText, block: { ...parsed.refused, passed: false, requiredFixes } };
+      if (parsed.refused !== undefined) {
+        const block = asFailed(parsed.refused, held?.objections, parsed.objections);
+        kept.refused = { rawText, block };
       }
+      if (parsed.objections !== undefined) held ??= { rawText, objections: parsed.objections };
       return parsed;
     },
   });
