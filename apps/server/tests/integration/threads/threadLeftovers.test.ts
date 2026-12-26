@@ -4,9 +4,11 @@ import { join } from "node:path";
 import type { Thread } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import {
   createNestedRepo,
   createRepo,
+  createWorkspaceForTests,
   removeTempDirs,
   repoAt,
   type TempRepo,
@@ -31,14 +33,18 @@ describe("what a deleted thread leaves behind", () => {
     removeTempDirs();
   });
 
-  async function threadWithTurn(worktree: { branch?: string } | null = {}): Promise<Thread> {
-    const thread = await rig.threads.create({
+  function createThread(worktree: { branch?: string } | null): Promise<Thread> {
+    return rig.threads.create({
       projectId,
       profileId: "claude",
       model: { model: "replay-fast" },
       mode: "full",
       worktree,
     });
+  }
+
+  async function threadWithTurn(worktree: { branch?: string } | null = {}): Promise<Thread> {
+    const thread = await createThread(worktree);
     const { runId } = await rig.threads.send({
       threadId: thread.id,
       text: "hello",
@@ -206,6 +212,38 @@ describe("what a deleted thread leaves behind", () => {
 
     expect(await rig.threads.delete({ threadId: thread.id })).toEqual({ ok: true });
     expect(existsSync(pathOf(thread))).toBe(true);
+  });
+
+  it.each([
+    ["first turn", false],
+    ["first turn in another project", true],
+  ])("deletes the checkpoint that is being written when its %s starts", async (_, moved) => {
+    await rig.close();
+    const git = createWorkspaceForTests();
+    const written: Promise<string>[] = [];
+    const createCheckpoint: WorkspaceGit["createCheckpoint"] = (...args) => {
+      const commit = git.createCheckpoint(...args);
+      written.push(commit);
+      return commit;
+    };
+    rig = createThreadTestRig({ git: { ...git, createCheckpoint } });
+    projectId = (await rig.projects.addProject({ path: repo.dir })).id;
+    const other = createRepo();
+    const target = await rig.projects.addProject({ path: other.dir });
+    const thread = moved ? await threadWithTurn(null) : await createThread(null);
+    if (moved) await rig.threads.move({ threadId: thread.id, targetProjectId: target.id });
+    const earlier = written.length;
+    await rig.threads.send({
+      threadId: thread.id,
+      text: "hello",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => written.length > earlier);
+
+    expect(await rig.threads.delete({ threadId: thread.id })).toEqual({ ok: true });
+    await written.at(-1);
+    expect([...checkpoints(), ...checkpoints(other)]).toEqual([]);
   });
 
   it("deletes the checkpoints that a moved thread left in its earlier project", async () => {
