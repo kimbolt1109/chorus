@@ -5,6 +5,7 @@ import {
   pickAssignee,
   pickReviewers,
   profileHeadroom,
+  providerIdentityOf,
   withSessionReserved,
 } from "./routing.js";
 import {
@@ -267,5 +268,20 @@ describe("pickReviewers", () => {
   it("requires a known worker provider to establish reviewer independence", () => {
     const reviewers = pickReviewers(modelRef("ghost", "x"), [OPUS, SOL], 2, routingContext());
     expect(reviewers).toEqual([]);
+  });
+});
+
+describe("providerIdentityOf", () => {
+  it("is the provider kind, so two accounts of one provider count as the same", () => {
+    const context = routingContext({
+      profiles: [
+        { profile: profile(CLAUDE, "claude"), capabilities: CAPABILITIES },
+        { profile: profile("claude-b", "claude"), capabilities: CAPABILITIES },
+        { profile: profile(AGY, "acp", { flavor: "opencode" }), capabilities: CAPABILITIES },
+      ],
+    });
+    expect(providerIdentityOf("claude-b", context)).toBe(providerIdentityOf(CLAUDE, context));
+    expect(providerIdentityOf(AGY, context)).toBe("acp:opencode");
+    expect(providerIdentityOf("gone", context)).toBe("gone");
   });
 });

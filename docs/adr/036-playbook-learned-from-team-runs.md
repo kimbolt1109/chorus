@@ -51,7 +51,10 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   than 2%, one that lifts the pass rate from 50% to 90% is kept in 88% of trials, and from 50% to 70%
   in 40%.
 - **A best-of-N contest gives one result.** One attempt winning means the others lost. Counting every
-  attempt kept useless lessons 21% of the time.
+  attempt kept useless lessons 21% of the time. It is recorded after the winner's first review and
+  check, and counts as passed only if the winner passed them, so a judge cannot be won by a better
+  report alone. The judge reads each attempt's diff and Uriel's check result, anonymised and in a
+  seeded order.
 - **Who decides:** `preferences.playbookMode`. `suggest` (default) waits for the owner. `auto` starts
   trials for builder lessons about one project. A lesson for every project always waits, because it
   carries text from one repository into all the others. So does a planner lesson: a run makes one plan,

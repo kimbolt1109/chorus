@@ -142,9 +142,11 @@ export class PlaybookService implements PlaybookServicePort, LessonGuidePort {
   attemptsJudged(run: TeamRun, task: TeamTask, winnerThreadId: string): string[] {
     return this.guard("could not score judged attempts", [], () => {
       const exposures = task.lessons ?? [];
+      const passed = passedFirstTime(run, task);
+      if (passed === null) return [];
       const key = taskKeyOf(run, task);
       return this.record((lessons, at) =>
-        recordContest(lessons, { exposures, winnerThreadId, key, at }),
+        recordContest(lessons, { exposures, winnerThreadId, passed, key, at }),
       );
     });
   }

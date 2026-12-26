@@ -15,6 +15,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import type { TeamBridge } from "./teamBridge.js";
+import type { TeamChecks } from "./teamChecks.js";
 import {
   completeWithChanges,
   NOOP_HANDOFF_RECORDER,
@@ -23,24 +24,18 @@ import {
   type ChangeScope,
 } from "./teamHandoffs.js";
 import {
-  resolveSoloAssignee,
-  resolveVariantActions,
   TeamJudgeRunner,
   type ImplementerRequest,
   type VariantTracker,
 } from "./teamJudgeRunner.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import { TeamPipelineRunner } from "./teamPipelineRunner.js";
-import {
-  NOOP_LESSON_GUIDE,
-  scoreContest,
-  scoreUnusableReply,
-  withExposure,
-} from "./teamLessons.js";
+import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort, WorkerLessons } from "./teamPorts.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { resolveSoloAssignee, resolveVariantActions } from "./workerAssignment.js";
 
 export interface TeamWorkerRunnerDeps {
   persistence: TeamPersistence;
@@ -49,6 +44,8 @@ export interface TeamWorkerRunnerDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   pool: TeamSessionPool;
+  /** Uriel's own runs of the check command, on the attempts a judge will compare. */
+  checks: TeamChecks;
   getGlobalActiveSessions: () => Record<string, number>;
   /** Records each dispatch as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
@@ -74,13 +71,14 @@ export class TeamWorkerRunner {
       persistence: deps.persistence,
       threads: deps.threads,
       providers: deps.providers,
+      git: deps.git,
+      checks: deps.checks,
       pool: deps.pool,
       variants: this.variants,
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
       runImplementer: (run, project, task, assignee, opts) =>
         this.runImplementer(run, project, task, assignee, opts),
       handoffs: this.handoffs,
-      lessons: this.lessons,
     });
     this.pipeline = new TeamPipelineRunner({
       persistence: deps.persistence,
@@ -210,6 +208,8 @@ export class TeamWorkerRunner {
       escalation: null,
       checks: undefined,
       lessons: undefined,
+      judgeSeed: undefined,
+      candidateProfileIds: undefined,
     }));
   }
 
@@ -409,6 +409,7 @@ export class TeamWorkerRunner {
         assignee: action.assignee,
         result: outcome.value,
         diffStat,
+        baseRef: worktree?.baseRef ?? null,
       });
       // A candidate that keeps its worktree waits for the judge without holding its process.
       if (worktree !== null) await this.deps.pool.restThread(opened.thread.id);
@@ -468,12 +469,12 @@ export class TeamWorkerRunner {
         result: sole.result,
         status: "awaiting_review",
       }));
-      scoreContest(this.lessons, this.deps.persistence, run, taskId, sole.threadId);
       return;
     }
     this.deps.persistence.updateTask(runId, taskId, (current) => ({
       ...current,
       status: "awaiting_judge",
+      candidateProfileIds: [...new Set(tracker.candidates.map((c) => c.assignee.profileId))],
     }));
   }
 

@@ -1,4 +1,4 @@
-import type { ReviewVerdict } from "@chorus/core";
+import { noChangeVerdict, type ReviewVerdict } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { aTeamRun, aTeamTask } from "@tests/support/entities.js";
@@ -69,5 +69,32 @@ describe("a check that already failed on the base commit", () => {
     const green = aTeamRun({ baseCheck: { ...failed, passed: true } });
     expect(passedFirstTime(green, task())).toBe(false);
     expect(collectEvidence(green, [task()], "Demo").tasks[0]?.check?.passed).toBe(false);
+  });
+});
+
+describe("a run that wants no reviewers", () => {
+  const unreviewed = aTeamRun({ options: { ...run.options, reviewersPerTask: 0 } });
+  const checked = (passed: boolean) =>
+    aTeamTask({
+      runId: run.id,
+      id: "alpha",
+      checks: [{ command: "pnpm test", passed, tail: "", round: 1 }],
+    });
+
+  it("goes by Uriel's check alone", () => {
+    expect(passedFirstTime(unreviewed, checked(true))).toBe(true);
+    expect(passedFirstTime(unreviewed, checked(false))).toBe(false);
+  });
+
+  it("still fails an attempt that changed nothing", () => {
+    const empty = noChangeVerdict({
+      id: "none",
+      taskId: "alpha",
+      round: 1,
+      threadId: "th-1",
+      at: "2026-12-26T00:00:00.000Z",
+    });
+    const task = aTeamTask({ runId: run.id, id: "alpha", verdicts: [empty] });
+    expect(passedFirstTime(unreviewed, task)).toBe(false);
   });
 });

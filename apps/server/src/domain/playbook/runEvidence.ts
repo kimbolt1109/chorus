@@ -46,12 +46,13 @@ export function failedOnBase(run: TeamRun): boolean {
 
 /**
  * Whether a task passed the first time: the review gate let round one through, and Uriel's own
- * check did not fail. Null when round one never finished, and in a run whose check failed before
- * it started, which scores no lesson.
+ * check did not fail. A run that wants no reviewers goes by the check. Null when round one never
+ * finished, and in a run whose check failed before it started, which scores no lesson.
  */
 export function passedFirstTime(run: TeamRun, task: TeamTask): boolean | null {
   if (failedOnBase(run)) return null;
-  const reviewed = firstRoundPassed(run, task);
+  const unreviewed = run.options.reviewersPerTask === 0 ? true : null;
+  const reviewed = firstRoundPassed(run, task) ?? unreviewed;
   return reviewed === null ? null : reviewed && firstCheck(task)?.passed !== false;
 }
 

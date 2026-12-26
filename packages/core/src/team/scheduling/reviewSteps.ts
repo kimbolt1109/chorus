@@ -3,6 +3,7 @@ import {
   atSessionLimit,
   isReviewCandidate,
   pickReviewers,
+  providerIdentityOf,
   type RoutingContext,
 } from "../routing.js";
 import type { ModelRef } from "../../provider/models.js";
@@ -10,12 +11,6 @@ import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
 import { allPrefsDepleted } from "./depletion.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import type { SchedulerInput, TeamAction } from "./teamActions.js";
-
-function providerIdentityForProfile(profileId: string, ctx: RoutingContext): string {
-  const profile = ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile;
-  if (profile === undefined) return profileId;
-  return profile.kind === "acp" ? `acp:${profile.flavor ?? "generic"}` : profile.kind;
-}
 
 /**
  * Pipeline tasks run several stages on different providers; review prefers a provider that did not
@@ -28,13 +23,13 @@ function orderByUnusedProviders(
 ): ModelRef[] {
   const used = new Set(
     (task.pipeline?.completedStages ?? []).map((stage) =>
-      providerIdentityForProfile(stage.assignee.profileId, ctx),
+      providerIdentityOf(stage.assignee.profileId, ctx),
     ),
   );
   if (used.size === 0) return prefs;
   return [
-    ...prefs.filter((ref) => !used.has(providerIdentityForProfile(ref.profileId, ctx))),
-    ...prefs.filter((ref) => used.has(providerIdentityForProfile(ref.profileId, ctx))),
+    ...prefs.filter((ref) => !used.has(providerIdentityOf(ref.profileId, ctx))),
+    ...prefs.filter((ref) => used.has(providerIdentityOf(ref.profileId, ctx))),
   ];
 }
 

@@ -41,6 +41,8 @@ export function recordContest(
   input: {
     exposures: readonly LessonExposure[];
     winnerThreadId: string;
+    /** Whether the winner then passed its review and check; a loser of both sides wins nothing. */
+    passed: boolean;
     key: string;
     at: string;
   },
@@ -54,7 +56,8 @@ export function recordContest(
     if (!compared) return null;
     const used = assignSide(lesson.id, lesson.assigned);
     const lessonWon = winner.used.includes(lesson.id);
-    return { result: { used, passed: used === lessonWon }, assigned: lesson.assigned + 1 };
+    const passed = input.passed && used === lessonWon;
+    return { result: { used, passed }, assigned: lesson.assigned + 1 };
   });
 }
 

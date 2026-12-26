@@ -257,6 +257,37 @@ describe("PlaybookService decisions", () => {
     expect(only(service).results[0]).toMatchObject({ used: true, passed: false });
   });
 
+  const contest = (lessonId: string) => [
+    { threadId: "th-a", used: [lessonId], heldBack: [] },
+    { threadId: "th-b", used: [], heldBack: [lessonId] },
+  ];
+
+  it("counts a contest winner that fails review against the side on trial", () => {
+    const { run, task, service } = setup({});
+    const lesson = save(service, RULE, "project-1");
+    service.decide({ lessonId: lesson.id, action: "try" });
+    const lessons = contest(lesson.id);
+    const judged = { ...task, activeThreadId: "th-a", lessons, verdicts: [verdict("fail")] };
+
+    // Two contests, so the coin has named each side once.
+    for (const id of ["alpha", "beta"]) {
+      service.attemptsJudged(run, { ...judged, id }, "th-a");
+    }
+
+    expect(only(service).results.map(({ passed }) => passed)).toEqual([false, false]);
+  });
+
+  it("does not score a contest before its winner has been reviewed", () => {
+    const { run, task, service } = setup({});
+    const lesson = save(service, RULE, "project-1");
+    service.decide({ lessonId: lesson.id, action: "try" });
+    const judged = { ...task, activeThreadId: "th-a", lessons: contest(lesson.id) };
+
+    service.attemptsJudged(run, judged, "th-a");
+
+    expect(only(service).results).toEqual([]);
+  });
+
   it("gives a worker only matching lessons, the user's own first, and never more than fit", () => {
     const { run, task, service } = setup({});
     for (let index = 0; index < MAX_LESSONS_IN_PROMPT + 3; index += 1) {

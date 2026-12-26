@@ -96,6 +96,12 @@ function providerIdentity(profile: ProviderProfile): string {
   return profile.kind === "acp" ? `acp:${profile.flavor ?? "generic"}` : profile.kind;
 }
 
+/** Which provider an account belongs to; an account that is gone stands for itself. */
+export function providerIdentityOf(profileId: string, ctx: RoutingContext): string {
+  const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
+  return entry === undefined ? profileId : providerIdentity(entry.profile);
+}
+
 export function supportsPlan(profileId: string, ctx: RoutingContext): boolean {
   return ctx.profiles.some(
     ({ profile, capabilities }) =>

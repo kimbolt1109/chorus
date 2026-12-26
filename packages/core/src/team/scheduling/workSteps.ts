@@ -1,5 +1,5 @@
 import type { ModelRef } from "../../provider/models.js";
-import { pickAssignee, supportsPlan, workerPreferences } from "../routing.js";
+import { pickAssignee, providerIdentityOf, supportsPlan, workerPreferences } from "../routing.js";
 import type { TeamRun, TeamTask } from "../teamModel.js";
 import { areasOverlap } from "./areas.js";
 import { allPrefsDepleted } from "./depletion.js";
@@ -64,7 +64,14 @@ export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget):
       reason: "no read-only judge",
     };
   }
-  const judge = pickAssignee(prefs, budget.routing);
+  // A model tends to prefer its own provider's work, so an outsider judges when one can.
+  const authors = new Set(
+    (task.candidateProfileIds ?? []).map((id) => providerIdentityOf(id, budget.routing)),
+  );
+  const authorJudges = prefs
+    .map((ref) => ref.profileId)
+    .filter((id) => authors.has(providerIdentityOf(id, budget.routing)));
+  const judge = pickAssignee(prefs, budget.routing, authorJudges);
   if (!judge) {
     return allPrefsDepleted(prefs, budget.routing)
       ? { type: "mark_task", taskId: task.id, status: "escalated", reason: "no judge with quota" }

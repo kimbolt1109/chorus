@@ -86,8 +86,8 @@ export class TeamRunDriver {
     this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
     this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
-    this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
+    this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool, checks });
     this.reviewMerge = new TeamReviewMergeRunner({
       ...deps,
       pool: this.pool,

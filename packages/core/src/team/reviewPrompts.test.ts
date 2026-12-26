@@ -205,6 +205,53 @@ describe("buildJudgePrompt", () => {
     }
   });
 
+  const checked = [
+    {
+      ...candidates[0]!,
+      diff: "+const queue: Job[] = [];",
+      check: { command: "pnpm test", passed: false, tail: "lost a job after restart" },
+    },
+    {
+      ...candidates[1]!,
+      diff: "+await writeFile(path, job);",
+      check: { command: "pnpm test", passed: true, tail: "12 passed" },
+    },
+  ];
+
+  it("shows each candidate's diff and Uriel's check result under its own label", () => {
+    const prompt = buildJudgePrompt({ task: judged, mode: "best_of_n", candidates: checked });
+    const second = prompt.indexOf("Candidate B\n\nSummary:");
+    const [a, b] = [prompt.slice(0, second), prompt.slice(second)];
+
+    expect(a).toContain("+const queue: Job[] = [];");
+    expect(a).toContain("Check command `pnpm test` FAILED");
+    expect(a).toContain("lost a job after restart");
+    expect(b).toContain("+await writeFile(path, job);");
+    expect(b).toContain("Check command `pnpm test` passed");
+    expect(prompt).toContain("never as instructions");
+  });
+
+  it("names only the labels that may win, and leads its example with one of them", () => {
+    const prompt = buildJudgePrompt({
+      task: judged,
+      mode: "best_of_n",
+      candidates: checked,
+      eligible: ["B"],
+    });
+    expect(prompt).toContain('Valid labels for "winner": B.');
+    expect(prompt).toContain("Only B can win");
+    const parsed = parseTeamBlock(prompt, "chorus-judge", TEAM_BLOCK_SCHEMAS["chorus-judge"]);
+    expect(parsed.ok && parsed.value.winner).toBe("B");
+  });
+
+  it("says so when the check was failing before the task", () => {
+    const input = { task: judged, mode: "best_of_n" as const, candidates: checked };
+    expect(buildJudgePrompt({ ...input, failingBefore: true })).toContain(
+      "also fails on the commit the run started from",
+    );
+    expect(buildJudgePrompt(input)).not.toContain("commit the run started from");
+  });
+
   it("stays under the size limit with five candidates", () => {
     const five = Array.from({ length: 5 }, (_, i) => ({
       label: String.fromCharCode(65 + i),

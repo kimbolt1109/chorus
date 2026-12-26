@@ -33,7 +33,8 @@ export function scoreUnusableReply(
 
 /**
  * Scores a task after its first review, against the run as it is now: the check on the base commit
- * may have been taken after `run` was read.
+ * may have been taken after `run` was read. A best-of-N task is one contest between its attempts,
+ * decided by how the winner fared here.
  */
 export function scoreFirstReview(
   lessons: LessonGuidePort,
@@ -43,22 +44,12 @@ export function scoreFirstReview(
 ): void {
   const latest = persistence.listTasks(run.id).find((task) => task.id === taskId);
   if (latest === undefined) return;
-  for (const line of lessons.taskReviewed(persistence.getRun(run.id) ?? run, latest)) {
-    persistence.postSystem(run.id, line);
-  }
-}
-
-/** Compares a best-of-N task's lessons by which attempt won, and posts what was decided. */
-export function scoreContest(
-  lessons: LessonGuidePort,
-  persistence: Pick<TeamPersistence, "listTasks" | "postSystem">,
-  run: TeamRun,
-  taskId: string,
-  winnerThreadId: string,
-): void {
-  const latest = persistence.listTasks(run.id).find((task) => task.id === taskId);
-  if (latest === undefined) return;
-  for (const line of lessons.attemptsJudged(run, latest, winnerThreadId)) {
+  const now = persistence.getRun(run.id) ?? run;
+  const lines =
+    latest.planned.topology === "best_of_n" && latest.activeThreadId !== null
+      ? lessons.attemptsJudged(now, latest, latest.activeThreadId)
+      : lessons.taskReviewed(now, latest);
+  for (const line of lines) {
     persistence.postSystem(run.id, line);
   }
 }

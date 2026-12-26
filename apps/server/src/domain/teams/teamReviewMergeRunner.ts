@@ -81,6 +81,13 @@ export class TeamReviewMergeRunner {
       reviewRound: action.round,
       escalation: null,
     }));
+    const wanted = run.options.reviewersPerTask;
+    if (action.reviewers.length < wanted) {
+      this.deps.persistence.postSystem(
+        run.id,
+        `Task "${task.planned.id}": only ${action.reviewers.length} of ${wanted} reviewers could be staffed for round ${action.round}.`,
+      );
+    }
     for (const reviewer of action.reviewers) {
       this.deps.pool.increment("reviewers", reviewer.ref.profileId);
     }

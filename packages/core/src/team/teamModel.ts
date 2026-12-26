@@ -113,6 +113,10 @@ export const TeamTaskStatusSchema = z.enum([
 export type TeamTaskStatus = z.infer<typeof TeamTaskStatusSchema>;
 
 export const TeamTaskSchema = z.object({
+  /** Decides the order the judge read the candidates in. */
+  judgeSeed: z.string().optional(),
+  /** The accounts that wrote the candidates now waiting for a judge. */
+  candidateProfileIds: z.array(z.string()).optional(),
   runId: z.string().min(1),
   id: z.string().min(1),
   planned: PlannedTaskSchema,
