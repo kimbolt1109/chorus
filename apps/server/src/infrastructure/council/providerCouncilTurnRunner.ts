@@ -3,6 +3,7 @@ import {
   UnsupportedError,
   type AdapterEvent,
   type Failure,
+  type ModelRef,
   type OpenSessionOptions,
   type ProviderProfile,
   type ProviderSession,
@@ -60,6 +61,15 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
 
   constructor(private readonly deps: ProviderCouncilTurnRunnerDeps) {
     this.logger = deps.logger ?? getLogger("council.runner");
+  }
+
+  canResume(model: ModelRef): boolean {
+    try {
+      return this.deps.providers.getAdapter(model.profileId).capabilities().supportsResume;
+    } catch {
+      // A profile removed while the council runs: its own turn reports that.
+      return false;
+    }
   }
 
   async runTurn(request: CouncilTurnRequest): Promise<CouncilTurnResult> {

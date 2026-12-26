@@ -6,6 +6,7 @@ import type {
   CouncilVerificationRecord,
 } from "./councilModel.js";
 import { critiqueExample, decisionExample, verificationExample } from "./councilExamples.js";
+import { quoteAnswer } from "./quotedAnswer.js";
 
 /**
  * Prompt builders for Uriel's Council and Sakana Fugu multi-agent synthesis engine.
@@ -121,7 +122,8 @@ export function buildCrossCheckPrompt(input: {
   question: string;
   context?: string | null;
   ownLabel: string;
-  ownAnswer: string;
+  /** Null when the voice's session already holds it, so that it is not sent a second time. */
+  ownAnswer: string | null;
   otherAnswers: ReadonlyArray<{ label: string; rawText: string; position: string }>;
 }): string {
   const sections = [
@@ -133,13 +135,20 @@ export function buildCrossCheckPrompt(input: {
     ...contextSection(input.context),
     "",
     `## Your Own Answer (Voice ${input.ownLabel}, for reference only — exclude "${input.ownLabel}" from your ranking)`,
-    input.ownAnswer,
+    input.ownAnswer === null
+      ? "Your own answer is earlier in this conversation: the latest one you wrote."
+      : quoteAnswer(input.ownAnswer),
     "",
     "## Other Answers to Critique & Rank",
   ];
   const others = input.otherAnswers.filter((other) => other.label !== input.ownLabel);
   for (const other of others) {
-    sections.push("", `### Answer ${other.label}`, `Position: ${other.position}`, other.rawText);
+    sections.push(
+      "",
+      `### Answer ${other.label}`,
+      `Position: ${other.position}`,
+      quoteAnswer(other.rawText),
+    );
   }
   sections.push(
     "",
@@ -180,7 +189,7 @@ export function buildVerifierPrompt(input: {
   );
   sections.push("", "## Candidate Answers (Anonymous)");
   for (const answer of input.answers) {
-    sections.push("", `### Answer ${answer.label}`, answer.rawText);
+    sections.push("", `### Answer ${answer.label}`, quoteAnswer(answer.rawText));
   }
   if (input.critiques.length > 0) {
     sections.push("", "## Peer Critiques (Anonymous)");

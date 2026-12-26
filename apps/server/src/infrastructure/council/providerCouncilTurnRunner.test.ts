@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  NotFoundError,
   ProviderError,
   UnsupportedError,
   type AdapterEvent,
@@ -287,6 +288,34 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
 
     await expect(runnerFor(adapter).runTurn(aRequest())).rejects.toBeInstanceOf(UnsupportedError);
     expect(spy.opened).toEqual([]);
+  });
+});
+
+describe("ProviderCouncilTurnRunner.canResume", () => {
+  const model: ModelRef = { profileId: PROFILE.id, model: "replay-fast" };
+
+  it.each([true, false])("is %s when the provider says so", (supportsResume) => {
+    const replay = createReplayAdapter(PROFILE, depsStub(), { stepDelayMs: 0 });
+    const adapter = {
+      ...replay,
+      capabilities: () => ({ ...replayCapabilities(), supportsResume }),
+    };
+
+    expect(runnerFor(adapter).canResume(model)).toBe(supportsResume);
+  });
+
+  it("is false for a profile that is no longer there", () => {
+    const runner = new ProviderCouncilTurnRunner({
+      providers: {
+        getAdapter: () => {
+          throw new NotFoundError("Provider profile", "gone");
+        },
+      },
+      resolveCwd: () => workspace,
+      logger: SILENT_LOGGER,
+    });
+
+    expect(runner.canResume(model)).toBe(false);
   });
 });
 

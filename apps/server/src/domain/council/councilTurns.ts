@@ -1,7 +1,6 @@
 import {
   NotFoundError,
   ValidationError,
-  type CouncilAnswerRecord,
   type CouncilDecisionRecord,
   type CouncilFormat,
   type CouncilSeat,
@@ -363,31 +362,6 @@ export function voiceLabelForIndex(index: number): string {
   const first = Math.floor(index / 26) - 1;
   const second = index % 26;
   return `${String.fromCharCode(65 + first)}${String.fromCharCode(65 + second)}`;
-}
-
-/** Formats anonymous Round 1 positions so Round 2 debate voices can rebut without seeing model names. */
-export function buildDebateRebuttalContext(
-  baseContext: string | null,
-  ownLabel: string,
-  round1Answers: readonly CouncilAnswerRecord[],
-): string {
-  const rebuttalLines: string[] = [
-    `## Round 1 Debate Positions (You are Voice ${ownLabel})`,
-    "Rebut the opposing stance directly, address weaknesses raised against your own position, and refine your final argument.",
-  ];
-  for (const answer of round1Answers) {
-    rebuttalLines.push(
-      "",
-      `### Voice ${answer.label} (Round 1 — confidence: ${answer.block.confidence})`,
-      `Position: ${answer.block.position}`,
-      answer.rawText,
-    );
-  }
-  const rebuttalSection = rebuttalLines.join("\n");
-  if (baseContext !== null && baseContext.trim() !== "") {
-    return `${baseContext.trim()}\n\n${rebuttalSection}`;
-  }
-  return rebuttalSection;
 }
 
 /** Summarizes what was asked and decided before, anonymously, for follow-up rounds. */

@@ -1,3 +1,5 @@
+import type { ModelRef } from "@chorus/core";
+
 import type {
   CouncilTurnRequest,
   CouncilTurnResult,
@@ -39,6 +41,10 @@ export class ProfileGatedTurnRunner implements CouncilTurnRunner {
     } finally {
       release();
     }
+  }
+
+  canResume(model: ModelRef): boolean {
+    return this.deps.inner.canResume?.(model) === true;
   }
 
   private acquire(profileId: string, signal: AbortSignal | undefined): Promise<() => void> {

@@ -171,9 +171,14 @@ answer and cross-check, and a verifier sends the work back until it passes or th
 two to eight voices, the chair, and for Fugu the verifier, each with the model picker; the sheet
 starts with the seats of your last council. The decision
 keeps the dissent visible, lists open questions and next steps, and can start a thread. Voices run
-read-only, in Plan mode only. The same engines answer as the models `uriel/quick-poll`,
+read-only, in Plan mode only. The cross-check and the verifier see at most about 4,000 characters
+of each answer: a longer one loses its middle and keeps its closing block of position and key
+points. The same engines answer as the models `uriel/quick-poll`,
 `uriel/council`, `uriel/debate`, and `uriel/fugu` on an OpenAI-compatible endpoint
-(`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter. See [ADR 023](docs/adr/023-council.md).
+(`GET /v1/models`, `POST /v1/chat/completions`) on the server's own port, with the session token as a bearer token or a `token` query parameter.
+`uriel/group/<id>` runs a saved group as fugu. Any model id the endpoint does not know, such as
+`gpt-4o`, runs `uriel/council`; a request that names no model runs `uriel/fugu`.
+See [ADR 023](docs/adr/023-council.md).
 
 ## Playbook: Uriel learns from its own runs
 

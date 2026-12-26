@@ -31,6 +31,11 @@ export interface CouncilTurnResult {
 /** Port implemented in infrastructure to run one isolated read-only prompt on a ModelRef. */
 export interface CouncilTurnRunner {
   runTurn(request: CouncilTurnRequest): Promise<CouncilTurnResult>;
+  /**
+   * Whether a turn given an earlier `threadId` on this model continues that session, history and
+   * all. A runner that does not say is taken to start fresh.
+   */
+  canResume?(model: ModelRef): boolean;
 }
 
 /** Persistence port storing council event streams and their reduced projections. */

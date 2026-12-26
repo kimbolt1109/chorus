@@ -348,6 +348,25 @@ describe("openaiGatewayRoute", () => {
     });
   });
 
+  it.each(["gpt-4o", "uriel/fugu-ultra"])(
+    "runs the unrecognised model %s as a plain council, under the name the client sent",
+    async (model) => {
+      const seenRequests: CouncilTurnRequest[] = [];
+      const { baseUrl } = await startGatewayServer(makeFakeCouncilService(seenRequests));
+
+      const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${VALID_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: "Cache how?" }] }),
+      });
+
+      const parsed = OpenAiChatResponseSchema.parse(await res.json());
+      expect(parsed.model).toBe(model);
+      expect(parsed.uriel_meta?.format).toBe("council");
+      expect(seenRequests.map((request) => request.role)).not.toContain("verifier");
+    },
+  );
+
   it("returns 400 for malformed JSON or invalid chat completion request bodies and 404 for unknown group", async () => {
     const { baseUrl } = await startGatewayServer();
 

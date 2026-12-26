@@ -323,3 +323,39 @@ describe("sqlite council store", () => {
     }
   });
 });
+
+describe("sqlite council store and token usage", () => {
+  let directory: string;
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "chorus-council-usage-"));
+  });
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("keeps a council's usage across a reopen of the database", () => {
+    const path = join(directory, "state.sqlite");
+    const first = openSqliteCouncilStore({ path });
+    const council = aCouncil();
+    begin(first, council);
+    const spent = advance(first, council, {
+      type: "council.usage.recorded",
+      inputTokens: 1200,
+      outputTokens: 340,
+      at: "2026-12-09T10:05:00.000Z",
+    });
+    first.close();
+
+    const reopened = openSqliteCouncilStore({ path });
+    try {
+      expect(reopened.getCouncil(council.id)?.usage).toEqual({
+        inputTokens: 1200,
+        outputTokens: 340,
+      });
+      expect(reopened.getCouncil(council.id)).toEqual(spent);
+      expect(reopened.listEvents(council.id)).toHaveLength(2);
+    } finally {
+      reopened.close();
+    }
+  });
+});

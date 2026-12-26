@@ -31,6 +31,7 @@ import {
   resolveCouncilSeats,
   type MutableTokenUsage,
 } from "./councilTurns.js";
+import { recordingUsage } from "./councilUsage.js";
 
 const TERMINAL_STATUSES: ReadonlySet<CouncilStatus> = new Set(["decided", "failed", "cancelled"]);
 
@@ -366,7 +367,13 @@ export class CouncilService implements CouncilServicePort {
       await executeCouncilFormat(
         {
           councilId,
-          turnRunner: this.deps.turnRunner,
+          turnRunner: recordingUsage(this.deps.turnRunner, (spent) => {
+            this.emit(councilId, {
+              type: "council.usage.recorded",
+              ...spent,
+              at: this.clock(),
+            });
+          }),
           signal: exec.controller.signal,
           usage: exec.usage,
           isCancelled,

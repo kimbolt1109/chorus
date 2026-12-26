@@ -85,6 +85,15 @@ export function applyCouncilEvent(state: Council | null, event: CouncilEvent): C
         status: "decided",
         updatedAt: event.decision.at,
       };
+    case "council.usage.recorded":
+      return {
+        ...state,
+        usage: {
+          inputTokens: (state.usage?.inputTokens ?? 0) + event.inputTokens,
+          outputTokens: (state.usage?.outputTokens ?? 0) + event.outputTokens,
+        },
+        updatedAt: event.at,
+      };
     case "council.followup.started":
       return {
         ...state,

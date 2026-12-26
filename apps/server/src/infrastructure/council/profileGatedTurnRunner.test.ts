@@ -184,3 +184,20 @@ describe("ProfileGatedTurnRunner", () => {
     expect(started).toHaveLength(DEFAULT_COUNCIL_TURNS_PER_PROFILE);
   });
 });
+
+describe("ProfileGatedTurnRunner.canResume", () => {
+  const model: ModelRef = { profileId: "p", model: "m" };
+  const gated = (inner: CouncilTurnRunner) =>
+    new ProfileGatedTurnRunner({ inner, limitFor: () => 1 });
+
+  it("answers what the wrapped runner answers", () => {
+    const { runner } = manualRunner();
+
+    expect(gated({ ...runner, canResume: () => true }).canResume(model)).toBe(true);
+    expect(gated({ ...runner, canResume: () => false }).canResume(model)).toBe(false);
+  });
+
+  it("says no when the wrapped runner does not say", () => {
+    expect(gated(manualRunner().runner).canResume(model)).toBe(false);
+  });
+});

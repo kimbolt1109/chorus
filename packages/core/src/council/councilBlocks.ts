@@ -12,6 +12,7 @@ import {
   type CouncilPlanBlock,
   type CouncilVerificationBlock,
 } from "./councilModel.js";
+import { lastFencedBlock } from "./fencedBlocks.js";
 
 /**
  * Extracts the last fenced JSON block matching any of `tags` from an agent reply.
@@ -22,26 +23,13 @@ function parseFencedBlock<T>(
   tags: readonly string[],
   schema: z.ZodType<T>,
 ): { ok: true; data: T } | { ok: false; error: string } {
-  const tagGroup = tags.map((tag) => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  // The closing fence starts a line or ends one. A fence quoted inside a JSON value does neither:
-  // the value's closing quote follows it, and a string cannot hold a raw newline.
-  const pattern = new RegExp(
-    "```(?:" +
-      tagGroup +
-      ")\\s*\\r?\\n([\\s\\S]*?)(?:\\r?\\n[ \\t]*```|```(?=[ \\t]*(?:\\r?\\n|$)))",
-    "gi",
-  );
-  let lastMatch: string | null = null;
-  for (const match of text.matchAll(pattern)) {
-    const body = match[1];
-    if (body !== undefined) lastMatch = body.trim();
-  }
-  if (lastMatch === null) {
+  const found = lastFencedBlock(text, tags);
+  if (found === null) {
     return { ok: false, error: `Missing fenced block \`\`\`${tags[0]}\`\`\`` };
   }
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(lastMatch);
+    parsedJson = JSON.parse(found.body);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: `Invalid JSON in ${tags[0]} block: ${msg}` };
