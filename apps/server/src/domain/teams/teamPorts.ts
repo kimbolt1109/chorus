@@ -30,7 +30,12 @@ export interface CheckRunResult {
   command: string;
   passed: boolean;
   exitCode: number | null;
+  /** The end of the output, short enough to quote. */
   tail: string;
+  /** Much more of the output, for comparing two runs; absent means `tail` is all there is. */
+  output?: string;
+  /** Set when even `output` lost its start, so two runs cannot be matched line by line. */
+  truncated?: boolean;
   /** Set when the run was stopped for taking too long, so it says nothing about the code. */
   timedOut?: boolean;
 }

@@ -48,6 +48,41 @@ describe("ShellCheckCommandRunner", () => {
     expect(result.tail).not.toContain("line-0-");
   });
 
+  it("keeps far more than the tail to compare runs with, and says when even that was cut", async () => {
+    const cwd = createTempDir("chorus check ");
+    const command = `${JSON.stringify(process.execPath)} -e "for (let i = 0; i < 200; i++) console.log('line-' + i + '-' + 'x'.repeat(20))"`;
+    const env = { ...process.env };
+
+    const whole = await createCheckCommandRunner({ env, maxTailBytes: 256 }).run(cwd, command);
+    const cut = await createCheckCommandRunner({
+      env,
+      maxTailBytes: 256,
+      maxOutputBytes: 1024,
+    }).run(cwd, command);
+
+    expect(whole.tail).not.toContain("line-0-");
+    expect(whole.output).toContain("line-0-");
+    expect(whole.truncated).toBe(false);
+    expect(cut.output).toContain("line-199-");
+    expect(cut.output).not.toContain("line-0-");
+    expect(Buffer.byteLength(cut.output ?? "", "utf8")).toBeLessThanOrEqual(1024);
+    expect(cut.truncated).toBe(true);
+  });
+
+  it("says when the error stream was cut", async () => {
+    const cwd = createTempDir("chorus check ");
+    const command = `${JSON.stringify(process.execPath)} -e "for (let i = 0; i < 200; i++) console.error('line-' + i + '-' + 'x'.repeat(20))"`;
+
+    const result = await createCheckCommandRunner({
+      env: { ...process.env },
+      maxTailBytes: 256,
+      maxOutputBytes: 1024,
+    }).run(cwd, command);
+
+    expect(result.output).not.toContain("line-0-");
+    expect(result.truncated).toBe(true);
+  });
+
   it("terminates the command when it exceeds timeoutMs", async () => {
     const cwd = createTempDir("chorus check ");
     const runner = createCheckCommandRunner({

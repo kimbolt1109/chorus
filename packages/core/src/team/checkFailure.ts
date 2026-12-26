@@ -84,17 +84,20 @@ function namesAFailure(line: string): boolean {
 
 /**
  * True when every line of `taskOutput` that names a failure is in `baseOutput` too, at least as
- * often. When no line names one, only the same output as a whole counts.
+ * often. When no line names one, only the same output as a whole counts, and so it does when either
+ * output is `cut`: what was lost may have named a new failure, and the counts that would show it are
+ * not compared line by line.
  */
 export function failsTheSameWay(
   taskOutput: string,
   baseOutput: string,
   folders: readonly string[],
+  cut = false,
 ): boolean {
   const task = comparableLines(taskOutput, folders);
   const base = comparableLines(baseOutput, folders);
   const failures = task.filter(namesAFailure);
-  if (failures.length === 0) return task.join("\n") === base.join("\n");
+  if (cut || failures.length === 0) return task.join("\n") === base.join("\n");
   const unmatched = new Map<string, number>();
   for (const line of base) unmatched.set(line, (unmatched.get(line) ?? 0) + 1);
   return failures.every((line) => {

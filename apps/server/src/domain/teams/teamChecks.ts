@@ -32,12 +32,16 @@ export interface TeamChecksDeps {
 export interface CheckRun extends CheckOutput {
   /** All the output the runner kept, for comparing two runs. */
   output: string;
+  /** The output lost its start. */
+  truncated?: boolean;
 }
 
 /** A run of the check that failed, and where its folder came from. */
 export interface FailedCheck {
   command: string;
   output: string;
+  /** The output lost its start. */
+  truncated?: boolean;
   folder: string;
   /** The commit the folder branched from. */
   commit: string;
@@ -53,6 +57,7 @@ interface BaseRun {
   check: BaseCheck;
   /** The whole output, with the base folder's name taken out. */
   output: string;
+  truncated?: boolean;
 }
 
 /**
@@ -94,7 +99,8 @@ export class TeamChecks {
         logger: this.logger,
       });
       if (signal.aborted) return null;
-      return { ...toCheck(input.command, result), output: result.tail };
+      const { truncated } = result;
+      return { ...toCheck(input.command, result), output: result.output ?? result.tail, truncated };
     } catch (error) {
       this.logger.warn("could not run the check", { runId: run.id, cwd: input.cwd, error });
       return null;
@@ -110,8 +116,9 @@ export class TeamChecks {
   ): Promise<BaseComparison | null> {
     const base = await this.baseRun(run, project, failed, signal);
     if (base === null) return null;
+    const cut = failed.truncated === true || base.truncated === true;
     const sameFailure =
-      !base.check.passed && failsTheSameWay(failed.output, base.output, [failed.folder]);
+      !base.check.passed && failsTheSameWay(failed.output, base.output, [failed.folder], cut);
     return { base: base.check, sameFailure };
   }
 
@@ -131,8 +138,11 @@ export class TeamChecks {
     const kept = this.deps.persistence
       .getRun(run.id)
       ?.baseChecks?.find((check) => check.commit === commit && check.command === command);
-    // After a restart only the kept tail is left to compare with.
-    if (kept !== undefined) return Promise.resolve({ check: kept, output: kept.tail });
+    // After a restart only the kept tail is left. A failing one that was cut cannot be compared with
+    // a task's whole output, so the commit is checked again.
+    if (kept !== undefined && (kept.passed || kept.tail.length < MAX_CHECK_TAIL_CHARS)) {
+      return Promise.resolve({ check: kept, output: kept.tail });
+    }
     taking = this.takeBaseRun(run, project, command, commit, signal).then((taken) => {
       if (taken === null) this.bases.delete(key);
       return taken;
@@ -169,19 +179,22 @@ export class TeamChecks {
           this.logger.warn("the check on a base commit timed out", { runId: run.id, commit });
           return null;
         }
-        const output = withoutFolders(result.tail, [path]);
-        const check = { ...toCheck(command, { ...result, tail: output }), commit };
+        const output = withoutFolders(result.output ?? result.tail, [path]);
+        const tail = withoutFolders(result.tail, [path]);
+        const check = { ...toCheck(command, { ...result, tail }), commit };
+        const isThis = (other: BaseCheck) => other.commit === commit && other.command === command;
+        const taken = persistence.getRun(run.id)?.baseChecks?.some(isThis) === true;
         persistence.updateRun(run.id, (current) => ({
           ...current,
-          baseChecks: [...(current.baseChecks ?? []), check],
+          baseChecks: [...(current.baseChecks ?? []).filter((other) => !isThis(other)), check],
         }));
-        if (!check.passed) {
+        if (!check.passed && !taken) {
           persistence.postSystem(
             run.id,
             `The check \`${command}\` also fails on commit ${commit.slice(0, 8)}, run in a fresh folder with no installed dependencies. Work branched from there is not blamed for failing the same way; any other failure counts against it, and a passing check counts as a pass.`,
           );
         }
-        return { check, output };
+        return { check, output, truncated: result.truncated };
       } finally {
         await removeWorktreeSafely(git, project.path, path, this.logger);
       }

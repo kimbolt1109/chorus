@@ -145,11 +145,14 @@ async function whatIsNew(
 ): Promise<string | null> {
   const { run, project, cwd, command, checks, signal } = request;
   const changed = "it was already failing before this merge, but not this way";
+  const output = after.output ?? after.tail;
   if (earlier !== null) {
     if (earlier.passed) return "it passed before this merge";
-    return failsTheSameWay(after.tail, earlier.tail, [cwd]) ? null : changed;
+    const cut = after.truncated === true || earlier.truncated === true;
+    const before = earlier.output ?? earlier.tail;
+    return failsTheSameWay(output, before, [cwd], cut) ? null : changed;
   }
-  const failed = { command, output: after.tail, folder: cwd, commit };
+  const failed = { command, output, truncated: after.truncated, folder: cwd, commit };
   const compared = await checks.compareWithBase(run, project, failed, signal);
   if (compared === null) return "whether it already failed before this merge could not be told";
   if (compared.base.passed) return "it passed before this merge";

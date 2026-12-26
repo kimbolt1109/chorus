@@ -112,6 +112,16 @@ describe("failsTheSameWay", () => {
     expect(same(missing, "AssertionError: expected 1 to be 2")).toBe(false);
   });
 
+  it("excuses a cut output only when the two read the same", () => {
+    // The task's new failure was printed first and cut away; only the count still shows it.
+    const base = vitestRun({ folder: BASE, time: "12ms", failing: ["adds"], passed: 3 });
+    const task = base.replace("Tests  1 failed", "Tests  2 failed");
+    expect(same(task, base)).toBe(true);
+    expect(failsTheSameWay(task, base, FOLDERS, true)).toBe(false);
+    const again = vitestRun({ folder: TASK, time: "1.48s", failing: ["adds"], passed: 3 });
+    expect(failsTheSameWay(again, base, FOLDERS, true)).toBe(true);
+  });
+
   it("ignores a process id in a warning", () => {
     const warned = (pid: number) => `(node:${pid}) ExperimentalWarning: unexpected\nError: broken`;
     expect(same(warned(411), warned(9002))).toBe(true);

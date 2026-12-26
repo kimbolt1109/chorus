@@ -12,6 +12,8 @@ export interface CheckCommandRunnerDeps {
   timeoutMs?: number;
   /** Maximum combined UTF-8 bytes kept in the output tail. Defaults to 16 KiB. */
   maxTailBytes?: number;
+  /** Maximum UTF-8 bytes kept for comparing one run with another. Defaults to 512 KiB. */
+  maxOutputBytes?: number;
   /** Grace period before force-killing on abort or timeout. Defaults to 1 second. */
   terminateGraceMs?: number;
   /** Override platform for testing shell selection; defaults to process.platform. */
@@ -20,12 +22,14 @@ export interface CheckCommandRunnerDeps {
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_TAIL_BYTES = 16 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024;
 const DEFAULT_TERMINATE_GRACE_MS = 1000;
 
 export class ShellCheckCommandRunner implements CheckCommandRunner {
   private readonly env: Record<string, string | undefined>;
   private readonly timeoutMs: number;
   private readonly maxTailBytes: number;
+  private readonly maxOutputBytes: number;
   private readonly terminateGraceMs: number;
   private readonly platform: NodeJS.Platform;
 
@@ -33,6 +37,10 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     this.env = deps.env;
     this.timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxTailBytes = deps.maxTailBytes ?? DEFAULT_MAX_TAIL_BYTES;
+    this.maxOutputBytes = Math.max(
+      deps.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+      this.maxTailBytes,
+    );
     this.terminateGraceMs = deps.terminateGraceMs ?? DEFAULT_TERMINATE_GRACE_MS;
     this.platform = deps.platform ?? process.platform;
   }
@@ -61,7 +69,8 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
       args: shell.args,
       cwd,
       env: effectiveEnv,
-      stderrTailBytes: this.maxTailBytes,
+      // One character more than is kept, so that a cut can be told from output that just fits.
+      stderrTailBytes: this.maxOutputBytes + 4,
       windowsVerbatimArguments: shell.windowsVerbatimArguments,
     });
     proc.closeStdin();
@@ -87,12 +96,10 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     }, effectiveTimeoutMs);
     timer.unref();
 
-    let stdoutTail: Buffer = Buffer.alloc(0);
+    const stdout = new ByteTail(this.maxOutputBytes);
     let readError: string | null = null;
     try {
-      for await (const line of proc.lines) {
-        stdoutTail = appendBounded(stdoutTail, Buffer.from(`${line}\n`, "utf8"), this.maxTailBytes);
-      }
+      for await (const line of proc.lines) stdout.add(`${line}\n`);
     } catch (error) {
       readError = describeError(error);
     }
@@ -108,19 +115,23 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
       if (terminating !== null) await terminating;
     }
 
-    const tail = formatTail({
-      stdout: decodeUtf8Tail(stdoutTail),
-      stderr: proc.stderrTail(),
-      maxBytes: this.maxTailBytes,
+    const stderr = proc.stderrTail();
+    const joined = joinOutput({
+      stdout: stdout.text(),
+      stderr,
       readError,
       timedOut,
       timeoutMs: effectiveTimeoutMs,
       aborted,
     });
+    const output = lastBytes(joined, this.maxOutputBytes);
+    const tail = lastBytes(joined, this.maxTailBytes);
+    const truncated =
+      stdout.cut || output !== joined || Buffer.byteLength(stderr, "utf8") > this.maxOutputBytes;
 
     const exitCode = timedOut || aborted || exit === null ? null : exit.code;
     const passed = !timedOut && !aborted && readError === null && exitCode === 0;
-    return { command, passed, exitCode, tail, timedOut };
+    return { command, passed, exitCode, tail, output, truncated, timedOut };
   }
 }
 
@@ -157,10 +168,38 @@ function findEnvCaseInsensitive(
   return undefined;
 }
 
-function appendBounded(existing: Buffer, chunk: Buffer, limit: number): Buffer {
-  if (chunk.length >= limit) return chunk.subarray(chunk.length - limit);
-  const combined = Buffer.concat([existing, chunk]);
-  return combined.length > limit ? combined.subarray(combined.length - limit) : combined;
+/** The last `limit` bytes of everything added. */
+class ByteTail {
+  private chunks: Buffer[] = [];
+  /** Chunks before this one are no longer wanted; they are removed together, not one per line. */
+  private first = 0;
+  private bytes = 0;
+  /** True once something had to be dropped. */
+  cut = false;
+
+  constructor(private readonly limit: number) {}
+
+  add(text: string): void {
+    const chunk = Buffer.from(text, "utf8");
+    this.chunks.push(chunk);
+    this.bytes += chunk.length;
+    if (this.bytes <= this.limit) return;
+    this.cut = true;
+    let oldest = this.chunks[this.first];
+    while (oldest !== undefined && this.bytes - oldest.length >= this.limit) {
+      this.bytes -= oldest.length;
+      this.first += 1;
+      oldest = this.chunks[this.first];
+    }
+    if (this.first <= this.chunks.length / 2) return;
+    this.chunks = this.chunks.slice(this.first);
+    this.first = 0;
+  }
+
+  text(): string {
+    const all = Buffer.concat(this.chunks.slice(this.first));
+    return decodeUtf8Tail(all.subarray(Math.max(0, all.length - this.limit)));
+  }
 }
 
 function decodeUtf8Tail(buf: Buffer): string {
@@ -169,10 +208,14 @@ function decodeUtf8Tail(buf: Buffer): string {
   return buf.subarray(start).toString("utf8");
 }
 
-function formatTail(input: {
+function lastBytes(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  return buf.length <= maxBytes ? text : decodeUtf8Tail(buf.subarray(buf.length - maxBytes));
+}
+
+function joinOutput(input: {
   stdout: string;
   stderr: string;
-  maxBytes: number;
   readError: string | null;
   timedOut: boolean;
   timeoutMs: number;
@@ -184,10 +227,7 @@ function formatTail(input: {
   if (input.readError !== null) parts.push(`[check command error: ${input.readError}]`);
   if (input.timedOut) parts.push(`[check command timed out after ${input.timeoutMs}ms]`);
   if (input.aborted) parts.push("[check command aborted]");
-  const joined = parts.join("\n");
-  const buf = Buffer.from(joined, "utf8");
-  if (buf.length <= input.maxBytes) return joined;
-  return decodeUtf8Tail(buf.subarray(buf.length - input.maxBytes));
+  return parts.join("\n");
 }
 
 function describeError(error: unknown): string {

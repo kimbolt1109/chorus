@@ -488,7 +488,7 @@ export class TeamReviewMergeRunner {
       : await this.deps.checks.compareWithBase(
           run,
           project,
-          { command, output, folder: cwd, commit: worktree.baseRef },
+          { command, output, truncated: result.truncated, folder: cwd, commit: worktree.baseRef },
           signal,
         );
     const alreadyFailing = compared?.sameFailure === true;

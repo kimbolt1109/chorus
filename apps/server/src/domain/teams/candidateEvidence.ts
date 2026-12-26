@@ -103,8 +103,9 @@ export async function gatherEvidence(
       failedBefore: false,
     });
     if (result?.passed === false) {
-      const { output } = result;
-      const failed = { command: result.command, output, folder: worktreePath, commit: baseRef };
+      const { output, truncated } = result;
+      const at = { folder: worktreePath, commit: baseRef };
+      const failed = { command: result.command, output, truncated, ...at };
       failures.push({ label, failed });
     }
   }
