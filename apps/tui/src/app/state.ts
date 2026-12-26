@@ -336,7 +336,19 @@ export function withThreadEvent(state: AppState, event: ThreadEvent): AppState {
   if (state.thread === null) return state;
   const next = applyThreadEvent(state.thread, event);
   if (next === null) return { ...state, thread: null };
-  return { ...state, thread: next };
+  return { ...state, thread: next, liveOutput: stillNeeded(state.liveOutput, event) };
+}
+
+/** A finished command shows its stored preview, so the far larger live output can be let go. */
+function stillNeeded(
+  liveOutput: AppState["liveOutput"],
+  event: ThreadEvent,
+): AppState["liveOutput"] {
+  if (event.type !== "item.upserted" || event.item.type !== "command") return liveOutput;
+  const { id, status, outputPreview } = event.item;
+  const running = status === "running" || status === "pending";
+  if (running || !outputPreview || liveOutput[id] === undefined) return liveOutput;
+  return Object.fromEntries(Object.entries(liveOutput).filter(([key]) => key !== id));
 }
 
 /**

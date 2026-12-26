@@ -232,6 +232,34 @@ describe("live output", () => {
     expect(replaced.liveOutput["item-1"]).toBe("fresh");
   });
 
+  it("lets go of a command's live output once its finished item carries the preview", () => {
+    const snapshot: ThreadSnapshot = {
+      thread: makeThread({ id: "t" }),
+      runs: [makeRun({ id: "r1", ordinal: 1, threadId: "t" })],
+      items: [],
+      requests: [],
+      hasOlder: false,
+    };
+    const upsert = (from: AppState, status: "running" | "completed", outputPreview?: string) =>
+      withThreadEvent(from, {
+        type: "item.upserted",
+        runId: "r1",
+        item: {
+          id: "c1",
+          type: "command",
+          command: "pnpm test",
+          status,
+          outputTruncated: false,
+          ...(outputPreview === undefined ? {} : { outputPreview }),
+        },
+      });
+    const live = withOutput({ ...state(), thread: snapshot }, "c1", "long output", "append");
+
+    expect(upsert(live, "running").liveOutput["c1"]).toBe("long output");
+    expect(upsert(live, "completed").liveOutput["c1"]).toBe("long output");
+    expect(upsert(live, "completed", "tail").liveOutput).not.toHaveProperty("c1");
+  });
+
   it("keeps only the newest output of a chatty command", () => {
     const full = withOutput(state(), "item-1", "a".repeat(OUTPUT_TAIL_CHARS), "append");
     const more = withOutput(full, "item-1", "END", "append");
