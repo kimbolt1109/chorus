@@ -1,4 +1,11 @@
-import type { RequestState, Run, RuntimeRequest, Thread, ThreadStatus } from "@chorus/core";
+import type {
+  RequestState,
+  Run,
+  RunStatus,
+  RuntimeRequest,
+  Thread,
+  ThreadStatus,
+} from "@chorus/core";
 
 import type { StoreReader, StoreWriter } from "@/domain/persistence/store.js";
 
@@ -23,8 +30,7 @@ export function statusAfterTurn(
   threadId: string,
   ended: EndedRunStatus,
 ): ThreadStatus {
-  const asked = store.listRequests(threadId, { status: "open" }).length > 0;
-  return asked ? "waiting" : STATUS_AFTER[ended];
+  return hasOpenRequest(store, threadId) ? "waiting" : STATUS_AFTER[ended];
 }
 
 /** Stores a request and shows the thread as waiting. Without a turn it joins the thread's last run. */
@@ -116,14 +122,22 @@ export function dropRequests(
   }
 }
 
-/** Between turns a thread waits only for the questions of its background agents. */
+/** With no turn at work a thread waits only for the questions of its background agents. */
 function stopWaiting(tx: StoreWriter, thread: Thread, now: string): void {
+  if (thread.status !== "waiting" || hasOpenRequest(tx, thread.id)) return;
   const run = thread.lastRunId === null ? null : tx.getRun(thread.lastRunId);
-  const ended = run?.status;
-  if (thread.status !== "waiting") return;
-  if (ended !== "completed" && ended !== "interrupted" && ended !== "failed") return;
-  const status = statusAfterTurn(tx, thread.id, ended);
-  if (status !== "waiting") putThread(tx, { ...thread, status, updatedAt: now });
+  if (run === null) return;
+  // A run that has not ended is still being prepared: its session does not have the message yet.
+  const status = hasEnded(run.status) ? STATUS_AFTER[run.status] : "starting";
+  putThread(tx, { ...thread, status, updatedAt: now });
+}
+
+function hasOpenRequest(store: Pick<StoreReader, "listRequests">, threadId: string): boolean {
+  return store.listRequests(threadId, { status: "open" }).length > 0;
+}
+
+function hasEnded(status: RunStatus): status is EndedRunStatus {
+  return status in STATUS_AFTER;
 }
 
 function putThread(tx: StoreWriter, thread: Thread): void {

@@ -1,10 +1,10 @@
 import process from "node:process";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { depsStub } from "@tests/support/adapterDepsStub.js";
-import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import { createTempDir, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
 import { ScriptedClaude } from "@tests/support/scriptedClaude.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
@@ -26,7 +26,9 @@ describe("approvals of Claude's background agents", () => {
   async function setUp() {
     const cli = new ScriptedClaude();
     let sequence = 0;
+    const git = createWorkspaceForTests();
     const rig = createThreadTestRig({
+      git,
       adapterFactory: (profile, replay) =>
         profile.id !== "claude"
           ? replay
@@ -76,7 +78,7 @@ describe("approvals of Claude's background agents", () => {
         requestId: "ask-1",
         decision: { type: "option", optionId },
       });
-    return { rig, cli, threadId, status, runs, request, item, endMainTurn, ask, answer };
+    return { rig, git, cli, threadId, status, runs, request, item, endMainTurn, ask, answer };
   }
 
   for (const timing of ["before", "after"] as const) {
@@ -207,6 +209,30 @@ describe("approvals of Claude's background agents", () => {
     expect(status()).toBe("waiting");
     await act.answer("allow_once");
     await rig.waitFor(() => status() === "idle");
+  });
+
+  it("shows the next turn as at work when the approval was answered before it had its message", async () => {
+    const { rig, git, cli, threadId, status, runs, request, ...act } = await setUp();
+    await act.endMainTurn();
+    let prepare = () => {};
+    const prepared = new Promise<void>((resolve) => {
+      prepare = resolve;
+    });
+    vi.spyOn(git, "isRepository").mockImplementation(async () => {
+      await prepared;
+      return false;
+    });
+
+    await rig.threads.send({ threadId, text: "and now?", attachments: [], delivery: "queue" });
+    await act.ask();
+    expect(status()).toBe("waiting");
+    await act.answer("allow_once");
+    await rig.waitFor(() => status() === "starting", 1000).finally(prepare);
+    await rig.waitFor(() => cli.prompts() === 2);
+
+    await rig.waitFor(() => status() === "running");
+    expect(runs()[1]?.status).toBe("running");
+    expect(request()?.status).toBe("answered");
   });
 
   const endings = {
