@@ -36,6 +36,25 @@ describe("tool results", () => {
     expect(nested.length).toBeLessThan(300);
   });
 
+  it("reads a long text that only starts like a data URL without stalling the server", () => {
+    const text = `data:a/${"a".repeat(60_000)}`;
+    const started = performance.now();
+    expect(valueText(text)).toBe(text);
+    expect(resultText([{ type: "image", url: text }])).toBe(text);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it.each([
+    ["data:image/png;base64,AAAA", "[image/png, 3 bytes]"],
+    ["data:image/svg+xml;charset=utf-8;base64,AAAA", "[image/svg+xml, 3 bytes]"],
+    ["data:;base64,AAAA", "[image, 3 bytes]"],
+    ["data:image/svg+xml,<svg/>", "data:image/svg+xml,<svg/>"],
+    ["data: one, two;base64,AAAA", "data: one, two;base64,AAAA"],
+    ["data:image/png;base64", "data:image/png;base64"],
+  ])("replaces only the base64 kind of data URL: %s", (url, shown) => {
+    expect(valueText(url)).toBe(shown);
+  });
+
   it("leaves data alone that only looks like media", () => {
     const text = { data: "plain words", mimeType: "text/plain" };
     const json = { data: '{"a":1}', mimeType: "application/json" };

@@ -3,7 +3,6 @@ import type { TurnItem } from "@chorus/core";
 import { previewStart } from "./toolPreviews.js";
 
 const FAILURE_MAX = 4096;
-const DATA_URL = /^data:([\w.+-]+\/[\w.+-]+)?[^,]*;base64,/;
 /** How the base64 of common image files begins. */
 const IMAGE_STARTS: ReadonlyArray<readonly [string, string]> = [
   ["iVBOR", "image/png"],
@@ -83,9 +82,13 @@ function isBinary(mime: string, data: string): boolean {
   return !mime.startsWith("text/") && /^[A-Za-z0-9+/\s]+={0,2}$/.test(data.slice(0, 100));
 }
 
+/** Any text can come from a tool, so the header is read without a pattern that could backtrack. */
 function dataUrlMarker(text: string): string | undefined {
-  const match = DATA_URL.exec(text);
-  return match === null ? undefined : mediaMarker(match[1], text.slice(match[0].length));
+  if (!text.startsWith("data:")) return undefined;
+  const comma = text.indexOf(",");
+  const header = text.slice("data:".length, Math.max(comma, 0));
+  if (!header.endsWith(";base64")) return undefined;
+  return mediaMarker(/^[\w.+-]+\/[\w.+-]+/.exec(header)?.[0], text.slice(comma + 1));
 }
 
 function stringOf(value: unknown): string | undefined {
