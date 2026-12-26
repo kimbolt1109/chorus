@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RunBlock } from "./RunBlock";
+import type { RunGroup } from "./transcript";
 
 const RUN: Run = {
   id: "run-1",
@@ -43,8 +44,8 @@ const FAILED_TOOL: TurnItem = {
   title: "missing.ts",
 };
 
-function group(items: TurnItem[], run: Run = RUN): { run: Run; items: ThreadItem[] } {
-  return { run, items: items.map((item) => ({ runId: run.id, item })) };
+function group(items: TurnItem[], run: Run, requests: RequestState[]): RunGroup {
+  return { run, items: items.map((item): ThreadItem => ({ runId: run.id, item })), requests };
 }
 
 function mount(
@@ -55,12 +56,10 @@ function mount(
 ) {
   render(
     <RunBlock
-      group={group(items, run)}
+      group={group(items, run, requests)}
       threadId="t1"
       providers={undefined}
       fallbackProvider={undefined}
-      requestsById={new Map(requests.map((state) => [state.request.id, state]))}
-      runRequests={[]}
       busy={false}
       toolDisplay={toolDisplay}
       onRevert={vi.fn()}

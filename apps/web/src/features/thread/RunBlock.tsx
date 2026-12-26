@@ -7,7 +7,7 @@ import type {
   ToolDisplayMode,
   TurnItem,
 } from "@chorus/core";
-import { useId, useState, type ReactNode } from "react";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { Button } from "@/ui/controls/Button";
@@ -129,16 +129,18 @@ function WorkLog({
   );
 }
 
-/** One run: the person's message, then what the agent did, with nested subagents & grouped tools. */
-export function RunBlock({
+/**
+ * One run: the person's message, then what the agent did, with nested subagents & grouped tools.
+ * Drawn again only when a prop changes, so the callbacks must keep their identity.
+ */
+export const RunBlock = memo(function RunBlock({
   group,
   threadId,
   providers,
   fallbackProvider,
-  requestsById,
-  runRequests,
   busy,
   toolDisplay = "all",
+  isLast = false,
   onRevert,
   onOpenPanel,
   onStop,
@@ -147,16 +149,20 @@ export function RunBlock({
   threadId: string;
   providers: readonly ProviderEntry[] | undefined;
   fallbackProvider: ProviderEntry | undefined;
-  requestsById: ReadonlyMap<string, RequestState>;
-  runRequests: readonly RequestState[];
   busy: boolean;
   toolDisplay?: ToolDisplayMode;
+  /** The newest turn is always laid out; the page skips the others while they are off screen. */
+  isLast?: boolean;
   onRevert(run: Run): void;
   onOpenPanel?(tab?: PanelTab): void;
   onStop(): void;
 }) {
   const running = group.run.status === "running" || group.run.status === "queued";
-  const input = runInputItem(group.run);
+  const input = useMemo(() => runInputItem(group.run), [group.run]);
+  const requestsById = useMemo(
+    () => new Map(group.requests.map((state) => [state.request.id, state])),
+    [group.requests],
+  );
   const entries = visibleAgentItems(
     withoutRepeatedInput(group.run, topLevel(group.items)),
     toolDisplay,
@@ -171,14 +177,16 @@ export function RunBlock({
       .filter((entry) => entry.item.type === "request")
       .map((entry) => (entry.item.type === "request" ? entry.item.requestId : "")),
   );
-  const trailingResolved = runRequests.filter((req) => !inlineRequestIds.has(req.request.id));
+  const trailingResolved = group.requests.filter(
+    (state) => state.status !== "open" && !inlineRequestIds.has(state.request.id),
+  );
   const modelLabel = group.run.model.effort
     ? `${group.run.model.model} · ${group.run.model.effort}`
     : group.run.model.model;
 
   return (
     <section
-      className="run"
+      className={isLast ? "run" : "run run--earlier"}
       aria-label={running ? "Turn in progress" : `Turn ${group.run.ordinal}`}
     >
       {input !== null && <TranscriptItem item={input} />}
@@ -210,7 +218,6 @@ export function RunBlock({
               <TranscriptItem
                 key={entry.item.id}
                 item={entry.item}
-                allItems={group.items}
                 threadId={threadId}
                 step
                 toolDisplay={toolDisplay}
@@ -224,7 +231,7 @@ export function RunBlock({
           <TranscriptItem
             key={segment.entry.item.id}
             item={segment.entry.item}
-            allItems={group.items}
+            allItems={segment.entry.item.type === "subagent" ? group.items : undefined}
             threadId={threadId}
             toolDisplay={toolDisplay}
             requestsById={requestsById}
@@ -265,4 +272,4 @@ export function RunBlock({
       )}
     </section>
   );
-}
+});

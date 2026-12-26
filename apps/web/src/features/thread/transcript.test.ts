@@ -1,7 +1,14 @@
 import type { Run, ThreadItem, ThreadSnapshot, TurnItem } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { childrenOf, countQuietTools, diffStat, groupByRun, topLevel } from "./transcript";
+import {
+  childrenOf,
+  countQuietTools,
+  diffStat,
+  groupByRun,
+  reuseGroups,
+  topLevel,
+} from "./transcript";
 
 let seq = 0;
 
@@ -91,6 +98,24 @@ describe("transcript grouping", () => {
 
     expect(groups).toHaveLength(1);
     expect(groups[0]?.items).toEqual([]);
+  });
+
+  it("keeps the group of every run in which nothing changed", () => {
+    const runs = [aRun("r1", 1), aRun("r2", 2), aRun("r3", 3)];
+    const items = [anItem("r1"), anItem("r2"), anItem("r3")];
+    const before = groupByRun(aSnapshot(runs, items));
+    const grown = [...items, anItem("r2")];
+    const after = reuseGroups(
+      before,
+      groupByRun(aSnapshot([runs[0]!, runs[1]!, aRun("r3", 3)], grown)),
+    );
+
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[1]?.items).toHaveLength(2);
+    expect(after[1]?.requests).toBe(before[1]?.requests);
+    expect(after[2]).not.toBe(before[2]);
+    expect(after[2]?.items).toBe(before[2]?.items);
   });
 
   it("separates top-level items from children nested under a parent", () => {

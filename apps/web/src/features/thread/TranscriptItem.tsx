@@ -1,5 +1,5 @@
 ﻿import type { Attachment, RequestState, ThreadItem, ToolDisplayMode, TurnItem } from "@chorus/core";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
@@ -101,8 +101,8 @@ function ToolTexts({ input, result, cut }: { input?: string; result?: string; cu
   );
 }
 
-/** Renders one transcript turn item. */
-export function TranscriptItem({
+/** Renders one transcript turn item, again only when a prop changes. */
+export const TranscriptItem = memo(function TranscriptItem({
   item,
   allItems,
   threadId,
@@ -114,6 +114,7 @@ export function TranscriptItem({
   onStop,
 }: {
   item: TurnItem;
+  /** The run's items. Only a subagent needs them, for the steps nested in it. */
   allItems?: readonly ThreadItem[];
   threadId?: string;
   standaloneTool?: boolean;
@@ -289,7 +290,7 @@ export function TranscriptItem({
               <TranscriptItem
                 key={child.item.id}
                 item={child.item}
-                allItems={allItems}
+                allItems={child.item.type === "subagent" ? allItems : undefined}
                 threadId={threadId}
                 standaloneTool
                 toolDisplay={toolDisplay}
@@ -344,7 +345,7 @@ export function TranscriptItem({
       return <RequestCard request={resolved} busy={false} onDecide={() => undefined} />;
     }
   }
-}
+});
 
 /** Agent prose arrives as markdown; empty text renders nothing rather than an empty block. */
 export function renderProse(text: string): ReactNode[] {

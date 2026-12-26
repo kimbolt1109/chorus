@@ -16,16 +16,16 @@ import { useToast } from "@/ui/overlays/useToast";
 
 import { Composer } from "./Composer";
 import { modelDisplayName } from "./composerMenus";
-import { joinHistory } from "./historyPages";
 import { RequestCard } from "./RequestCard";
 import { RunBlock } from "./RunBlock";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { ThreadHeader } from "./ThreadHeader";
-import { groupByRun } from "./transcript";
 import { collectAnnouncements } from "./transcriptAnnouncements";
 import { ThreadIntro } from "./ThreadIntro";
 import { FollowStreamContext } from "./useFollowStream";
 import { useHistoryPages } from "./useHistoryPages";
+import { useRunGroups } from "./useRunGroups";
+import { useStableHandler } from "./useStableHandler";
 import { WorkspaceRootContext } from "./useWorkspaceRoot";
 import { threadWorkspaceRoot } from "./workspacePaths";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
@@ -57,6 +57,9 @@ export function ThreadView({
   const [finding, setFinding] = useState(false);
 
   const history = useHistoryPages(threadId, data);
+  const groups = useRunGroups(data, history.pages);
+  const stopTurn = useStableHandler(() => void interrupt());
+  const openPanel = useStableHandler((tab?: PanelTab) => onOpenPanel?.(tab));
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
@@ -87,6 +90,16 @@ export function ThreadView({
     element.scrollTop = element.scrollHeight;
   }, []);
   useEffect(followStream);
+
+  // A turn gets its real height only when it comes near the screen, some time after it was drawn.
+  const watchHeight = useCallback(
+    (column: HTMLDivElement) => {
+      const observer = new ResizeObserver(followStream);
+      observer.observe(column);
+      return () => observer.disconnect();
+    },
+    [followStream],
+  );
 
   const openRequests = useMemo(
     () => (data?.requests ?? []).filter((request) => request.status === "open"),
@@ -230,11 +243,6 @@ export function ThreadView({
     );
   }
 
-  const transcript = joinHistory(history.pages, data);
-  const allRequests = transcript.requests;
-  const requestsById = new Map(allRequests.map((req) => [req.request.id, req]));
-  const groups = groupByRun(transcript);
-
   const view = (
     <WorkspaceRootContext.Provider value={workspaceRoot}>
       <section className="thread" aria-label="Thread">
@@ -268,7 +276,7 @@ export function ThreadView({
           aria-label="Conversation transcript"
           onScroll={onScroll}
         >
-          <div className="thread__col">
+          <div className="thread__col" ref={watchHeight}>
             {history.hasOlder && (
               <div className="thread__more">
                 <button
@@ -295,21 +303,18 @@ export function ThreadView({
                 )}
               </div>
             )}
-            {groups.map((group) => (
+            {groups.map((group, index) => (
               <RunBlock
                 group={group}
                 threadId={threadId}
                 providers={shell?.providers}
                 fallbackProvider={fallbackProvider}
-                requestsById={requestsById}
-                runRequests={allRequests.filter(
-                  (req) => req.runId === group.run.id && req.status !== "open",
-                )}
                 busy={busy}
                 toolDisplay={preferences.toolDisplay}
+                isLast={index === groups.length - 1}
                 onRevert={setRevertTarget}
-                onOpenPanel={onOpenPanel}
-                onStop={() => void interrupt()}
+                onOpenPanel={onOpenPanel && openPanel}
+                onStop={stopTurn}
                 key={group.run.id}
               />
             ))}
