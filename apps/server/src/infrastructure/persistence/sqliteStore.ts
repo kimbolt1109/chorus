@@ -10,6 +10,7 @@ import type {
   UsageFileCursor,
 } from "@/domain/usage/externalUsage.js";
 
+import { addMissingColumns } from "./addedColumns.js";
 import { applyMigrations, ensureIndexes } from "./migrations.js";
 import {
   deleteBackend,
@@ -57,6 +58,7 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
     configure(db, options.path);
     applyMigrations(db);
     ensureIndexes(db);
+    addMissingColumns(db);
   } catch (error) {
     db.close();
     throw error;

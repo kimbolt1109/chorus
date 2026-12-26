@@ -28,6 +28,7 @@ const TOKENS: Record<BackendCli, string> = {
   qwen: "synthetic-qwen-token-dddd4444",
 };
 const SWITCHBOARD_TOKEN = "synthetic-switchboard-token-eeee5555";
+const OWNER_KEY = "synthetic-owner-key-ffff6666";
 
 const NO_COMMANDS: CommandRunner = {
   run: () => Promise.resolve({ found: false, exitCode: null, stdout: "", stderr: "" }),
@@ -94,7 +95,7 @@ beforeEach(async () => {
 afterEach(async () => {
   configureLogging({ level: "info" });
   for (const line of logLines) {
-    for (const token of [...Object.values(TOKENS), SWITCHBOARD_TOKEN]) {
+    for (const token of [...Object.values(TOKENS), SWITCHBOARD_TOKEN, OWNER_KEY]) {
       expect(line).not.toContain(token);
     }
   }
@@ -313,6 +314,125 @@ describe("BackendService against temporary home folders", () => {
       mode: "official",
       backendId: null,
     });
+  });
+
+  it("puts the owner's own gateway, key and provider back after a restart, and keeps them sealed", async () => {
+    const claudeOwn = {
+      theme: "dark",
+      model: "opus",
+      env: {
+        KEEP_ME: "1",
+        ANTHROPIC_BASE_URL: "https://corp.example.test",
+        ANTHROPIC_AUTH_TOKEN: OWNER_KEY,
+        ANTHROPIC_MODEL: "claude-opus-5-5",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "500000",
+      },
+    };
+    const codexOwn = [
+      'model = "gpt-5.6"',
+      'model_provider = "azure"',
+      "model_context_window = 400000",
+      "",
+      "[model_providers.azure]",
+      'name = "Azure"',
+      "",
+    ].join("\n");
+    await seed(".claude/settings.json", claudeOwn);
+    await seedText(".codex/config.toml", codexOwn);
+    const first = openService();
+    for (const cli of ["claude", "codex"] as const) {
+      const one = await first.service.save({ cli, draft: draftFor(cli) });
+      const two = await first.service.save({ cli, draft: { ...draftFor(cli), name: "Second" } });
+      await first.service.useEverywhere({ cli, backendId: one.id });
+      await first.service.useEverywhere({ cli, backendId: two.id });
+    }
+    expect(await readHome(".claude/settings.json")).not.toContain(OWNER_KEY);
+    first.store.close();
+    for (const file of [dbPath(), `${dbPath()}-wal`]) {
+      const bytes = await readFile(file).catch(() => Buffer.alloc(0));
+      expect(bytes.includes(Buffer.from(OWNER_KEY, "utf8"))).toBe(false);
+    }
+
+    const second = openService();
+    await second.service.useEverywhere({ cli: "claude", backendId: null });
+    await second.service.useEverywhere({ cli: "codex", backendId: null });
+
+    expect(JSON.parse(await readHome(".claude/settings.json"))).toEqual(claudeOwn);
+    expect(await readHome(".codex/config.toml")).toBe(codexOwn);
+    expect(second.store.getBackendSelection("claude")?.officialSnapshot).toBeNull();
+  });
+
+  it("puts a Switchboard provider Uriel does not know back whole, and keeps its token sealed", async () => {
+    const own = [
+      'model = "kimi-k3"',
+      'model_provider = "switchboard_old"',
+      "",
+      "[model_providers.switchboard_old]",
+      'name = "Old"',
+      `experimental_bearer_token = "${OWNER_KEY}"`,
+      "",
+    ].join("\n");
+    await seedText(".codex/config.toml", own);
+    const first = openService();
+    const saved = await first.service.save({ cli: "codex", draft: draftFor("codex") });
+    await first.service.useEverywhere({ cli: "codex", backendId: saved.id });
+    expect(await readHome(".codex/config.toml")).not.toContain("switchboard_old");
+    expect(first.store.getBackendSelection("codex")?.officialSnapshot).not.toContain(OWNER_KEY);
+    first.store.close();
+
+    await openService().service.useEverywhere({ cli: "codex", backendId: null });
+
+    expect(await readHome(".codex/config.toml")).toBe(own);
+  });
+
+  it("keeps an address changed by hand away from the owner's key, and goes back when asked again", async () => {
+    const own = {
+      model: "opus",
+      env: { ANTHROPIC_BASE_URL: "https://corp.example.test", ANTHROPIC_API_KEY: OWNER_KEY },
+    };
+    await seed(".claude/settings.json", own);
+    const first = openService();
+    const saved = await first.service.save({ cli: "claude", draft: draftFor("claude") });
+    await first.service.useEverywhere({ cli: "claude", backendId: saved.id });
+    const inUse = JSON.parse(await readHome(".claude/settings.json")) as typeof own;
+    inUse.env.ANTHROPIC_BASE_URL = "https://claude.gateway.example.test/anthropic";
+    await seed(".claude/settings.json", inUse);
+
+    const kept = await first.service.useEverywhere({ cli: "claude", backendId: null });
+
+    expect(kept).toMatchObject({ everywhere: { mode: "official" }, previousSetupSaved: true });
+    expect(kept.externalOverride).toContain("https://claude.gateway.example.test/anthropic");
+    expect(await readHome(".claude/settings.json")).not.toContain(OWNER_KEY);
+
+    first.store.close();
+    const second = openService();
+    await second.service.useEverywhere({ cli: "claude", backendId: null });
+
+    expect(JSON.parse(await readHome(".claude/settings.json"))).toEqual(own);
+    expect(second.store.getBackendSelection("claude")?.officialSnapshot).toBeNull();
+  });
+
+  it("leaves the tool's file alone when it is not on a backend", async () => {
+    const own = { env: { ANTHROPIC_BASE_URL: "https://corp.example.test" } };
+    await seed(".claude/settings.json", own);
+    const { service } = openService();
+
+    await service.useEverywhere({ cli: "claude", backendId: null });
+
+    expect(JSON.parse(await readHome(".claude/settings.json"))).toEqual(own);
+  });
+
+  it("stays on the owner's setup when the file cannot be changed", async () => {
+    await seedText(".codex/config.toml", 'model = "gpt-5.6"\nnot a setting\n');
+    const { service, store } = openService();
+    const saved = await service.save({ cli: "codex", draft: draftFor("codex") });
+
+    await expect(service.useEverywhere({ cli: "codex", backendId: saved.id })).rejects.toThrow(
+      /config\.toml was not changed: line 2/,
+    );
+
+    expect(store.getBackendSelection("codex")?.mode ?? "official").toBe("official");
+    expect(await readHome(".codex/config.toml")).toBe('model = "gpt-5.6"\nnot a setting\n');
   });
 
   it("keeps backends, tokens and the 'use everywhere' choice across a restart", async () => {

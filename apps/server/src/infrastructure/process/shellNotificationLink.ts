@@ -5,9 +5,9 @@ import type { Logger } from "@/lib/logger.js";
 
 import type { ShellOutbound } from "./shellStdio.js";
 
-const SHELL_STREAM: StreamKey = "shell";
-/** Wait this long before reopening a shell stream that ended. */
+/** Wait this long before reopening a stream that ended, and twice as long after each failure. */
 const REOPEN_DELAY_MS = 1_000;
+const REOPEN_DELAY_MAX_MS = 60_000;
 
 export interface ShellNotificationLinkOptions {
   /** The server's own stream hub: the same feed the web page's "shell" topic reads. */
@@ -26,8 +26,8 @@ export interface ShellNotificationLink {
 
 /**
  * Tells the desktop shell when to show a notification and how many agents are working, from the
- * events the server publishes to its own "shell" stream. A stream that ends is opened again, from
- * a fresh snapshot, so what happened in between is not announced.
+ * events the server publishes to its own "shell" and "automation" streams. A stream that ends is
+ * opened again, from a fresh snapshot, so what happened in between is not announced.
  */
 export function connectShellNotifications(
   options: ShellNotificationLinkOptions,
@@ -39,52 +39,71 @@ export function connectShellNotifications(
     notify: (notification) => shell.send({ type: "chorus.notify", ...notification }),
     busy: (working) => shell.send({ type: "chorus.busy", working }),
   });
+  const closers = [
+    keepOpen(hub, "shell", logger, (frame) => service.handleFrame(frame)),
+    keepOpen(hub, "automation", logger, (frame) => service.handleAutomationFrame(frame)),
+  ];
+  return {
+    close(): void {
+      for (const close of closers) close();
+    },
+  };
+}
+
+/** Hands every frame of one stream to `handle` and reopens the stream when it ends. */
+function keepOpen(
+  hub: ShellNotificationLinkOptions["hub"],
+  stream: StreamKey,
+  logger: Logger,
+  handle: (frame: StreamFrame) => void,
+): () => void {
   let closed = false;
   let unsubscribe: () => void = () => {};
   let reopenTimer: ReturnType<typeof setTimeout> | null = null;
+  let delayMs = REOPEN_DELAY_MS;
 
   const sink: StreamSink = {
     send(frame: StreamFrame): void {
       if (closed) return;
       if (frame.kind === "end") {
-        logger.warn("the shell stream ended; opening it again", { reason: frame.reason });
-        scheduleReopen();
+        scheduleReopen(frame.reason);
         return;
       }
+      if (frame.kind === "snapshot") delayMs = REOPEN_DELAY_MS;
       try {
-        service.handleFrame(frame);
+        handle(frame);
       } catch (error) {
         // A throw would make the hub drop this subscription, and the shell would hear nothing more.
-        logger.warn("could not tell the desktop shell", { error });
+        logger.warn("could not tell the desktop shell", { stream, error });
       }
     },
   };
 
   function open(): void {
     if (closed) return;
-    unsubscribe = hub.subscribe(SHELL_STREAM, null, sink);
+    unsubscribe = hub.subscribe(stream, null, sink);
   }
 
-  function scheduleReopen(): void {
+  function scheduleReopen(reason: string): void {
     if (closed || reopenTimer !== null) return;
+    logger.warn("a stream for the desktop shell ended; opening it again", { stream, reason });
     unsubscribe();
     unsubscribe = () => {};
     reopenTimer = setTimeout(() => {
       reopenTimer = null;
       open();
-    }, REOPEN_DELAY_MS);
+    }, delayMs);
     reopenTimer.unref();
+    delayMs = Math.min(delayMs * 2, REOPEN_DELAY_MAX_MS);
   }
 
   open();
 
-  return {
-    close(): void {
-      closed = true;
-      if (reopenTimer !== null) clearTimeout(reopenTimer);
-      reopenTimer = null;
-      unsubscribe();
-      unsubscribe = () => {};
-    },
+  return () => {
+    closed = true;
+    if (reopenTimer !== null) clearTimeout(reopenTimer);
+    reopenTimer = null;
+    unsubscribe();
+    unsubscribe = () => {};
   };
 }

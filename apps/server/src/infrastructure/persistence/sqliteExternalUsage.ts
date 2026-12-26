@@ -18,8 +18,8 @@ export function writeExternalUsageRow(statements: StatementCache, row: ExternalU
   statements.run(
     `INSERT INTO external_usage (source, message_key, session_id, at, model, project_path,
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
-       reported_cost_usd, started_by_chorus)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       reported_cost_usd, started_by_chorus, cache_write_1h_tokens, inherited_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (source, message_key) DO UPDATE SET session_id = excluded.session_id,
        at = excluded.at, model = excluded.model, project_path = excluded.project_path,
        input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens,
@@ -27,7 +27,9 @@ export function writeExternalUsageRow(statements: StatementCache, row: ExternalU
        cache_write_tokens = excluded.cache_write_tokens,
        reasoning_tokens = excluded.reasoning_tokens,
        reported_cost_usd = excluded.reported_cost_usd,
-       started_by_chorus = excluded.started_by_chorus`,
+       started_by_chorus = excluded.started_by_chorus,
+       cache_write_1h_tokens = excluded.cache_write_1h_tokens,
+       inherited_tokens = excluded.inherited_tokens`,
     [
       row.source,
       row.messageKey,
@@ -42,6 +44,8 @@ export function writeExternalUsageRow(statements: StatementCache, row: ExternalU
       row.reasoningTokens,
       row.reportedCostUsd,
       row.startedByChorus ? 1 : 0,
+      row.cacheWrite1hTokens ?? 0,
+      row.inheritedTokens ?? 0,
     ],
   );
 }
@@ -56,7 +60,7 @@ export function* iterateExternalUsage(
 ): Generator<ExternalUsageRow, void, undefined> {
   const columns = `source, message_key, session_id, at, model, project_path, input_tokens,
     output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_usd,
-    started_by_chorus`;
+    started_by_chorus, cache_write_1h_tokens, inherited_tokens`;
   const order = "ORDER BY at ASC, source ASC, message_key ASC";
   const rows =
     sinceIso === null
@@ -102,6 +106,8 @@ export function writeUsageFileCursor(
 }
 
 function toExternalUsageRow(row: Row): ExternalUsageRow {
+  const cacheWrite1hTokens = readNumber(row, "cache_write_1h_tokens");
+  const inheritedTokens = readNumber(row, "inherited_tokens");
   return {
     source: readSource(row),
     sessionId: readString(row, "session_id"),
@@ -113,7 +119,9 @@ function toExternalUsageRow(row: Row): ExternalUsageRow {
     outputTokens: readNumber(row, "output_tokens"),
     cacheReadTokens: readNumber(row, "cache_read_tokens"),
     cacheWriteTokens: readNumber(row, "cache_write_tokens"),
+    ...(cacheWrite1hTokens === 0 ? {} : { cacheWrite1hTokens }),
     reasoningTokens: readNumber(row, "reasoning_tokens"),
+    ...(inheritedTokens === 0 ? {} : { inheritedTokens }),
     reportedCostUsd: readNullableNumber(row, "reported_cost_usd"),
     startedByChorus: readNumber(row, "started_by_chorus") !== 0,
   };

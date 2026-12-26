@@ -15,9 +15,11 @@ import type {
   CliAdapter,
   CliEnvironmentSnapshot,
   CommandRunner,
+  KeepOfficialSettings,
 } from "@/domain/backends/backendPorts.js";
 
 import { fileExists, readTextOrNull, writeTextAtomic } from "./atomicFile.js";
+import { switchSettingsFile } from "./settingsSwitch.js";
 
 export class OpenCodeAdapter implements CliAdapter {
   readonly cliId = "opencode" as const;
@@ -57,24 +59,32 @@ export class OpenCodeAdapter implements CliAdapter {
     };
   }
 
-  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<void> {
+  async applyOfficialAccount(snapshots: OfficialAccountSnapshot): Promise<boolean> {
     const activeConfigPath = await this.resolveConfigPath();
     const raw = await readTextOrNull(activeConfigPath);
     const updated = applyOpenCodeOfficialAccount(raw, snapshots.openCodeModel);
     await writeTextAtomic(activeConfigPath, updated, { createInitialBackup: true });
+    return true;
   }
 
   async applyCustomProvider(
     profile: Backend,
     alreadyInCustomMode: boolean,
-  ): Promise<Partial<OfficialAccountSnapshot>> {
+    keep?: KeepOfficialSettings,
+  ): Promise<OfficialAccountSnapshot> {
     const activeConfigPath = await this.resolveConfigPath();
-    const raw = await readTextOrNull(activeConfigPath);
-    const result = applyOpenCodeCustomProvider(raw, profile, alreadyInCustomMode);
-    await writeTextAtomic(activeConfigPath, result.content, { createInitialBackup: true });
-    return result.capturedOfficialModel !== undefined
-      ? { openCodeModel: result.capturedOfficialModel }
-      : {};
+    return switchSettingsFile(
+      activeConfigPath,
+      (raw) => {
+        const result = applyOpenCodeCustomProvider(raw, profile, alreadyInCustomMode);
+        const { capturedOfficialModel: openCodeModel } = result;
+        return {
+          content: result.content,
+          captured: openCodeModel === undefined ? {} : { openCodeModel },
+        };
+      },
+      keep,
+    );
   }
 
   async launchOfficialAuth(): Promise<AuthLaunchResult> {

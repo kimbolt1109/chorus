@@ -22,7 +22,7 @@ interface RowOptions {
   model?: string;
   sessionId?: string;
   output?: number;
-  usage?: Record<string, number>;
+  usage?: Record<string, unknown>;
 }
 
 function assistantRow(options: RowOptions = {}): string {
@@ -170,7 +170,7 @@ describe("ClaudeCodeUsageReader", () => {
 
     expect(second.rows.map((row) => row.messageKey)).toEqual(["msg-2:req-2"]);
     expect(second.cursor.offset).toBe((await stat(path)).size);
-    expect(second.cursor.carry).toBeNull();
+    expect(second.cursor.carry).toBe(first.cursor.carry);
   });
 
   it("treats missing token fields as zero", async () => {
@@ -257,5 +257,34 @@ describe("ClaudeCodeUsageReader", () => {
       projectPath: null,
       messageKey: "msg-1:",
     });
+  });
+
+  it("keeps how much of a cache write was for one hour", async () => {
+    // The usage object as Claude Code 2.1.358 wrote it into a transcript.
+    const usage = {
+      input_tokens: 10,
+      cache_creation_input_tokens: 1000,
+      cache_read_input_tokens: 5,
+      output_tokens: 5,
+      service_tier: "standard",
+      cache_creation: { ephemeral_1h_input_tokens: 700, ephemeral_5m_input_tokens: 300 },
+      speed: "standard",
+    };
+    const path = await writeTranscript("a/s1.jsonl", [assistantRow({ usage })]);
+
+    const [row] = (await reader().readFile(path, null)).rows;
+
+    expect(row).toMatchObject({ cacheWriteTokens: 1000, cacheWrite1hTokens: 700 });
+  });
+
+  it("reads a file again once when an earlier version read it without the one-hour part", async () => {
+    const path = await writeTranscript("a/s1.jsonl", [assistantRow()]);
+    const { cursor } = await reader().readFile(path, null);
+
+    const again = await reader().readFile(path, { ...cursor, carry: null });
+    const after = await reader().readFile(path, again.cursor);
+
+    expect(again.rows).toHaveLength(1);
+    expect(after.rows).toEqual([]);
   });
 });

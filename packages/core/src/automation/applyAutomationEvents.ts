@@ -101,8 +101,8 @@ export function applyAutomationEvent(
         : { ...state, schedules: [...schedules], deliveries: [...deliveries] };
     }
     case "delivery.added": {
-      if (state.deliveries.some((delivery) => delivery.id === event.delivery.id)) return state;
-      const deliveries = [...state.deliveries, event.delivery]
+      // The server sends a delivery again when its result changed after it was logged.
+      const deliveries = upsertById(state.deliveries, event.delivery)
         .sort((a, b) => compareText(a.at, b.at) || compareText(a.id, b.id))
         .slice(-AUTOMATION_DELIVERY_LIMIT);
       return { ...state, deliveries };

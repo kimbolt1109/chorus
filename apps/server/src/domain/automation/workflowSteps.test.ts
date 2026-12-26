@@ -5,7 +5,8 @@ import type { CheckCommandRunner } from "@/domain/teams/teamPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aWorkflow, aWorkflowRun } from "@tests/support/entities.js";
 
-import { executeStep, type StepInput } from "./workflowSteps.js";
+import { pendingStepState } from "./workflowRuns.js";
+import { commandEnv, executeStep, templateContext, type StepInput } from "./workflowSteps.js";
 
 function commandStep(command: string): Extract<WorkflowStep, { kind: "command" }> {
   return {
@@ -86,5 +87,71 @@ describe("executeStep command steps", () => {
       expect(posix.failure.message).toContain('"$CHORUS_INPUT"');
       expect(windows.failure.message).toContain("read it inside the program");
     }
+  });
+
+  it("says why a command could not be run instead of naming a missing exit code", async () => {
+    const { input, run } = stepInput("check", "linux");
+    run.mockResolvedValue({
+      command: "check",
+      passed: false,
+      exitCode: null,
+      tail: "[check command error: could not start /bin/sh: ENOENT]",
+      error: "could not start /bin/sh: ENOENT",
+    });
+
+    const result = await executeStep(input, 0);
+
+    expect(result).toMatchObject({
+      kind: "failed",
+      failure: { message: 'Command "check" failed: could not start /bin/sh: ENOENT' },
+    });
+  });
+
+  it("says that a command took too long", async () => {
+    const { input, run } = stepInput("check", "linux");
+    run.mockResolvedValue({
+      command: "check",
+      passed: false,
+      exitCode: null,
+      tail: "",
+      timedOut: true,
+    });
+
+    const result = await executeStep(input, 0);
+
+    expect(result).toMatchObject({
+      failure: { message: 'Command "check" was stopped after 5 seconds' },
+    });
+  });
+});
+
+describe("commandEnv", () => {
+  it("leaves NUL characters out, because no process starts with one in its environment", () => {
+    const nul = String.fromCharCode(0);
+    const run = aWorkflowRun({
+      input: `a${nul}b`,
+      stepIndex: 1,
+      stepStates: [{ ...pendingStepState("list"), status: "completed", output: `O${nul}K${nul}` }],
+    });
+
+    expect(commandEnv(run)).toEqual({
+      CHORUS_WORKFLOW_RUN_ID: run.id,
+      CHORUS_INPUT: "ab",
+      CHORUS_PREV_OUTPUT: "OK",
+      CHORUS_STEP_LIST_OUTPUT: "OK",
+    });
+  });
+
+  it("passes on only the output of steps that completed", () => {
+    const run = aWorkflowRun({
+      stepIndex: 1,
+      stepStates: [
+        { ...pendingStepState("broken"), status: "failed", output: "stack trace" },
+        { ...pendingStepState("again"), status: "retrying", output: "first try" },
+      ],
+    });
+
+    expect(commandEnv(run)).toEqual({ CHORUS_WORKFLOW_RUN_ID: run.id });
+    expect(templateContext(run)).toMatchObject({ prevOutput: null, stepOutputs: {} });
   });
 });

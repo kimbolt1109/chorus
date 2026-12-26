@@ -111,6 +111,7 @@ import { ClaudeStatsCacheReader } from "@/infrastructure/usage/claudeStatsCacheR
 import { CodexThreadTotalsReader } from "@/infrastructure/usage/codexThreadTotalsReader.js";
 import { CodexUsageReader } from "@/infrastructure/usage/codexUsageReader.js";
 import { OpencodeUsageReader } from "@/infrastructure/usage/opencodeUsageReader.js";
+import { runGuarded } from "@/lib/guarded.js";
 import { logBuffer } from "@/lib/logBuffer.js";
 import { configureLogging, getLogger, type Logger } from "@/lib/logger.js";
 
@@ -255,6 +256,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const councilDir = resolve(config.dataDir, "council");
   mkdirSync(councilDir, { recursive: true });
+  const sessionLimit = (profileId: string): number =>
+    providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
+    DEFAULT_COUNCIL_TURNS_PER_PROFILE;
   /** One-off read-only turns: council seats and the playbook share one queue per account. */
   const readOnlyTurns = new ProfileGatedTurnRunner({
     inner: new ProviderCouncilTurnRunner({
@@ -269,9 +273,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         });
       },
     }),
-    limitFor: (profileId) =>
-      providers.getEntry(profileId)?.profile.maxConcurrentSessions ??
-      DEFAULT_COUNCIL_TURNS_PER_PROFILE,
+    limitFor: sessionLimit,
   });
   const playbook = new PlaybookService({
     store,
@@ -320,6 +322,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     unitOfWork,
     threads,
     policy: webhookPolicy,
+    sessionLimit,
     clock,
     newId,
     logger,
@@ -591,25 +594,34 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     }
 
     if (options.startBackgroundWork !== false) {
-      threads.recoverOnStartup();
-      threads.startLifecycleTimers(options.lifecycleSweepMs);
-      orchestration.discardActiveHandoffs();
-      playbook.recoverOnStartup();
-      teams.recoverOnStartup();
-      workflows.recoverOnStartup();
-      workflows.startTimers();
-      schedules.recoverOnStartup();
-      schedules.startTimers();
-      usage.pruneExpired();
-      usage.startTimers();
-      maintenance.startTimers();
-      usageSummary.start();
+      // One step that fails, for example on a locked database, must not end the server.
+      const steps: Record<string, () => void> = {
+        "threads.recover": () => threads.recoverOnStartup(),
+        "threads.timers": () => threads.startLifecycleTimers(options.lifecycleSweepMs),
+        "orchestration.discard": () => orchestration.discardActiveHandoffs(),
+        "playbook.recover": () => playbook.recoverOnStartup(),
+        "teams.recover": () => teams.recoverOnStartup(),
+        "workflows.recover": () => workflows.recoverOnStartup(),
+        "workflows.timers": () => workflows.startTimers(),
+        "schedules.recover": () => schedules.recoverOnStartup(),
+        "schedules.timers": () => schedules.startTimers(),
+        "usage.prune": () => usage.pruneExpired(),
+        "usage.timers": () => usage.startTimers(),
+        "maintenance.timers": () => maintenance.startTimers(),
+        "usageSummary.start": () => usageSummary.start(),
+        "providers.polling": () =>
+          providers.startPolling(
+            QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile],
+          ),
+        "providers.probe": () => providers.probeEnabledInBackground(),
+        "folders.warm": () => folderFs.warm(),
+      };
+      for (const [step, run] of Object.entries(steps)) {
+        runGuarded(logger, "startup step failed", { step }, run);
+      }
       timers.start().catch((error: unknown) => {
         logger.warn("failed to start timers", { error });
       });
-      providers.startPolling(QUOTA_POLL_INTERVAL_MS[projects.getPreferences().performanceProfile]);
-      providers.probeEnabledInBackground();
-      folderFs.warm();
     }
   });
 

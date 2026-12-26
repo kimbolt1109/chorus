@@ -21,7 +21,10 @@ export interface CodexExtraUsage {
 
 export interface CodexExtraInput {
   threads: readonly CodexThread[];
-  /** What the stored Codex rows add up to for each session id, whatever the range. */
+  /**
+   * What the stored Codex rows account for in each session's total, whatever the range: its own use,
+   * and for a fork the tokens its total took over from the session it was forked from.
+   */
   seen: ReadonlyMap<string, number>;
   /** Whether an instant is inside the range being summarised. */
   isInRange: (at: Date) => boolean;
@@ -30,7 +33,7 @@ export interface CodexExtraInput {
 }
 
 /**
- * The tokens Codex counted for a thread beyond what the stored rows hold: `tokens - rows`, never
+ * The tokens Codex counted for a thread beyond what the stored rows account for: `tokens - rows`, never
  * below zero, so a thread whose rows already cover it adds nothing and none is counted twice. Codex
  * deletes old rollout files but keeps each thread's total, which is how the rest is still known.
  */

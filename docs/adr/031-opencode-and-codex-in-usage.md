@@ -1,7 +1,7 @@
 # ADR 031: OpenCode's new tables and Codex's per-thread totals in the usage numbers
 
 Date: 2026-12-10
-Status: accepted. Builds on ADR 019 and ADR 030.
+Status: accepted. Builds on ADR 019 and ADR 030. Amended 2026-12-26 (forked Codex sessions).
 
 ## Context
 
@@ -46,6 +46,21 @@ files Uriel reads.
   the last good reading when a later read fails (a database Codex has locked, a file being written),
   so the page does not flicker down by billions. They return nothing when the file is gone, when the
   layout is no longer the one they know, or when there has never been a good read.
+- **A forked Codex session counts only its own turns (2026-12-26).** The running total of a fork goes
+  on from its parent's, in the rollout file and in `tokens_used`, so the parent was counted again
+  for every fork. A fork's first total is now split by the size Codex gives for that turn
+  (`last_token_usage`); in the older layout, which copies the parent's lines into the fork's file,
+  everything before the fork's own `thread_settings_applied` line is the parent's. The parent's part
+  is stored as `inherited_tokens`: it is no use, but it covers its share of `tokens_used`, so it
+  does not come back as a total-only amount. A first turn that ends at the usage limit repeats the
+  parent's total with the parent's last turn. Codex writes a `token_usage_record` line for each
+  answer of the model, so a first total without one before it is the parent's as a whole. Checked
+  with real forks made by Codex 0.172.0 (with and without the limit) and 0.180.0 (without it) in an
+  empty home against a loopback stand-in for the API; the older layout is known from Codex's source
+  only. Every rollout file is read again once. A fork whose file shows neither sign, or whose file
+  Codex has deleted, is still counted with its parent's tokens: too much rather than too little.
+  `scripts/check-usage-totals.mjs` still takes a fork's whole final total, so it reports a
+  difference on a machine that has forks.
 - **Free routes cost nothing.** A model whose id ends in `-free` is priced at zero (a custom price
   still wins), so it is not offered "Set a price".
 - `usageSummary.ts` was split into the summary, its assembly and the valuing of a step; the real-data

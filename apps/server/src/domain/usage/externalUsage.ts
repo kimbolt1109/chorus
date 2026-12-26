@@ -17,8 +17,15 @@ export interface ExternalUsageRow {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** The part of `cacheWriteTokens` kept for one hour, which costs more; absent when there is none. */
+  cacheWrite1hTokens?: number;
   /** The part of `outputTokens` that was reasoning; 0 when the tool does not say. */
   reasoningTokens: number;
+  /**
+   * Codex: tokens of the session this one was forked from, which its own running total goes on from.
+   * They were counted in that session, so they are no use here. Absent when there are none.
+   */
+  inheritedTokens?: number;
   /** A cost the tool itself recorded; null when it records none. */
   reportedCostUsd: number | null;
   /** True when the record itself says Chorus started the session. */

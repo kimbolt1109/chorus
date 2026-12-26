@@ -79,16 +79,25 @@ export function BackendsPanel({
         `everywhere:${overview.cli}`,
         "Could not change the tool's settings",
         async () => {
-          await client.call("backends.useEverywhere", {
+          const after = await client.call("backends.useEverywhere", {
             cli: overview.cli,
             backendId: backend?.id ?? null,
           });
           await reload();
+          if (after.previousSetupSaved === true) {
+            toast({
+              kind: "warning",
+              title: `${overview.displayName} keeps the provider in its settings file`,
+              message:
+                "It was changed after the switch. Restore previous setup again to replace it.",
+            });
+            return;
+          }
           toast({
             kind: "success",
             title:
               backend === null
-                ? `${overview.displayName} uses its official account`
+                ? `${overview.displayName} is back on its previous setup`
                 : `${overview.displayName} now uses ${backend.name} everywhere`,
           });
         },

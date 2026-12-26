@@ -79,7 +79,9 @@ function seedDamagedDatabase(path: string, projectPath: string): void {
     tx.putTeamTask(aTeamTask({ id: "merged-task", runId: "half", status: "merged" }));
     tx.putWorkflow(aWorkflow({ id: "good" }));
     tx.putWorkflow(aWorkflow({ id: "bad" }));
-    tx.putWorkflowRun(aWorkflowRun({ id: "asks", workflowId: "bad", status: "awaiting_human" }));
+    for (const status of ["running", "queued", "awaiting_human"] as const) {
+      tx.putWorkflowRun(aWorkflowRun({ id: `bad-${status}`, workflowId: "bad", status }));
+    }
     tx.putWorkflowRun(aWorkflowRun({ id: "bad", workflowId: "good" }));
     tx.putWorkflowRun(aWorkflowRun({ id: "good", workflowId: "good", status: "queued" }));
     tx.putHumanQuestion(aHumanQuestion({ id: "bad", workflowRunId: "good" }));
@@ -216,6 +218,9 @@ describe("starting on a database with rows this build cannot read", () => {
       ).toHaveLength(rows);
     }
     expect(lines.filter((line) => line.includes("could not resume a team run"))).toHaveLength(1);
+    expect(
+      lines.filter((line) => line.includes("workflow run could not be recovered")),
+    ).toHaveLength(2);
 
     client.close();
     await app.close();

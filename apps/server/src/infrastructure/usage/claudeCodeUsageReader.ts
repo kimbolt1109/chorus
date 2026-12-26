@@ -7,11 +7,16 @@ import type {
   UsageFileRead,
 } from "@/domain/usage/externalUsage.js";
 
-import { listFilesUnder, readSinceCursor } from "./jsonlTail.js";
+import { findUnread, listFilesUnder, readLines } from "./jsonlTail.js";
 
 /** Only these lines carry token counts; in real transcripts they are a few percent of the bytes. */
 const USAGE_MARKER = Buffer.from('"usage"');
 const SYNTHETIC_MODEL = "<synthetic>";
+/**
+ * Left in every cursor. A cursor without it comes from a version that did not keep the one-hour part
+ * of a cache write, so its file is read again once; the rows replace the ones stored before.
+ */
+const ROW_FORMAT = "cache-write-1h";
 
 type ParsedLine =
   { kind: "row"; row: ExternalUsageRow } | { kind: "ignored" } | { kind: "unreadable" };
@@ -34,28 +39,27 @@ export class ClaudeCodeUsageReader implements ExternalUsageReader {
   }
 
   async readFile(path: string, previous: UsageFileCursor | null): Promise<UsageFileRead> {
-    const tail = await readSinceCursor(path, previous, (raw) => raw.includes(USAGE_MARKER));
+    const resumable = previous?.carry === ROW_FORMAT ? previous : null;
+    const part = await findUnread(path, resumable);
     const rows = new Map<string, ExternalUsageRow>();
     let skippedLines = 0;
 
-    for (const line of tail.lines) {
-      const parsed = parseLine(line.text);
+    const offset = await readLines(path, part, hasUsage, (text) => {
+      const parsed = parseLine(text);
       if (parsed.kind === "unreadable") skippedLines += 1;
       else if (parsed.kind === "row") rows.set(parsed.row.messageKey, parsed.row);
-    }
+    });
 
     return {
       rows: [...rows.values()],
-      cursor: {
-        path,
-        size: tail.size,
-        mtimeMs: tail.mtimeMs,
-        offset: tail.nextOffset,
-        carry: null,
-      },
+      cursor: { path, size: part.size, mtimeMs: part.mtimeMs, offset, carry: ROW_FORMAT },
       skippedLines,
     };
   }
+}
+
+function hasUsage(raw: Buffer): boolean {
+  return raw.includes(USAGE_MARKER);
 }
 
 function parseLine(text: string): ParsedLine {
@@ -83,6 +87,7 @@ function parseLine(text: string): ParsedLine {
     return { kind: "unreadable" };
   }
 
+  const cacheWrite1hTokens = countOf(asObject(usage.cache_creation)?.ephemeral_1h_input_tokens);
   const requestId = typeof record.requestId === "string" ? record.requestId : "";
   return {
     kind: "row",
@@ -97,6 +102,7 @@ function parseLine(text: string): ParsedLine {
       outputTokens: countOf(usage.output_tokens),
       cacheReadTokens: countOf(usage.cache_read_input_tokens),
       cacheWriteTokens: countOf(usage.cache_creation_input_tokens),
+      ...(cacheWrite1hTokens === 0 ? {} : { cacheWrite1hTokens }),
       reasoningTokens: 0,
       reportedCostUsd: null,
       startedByChorus: false,

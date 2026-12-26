@@ -131,7 +131,16 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
 
     const exitCode = timedOut || aborted || exit === null ? null : exit.code;
     const passed = !timedOut && !aborted && readError === null && exitCode === 0;
-    return { command, passed, exitCode, tail, output, truncated, timedOut };
+    return {
+      command,
+      passed,
+      exitCode,
+      tail,
+      output,
+      truncated,
+      timedOut,
+      ...(readError === null ? {} : { error: readError }),
+    };
   }
 }
 

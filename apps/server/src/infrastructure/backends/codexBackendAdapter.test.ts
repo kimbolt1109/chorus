@@ -110,7 +110,10 @@ describe("CodexAdapter", () => {
     const captured = await adapter.applyCustomProvider(SAMPLE_BACKEND, false);
 
     const text = await readFile(configPath(), "utf8");
-    expect(captured).toEqual({ codexModel: "official-model" });
+    expect(captured).toEqual({
+      codexModel: "official-model",
+      codexLines: { model: 'model = "official-model"' },
+    });
     expect(text).toContain("# my codex settings");
     expect(text).toContain("# keep this note");
     expect(text).toContain('approval_policy = "never"');
@@ -147,7 +150,10 @@ describe("CodexAdapter", () => {
     const text = await readFile(configPath(), "utf8");
     expect(text.startsWith(BYTE_ORDER_MARK)).toBe(false);
     expect(text.startsWith("# my codex settings")).toBe(true);
-    expect(captured).toEqual({ codexModel: "official-model" });
+    expect(captured).toEqual({
+      codexModel: "official-model",
+      codexLines: { model: 'model = "official-model"' },
+    });
   });
 
   it("restores the official account settings and keeps the rest of the file", async () => {

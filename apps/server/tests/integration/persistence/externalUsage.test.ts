@@ -237,6 +237,45 @@ describe("file database external usage", () => {
     }
   });
 
+  it("adds its later columns to a database without them and lets the previous build work on", () => {
+    const backend = fileBackend();
+    const withRaw = <T>(use: (raw: DatabaseSync) => T): T => {
+      const raw = new DatabaseSync(backend.path);
+      try {
+        return use(raw);
+      } finally {
+        raw.close();
+      }
+    };
+    const writeAsBefore = (key: string): void =>
+      withRaw((raw) => {
+        raw.exec(
+          `INSERT INTO external_usage (source, message_key, session_id, at, model, project_path,
+             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+             reported_cost_usd, started_by_chorus)
+           VALUES ('claude_code', '${key}', 'session-1', '2026-12-06T12:00:00.000Z',
+             'claude-sonnet-5-5', 'C:/work/example', 100, 5, 40, 10, 0, NULL, 0)`,
+        );
+      });
+    try {
+      withRaw((raw) => applyMigrations(raw));
+      writeAsBefore("before");
+
+      const store = backend.open();
+      const split = aRow({ messageKey: "split", cacheWrite1hTokens: 7, inheritedTokens: 9 });
+      store.upsertExternalUsage([split]);
+      expect(store.listExternalUsage(null)).toEqual([aRow({ messageKey: "before" }), split]);
+      backend.close(store);
+
+      expect(withRaw(readSchemaVersion)).toBe(MIGRATIONS.length);
+      writeAsBefore("older build");
+      const again = backend.open();
+      expect(again.listExternalUsage(null)).toHaveLength(3);
+    } finally {
+      backend.dispose();
+    }
+  });
+
   it("adds the two tables to a database from before external usage existed, keeping its rows", () => {
     const VERSION_BEFORE_EXTERNAL_USAGE = 4;
     const backend = fileBackend();

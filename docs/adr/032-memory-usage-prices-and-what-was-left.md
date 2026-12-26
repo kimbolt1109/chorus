@@ -1,7 +1,7 @@
 # ADR 032: Memory, the usage summary, per-version prices, and what was left as it is
 
 Date: 2026-12-11
-Status: accepted.
+Status: accepted. Amended 2026-12-26 (one-hour cache writes; see the price rule below).
 
 ## Context
 
@@ -71,6 +71,17 @@ source is named each time.
   vendors' own pages (OpenAI's Standard short-context rates and Google's Paid Standard rates,
   fetched 2026-12-11; see `modelPricing.ts`). A version no entry matches is unpriced, never
   priced as a neighbour.
+- **One-hour cache writes cost twice the input price (2026-12-26).** Anthropic keeps a cache write
+  for five minutes or for one hour and charges 1.25 or 2 times the input price. Claude Code writes
+  the split into its transcripts (`usage.cache_creation.ephemeral_1h_input_tokens`; checked with
+  Claude Code 2.1.358 in an empty home against a loopback stand-in for the API). The one-hour part
+  is stored beside the total, and the rest keeps the five-minute rate. Two recorded sessions, priced
+  this way, give the cost Claude Code itself reported ($0.0077917 and $0.0022831); at the
+  five-minute rate they came out 37% and 23% low. A cache-write price the owner typed in is used for
+  every write. The one-hour column is added when the database opens, without a new schema version,
+  so the previous release can still open it (`addedColumns.ts`). Transcripts still on disk are read
+  again once; rows of deleted transcripts, and Claude Code's own totals for earlier days, have no
+  split and keep the five-minute rate.
 
 ## Left as it is
 
