@@ -103,7 +103,8 @@ Limits:
 - Events older than 30 days are deleted at start and once a day. A killed server keeps only the
   last snapshot of a running thought or command.
 - The web cross-check and verification sections, the terminal's seat positions and the gateway's
-  `verificationPassed` still read the latest round, not the one the chair decided on.
+  `verificationPassed` read the latest round, not the one the chair decided on (fixed in round 3,
+  1845c83).
 - The idle limits have no settings control, and an ACP agent's own limit fires first.
 - Not checked against a live CLI or a real model.
 - Over the 400-line guide: `threadSessionRunner.ts` (791), `teamReviewMergeRunner.ts` (603),
@@ -129,13 +130,22 @@ could drop every reply; and a read-only device's message could reach a session s
 Limits:
 
 - The fix commits of this round have their tests and a spot check, not a second review.
-- The check runs after every merge, so a run with N merges runs it about N times.
+- The check runs after every merge, so a run with N merges runs it about N times;
+  `checkBeforeReview: false` does not turn that off.
 - Weakened tests are found line by line: an emptied test body, a test inside a block comment, or
   one excluded by configuration is not seen. A held change is approved at the run's final gate.
 - A folder kept because its work could not be carried over is locked; remove it with
   `git worktree remove -f -f <path>`.
 - Retries of best-of-N and debate tasks start new branches, and a server restart drops verdicts
-  already returned in an unfinished review round.
+  already returned in an unfinished review round. Retrying one task twice at the same moment is
+  not guarded, as before.
+- A pipeline retry still deletes a failed stage's uncommitted files without saying so, as before.
+- A pipeline task may now get one reviewer instead of two, since a provider that wrote the branch
+  does not review it while another can.
+- A resolver that commits by itself still fails the merge.
+- A badly formatted failing council verdict that names no fix and no unmet check can still be
+  repaired into a pass. In the terminal, a debate voice that answered only the first round shows
+  no answer.
 - A gateway request with no model name still runs `fugu`. The chair and the second debate round
   still quote answers in full.
 - Not checked against a live CLI or a real model.
