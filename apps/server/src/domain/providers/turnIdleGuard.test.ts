@@ -23,6 +23,7 @@ const asked: AdapterEvent = {
     openedAt: "2026-12-26T00:00:00.000Z",
   },
 };
+const alive: AdapterEvent = { type: "alive" };
 const answered: AdapterEvent = { type: "request.resolved", requestId: "q1", outcome: "answered" };
 
 function watch(limits = { idleMs: 10 * MINUTE, commandMs: 60 * MINUTE }) {
@@ -105,6 +106,86 @@ describe("TurnIdleGuard", () => {
     wait(10);
 
     expect(onStall).toHaveBeenCalledOnce();
+  });
+
+  it.each([30, 15])(
+    "keeps a turn whose CLI tries again for 25 minutes at a limit of %i minutes",
+    (idleMinutes) => {
+      const { guard, onStall, wait } = watch({
+        idleMs: idleMinutes * MINUTE,
+        commandMs: 120 * MINUTE,
+      });
+
+      for (let round = 0; round < 5; round += 1) {
+        wait(5);
+        guard.observe(alive);
+      }
+      wait(4);
+      guard.observe(text);
+      expect(onStall).not.toHaveBeenCalled();
+      wait(idleMinutes);
+
+      expect(onStall).toHaveBeenCalledExactlyOnceWith(idleMinutes * MINUTE);
+    },
+  );
+
+  it("gives up an hour after the last real event when only signs of life come", () => {
+    const { guard, onStall, wait } = watch({ idleMs: 30 * MINUTE, commandMs: 120 * MINUTE });
+
+    guard.observe(text);
+    for (let round = 0; round < 11; round += 1) {
+      wait(5);
+      guard.observe(alive);
+    }
+    wait(4);
+    expect(onStall).not.toHaveBeenCalled();
+    wait(1);
+
+    expect(onStall).toHaveBeenCalledExactlyOnceWith(60 * MINUTE);
+  });
+
+  it("never shortens or extends the wait for a command because of a sign of life", () => {
+    const { guard, onStall, wait } = watch({ idleMs: 30 * MINUTE, commandMs: 120 * MINUTE });
+
+    guard.observe(command("running"));
+    wait(100);
+    guard.observe(alive);
+    wait(19);
+    expect(onStall).not.toHaveBeenCalled();
+    wait(1);
+
+    expect(onStall).toHaveBeenCalledExactlyOnceWith(120 * MINUTE);
+  });
+
+  it("does not start the wait for a sign of life while a request is open", () => {
+    const { guard, onStall, wait } = watch();
+
+    guard.observe(asked);
+    guard.observe(alive);
+    wait(500);
+
+    expect(onStall).not.toHaveBeenCalled();
+  });
+
+  it("remembers the longest silence, without signs of life or the owner's own time", () => {
+    const { guard, wait } = watch();
+    expect(guard.longestSilenceMs).toBe(0);
+
+    wait(3);
+    guard.observe(alive);
+    wait(4);
+    guard.observe(text);
+    expect(guard.longestSilenceMs).toBe(7 * MINUTE);
+    guard.observe(asked);
+    wait(500);
+    guard.observe(answered);
+    expect(guard.longestSilenceMs).toBe(7 * MINUTE);
+    wait(8);
+    guard.stop();
+    wait(100);
+    guard.stop();
+
+    expect(guard.longestSilenceMs).toBe(8 * MINUTE);
   });
 
   it("never fires once stopped, or when the limit is zero", () => {

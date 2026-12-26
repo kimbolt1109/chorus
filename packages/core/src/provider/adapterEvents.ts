@@ -106,6 +106,11 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
     /** How many of those are agents, whose work belongs to their turn; all of them when absent. */
     agentCount: z.number().int().nonnegative().optional(),
   }),
+  /**
+   * The CLI is at work on something it cannot show yet. Only the wait for a silent turn reads it:
+   * it is not stored and not sent to clients. At most one every ten seconds.
+   */
+  z.object({ type: z.literal("alive") }),
 ]);
 export type AdapterEvent = z.infer<typeof AdapterEventSchema>;
 export type AdapterEventType = AdapterEvent["type"];

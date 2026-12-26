@@ -235,6 +235,30 @@ describe("every turn ends or is shown", () => {
     expect(cli.closes).toBe(0);
   });
 
+  it("keeps a turn whose CLI is still trying and stores nothing about it", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId, runId } = await soloTurn(rig, cli, projectId);
+    const stored = () => JSON.stringify([rig.store.getThread(threadId), rig.store.getRun(runId)]);
+    const before = stored();
+
+    await wait(20 * MINUTE);
+    cli.emit({ type: "alive" });
+    await settle();
+    await wait(20 * MINUTE);
+    await settle();
+
+    expect(stored()).toBe(before);
+    expect(itemsOf(rig, runId)).toEqual([]);
+    cli.emit(done());
+    await until(() => rig.store.getRun(runId)?.status === "completed");
+    expect(rig.logs).toContainEqual(
+      expect.objectContaining({
+        message: "turn ended",
+        fields: expect.objectContaining({ threadId, runId, status: "completed" }),
+      }),
+    );
+  });
+
   it("stores a turn the CLI starts by itself, with its items and usage", async () => {
     const { rig, cli, projectId } = await setUp();
     const { threadId, runId } = await soloTurn(rig, cli, projectId);

@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 
 import { codexFailure } from "./codexFailure.js";
 import { CodexItems } from "./codexItems.js";
@@ -47,6 +48,7 @@ export class CodexTurn {
     this.resolveAccepted = resolve;
   });
   private readonly items: CodexItems;
+  private readonly lifeSigns: LifeSigns;
   private readonly requests = new Map<string, PendingRequest>();
   private readonly echoes = new Map<string, string>();
   private readonly echoedItems = new Set<string>();
@@ -57,6 +59,7 @@ export class CodexTurn {
     readonly requestedEffort: Effort,
   ) {
     this.items = new CodexItems(emit, deps.newId);
+    this.lifeSigns = new LifeSigns(emit, deps.clock);
   }
 
   expectEcho(text: string): string {
@@ -110,7 +113,8 @@ export class CodexTurn {
     }
     if (method === "error") {
       if (typeof params.willRetry !== "boolean") return false;
-      if (!params.willRetry) this.failure = codexFailure(params.error, reset);
+      if (params.willRetry) this.lifeSigns.note();
+      else this.failure = codexFailure(params.error, reset);
       return true;
     }
     return this.isEcho(params.item) || this.items.update(method, params);

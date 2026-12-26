@@ -16,6 +16,7 @@ import {
 
 import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
@@ -41,6 +42,7 @@ export class ClaudeSession implements ProviderSession {
   private readonly items: ClaudeItems;
   private readonly requests: ClaudeRequests;
   private readonly turns: ClaudeTurns;
+  private readonly lifeSigns: LifeSigns;
   private status: SessionStatus = "starting";
   private sessionId: string | undefined;
   private model: string;
@@ -71,6 +73,7 @@ export class ClaudeSession implements ProviderSession {
       (event) => this.queue.push(event),
       timeouts.interruptResultTimeoutMs,
     );
+    this.lifeSigns = new LifeSigns((event) => this.queue.push(event), deps.clock);
     this.publish("starting");
     this.connection = new ClaudeConnection(process, deps, (frame) => this.receive(frame));
     this.requests = new ClaudeRequests(
@@ -331,6 +334,7 @@ export class ClaudeSession implements ProviderSession {
       case "system":
         return this.system(frame);
       case "stream_event":
+        if (isHiddenThinking(frame)) this.lifeSigns.note();
         return this.items.stream(frame);
       case "assistant":
         this.turns.observeAssistant(frame);
@@ -370,7 +374,10 @@ export class ClaudeSession implements ProviderSession {
         }
         return true;
       case "status":
+        return true;
       case "thinking_tokens":
+      case "api_retry":
+        this.lifeSigns.note();
         return true;
       case "permission_denied":
         this.items.decline(frame.tool_use_id);
@@ -417,4 +424,10 @@ export class ClaudeSession implements ProviderSession {
     );
     return true;
   }
+}
+
+/** Claude Code streams the thinking of most models without its text. */
+function isHiddenThinking(frame: WireObject): boolean {
+  const delta = wireObject(wireObject(frame.event)?.delta);
+  return delta?.type === "thinking_delta" && delta.thinking === "";
 }

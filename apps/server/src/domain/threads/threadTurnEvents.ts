@@ -157,6 +157,9 @@ export function applyAdapterEvent(
       });
       return null;
 
+    case "alive":
+      return null;
+
     case "turn.started":
       if (active !== null && !active.settled) {
         markThreadRunning(ctx);
@@ -230,6 +233,13 @@ export function settleActiveTurn(
   active.cleanupAbort?.();
   active.cleanupAbort = null;
   active.idleGuard?.stop();
+  ctx.logger.info("turn ended", {
+    threadId: ctx.threadId,
+    runId: active.runId,
+    status: outcome.status,
+    failureCode: outcome.failure?.code,
+    longestSilenceMs: active.idleGuard?.longestSilenceMs,
+  });
   clearTimeout(active.acceptTimer);
   ctx.providers.noteTurnSettled(ctx.sessionProfileId);
 
