@@ -195,6 +195,18 @@ describe("approvals of Claude's background agents", () => {
     expect(status()).toBe("stopped");
   });
 
+  it("clears the approval when the CLI says that nothing goes on any more", async () => {
+    const { rig, cli, status, request, ...act } = await setUp();
+    await act.endMainTurn();
+    await act.ask();
+
+    cli.setBackgroundTasks([]);
+    await rig.waitFor(() => request()?.status === "cancelled", 1000);
+
+    expect(cli.answersTo("ask-1")).toEqual([]);
+    expect(status()).toBe("idle");
+  });
+
   it("lets the owner go on in the thread while the approval stays open", async () => {
     const { rig, cli, threadId, status, runs, request, ...act } = await setUp();
     await act.endMainTurn();

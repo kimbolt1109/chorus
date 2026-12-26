@@ -251,12 +251,10 @@ describe("every turn ends or is shown", () => {
     expect(itemsOf(rig, runId)).toEqual([]);
     cli.emit(done());
     await until(() => rig.store.getRun(runId)?.status === "completed");
-    expect(rig.logs).toContainEqual(
-      expect.objectContaining({
-        message: "turn ended",
-        fields: expect.objectContaining({ threadId, runId, status: "completed" }),
-      }),
-    );
+    const ended = rig.logs.find(({ message }) => message === "turn ended")?.fields;
+    expect(ended).toMatchObject({ threadId, runId, status: "completed" });
+    // Real time, unlike the clock of the limits: the test itself let more than this pass.
+    expect(ended?.longestSilenceMs).toBeGreaterThan(150);
   });
 
   it("stores a turn the CLI starts by itself, with its items and usage", async () => {
