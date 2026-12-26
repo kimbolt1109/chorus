@@ -1,11 +1,12 @@
-import type {
-  OpenSessionOptions,
-  ProviderAdapter,
-  ProviderCapabilities,
-  ProviderProfile,
-  Run,
-  Thread,
-  TurnItem,
+import {
+  ValidationError,
+  type OpenSessionOptions,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type ProviderProfile,
+  type Run,
+  type Thread,
+  type TurnItem,
 } from "@chorus/core";
 
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
@@ -43,6 +44,8 @@ export interface ConversationRig {
   /** Sends a message and waits until its run and the thread have settled. */
   say(threadId: string, text: string): Promise<Run>;
   switchTo(threadId: string, profileId: string): Promise<void>;
+  /** The next message is refused by the provider session instead of starting a turn. */
+  refuseNext(): void;
   itemsOf(runId: string): TurnItem[];
   notices(runId: string): string[];
 }
@@ -52,11 +55,15 @@ export async function createConversationRig(
   options: ConversationRigOptions = {},
 ): Promise<ConversationRig> {
   const sent: SentTurn[] = [];
+  const refusal = { next: false };
   const rig = createThreadTestRig({
     replay: options.scenarios === undefined ? {} : { scenarios: options.scenarios },
     adapterFactory: (profile, replay) => {
       const inner = options.adapterFactory?.(profile, replay) ?? replay;
-      return recording(profile.id, inner, options.capabilities?.[profile.id] ?? {}, sent);
+      return recording(profile.id, inner, options.capabilities?.[profile.id] ?? {}, {
+        sent,
+        refusal,
+      });
     },
   });
   const dir = options.inGit === true ? createRepo().dir : createTempDir("chorus-proj-");
@@ -89,6 +96,9 @@ export async function createConversationRig(
     projectId: project.id,
     sent,
     say,
+    refuseNext: () => {
+      refusal.next = true;
+    },
     itemsOf,
     start: async (profileId, text, projectId = project.id) => {
       const thread = await rig.threads.create({
@@ -113,7 +123,7 @@ function recording(
   profileId: string,
   inner: ProviderAdapter,
   extra: Partial<ProviderCapabilities>,
-  sent: SentTurn[],
+  { sent, refusal }: { sent: SentTurn[]; refusal: { next: boolean } },
 ): ProviderAdapter {
   return {
     profile: inner.profile,
@@ -124,6 +134,10 @@ function recording(
       const session = await inner.open(options);
       const startTurn = session.startTurn.bind(session);
       session.startTurn = async (input) => {
+        if (refusal.next) {
+          refusal.next = false;
+          throw new ValidationError("This message was refused");
+        }
         await startTurn(input);
         sent.push({ profileId, resume: options.resume, text: input.text });
       };

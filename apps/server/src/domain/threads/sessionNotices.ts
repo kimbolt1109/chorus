@@ -19,6 +19,16 @@ export function forkParentMissingNotice(runId: string): NoticeItem {
   );
 }
 
+export function fileRestoreNotice(id: string, ordinal: number): NoticeItem {
+  return {
+    ...warning(
+      id,
+      `Files were put back to their state before turn ${ordinal}. Commits were not undone.`,
+    ),
+    level: "info",
+  };
+}
+
 function warning(id: string, text: string): NoticeItem {
   return { id, type: "notice", status: "completed", level: "warning", text };
 }

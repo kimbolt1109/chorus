@@ -26,6 +26,7 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import type { Logger } from "@/lib/logger.js";
 
 import { startsLean } from "./leanSession.js";
+import { markNoteTold, owedNote } from "./fileRestore.js";
 import { applyModeSetWhileOpening } from "./openedSessionMode.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
@@ -535,8 +536,12 @@ export class ThreadSessionRunner {
     const payload = runtime.sessionNeedsHistory
       ? withThreadHandoff(this.deps.store, thread, run.ordinal, input)
       : input;
-    await session.startTurn(payload);
+    const note = owedNote(this.deps.store, thread.id, input);
+    await session.startTurn(
+      note === null ? payload : { ...payload, text: `${note}\n\n${payload.text}` },
+    );
     if (runtime.session === session) runtime.sessionNeedsHistory = false;
+    if (note !== null) markNoteTold(this.deps.unitOfWork, thread.id, note);
   }
 
   private async consumeEvents(

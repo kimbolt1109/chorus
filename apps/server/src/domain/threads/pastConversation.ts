@@ -2,6 +2,7 @@ import type { Run, Thread } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
 
+import { undoneRuns } from "./fileRestore.js";
 import { listAllRunsAscending } from "./threadRecovery.js";
 
 /** Stops a chain of forks that is damaged or absurdly long. */
@@ -14,6 +15,8 @@ export interface PastConversation {
   own: Run[];
   /** The inherited turns worked in a folder this thread does not use. */
   inheritedElsewhere: boolean;
+  /** IDs of turns whose file changes were undone since. */
+  undone: Set<string>;
   /** A thread this one was forked from no longer exists, so its turns are missing here. */
   parentMissing: boolean;
 }
@@ -25,6 +28,7 @@ export function pastConversation(
 ): PastConversation {
   const inherited: Run[] = [];
   const seen = new Set([thread.id]);
+  const undone = new Set<string>();
   let child = thread;
   let parentMissing = false;
   let inheritedElsewhere = false;
@@ -35,7 +39,9 @@ export function pastConversation(
       break;
     }
     seen.add(parent.id);
-    const known = listAllRunsAscending(store, parent.id).filter(knownAtFork(child));
+    const runs = listAllRunsAscending(store, parent.id);
+    for (const id of undoneRuns(parent, runs)) undone.add(id);
+    const known = runs.filter(knownAtFork(child));
     if (known.length > 0) {
       inherited.unshift(...known);
       // A chat without a project has a folder of its own, which a fork does not share.
@@ -43,10 +49,9 @@ export function pastConversation(
     }
     child = parent;
   }
-  const own = listAllRunsAscending(store, thread.id).filter(
-    (run) => run.ordinal < beforeOrdinal && hasRun(run),
-  );
-  return { inherited, own, inheritedElsewhere, parentMissing };
+  const runs = listAllRunsAscending(store, thread.id).filter((run) => run.ordinal < beforeOrdinal);
+  for (const id of undoneRuns(thread, runs)) undone.add(id);
+  return { inherited, own: runs.filter(hasRun), inheritedElsewhere, undone, parentMissing };
 }
 
 function hasRun({ status, startedAt }: Run): boolean {

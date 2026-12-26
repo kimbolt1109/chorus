@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import { ProviderError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -185,6 +188,87 @@ describe("what a provider is told of a conversation it did not have", () => {
       expect(sent.at(-1)!.text).toBe("Which port?");
       expect(notices(run.id)).toEqual([
         "The thread this was forked from was deleted, so this session starts without its messages.",
+      ]);
+    });
+  });
+
+  describe("after the files were put back", () => {
+    const BETA: ReplayScenario = {
+      id: "beta",
+      title: "Adds a file",
+      match: "^add beta",
+      steps: [
+        { type: "file_change", path: "beta.txt", content: "beta\n" },
+        { type: "text", text: "I created beta.txt." },
+      ],
+    };
+    const NOTE =
+      /^The owner put the files back to their state before turn 2, which began "add beta"\. Commits were not undone\./;
+
+    async function reverted() {
+      const made = await open({ scenarios: [BETA], inGit: true });
+      const { start, say, rig, dir } = made;
+      const thread = await start("claude", "say hello");
+      const run = await say(thread.id, "add beta");
+      expect(existsSync(join(dir, "beta.txt"))).toBe(true);
+      await rig.threads.revert({ threadId: thread.id, runId: run.id });
+      expect(existsSync(join(dir, "beta.txt"))).toBe(false);
+      return { ...made, thread, run };
+    }
+
+    it("says so in the thread, and once to the session that made the changes", async () => {
+      const { say, sent, rig, notices, thread, run } = await reverted();
+      expect(notices(run.id)).toEqual([
+        "Files were put back to their state before turn 2. Commits were not undone.",
+      ]);
+
+      const next = await say(thread.id, "now use beta");
+      expect(sent.at(-1)!.text).toMatch(NOTE);
+      expect(sent.at(-1)!.text.endsWith("\n\nnow use beta")).toBe(true);
+      expect(rig.store.getRun(next.id)!.input.text).toBe("now use beta");
+
+      await say(thread.id, "and now?");
+      expect(sent.at(-1)!.text).toBe("and now?");
+    });
+
+    it("waits with telling it while the message is a command of the CLI", async () => {
+      const { say, sent, thread } = await reverted();
+      await say(thread.id, "/compact");
+      expect(sent.at(-1)!.text).toBe("/compact");
+      await say(thread.id, "/home/me is my folder");
+      expect(sent.at(-1)!.text).toMatch(NOTE);
+    });
+
+    it("still tells it after a message that never reached the session", async () => {
+      const { say, sent, refuseNext, thread } = await reverted();
+      refuseNext();
+      expect((await say(thread.id, "lost on the way")).status).toBe("failed");
+      await say(thread.id, "now use beta");
+      expect(sent.at(-1)!.text).toMatch(NOTE);
+    });
+
+    it("tells a fork of the thread, which works in the same files", async () => {
+      const { say, sent, rig, thread } = await reverted();
+      const fork = await rig.threads.fork({ threadId: thread.id });
+      await say(fork.id, "now use beta");
+      expect(sent.at(-1)).toMatchObject({ resume: { fork: true } });
+      expect(sent.at(-1)!.text).toMatch(NOTE);
+    });
+
+    it("marks the undone turns for the next provider", async () => {
+      const { say, switchTo, sent, thread } = await reverted();
+      await say(thread.id, "something else");
+      await switchTo(thread.id, "codex");
+      await say(thread.id, "is beta there?");
+
+      const [, json = "[]"] = sent.at(-1)!.text.split("\n\n");
+      const told = JSON.parse(json) as Array<{ text: string; note?: string }>;
+      expect(told.filter(({ note }) => note !== undefined)).toEqual([
+        {
+          role: "user",
+          text: "add beta",
+          note: "The files were later put back to their state before this turn; commits were not undone.",
+        },
       ]);
     });
   });

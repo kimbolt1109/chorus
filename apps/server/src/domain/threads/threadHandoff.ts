@@ -22,16 +22,25 @@ function repliesByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
   return replies;
 }
 
-/** How a turn ended, for one that did not run to its end. */
+/** What the next provider should know of a turn beyond its words, if anything. */
+function noteOn(run: Run, isUndone: boolean): string | undefined {
+  const ending = endingOf(run);
+  const files = isUndone
+    ? "The files were later put back to their state before this turn; commits were not undone."
+    : ending === undefined || run.status === "running" || run.status === "waiting"
+      ? undefined
+      : "Its file changes may still be in the folder.";
+  const note = [ending, files].filter((part) => part !== undefined).join(" ");
+  return note === "" ? undefined : note;
+}
+
 function endingOf({ status, failure }: Run): string | undefined {
   if (status === "completed") return undefined;
   if (status === "running" || status === "waiting") return "This turn had not finished yet.";
   const reason = failure?.message.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "";
-  const how =
-    reason === ""
-      ? "This turn was stopped before it finished."
-      : `This turn ended early: ${reason.slice(0, FAILURE_REASON_LIMIT)}`;
-  return `${how} Its file changes may still be in the folder.`;
+  return reason === ""
+    ? "This turn was stopped before it finished."
+    : `This turn ended early: ${reason.slice(0, FAILURE_REASON_LIMIT)}`;
 }
 
 function isSameRequest(a: TurnInput, b: TurnInput): boolean {
@@ -43,15 +52,17 @@ function isSameRequest(a: TurnInput, b: TurnInput): boolean {
 function messagesOf(
   runs: readonly Run[],
   replies: ReadonlyMap<string, readonly string[]>,
+  undone: ReadonlySet<string>,
 ): HandoffMessage[] {
   const messages: HandoffMessage[] = [];
   let asked: { input: TurnInput; message: HandoffMessage } | null = null;
   for (const run of runs) {
     const { input } = run;
+    const note = noteOn(run, undone.has(run.id));
     if (asked !== null && isSameRequest(asked.input, input)) {
-      asked.message.note = endingOf(run);
+      asked.message.note = note;
     } else if (input.text.trim() !== "") {
-      asked = { input, message: { role: "user", text: input.text, note: endingOf(run) } };
+      asked = { input, message: { role: "user", text: input.text, note } };
       messages.push(asked.message);
     }
     for (const text of replies.get(run.id) ?? []) messages.push({ role: "assistant", text });
@@ -66,11 +77,15 @@ export function withThreadHandoff(
   beforeOrdinal: number,
   input: TurnInput,
 ): TurnInput {
-  const { inherited, own, inheritedElsewhere } = pastConversation(store, thread, beforeOrdinal);
+  const { inherited, own, inheritedElsewhere, undone } = pastConversation(
+    store,
+    thread,
+    beforeOrdinal,
+  );
   const settled = [...inherited, ...own];
   const recent = settled.slice(-REPLY_RUN_LIMIT);
   const replies = repliesByRun(store, recent);
-  const messages = messagesOf(settled, replies);
+  const messages = messagesOf(settled, replies, undone);
   const transcript = fitMessages(messages);
   if (transcript.length === 0) return input;
   const partial = transcript.length < messages.length || recent.length < settled.length;

@@ -36,6 +36,8 @@ export function forkOf(
       throughOrdinal: started.at(-1)?.ordinal ?? 0,
     },
     team: null,
+    // The fork works in the same files, and the session it branches was not told either.
+    pendingNote: parent.pendingNote,
     archived: false,
     pinned: false,
     queuedCount: 0,

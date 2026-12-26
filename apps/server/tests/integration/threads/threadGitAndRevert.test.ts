@@ -39,13 +39,13 @@ describe("ThreadService git checkpoints, revert, and git actions (integration)",
           {
             id: "write-a",
             title: "Write A",
-            match: "edit-a",
+            match: "^edit-a",
             steps: [{ type: "file_change", path: "a.txt", content: "alpha\n" }],
           },
           {
             id: "write-b",
             title: "Write B",
-            match: "edit-b",
+            match: "^edit-b",
             steps: [{ type: "file_change", path: "b.txt", content: "beta\n" }],
           },
           {

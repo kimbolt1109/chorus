@@ -25,6 +25,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
+import { recordFileRestore } from "./fileRestore.js";
 import { forkOf } from "./threadFork.js";
 import type {
   ActiveThreadSession,
@@ -408,7 +409,13 @@ export class ThreadService implements ThreadServicePort {
     const refName = run.checkpointRef.startsWith(CHECKPOINT_PREFIX)
       ? run.checkpointRef.slice(CHECKPOINT_PREFIX.length)
       : run.checkpointRef;
+    const last = this.store.listRuns(thread.id, { limit: 1 })[0] ?? run;
     await this.git.restoreCheckpoint(cwd, refName);
+    recordFileRestore(
+      { unitOfWork: this.unitOfWork, clock: this.clock, newId: this.newId },
+      run,
+      last,
+    );
     return { ok: true };
   }
 
