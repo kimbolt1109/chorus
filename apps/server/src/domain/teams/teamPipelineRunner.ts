@@ -180,11 +180,8 @@ export class TeamPipelineRunner {
         prompt: buildWorkerPrompt({
           task: {
             ...task.planned,
-            brief: briefAfterFailure(
-              task.planned.brief,
-              task.priorAttempt,
-              worktree.branch === task.branch,
-            ),
+            // The folder was reset above, so nothing of the failed stage's own work is in it.
+            brief: briefAfterFailure(task.planned.brief, task.priorAttempt, false),
           },
           goal: run.goal,
           planSummary: run.plan?.summary ?? run.goal,

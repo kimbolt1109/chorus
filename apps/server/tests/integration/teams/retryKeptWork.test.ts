@@ -2,7 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { agents, failed, folderOf, readIfThere, result, startRun, write } from "./retryRig.js";
+import {
+  agents,
+  ALPHA,
+  failed,
+  folderOf,
+  readIfThere,
+  result,
+  startRun,
+  write,
+} from "./retryRig.js";
 import { cleanupTeamHarnesses, makeProviderEntry } from "./teamHarness.js";
 
 vi.setConfig({ testTimeout: 200_000 });
@@ -45,5 +54,49 @@ describe("a retry that could not start a worker", () => {
     expect(found).toContain("half done");
     expect(second.thread.worktree?.branch).toBe(branch);
     expect(second.prompt).toContain("already in this folder");
+  });
+});
+
+describe("a retried pipeline stage", () => {
+  const PIPELINE = {
+    ...ALPHA,
+    topology: "pipeline",
+    stages: ["draft", "finish"].map((id) => ({
+      id,
+      title: id,
+      brief: `Write ${id}.txt`,
+      kind: "implement",
+      difficulty: "easy",
+      acceptance: [`${id}.txt exists`],
+    })),
+  };
+
+  it("is not told its failed work is in the folder, which was reset", async () => {
+    let found: string | null = "not looked";
+    const run = await startRun({
+      plan: PIPELINE,
+      worker: (turn, call) => {
+        if (call === 1) {
+          write(turn, "draft.txt");
+          return result();
+        }
+        if (call === 2) {
+          write(turn, "finish.txt");
+          return failed("ran out of context");
+        }
+        found = readIfThere(folderOf(turn), "finish.txt");
+        write(turn, "finish.txt");
+        return result();
+      },
+    });
+    await run.escalate();
+
+    await run.retry();
+    await run.settle();
+
+    const retried = run.turnsOf("worker")[2]!;
+    expect(found).toBeNull();
+    expect(retried.prompt).toContain("ran out of context");
+    expect(retried.prompt).not.toContain("already in this folder");
   });
 });
