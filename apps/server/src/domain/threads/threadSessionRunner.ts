@@ -25,6 +25,7 @@ import type { Logger } from "@/lib/logger.js";
 
 import { startsLean } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
+import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
 import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
 import type { ThreadQueueStore } from "./threadQueueStore.js";
@@ -51,6 +52,8 @@ export interface PendingRun {
   runId: string;
   input: TurnInput;
   freshSession?: boolean;
+  /** Its sender may not write, so the thread is checked again before this is sent. */
+  withoutWriteAccess?: boolean;
   teamOptions?: TeamTurnOptions;
   resolveTeam?: (outcome: TeamTurnOutcome) => void;
   cleanupQueueAbort?: () => void;
@@ -134,6 +137,7 @@ export class ThreadSessionRunner {
       this.finishNow(runtime, active, "interrupted", null, true);
       return;
     }
+    if (this.refuseUnsent(runtime, active, pending)) return;
 
     let cwd: string;
     try {
@@ -206,7 +210,7 @@ export class ThreadSessionRunner {
 
       active.session = session;
       try {
-        if (!(await this.sendWhenFree(runtime, session, thread, run, active, pending.input))) {
+        if (!(await this.sendWhenFree(runtime, session, thread, run, active, pending))) {
           this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
           return;
         }
@@ -230,6 +234,7 @@ export class ThreadSessionRunner {
             pending.teamOptions,
           );
           active.session = session;
+          if (this.refuseUnsent(runtime, active, pending)) return;
           await this.sendToSession(runtime, session, thread, run, pending.input);
         } else {
           throw error;
@@ -310,6 +315,22 @@ export class ThreadSessionRunner {
     releaseTurn(runtime, active);
   }
 
+  /**
+   * Ends, unsent, a turn that its sender may no longer ask for: the thread can have changed since
+   * the message was queued. Called right before anything goes to the provider.
+   */
+  private refuseUnsent(runtime: ThreadRuntime, active: ActiveTurn, pending: PendingRun): boolean {
+    if (pending.withoutWriteAccess !== true) return false;
+    const refusal = instructionRefusal(this.deps.store, runtime.threadId);
+    if (refusal === null) return false;
+    applyAdapterEvent(this.eventContext(runtime, runtime.sessionProfileId ?? ""), active, {
+      type: "item.updated",
+      item: unsentNotice(active.runId, refusal),
+    });
+    this.finishNow(runtime, active, "interrupted", null);
+    return true;
+  }
+
   /** Ends a turn that will get no terminal event, and closes the session behind it. */
   private endAndClose(
     runtime: ThreadRuntime,
@@ -381,16 +402,17 @@ export class ThreadSessionRunner {
     thread: Thread,
     run: Run,
     active: ActiveTurn,
-    input: TurnInput,
+    pending: PendingRun,
   ): Promise<boolean> {
     for (;;) {
       if (runtime.background !== null) {
         active.idleGuard?.stop();
         if (!(await this.waitItsTurn(runtime, run.id, active))) return false;
       }
+      if (this.refuseUnsent(runtime, active, pending)) return false;
       this.watchForSilence(runtime, active);
       try {
-        await this.sendToSession(runtime, session, thread, run, input);
+        await this.sendToSession(runtime, session, thread, run, pending.input);
         return true;
       } catch (error) {
         if (!(error instanceof ConflictError)) throw error;

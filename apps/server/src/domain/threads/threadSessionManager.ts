@@ -91,6 +91,8 @@ export class ThreadSessionManager {
     if (
       delivery === "steer" &&
       options?.freshSession !== true &&
+      // Words that have to be checked as their turn starts cannot join one already running.
+      options?.withoutWriteAccess !== true &&
       runtime.active !== null &&
       runtime.active.started &&
       !runtime.active.settled &&
@@ -110,6 +112,7 @@ export class ThreadSessionManager {
       runId: "",
       input,
       ...(options?.freshSession === true ? { freshSession: true } : {}),
+      ...(options?.withoutWriteAccess === true ? { withoutWriteAccess: true } : {}),
     };
     const run = this.queueStore.enqueueRun(thread, input, (runId) => {
       pending.runId = runId;

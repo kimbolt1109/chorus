@@ -114,7 +114,8 @@ export class ThreadQueueStore {
       const thread = tx.getThread(threadId);
       const run = tx.getRun(runId);
       if (thread === null || run === null) return;
-      const startingRun: Run = { ...run, status: "running", startedAt: now };
+      // The mode it starts in, which may not be the one it was queued under.
+      const startingRun: Run = { ...run, status: "running", startedAt: now, mode: thread.mode };
       const startingThread: Thread = {
         ...thread,
         status: "starting",

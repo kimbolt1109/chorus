@@ -38,6 +38,7 @@ import {
   assertMayCall,
   limitConverse,
   mayWrite,
+  sendOptions,
   type ThreadLookup,
   type UploadCheck,
 } from "./rpcAccess.js";
@@ -95,8 +96,8 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     // Only the host gets here, so every search shares one key: a newer one replaces an older one.
     "folders.search": (params) => deps.folders.search(params, "host"),
 
-    "threads.create": (params) => deps.threads.create(params),
-    "threads.send": (params) => deps.threads.send(params),
+    "threads.create": (params, caller) => deps.threads.create(params, sendOptions(caller, deps)),
+    "threads.send": (params, caller) => deps.threads.send(params, sendOptions(caller, deps)),
     "threads.interrupt": (params) => deps.threads.interrupt(params),
     "threads.respond": (params) => deps.threads.respond(params),
     "threads.update": (params) => deps.threads.update(params),

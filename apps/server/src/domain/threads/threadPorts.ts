@@ -48,10 +48,15 @@ export interface TeamTurnOutcome {
 export interface ThreadSendOptions {
   /** Start a fresh provider session without injecting prior thread history once this turn dequeues. */
   freshSession?: boolean;
+  /**
+   * Sent by a paired device without write access. It is checked again when it starts, and dropped
+   * unsent if by then the thread is one such a device may not instruct.
+   */
+  withoutWriteAccess?: boolean;
 }
 
 export interface ThreadServicePort {
-  create(params: RpcParams<"threads.create">): Promise<Thread>;
+  create(params: RpcParams<"threads.create">, options?: ThreadSendOptions): Promise<Thread>;
   send(
     params: RpcParams<"threads.send">,
     options?: ThreadSendOptions,

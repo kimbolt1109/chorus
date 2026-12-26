@@ -24,17 +24,23 @@ function recordingRouter(
     write?: boolean;
     threads?: Record<string, StubThread>;
     optionKind?: string;
+    /** Threads where somebody answered a request with "always allow". */
+    granted?: string[];
+    /** The mode the turn behind a request started in. */
+    turnMode?: PermissionMode;
   } = {},
 ) {
   const calls: string[] = [];
   const received: unknown[] = [];
+  const carried: unknown[] = [];
   const service = (name: string): unknown =>
     new Proxy(
       {},
       {
-        get: (_target, method) => (params: unknown) => {
+        get: (_target, method) => (params: unknown, how: unknown) => {
           calls.push(`${name}.${String(method)}`);
           received.push(params);
+          carried.push(how);
           return {};
         },
       },
@@ -52,20 +58,34 @@ function recordingRouter(
         return thread === undefined ? null : { team: null, ...thread };
       },
       getRequest: () =>
-        options.optionKind === undefined
+        options.optionKind === undefined && options.turnMode === undefined
           ? null
           : {
+              runId: "run-9",
               request: {
                 kind: "approval",
                 options: [{ id: "choice", label: "Choice", kind: options.optionKind }],
               },
             },
+      getRun: () => (options.turnMode === undefined ? null : { mode: options.turnMode }),
+      listRequests: (threadId: string) =>
+        options.granted?.includes(threadId)
+          ? [
+              {
+                request: {
+                  kind: "approval",
+                  options: [{ id: "always", label: "Always", kind: "allow_always" }],
+                },
+                decision: { type: "option", optionId: "always" },
+              },
+            ]
+          : [],
     },
   };
   const deps = new Proxy({} as RpcRouterDeps, {
     get: (_target, name) => overrides[String(name)] ?? service(String(name)),
   });
-  return { router: createRpcRouter(deps), calls, received };
+  return { router: createRpcRouter(deps), calls, received, carried };
 }
 
 describe("RPC capabilities", () => {
@@ -338,6 +358,72 @@ describe("agent conversations without write access", () => {
     await router.dispatch("threads.respond", params, VIEWER);
 
     expect(received).toEqual([params]);
+  });
+
+  it.each<[string, RpcMethod, unknown]>([
+    ["a message", "threads.send", send("ask")],
+    [
+      "an answer",
+      "threads.respond",
+      { threadId: "ask", requestId: "r1", decision: { type: "answers", answers: {} } },
+    ],
+  ])("refuses %s to a thread that was told to always allow something", async (_w, method, p) => {
+    const { router, calls } = recordingRouter({ threads, granted: ["ask"] });
+
+    await expect(router.dispatch(method, p, VIEWER)).rejects.toThrow(
+      `${WRITE_REFUSAL}, so it cannot drive an agent that was told to always allow something`,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("can still stop a thread that was told to always allow something", async () => {
+    const { router, calls } = recordingRouter({ threads, granted: ["ask"] });
+
+    await router.dispatch("threads.interrupt", { threadId: "ask" }, VIEWER);
+
+    expect(calls).toEqual(["threads.interrupt"]);
+  });
+
+  it("refuses an answer into a turn that started above ask mode", async () => {
+    const { router, calls } = recordingRouter({ threads, turnMode: "full" });
+    const params = {
+      threadId: "ask",
+      requestId: "r1",
+      decision: { type: "answers", answers: {} },
+    };
+
+    await expect(router.dispatch("threads.respond", params, VIEWER)).rejects.toThrow(
+      `${WRITE_REFUSAL}, so it cannot answer a turn running above ask mode`,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("drops the note on a decline into a turn that started above ask mode", async () => {
+    const { router, received } = recordingRouter({ threads, turnMode: "full" });
+    const request = { threadId: "ask", requestId: "r1" };
+
+    await router.dispatch(
+      "threads.respond",
+      { ...request, decision: { type: "decline", note: "Edit my shell profile instead" } },
+      VIEWER,
+    );
+
+    expect(received).toEqual([{ ...request, decision: { type: "decline" } }]);
+  });
+
+  it.each<[RpcMethod, unknown]>([
+    ["threads.send", send("ask")],
+    ["threads.create", create("ask")],
+  ])("marks a turn sent through %s to be checked again when it starts", async (method, p) => {
+    const viewer = recordingRouter({ threads });
+    const writer = recordingRouter({ write: true, threads });
+
+    await viewer.router.dispatch(method, p, VIEWER);
+    await writer.router.dispatch(method, p, WRITER);
+    await writer.router.dispatch(method, p);
+
+    expect(viewer.carried).toEqual([{ withoutWriteAccess: true }]);
+    expect(writer.carried).toEqual([undefined, undefined]);
   });
 
   it("does not limit a device that may write, or this computer", async () => {

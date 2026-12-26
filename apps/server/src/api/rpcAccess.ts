@@ -1,9 +1,7 @@
 import {
-  clampPermissionMode,
   ConflictError,
   type Attachment,
   type ModelSelection,
-  type PermissionMode,
   type RpcMethod,
   type RpcMethods,
 } from "@chorus/core";
@@ -12,11 +10,18 @@ import type { z } from "zod";
 import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
 import type { RpcCallerContext } from "@/domain/auth/authPort.js";
 import type { Store } from "@/domain/persistence/store.js";
+import {
+  instructionRefusal,
+  isAskModeOrLower,
+  threadRefusal,
+} from "@/domain/threads/restrictedTurn.js";
+import type { ThreadSendOptions } from "@/domain/threads/threadPorts.js";
 
 /**
  * What a paired device needs before it may call a method. This computer may call everything.
  * - view:     reads, or refreshes Uriel's own cache.
- * - converse: talks to an agent; without write access, only one that cannot change anything alone.
+ * - converse: talks to an agent; without write access, only one Uriel lets change nothing that
+ *             somebody has not approved (domain/threads/restrictedTurn.ts).
  * - write:    changes this computer or makes something run on it: needs write access.
  * - self:     a device acting on its own pairing; the handler checks which device.
  * - hostOnly: refused for every paired device, with this message.
@@ -162,7 +167,7 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
 };
 
 /** What the converse rules read about the thread being driven. */
-export type ThreadLookup = Pick<Store, "getThread" | "getRequest">;
+export type ThreadLookup = Pick<Store, "getThread" | "getRequest" | "getRun" | "listRequests">;
 
 /** Tells an uploaded attachment from any other file on this computer. */
 export type UploadCheck = Pick<AttachmentStorePort, "holds">;
@@ -174,9 +179,6 @@ export interface RpcAccessDeps {
 }
 
 export const WRITE_REFUSAL = "This paired device does not have filesystem:write permission";
-
-/** In this mode and below, an agent changes nothing until somebody approves it. */
-const HIGHEST_UNATTENDED_MODE: PermissionMode = "ask";
 
 type Params<M extends RpcMethod> = z.output<(typeof RpcMethods)[M]["params"]>;
 
@@ -194,8 +196,10 @@ export function assertMayCall(
 
 /**
  * A device without write access may talk to an agent only where nothing changes unless someone
- * who may write says so. Refuses every converse method it has no rule for, and returns the
- * parameters to dispatch, without what would reach an agent this device may not instruct.
+ * who may write says so: ask mode or below, no team agent, no "always allow" given on the thread.
+ * Allow rules saved in the CLI's own settings still apply in ask mode. A turn it sends is checked
+ * again when it starts (see sendOptions). Refuses every converse method it has no rule for, and
+ * returns the parameters to dispatch, without what would reach an agent it may not instruct.
  */
 export function limitConverse(
   method: RpcMethod,
@@ -216,7 +220,7 @@ export function limitConverse(
       return params;
     case "threads.create": {
       const { mode, worktree, model, message } = params as Params<"threads.create">;
-      if (!isUnattendedSafe(mode)) refuse("start an agent above ask mode");
+      if (!isAskModeOrLower(mode)) refuse("start an agent above ask mode");
       if (worktree !== null) refuse("create a git worktree");
       assertPlainModels([model]);
       assertUploaded(message?.attachments ?? [], deps);
@@ -226,13 +230,17 @@ export function limitConverse(
       const { threadId, delivery, attachments } = params as Params<"threads.send">;
       // A running turn keeps the mode it started with, which may not be the thread's mode now.
       if (delivery === "steer") refuse("steer a running turn");
-      assertDrivable(threadId, deps);
+      refuseIf(instructionRefusal(deps.threadLookup, threadId));
       assertUploaded(attachments, deps);
       return params;
     }
-    case "threads.interrupt":
-      assertDrivable((params as Params<"threads.interrupt">).threadId, deps);
+    case "threads.interrupt": {
+      // Stopping sends the agent nothing, so a standing grant does not stand in the way.
+      const { threadId } = params as Params<"threads.interrupt">;
+      const thread = deps.threadLookup.getThread(threadId);
+      refuseIf(thread === null ? null : threadRefusal(thread));
       return params;
+    }
     case "threads.respond":
       return limitDecision(params as Params<"threads.respond">, deps);
     default:
@@ -247,14 +255,16 @@ function limitDecision(
 ): Params<"threads.respond"> {
   const { threadId, requestId, decision } = params;
   if (decision.type === "answers") {
-    assertDrivable(threadId, deps);
+    refuseIf(replyRefusal(threadId, requestId, deps));
     return params;
   }
   if (decision.type === "option" && !isRejection(threadId, requestId, decision.optionId, deps)) {
     refuse("approve");
   }
   // A note reaches the agent as the user's words, so it goes only where this device may send them.
-  if (decision.note === undefined || drivingRefusal(threadId, deps) === null) return params;
+  if (decision.note === undefined || replyRefusal(threadId, requestId, deps) === null) {
+    return params;
+  }
   const bare =
     decision.type === "decline"
       ? { type: decision.type }
@@ -276,19 +286,13 @@ function isRejection(
   return option?.kind === "reject_once" || option?.kind === "reject_always";
 }
 
-/** What driving this thread would take that the device lacks, or null when it may drive it. */
-function drivingRefusal(threadId: string, deps: RpcAccessDeps): string | null {
-  const thread = deps.threadLookup.getThread(threadId);
-  // An unknown thread is the service's to report.
-  if (thread === null) return null;
-  // A team agent is refused in any mode: its team tools start workers that may write.
-  if (thread.team !== null) return "drive a team agent";
-  return isUnattendedSafe(thread.mode) ? null : "drive an agent above ask mode";
-}
-
-function assertDrivable(threadId: string, deps: RpcAccessDeps): void {
-  const refusal = drivingRefusal(threadId, deps);
-  if (refusal !== null) refuse(refusal);
+/** What sending words into the turn that asked would take that the device lacks, or null. */
+function replyRefusal(threadId: string, requestId: string, deps: RpcAccessDeps): string | null {
+  const request = deps.threadLookup.getRequest(threadId, requestId);
+  const turn = request === null ? null : deps.threadLookup.getRun(request.runId);
+  // A turn already running keeps the mode it started in, whatever the thread says now.
+  if (turn !== null && !isAskModeOrLower(turn.mode)) return "answer a turn running above ask mode";
+  return instructionRefusal(deps.threadLookup, threadId);
 }
 
 /** Some CLIs would read a model name that starts with a dash as an option of its own. */
@@ -305,8 +309,12 @@ function assertUploaded(attachments: readonly Attachment[], deps: RpcAccessDeps)
   }
 }
 
-function isUnattendedSafe(mode: PermissionMode): boolean {
-  return clampPermissionMode(mode, HIGHEST_UNATTENDED_MODE) === mode;
+/** How a turn this caller sends has to be carried; nothing to add for one who may write. */
+export function sendOptions(
+  caller: RpcCallerContext,
+  deps: Pick<RpcAccessDeps, "auth">,
+): ThreadSendOptions | undefined {
+  return mayWrite(caller, deps) ? undefined : { withoutWriteAccess: true };
 }
 
 /** Whether this caller may change this computer, and so may see what would let it. */
@@ -315,6 +323,10 @@ export function mayWrite(caller: RpcCallerContext, deps: Pick<RpcAccessDeps, "au
   return (
     caller.deviceId === null || deps.auth.getDevicePermissions(caller.deviceId).filesystemWrite
   );
+}
+
+function refuseIf(action: string | null): void {
+  if (action !== null) refuse(action);
 }
 
 function refuse(action: string): never {

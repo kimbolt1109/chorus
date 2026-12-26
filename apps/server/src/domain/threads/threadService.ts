@@ -135,7 +135,7 @@ export class ThreadService implements ThreadServicePort {
     });
   }
 
-  async create(params: RpcParams<"threads.create">): Promise<Thread> {
+  async create(params: RpcParams<"threads.create">, options?: ThreadSendOptions): Promise<Thread> {
     if (this.providers.getEntry(params.profileId) === null) {
       throw new NotFoundError("Provider profile", params.profileId);
     }
@@ -200,12 +200,15 @@ export class ThreadService implements ThreadServicePort {
     });
 
     if (params.message !== undefined) {
-      await this.send({
-        threadId: thread.id,
-        text: params.message.text,
-        attachments: params.message.attachments,
-        delivery: "queue",
-      });
+      await this.send(
+        {
+          threadId: thread.id,
+          text: params.message.text,
+          attachments: params.message.attachments,
+          delivery: "queue",
+        },
+        options,
+      );
       return this.store.getThread(thread.id) ?? thread;
     }
 
