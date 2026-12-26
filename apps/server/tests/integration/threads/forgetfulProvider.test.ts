@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { quotedLength } from "@/lib/commandLine.js";
+
+import { createConversationRig } from "./conversationRig.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const LIMIT = 30_000;
+const FORGETS = {
+  supportsResume: false,
+  supportsFork: false,
+  forgetsBetweenTurns: true,
+  turnTextLimit: LIMIT,
+};
+
+const forgetful = () =>
+  createConversationRig({
+    capabilities: { claude: FORGETS },
+    scenarios: [
+      {
+        id: "pomelo",
+        title: "Pomelo",
+        match: "^remember",
+        steps: [{ type: "text", text: "I will remember pomelo." }],
+      },
+      {
+        id: "long",
+        title: "Long",
+        match: "^long story",
+        steps: [{ type: "text", text: `It "ends" in C:\\work\\. ${'"\\'.repeat(3_000)}` }],
+      },
+    ],
+  });
+
+describe("a CLI that forgets the conversation after every turn", () => {
+  it("is told it again with each message", async () => {
+    const { start, say, sent } = await forgetful();
+    const thread = await start("claude", "remember the word pomelo");
+    await say(thread.id, "what was the word?");
+    await say(thread.id, "and once more?");
+
+    expect(sent.map(({ text }) => text)[0]).toBe("remember the word pomelo");
+    expect(sent).toHaveLength(3);
+    for (const { text } of sent.slice(1)) {
+      expect(text).toContain("remember the word pomelo");
+      expect(text).toContain("I will remember pomelo.");
+    }
+    expect(sent[2]!.text).toContain("what was the word?");
+    expect(sent[2]!.text.endsWith("\n\nand once more?")).toBe(true);
+  });
+
+  it("is told it in a team thread as well", async () => {
+    const { rig, projectId, say, sent } = await forgetful();
+    const worker = await rig.threads.createTeamThread({
+      projectId,
+      profileId: "claude",
+      model: { model: "replay-fast" },
+      mode: "full",
+      title: "Worker",
+      worktree: null,
+      team: { runId: "team-1", taskId: "task-1", role: "worker" },
+    });
+    await say(worker.id, "remember the word pomelo");
+    await say(worker.id, "the review found a mistake");
+    expect(sent[1]!.text).toContain("remember the word pomelo");
+  });
+
+  it.each([100, 14_000, 25_000, 29_000])(
+    "gets a message of %i characters whole, and as much of the talk as still fits",
+    async (length) => {
+      const { start, say, sent } = await forgetful();
+      const thread = await start("claude", "remember the word pomelo");
+      await say(thread.id, "long story");
+      const message = `do this: ${"x".repeat(length)}`;
+      await say(thread.id, message);
+
+      const { text } = sent.at(-1)!;
+      expect(text.endsWith(message)).toBe(true);
+      expect(quotedLength(text)).toBeLessThanOrEqual(LIMIT);
+      if (length <= 25_000) expect(text).toContain("remember the word pomelo");
+    },
+  );
+
+  it("is told that earlier messages are missing when the message leaves them no room", async () => {
+    const { start, say, sent } = await forgetful();
+    const thread = await start("claude", "remember the word pomelo");
+    await say(thread.id, "x".repeat(29_800));
+    expect(sent[1]!.text).toMatch(/^Earlier messages of this thread did not fit/);
+    expect(quotedLength(sent[1]!.text)).toBeLessThanOrEqual(LIMIT);
+
+    const tooLong = "x".repeat(29_990);
+    await say(thread.id, tooLong);
+    expect(sent[2]!.text).toBe(tooLong);
+  });
+});

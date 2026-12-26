@@ -1,9 +1,10 @@
 import type { Run, Thread, TurnInput, TurnItem } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
+import { quotedLength } from "@/lib/commandLine.js";
 import { oneLine } from "@/lib/oneLine.js";
 
-import { fitMessages, type HandoffMessage } from "./handoffMessages.js";
+import { fitMessages, HISTORY_CHAR_LIMIT, type HandoffMessage } from "./handoffMessages.js";
 import { HandoffState } from "./handoffState.js";
 import { pastConversation } from "./pastConversation.js";
 import { repeatsInput } from "./userMessages.js";
@@ -17,6 +18,10 @@ const ABOUT =
   "Messages from this Chorus thread are provided as JSON for context, oldest first, with the last reply to each.";
 const LEFT_OUT =
   "Some messages are left out. If something you need is missing, ask the owner instead of guessing.";
+const NO_ROOM =
+  "Earlier messages of this thread did not fit next to this one. If something you need is missing, ask the owner instead of guessing.";
+/** With less room than this for all messages together, a handoff says too little to be of use. */
+const LEAST_HISTORY = 400;
 const INHERITED_ELSEWHERE =
   "The turns before this thread was forked ran in another folder: the files of those turns are not in this folder.";
 
@@ -89,16 +94,24 @@ function messagesOf(
   return messages.filter(({ text }) => text.trim() !== "");
 }
 
+export interface HandoffOptions {
+  /** The folder the session works in; changed files are named from there on. */
+  folder?: string | null;
+  /** The most characters the whole message may have, counted as quoted on a command line. */
+  textLimit?: number | undefined;
+}
+
 /**
  * Gives a fresh provider session the conversation so far, in the order it was said, and what its
  * messages do not show of the work: how it ended, what is open, what failed, what changed.
+ * The new message itself is never cut; the conversation takes the room that is left.
  */
 export function withThreadHandoff(
   store: Pick<Store, "getThread" | "listRuns" | "listItems">,
   thread: Thread,
   beforeOrdinal: number,
   input: TurnInput,
-  folder: string | null = null,
+  { folder = null, textLimit = Infinity }: HandoffOptions = {},
 ): TurnInput {
   const past = pastConversation(store, thread, beforeOrdinal);
   const turns = [...past.inherited, ...past.own];
@@ -117,20 +130,24 @@ export function withThreadHandoff(
     }
   }
   const messages = messagesOf(turns, talk, past.undone);
-  const transcript = fitMessages(messages);
-  if (transcript.length === 0) return input;
-  const isPartial = transcript.length < messages.length || turns.length > REPLY_RUN_LIMIT;
-  const about = [ABOUT, ...(past.inheritedElsewhere ? [INHERITED_ELSEWHERE] : [])];
+  if (messages.length === 0) return input;
+  const about = [ABOUT, ...(past.inheritedElsewhere ? [INHERITED_ELSEWHERE] : [])].join(" ");
   const work = state.describe();
-  return {
-    ...input,
-    text: [
-      about.join(" "),
+  for (let room = HISTORY_CHAR_LIMIT; room >= LEAST_HISTORY;) {
+    const transcript = fitMessages(messages, room);
+    const isPartial = transcript.length < messages.length || turns.length > REPLY_RUN_LIMIT;
+    const text = [
+      about,
       `[${transcript.join(",\n")}]`,
       ...(work === null ? [] : [work]),
       ...(isPartial ? [LEFT_OUT] : []),
       "Current user message follows.",
       input.text,
-    ].join("\n\n"),
-  };
+    ].join("\n\n");
+    const over = quotedLength(text) - textLimit;
+    if (over <= 0) return { ...input, text };
+    room = Math.min(room - over, Math.floor(room * 0.9));
+  }
+  const text = `${NO_ROOM}\n\n${input.text}`;
+  return quotedLength(text) <= textLimit ? { ...input, text } : input;
 }

@@ -30,6 +30,10 @@ export const ProviderCapabilitiesSchema = z.object({
   supportsImages: z.boolean(),
   /** The CLI loads a project's .env into its own environment, so one another agent wrote steers it. */
   readsProjectEnvFile: z.boolean().optional(),
+  /** Every turn is a new start for the CLI, so each message has to carry the conversation. */
+  forgetsBetweenTurns: z.boolean().optional(),
+  /** The most characters one turn may have, counted as they are quoted on a Windows command line. */
+  turnTextLimit: z.number().int().positive().optional(),
   /** Live command output is streamed while a command runs. */
   streamsCommandOutput: z.boolean(),
   /** Work (subagents, background tasks) can continue and start new turns after a turn ends. */

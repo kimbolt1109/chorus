@@ -88,7 +88,7 @@ function makeOptions(overrides: Partial<OpenSessionOptions> = {}): OpenSessionOp
   return {
     cwd: process.cwd(),
     model: { model: "hermes-3-llama-3.1-70b" },
-    mode: "auto",
+    mode: "full",
     ...overrides,
   };
 }
@@ -199,7 +199,7 @@ describe("hermesAdapter", () => {
       }),
     );
 
-    await expect(adapter.open(makeOptions({ mode: "plan" }))).rejects.toThrow(ValidationError);
+    await expect(adapter.open(makeOptions({ mode: "auto" }))).rejects.toThrow(/Full access/);
 
     const session = await adapter.open(makeOptions());
     const events: AdapterEvent[] = [];

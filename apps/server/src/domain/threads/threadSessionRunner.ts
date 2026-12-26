@@ -22,6 +22,7 @@ import { idleFailure, TurnIdleGuard, turnIdleLimits } from "@/domain/providers/t
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
+import { quotedLength } from "@/lib/commandLine.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { startsLean } from "./leanSession.js";
@@ -540,7 +541,10 @@ export class ThreadSessionRunner {
     runtime.sessionMcpKey = serializeMcpKey(teamOptions?.mcpServers);
     runtime.sessionPinnedKey = pinnedSettingsKey(session.capabilities, thread);
     runtime.sessionSettings = settingsOf(thread);
-    runtime.sessionNeedsHistory = start !== "blank" && resume === undefined && thread.team === null;
+    runtime.sessionNeedsHistory =
+      start !== "blank" &&
+      resume === undefined &&
+      (thread.team === null || capabilities.forgetsBetweenTurns === true);
     runtime.pendingForkNativeSessionId = null;
     active.session = session;
     active.resumed = resume !== undefined;
@@ -571,18 +575,21 @@ export class ThreadSessionRunner {
     run: Run,
     input: TurnInput,
   ): Promise<void> {
-    const payload = runtime.sessionNeedsHistory
-      ? withThreadHandoff(this.deps.store, thread, run.ordinal, input, runtime.sessionCwd)
-      : input;
+    const { supportsSteer, forgetsBetweenTurns, turnTextLimit } = session.capabilities;
     const note = owedNote(this.deps.store, thread.id, input);
-    if (session.capabilities.supportsSteer) {
+    const lead = note === null ? "" : `${note}\n\n`;
+    const payload = runtime.sessionNeedsHistory
+      ? withThreadHandoff(this.deps.store, thread, run.ordinal, input, {
+          folder: runtime.sessionCwd,
+          textLimit: turnTextLimit === undefined ? undefined : turnTextLimit - quotedLength(lead),
+        })
+      : input;
+    if (supportsSteer) {
       const first = firstMessageOf(run.id, run.input);
       persistFlushedItem(this.deps.unitOfWork, thread.id, run.id, first);
     }
-    await session.startTurn(
-      note === null ? payload : { ...payload, text: `${note}\n\n${payload.text}` },
-    );
-    if (runtime.session === session) runtime.sessionNeedsHistory = false;
+    await session.startTurn({ ...payload, text: `${lead}${payload.text}` });
+    if (runtime.session === session) runtime.sessionNeedsHistory = forgetsBetweenTurns === true;
     if (note !== null) markNoteTold(this.deps.unitOfWork, thread.id, note);
   }
 

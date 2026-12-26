@@ -21,18 +21,26 @@ import {
 } from "@chorus/core";
 
 import type { CliExit, CliProcess } from "@/infrastructure/process/cliProcess.js";
-import { findOnPath } from "@/infrastructure/process/findExecutable.js";
 import { runCli } from "@/infrastructure/providers/acp/cliCommand.js";
 import { failureText, redactedTail } from "@/infrastructure/providers/acp/redact.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
+import { quotedLength } from "@/lib/commandLine.js";
+
+import { findHermes, HermesPrograms, type HermesProgram } from "./hermesLauncher.js";
 
 const DEFAULT_PROBE_MS = 20_000;
 const STDERR_TAIL_MAX = 1_500;
+/**
+ * A message travels on the command line, which Windows ends at 32,767 characters. The rest is for
+ * the program's path, its start code and the model.
+ */
+const TURN_TEXT_LIMIT = 30_000;
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/;
 
 export const HERMES_CAPABILITIES: ProviderCapabilities = {
-  permissionModes: ["auto"],
+  // `hermes -z` runs every command without asking, whatever Hermes's own settings say.
+  permissionModes: ["full"],
   supportsInterrupt: true,
   supportsResume: false,
   supportsFork: false,
@@ -44,6 +52,8 @@ export const HERMES_CAPABILITIES: ProviderCapabilities = {
   supportsSystemPromptAppend: false,
   supportsMcpInjection: false,
   supportsImages: false,
+  forgetsBetweenTurns: true,
+  turnTextLimit: TURN_TEXT_LIMIT,
   streamsCommandOutput: false,
   hasBackgroundWork: false,
   reportsQuota: false,
@@ -63,17 +73,6 @@ interface ActiveTurn {
   done: Promise<void>;
 }
 
-/** Resolves the Hermes CLI binary from profile override or PATH. */
-export function resolveHermesBinary(
-  profile: ProviderProfile,
-  deps: Pick<AdapterDeps, "env">,
-): string | null {
-  if (profile.binaryPath !== null) {
-    return profile.binaryPath === "" ? null : profile.binaryPath;
-  }
-  return findOnPath(["hermes"], { env: deps.env });
-}
-
 /** Builds CLI arguments for a single Hermes turn: `hermes -z <prompt> -m <model>`. */
 export function buildHermesArgs(prompt: string, model: string): string[] {
   return ["-z", prompt, "-m", model];
@@ -89,6 +88,7 @@ export function createHermesAdapter(
     throw new ValidationError(`profile "${profile.id}" is kind "${profile.kind}", not "hermes"`);
   }
   const probeMs = options.probeTimeoutMs ?? DEFAULT_PROBE_MS;
+  const programs = new HermesPrograms(deps, probeMs);
 
   async function probe(): Promise<ProviderStatus> {
     const status: ProviderStatus = {
@@ -101,8 +101,9 @@ export function createHermesAdapter(
       warnings: [],
       checkedAt: deps.clock(),
     };
-    const binary = resolveHermesBinary(profile, deps);
-    if (binary === null || !existsSync(binary)) {
+    const binary = findHermes(profile, deps);
+    const program = binary === null || !existsSync(binary) ? null : await programs.resolve(binary);
+    if (program === null) {
       status.warnings.push(`Could not find the ${profile.label} executable.`);
       return status;
     }
@@ -113,7 +114,13 @@ export function createHermesAdapter(
     if (deps.dataDir !== "") mkdirSync(deps.dataDir, { recursive: true });
     const run = await runCli(
       deps,
-      { command: binary, args: ["--version"], cwd, env: deps.env, stderrTailBytes: 8192 },
+      {
+        command: program.command,
+        args: [...program.args, "--version"],
+        cwd,
+        env: deps.env,
+        stderrTailBytes: 8192,
+      },
       probeMs,
     );
     if (run.timedOut) {
@@ -137,9 +144,11 @@ export function createHermesAdapter(
   async function open(openOptions: OpenSessionOptions): Promise<ProviderSession> {
     if (!HERMES_CAPABILITIES.permissionModes.includes(openOptions.mode)) {
       throw new ValidationError(
-        `permission mode "${openOptions.mode}" is not supported by provider profile "${profile.id}"`,
+        "Hermes runs every command without asking. Switch this thread to Full access to use it.",
       );
     }
+    const binary = findHermes(profile, deps);
+    const program = binary === null ? null : await programs.resolve(binary);
     if (openOptions.signal?.aborted === true) {
       throw new ProviderError({
         class: "transport_error",
@@ -147,15 +156,14 @@ export function createHermesAdapter(
         retryable: false,
       });
     }
-    const binary = resolveHermesBinary(profile, deps);
-    if (binary === null) {
+    if (program === null) {
       throw new ProviderError({
         class: "transport_error",
         message: `Could not find the ${profile.label} executable.`,
         retryable: false,
       });
     }
-    return new HermesSession(profile.id, binary, openOptions, deps);
+    return new HermesSession(profile.id, program, openOptions, deps);
   }
 
   return {
@@ -180,7 +188,7 @@ class HermesSession implements ProviderSession {
 
   constructor(
     private readonly profileId: string,
-    private readonly binary: string,
+    private readonly program: HermesProgram,
     private readonly options: OpenSessionOptions,
     private readonly deps: AdapterDeps,
   ) {
@@ -201,10 +209,15 @@ class HermesSession implements ProviderSession {
     if (input.attachments.length > 0) {
       throw new UnsupportedError("Attachments", this.profileId);
     }
+    if (quotedLength(input.text) > TURN_TEXT_LIMIT) {
+      throw new ValidationError(
+        "This message is too long for Hermes, which takes about 30,000 characters. Put the text in a file and name the file.",
+      );
+    }
 
     const proc = this.deps.spawn({
-      command: this.binary,
-      args: buildHermesArgs(input.text, this.model),
+      command: this.program.command,
+      args: [...this.program.args, ...buildHermesArgs(input.text, this.model)],
       cwd: this.options.cwd,
       env: this.deps.env,
     });
