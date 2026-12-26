@@ -79,6 +79,17 @@ describe("a first verdict that fails the round and cannot be read", () => {
       "a score written as text",
       `Neither answer survives a restart.\n${block("verification", { passed: false, score: "twenty" })}`,
     ],
+    [
+      "a contraction",
+      "This round doesn't pass: too much is lost. Neither answer survives a restart.",
+    ],
+    ["the verdict first", "Not passed. Neither answer survives a restart."],
+    [
+      "the answers named",
+      "The answers do not pass verification: no. Neither answer survives a restart.",
+    ],
+    ["a verdict line", "Verdict is: FAIL. Neither answer survives a restart."],
+    ["a status line", "Status: FAILED. Neither answer survives a restart."],
   ])("is never repaired into a pass, with %s", async (_what, first) => {
     const { council, calls, verifierCalls, verdicts } = await runFugu([first, PASSES]);
 
@@ -92,6 +103,34 @@ describe("a first verdict that fails the round and cannot be read", () => {
       (call) => call.role === "voice" && call.prompt.includes("Neither answer survives a restart."),
     );
     expect(told.map((call) => call.seatId)).toEqual(["seat-voice-a", "seat-voice-b"]);
+  });
+});
+
+describe("a pass in round 2 that mentions how round 1 failed", () => {
+  const FAILS = block("verification", {
+    ...PASS,
+    passed: false,
+    score: 40,
+    requiredFixes: ["cite a source"],
+  });
+  const HISTORY = "Round 1 failed because no source was cited. That is fixed now.";
+
+  it.each([
+    ["without a block", `${HISTORY} Answer A meets every check, so this is a pass.`],
+    [
+      "with keys that lack quotes",
+      `${HISTORY}\n${fenced("verification", "{passed: true, score: 95}")}`,
+    ],
+  ])("is repaired and stays a pass, %s", async (_what, reply) => {
+    const { council, verifierCalls, verdicts } = await runFugu([FAILS, reply, PASSES]);
+
+    expect(verdicts).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[1]?.block.requiredFixes).toEqual([]);
+    expect(verifierCalls).toHaveLength(3);
+    expect(verifierCalls[2]?.prompt).toContain("did not contain a valid");
   });
 });
 

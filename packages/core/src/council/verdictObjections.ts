@@ -22,12 +22,13 @@ const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
 export function readVerdictObjections(
   text: string,
   tags: readonly string[],
+  round?: number,
 ): VerdictObjections | null {
   // A reply fenced under another tag, or not at all, is searched whole.
   const body = lastFencedBlock(text, tags)?.body ?? text;
   const held = fromJson(body) ?? fromText(body);
   if (held.requiredFixes.length > 0 || held.unmetChecks.length > 0) return held;
-  if (readVerdictStance(text, tags) !== "fail") return null;
+  if (readVerdictStance(text, tags, round) !== "fail") return null;
   return { requiredFixes: ownWords(text), unmetChecks: [] };
 }
 

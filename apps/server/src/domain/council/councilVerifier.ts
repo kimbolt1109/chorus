@@ -95,6 +95,7 @@ export async function runVerifierPhase(
         const parsed = parseCouncilVerificationBlock(rawText, {
           labels,
           acceptanceChecks: plan?.acceptanceChecks ?? [],
+          round,
         });
         if (parsed.ok) {
           if (!parsed.data.passed || held === undefined) return parsed;

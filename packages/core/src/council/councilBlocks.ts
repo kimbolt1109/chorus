@@ -104,6 +104,8 @@ function ballotProblem(
 export interface VerdictExpectation {
   readonly labels: readonly string[];
   readonly acceptanceChecks: readonly string[];
+  /** The round judged, so that words about an earlier one are not taken for this one's verdict. */
+  readonly round?: number;
 }
 
 /**
@@ -124,8 +126,9 @@ export function parseCouncilVerificationBlock(
       unclear?: true;
     } {
   const result = parseFencedBlock(text, VERIFICATION_TAGS, CouncilVerificationBlockSchema);
-  const held = readVerdictObjections(text, VERIFICATION_TAGS);
-  const isUnclear = held === null && readVerdictStance(text, VERIFICATION_TAGS) === "unclear";
+  const held = readVerdictObjections(text, VERIFICATION_TAGS, expected.round);
+  const isUnclear =
+    held === null && readVerdictStance(text, VERIFICATION_TAGS, expected.round) === "unclear";
   const reading = {
     ...(held === null ? {} : { objections: held }),
     ...(isUnclear ? { unclear: true as const } : {}),
