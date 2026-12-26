@@ -8,7 +8,10 @@ import {
   PREVIEW_MAX,
   resultFields,
 } from "@/infrastructure/providers/toolPreviews.js";
+import { mcpTitle, targetTitle } from "@/infrastructure/providers/toolTitles.js";
 import { blockText, failureFields, valueText } from "@/infrastructure/providers/toolResults.js";
+
+type ToolCall = Extract<TurnItem, { type: "tool_call" }>;
 
 /** What a flavor extracts from a tool call beyond the ACP standard fields. */
 export interface ToolCallFacts {
@@ -84,9 +87,9 @@ export function toolCallStatus(record: ToolCallRecord, facts: ToolCallFacts): It
 }
 
 /** Builds the whole-entity snapshot for a tool call as it stands now. */
-export function toolCallItem(record: ToolCallRecord, facts: ToolCallFacts): TurnItem {
+export function toolCallItem(record: ToolCallRecord, facts: ToolCallFacts, cwd?: string): TurnItem {
   const base = { id: record.toolCallId, status: toolCallStatus(record, facts) };
-  if (facts.isMcp) return genericToolItem(record, facts, base, "mcp");
+  if (facts.isMcp) return genericToolItem(record, facts, base, "mcp", cwd);
   switch (record.kind) {
     case "execute":
       return commandItem(record, facts, base);
@@ -100,13 +103,11 @@ export function toolCallItem(record: ToolCallRecord, facts: ToolCallFacts): Turn
         ...(base.status === "failed" ? failureFields(failureReason(record, facts)) : {}),
       };
     case "read":
-      return genericToolItem(record, facts, base, "read");
     case "search":
-      return genericToolItem(record, facts, base, "search");
     case "fetch":
-      return genericToolItem(record, facts, base, "fetch");
+      return genericToolItem(record, facts, base, record.kind, cwd);
     default:
-      return genericToolItem(record, facts, base, "other");
+      return genericToolItem(record, facts, base, "other", cwd);
   }
 }
 
@@ -218,19 +219,39 @@ function genericToolItem(
   record: ToolCallRecord,
   facts: ToolCallFacts,
   base: { id: string; status: ItemStatus },
-  kind: "read" | "search" | "fetch" | "mcp" | "other",
+  kind: ToolCall["kind"],
+  cwd: string | undefined,
 ): TurnItem {
   const item: TurnItem = {
     ...base,
     type: "tool_call",
     toolName: facts.toolName,
     kind,
-    title: record.title ?? facts.toolName,
+    title: targetOf(record, facts, kind, cwd) ?? record.title ?? facts.toolName,
   };
   const input = valueText(facts.input ?? record.rawInput);
   if (input !== undefined) item.inputPreview = previewStart(input);
   const output = facts.output ?? contentText(record.content);
   return { ...item, ...resultFields(output !== "" ? output : valueText(record.rawOutput)) };
+}
+
+function targetOf(
+  record: ToolCallRecord,
+  facts: ToolCallFacts,
+  kind: ToolCall["kind"],
+  cwd: string | undefined,
+): string | undefined {
+  const input = isRecord(record.rawInput) ? record.rawInput : {};
+  if (kind === "mcp") {
+    const title = mcpTitle(facts.toolName, input);
+    return title === facts.toolName ? undefined : title;
+  }
+  const path = facts.paths?.[0];
+  return targetTitle(
+    kind,
+    path === undefined ? input : { ...input, path: normalizeToolPath(path) },
+    cwd,
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

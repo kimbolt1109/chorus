@@ -2,15 +2,10 @@ import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
 import { unwrapShellCommand } from "@/infrastructure/providers/shellCommand.js";
-import {
-  previewEnd,
-  previewStart,
-  PREVIEW_MAX,
-  resultFields,
-} from "@/infrastructure/providers/toolPreviews.js";
-import { mediaMarker, resultText, valueText } from "@/infrastructure/providers/toolResults.js";
+import { previewEnd, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
 
 import { patchChanges } from "./codexPatch.js";
+import { codexToolItem } from "./codexToolItem.js";
 
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" | "todo_list" }>;
 
@@ -57,27 +52,12 @@ function textItem(id: string, type: TextItem["type"], text: string, status: Item
     : { id, type, status, text, streaming: status === "running" };
 }
 
-const toolKinds = {
-  webSearch: "web_search",
-  imageView: "read",
-  mcpToolCall: "mcp",
-  functionCallOutput: "other",
-  dynamicToolCall: "other",
-  collabAgentToolCall: "other",
-  subAgentActivity: "other",
-  sleep: "other",
-  imageGeneration: "other",
-  enteredReviewMode: "other",
-  exitedReviewMode: "other",
-  hookPrompt: "other",
-  contextCompaction: "other",
-} as const;
-
 export function itemSnapshot(
   raw: unknown,
   completed: boolean,
   previous?: TurnItem,
   accumulatedOutput?: CommandOutput,
+  cwd?: string,
 ): TurnItem | undefined {
   const { data: item } = itemFrame.safeParse(raw);
   if (item === undefined) return undefined;
@@ -149,47 +129,9 @@ export function itemSnapshot(
         (previous?.type === "file_change" ? previous.changes : undefined);
       return changes === undefined ? undefined : { id, type: "file_change", status, changes };
     }
-    default: {
-      if (!Object.hasOwn(toolKinds, item.type)) return undefined;
-      const kind = toolKinds[item.type as keyof typeof toolKinds];
-      const tool = string(item.tool) ?? string(item.name) ?? item.type;
-      const server = string(item.server);
-      const toolName = server === undefined ? tool : `${server}/${tool}`;
-      const input = valueText(item.arguments ?? item.query ?? item.path ?? item.revisedPrompt);
-      return {
-        id,
-        type: "tool_call",
-        status,
-        kind,
-        toolName,
-        title: kind === "web_search" ? "Web search" : toolName,
-        inputPreview: input === undefined ? undefined : previewStart(input),
-        ...resultFields(toolResult(item)),
-      };
-    }
+    default:
+      return codexToolItem(item, status, cwd);
   }
-}
-
-const mcpResult = z.object({
-  content: z.array(z.unknown()),
-  structuredContent: z.unknown().optional(),
-});
-const toolError = z.object({ message: z.string() });
-
-function toolResult(item: z.infer<typeof itemFrame>): string | undefined {
-  if (item.type === "imageGeneration") {
-    const base64 = string(item.result);
-    return [base64 ? mediaMarker(undefined, base64) : undefined, string(item.savedPath)]
-      .filter(Boolean)
-      .join("\n");
-  }
-  const mcp = mcpResult.safeParse(item.result).data;
-  if (mcp !== undefined) return resultText(mcp.content) ?? valueText(mcp.structuredContent);
-  return (
-    resultText(item.result ?? item.output ?? item.contentItems) ??
-    toolError.safeParse(item.error).data?.message ??
-    valueText(item.error)
-  );
 }
 
 /** A command's output so far: its full length, and only the end that a preview shows. */
@@ -215,6 +157,7 @@ export class CodexItems {
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
     private readonly newId: () => string,
+    private readonly cwd?: string,
   ) {}
 
   get(id: string): TurnItem | undefined {
@@ -238,6 +181,7 @@ export class CodexItems {
           method === "item/completed",
           this.items.get(id),
           this.output.get(id),
+          this.cwd,
         );
         if (item === undefined) return false;
         this.put(item);

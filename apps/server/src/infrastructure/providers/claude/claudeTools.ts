@@ -7,6 +7,7 @@ import {
   resultFields,
 } from "@/infrastructure/providers/toolPreviews.js";
 import { failureFields, resultText, valueText } from "@/infrastructure/providers/toolResults.js";
+import { mcpTitle, targetTitle } from "@/infrastructure/providers/toolTitles.js";
 import {
   renderDiff,
   type BoundedDiff,
@@ -33,6 +34,7 @@ export function isShellTool(name: string): boolean {
 export function openTool(
   block: WireObject,
   parentItemId: string | undefined,
+  cwd?: string,
 ): TurnItem | undefined {
   const id = wireString(block.id);
   const name = wireString(block.name);
@@ -91,19 +93,25 @@ export function openTool(
         type: "proposed_plan",
         markdown: textPreview(input.plan ?? input.markdown),
       };
-    default:
-      return {
-        ...base,
-        type: "tool_call",
-        kind: name.startsWith("mcp__")
+    default: {
+      const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+      const kind =
+        mcp !== null
           ? "mcp"
           : Object.hasOwn(TOOL_KINDS, name)
             ? (TOOL_KINDS[name] ?? "other")
-            : "other",
+            : "other";
+      const target =
+        mcp !== null ? mcpTitle(`${mcp[1]} ${mcp[2]}`, input) : targetTitle(kind, input, cwd);
+      return {
+        ...base,
+        type: "tool_call",
+        kind,
         toolName: name,
-        title: description ?? name,
+        title: target ?? description ?? name,
         inputPreview: previewStart(valueText(input) ?? ""),
       };
+    }
   }
 }
 

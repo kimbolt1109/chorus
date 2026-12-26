@@ -66,6 +66,7 @@ export class ClaudeSession implements ProviderSession {
     this.items = new ClaudeItems(
       (event) => this.queue.push(event),
       () => deps.newId(),
+      options.cwd,
     );
     this.turns = new ClaudeTurns(
       (event) => this.queue.push(event),

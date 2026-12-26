@@ -59,6 +59,7 @@ export class AcpSession implements ProviderSession {
   private readonly log: AdapterDeps["logger"];
   private phase: Phase = "starting";
   private sessionId: string | null = null;
+  private cwd: string | undefined;
   private agent: AgentFacts | null = null;
   private selection: SelectionKeeper | null = null;
   private startingTurn = false;
@@ -86,6 +87,7 @@ export class AcpSession implements ProviderSession {
       emit: (event) => this.emit(event),
       sendCancel: () => this.sendCancel(),
       currentModel: () => this.selection?.config.model?.current ?? null,
+      cwd: () => this.cwd,
       isReady: () => this.phase === "ready",
       onTransportLost: () => this.handleProcessClosed(),
       onSessionFailed: (summary, detail, status) => this.failSession(summary, detail, status),
@@ -115,6 +117,7 @@ export class AcpSession implements ProviderSession {
   /** Runs the handshake. On any failure the process is gone and the error says why. */
   async start(options: OpenSessionOptions, mapping: ModeMapping): Promise<void> {
     this.readOnly = mapping.readOnly === true;
+    this.cwd = options.cwd;
     this.peer.start();
     void this.peer.closed.then(() => {
       this.transportClosed = true;

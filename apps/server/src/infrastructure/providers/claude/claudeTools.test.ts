@@ -118,6 +118,25 @@ describe("Claude tool mapping", () => {
     );
   });
 
+  it.each([
+    ["Read", { file_path: "C:\\lab\\src\\a.ts", offset: 5, limit: 2 }, "src\\a.ts lines 5-6"],
+    ["Grep", { pattern: "TODO", path: "C:\\lab\\src" }, "TODO in src"],
+    ["Glob", { pattern: "**/*.md" }, "**/*.md"],
+    ["WebFetch", { url: "https://example.com", prompt: "Read it" }, "https://example.com"],
+    ["WebSearch", { query: "zod unions" }, "zod unions"],
+    ["mcp__github__create_issue", { title: "A bug" }, "github create_issue: A bug"],
+    ["mcp__claude_ai_Gmail__list_labels", {}, "claude_ai_Gmail list_labels"],
+    ["Read", {}, "Read"],
+    ["Skill", { description: "Load a skill" }, "Load a skill"],
+    ["Skill", {}, "Skill"],
+  ])("titles %s %j with its target", (name, input, title) => {
+    expect(openTool({ id: "t", name, input }, undefined, "C:\\lab")).toMatchObject({
+      type: "tool_call",
+      toolName: name,
+      title,
+    });
+  });
+
   it("names an image a tool returned instead of dropping it", () => {
     const read = openTool({ id: "r", name: "Read", input: { file_path: "a.png" } }, undefined);
     if (read === undefined) throw new Error("Expected a tool item");

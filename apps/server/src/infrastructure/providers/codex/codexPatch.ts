@@ -1,8 +1,7 @@
-import { posix, win32 } from "node:path";
-
 import type { TurnItem } from "@chorus/core";
 import { z } from "zod";
 
+import { relativeToFolder } from "@/infrastructure/providers/relativePath.js";
 import {
   DIFF_MAX,
   limitDiff,
@@ -54,8 +53,11 @@ const hunkHeader = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 export function unifiedApprovalDiff(changes: Changes, cwd?: string): string | undefined {
   const patches = changes.flatMap((change) => {
     if (change.diff === undefined) return [];
-    const source = relativeInsideCwd(change.path, cwd);
-    const target = change.movePath === undefined ? source : relativeInsideCwd(change.movePath, cwd);
+    const source = relativeToFolder(change.path, cwd) || change.path;
+    const target =
+      change.movePath === undefined
+        ? source
+        : relativeToFolder(change.movePath, cwd) || change.movePath;
     const before = change.kind === "add" ? "/dev/null" : patchPath("a", source);
     const after = change.kind === "delete" ? "/dev/null" : patchPath("b", target);
     const headers = `--- ${before}\n+++ ${after}\n`;
@@ -75,21 +77,6 @@ export function unifiedApprovalDiff(changes: Changes, cwd?: string): string | un
     return [`${headers}${body}${newline}`];
   });
   return patches.length === 0 ? undefined : patches.join("");
-}
-
-function relativeInsideCwd(path: string, cwd: string | undefined): string {
-  if (cwd === undefined) return path;
-  const paths = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(cwd) ? win32 : posix;
-  if (!paths.isAbsolute(cwd) || !paths.isAbsolute(path)) return path;
-  const relative = paths.relative(cwd, path);
-  if (
-    relative === "" ||
-    relative === ".." ||
-    relative.startsWith(".." + paths.sep) ||
-    paths.isAbsolute(relative)
-  )
-    return path;
-  return relative;
 }
 
 function patchPath(side: "a" | "b", path: string): string {

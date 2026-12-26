@@ -60,6 +60,79 @@ describe("Codex item conversion", () => {
     expect(itemSnapshot({ type: "futureItem", id: "future" }, true)).toBeUndefined();
   });
 
+  it.each([
+    [{ type: "mcpToolCall", server: "github", tool: "get_issue" }, "github get_issue"],
+    [
+      { type: "mcpToolCall", server: "github", tool: "get_issue", arguments: { number: 12 } },
+      "github get_issue: 12",
+    ],
+    [{ type: "webSearch", query: "zod unions", action: null }, "zod unions"],
+    [{ type: "webSearch", query: "", action: { type: "search", queries: ["a", "b"] } }, "a, b"],
+    [
+      { type: "webSearch", query: "x", action: { type: "openPage", url: "https://example.com" } },
+      "https://example.com",
+    ],
+    [
+      {
+        type: "webSearch",
+        query: "",
+        action: { type: "findInPage", url: "https://example.com", pattern: "union" },
+      },
+      "union in https://example.com",
+    ],
+    [{ type: "webSearch", query: "", action: null }, "Web search"],
+    [{ type: "imageView", path: "C:\\lab\\shots\\a.png" }, "shots\\a.png"],
+    [
+      { type: "subAgentActivity", kind: "started", agentPath: "/root/tests" },
+      "/root/tests started",
+    ],
+    [{ type: "dynamicToolCall", tool: "lookup" }, "lookup"],
+  ])("titles %j with its target", (item, title) => {
+    const snapshot = itemSnapshot({ id: "t", ...item }, true, undefined, undefined, "C:\\lab");
+    expect(snapshot).toMatchObject({ type: "tool_call", title });
+  });
+
+  it("titles a live item with its path inside the working folder", () => {
+    const events: AdapterEvent[] = [];
+    const items = new CodexItems(
+      (event) => events.push(event),
+      () => "new",
+      "/work",
+    );
+    items.update("item/started", { item: { type: "imageView", id: "i", path: "/work/a.png" } });
+    expect(events).toMatchObject([{ type: "item.updated", item: { title: "a.png" } }]);
+  });
+
+  it("shows what a spawned agent was asked and what it answered", () => {
+    const spawn = {
+      type: "collabAgentToolCall",
+      id: "spawn",
+      tool: "spawnAgent",
+      status: "completed",
+      prompt: "Check the tests.\nReport what fails.",
+      agentsStates: {
+        one: { status: "completed", message: "All pass" },
+        two: { status: "running", message: null },
+      },
+    };
+    expect(itemSnapshot(spawn, true)).toMatchObject({
+      toolName: "spawnAgent",
+      title: "Check the tests. Report what fails.",
+      inputPreview: "Check the tests.\nReport what fails.",
+      resultPreview: "All pass",
+    });
+    const wait = { ...spawn, tool: "wait", prompt: null, agentsStates: {} };
+    expect(itemSnapshot(wait, true)).toMatchObject({ title: "wait" });
+  });
+
+  it("shows what a review looks at and what it found", () => {
+    expect(
+      itemSnapshot({ type: "enteredReviewMode", id: "in", review: "current changes" }, true),
+    ).toMatchObject({ title: "Review of current changes" });
+    const found = itemSnapshot({ type: "exitedReviewMode", id: "out", review: "One bug" }, true);
+    expect(found).toMatchObject({ title: "Review finished", resultPreview: "One bug" });
+  });
+
   it("shows the text, images and error of an MCP call without their JSON envelope", () => {
     const call = { type: "mcpToolCall", id: "mcp", server: "github", tool: "get_issue" };
     const text = { type: "text", text: "Title: A bug\nBody" };

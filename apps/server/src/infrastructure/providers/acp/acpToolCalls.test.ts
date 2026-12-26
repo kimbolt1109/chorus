@@ -223,6 +223,26 @@ describe("toolCallItem", () => {
     });
   });
 
+  it.each([
+    ["read", { filePath: "/C:/lab/src/a.ts", offset: 5, limit: 2 }, "src\\a.ts lines 5-6"],
+    ["search", { pattern: "TODO", path: "C:\\lab\\src" }, "TODO in src"],
+    ["fetch", { url: "https://example.com" }, "https://example.com"],
+    ["read", {}, "grep"],
+    ["other", { path: "C:\\lab\\src" }, "grep"],
+  ])("titles a %s call %j with its target", (kind, rawInput, title) => {
+    const call = record({ kind, title: "grep", rawInput });
+    expect(toolCallItem(call, genericToolFacts(call), "C:\\lab")).toMatchObject({ title });
+  });
+
+  it("titles an MCP call with its first short argument, or as the agent does", () => {
+    const call = record({ title: "MCP Tool create_issue", rawInput: { title: "A bug" } });
+    const facts = { ...genericToolFacts(call), isMcp: true, toolName: "create_issue" };
+    expect(toolCallItem(call, facts)).toMatchObject({ title: "create_issue: A bug" });
+    expect(toolCallItem({ ...call, rawInput: {} }, facts)).toMatchObject({
+      title: "MCP Tool create_issue",
+    });
+  });
+
   it("previews the input and prefers the content text as the result", () => {
     const call = record({
       kind: "read",

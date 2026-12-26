@@ -17,6 +17,8 @@ export interface LedgerOptions {
   emit: (item: TurnItem) => void;
   newId: () => string;
   normalizeToolCall: (record: ToolCallRecord) => ToolCallFacts;
+  /** The session's folder; paths inside it are shown relative to it. */
+  cwd?: string | undefined;
   /** A `usage_update` marks the end of one model reply. */
   usageEndsReply: boolean;
   /** Called with the kinds of updates the ledger does not use. */
@@ -118,7 +120,7 @@ export class TurnLedger {
     if (!this.tools.has(update.toolCallId)) this.toolCalls += 1;
     const record = mergeToolCall(this.tools.get(update.toolCallId), update);
     this.tools.set(record.toolCallId, record);
-    this.publish(toolCallItem(record, this.options.normalizeToolCall(record)));
+    this.publish(toolCallItem(record, this.options.normalizeToolCall(record), this.options.cwd));
   }
 
   setPlan(entries: PlanEntry[]): void {
@@ -283,7 +285,7 @@ export interface ActiveTurn {
 
 export interface ActiveTurnOptions extends Pick<
   LedgerOptions,
-  "newId" | "normalizeToolCall" | "usageEndsReply" | "onIgnored"
+  "newId" | "normalizeToolCall" | "cwd" | "usageEndsReply" | "onIgnored"
 > {
   emitItem: (item: TurnItem) => void;
   idleMs: number;
@@ -297,6 +299,7 @@ export function createActiveTurn(options: ActiveTurnOptions): ActiveTurn {
     emit: options.emitItem,
     newId: options.newId,
     normalizeToolCall: options.normalizeToolCall,
+    cwd: options.cwd,
     usageEndsReply: options.usageEndsReply,
     onIgnored: options.onIgnored,
   });
