@@ -1,6 +1,7 @@
-import type { DevicePermissions } from "@chorus/core";
+import type { Device, DevicePermissions } from "@chorus/core";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RpcProvider } from "@/features/sync/RpcProvider";
@@ -14,46 +15,64 @@ const LAN = "http://192.168.1.20:4317/pair";
 const TAILSCALE = "http://100.84.12.7:4317/pair";
 const NOT_ENCRYPTED = /not encrypted.*shared or public Wi-Fi.*Tailscale/i;
 
+function Phone() {
+  const [remote, setRemote] = useState({ enabled: true, host: "0.0.0.0", port: 4317 });
+  return (
+    <PhoneSection
+      remote={remote}
+      savingRemote={false}
+      onSaveRemote={(next) => {
+        setRemote(next);
+        return Promise.resolve(null);
+      }}
+    />
+  );
+}
+
 function mountPhone() {
   const fixture = rpcFixture();
   render(
     <RpcProvider client={fixture.client}>
       <ToastProvider>
-        <PhoneSection
-          remote={{ enabled: true, host: "0.0.0.0", port: 4317 }}
-          savingRemote={false}
-          onSaveRemote={() => Promise.resolve(null)}
-        />
+        <Phone />
       </ToastProvider>
     </RpcProvider>,
   );
   act(() => fixture.socket().open());
 
-  /** Answers the newest request for a code the way the server does, and says what was asked. */
-  async function answerCode(urls: string[], code = "K7Q-4XM") {
-    const isCodeRequest = (frame: (typeof fixture.frames)[number]) =>
-      frame.t === "req" && frame.method === "devices.createPairingCode";
-    await waitFor(() => expect(fixture.frames.some(isCodeRequest)).toBe(true));
-    const request = fixture.frames.findLast(isCodeRequest);
-    if (request?.t !== "req") throw new Error("expected a pairing code request");
-    const { permissions } = request.params as { permissions: DevicePermissions };
+  /** Waits for a request nobody has answered yet, answers it and returns what was asked. */
+  const answered = new Set<number>();
+  async function answer(method: string, result: (params: unknown) => unknown): Promise<unknown> {
+    const open = () =>
+      fixture.frames.find(
+        (frame) => frame.t === "req" && frame.method === method && !answered.has(frame.id),
+      );
+    await waitFor(() => expect(open(), method).toBeDefined());
+    const request = open();
+    if (request?.t !== "req") throw new Error(`expected a ${method} request`);
+    answered.add(request.id);
     await act(async () => {
-      fixture.socket().receive({
-        t: "res",
-        id: request.id,
-        ok: true,
-        result: {
-          code,
-          expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
-          urls,
-          permissions,
-        },
-      });
+      fixture
+        .socket()
+        .receive({ t: "res", id: request.id, ok: true, result: result(request.params) });
     });
-    return permissions;
+    return request.params;
   }
 
-  return { ...fixture, answerCode, user: userEvent.setup() };
+  /** Answers a request for a code the way the server does, and says what access was asked for. */
+  async function answerCode(urls: string[], code = "K7Q-4XM") {
+    const params = await answer("devices.createPairingCode", (asked) => ({
+      code,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      urls,
+      permissions: (asked as { permissions: DevicePermissions }).permissions,
+    }));
+    return (params as { permissions: DevicePermissions }).permissions;
+  }
+
+  const answerDevices = (devices: Device[]) => answer("devices.list", () => devices);
+
+  return { ...fixture, answerCode, answerDevices, user: userEvent.setup() };
 }
 
 describe("PhoneSection", () => {
@@ -133,6 +152,69 @@ describe("PhoneSection", () => {
       expect(within(pair).queryByText("AAA-AAA")).toBeNull();
       expect(within(pair).getByRole("button", { name: "View only", pressed: true })).toBeTruthy();
       expect(within(pair).getByText(NOT_ENCRYPTED).textContent).not.toMatch(/run commands/);
+    } finally {
+      client.close();
+    }
+  });
+
+  it("makes the first code view only when the owner picks that before it", async () => {
+    const { user, answerCode, client } = mountPhone();
+    try {
+      const pair = screen.getByRole("group", { name: "Pair a device" });
+      await user.click(within(pair).getByRole("button", { name: "View only" }));
+      await user.click(within(pair).getByRole("button", { name: "New pairing code" }));
+      expect(await answerCode([LAN])).toEqual({ filesystemWrite: false });
+      expect(within(pair).getByRole("button", { name: "View only", pressed: true })).toBeTruthy();
+    } finally {
+      client.close();
+    }
+  });
+
+  it("stays view only for the next code, also after phone access was off", async () => {
+    const { user, answerCode, client } = mountPhone();
+    try {
+      const pair = screen.getByRole("group", { name: "Pair a device" });
+      await user.click(within(pair).getByRole("button", { name: "New pairing code" }));
+      await answerCode([LAN], "AAA-AAA");
+      await user.click(within(pair).getByRole("button", { name: "View only" }));
+      await answerCode([LAN], "BBB-BBB");
+
+      await user.click(within(pair).getByRole("button", { name: "New pairing code" }));
+      expect(await answerCode([LAN], "CCC-CCC")).toEqual({ filesystemWrite: false });
+
+      await user.click(within(pair).getByRole("button", { name: "Turn off phone access" }));
+      await user.click(within(pair).getByRole("button", { name: "Connect a phone" }));
+      expect(await answerCode([LAN], "DDD-DDD")).toEqual({ filesystemWrite: false });
+    } finally {
+      client.close();
+    }
+  });
+
+  it("shows a phone that paired before the switch with the access it kept", async () => {
+    const { user, answerCode, answerDevices, client } = mountPhone();
+    try {
+      await answerDevices([]);
+      await user.click(screen.getByRole("button", { name: "New pairing code" }));
+      await answerCode([LAN], "AAA-AAA");
+      await answerDevices([]);
+
+      const pair = screen.getByRole("group", { name: "Pair a device" });
+      await user.click(within(pair).getByRole("button", { name: "View only" }));
+      await answerCode([LAN], "BBB-BBB");
+      await answerDevices([
+        {
+          id: "dev-1",
+          name: "Pixel 9",
+          createdAt: "2026-12-27T00:00:00.000Z",
+          lastSeenAt: null,
+          permissions: { filesystemWrite: true },
+        },
+      ]);
+
+      expect(screen.getByText("Pixel 9")).toBeTruthy();
+      const canEditFiles = screen.getByRole("switch", { name: /Can edit files/ });
+      expect(canEditFiles.getAttribute("aria-checked")).toBe("true");
+      expect(within(pair).getByText(/already paired keeps its access/)).toBeTruthy();
     } finally {
       client.close();
     }

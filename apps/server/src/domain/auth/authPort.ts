@@ -35,7 +35,10 @@ export interface AuthServicePort {
   getDevicePermissions(deviceId: string | null): DevicePermissions;
   updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device;
   onDeviceRevoked(listener: (deviceId: string) => void): () => void;
-  /** The device that redeems the code gets `permissions`; without them it may write. */
+  /**
+   * The device that redeems the code gets `permissions`; without them it may write. A new code ends
+   * the one before it. A device that has already paired keeps the access it has.
+   */
   createPairingCode(permissions?: DevicePermissions): PairingCodeResult;
   redeemPairingCode(code: string, deviceName: string): PairedDeviceToken;
   listDevices(): Device[];

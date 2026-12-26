@@ -203,7 +203,7 @@ export function PhoneSection({
         </div>
       </div>
 
-      <PairedDevices />
+      <PairedDevices pairingCode={code?.code ?? null} />
 
       <div>
         <button

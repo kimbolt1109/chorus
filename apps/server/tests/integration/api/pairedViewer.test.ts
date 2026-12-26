@@ -264,16 +264,20 @@ describe("a paired device without write access, against the real app", () => {
   });
 
   it("cannot run commands from its first call on, when its code was made to view only", async () => {
+    const redeem = (code: string) =>
+      fetch(`${baseUrl}/api/pair`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, deviceName: "Guest phone" }),
+      });
+    const replaced = await host.call("devices.createPairingCode", {});
     const { code, permissions } = await host.call("devices.createPairingCode", {
       permissions: { filesystemWrite: false },
     });
     expect(permissions).toEqual({ filesystemWrite: false });
-    const response = await fetch(`${baseUrl}/api/pair`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code, deviceName: "Guest phone" }),
-    });
-    const { token } = (await response.json()) as { token: string };
+    // The phone may have scanned the code that was on screen before the owner chose view only.
+    expect((await redeem(replaced.code)).status).toBe(400);
+    const { token } = (await (await redeem(code)).json()) as { token: string };
     const guest = new RpcSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
     sockets.push(guest);
     await guest.ready();

@@ -51,6 +51,7 @@ export interface AuthServiceDeps {
 }
 
 interface PendingCode {
+  normalized: string;
   expiresAtMs: number;
   permissions: DevicePermissions;
 }
@@ -59,7 +60,8 @@ export class AuthService implements AuthServicePort {
   readonly sessionToken: string;
   private readonly codeTtlMs: number;
   private readonly lastSeenThrottleMs: number;
-  private readonly pendingCodes = new Map<string, PendingCode>();
+  /** Only the newest code works, so switching a code to view only also limits who scanned the old one. */
+  private pendingCode: PendingCode | null = null;
   private readonly revocationListeners = new Set<(deviceId: string) => void>();
 
   constructor(private readonly deps: AuthServiceDeps) {
@@ -129,12 +131,9 @@ export class AuthService implements AuthServicePort {
   }
 
   createPairingCode(permissions: DevicePermissions = { filesystemWrite: true }): PairingCodeResult {
-    const nowMs = parseTimestamp(this.deps.clock());
-    this.pruneExpiredCodes(nowMs);
-
-    const normalized = this.mintUniqueCode();
-    const expiresAtMs = nowMs + this.codeTtlMs;
-    this.pendingCodes.set(normalized, { expiresAtMs, permissions });
+    const normalized = generateCode();
+    const expiresAtMs = parseTimestamp(this.deps.clock()) + this.codeTtlMs;
+    this.pendingCode = { normalized, expiresAtMs, permissions };
 
     return {
       code: `${normalized.slice(0, 3)}-${normalized.slice(3)}`,
@@ -155,16 +154,11 @@ export class AuthService implements AuthServicePort {
 
     const now = this.deps.clock();
     const nowMs = parseTimestamp(now);
-    const normalized = normalizeCode(code);
-    if (normalized.length === 0) {
+    const entry = this.pendingCode;
+    if (entry === null || !constantTimeStringEqual(normalizeCode(code), entry.normalized)) {
       throw new ValidationError("Invalid or expired pairing code");
     }
-
-    const entry = this.pendingCodes.get(normalized);
-    if (entry === undefined) {
-      throw new ValidationError("Invalid or expired pairing code");
-    }
-    this.pendingCodes.delete(normalized);
+    this.pendingCode = null;
     if (entry.expiresAtMs <= nowMs) {
       throw new ValidationError("Invalid or expired pairing code");
     }
@@ -225,20 +219,6 @@ export class AuthService implements AuthServicePort {
       });
       if (changed) tx.setValue(DEVICES_KEY, updated);
     });
-  }
-
-  private mintUniqueCode(): string {
-    for (let attempt = 0; attempt < 32; attempt += 1) {
-      const candidate = generateCode();
-      if (!this.pendingCodes.has(candidate)) return candidate;
-    }
-    return generateCode();
-  }
-
-  private pruneExpiredCodes(nowMs: number): void {
-    for (const [code, entry] of this.pendingCodes) {
-      if (entry.expiresAtMs <= nowMs) this.pendingCodes.delete(code);
-    }
   }
 }
 

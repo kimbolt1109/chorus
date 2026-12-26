@@ -87,6 +87,10 @@ export function PairingCodeCard({
           )}
         </div>
         <PhoneAccessChoice canEdit={canEdit} disabled={busy} onChange={onNewCode} />
+        <p className="setting__help">
+          Changing this makes a new code and ends this one. A phone that has already paired keeps
+          its access; change that under Paired devices.
+        </p>
         {isLoopbackUrl(url) && (
           <div className="notice notice--warning" role="status">
             <Icon name="alert-triangle" />
