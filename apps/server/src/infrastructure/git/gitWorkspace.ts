@@ -54,7 +54,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     commitAll: (cwd, message) => commitAll(git, cwd, message),
     merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),
     abortMerge: (cwd) => abortMerge(git, cwd),
-    resetWorktreeClean: (cwd) => resetWorktreeClean(git, cwd),
+    resetWorktreeClean: (cwd, to) => resetWorktreeClean(git, cwd, to),
     branches: (cwd) => listBranches(git, cwd),
     push: (cwd) => pushCurrentBranch(git, cwd),
     canOpenPullRequest: (cwd) => github.canOpenPullRequest(cwd),

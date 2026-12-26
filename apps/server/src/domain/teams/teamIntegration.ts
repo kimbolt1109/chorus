@@ -9,16 +9,17 @@ import {
   type TeamTask,
 } from "@chorus/core";
 
-import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { runFixerTurn } from "./fixerTurn.js";
 import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldTestChanges.js";
+import { HelperTurns, type TurnStarts } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
 import { IntegrationCheck } from "./integrationCheck.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
-import { buildFixerPrompt, buildResolverPrompt, type CheckOutput } from "./teamPrompts.js";
+import { buildResolverPrompt, type CheckOutput } from "./teamPrompts.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   checkRunner: CheckCommandRunner;
@@ -26,6 +27,8 @@ export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   onNotice?: (runId: string, text: string) => void;
   /** Records why a run now waits for the owner: a helper weakened its tests. */
   onHeld?: (runId: string, reason: string) => void;
+  /** Where the start of a helper's turn is noted, so that a restart can undo it. */
+  turnStarts?: TurnStarts;
   /** Maximum fixer attempts when integration checks fail. Defaults to 2. */
   maxFixerAttempts?: number;
   logger?: Logger;
@@ -46,11 +49,18 @@ export class TeamIntegration {
   private readonly logger: Logger;
   private readonly pendingWorktrees = new Map<string, Promise<string>>();
   private readonly checked: IntegrationCheck;
+  private readonly turns: HelperTurns;
 
   constructor(private readonly deps: TeamIntegrationDeps) {
     this.maxFixerAttempts = deps.maxFixerAttempts ?? DEFAULT_MAX_FIXER_ATTEMPTS;
     this.logger = deps.logger ?? getLogger("teams.integration");
     this.checked = new IntegrationCheck({ ...deps, logger: this.logger });
+    this.turns = new HelperTurns({
+      ...deps,
+      starts: deps.turnStarts,
+      integrationPath: (runId) => this.integrationPath(runId),
+      ensureFolder: (run, projectPath) => this.ensureIntegrationWorktree(run, projectPath),
+    });
   }
 
   integrationPath(runId: string): string {
@@ -92,6 +102,7 @@ export class TeamIntegration {
 
   async abortDanglingMerge(run: TeamRun, projectPath: string): Promise<void> {
     if (run.integrationBranch === null) return;
+    await this.turns.discard(run, projectPath);
     const existing = await this.deps.git.listWorktrees(projectPath);
     const match = existing.find((wt) => wt.branch === run.integrationBranch);
     if (match !== undefined) await this.safeAbortMerge(match.path);
@@ -110,6 +121,7 @@ export class TeamIntegration {
       return { ok: false, reason: `Team run "${run.id}" has no integration branch`, conflicts: [] };
     }
 
+    await this.turns.discard(run, project.path);
     const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
     // The commit the reviewers judged; the branch may have moved since.
     const merged = await this.deps.git.merge(
@@ -147,6 +159,8 @@ export class TeamIntegration {
     const merge = () => this.mergeTaskBranch(run, project, task, signal);
     const command = integrationCommand(run, project);
     if (command === null || task.branch === null || run.integrationBranch === null) return merge();
+    // Before the merge's starting point is noted.
+    await this.turns.discard(run, project.path);
     const cwd = await this.ensureIntegrationWorktree(run, project.path);
     const taskId = task.planned.id;
     return this.checked.checkMerge({ run, project, taskId, cwd, command, checks, signal }, merge);
@@ -158,6 +172,7 @@ export class TeamIntegration {
     tasks: readonly TeamTask[],
     signal?: AbortSignal,
   ): Promise<CheckOutput | null> {
+    await this.turns.discard(run, project.path);
     const command = integrationCommand(run, project);
     if (command === null) return null;
 
@@ -176,47 +191,25 @@ export class TeamIntegration {
         run.id,
         `Integration check \`${command}\` failed (exit ${result.exitCode ?? "unknown"}). Spawning fixer attempt ${attempt}/${this.maxFixerAttempts}.`,
       );
-      const before = (await this.deps.git.headCommit(worktreePath)) ?? "HEAD";
-      const { outcome, author } = await runIntegrationAgent(this.deps, {
-        run,
-        project,
-        taskId: null,
-        role: "fixer",
-        title: `Integration fixer #${attempt}`,
-        worktreePath,
-        prefs: [...run.options.routing.hard, ...run.options.routing.medium, run.options.conductor],
-        prompt: buildFixerPrompt({
-          goal: run.goal,
+      const { finished, held } = await runFixerTurn(
+        { ...this.deps, turns: this.turns, holdTestChanges: (c) => this.holdTestChanges(c) },
+        {
+          run,
+          project,
           tasks,
-          checkOutput: { command: result.command, passed: false, tail: result.tail },
-          exitCode: result.exitCode,
+          failed: result,
           attempt,
           maxAttempts: this.maxFixerAttempts,
-        }),
-        signal,
-      });
+          cwd: worktreePath,
+          signal,
+        },
+      );
       if (isSignalAborted(signal)) break;
-      const held = await this.holdTestChanges({
-        run,
-        project,
-        task: null,
-        helper: "fixer",
-        author,
-        cwd: worktreePath,
-        from: before,
-        signal,
-      });
-      if (outcome.status === "completed") {
-        await commitIfDirty(
-          this.deps.git,
-          worktreePath,
-          `team(${run.id}): integration fix attempt ${attempt}`,
-        );
-      }
       await held?.secondOpinion();
-      if (outcome.status !== "completed" || isSignalAborted(signal)) break;
+      if (isSignalAborted(signal)) break;
+      // A fixer that did not finish changed nothing, but the failure may not come back.
       result = await check();
-      if (result.passed) break;
+      if (!finished || result.passed) break;
     }
 
     return { command: result.command, passed: result.passed, tail: result.tail };
@@ -307,8 +300,18 @@ export class TeamIntegration {
       `Merge conflict on task "${task.planned.id}" (${conflicts.join(", ")}). Spawning resolver.`,
     );
     const beforeSnapshots = await snapshotConflictedFiles(worktreePath, conflicts);
+    // A resolve that fails takes its change with it, and then the merge.
+    const giveUp = async (reason: string, left: string[]): Promise<MergeTaskOutcome> => {
+      try {
+        await this.turns.discard(run, project.path);
+      } finally {
+        await this.safeAbortMerge(worktreePath);
+      }
+      return { ok: false, reason, conflicts: left };
+    };
     try {
       const beforeResolve = await this.deps.git.snapshot(worktreePath);
+      await this.turns.begin(run.id, worktreePath);
       const { outcome, author } = await runIntegrationAgent(this.deps, {
         run,
         project,
@@ -331,12 +334,8 @@ export class TeamIntegration {
         signal: input.signal,
       });
       if (outcome.status !== "completed") {
-        await this.safeAbortMerge(worktreePath);
-        return {
-          ok: false,
-          reason: `Conflict resolver ${outcome.status}: ${outcome.failure?.message ?? conflicts.join(", ")}`,
-          conflicts,
-        };
+        const why = outcome.failure?.message ?? conflicts.join(", ");
+        return await giveUp(`Conflict resolver ${outcome.status}: ${why}`, conflicts);
       }
       const remaining = await findUnresolvedConflicts(
         worktreePath,
@@ -345,12 +344,8 @@ export class TeamIntegration {
         beforeSnapshots,
       );
       if (remaining.length > 0) {
-        await this.safeAbortMerge(worktreePath);
-        return {
-          ok: false,
-          reason: `Merge conflicts remained unresolved in: ${remaining.join(", ")}`,
-          conflicts: remaining,
-        };
+        const reason = `Merge conflicts remained unresolved in: ${remaining.join(", ")}`;
+        return await giveUp(reason, remaining);
       }
       const held = await this.holdTestChanges({
         run,
@@ -366,16 +361,12 @@ export class TeamIntegration {
         worktreePath,
         `team(${run.id}): resolve merge for ${task.planned.id}`,
       );
+      this.turns.keep(run.id);
       if (held === null) return { ok: true, commit };
       await held.secondOpinion();
       return { ok: true, commit, held: held.reason };
     } catch (error) {
-      await this.safeAbortMerge(worktreePath);
-      return {
-        ok: false,
-        reason: `Conflict resolution failed: ${describeError(error)}`,
-        conflicts,
-      };
+      return giveUp(`Conflict resolution failed: ${describeError(error)}`, conflicts);
     }
   }
 
@@ -396,15 +387,6 @@ export class TeamIntegration {
 function integrationCommand(run: TeamRun, project: Project): string | null {
   const command = (run.options.checkCommand ?? project.checkCommand ?? "").trim();
   return command === "" ? null : command;
-}
-
-async function commitIfDirty(git: WorkspaceGit, cwd: string, message: string): Promise<void> {
-  try {
-    await git.commitAll(cwd, message);
-  } catch (error) {
-    if (error instanceof ConflictError) return;
-    throw error;
-  }
 }
 
 function normalizeComparePath(filePath: string): string {

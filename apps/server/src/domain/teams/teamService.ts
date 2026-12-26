@@ -20,6 +20,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { canResumeReview, keepFailedWork, type FailedWorkDeps } from "./failedWork.js";
+import { turnStartsOn } from "./helperTurns.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
@@ -123,6 +124,7 @@ export class TeamService implements TeamServicePort {
         return { mcpServers, revoke: () => deps.bridge.revokeToken(token) };
       },
       onNotice: (runId, text) => this.persistence.postSystem(runId, text),
+      turnStarts: turnStartsOn(this.persistence),
       onHeld: (runId, reason) => {
         this.persistence.updateRun(runId, (run) => ({
           ...run,

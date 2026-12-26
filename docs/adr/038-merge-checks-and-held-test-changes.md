@@ -18,9 +18,16 @@ so it could turn a run green by deleting a test.
 - **The same files are not checked twice in the integration folder.** The final check reuses the last
   merge's result. A run in a task folder is not reused: that folder can hold installed dependencies
   and other ignored files that a tree id does not see. After an agent's turn the check always runs.
-- **A deleted test file or an added skip marker in a resolver's or fixer's change holds the run.** It
-  stops at the final approval gate even when it asks for none, the summary lists what was weakened,
-  and one reviewer from another provider reads the change.
+- **A deleted test file, a test taken out of a file that stays, or an added skip marker in a
+  resolver's or fixer's change holds the run.** It stops at the final approval gate even when it asks
+  for none, the summary lists what was weakened, and one reviewer from another provider reads the
+  change. A renamed test, or one moved unchanged to where a runner still looks, does not count.
+- **A helper's change stays only once it was examined.** The commit the turn started from is noted on
+  the run. A turn that fails, is cancelled or is cut off by a restart is undone before anything else
+  is merged or checked: its commits and files are copied to a checkpoint, then the integration
+  branch goes back. Only Uriel's own integration folder is ever reset.
+- **A fixer that does not finish gets one more run of the check,** so a failure that does not come
+  back does not fail the run.
 - **Approval is the final gate, not a task escalation.** An escalated task can only be retried or
   skipped, and neither means "I accept this". The task whose merge the resolver made is marked, and
   is merged on the integration branch only; nothing reaches the owner's branch without approval.
@@ -30,5 +37,6 @@ so it could turn a run green by deleting a test.
 - A run with N merges runs the check about N times where it ran it once. `checkBeforeReview: false`
   does not turn this off; it is about reviews.
 - A server restart during a merge check loses that merge's verdict. The final check still runs.
-- Detection reads file names and added lines. A test emptied in place, or excluded by configuration,
-  is not seen.
+- Detection reads file names and the lines of the patch, not the language. A test emptied in place,
+  excluded by configuration, or removed in a form the line patterns do not know is not seen.
+- A resolver that commits the merge itself loses that commit with the failed merge.

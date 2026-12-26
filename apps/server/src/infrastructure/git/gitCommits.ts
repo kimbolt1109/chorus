@@ -129,11 +129,32 @@ export async function abortMerge(git: ToolRunner, cwd: string): Promise<void> {
   await git.run(["merge", "--abort"], { cwd });
 }
 
-export async function resetWorktreeClean(git: ToolRunner, cwd: string): Promise<void> {
-  if ((await headCommit(git, cwd)) !== null) {
+export async function resetWorktreeClean(
+  git: ToolRunner,
+  cwd: string,
+  to?: { branch: string; commit: string },
+): Promise<void> {
+  if (to !== undefined) await moveBack(git, cwd, to);
+  else if ((await headCommit(git, cwd)) !== null) {
     await git.run(["reset", "--hard", "HEAD"], { cwd });
   }
   await git.run(["clean", "-fd"], { cwd });
+}
+
+/** The branch named is the one reset, even when the folder was left on another. */
+async function moveBack(
+  git: ToolRunner,
+  cwd: string,
+  { branch, commit }: { branch: string; commit: string },
+): Promise<void> {
+  if (branch.startsWith("-") || commit.startsWith("-")) {
+    throw new ValidationError(`Cannot put "${branch}" back on "${commit}"`);
+  }
+  const head = await git.run(["symbolic-ref", "--quiet", "HEAD"], { cwd, okCodes: "any" });
+  if (head.stdout.trim() !== `refs/heads/${branch}`) {
+    await git.run(["checkout", "--force", branch, "--"], { cwd });
+  }
+  await git.run(["reset", "--hard", commit, "--"], { cwd });
 }
 
 async function isMergeInProgress(git: ToolRunner, cwd: string): Promise<boolean> {

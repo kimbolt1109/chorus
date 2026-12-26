@@ -221,6 +221,11 @@ export const TeamRunSchema = z.object({
   integrationBranch: z.string().nullable(),
   /** Conductor's final summary for the approval gate. */
   summary: z.string().nullable(),
+  /**
+   * The integration commit a resolver or fixer started from. Cleared once its change is examined;
+   * found set, what the turn left is thrown away.
+   */
+  unexaminedFrom: z.string().optional(),
   /** Why this run's result waits for the owner even when it asks for no final approval. */
   heldForOwner: z.array(z.string()).optional(),
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */
