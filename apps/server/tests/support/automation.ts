@@ -30,16 +30,16 @@ export interface AutomationRig {
   turns: string[];
   /** Makes a store write throw as a locked database does, until it returns false again. */
   failWrite: (method: string, payload: { id?: string }) => boolean;
-  /** How the next agent step of a workflow ends. */
-  turnOutcome: Pick<TeamTurnOutcome, "status" | "failure">;
+  /** How the next agent step of a workflow ends; null keeps it running until it is interrupted. */
+  turnOutcome: Pick<TeamTurnOutcome, "status" | "failure"> | null;
   /** What the next command step of a workflow returns. */
   commandResult: Partial<CheckRunResult>;
   /** Moves a scheduled run on, as the thread service does. */
   setRun: (runId: string, status: RunStatus, patch?: Partial<Run>) => void;
   /** Lets the timers run for this many minutes, with every promise they start. */
   pass: (minutes: number) => Promise<void>;
-  /** New services on the same database, as after a restart of the server. */
-  restart: () => void;
+  /** Stops both services and makes new ones on the same database, as a restart does. */
+  restart: () => Promise<void>;
 }
 
 export interface AutomationRigOptions {
@@ -76,6 +76,7 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
       streams.unitOfWork.run((tx) => fn(failingWriter(tx, (...call) => rig.failWrite(...call)))),
   } as UnitOfWork;
 
+  const endTurn = new Map<string, () => void>();
   const threads = {
     create: async (params: { projectId: string | null }) => {
       const thread = aThread({ id: `thread-${newId()}`, projectId: params.projectId });
@@ -99,10 +100,16 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
       );
       return { runId };
     },
-    interrupt: async () => ({ ok: true as const }),
+    interrupt: async ({ threadId }: { threadId: string }) => {
+      endTurn.get(threadId)?.();
+      return { ok: true as const };
+    },
     runTeamTurn: async (threadId: string): Promise<TeamTurnOutcome> => {
       rig.turns.push(threadId);
-      return { runId: "turn", finalText: "ok", tokens: null, ...rig.turnOutcome };
+      const ended = { runId: "turn", finalText: "ok", tokens: null };
+      if (rig.turnOutcome !== null) return { ...ended, ...rig.turnOutcome };
+      await new Promise<void>((resolve) => endTurn.set(threadId, resolve));
+      return { ...ended, status: "interrupted", failure: null };
     },
   } as unknown as ThreadServicePort;
 
@@ -151,7 +158,9 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
     pass: async (minutes) => {
       await vi.advanceTimersByTimeAsync(minutes * 60_000);
     },
-    restart() {
+    async restart() {
+      await rig.schedules.shutdown();
+      await rig.workflows.shutdown();
       Object.assign(rig, services());
     },
   };

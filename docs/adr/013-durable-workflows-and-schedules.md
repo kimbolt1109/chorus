@@ -4,7 +4,7 @@ Date 2026-12-07
 
 Status accepted
 
-Amended 2026-12-08 (hardening review; see "Hardening")
+Amended 2026-12-08 (hardening review; see "Hardening"), 2026-12-26 (see "Unattended timers")
 
 ## Context
 
@@ -126,6 +126,22 @@ differ, this section is current.
 - **Migration 4 adds `human_questions_by_run`** on `(workflow_run_id, status, created_at)` for
   per-run question lookups. The database is at `user_version` 4: the base schema, this feature, the
   usage records, and that index.
+
+## Unattended timers (2026-12-26)
+
+A review of long nights without a person at the desk changed these points. Where this section and
+the ones above differ, this section is current.
+
+- **A workflow keeps at most one timed run waiting.** While a run that an interval or daily slot
+  queued has not started, later slots only move `nextRunAt`, and the log says so once. A paused run
+  or an unanswered approval used to collect one queued run per slot, and all of them ran when it
+  ended. Runs a person or a webhook asked for still queue one by one. Turning a workflow off
+  cancels its waiting timed run. A start keeps the oldest waiting timed run of each workflow and
+  cancels the rest, so a pile from an earlier version goes away.
+- **A failure stays with its own workflow, schedule or step.** Each one a tick or a start handles is
+  tried on its own; an error is logged and the next one follows. A workflow's run and its next time
+  are stored in one transaction, so a refused write leaves the slot for the next tick. A retry the
+  database refused is tried again after 15 seconds.
 
 ## Consequences
 
