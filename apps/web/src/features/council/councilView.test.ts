@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { createDemoData } from "@/features/demo/demoData";
 import { demoCouncilCall } from "@/features/demo/demoCouncil";
 
+import { earlierRoundFixture } from "./council.fixtures";
 import {
+  asDecided,
   councilTitle,
   critiqueView,
   decisionChips,
@@ -12,6 +14,7 @@ import {
   formatDuration,
   latestAnswers,
   latestCritiques,
+  latestVerification,
   leadingLabel,
   modelLabel,
   prettyModel,
@@ -251,5 +254,38 @@ describe("while the council works", () => {
 
   it("has nothing to say once it has decided", () => {
     expect(waitingNote(demoCouncil("wal"), shell.providers)).toBeNull();
+  });
+});
+
+describe("a council decided on an earlier round", () => {
+  it("reports the verification of the round the chair read", () => {
+    const chips = decisionChips(earlierRoundFixture());
+    expect(chips?.verification?.text).toBe("Not verified, 90 of 100");
+    expect(chips?.agreement.text).toBe("Majority, 2 of 3");
+  });
+
+  it("reads the answers and rankings of that round", () => {
+    const council = asDecided(earlierRoundFixture());
+    expect(latestAnswers(council).map((answer) => answer.round)).toEqual([1, 1, 1]);
+    expect(rankSummary("B", latestCritiques(council))).toBe("Ranked first by 2");
+    expect(latestVerification(council)?.round).toBe(1);
+  });
+
+  it("claims no verification when the round it decided on was never checked", () => {
+    const council = earlierRoundFixture();
+    const { decision } = council;
+    if (decision === null) throw new Error("No decision");
+    const unchecked = {
+      ...council,
+      decision: { ...decision, round: 2 },
+      verifications: council.verifications.slice(0, 1),
+    };
+    expect(decisionChips(unchecked)?.verification).toBeNull();
+  });
+
+  it("stays on the latest round while a follow-up runs", () => {
+    const running = { ...earlierRoundFixture(), status: "answering" as const };
+    expect(asDecided(running)).toBe(running);
+    expect(decisionChips(running)?.verification?.text).toBe("Not verified, 40 of 100");
   });
 });

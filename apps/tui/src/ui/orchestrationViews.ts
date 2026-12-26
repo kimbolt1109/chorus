@@ -147,10 +147,15 @@ export function renderCouncilView(state: TuiState, options: ViewRenderOptions = 
     const ranking = rankCouncilVoices(council);
     if (ranking.length > 0) lines.push(`Cross-Check Ranking: ${ranking.join(" > ")}`);
 
-    const latestVerify = council.verifications[council.verifications.length - 1];
-    if (latestVerify !== undefined) {
+    // A decided council shows the verdict on the round its chair read, not on a later one.
+    const decidedRound = council.status === "decided" ? council.decision?.round : undefined;
+    const verdict =
+      decidedRound === undefined
+        ? council.verifications.at(-1)
+        : council.verifications.find((entry) => entry.round === decidedRound);
+    if (verdict !== undefined) {
       lines.push(
-        `Verifier: ${latestVerify.block.passed ? "PASS" : "FAIL"} (${latestVerify.block.score}/100)`,
+        `Verifier: ${verdict.block.passed ? "PASS" : "FAIL"} (${verdict.block.score}/100)`,
       );
     }
 

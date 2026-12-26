@@ -24,6 +24,38 @@ export function councilFixture(id: "wal" | "wal-live", key: object = {}): Counci
   return result.council;
 }
 
+/**
+ * The demo council after a second round that scored worse than the first, so that the chair
+ * decided on round 1. `passed` is what the verifier said of that first round.
+ */
+export function earlierRoundFixture({ passed = false } = {}): Council {
+  const council = councilFixture("wal");
+  const [verdict] = council.verifications;
+  const { decision } = council;
+  if (verdict === undefined || decision === null) throw new Error("The demo council is undecided");
+  const secondAnswers = council.answers.map((answer) => ({
+    ...answer,
+    round: 2,
+    block: { ...answer.block, position: `Second draft of ${answer.label}` },
+  }));
+  const secondCritiques = council.critiques.map((critique) => ({
+    ...critique,
+    round: 2,
+    block: { ...critique.block, ranking: [...critique.block.ranking].reverse() },
+  }));
+  return {
+    ...council,
+    round: 2,
+    answers: [...council.answers, ...secondAnswers],
+    critiques: [...council.critiques, ...secondCritiques],
+    verifications: [
+      { ...verdict, round: 1, block: { ...verdict.block, passed, score: 90 } },
+      { ...verdict, round: 2, block: { ...verdict.block, passed: false, score: 40 } },
+    ],
+    decision: { ...decision, round: 1 },
+  };
+}
+
 export function cancelledFixture(): Council {
   const key = {};
   demoCouncilCall("councils.cancel", { councilId: "wal-live" }, key);

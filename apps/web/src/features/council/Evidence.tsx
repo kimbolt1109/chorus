@@ -1,6 +1,7 @@
 import type { Council, ProviderEntry } from "@chorus/core";
 
 import {
+  asDecided,
   confidenceLabel,
   critiqueView,
   latestAnswers,
@@ -23,10 +24,11 @@ export function Answers({
   council: Council;
   providers: readonly ProviderEntry[];
 }) {
-  const answers = latestAnswers(council);
+  const read = asDecided(council);
+  const answers = latestAnswers(read);
   if (answers.length === 0) return null;
-  const critiques = latestCritiques(council);
-  const verification = latestVerification(council);
+  const critiques = latestCritiques(read);
+  const verification = latestVerification(read);
   return (
     <section className="council-section" aria-labelledby="council-answers-h">
       <h2 className="council-section__head" id="council-answers-h">

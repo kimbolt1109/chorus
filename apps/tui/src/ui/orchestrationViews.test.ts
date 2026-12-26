@@ -229,6 +229,66 @@ describe("orchestrationViews", () => {
     expect(out).toContain(renderDotSpriteInline("opencode", "done"));
   });
 
+  it("gives the verifier's verdict on the round the chair decided on", () => {
+    const at = "2026-12-09T00:00:00.000Z";
+    const verdict = (round: number, score: number) => ({
+      seatId: "s-v",
+      round,
+      rawText: "...",
+      block: { passed: false, winningLabel: "A", score, checks: [], requiredFixes: [] },
+      at,
+    });
+    const decision = {
+      seatId: "s-chair",
+      round: 1,
+      rawText: "...",
+      block: {
+        recommendation: "Enable WAL",
+        reasons: [],
+        agreement: "majority" as const,
+        dissent: [],
+        confidence: "medium" as const,
+        openQuestions: [],
+        nextSteps: [],
+      },
+      fallbackChair: false,
+      at,
+    };
+    const council: Council = {
+      id: "c-2",
+      projectId: null,
+      groupId: null,
+      question: "WAL?",
+      context: null,
+      format: "fugu",
+      status: "decided",
+      round: 2,
+      maxVerificationRounds: 2,
+      seats: [],
+      plan: null,
+      answers: [],
+      critiques: [],
+      verifications: [verdict(1, 90), verdict(2, 40)],
+      decision,
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const verifierLine = (shown: Council) =>
+      stripAnsi(renderCouncilView({ ...sampleState(), council: shown }, { noColor: true }))
+        .split("\n")
+        .find((line) => line.includes("Verifier:"));
+
+    expect(verifierLine(council)).toContain("FAIL (90/100)");
+    expect(verifierLine({ ...council, status: "answering" })).toContain("FAIL (40/100)");
+    const unchecked = {
+      ...council,
+      decision: { ...decision, round: 2 },
+      verifications: [verdict(1, 90)],
+    };
+    expect(verifierLine(unchecked)).toBeUndefined();
+  });
+
   it("says GrokBot is off instead of listing layers when the server reports it off", () => {
     const base = sampleState();
     const off: OrchestrationTopologySnapshot = {

@@ -228,6 +228,22 @@ export function latestVerification(council: Council): CouncilVerificationRecord 
   );
 }
 
+/**
+ * A decided council as its chair read it: the records of the round it decided on, which need not
+ * be the latest one. A council still working, a follow-up included, is read as it stands.
+ */
+export function asDecided(council: Council): Council {
+  const round = council.status === "decided" ? council.decision?.round : undefined;
+  if (round === undefined) return council;
+  return {
+    ...council,
+    answers: council.answers.filter((answer) => answer.round <= round),
+    critiques: council.critiques.filter((critique) => critique.round <= round),
+    // Only that round's own verdict: one nobody could check has none.
+    verifications: council.verifications.filter((verification) => verification.round === round),
+  };
+}
+
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 
 function ordinal(index: number): string {
@@ -334,10 +350,11 @@ export function decisionChips(council: Council): DecisionChips | null {
   const record = council.decision;
   if (record === null) return null;
   const { agreement, dissent, confidence } = record.block;
-  const answered = latestAnswers(council).length;
+  const read = asDecided(council);
+  const answered = latestAnswers(read).length;
   const dissenters = new Set(dissent.map((entry) => entry.label)).size;
   const agreed = Math.max(1, answered - dissenters);
-  const verification = latestVerification(council);
+  const verification = latestVerification(read);
   return {
     agreement:
       agreement === "unanimous"
