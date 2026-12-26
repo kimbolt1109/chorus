@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs";
 import { sep } from "node:path";
 
-import type { Project, RpcResult, Thread } from "@chorus/core";
+import { ConflictError, type Project, type RpcResult, type Thread } from "@chorus/core";
 
 import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { DeletedWorktrees } from "./deletedWorktrees.js";
 import { listAllRunsAscending } from "./threadRecovery.js";
 import { isWorktreesChild, worktreePathKey } from "./threadWorkspace.js";
 
@@ -24,12 +25,22 @@ export interface ThreadLeftoversDeps {
 
 /** Removes what a deleted thread would leave behind outside the database. */
 export class ThreadLeftovers {
-  constructor(private readonly deps: ThreadLeftoversDeps) {}
+  private readonly deleted: DeletedWorktrees;
+
+  constructor(private readonly deps: ThreadLeftoversDeps) {
+    this.deleted = new DeletedWorktrees(deps.worktreesDir, deps.logger);
+  }
+
+  /** Call at startup: goes on with the files of removed worktrees that the last server left. */
+  resume(): void {
+    void this.deleted.deleteLeftBehind();
+  }
 
   /**
    * Call before the thread is deleted, and the result once it is gone. That deletes the uploads only
    * it used, its checkpoints and its worktree, and answers the worktree that had to be kept, if any.
-   * The branch stays: it holds the thread's commits.
+   * The files of a removed worktree are then still being deleted. The branch stays: it holds the
+   * thread's commits.
    */
   beforeDelete(thread: Thread): () => Promise<{ keptWorktree?: KeptWorktree }> {
     const deleteAttachments = this.deps.attachments?.beforeDelete([thread.id]);
@@ -95,7 +106,9 @@ export class ThreadLeftovers {
       if (this.isUsedByAnother(worktree.path)) return null;
       const opened = this.projectIn(worktree.path);
       if (opened !== undefined) return kept(`The project "${opened.name}" uses it.`);
-      await git.removeCleanWorktree(project.path, worktree.path);
+      const aside = this.deleted.freePath();
+      await git.setAsideCleanWorktree(project.path, worktree.path, aside);
+      void this.deleted.deleteFiles(aside);
       return null;
     } catch (error) {
       logger.warn("could not remove the worktree of a deleted thread", {
@@ -103,7 +116,8 @@ export class ThreadLeftovers {
         path: worktree.path,
         error,
       });
-      return kept("Git could not remove it.");
+      if (!existsSync(worktree.path)) return null;
+      return kept(error instanceof ConflictError ? error.message : "Git could not remove it.");
     }
   }
 

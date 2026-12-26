@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Thread } from "@chorus/core";
@@ -76,6 +76,27 @@ describe("what a deleted thread leaves behind", () => {
     expect(existsSync(pathOf(stays))).toBe(true);
   });
 
+  it("answers before the files of its worktree are deleted, and finishes that afterwards", async () => {
+    const thread = await threadWithTurn();
+    const own = repoAt(pathOf(thread));
+    own.write(".gitignore", "node_modules/\n");
+    own.commit("ignore");
+    for (let index = 0; index < 100; index += 1) own.write(`node_modules/${index}/a.js`, "1\n");
+    const moved = join(rig.worktreesDir, ".deleted");
+
+    expect(await rig.threads.delete({ threadId: thread.id })).toEqual({ ok: true });
+    expect(existsSync(pathOf(thread))).toBe(false);
+    expect(readdirSync(moved)).toHaveLength(1);
+    await rig.waitFor(() => readdirSync(moved).length === 0, 20_000);
+  });
+
+  it("finishes at startup what an earlier server was still deleting", async () => {
+    const left = join(rig.worktreesDir, ".deleted", "left");
+    mkdirSync(join(left, "node_modules"), { recursive: true });
+    rig.threads.recoverOnStartup();
+    await rig.waitFor(() => !existsSync(left));
+  });
+
   it.each([
     ["a new file", (own: TempRepo) => own.write("new.txt", "1\n")],
     ["an edited file", (own: TempRepo) => own.write("README.md", "edited\n")],
@@ -110,8 +131,13 @@ describe("what a deleted thread leaves behind", () => {
       const thread = await threadWithTurn();
       const nested = createNestedRepo(repoAt(pathOf(thread)), "tool");
 
-      const { keptWorktree } = await rig.threads.delete({ threadId: thread.id });
-      expect(keptWorktree?.path).toBe(pathOf(thread));
+      expect(await rig.threads.delete({ threadId: thread.id })).toEqual({
+        ok: true,
+        keptWorktree: {
+          path: pathOf(thread),
+          reason: "It has changes that are not committed.",
+        },
+      });
       expect(nested.git("log", "--format=%s")).toBe("nested initial");
     },
   );

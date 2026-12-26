@@ -31,8 +31,8 @@ import {
   createWorktree,
   listWorktrees,
   lockWorktree,
-  removeCleanWorktree,
   removeWorktree,
+  setAsideCleanWorktree,
 } from "./gitWorktrees.js";
 
 export type GitWorkspaceDeps = ToolRunnerSetDeps;
@@ -59,7 +59,8 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     baseBranchRef: (cwd) => baseBranchRef(git, cwd),
     diffStat: (cwd, from, to) => diffTreeStat(git, cwd, from, to),
     createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
-    removeCleanWorktree: (repoCwd, path) => removeCleanWorktree(git, repoCwd, path),
+    setAsideCleanWorktree: (repoCwd, path, aside) =>
+      setAsideCleanWorktree(git, repoCwd, path, aside),
     removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
     lockWorktree: (repoCwd, path, reason) => lockWorktree(git, repoCwd, path, reason),
     listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),

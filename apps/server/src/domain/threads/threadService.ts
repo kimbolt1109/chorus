@@ -589,6 +589,7 @@ export class ThreadService implements ThreadServicePort {
 
   recoverOnStartup(): void {
     recoverThreadsOnStartup(this.store, this.unitOfWork, this.clock);
+    this.leftovers.resume();
   }
 
   shutdown(): Promise<void> {

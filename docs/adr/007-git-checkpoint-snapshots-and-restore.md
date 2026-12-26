@@ -78,3 +78,14 @@ the load of a busy machine, a snapshot took 2.3 s; with the index of the last on
   many are older than thirty days. No timer deletes them. Those runs lose `checkpointRef`, so no
   client offers a revert that cannot work.
 - Only the refs are deleted. Git frees the space at its next garbage collection.
+
+## 2026-12-27: how the worktree of a deleted thread goes
+
+- Git deletes 40,000 small ignored files in 20 to 31 s, about as long as a client waits for an
+  answer. So the worktree is moved to `worktrees/.deleted` in one step, git forgets it, the client
+  gets its answer, and the files are deleted afterwards, one folder at a time. What a stop
+  interrupts goes at the next start.
+- The move leaves a worktree whole that a program still has open, where `git worktree remove` had
+  deleted part of it. After eight seconds of trying it is kept and named.
+- Only the record of that worktree is dropped. `git worktree prune` would also drop those of
+  worktrees on a disk that is not connected.

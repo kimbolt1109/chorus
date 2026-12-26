@@ -106,10 +106,13 @@ export interface WorkspaceGit {
     options: { path: string; branch: string; baseRef: string; existingBranch?: boolean },
   ): Promise<void>;
   /**
-   * Removes a worktree only while git finds nothing in it that would be lost: no change, no untracked
-   * file, no lock. Ignored files go with it, as `git worktree remove` has it.
+   * Moves a worktree to `aside`, a path on the same disk where nothing is yet, and forgets it, so its
+   * branch is free again. Ignored files move along; what is at `aside` afterwards is a plain folder
+   * for the caller to delete. Refuses, and leaves everything as it was, while the worktree has a
+   * change, an untracked file, a repository of its own, a submodule or a lock, and with a
+   * ConflictError whose message says why when it has changes or a program keeps it open.
    */
-  removeCleanWorktree(repoCwd: string, path: string): Promise<void>;
+  setAsideCleanWorktree(repoCwd: string, path: string, aside: string): Promise<void>;
   /** Force, then prune. */
   removeWorktree(repoCwd: string, path: string): Promise<void>;
   /** A locked worktree is refused by `removeWorktree` and left by prune, until someone unlocks it. */

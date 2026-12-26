@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { ValidationError } from "@chorus/core";
@@ -22,6 +22,18 @@ vi.setConfig({ testTimeout: 60_000 });
 const git = createWorkspaceForTests();
 
 afterEach(removeTempDirs);
+
+/** A program whose folder is `cwd`, which Windows then refuses to move. Returns what ends it early. */
+async function holdOpen(cwd: string, ms: number): Promise<() => Promise<void>> {
+  const script = `console.log(1); setTimeout(() => process.exit(), ${ms})`;
+  const holder = spawn(process.execPath, ["-e", script], { cwd });
+  await once(holder.stdout, "data");
+  return async () => {
+    const exited = once(holder, "exit");
+    holder.kill();
+    await exited;
+  };
+}
 
 describe("worktrees", () => {
   it("creates a worktree on a new branch from the base ref, in a path with a space", async () => {
@@ -115,40 +127,77 @@ describe("worktrees", () => {
     expect(existsSync(join(path, "draft.txt"))).toBe(true);
   });
 
-  it("removes a clean worktree without force, ignored files included", async () => {
+  it("sets a clean worktree aside, ignored files included, and frees its branch", async () => {
     const repo = createRepo();
     repo.write(".gitignore", "cache/\n");
     repo.commit("ignore");
-    const path = join(createTempDir("chorus worktrees "), "clean");
+    const parent = createTempDir("chorus worktrees ");
+    const [path, aside] = [join(parent, "clean"), join(parent, ".deleted", "1")];
     await git.createWorktree(repo.dir, { path, branch: "chorus/task/clean", baseRef: "main" });
     repoAt(path).write("cache/file.txt", "1\n");
     repoAt(path).write("new.txt", "1\n");
 
-    await expect(git.removeCleanWorktree(repo.dir, path)).rejects.toThrow(GitError);
+    await expect(git.setAsideCleanWorktree(repo.dir, path, aside)).rejects.toThrow(
+      "It has changes that are not committed.",
+    );
     expect(existsSync(join(path, "cache/file.txt"))).toBe(true);
 
     rmSync(join(path, "new.txt"));
-    await git.removeCleanWorktree(repo.dir, path);
+    await git.setAsideCleanWorktree(repo.dir, path, aside);
     expect(existsSync(path)).toBe(false);
+    expect(readdirSync(join(parent, ".deleted"))).toEqual(["1"]);
+    expect(existsSync(join(aside, "cache/file.txt"))).toBe(true);
     expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
+    repo.git("branch", "--delete", "chorus/task/clean");
   });
 
-  it("finishes the removal of a clean worktree that a closing program still holds open", async () => {
+  it("keeps the record of a worktree on a disk that is not connected", async () => {
     const repo = createRepo();
-    const path = join(createTempDir("chorus worktrees "), "held");
-    await git.createWorktree(repo.dir, { path, branch: "chorus/task/held", baseRef: "main" });
-    const holder = spawn(
-      process.execPath,
-      ["-e", "console.log(1); setTimeout(() => process.exit(), 4000)"],
-      { cwd: path },
-    );
-    await once(holder.stdout, "data");
+    const parent = createTempDir("chorus worktrees ");
+    const [clean, away] = [join(parent, "clean"), join(parent, "away")];
+    await git.createWorktree(repo.dir, { path: clean, branch: "clean", baseRef: "main" });
+    await git.createWorktree(repo.dir, { path: away, branch: "away", baseRef: "main" });
+    renameSync(away, `${away} for now`);
 
-    await git.removeCleanWorktree(repo.dir, path);
+    await git.setAsideCleanWorktree(repo.dir, clean, join(parent, ".deleted", "1"));
+
+    renameSync(`${away} for now`, away);
+    expect(repo.gitIn(away, "rev-parse", "--abbrev-ref", "HEAD")).toBe("away");
+  });
+
+  it("sets a worktree aside that a closing program still holds open", async () => {
+    const repo = createRepo();
+    const parent = createTempDir("chorus worktrees ");
+    const path = join(parent, "held");
+    await git.createWorktree(repo.dir, { path, branch: "chorus/task/held", baseRef: "main" });
+    await holdOpen(path, 4_000);
+
+    await git.setAsideCleanWorktree(repo.dir, path, join(parent, ".deleted", "1"));
 
     expect(existsSync(path)).toBe(false);
     expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
   });
+
+  it.runIf(process.platform === "win32")(
+    "leaves a worktree whole when a program goes on holding it open",
+    async () => {
+      const repo = createRepo();
+      const parent = createTempDir("chorus worktrees ");
+      const path = join(parent, "held");
+      await git.createWorktree(repo.dir, { path, branch: "chorus/task/held", baseRef: "main" });
+      const release = await holdOpen(path, 60_000);
+
+      try {
+        await expect(
+          git.setAsideCleanWorktree(repo.dir, path, join(parent, ".deleted", "1")),
+        ).rejects.toThrow("A program still has it open.");
+        expect(readdirSync(path).sort()).toEqual([".git", "README.md"]);
+        expect(repo.gitIn(path, "status", "--porcelain")).toBe("");
+      } finally {
+        await release();
+      }
+    },
+  );
 
   it("prunes a worktree whose folder was already deleted by hand", async () => {
     const repo = createRepo();
