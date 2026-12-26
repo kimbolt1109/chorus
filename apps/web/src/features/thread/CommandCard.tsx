@@ -38,8 +38,11 @@ export function CommandCard({
   const liveOutput = useLiveOutput(threadId, item.id, running);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [showAll, setShowAll] = useState(false);
+  /** Where the shown text starts while the reader is scrolled up; it grows then instead of moving. */
+  const [heldStart, setHeldStart] = useState<number | null>(null);
   const outRef = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
+  const keepBelow = useRef<number | null>(null);
   const watched = useRef(running);
 
   useEffect(() => {
@@ -55,7 +58,9 @@ export function CommandCard({
     ? (liveOutput ?? item.outputPreview ?? "")
     : (item.outputPreview ?? liveOutput ?? "");
 
-  const windowed = !showAll && displayedOutput.length > WINDOW_CHARS;
+  const tailStart = Math.max(0, displayedOutput.length - WINDOW_CHARS);
+  const start = showAll ? 0 : Math.min(heldStart ?? tailStart, tailStart);
+  const shownOutput = displayedOutput.slice(start);
   const cut =
     displayedOutput === item.outputPreview
       ? item.outputTruncated
@@ -68,13 +73,26 @@ export function CommandCard({
     if (!watched.current) return;
     const element = outRef.current;
     if (element !== null && followRef.current) element.scrollTop = element.scrollHeight;
+    else if (element !== null && keepBelow.current !== null) {
+      element.scrollTop = element.scrollHeight - keepBelow.current;
+    }
+    keepBelow.current = null;
     if (running) follow();
-  }, [follow, running, displayedOutput, windowed]);
+  }, [follow, running, displayedOutput, start]);
 
   function onOutputScroll() {
     const element = outRef.current;
     if (element === null) return;
-    followRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+    const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+    followRef.current = atEnd;
+    setHeldStart((held) => (atEnd ? null : (held ?? start)));
+  }
+
+  /** The earlier text goes in front of the line the reader is at, which must not move. */
+  function showWholeOutput() {
+    const element = outRef.current;
+    if (element !== null) keepBelow.current = element.scrollHeight - element.scrollTop;
+    setShowAll(true);
   }
 
   const failed = item.status === "failed" || item.status === "declined";
@@ -126,10 +144,12 @@ export function CommandCard({
               Stop command
             </Button>
           )}
-          {windowed ? (
+          {start > 0 ? (
             <div className="cmdcard__window">
-              <span className="tool__cut">Showing the last 32 KB</span>
-              <Button variant="ghost" className="btn--chip" onClick={() => setShowAll(true)}>
+              <span className="tool__cut">
+                Showing the last {Math.round(shownOutput.length / 1_024)} KB
+              </span>
+              <Button variant="ghost" className="btn--chip" onClick={showWholeOutput}>
                 Show all
               </Button>
             </div>
@@ -142,7 +162,7 @@ export function CommandCard({
             aria-label="Command output"
             onScroll={onOutputScroll}
           >
-            {windowed ? displayedOutput.slice(-WINDOW_CHARS) : displayedOutput}
+            {shownOutput}
             {running && <span className="caret" aria-hidden="true" />}
           </pre>
         </div>

@@ -55,6 +55,28 @@ function runCommand(follow: () => void = () => undefined) {
 
 const shown = () => screen.getByLabelText("Command output").textContent ?? "";
 
+/** Gives the output a size: 100 characters to a line of 10 px, in a box 260 px high. */
+function measuredOutput() {
+  const element = screen.getByLabelText("Command output");
+  const height = () => Math.ceil((element.textContent ?? "").length / 100) * 10;
+  const end = () => height() - 260;
+  let top = end();
+  Object.defineProperties(element, {
+    clientHeight: { value: 260 },
+    scrollHeight: { get: height },
+    scrollTop: { get: () => top, set: (to: number) => (top = Math.min(to, end())) },
+  });
+  return {
+    height,
+    end,
+    top: () => top,
+    scrollTo: (to: number) => {
+      element.scrollTop = to;
+      fireEvent.scroll(element);
+    },
+  };
+}
+
 describe("CommandCard live output", () => {
   it("shows the newest 32 KB of a chatty command, and all it kept on request", () => {
     const command = runCommand();
@@ -73,6 +95,50 @@ describe("CommandCard live output", () => {
     command.print("MORE");
     expect(shown().endsWith("ENDMORE")).toBe(true);
     expect(shown()).toHaveLength(OUTPUT_TAIL_CHARS);
+  });
+
+  it("keeps the text still under a reader who has scrolled up, until they are back at the end", () => {
+    const command = runCommand();
+    command.print("a".repeat(32_768) + "b".repeat(1_000));
+    const box = measuredOutput();
+    box.scrollTo(200);
+
+    command.print("c".repeat(500));
+    command.print("d".repeat(500));
+    expect(shown()).toBe(
+      "a".repeat(31_768) + "b".repeat(1_000) + "c".repeat(500) + "d".repeat(500),
+    );
+    expect(screen.getByText("Showing the last 33 KB")).toBeTruthy();
+    expect(box.top()).toBe(200);
+
+    box.scrollTo(box.end());
+    expect(shown()).toHaveLength(32_768);
+    expect(shown().endsWith("bc" + "c".repeat(499) + "d".repeat(500))).toBe(true);
+    expect(screen.getByText("Showing the last 32 KB")).toBeTruthy();
+    expect(box.top()).toBe(box.end());
+  });
+
+  it("does not start to cut the text while the reader is looking at its start", () => {
+    const command = runCommand();
+    command.print("a".repeat(30_000));
+    measuredOutput().scrollTo(0);
+    command.print("b".repeat(30_000));
+
+    expect(shown()).toBe("a".repeat(30_000) + "b".repeat(30_000));
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  });
+
+  it("keeps the line the reader is at when they ask for all of the output", () => {
+    const command = runCommand();
+    command.print("a".repeat(OUTPUT_TAIL_CHARS));
+    const box = measuredOutput();
+    box.scrollTo(200);
+    const below = box.height() - box.top();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+
+    expect(shown()).toHaveLength(OUTPUT_TAIL_CHARS);
+    expect(box.height() - box.top()).toBe(below);
   });
 
   it("offers nothing more for output that is shown whole", () => {
