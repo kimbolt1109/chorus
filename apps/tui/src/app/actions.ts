@@ -170,6 +170,8 @@ export function createActions(deps: ActionDeps): Actions {
   let shellUnsub: (() => void) | null = null;
   const outputUnsubs = new Map<string, () => void>();
   let currentThreadId: string | null = null;
+  /** Counts the threads opened, so an answer that comes after a switch is known to be late. */
+  let openings = 0;
   let preferences: { defaultProfileId: string | null; defaultMode: PermissionMode } = {
     defaultProfileId: null,
     defaultMode: "ask",
@@ -273,9 +275,11 @@ export function createActions(deps: ActionDeps): Actions {
 
   async function openThread(threadId: string): Promise<void> {
     if (currentThreadId === threadId && get().thread !== null) return;
+    openings += 1;
     set((previous) => ({
       ...previous,
       thread: null,
+      loadingOlder: false,
       liveOutput: {},
       scrollFromBottom: 0,
       answers: {},
@@ -710,6 +714,7 @@ export function createActions(deps: ActionDeps): Actions {
     if (snapshot === null || !snapshot.hasOlder || get().loadingOlder) return;
     const first = [...snapshot.runs].sort((a, b) => a.ordinal - b.ordinal)[0];
     if (first === undefined) return;
+    const opening = openings;
     set((previous) => ({ ...previous, loadingOlder: true }));
     try {
       const page = (await client.request("threads.history", {
@@ -717,12 +722,14 @@ export function createActions(deps: ActionDeps): Actions {
         beforeOrdinal: first.ordinal,
         maxRuns: 10,
       })) as { runs: ThreadSnapshot["runs"]; items: ThreadSnapshot["items"]; hasOlder: boolean };
-      set((previous) =>
-        previous.thread === null
-          ? previous
-          : { ...previous, thread: mergeOlder(previous.thread, page), loadingOlder: false },
-      );
+      if (opening !== openings) return;
+      set((previous) => ({
+        ...previous,
+        thread: previous.thread === null ? null : mergeOlder(previous.thread, page),
+        loadingOlder: false,
+      }));
     } catch (error) {
+      if (opening !== openings) return;
       set((previous) => ({ ...previous, loadingOlder: false }));
       notify("danger", error instanceof Error ? error.message : String(error));
     }
