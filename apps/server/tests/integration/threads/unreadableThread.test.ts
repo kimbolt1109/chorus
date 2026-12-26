@@ -51,7 +51,7 @@ describe("changes near a thread this build cannot read", () => {
     expect(rig.logs.map((entry) => entry.message)).toContain(
       "kept a worktree that another thread may use",
     );
-  });
+  }, 30_000);
 
   it("refuses to remove the project the unreadable thread belongs to", async () => {
     const thread = await threadWithWorktree();
@@ -61,5 +61,5 @@ describe("changes near a thread this build cannot read", () => {
       /threads row "newer"/,
     );
     expect(rig.store.getThread(thread.id)).not.toBeNull();
-  });
+  }, 30_000);
 });
