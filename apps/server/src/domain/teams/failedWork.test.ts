@@ -3,15 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import { getLogger } from "@/lib/logger.js";
-import { aProject, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
+import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
 
 import { canResumeReview, keepFailedWork } from "./failedWork.js";
 
 const WORKTREE = { path: "/wt/alpha", branch: "chorus/task/alpha", baseRef: "base" };
 
-function setup(
-  options: { listed?: boolean; detached?: boolean; settings?: string[]; head?: string } = {},
-) {
+interface Setup {
+  listed?: boolean;
+  detached?: boolean;
+  /** Files changed on disk. */
+  settings?: string[];
+  head?: string;
+  /** The run's only agent loads the project .env. */
+  readsEnv?: boolean;
+}
+
+function setup(options: Setup = {}) {
   const commitAll = vi.fn(async () => "commit");
   const lockWorktree = vi.fn(async () => undefined);
   const branch = options.detached === true ? null : WORKTREE.branch;
@@ -20,13 +28,19 @@ function setup(
   const git = {
     lockWorktree,
     listWorktrees: async () => listed,
-    changedOnDisk: async () => options.settings ?? [],
+    changedOnDisk: async (_cwd: string, _commit: string, paths: string[]) =>
+      (options.settings ?? []).filter((file) =>
+        paths.some((path) => file === path || file.startsWith(`${path}/`)),
+      ),
     commitAll,
     headCommit: async () => options.head ?? "seen",
   } as unknown as WorkspaceGit;
   const thread = aThread({ id: "th", worktree: WORKTREE });
   const store = { getThread: () => thread } as unknown as Store;
-  const deps = { git, store, logger: getLogger("test") };
+  const entry = aProviderEntry();
+  const capabilities = { ...entry.capabilities, readsProjectEnvFile: options.readsEnv === true };
+  const providers = { getEntry: () => ({ ...entry, capabilities }) };
+  const deps = { git, store, providers, logger: getLogger("test") };
   return { deps, commitAll, lockWorktree };
 }
 
@@ -94,6 +108,31 @@ describe("keepFailedWork", () => {
 
     expect(prior).toMatchObject({ reason: "broke", branch: "old", baseRef: "base" });
     expect(commitAll).not.toHaveBeenCalled();
+  });
+
+  it("keeps the branch after a changed .env that no agent of the run loads", async () => {
+    const { prior, unsaved } = await keepFailedWork(
+      setup({ settings: [".env"] }).deps,
+      run,
+      project,
+      failedTask(),
+    );
+
+    expect(unsaved).toBeNull();
+    expect(prior.branch).toBe(WORKTREE.branch);
+  });
+
+  it("starts over, naming and keeping the folder, after a .env an agent would load", async () => {
+    const { deps, commitAll, lockWorktree } = setup({ settings: [".env"], readsEnv: true });
+
+    const { prior, unsaved } = await keepFailedWork(deps, run, project, failedTask());
+
+    expect(prior.branch).toBeUndefined();
+    expect(commitAll).not.toHaveBeenCalled();
+    expect(lockWorktree).toHaveBeenCalled();
+    expect(unsaved?.path).toBe(WORKTREE.path);
+    expect(unsaved?.error).toContain(".env");
+    expect(unsaved?.error).toContain(WORKTREE.branch);
   });
 
   it("starts over when the branch did not merge, the folder's settings changed, or a retry must", async () => {

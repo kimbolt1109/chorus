@@ -8,21 +8,23 @@ import {
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
+import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { changedAgentSettings } from "./agentSettings.js";
+import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import { commitIfDirty, describeError } from "./teamSessionPool.js";
 
 export interface FailedWorkDeps {
   git: WorkspaceGit;
   store: Pick<Store, "getThread">;
+  providers: Pick<ProviderRegistryPort, "getEntry">;
   logger: Logger;
 }
 
 export interface KeptWork {
   prior: PriorAttempt;
-  /** A folder whose work could not be committed, typically refused by a hook; it must stay. */
+  /** A folder holding work that was not committed, typically refused by a hook; it must stay. */
   unsaved: { path: string; error: string } | null;
 }
 
@@ -60,10 +62,14 @@ export async function keepFailedWork(
       const reason = `it is no longer on ${branch}`;
       return holdFolder(deps, project, kept.prior, worktree.path, reason);
     }
+    const envFile = runLoadsEnvFile(deps, run, task);
     const edited = await changedAgentSettings(deps.git, worktree.path, worktree.baseRef, {
-      envFile: true,
+      envFile,
     });
-    if (edited.length > 0) return startOver;
+    if (edited.length > 0) {
+      const reason = `${settingsChangedReason(edited)}; the retry starts over, and earlier commits stay on ${branch}`;
+      return holdFolder(deps, project, prior, worktree.path, reason);
+    }
     await commitIfDirty(
       deps.git,
       worktree.path,
@@ -74,6 +80,20 @@ export async function keepFailedWork(
     return holdFolder(deps, project, kept.prior, worktree.path, describeError(error));
   }
   return kept;
+}
+
+/** Whether an agent this run can open in a task folder loads the project .env. */
+function runLoadsEnvFile(deps: FailedWorkDeps, run: TeamRun, task: TeamTask): boolean {
+  const { byKind = {}, ...rows } = run.options.routing;
+  const refs = [
+    ...Object.values(rows).flat(),
+    ...Object.values(byKind).flatMap((row) => Object.values(row).flat()),
+    task.assignee,
+  ];
+  return refs.some((ref) => {
+    const entry = ref == null ? null : deps.providers.getEntry(ref.profileId);
+    return entry?.profile.enabled === true && entry.capabilities.readsProjectEnvFile === true;
+  });
 }
 
 /**

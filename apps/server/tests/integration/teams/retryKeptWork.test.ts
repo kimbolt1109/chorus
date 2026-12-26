@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
@@ -80,6 +82,65 @@ describe("a retry of a task whose folder left the task branch", () => {
     expect(readIfThere(old, "partial.txt")).toBe("half done\n");
     expect(run.messages()).toContain(old);
     expect(run.turnsOf("worker")[1]!.prompt).not.toContain("already in this folder");
+  });
+});
+
+describe("a retry after the worker wrote an env file", () => {
+  it("keeps the branch when no agent of the run reads it", async () => {
+    let found: string | null = null;
+    const run = await startRun({
+      prepare: ({ repo }) => {
+        repo.write(".gitignore", ".env\n");
+        repo.commit("ignore env");
+      },
+      worker: (turn, call) => {
+        if (call === 1) {
+          write(turn, ".env", "PORT=1\n");
+          write(turn, "partial.txt", "half done\n");
+          return failed("ran out of context");
+        }
+        found = readIfThere(folderOf(turn), "partial.txt");
+        write(turn, "alpha.txt");
+        return result();
+      },
+    });
+    await run.escalate();
+    const branch = run.task().branch;
+
+    await run.retry();
+    await run.settle();
+
+    expect(found).toContain("half done");
+    expect(run.turnsOf("worker")[1]!.thread.worktree?.branch).toBe(branch);
+  });
+
+  it("starts over, naming and keeping the folder, when an agent of the run would load it", async () => {
+    const entries = agents().map((entry) => ({
+      ...entry,
+      capabilities: { ...entry.capabilities, readsProjectEnvFile: true },
+    }));
+    const run = await startRun({
+      entries,
+      worker: (turn, call) => {
+        if (call === 1) {
+          write(turn, ".env", "PORT=1\n");
+          return failed("ran out of context");
+        }
+        write(turn, "alpha.txt");
+        return result();
+      },
+    });
+    await run.escalate();
+    const old = folderOf(run.turnsOf("worker")[0]!);
+    const branch = run.task().branch;
+
+    await run.retry();
+    await run.settle();
+
+    expect(run.turnsOf("worker")[1]!.thread.worktree?.branch).not.toBe(branch);
+    expect(existsSync(old)).toBe(true);
+    expect(run.messages()).toContain(old);
+    expect(run.messages()).toContain(".env");
   });
 });
 

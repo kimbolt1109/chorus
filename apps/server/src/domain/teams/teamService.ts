@@ -276,7 +276,7 @@ export class TeamService implements TeamServicePort {
       if (unsaved !== null) {
         this.persistence.postSystem(
           run.id,
-          `Task "${task.planned.id}": the failed attempt's uncommitted work could not be committed (${unsaved.error}), so its folder was kept: ${unsaved.path}`,
+          `Task "${task.planned.id}": the failed attempt's uncommitted work was not committed (${unsaved.error}), so its folder was kept: ${unsaved.path}`,
         );
       }
       const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;
