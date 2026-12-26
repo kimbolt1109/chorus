@@ -123,3 +123,22 @@ export function rankCouncilVoices(council: Council, round = council.round): stri
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([label]) => label);
 }
+
+/**
+ * The verified round worth deciding on, counting from `fromRound`: one that passed, else the highest
+ * score, the later one on a tie. Null when no round was scored.
+ */
+export function bestScoredRound(
+  verifications: ReadonlyArray<{ round: number; block: { score: number; passed: boolean } }>,
+  fromRound: number,
+): number | null {
+  const best = verifications
+    .filter((verification) => verification.round >= fromRound)
+    .sort(
+      (a, b) =>
+        Number(b.block.passed) - Number(a.block.passed) ||
+        b.block.score - a.block.score ||
+        b.round - a.round,
+    )[0];
+  return best?.round ?? null;
+}

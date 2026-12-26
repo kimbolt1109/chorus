@@ -1,12 +1,15 @@
 import {
+  bestScoredRound,
   buildCrossCheckPrompt,
   buildFuguDecomposePrompt,
   buildVerifierPrompt,
   buildVoiceAnswerPrompt,
+  critiqueExample,
   parseCouncilAnswerBlock,
   parseCouncilCritiqueBlock,
   parseCouncilPlanBlock,
   parseCouncilVerificationBlock,
+  verificationExample,
   type Council,
   type CouncilAnswerRecord,
   type CouncilCritiqueRecord,
@@ -24,6 +27,7 @@ import {
   runStructuredCouncilTurn,
   type MutableTokenUsage,
 } from "./councilTurns.js";
+import { orderForReader } from "./readerOrder.js";
 
 const MIN_VOICES_REQUIRED = 2;
 
@@ -31,8 +35,6 @@ const PLAN_EXAMPLE =
   '{"summary":"...","subproblems":["..."],"acceptanceChecks":["..."],"suggestedLenses":["..."]}';
 const ANSWER_EXAMPLE =
   '{"position":"one-sentence stance","confidence":"low|medium|high","keyPoints":["..."]}';
-const VERIFICATION_EXAMPLE =
-  '{"passed":true,"winningLabel":"A","score":92,"checks":[{"check":"...","met":true,"evidence":"..."}],"requiredFixes":[]}';
 
 export interface RoundContext {
   readonly councilId: string;
@@ -143,7 +145,15 @@ async function runDebate(
   const round2Answers = await runVoiceAnswers(ctx, round2, (seat, _index, council) =>
     buildVoiceAnswerPrompt({
       question: council.question,
-      context: buildDebateRebuttalContext(council.context, seat.label, round1Answers),
+      context: buildDebateRebuttalContext(
+        council.context,
+        seat.label,
+        orderForReader(round1Answers, {
+          councilId: ctx.councilId,
+          round: round2,
+          seatId: seat.seatId,
+        }),
+      ),
       format: "debate",
       lens: seat.lens,
       plan: null,
@@ -167,11 +177,10 @@ async function runFugu(
 
   const council = ctx.getCouncil();
   let lastVerificationFixes: readonly string[] | undefined;
-  let finalRound = startRound;
+  let decisionRound = startRound;
 
   for (let attempt = 1; attempt <= council.maxVerificationRounds; attempt += 1) {
     const currentRound = startRound + attempt - 1;
-    finalRound = currentRound;
 
     ctx.emit({
       type: "council.status",
@@ -193,8 +202,14 @@ async function runFugu(
     );
     if (ctx.isCancelled()) return;
     if (answered.length < MIN_VOICES_REQUIRED) {
-      failInsufficientVoices(ctx, answered.length);
-      return;
+      // The rounds already scored are still good: fall back to the best of them.
+      const kept = bestScoredRound(ctx.getCouncil().verifications, startRound);
+      if (kept === null) {
+        failInsufficientVoices(ctx, answered.length);
+        return;
+      }
+      decisionRound = kept;
+      break;
     }
 
     const critiques = await runCrossCheckRound(ctx, currentRound, answered);
@@ -203,13 +218,23 @@ async function runFugu(
     const verification = await runVerifierPhase(ctx, currentRound, plan, answered, critiques);
     if (ctx.isCancelled()) return;
 
-    if (verification === null || verification.block.passed) {
+    // A round nobody could check is not known to be worse than the ones before it, so it stands.
+    if (verification === null) {
+      decisionRound = currentRound;
       break;
     }
+    decisionRound = bestScoredRound(ctx.getCouncil().verifications, startRound) ?? currentRound;
+    if (verification.block.passed) break;
     lastVerificationFixes = verification.block.requiredFixes;
   }
 
-  await runChairDecisionPhase(ctx, finalRound, [finalRound], startRound, previousDecisionSummary);
+  await runChairDecisionPhase(
+    ctx,
+    decisionRound,
+    [decisionRound],
+    startRound,
+    previousDecisionSummary,
+  );
 }
 
 async function runThinkerDecompose(ctx: RoundContext): Promise<CouncilPlanBlock | null> {
@@ -377,22 +402,21 @@ async function runCrossCheckRound(
         at: ctx.clock(),
       });
 
-      const otherLabels = validLabels.filter((label) => label !== seat.label);
-      const firstOther = otherLabels[0] ?? "B";
-      const critiqueExample = `{"ranking":["${firstOther}"],"notes":[{"label":"${firstOther}","strongest":"...","problems":["..."]}],"changedPosition":false,"revisedPosition":null}`;
+      const others = orderForReader(
+        roundAnswers.filter((answer) => answer.label !== seat.label),
+        { councilId: ctx.councilId, round, seatId: seat.seatId },
+      );
 
       const prompt = buildCrossCheckPrompt({
         question: council.question,
         context: council.context,
         ownLabel: seat.label,
         ownAnswer: ownAnswer.rawText,
-        otherAnswers: roundAnswers
-          .filter((answer) => answer.label !== seat.label)
-          .map((answer) => ({
-            label: answer.label,
-            rawText: answer.rawText,
-            position: answer.block.position,
-          })),
+        otherAnswers: others.map((answer) => ({
+          label: answer.label,
+          rawText: answer.rawText,
+          position: answer.block.position,
+        })),
       });
 
       const outcome = await runStructuredCouncilTurn({
@@ -404,7 +428,7 @@ async function runCrossCheckRound(
         signal: ctx.signal,
         usage: ctx.usage,
         tag: "uriel-critique",
-        exampleJson: critiqueExample,
+        exampleJson: critiqueExample(others.map((answer) => answer.label)),
         parse: (rawText) => parseCouncilCritiqueBlock(rawText, seat.label, validLabels),
       });
 
@@ -466,6 +490,10 @@ async function runVerifierPhase(
     at: ctx.clock(),
   });
 
+  const reader = { councilId: ctx.councilId, round, seatId: verifier.seatId };
+  const shown = orderForReader(roundAnswers, reader);
+  const labels = shown.map((answer) => answer.label);
+
   const outcome = await runStructuredCouncilTurn({
     turnRunner: ctx.turnRunner,
     councilId: ctx.councilId,
@@ -475,14 +503,21 @@ async function runVerifierPhase(
       question: council.question,
       context: council.context,
       plan,
-      answers: roundAnswers.map((a) => ({ label: a.label, rawText: a.rawText, block: a.block })),
-      critiques: roundCritiques.map((c) => ({ label: c.label, block: c.block })),
+      answers: shown.map((a) => ({ label: a.label, rawText: a.rawText, block: a.block })),
+      critiques: orderForReader(roundCritiques, reader).map((c) => ({
+        label: c.label,
+        block: c.block,
+      })),
     }),
     signal: ctx.signal,
     usage: ctx.usage,
     tag: "uriel-verification",
-    exampleJson: VERIFICATION_EXAMPLE,
-    parse: parseCouncilVerificationBlock,
+    exampleJson: verificationExample(labels),
+    parse: (rawText) =>
+      parseCouncilVerificationBlock(rawText, {
+        labels,
+        acceptanceChecks: plan?.acceptanceChecks ?? [],
+      }),
   });
 
   if (ctx.isCancelled()) return null;

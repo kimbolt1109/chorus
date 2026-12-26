@@ -39,6 +39,8 @@ export * from "./council/councilModel.js";
 export * from "./council/councilBlocks.js";
 export * from "./council/councilPrompts.js";
 export * from "./council/reduceCouncil.js";
+export * from "./council/councilExamples.js";
+export { orderBySeed } from "./seededOrder.js";
 export * from "./council/openaiContract.js";
 export * from "./council/councilRpc.js";
 export * from "./playbook/playbookModel.js";

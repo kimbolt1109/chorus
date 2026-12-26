@@ -49,13 +49,16 @@ describe("council block parsers", () => {
   });
 
   it("rejects a verification block that marks passed: true while a check is unmet", () => {
+    const expected = { labels: ["A", "B"], acceptanceChecks: ["build"] };
     const bad = parseCouncilVerificationBlock(
       '```uriel-verification\n{"passed":true,"winningLabel":"A","score":90,"checks":[{"check":"build","met":false,"evidence":"failed"}],"requiredFixes":[]}\n```',
+      expected,
     );
     expect(bad.ok).toBe(false);
 
     const good = parseCouncilVerificationBlock(
       '```uriel-verification\n{"passed":false,"winningLabel":"B","score":65,"checks":[{"check":"build","met":false,"evidence":"ts error"}],"requiredFixes":["fix type"]}\n```',
+      expected,
     );
     expect(good.ok).toBe(true);
   });

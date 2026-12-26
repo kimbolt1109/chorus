@@ -83,13 +83,11 @@ function verificationBlock(input: {
       passed: input.passed,
       winningLabel: input.winningLabel,
       score: input.score,
-      checks: [
-        {
-          check: "Handles restart without data loss",
-          met: input.passed,
-          evidence: input.passed ? "WAL checkpoint verified" : "Missing WAL sync details",
-        },
-      ],
+      checks: ["Handles restart without data loss", "Bounded memory usage"].map((check) => ({
+        check,
+        met: input.passed,
+        evidence: input.passed ? "WAL checkpoint verified" : "Missing WAL sync details",
+      })),
       requiredFixes: input.requiredFixes ?? [],
     }),
     "```",
@@ -1076,5 +1074,149 @@ describe("CouncilService", () => {
     await expect(
       service.run({ question: "  ", voices: [{ model: VOICE_CLAUDE }, { model: VOICE_CODEX }] }),
     ).rejects.toThrow(ValidationError);
+  });
+
+  /** A fugu run whose verifier never passes, scoring one round after another with `scores`. */
+  const scoredFugu = (scores: readonly number[], voiceFailsFrom = Infinity) => {
+    let verdicts = 0;
+    const drafts = new Map<string, number>();
+    const chairPrompts: string[] = [];
+    const harness = makeHarness((req) => {
+      if (req.role === "thinker") return reply(req, planBlock());
+      if (req.role === "chair") {
+        chairPrompts.push(req.prompt);
+        return reply(req, decisionBlock("Enable WAL"));
+      }
+      if (req.role === "verifier") {
+        const score = scores[verdicts] ?? 0;
+        verdicts += 1;
+        const fixes = [`fix ${verdicts}`];
+        const block = { passed: false, winningLabel: "A", score, requiredFixes: fixes };
+        return reply(req, verificationBlock(block));
+      }
+      if (req.prompt.includes("anonymous peer cross-check")) {
+        return reply(req, critiqueBlock(req.seatId === "seat-voice-a" ? ["B"] : ["A"]));
+      }
+      const draft = (drafts.get(req.seatId) ?? 0) + 1;
+      drafts.set(req.seatId, draft);
+      if (draft >= voiceFailsFrom) throw new Error("out of quota");
+      return reply(req, answerBlock(`Draft ${draft} from ${req.seatId}`));
+    });
+    const run = () =>
+      harness.service.run({
+        question: "Enable WAL?",
+        format: "fugu",
+        maxVerificationRounds: 2,
+        thinker: THINKER_MODEL,
+        verifier: VERIFIER_MODEL,
+        ...duo,
+      });
+    return { ...harness, run, chairPrompts };
+  };
+
+  it("decides on the best-scored round, and still counts a follow-up from the last one", async () => {
+    const { run, service, store, chairPrompts } = scoredFugu([80, 40]);
+
+    const { council } = await run();
+
+    expect(chairPrompts[0]).toContain("Draft 1 from seat-voice-a");
+    expect(chairPrompts[0]).not.toContain("Draft 2 from");
+    expect(chairPrompts[0]).toContain("answers of round 1");
+    expect(council.decision?.round).toBe(1);
+    expect(council.round).toBe(2);
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+
+    const next = await service.followUp(council.id, "And backups?");
+    expect(next.answers.filter((answer) => answer.round === 2)).toHaveLength(2);
+    expect(next.round).toBeGreaterThan(2);
+  });
+
+  it("decides on the last round when it scored best, without saying otherwise", async () => {
+    const { run, chairPrompts } = scoredFugu([40, 80]);
+
+    const { council } = await run();
+
+    expect(council.decision?.round).toBe(2);
+    expect(chairPrompts[0]).toContain("Draft 2 from seat-voice-a");
+    expect(chairPrompts[0]).not.toContain("which verification scored highest");
+  });
+
+  it("keeps a scored round when the next one loses its voices", async () => {
+    const { run, chairPrompts } = scoredFugu([55], 2);
+
+    const { council } = await run();
+
+    expect(council.status).toBe("decided");
+    expect(council.decision?.round).toBe(1);
+    expect(chairPrompts[0]).toContain("Draft 1 from seat-voice-b");
+  });
+
+  it("shows each reader the answers in an order of its own, the same every time", async () => {
+    const voices = [VOICE_CLAUDE, VOICE_CODEX, VOICE_GEMINI, VOICE_CLAUDE, VOICE_CODEX];
+    const labels = ["A", "B", "C", "D", "E"];
+    const shownTo = async () => {
+      const { service, calls } = makeHarness((req) => {
+        if (req.role === "thinker") return reply(req, planBlock());
+        if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+        if (req.role === "verifier") {
+          const passed = { passed: true, winningLabel: "A", score: 90 };
+          return reply(req, verificationBlock(passed));
+        }
+        if (!req.prompt.includes("anonymous peer cross-check")) {
+          return reply(req, answerBlock("Yes"));
+        }
+        const own = /You are Voice (\w)/.exec(req.prompt)?.[1];
+        return reply(req, critiqueBlock(labels.filter((label) => label !== own)));
+      });
+      await service.run({
+        question: "Enable WAL?",
+        format: "fugu",
+        voices: voices.map((model) => ({ model })),
+        chair: CHAIR_MODEL,
+        thinker: THINKER_MODEL,
+        verifier: VERIFIER_MODEL,
+      });
+      return calls
+        .filter((call) => call.prompt.includes("### Answer "))
+        .map((call) => [
+          call.seatId,
+          [...call.prompt.matchAll(/### Answer (\w)/g)].map((match) => match[1]).join(""),
+        ])
+        .sort();
+    };
+
+    const first = await shownTo();
+
+    expect(first).toEqual(await shownTo());
+    expect(first).toHaveLength(7);
+    const everyone = first.filter(([seat]) => !seat!.startsWith("seat-voice"));
+    expect(new Set(everyone.map(([, order]) => order)).size).toBeGreaterThan(1);
+    expect(first.some(([, order]) => order !== [...order!].sort().join(""))).toBe(true);
+  });
+
+  it("asks a voice to repair its ballot with the labels it was shown", async () => {
+    const repairs: string[] = [];
+    const { service } = makeHarness((req) => {
+      if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+      if (req.prompt.includes("did not contain a valid")) {
+        repairs.push(req.prompt);
+        return reply(req, critiqueBlock(["B", "C"]));
+      }
+      if (!req.prompt.includes("anonymous peer cross-check")) return reply(req, answerBlock("Yes"));
+      if (req.seatId === "seat-voice-a") return reply(req, critiqueBlock(["B", "B"]));
+      return reply(req, critiqueBlock(req.seatId === "seat-voice-b" ? ["A", "C"] : ["A", "B"]));
+    });
+
+    const { council } = await service.run({
+      question: "Enable WAL?",
+      format: "council",
+      voices: [{ model: VOICE_CLAUDE }, { model: VOICE_CODEX }, { model: VOICE_GEMINI }],
+      chair: CHAIR_MODEL,
+    });
+
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]).toContain("more than once");
+    expect(repairs[0]).toMatch(/"ranking":\["(B","C|C","B)"\]/);
+    expect(council.critiques).toHaveLength(3);
   });
 });

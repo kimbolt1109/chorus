@@ -80,35 +80,76 @@ export function parseCouncilCritiqueBlock(
   );
   if (!result.ok) return result;
 
-  // Strip own label if a model accidentally ranked itself, and verify labels exist.
-  const allowed = new Set(validLabels.filter((label) => label !== ownLabel));
-  const filteredRanking = result.data.ranking.filter((label) => allowed.has(label));
-  if (result.data.ranking.includes(ownLabel)) {
-    return { ok: false, error: `Critique ranking must not include own label "${ownLabel}"` };
+  const problem = ballotProblem(result.data.ranking, ownLabel, validLabels);
+  return problem === null ? result : { ok: false, error: problem };
+}
+
+/**
+ * A ballot names every other answer exactly once. Anything else would let one voter carry more
+ * weight than another: repeating a label adds its points again, leaving one out shrinks the rest.
+ */
+function ballotProblem(
+  ranking: readonly string[],
+  ownLabel: string,
+  validLabels: readonly string[],
+): string | null {
+  const others = validLabels.filter((label) => label !== ownLabel);
+  if (ranking.includes(ownLabel)) {
+    return `Critique ranking must not include own label "${ownLabel}"`;
   }
-  const unknown = result.data.ranking.find((label) => !allowed.has(label));
-  if (unknown !== undefined) {
-    return { ok: false, error: `Critique ranking referenced unknown label "${unknown}"` };
+  const unknown = ranking.find((label) => !others.includes(label));
+  if (unknown !== undefined) return `Critique ranking referenced unknown label "${unknown}"`;
+  const repeated = ranking.find((label, index) => ranking.indexOf(label) !== index);
+  if (repeated !== undefined) return `Critique ranking lists "${repeated}" more than once`;
+  const missing = others.filter((label) => !ranking.includes(label));
+  if (missing.length > 0) {
+    return `Critique ranking must list every other answer; missing ${missing.join(", ")}`;
   }
-  return { ok: true, data: { ...result.data, ranking: filteredRanking } };
+  return null;
+}
+
+/** What a verdict is held against: the answers it saw and the plan's acceptance checks. */
+export interface VerdictExpectation {
+  readonly labels: readonly string[];
+  readonly acceptanceChecks: readonly string[];
 }
 
 export function parseCouncilVerificationBlock(
   text: string,
+  expected: VerdictExpectation,
 ): { ok: true; data: CouncilVerificationBlock } | { ok: false; error: string } {
   const result = parseFencedBlock(
     text,
     ["uriel-verification", "chorus-verification"],
     CouncilVerificationBlockSchema,
   );
-  if (!result.ok) return result;
-  if (result.data.passed && result.data.checks.some((c) => !c.met)) {
-    return {
-      ok: false,
-      error: "Verification cannot mark passed: true while an acceptance check has met: false",
-    };
+  if (!result.ok || !result.data.passed) return result;
+  const problem = passProblem(result.data, expected);
+  return problem === null ? result : { ok: false, error: problem };
+}
+
+/** A pass ends the loop, so it has to show its work; a failing verdict is taken as it comes. */
+function passProblem(block: CouncilVerificationBlock, expected: VerdictExpectation): string | null {
+  const refuse = (reason: string) => `Verification cannot mark passed: true ${reason}`;
+  if (block.checks.some((check) => !check.met)) {
+    return refuse("while an acceptance check has met: false");
   }
-  return result;
+  if (block.winningLabel === null || !expected.labels.includes(block.winningLabel)) {
+    return refuse(`without a winningLabel that is one of ${expected.labels.join(", ")}`);
+  }
+  if (block.requiredFixes.some((fix) => fix.trim() !== "")) {
+    return refuse("while requiredFixes is not empty");
+  }
+  const checked = new Set(block.checks.map((check) => check.check.trim().toLowerCase()));
+  const needed = Math.max(1, expected.acceptanceChecks.length);
+  if (checked.size < needed) {
+    return refuse(
+      expected.acceptanceChecks.length === 0
+        ? "without at least one check"
+        : `without one check for each of the ${needed} acceptance checks`,
+    );
+  }
+  return null;
 }
 
 export function parseCouncilDecisionBlock(

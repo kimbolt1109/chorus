@@ -1,3 +1,4 @@
+import { hashText } from "../seededOrder.js";
 import type { TrialResult } from "./playbookModel.js";
 
 /** No decision before this many results on each side: fewer than this is a coin toss. */
@@ -96,19 +97,6 @@ export function assignAttemptSide(lessonId: string, taskKey: string, attempt: nu
 
 function describeSide(side: TrialSide): string {
   return `${side.passed} of ${side.total}`;
-}
-
-/** FNV-1a with a final mix, because the plain hash's lowest bit follows the last character. */
-function hashText(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  hash ^= hash >>> 16;
-  hash = Math.imul(hash, 0x45d9f3b);
-  hash ^= hash >>> 16;
-  return hash >>> 0;
 }
 
 function logBeta(a: number, b: number): number {

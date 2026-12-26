@@ -5,6 +5,7 @@ import type {
   CouncilPlanBlock,
   CouncilVerificationRecord,
 } from "./councilModel.js";
+import { critiqueExample, decisionExample, verificationExample } from "./councilExamples.js";
 
 /**
  * Prompt builders for Uriel's Council and Sakana Fugu multi-agent synthesis engine.
@@ -136,17 +137,17 @@ export function buildCrossCheckPrompt(input: {
     "",
     "## Other Answers to Critique & Rank",
   ];
-  for (const other of input.otherAnswers) {
-    if (other.label === input.ownLabel) continue;
+  const others = input.otherAnswers.filter((other) => other.label !== input.ownLabel);
+  for (const other of others) {
     sections.push("", `### Answer ${other.label}`, `Position: ${other.position}`, other.rawText);
   }
   sections.push(
     "",
-    `Rank ONLY the other answers (never include "${input.ownLabel}") from strongest to weakest, note each answer's strongest point and concrete problems, and state whether you changed your own position.`,
+    `Rank ONLY the other answers (never include "${input.ownLabel}"): every one of them exactly once, from strongest to weakest. The order in the example below is only the order you read them in. Note each answer's strongest point and concrete problems, and state whether you changed your own position.`,
     "",
     "End with a single fenced JSON block:",
     "```uriel-critique",
-    '{"ranking":["B","C"],"notes":[{"label":"B","strongest":"...","problems":["..."]}],"changedPosition":false,"revisedPosition":null}',
+    critiqueExample(others.map((other) => other.label)),
     "```",
   );
   return sections.join("\n");
@@ -167,13 +168,16 @@ export function buildVerifierPrompt(input: {
     input.question,
     ...contextSection(input.context),
   ];
-  if (input.plan !== null && input.plan.acceptanceChecks.length > 0) {
-    sections.push(
-      "",
-      "## Acceptance Checks",
-      ...input.plan.acceptanceChecks.map((check, idx) => `${idx + 1}. ${check}`),
-    );
-  }
+  const checks = input.plan?.acceptanceChecks ?? [];
+  sections.push(
+    "",
+    "## Acceptance Checks",
+    ...(checks.length > 0
+      ? checks.map((check, idx) => `${idx + 1}. ${check}`)
+      : [
+          "No acceptance checks were written: use what the request asks for as your checks, at least one.",
+        ]),
+  );
   sections.push("", "## Candidate Answers (Anonymous)");
   for (const answer of input.answers) {
     sections.push("", `### Answer ${answer.label}`, answer.rawText);
@@ -194,9 +198,11 @@ export function buildVerifierPrompt(input: {
   }
   sections.push(
     "",
+    "Report one entry in checks for each acceptance check above. passed is true only if the answer you name in winningLabel meets every one of them and requiredFixes is empty.",
+    "",
     "End with a single fenced JSON block:",
     "```uriel-verification",
-    '{"passed":true,"winningLabel":"A","score":92,"checks":[{"check":"...","met":true,"evidence":"..."}],"requiredFixes":[]}',
+    verificationExample(input.answers.map((answer) => answer.label)),
     "```",
   );
   return sections.join("\n");
@@ -211,6 +217,8 @@ export function buildChairDecisionPrompt(input: {
   critiques: ReadonlyArray<Pick<CouncilCritiqueRecord, "label" | "block">>;
   verifications: ReadonlyArray<Pick<CouncilVerificationRecord, "round" | "block">>;
   previousDecisionSummary?: string | null;
+  /** Set when the answers are not the last round's: the one verification scored highest. */
+  bestRound?: number;
 }): string {
   const sections = [
     "You are the Chair synthesizing the final decision for Uriel's council.",
@@ -227,6 +235,11 @@ export function buildChairDecisionPrompt(input: {
     sections.push("", "## Decomposition", input.plan.summary);
   }
   sections.push("", "## Answers");
+  if (input.bestRound !== undefined) {
+    sections.push(
+      `These are the answers of round ${input.bestRound}, which verification scored highest.`,
+    );
+  }
   for (const answer of input.answers) {
     sections.push(
       "",
@@ -264,7 +277,7 @@ export function buildChairDecisionPrompt(input: {
     "",
     "Write a clear, actionable synthesis, then end with a single fenced JSON block:",
     "```uriel-decision",
-    '{"recommendation":"...","reasons":["..."],"agreement":"unanimous|majority|split","dissent":[{"label":"B","point":"..."}],"confidence":"low|medium|high","openQuestions":[],"nextSteps":["..."]}',
+    decisionExample([...new Set(input.answers.map((answer) => answer.label))]),
     "```",
   );
   return sections.join("\n");
