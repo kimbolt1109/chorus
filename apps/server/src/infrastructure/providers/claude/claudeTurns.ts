@@ -13,11 +13,14 @@ interface RunningTurn {
 
 const INTERRUPT_RESULT_TIMEOUT_MS = 10_000;
 
-/** How many of the CLI's background tasks are agents, whose work belongs to the turn. */
+/**
+ * How many of the CLI's background tasks are agent work, which belongs to the turn. A workflow is
+ * counted for the agents it runs.
+ */
 export function countBackgroundAgents(tasks: readonly unknown[]): number {
   return tasks.filter((task) => {
     const type = wireString(wireObject(task)?.task_type);
-    return type === undefined || type.includes("agent");
+    return type === undefined || type.includes("agent") || type === "local_workflow";
   }).length;
 }
 

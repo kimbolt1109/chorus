@@ -153,4 +153,8 @@ describe("countBackgroundAgents", () => {
 
     expect(countBackgroundAgents(tasks)).toBe(2);
   });
+
+  it("counts a background workflow, whose agents can still be editing files", () => {
+    expect(countBackgroundAgents([{ task_type: "local_workflow" }])).toBe(1);
+  });
 });
