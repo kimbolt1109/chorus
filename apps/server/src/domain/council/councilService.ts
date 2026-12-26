@@ -7,6 +7,7 @@ import {
   ValidationError,
   type Council,
   type CouncilEvent,
+  type CouncilSeatStatus,
   type CouncilStatus,
   type Group,
 } from "@chorus/core";
@@ -30,6 +31,7 @@ import { describeError, resolveCouncilSeats, type MutableTokenUsage } from "./co
 import { recordingUsage } from "./councilUsage.js";
 
 const TERMINAL_STATUSES: ReadonlySet<CouncilStatus> = new Set(["decided", "failed", "cancelled"]);
+const SERVER_STOPPED = "The server stopped during this council";
 
 export interface CouncilServiceDeps {
   readonly turnRunner: CouncilTurnRunner;
@@ -239,7 +241,7 @@ export class CouncilService implements CouncilServicePort {
     if (TERMINAL_STATUSES.has(current.status)) {
       return current;
     }
-    this.markWorkingSeatsCancelled(councilId);
+    this.markSeatsAbsent(councilId, ["working"], "cancelled");
     this.emit(councilId, { type: "council.status", status: "cancelled", at: this.clock() });
     return this.requireCouncil(councilId);
   }
@@ -281,6 +283,20 @@ export class CouncilService implements CouncilServicePort {
   async shutdown(): Promise<void> {
     const ids = [...this.active.keys()];
     await Promise.all(ids.map((id) => this.cancel(id).catch(() => undefined)));
+  }
+
+  /** Ends the councils a stopped server left unfinished: nothing works on them any more. */
+  recoverOnStartup(): void {
+    for (const { id, status } of this.store.listCouncils()) {
+      if (TERMINAL_STATUSES.has(status) || this.active.has(id)) continue;
+      this.markSeatsAbsent(id, ["pending", "working"], SERVER_STOPPED);
+      this.emit(id, {
+        type: "council.status",
+        status: "failed",
+        error: SERVER_STOPPED,
+        at: this.clock(),
+      });
+    }
   }
 
   private launchExecution(
@@ -397,7 +413,7 @@ export class CouncilService implements CouncilServicePort {
   private finalizeCancelled(councilId: string, exec: ActiveExecution): CouncilRunResult {
     const current = this.get(councilId);
     if (current !== null && !TERMINAL_STATUSES.has(current.status)) {
-      this.markWorkingSeatsCancelled(councilId);
+      this.markSeatsAbsent(councilId, ["working"], "cancelled");
       this.emit(councilId, {
         type: "council.status",
         status: "cancelled",
@@ -407,16 +423,20 @@ export class CouncilService implements CouncilServicePort {
     return { council: this.requireCouncil(councilId), usage: toTokenUsage(exec.usage) };
   }
 
-  private markWorkingSeatsCancelled(councilId: string): void {
+  private markSeatsAbsent(
+    councilId: string,
+    statuses: readonly CouncilSeatStatus[],
+    reason: string,
+  ): void {
     const current = this.requireCouncil(councilId);
     const now = this.clock();
     for (const seat of current.seats) {
-      if (seat.status === "working") {
+      if (statuses.includes(seat.status)) {
         this.emit(councilId, {
           type: "council.seat.updated",
           seatId: seat.seatId,
           status: "absent",
-          absentReason: "cancelled",
+          absentReason: reason,
           at: now,
         });
       }

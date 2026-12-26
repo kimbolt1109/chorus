@@ -21,11 +21,13 @@ import type {
   TerminalInfo,
   TerminalListerPort,
 } from "@/domain/timers/timerModel.js";
+import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { createChorusApp, type ChorusApp } from "@/index.js";
 
+import { aCouncil } from "@tests/support/councils.js";
 import { createTempDir, hermeticEnv, removeTempDirs } from "@tests/support/gitRepo.js";
 import { RpcSocket } from "@tests/support/rpcSocket.js";
 
@@ -179,9 +181,15 @@ interface Rig {
 const rigs: Rig[] = [];
 const sockets: RpcSocket[] = [];
 
-async function startRig(options: { backgroundWork?: boolean } = {}): Promise<Rig> {
+async function startRig(
+  options: { backgroundWork?: boolean; seed?: (dataDir: string) => void } = {},
+): Promise<Rig> {
   const tempRoot = createTempDir("uriel v2 wiring ");
   const dataDir = join(tempRoot, "data");
+  if (options.seed !== undefined) {
+    mkdirSync(dataDir, { recursive: true });
+    options.seed(dataDir);
+  }
   const homeDir = join(tempRoot, "home");
   mkdirSync(homeDir, { recursive: true });
   const adapterDeps: AdapterDeps = {
@@ -525,6 +533,44 @@ describe("councils and the gateway through createChorusApp", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("ends a council the last server left unfinished", async () => {
+    const council = aCouncil();
+    const rig = await startRig({
+      backgroundWork: true,
+      seed: (dataDir) => {
+        const store = openSqliteCouncilStore({ path: join(dataDir, "chorus.sqlite") });
+        store.appendEvent(council.id, { type: "council.created", council }, council);
+        store.close();
+      },
+    });
+
+    const { council: after } = await rig.rpc.call("councils.get", { councilId: council.id });
+
+    expect(after).toMatchObject({
+      status: "failed",
+      error: "The server stopped during this council",
+    });
+    expect(after.seats.map((seat) => seat.status)).toEqual(["absent", "absent"]);
+  });
+
+  it("starts even when a stored council cannot be read", async () => {
+    const council = aCouncil();
+    const rig = await startRig({
+      backgroundWork: true,
+      seed: (dataDir) => {
+        const path = join(dataDir, "chorus.sqlite");
+        const store = openSqliteCouncilStore({ path });
+        store.appendEvent(council.id, { type: "council.created", council }, council);
+        store.close();
+        const db = new DatabaseSync(path);
+        db.exec(`UPDATE councils SET state_json = '{}'`);
+        db.close();
+      },
+    });
+
+    expect(await rig.rpc.call("timers.list", {})).toBeDefined();
   });
 
   it("answers the gateway with 401 without a token and runs a council with one", async () => {

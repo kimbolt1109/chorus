@@ -593,6 +593,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       orchestration.discardActiveHandoffs();
       playbook.recoverOnStartup();
       teams.recoverOnStartup();
+      recoverCouncils(councils, logger);
       workflows.recoverOnStartup();
       workflows.startTimers();
       schedules.recoverOnStartup();
@@ -662,6 +663,15 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       return closePromise;
     },
   };
+}
+
+/** One stored council that cannot be read must not keep the server from starting. */
+function recoverCouncils(councils: Pick<CouncilService, "recoverOnStartup">, logger: Logger): void {
+  try {
+    councils.recoverOnStartup();
+  } catch (error) {
+    logger.error("failed to end the councils left unfinished", { error });
+  }
 }
 
 function remoteSettingsChanged(left: Preferences["remote"], right: Preferences["remote"]): boolean {
