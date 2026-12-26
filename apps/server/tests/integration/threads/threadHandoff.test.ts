@@ -14,6 +14,7 @@ interface Turn {
   reply?: string;
   status?: Run["status"];
   startedAt?: null;
+  failure?: string;
   /** A provider-native subagent's text, which the handoff never carries. */
   subagent?: string;
 }
@@ -21,6 +22,7 @@ interface Turn {
 interface Carried {
   role: "user" | "assistant";
   text: string;
+  note?: string;
 }
 
 function said(id: string, text: string, parentItemId?: string): TurnItem {
@@ -42,6 +44,15 @@ function handoffAfter(turns: readonly Turn[]): { text: string; carried: Carried[
         status: turn.status ?? "completed",
         input: { text: turn.user, attachments: [] },
         ...(turn.startedAt === null ? { startedAt: null } : {}),
+        ...(turn.failure === undefined
+          ? {}
+          : {
+              failure: {
+                class: "provider_error",
+                message: turn.failure,
+                retryable: false,
+              } as const,
+            }),
       });
       tx.putRun(run);
       if (turn.reply !== undefined) tx.putItem(thread.id, run.id, said("reply", turn.reply));
@@ -201,7 +212,7 @@ describe("handing a long thread to a fresh session", () => {
 
   it("leaves out turns that never ran and what subagents said", () => {
     const { carried } = handoffAfter([
-      { user: "failed", status: "failed" },
+      { user: "failed before it started", status: "failed", startedAt: null },
       { user: "cancelled before it started", status: "interrupted", startedAt: null },
       { user: "stopped midway", status: "interrupted", reply: "partial" },
       { user: "done", reply: "answer", subagent: "inner notes" },
@@ -217,6 +228,54 @@ describe("handing a long thread to a fresh session", () => {
 
   it("passes the message through when there is nothing to hand off", () => {
     expect(handoffAfter([]).text).toBe(CURRENT);
-    expect(handoffAfter([{ user: "failed", status: "failed" }]).text).toBe(CURRENT);
+    const neverRan: Turn = { user: "failed", status: "failed", startedAt: null };
+    expect(handoffAfter([neverRan]).text).toBe(CURRENT);
+  });
+
+  it("carries a turn that ran and failed, with why it ended", () => {
+    const { carried } = handoffAfter([
+      { user: "build it", reply: "half done", status: "failed", failure: "Usage limit reached" },
+      { user: "stop here", reply: "partial", status: "interrupted" },
+    ]);
+
+    expect(carried).toEqual([
+      {
+        role: "user",
+        text: "build it",
+        note: expect.stringContaining("ended early: Usage limit reached") as string,
+      },
+      { role: "assistant", text: "half done" },
+      { role: "user", text: "stop here", note: expect.stringContaining("stopped") as string },
+      { role: "assistant", text: "partial" },
+    ]);
+  });
+
+  it("keeps the reason of a failure short and on one line", () => {
+    const { carried } = handoffAfter([
+      { user: "build it", status: "failed", failure: `boom\n\n${"x".repeat(4_000)}` },
+    ]);
+
+    expect(carried[0]!.note).toContain("boom xxx");
+    expect(carried[0]!.note!.length).toBeLessThan(400);
+  });
+
+  it("asks once for a request that was sent again after it failed", () => {
+    const attempt = { user: "build it", status: "failed" as const, failure: "Usage limit reached" };
+    const { carried } = handoffAfter([
+      { user: FIRST, reply: "ok" },
+      { ...attempt, reply: "first try" },
+      attempt,
+      { user: "build it", reply: "done" },
+      { user: "thanks" },
+    ]);
+
+    expect(carried).toEqual([
+      { role: "user", text: FIRST },
+      { role: "assistant", text: "ok" },
+      { role: "user", text: "build it" },
+      { role: "assistant", text: "first try" },
+      { role: "assistant", text: "done" },
+      { role: "user", text: "thanks" },
+    ]);
   });
 });

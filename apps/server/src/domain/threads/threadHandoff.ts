@@ -2,93 +2,12 @@ import type { Run, Thread, TurnInput } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
 
+import { fitMessages, type HandoffMessage } from "./handoffMessages.js";
 import { listAllRunsAscending } from "./threadRecovery.js";
 
 /** Replies are read from this many of the newest turns only, so a long thread stays cheap. */
 const REPLY_RUN_LIMIT = 20;
-const HISTORY_CHAR_LIMIT = 16_000;
-const MESSAGE_CHAR_LIMIT = 4_000;
-/** The first request usually states the task and its limits, so it may be longer than the rest. */
-const FIRST_CHAR_LIMIT = 8_000;
-/** The JSON held back for the newest message and for the last reply, whatever escaping does. */
-const NEWEST_JSON_LIMIT = MESSAGE_CHAR_LIMIT + 100;
-/** The JSON held back for the user's earlier messages, so short limits survive long neighbours. */
-const EARLIER_JSON_LIMIT = 1_000;
-
-interface Message {
-  role: "user" | "assistant";
-  text: string;
-}
-
-type Cut = (text: string, limit: number) => string;
-
-const keepEnd: Cut = (text, limit) => `…${text.slice(-limit)}`;
-
-/** Cut from the middle, so what a long first request opens and closes with both stay. */
-const keepBothEnds: Cut = (text, limit) => {
-  const half = Math.floor(limit / 2);
-  return `${text.slice(0, half)}…${text.slice(-half)}`;
-};
-
-/** The message as JSON, its text cut to `limit` and then further until it fits in `room`. */
-function encode({ role, text }: Message, limit: number, cut: Cut, room = Infinity): string {
-  // JSON escapes can make it far longer than its text.
-  for (let kept = limit; ;) {
-    const encoded = JSON.stringify({ role, text: text.length > kept ? cut(text, kept) : text });
-    const over = encoded.length - room;
-    if (over <= 0) return encoded;
-    kept = Math.max(kept - over, Math.floor(kept / 2));
-  }
-}
-
-/**
- * The messages that fit, as JSON, oldest first. The first request, the user's newest message and
- * the last reply go in first, then the user's earlier messages, then the earlier replies.
- */
-function fitMessages(messages: readonly Message[]): string[] {
-  const newestFirst = messages.map((_, index) => index).reverse();
-  const users = newestFirst.filter((index) => messages[index]!.role === "user");
-  const replies = newestFirst.filter((index) => messages[index]!.role === "assistant");
-  const first = users.pop();
-  const [newest, ...earlier] = users;
-  const [lastReply] = replies;
-  const kept = new Map<number, string>();
-  let remaining = HISTORY_CHAR_LIMIT;
-  const add = (index: number, encoded: string): boolean => {
-    if (encoded.length + 2 > remaining) return false;
-    kept.set(index, encoded);
-    remaining -= encoded.length + 2;
-    return true;
-  };
-  const later = (index: number) => encode(messages[index]!, MESSAGE_CHAR_LIMIT, keepEnd);
-  const heldFor = (index: number | undefined) =>
-    index === undefined ? 0 : Math.min(later(index).length, NEWEST_JSON_LIMIT) + 2;
-  let heldForEarlier = 0;
-  for (const index of earlier) {
-    const size = later(index).length + 2;
-    if (heldForEarlier + size > EARLIER_JSON_LIMIT) break;
-    heldForEarlier += size;
-  }
-  // Each of the three is cut only as far as it takes to leave the ones after it their room.
-  const place = (index: number | undefined, limit: number, cut: Cut, room: number) => {
-    if (index !== undefined) add(index, encode(messages[index]!, limit, cut, room - 2));
-  };
-  const beforeReply = () => remaining - heldFor(lastReply) - heldForEarlier;
-  const beforeNewest = Math.min(
-    HISTORY_CHAR_LIMIT - MESSAGE_CHAR_LIMIT,
-    beforeReply() - heldFor(newest),
-  );
-  place(first, FIRST_CHAR_LIMIT, keepBothEnds, beforeNewest);
-  place(newest, MESSAGE_CHAR_LIMIT, keepEnd, beforeReply());
-  place(lastReply, MESSAGE_CHAR_LIMIT, keepEnd, remaining - heldForEarlier);
-  // Each list stops at the first message that does not fit, so no older one jumps the queue.
-  for (const list of [users, replies]) {
-    for (const index of list) {
-      if (!kept.has(index) && !add(index, later(index))) break;
-    }
-  }
-  return [...kept.entries()].sort(([a], [b]) => a - b).map(([, encoded]) => encoded);
-}
+const FAILURE_REASON_LIMIT = 300;
 
 function repliesByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
   const replies = new Map<string, string[]>();
@@ -101,6 +20,44 @@ function repliesByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
   return replies;
 }
 
+const isOver = (status: Run["status"]) => status === "interrupted" || status === "failed";
+
+/** How a turn ended, for one that did not run to its end. */
+function endingOf({ status, failure }: Run): string | undefined {
+  if (status === "completed") return undefined;
+  const reason = failure?.message.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "";
+  const how =
+    reason === ""
+      ? "This turn was stopped before it finished."
+      : `This turn ended early: ${reason.slice(0, FAILURE_REASON_LIMIT)}`;
+  return `${how} Its file changes may still be in the folder.`;
+}
+
+function isSameRequest(a: TurnInput, b: TurnInput): boolean {
+  const names = (input: TurnInput) => input.attachments.map(({ name }) => name).join("\n");
+  return a.text === b.text && names(a) === names(b);
+}
+
+/** What was said in these turns, oldest first. A request sent again right away is asked once. */
+function messagesOf(
+  runs: readonly Run[],
+  replies: ReadonlyMap<string, readonly string[]>,
+): HandoffMessage[] {
+  const messages: HandoffMessage[] = [];
+  let asked: { input: TurnInput; message: HandoffMessage } | null = null;
+  for (const run of runs) {
+    const { input } = run;
+    if (asked !== null && isSameRequest(asked.input, input)) {
+      asked.message.note = endingOf(run);
+    } else if (input.text.trim() !== "") {
+      asked = { input, message: { role: "user", text: input.text, note: endingOf(run) } };
+      messages.push(asked.message);
+    }
+    for (const text of replies.get(run.id) ?? []) messages.push({ role: "assistant", text });
+  }
+  return messages.filter(({ text }) => text.trim() !== "");
+}
+
 /** Gives a fresh provider session the conversation so far: visible user and assistant text only. */
 export function withThreadHandoff(
   store: Pick<Store, "listRuns" | "listItems">,
@@ -110,17 +67,11 @@ export function withThreadHandoff(
 ): TurnInput {
   const settled = listAllRunsAscending(store, thread.id).filter(
     ({ ordinal, status, startedAt }) =>
-      ordinal < beforeOrdinal &&
-      (status === "completed" || (status === "interrupted" && startedAt !== null)),
+      ordinal < beforeOrdinal && (status === "completed" || (startedAt !== null && isOver(status))),
   );
   const recent = settled.slice(-REPLY_RUN_LIMIT);
   const replies = repliesByRun(store, recent);
-  const messages = settled
-    .flatMap(({ id, input: sent }): Message[] => [
-      { role: "user", text: sent.text },
-      ...(replies.get(id) ?? []).map((text): Message => ({ role: "assistant", text })),
-    ])
-    .filter(({ text }) => text.trim() !== "");
+  const messages = messagesOf(settled, replies);
   const transcript = fitMessages(messages);
   if (transcript.length === 0) return input;
   const partial = transcript.length < messages.length || recent.length < settled.length;
