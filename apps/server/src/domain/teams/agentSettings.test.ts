@@ -17,6 +17,35 @@ describe("agent settings", () => {
     );
   });
 
+  it("covers the folders whose agent files override a read-only reviewer", async () => {
+    const changedOnDisk = vi.fn(async () => []);
+    await changedAgentSettings({ changedOnDisk } as unknown as WorkspaceGit, "/task", "base");
+
+    expect(changedOnDisk).toHaveBeenCalledWith(
+      "/task",
+      "base",
+      expect.arrayContaining([
+        ".opencode/agent",
+        ".opencode/agents",
+        ".opencode/mode",
+        ".opencode/modes",
+      ]),
+      expect.any(Array),
+    );
+  });
+
+  it.each([
+    ["compares", true],
+    ["leaves alone", false],
+  ])("%s the env file depending on whether the agent loads it", async (_verb, envFile) => {
+    const changedOnDisk = vi.fn<WorkspaceGit["changedOnDisk"]>(async () => []);
+    await changedAgentSettings({ changedOnDisk } as unknown as WorkspaceGit, "/task", "base", {
+      envFile,
+    });
+
+    expect(changedOnDisk.mock.calls[0]?.[2].includes(".env")).toBe(envFile);
+  });
+
   it("names at most five changed files and counts the rest", () => {
     const files = Array.from({ length: 7 }, (_, index) => `.claude/${index}.json`);
 

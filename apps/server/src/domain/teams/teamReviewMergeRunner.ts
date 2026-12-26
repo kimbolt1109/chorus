@@ -195,7 +195,13 @@ export class TeamReviewMergeRunner {
         signal,
       );
       if (signal.aborted) return;
-      if (reviewWorktree !== null && !(await this.sealForReview(run, task, reviewWorktree))) return;
+      const reviewers = action.reviewers.map((reviewer) => reviewer.ref.profileId);
+      if (
+        reviewWorktree !== null &&
+        !(await this.sealForReview(run, task, reviewWorktree, reviewers))
+      ) {
+        return;
+      }
 
       const errors: string[] = [];
       await Promise.all(
@@ -337,8 +343,12 @@ export class TeamReviewMergeRunner {
     run: TeamRun,
     task: TeamTask,
     worktree: { path: string; branch: string; baseRef: string },
+    reviewers: readonly string[],
   ): Promise<boolean> {
-    const edited = await changedAgentSettings(this.deps.git, worktree.path, worktree.baseRef);
+    const envFile = reviewers.some((profileId) => this.deps.pool.readsProjectEnvFile(profileId));
+    const edited = await changedAgentSettings(this.deps.git, worktree.path, worktree.baseRef, {
+      envFile,
+    });
     if (edited.length > 0) {
       const reason = `${settingsChangedReason(edited)}, so no reviewer was opened. Read those files, then merge branch ${worktree.branch} yourself or retry the task`;
       this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);

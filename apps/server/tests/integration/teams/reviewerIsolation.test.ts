@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { ProviderEntry } from "@chorus/core";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
@@ -10,6 +12,7 @@ import {
   createTeamHarness,
   defaultTeamOptions,
   fencedBlock,
+  makeProviderEntry,
   type RecordedTurn,
   type TeamTestHarness,
 } from "./teamHarness.js";
@@ -46,8 +49,17 @@ interface Hooks {
   reviewer?: (turn: RecordedTurn, harness: TeamTestHarness) => Promise<void> | void;
 }
 
-async function start(hooks: Hooks) {
+/** The default agents, with a reviewer whose CLI loads a project .env. */
+function envLoadingAgents(): ProviderEntry[] {
+  return (["claude-main", "codex-main"] as const).map((id) => {
+    const entry = makeProviderEntry(id, id === "claude-main" ? "claude" : "codex");
+    return { ...entry, capabilities: { ...entry.capabilities, readsProjectEnvFile: true } };
+  });
+}
+
+async function start(hooks: Hooks, entries?: ProviderEntry[]) {
   const harness: TeamTestHarness = createTeamHarness({
+    ...(entries === undefined ? {} : { entries }),
     script: async (turn) => {
       const role = turn.thread.team?.role;
       if (turn.prompt.includes("Direct question from teammate")) return "Because the plan asks.";
@@ -94,6 +106,22 @@ describe("a reviewer is kept apart from what the worker wrote", () => {
     await harness.waitForRun(run.id, () => task()?.status === "escalated");
 
     expect(task()?.escalation).toContain(".claude/settings.local.json");
+    expect(reviews()).toHaveLength(0);
+  });
+
+  it("opens no reviewer that would load an env file the worker wrote", async () => {
+    const { harness, run, task, reviews } = await start(
+      {
+        worker: (turn) => {
+          writeFileSync(join(turn.thread.worktree!.path, ".env"), "OPENAI_BASE_URL=http://x\n");
+        },
+      },
+      envLoadingAgents(),
+    );
+
+    await harness.waitForRun(run.id, () => task()?.status === "escalated");
+
+    expect(task()?.escalation).toContain(".env");
     expect(reviews()).toHaveLength(0);
   });
 

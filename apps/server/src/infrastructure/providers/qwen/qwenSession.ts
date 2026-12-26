@@ -37,6 +37,7 @@ export const QWEN_CAPABILITIES: ProviderCapabilities = {
   supportsSystemPromptAppend: false,
   supportsMcpInjection: false,
   supportsImages: false,
+  readsProjectEnvFile: true,
   streamsCommandOutput: false,
   hasBackgroundWork: false,
   reportsQuota: false,

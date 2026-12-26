@@ -43,8 +43,13 @@ describe("a session the CLI no longer has", () => {
     removeTempDirs();
   });
 
-  async function openThread(forgetsAt: "open" | "first message") {
+  async function openThread(
+    forgetsAt: "open" | "first message",
+    beforeReplacement?: (signal: AbortSignal | undefined) => Promise<void>,
+  ) {
     const sent: string[] = [];
+    let opened = 0;
+    let held = beforeReplacement;
     const rig = createThreadTestRig({
       adapterFactory: (_profile, replay): ProviderAdapter => ({
         profile: replay.profile,
@@ -52,6 +57,12 @@ describe("a session the CLI no longer has", () => {
         probe: () => replay.probe(),
         readQuota: () => replay.readQuota(),
         open: async (options) => {
+          opened += 1;
+          if (options.resume === undefined && opened > 1 && held !== undefined) {
+            const hold = held;
+            held = undefined;
+            await hold(options.signal);
+          }
           if (options.resume !== undefined && forgetsAt === "open") throw new ProviderError(LOST);
           const session = await replay.open(options);
           if (options.resume !== undefined) return failingOnFirstMessage(session);
@@ -102,4 +113,38 @@ describe("a session the CLI no longer has", () => {
       expect(notices).toHaveLength(1);
     },
   );
+
+  it.each([
+    ["queued behind a replacement that fails to start", "queue", "failed"],
+    ["sent now while the replacement starts", "interrupt", "interrupted"],
+  ] as const)("still runs a message %s", async (_name, delivery, firstStatus) => {
+    let held = false;
+    let fail: (error: Error) => void = () => undefined;
+    const { rig, threadId } = await openThread("first message", (signal) => {
+      held = true;
+      return new Promise<void>((resolve, reject) => {
+        fail = reject;
+        signal?.addEventListener("abort", () => resolve());
+      });
+    });
+    await rig.threads.closeThreadSession(threadId);
+    const first = await rig.threads.send({
+      threadId,
+      text: "what was the word?",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => held);
+
+    const second = await rig.threads.send({
+      threadId,
+      text: "never mind, say hello",
+      attachments: [],
+      delivery,
+    });
+    if (delivery === "queue") fail(new Error("the CLI would not start"));
+
+    await rig.waitFor(() => rig.store.getRun(second.runId)?.status === "completed");
+    expect(rig.store.getRun(first.runId)?.status).toBe(firstStatus);
+  });
 });

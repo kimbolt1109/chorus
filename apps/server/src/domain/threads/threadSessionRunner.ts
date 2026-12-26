@@ -492,6 +492,10 @@ export class ThreadSessionRunner {
     runtime.starting = restart;
     void restart.finally(() => {
       if (runtime.starting === restart) runtime.starting = null;
+      // A replacement that failed or was interrupted ends no turn through events: run what is queued.
+      if (runtime.active === null && !runtime.deleted && !this.deps.isShuttingDown()) {
+        this.deps.onTurnSettled(runtime);
+      }
     });
   }
 
@@ -609,7 +613,8 @@ function canReuseSession(
 /** The settings a live session cannot change; a different value needs a new session. */
 function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Thread): string {
   return JSON.stringify([
-    capabilities.supportsModeSwitch ? null : thread.mode,
+    // Full access can only be had from the start, so a session opened without it cannot switch to it.
+    capabilities.supportsModeSwitch ? thread.mode === "full" : thread.mode,
     capabilities.supportsModelSwitch ? null : thread.model,
   ]);
 }

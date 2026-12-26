@@ -52,10 +52,21 @@ export class TeamSessionPool {
   }
 
   conductorMode(profileId: string, ceiling: PermissionMode): PermissionMode {
+    const mode = this.readOnlyModeFor(profileId, ceiling);
+    if (mode === null) throw new UnsupportedError("Conductor permissions", profileId);
+    return mode;
+  }
+
+  /** The most read-only mode this agent's CLI enforces without passing `ceiling`, if it has one. */
+  readOnlyModeFor(profileId: string, ceiling: PermissionMode): PermissionMode | null {
     const modes = this.deps.providers.getEntry(profileId)?.capabilities.permissionModes ?? [];
     if (modes.includes("plan")) return "plan";
-    if (ceiling !== "plan" && modes.includes("ask")) return "ask";
-    throw new UnsupportedError("Conductor permissions", profileId);
+    return ceiling !== "plan" && modes.includes("ask") ? "ask" : null;
+  }
+
+  /** Whether this agent's CLI loads a project .env, which another agent may have written. */
+  readsProjectEnvFile(profileId: string): boolean {
+    return this.deps.providers.getEntry(profileId)?.capabilities.readsProjectEnvFile === true;
   }
 
   activeSessionsByProfile(): Record<string, number> {

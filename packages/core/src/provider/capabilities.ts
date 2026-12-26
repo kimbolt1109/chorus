@@ -28,6 +28,8 @@ export const ProviderCapabilitiesSchema = z.object({
   supportsMcpInjection: z.boolean(),
   /** Image attachments go to the model. */
   supportsImages: z.boolean(),
+  /** The CLI loads a project's .env into its own environment, so one another agent wrote steers it. */
+  readsProjectEnvFile: z.boolean().optional(),
   /** Live command output is streamed while a command runs. */
   streamsCommandOutput: z.boolean(),
   /** Work (subagents, background tasks) can continue and start new turns after a turn ends. */

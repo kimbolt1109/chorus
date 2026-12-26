@@ -1,4 +1,4 @@
-import type { ProviderCapabilities } from "@chorus/core";
+import { ConflictError, type ProviderCapabilities } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { replayCapabilities } from "@/infrastructure/providers/replay/replayCapabilities.js";
@@ -76,5 +76,57 @@ describe("a session that cannot switch mode or model", () => {
     const { rig, send } = await openThread();
     await send("again");
     expect(rig.openCalls).toHaveLength(1);
+  });
+});
+
+describe("a live session that cannot be switched up to full access", () => {
+  const rigs: ThreadTestRig[] = [];
+
+  afterEach(async () => {
+    for (const rig of rigs.splice(0)) await rig.close();
+    removeTempDirs();
+  });
+
+  it("takes full access from the next message, without an error", async () => {
+    const rig = createThreadTestRig({
+      adapterFactory: (_profile, replay) => ({
+        profile: replay.profile,
+        capabilities: () => replay.capabilities(),
+        probe: () => replay.probe(),
+        readQuota: () => replay.readQuota(),
+        open: async (options) => {
+          const session = await replay.open(options);
+          session.setMode = (mode) =>
+            mode === "full" && options.mode !== "full"
+              ? Promise.reject(new ConflictError("full access needs a session started in it"))
+              : Promise.resolve();
+          return session;
+        },
+      }),
+    });
+    rigs.push(rig);
+    const project = await rig.projects.addProject({ path: createTempDir("chorus-proj-") });
+    const thread = await rig.threads.create({
+      projectId: project.id,
+      profileId: "replay",
+      model: { model: "replay-fast" },
+      mode: "ask",
+      worktree: null,
+      message: { text: "ping", attachments: [] },
+    });
+    await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "idle");
+
+    await expect(
+      rig.threads.update({ threadId: thread.id, patch: { mode: "full" } }),
+    ).resolves.toMatchObject({ mode: "full" });
+    const { runId } = await rig.threads.send({
+      threadId: thread.id,
+      text: "again",
+      attachments: [],
+      delivery: "queue",
+    });
+    await rig.waitFor(() => rig.store.getRun(runId)?.status === "completed");
+
+    expect(rig.openCalls.map((call) => call.options.mode)).toEqual(["ask", "full"]);
   });
 });

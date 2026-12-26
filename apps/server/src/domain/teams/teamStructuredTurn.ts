@@ -242,7 +242,7 @@ export async function executeAskAgentTurn(input: {
   const asker = input.store.getThread(input.request.fromThreadId);
   const outranked = asker === null || clampPermissionMode(target.mode, asker.mode) !== target.mode;
   if (outranked || BUSY_THREAD_STATUSES.has(target.status)) {
-    return runReadOnlySideTurn(target, input);
+    return runReadOnlySideTurn(target, asker, input);
   }
 
   const targetMcp = input.pool.mcpForThread({
@@ -263,14 +263,29 @@ export async function executeAskAgentTurn(input: {
   return outcome.finalText.trim();
 }
 
-/** A throwaway Plan-mode agent reads the target's folder and answers, leaving its thread alone. */
+/** Who answers a side question: the target's CLI, or the asker's when the target's cannot be held read-only. */
+function sideTurnSeat(pool: TeamSessionPool, target: Thread, asker: Thread | null) {
+  const ceiling = asker?.mode ?? "plan";
+  for (const thread of [target, asker]) {
+    if (thread === null) continue;
+    const mode = pool.readOnlyModeFor(thread.profileId, ceiling);
+    if (mode !== null) return { profileId: thread.profileId, model: thread.model, mode };
+  }
+  throw new Error(
+    `"${target.title}" cannot be asked right now: neither its agent nor the asker's can answer read-only`,
+  );
+}
+
+/** A throwaway read-only agent reads the target's folder and answers, leaving its thread alone. */
 async function runReadOnlySideTurn(
   target: Thread,
+  asker: Thread | null,
   input: {
     runId: string;
     request: AskAgentRequest;
     persistence: TeamPersistence;
     threads: ThreadServicePort;
+    pool: TeamSessionPool;
     git: WorkspaceGit;
     signal: AbortSignal;
   },
@@ -283,16 +298,17 @@ async function runReadOnlySideTurn(
   if (target.projectId === null) {
     throw new Error(`Thread "${target.id}" has no project to run a side turn in`);
   }
+  const seat = sideTurnSeat(input.pool, target, asker);
   if (target.worktree !== null) {
     const { path, baseRef } = target.worktree;
-    const edited = await changedAgentSettings(input.git, path, baseRef);
+    const edited = await changedAgentSettings(input.git, path, baseRef, {
+      envFile: input.pool.readsProjectEnvFile(seat.profileId),
+    });
     if (edited.length > 0) throw new Error(settingsChangedReason(edited));
   }
   const helper = input.threads.createTeamThread({
     projectId: target.projectId,
-    profileId: target.profileId,
-    model: target.model,
-    mode: "plan",
+    ...seat,
     title: `Side-turn: ${target.title}`,
     worktree: target.worktree,
     team: {

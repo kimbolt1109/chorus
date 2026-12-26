@@ -255,7 +255,12 @@ export class ThreadSessionManager {
       await session.setModel(patch.model);
     }
     if (patch.mode !== undefined && session.capabilities.supportsModeSwitch) {
-      await session.setMode(patch.mode);
+      try {
+        await session.setMode(patch.mode);
+      } catch (error) {
+        // Claude refuses a live switch to full access; the next message opens a session that has it.
+        if (patch.mode !== "full" || !(error instanceof ConflictError)) throw error;
+      }
     }
   }
 
