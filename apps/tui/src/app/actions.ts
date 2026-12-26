@@ -790,7 +790,11 @@ export function createActions(deps: ActionDeps): Actions {
       return;
     }
     const attach = deps.attachFn ?? attachTui;
-    await attach(match.command, [], { env: deps.env });
+    try {
+      await attach(match.command, [], { env: deps.env });
+    } catch (error) {
+      notify("danger", error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function uploadAttachment(

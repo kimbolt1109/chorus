@@ -275,6 +275,19 @@ describe("attaching another tool", () => {
     await app.workbench.actions.attachProvider();
     expect(attachFn).toHaveBeenCalledWith(expect.any(String), [], { env });
   });
+
+  it("says that the tool is not installed", async () => {
+    const attachFn = vi.fn(async () => {
+      throw new Error("claude was not found on PATH.");
+    });
+    const app = await open({ attachFn });
+    await app.openThread();
+    await app.workbench.actions.attachProvider();
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "claude was not found on PATH.",
+    });
+  });
 });
 
 describe("slash menu", () => {
