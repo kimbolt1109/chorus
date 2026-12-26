@@ -33,7 +33,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { UsageHistoryPort } from "@/domain/usage/usagePort.js";
 import type { UsageSummaryServicePort } from "@/domain/usage/usageSummaryPort.js";
 
-import { assertMayCall, assertMayConverse, type ThreadLookup } from "./rpcAccess.js";
+import { assertMayCall, limitConverse, type ThreadLookup, type UploadCheck } from "./rpcAccess.js";
 
 /** Re-exported so api callers get the caller type from the router they dispatch through. */
 export type { RpcCallerContext };
@@ -62,6 +62,8 @@ export interface RpcRouterDeps {
   folders: FolderServicePort;
   /** Read to decide whether a device without write access may drive a thread. */
   threadLookup: ThreadLookup;
+  /** Asked about the attachments such a device sends. */
+  uploads: UploadCheck;
 }
 
 export interface RpcRouter {
@@ -238,12 +240,12 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       if (!parsed.success) {
         throw new ValidationError(formatZodError(parsed.error), { cause: parsed.error });
       }
-      assertMayConverse(method, parsed.data, caller, deps);
+      const allowed = limitConverse(method, parsed.data, caller, deps);
       const handler = handlers[method] as (
         input: unknown,
         context: RpcCallerContext,
       ) => Promise<unknown> | unknown;
-      return await handler(parsed.data, caller);
+      return await handler(allowed, caller);
     },
   };
 }

@@ -57,6 +57,7 @@ describe("buildReviewerPrompt", () => {
     const prompt = buildReviewerPrompt({ ...input, checkOutput, baseCheck });
     expect(prompt).toContain("was failing before this task");
     expect(prompt).toContain("BASE FAIL other.test.ts");
+    expect(prompt).toContain("no installed dependencies");
   });
 
   it("says a failure is new when the base commit passes the check", () => {

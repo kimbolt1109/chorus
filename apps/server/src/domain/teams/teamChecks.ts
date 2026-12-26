@@ -118,7 +118,7 @@ export class TeamChecks {
         if (!baseCheck.passed) {
           persistence.postSystem(
             run.id,
-            `The check \`${command}\` already fails on the commit this run started from. Tasks are not blamed for it, and this run scores no playbook lesson.`,
+            `The check \`${command}\` also fails on the commit this run started from, run in a fresh folder with no installed dependencies. Tasks are not blamed for it, and this run scores no playbook lesson.`,
           );
         }
         return baseCheck;

@@ -239,7 +239,7 @@ function renderBaseCheck(
     return "This check passed on the commit the run started from, so this failure is new.";
   }
   const tail = base.tail.trim() === "" ? "(no output)" : base.tail.trimEnd();
-  return `This check was failing before this task: it also fails on the commit the run started from. Do not count a failure that was already there against this change; compare the two outputs and report only what this change broke. Output on that commit:\n${fenced(tail, "text")}`;
+  return `This check was failing before this task: it also fails on the commit the run started from. That run was in a fresh folder with no installed dependencies or build output, which can be the whole reason, so compare the two outputs: excuse only a failure that shows in both, and report what this change broke. Output on that commit:\n${fenced(tail, "text")}`;
 }
 
 function reviewerSteps(baseRef: string, passScore: number): string[] {

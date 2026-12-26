@@ -97,6 +97,11 @@ export class FileAttachmentStore implements AttachmentStorePort {
     };
   }
 
+  holds(path: string): boolean {
+    const rel = relative(this.dir, resolve(path));
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  }
+
   private resolveWithinDir(filename: string): string {
     const target = resolve(this.dir, filename);
     const rel = relative(this.dir, target);

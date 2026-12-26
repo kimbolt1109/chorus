@@ -80,6 +80,16 @@ describe("FileAttachmentStore", () => {
     expect(await store.read("nonexistent")).toBeNull();
   });
 
+  it("holds only paths inside its upload folder", () => {
+    const store = new FileAttachmentStore({ dataDir });
+    const folder = join(dataDir, "attachments");
+
+    expect(store.holds(join(folder, "att-1"))).toBe(true);
+    expect(store.holds(folder)).toBe(false);
+    expect(store.holds(join(folder, "..", "chorus.db"))).toBe(false);
+    expect(store.holds(join(dataDir, "attachments-old", "att-1"))).toBe(false);
+  });
+
   it("rejects unsafe ids produced by a custom id generator", async () => {
     const store = new FileAttachmentStore({ dataDir, newId: () => "../escape" });
     await expect(

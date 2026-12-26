@@ -138,6 +138,7 @@ describe("RemoteListenerManager", () => {
             throw new Error("unused");
           },
           read: async () => null,
+          holds: () => false,
         },
         rpc: createRpcRouter(harness.rpcDeps),
         streamHub: harness.rig.hub,

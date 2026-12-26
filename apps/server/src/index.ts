@@ -510,6 +510,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     projectPaths: () => projects.listProjects().map((project) => project.path),
   });
 
+  const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
   const innerRpc = createRpcRouter({
     projects: rpcProjects,
     providers,
@@ -530,6 +531,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     folders,
     playbook,
     threadLookup: store,
+    uploads: attachments,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -540,7 +542,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge"> = {
     auth,
-    attachments: new FileAttachmentStore({ dataDir: config.dataDir }),
+    attachments,
     rpc,
     streamHub,
     liveOutput,

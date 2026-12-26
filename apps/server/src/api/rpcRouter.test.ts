@@ -283,6 +283,7 @@ function createStubDeps(): RpcRouterDeps {
       stopChild: vi.fn(async () => ({ ok: true as const })),
     },
     threadLookup: { getThread: vi.fn(() => null), getRequest: vi.fn(() => null) },
+    uploads: { holds: vi.fn(() => true) },
   };
 }
 

@@ -241,6 +241,7 @@ export async function startApiTestHarness(
     },
     auth,
     threadLookup: rig.store,
+    uploads: attachments,
     usage: {
       getHistory: vi.fn((params) => ({
         range: params.range,

@@ -27,17 +27,20 @@ function recordingRouter(
   } = {},
 ) {
   const calls: string[] = [];
+  const received: unknown[] = [];
   const service = (name: string): unknown =>
     new Proxy(
       {},
       {
-        get: (_target, method) => () => {
+        get: (_target, method) => (params: unknown) => {
           calls.push(`${name}.${String(method)}`);
+          received.push(params);
           return {};
         },
       },
     );
   const overrides: Record<string, unknown> = {
+    uploads: { holds: (path: string) => path.startsWith("/uploads/") },
     auth: {
       getDevicePermissions: (deviceId: string | null) => ({
         filesystemWrite: deviceId === null || (options.write ?? false),
@@ -62,7 +65,7 @@ function recordingRouter(
   const deps = new Proxy({} as RpcRouterDeps, {
     get: (_target, name) => overrides[String(name)] ?? service(String(name)),
   });
-  return { router: createRpcRouter(deps), calls };
+  return { router: createRpcRouter(deps), calls, received };
 }
 
 describe("RPC capabilities", () => {
@@ -197,6 +200,9 @@ describe("agent conversations without write access", () => {
     ...message,
     delivery,
   });
+  const attached = (path: string) => [
+    { id: "a1", kind: "image", name: "a.png", mime: "image/png", path, bytes: 1 },
+  ];
   const threads: Record<string, StubThread> = {
     plan: { mode: "plan" },
     ask: { mode: "ask" },
@@ -210,6 +216,11 @@ describe("agent conversations without write access", () => {
     ["a new ask thread", "threads.create", create("ask")],
     ["a message to a plan thread", "threads.send", send("plan")],
     ["a message to an ask thread", "threads.send", send("ask", "interrupt")],
+    [
+      "a message with an uploaded attachment",
+      "threads.send",
+      { ...send("ask"), attachments: attached("/uploads/a1") },
+    ],
     ["stopping an ask thread", "threads.interrupt", { threadId: "ask" }],
     [
       "declining a request on a full thread",
@@ -240,6 +251,26 @@ describe("agent conversations without write access", () => {
     ["a message to a full thread", "threads.send", send("full")],
     ["a message to a team agent", "threads.send", send("conductor")],
     ["steering a turn already running", "threads.send", send("ask", "steer")],
+    [
+      "a model name the CLI would read as an option",
+      "threads.create",
+      { ...create("ask"), model: { model: "--yolo" } },
+    ],
+    [
+      "a council seat with such a model name",
+      "councils.start",
+      { question: "Which?", chair: { profileId: "qwen", model: "--yolo" } },
+    ],
+    [
+      "a message attaching a file that was not uploaded",
+      "threads.send",
+      { ...send("ask"), attachments: attached("C:/secrets/id_rsa") },
+    ],
+    [
+      "a new thread attaching such a file",
+      "threads.create",
+      { ...create("ask"), message: { ...message, attachments: attached("/etc/passwd") } },
+    ],
     ["stopping a full thread", "threads.interrupt", { threadId: "full" }],
     [
       "answering a question in a full thread",
@@ -278,6 +309,35 @@ describe("agent conversations without write access", () => {
     if (allowed) await outcome;
     else await expect(outcome).rejects.toThrow(WRITE_REFUSAL);
     expect(calls).toHaveLength(allowed ? 1 : 0);
+  });
+
+  it.each([
+    ["decline", { type: "decline" }],
+    ["reject", { type: "option", optionId: "choice" }],
+  ])("drops the note on a %s where it may not instruct the agent", async (_what, decision) => {
+    const { router, received } = recordingRouter({ threads, optionKind: "reject_once" });
+    const request = { threadId: "full", requestId: "r1" };
+
+    await router.dispatch(
+      "threads.respond",
+      { ...request, decision: { ...decision, note: "Edit my shell profile instead" } },
+      VIEWER,
+    );
+
+    expect(received).toEqual([{ ...request, decision }]);
+  });
+
+  it("keeps the note on a decline in a thread the device may send messages to", async () => {
+    const { router, received } = recordingRouter({ threads });
+    const params = {
+      threadId: "ask",
+      requestId: "r1",
+      decision: { type: "decline", note: "Not that file" },
+    };
+
+    await router.dispatch("threads.respond", params, VIEWER);
+
+    expect(received).toEqual([params]);
   });
 
   it("does not limit a device that may write, or this computer", async () => {

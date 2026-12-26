@@ -1,12 +1,15 @@
 import {
   clampPermissionMode,
   ConflictError,
+  type Attachment,
+  type ModelSelection,
   type PermissionMode,
   type RpcMethod,
   type RpcMethods,
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
 import type { RpcCallerContext } from "@/domain/auth/authPort.js";
 import type { Store } from "@/domain/persistence/store.js";
 
@@ -161,9 +164,13 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
 /** What the converse rules read about the thread being driven. */
 export type ThreadLookup = Pick<Store, "getThread" | "getRequest">;
 
+/** Tells an uploaded attachment from any other file on this computer. */
+export type UploadCheck = Pick<AttachmentStorePort, "holds">;
+
 export interface RpcAccessDeps {
   auth: { getDevicePermissions(deviceId: string | null): { filesystemWrite: boolean } };
   threadLookup: ThreadLookup;
+  uploads: UploadCheck;
 }
 
 const WRITE_REFUSAL = "This paired device does not have filesystem:write permission";
@@ -187,67 +194,115 @@ export function assertMayCall(
 
 /**
  * A device without write access may talk to an agent only where nothing changes unless someone
- * who may write says so. Refuses every converse method it has no rule for.
+ * who may write says so. Refuses every converse method it has no rule for, and returns the
+ * parameters to dispatch, without what would reach an agent this device may not instruct.
  */
-export function assertMayConverse(
+export function limitConverse(
   method: RpcMethod,
   params: unknown,
   caller: RpcCallerContext,
   deps: RpcAccessDeps,
-): void {
-  if (RPC_CAPABILITIES[method] !== "converse" || mayWrite(caller, deps)) return;
+): unknown {
+  if (RPC_CAPABILITIES[method] !== "converse" || mayWrite(caller, deps)) return params;
   switch (method) {
     // A council's agents run read-only and have their approvals declined.
-    case "councils.start":
+    case "councils.start": {
+      const { voices = [], chair, thinker, verifier } = params as Params<"councils.start">;
+      assertPlainModels([...voices.map((voice) => voice.model), chair, thinker, verifier]);
+      return params;
+    }
     case "councils.followUp":
     case "councils.cancel":
-      return;
+      return params;
     case "threads.create": {
-      const { mode, worktree } = params as Params<"threads.create">;
+      const { mode, worktree, model, message } = params as Params<"threads.create">;
       if (!isUnattendedSafe(mode)) refuse("start an agent above ask mode");
       if (worktree !== null) refuse("create a git worktree");
-      return;
+      assertPlainModels([model]);
+      assertUploaded(message?.attachments ?? [], deps);
+      return params;
     }
     case "threads.send": {
-      const { threadId, delivery } = params as Params<"threads.send">;
+      const { threadId, delivery, attachments } = params as Params<"threads.send">;
       // A running turn keeps the mode it started with, which may not be the thread's mode now.
       if (delivery === "steer") refuse("steer a running turn");
       assertDrivable(threadId, deps);
-      return;
+      assertUploaded(attachments, deps);
+      return params;
     }
     case "threads.interrupt":
       assertDrivable((params as Params<"threads.interrupt">).threadId, deps);
-      return;
+      return params;
     case "threads.respond":
-      assertMayDecide(params as Params<"threads.respond">, deps);
-      return;
+      return limitDecision(params as Params<"threads.respond">, deps);
     default:
       refuse("do that");
   }
 }
 
-function assertMayDecide(params: Params<"threads.respond">, deps: RpcAccessDeps): void {
+/** Such a device may turn a request down anywhere, but may instruct only the agents it can drive. */
+function limitDecision(
+  params: Params<"threads.respond">,
+  deps: RpcAccessDeps,
+): Params<"threads.respond"> {
   const { threadId, requestId, decision } = params;
-  if (decision.type === "decline") return;
   if (decision.type === "answers") {
     assertDrivable(threadId, deps);
-    return;
+    return params;
   }
+  if (decision.type === "option" && !isRejection(threadId, requestId, decision.optionId, deps)) {
+    refuse("approve");
+  }
+  // A note reaches the agent as the user's words, so it goes only where this device may send them.
+  if (decision.note === undefined || drivingRefusal(threadId, deps) === null) return params;
+  const bare =
+    decision.type === "decline"
+      ? { type: decision.type }
+      : { type: decision.type, optionId: decision.optionId };
+  return { ...params, decision: bare };
+}
+
+function isRejection(
+  threadId: string,
+  requestId: string,
+  optionId: string,
+  deps: RpcAccessDeps,
+): boolean {
   const request = deps.threadLookup.getRequest(threadId, requestId)?.request;
   const option =
     request?.kind === "approval"
-      ? request.options.find((candidate) => candidate.id === decision.optionId)
+      ? request.options.find((candidate) => candidate.id === optionId)
       : undefined;
-  if (option?.kind !== "reject_once" && option?.kind !== "reject_always") refuse("approve");
+  return option?.kind === "reject_once" || option?.kind === "reject_always";
 }
 
-/** A team agent is refused in any mode: its team tools start workers that may write. */
-function assertDrivable(threadId: string, deps: RpcAccessDeps): void {
+/** What driving this thread would take that the device lacks, or null when it may drive it. */
+function drivingRefusal(threadId: string, deps: RpcAccessDeps): string | null {
   const thread = deps.threadLookup.getThread(threadId);
   // An unknown thread is the service's to report.
-  if (thread === null) return;
-  if (thread.team !== null) refuse("drive a team agent");
-  if (!isUnattendedSafe(thread.mode)) refuse("drive an agent above ask mode");
+  if (thread === null) return null;
+  // A team agent is refused in any mode: its team tools start workers that may write.
+  if (thread.team !== null) return "drive a team agent";
+  return isUnattendedSafe(thread.mode) ? null : "drive an agent above ask mode";
+}
+
+function assertDrivable(threadId: string, deps: RpcAccessDeps): void {
+  const refusal = drivingRefusal(threadId, deps);
+  if (refusal !== null) refuse(refusal);
+}
+
+/** Some CLIs would read a model name that starts with a dash as an option of its own. */
+function assertPlainModels(selections: readonly (ModelSelection | undefined)[]): void {
+  if (selections.some((selection) => selection?.model.startsWith("-"))) {
+    refuse("use a model name that starts with a dash");
+  }
+}
+
+/** An attachment is read from disk and handed to the agent, so it has to be an uploaded one. */
+function assertUploaded(attachments: readonly Attachment[], deps: RpcAccessDeps): void {
+  if (!attachments.every((attachment) => deps.uploads.holds(attachment.path))) {
+    refuse("attach a file that was not uploaded");
+  }
 }
 
 function isUnattendedSafe(mode: PermissionMode): boolean {
