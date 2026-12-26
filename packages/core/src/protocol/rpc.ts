@@ -231,6 +231,11 @@ export const ReclaimResultSchema = z.object({
   beforeBytes: z.number().nonnegative(),
   afterBytes: z.number().nonnegative(),
   reclaimedBytes: z.number().nonnegative(),
+  /** Uploads older than a day that nothing uses, and what they take on disk beside the database. */
+  unusedAttachments: z.number().int().nonnegative().optional(),
+  unusedAttachmentBytes: z.number().nonnegative().optional(),
+  /** Undo points of chat turns older than thirty days: found, or deleted when that was asked. */
+  oldCheckpoints: z.number().int().nonnegative().optional(),
 });
 export type ReclaimResult = z.infer<typeof ReclaimResultSchema>;
 
@@ -340,7 +345,13 @@ export const RpcMethods = {
     }),
     ThreadSchema,
   ),
-  "threads.delete": method(z.object({ threadId: id }), Ok),
+  "threads.delete": method(
+    z.object({ threadId: id }),
+    Ok.extend({
+      /** The thread's own worktree, when removing it could have lost something. */
+      keptWorktree: z.object({ path: z.string(), reason: z.string() }).optional(),
+    }),
+  ),
   "threads.history": method(
     z.object({
       threadId: id,
@@ -579,6 +590,8 @@ export const RpcMethods = {
     z.object({
       dryRun: z.boolean().default(false),
       pruneEventsOlderThanDays: z.number().int().min(1).max(365).default(30),
+      /** Chat turns older than thirty days can then no longer be undone. Left out, none is deleted. */
+      deleteOldCheckpoints: z.boolean().optional(),
     }),
     ReclaimResultSchema,
   ),

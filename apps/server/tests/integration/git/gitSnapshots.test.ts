@@ -373,7 +373,20 @@ describe("restoreCheckpoint", () => {
 });
 
 describe("deleteCheckpoints", () => {
-  it("deletes only checkpoints whose name starts with the prefix and counts them", async () => {
+  it("deletes one checkpoint by its name, not others whose names only begin the same", async () => {
+    const repo = createRepo();
+    await git.createCheckpoint(repo.dir, "run-1", "a");
+    await git.createCheckpoint(repo.dir, "run-10", "b");
+
+    expect(await git.deleteCheckpoints(repo.dir, "run-1")).toBe(1);
+    expect(await git.deleteCheckpoints(repo.dir, "")).toBe(0);
+
+    expect(repo.git("for-each-ref", "--format=%(refname)", "refs/chorus")).toBe(
+      "refs/chorus/checkpoints/run-10",
+    );
+  });
+
+  it("deletes the checkpoints below a name and counts them", async () => {
     const repo = createRepo();
     await git.createCheckpoint(repo.dir, "run-1/before", "a");
     await git.createCheckpoint(repo.dir, "run-1/after", "b");

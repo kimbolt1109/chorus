@@ -242,6 +242,10 @@ export async function startApiTestHarness(
     auth,
     threadLookup: rig.store,
     uploads: attachments,
+    attachmentUses: {
+      during: (_attachments, send) => send(),
+      sendTo: (_threadId, _attachments, send) => send(),
+    },
     usage: {
       getHistory: vi.fn((params) => ({
         range: params.range,
@@ -278,7 +282,7 @@ export async function startApiTestHarness(
         activeChildren: [],
         recentLogs: [],
       })),
-      reclaim: vi.fn((params) => ({
+      reclaim: vi.fn(async (params) => ({
         dryRun: params.dryRun,
         prunedEvents: 0,
         prunedUsageRecords: 0,

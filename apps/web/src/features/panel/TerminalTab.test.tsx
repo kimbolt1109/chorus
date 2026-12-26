@@ -13,6 +13,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+type Subscription = Extract<ClientFrame, { t: "sub" }>;
 type Request = Extract<ClientFrame, { t: "req" }>;
 
 function fakeTerminalFactory() {
@@ -135,6 +136,49 @@ describe("TerminalTab", () => {
     view.unmount();
     expect(requests("terminals.close").at(-1)?.params).toEqual({ terminalId: "pty-1" });
     expect(term.disposed).toHaveBeenCalledOnce();
+  });
+
+  it("shows why the server stopped sending the terminal", async () => {
+    const fixture = rpcFixture();
+    act(() => fixture.socket().open());
+    render(
+      <ToastProvider>
+        <TerminalTab
+          projectId="p1"
+          threadId="t1"
+          client={fixture.client}
+          createTerminal={fakeTerminalFactory().factory}
+        />
+      </ToastProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open terminal" }));
+    const opened = fixture.frames.find(
+      (frame): frame is Request => frame.t === "req" && frame.method === "terminals.open",
+    );
+    act(() => {
+      fixture
+        .socket()
+        .receive({ t: "res", id: opened!.id, ok: true, result: { terminalId: "pty-1" } });
+    });
+    const sub = await waitFor(() => {
+      const found = fixture.frames.find((frame): frame is Subscription => frame.t === "sub");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+
+    act(() => {
+      fixture.socket().receive({
+        t: "subend",
+        sub: sub.id,
+        reason: "closed",
+        message: "This device needs write access to watch terminals",
+      });
+    });
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This device needs write access to watch terminals",
+    );
+    expect(screen.getByText("Session ended")).toBeTruthy();
   });
 
   it("closes the previous PTY when projectId changes and offers Restart without wiping output when session ends", async () => {

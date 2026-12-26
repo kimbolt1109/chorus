@@ -14,6 +14,7 @@ import {
   type TurnInput,
 } from "@chorus/core";
 
+import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -25,6 +26,7 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { ThreadGitActions } from "./threadGitActions.js";
+import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
 import { recordFileRestore } from "./fileRestore.js";
 import { forkOf } from "./threadFork.js";
@@ -62,6 +64,8 @@ export interface ThreadServiceDeps {
   onThreadSettled?: (threadId: string) => void;
   /** Told which provider session each thread runs, so its usage can be marked "via Chorus". */
   providerSessions?: ProviderSessionLedgerPort;
+  /** Deletes the uploads that only a deleted thread used. */
+  attachments?: Pick<AttachmentUsesPort, "beforeDelete">;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -83,6 +87,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly workspace: ThreadWorkspace;
   private readonly lifecycle: ThreadLifecycleSweep;
   private readonly onThreadClosed?: (threadId: string) => void;
+  private readonly leftovers: ThreadLeftovers;
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -96,6 +101,7 @@ export class ThreadService implements ThreadServicePort {
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
+    this.leftovers = new ThreadLeftovers({ ...deps, logger });
 
     this.sessions = new ThreadSessionManager({
       store: deps.store,
@@ -339,8 +345,8 @@ export class ThreadService implements ThreadServicePort {
     return updated;
   }
 
-  async delete(params: RpcParams<"threads.delete">): Promise<{ ok: true }> {
-    this.requireThread(params.threadId);
+  async delete(params: RpcParams<"threads.delete">): Promise<RpcResult<"threads.delete">> {
+    const removeLeftovers = this.leftovers.beforeDelete(this.requireThread(params.threadId));
     this.onThreadClosed?.(params.threadId);
     await this.sessions.deleteThreadRuntime(params.threadId);
 
@@ -350,7 +356,7 @@ export class ThreadService implements ThreadServicePort {
       emitShellEvent(tx, { type: "thread.removed", threadId: params.threadId });
       emitThreadEvent(tx, params.threadId, { type: "thread.removed", threadId: params.threadId });
     });
-    return { ok: true };
+    return { ok: true, ...(await removeLeftovers()) };
   }
 
   history(params: RpcParams<"threads.history">): RpcResult<"threads.history"> {
@@ -566,6 +572,7 @@ export class ThreadService implements ThreadServicePort {
 
   recoverOnStartup(): void {
     recoverThreadsOnStartup(this.store, this.unitOfWork, this.clock);
+    this.leftovers.resume();
   }
 
   shutdown(): Promise<void> {

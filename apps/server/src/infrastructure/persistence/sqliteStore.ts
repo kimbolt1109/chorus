@@ -11,6 +11,7 @@ import type {
 } from "@/domain/usage/externalUsage.js";
 
 import { addMissingColumns } from "./addedColumns.js";
+import { findMentionedIds } from "./idMentions.js";
 import { applyMigrations, ensureIndexes } from "./migrations.js";
 import {
   deleteBackend,
@@ -105,6 +106,10 @@ class SqliteStore extends SqliteUsageReader implements Store {
 
   usageDataVersion(): number {
     return this.usageVersion;
+  }
+
+  findMentionedIds(ids: ReadonlySet<string>): Set<string> {
+    return findMentionedIds(this.statements, ids);
   }
 
   transaction<T>(fn: (tx: StoreWriter) => T): T {

@@ -1,6 +1,8 @@
-import { resolve } from "node:path";
+import { mkdir, rename } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
-import { ValidationError } from "@chorus/core";
+import { ConflictError, ValidationError } from "@chorus/core";
 
 import type { WorktreeInfo } from "@/domain/git/workspaceGit.js";
 
@@ -9,6 +11,10 @@ import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { parseWorktreeList } from "@/infrastructure/git-parsing/worktreeParser.js";
 
 const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
+const HELD_OPEN = /failed to move .*(permission denied|resource busy)/is;
+/** A program that is just closing, such as the agent's, lets go within this time. */
+const HELD_OPEN_WAIT_MS = 8_000;
+const HELD_OPEN_RETRY_MS = 250;
 
 /**
  * Adds a worktree on a new branch cut from `baseRef`. The branch tracks nothing, even when the base
@@ -53,6 +59,53 @@ export async function createWorktree(
     ],
     { cwd: repoCwd },
   );
+}
+
+/**
+ * Moves the worktree to `aside`, which must not exist yet, and forgets it, so its branch is free. It
+ * stays as it was when something in it would be lost or a program keeps it open. What is at `aside`
+ * afterwards is a plain folder.
+ */
+export async function setAsideCleanWorktree(
+  git: ToolRunner,
+  repoCwd: string,
+  path: string,
+  aside: string,
+): Promise<void> {
+  const target = resolve(repoCwd, path);
+  // The owner's settings can hide new files and submodules from a plain `git status`.
+  const changes = await git.run(
+    ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"],
+    { cwd: target },
+  );
+  if (changes.stdout !== "") throw new ConflictError("It has changes that are not committed.");
+  await mkdir(dirname(aside), { recursive: true });
+  const moved = `${aside}-moved`;
+  await moveWorktree(git, repoCwd, target, moved);
+  await rename(moved, aside);
+  // Git finds nothing there and drops only its record. A prune would also drop those of worktrees
+  // on a disk that is not connected now.
+  await git.run(["worktree", "remove", "--force", "--", moved], { cwd: repoCwd });
+}
+
+/** Git moves the folder in one step or not at all; Windows refuses while a program has it open. */
+async function moveWorktree(
+  git: ToolRunner,
+  repoCwd: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  const giveUpAt = Date.now() + HELD_OPEN_WAIT_MS;
+  for (;;) {
+    try {
+      await git.run(["worktree", "move", "--", from, to], { cwd: repoCwd });
+      return;
+    } catch (error) {
+      if (!(error instanceof GitError) || !HELD_OPEN.test(error.stderr)) throw error;
+      if (Date.now() >= giveUpAt) throw new ConflictError("A program still has it open.");
+    }
+    await setTimeout(HELD_OPEN_RETRY_MS);
+  }
 }
 
 /** Removes the worktree even when it has changes, then prunes records of worktrees that no longer exist. */

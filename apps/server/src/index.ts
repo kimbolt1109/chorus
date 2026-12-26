@@ -22,7 +22,8 @@ import {
   RemoteListenerManager,
 } from "@/api/remoteListener.js";
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
-import { loadConfig, type Config } from "@/config.js";
+import { ignoreProgramsInWorkingFolder, loadConfig, type Config } from "@/config.js";
+import { AttachmentUses } from "@/domain/attachments/attachmentUses.js";
 import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
@@ -34,6 +35,7 @@ import { CouncilService } from "@/domain/council/councilService.js";
 import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesModelResolver.js";
 import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
+import { OldCheckpoints } from "@/domain/maintenance/oldCheckpoints.js";
 import { PlaybookService } from "@/domain/playbook/playbookService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -88,6 +90,7 @@ import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandR
 import { spawnCli } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { systemMemory } from "@/infrastructure/process/systemMemory.js";
+import { setWindowsDirectory } from "@/infrastructure/process/windowsPrograms.js";
 import {
   connectShellNotifications,
   type ShellNotificationLink,
@@ -175,6 +178,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   });
   const logger = getLogger("chorus");
+  setWindowsDirectory(config.env.SystemRoot ?? config.env.SYSTEMROOT);
   mkdirSync(config.dataDir, { recursive: true });
 
   const clock = (): string => new Date().toISOString();
@@ -236,6 +240,9 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const terminalsRef = { current: null as TerminalService | null };
   const providerSessions = new ProviderSessionLedger({ store, clock });
 
+  const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
+  const attachmentUses = new AttachmentUses({ store, files: attachments, logger });
+
   const threads = new ThreadService({
     store,
     unitOfWork,
@@ -249,6 +256,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     onThreadSettled: (threadId) => {
       terminalsRef.current?.closeByThread(threadId);
     },
+    attachments: attachmentUses,
     clock,
     newId,
     logger,
@@ -401,6 +409,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     store,
     threads,
     terminals,
+    attachments: attachmentUses,
+    checkpoints: new OldCheckpoints({ store, unitOfWork, git, logger }),
     preferences: () => projects.getPreferences(),
     logs: logBuffer,
     clock,
@@ -459,7 +469,11 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       const threadsInProject = store
         .listThreads({ projectId: params.projectId, includeArchived: true })
         .filter((thread) => !thread.scratch);
+      const deleteTheirAttachments = attachmentUses.beforeDelete(
+        threadsInProject.map((thread) => thread.id),
+      );
       const result = projects.removeProject(params);
+      deleteTheirAttachments();
       terminals.closeByProject(params.projectId);
       for (const thread of threadsInProject) {
         terminals.closeByThread(thread.id);
@@ -516,7 +530,6 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     projectPaths: () => projects.listProjects().map((project) => project.path),
   });
 
-  const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
   const innerRpc = createRpcRouter({
     projects: rpcProjects,
     providers,
@@ -538,6 +551,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     playbook,
     threadLookup: store,
     uploads: attachments,
+    attachmentUses,
   });
   const rpc: RpcRouter = {
     dispatch(method, params, caller) {
@@ -773,6 +787,7 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
 }
 
 if (isMainEntrypoint(process.argv[1], import.meta.url)) {
+  ignoreProgramsInWorkingFolder();
   const config = loadConfig();
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");

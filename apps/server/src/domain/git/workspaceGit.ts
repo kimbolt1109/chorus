@@ -79,7 +79,12 @@ export interface WorkspaceGit {
    * written into. Files are written back before the leftovers are deleted.
    */
   restoreCheckpoint(cwd: string, refName: string): Promise<void>;
-  deleteCheckpoints(cwd: string, prefix: string): Promise<number>;
+  /** Deletes the checkpoint called `name` and those below it (`name/...`); returns the count. */
+  deleteCheckpoints(cwd: string, name: string): Promise<number>;
+  /** Every checkpoint in the repository, whichever project or thread it belongs to. */
+  listCheckpoints(cwd: string): Promise<{ name: string; createdAtMs: number }[]>;
+  /** Deletes exactly these checkpoints, all of them or, when it throws, none. */
+  dropCheckpoints(cwd: string, names: readonly string[]): Promise<void>;
   /** from/to: commits, trees or checkpoint refs; "worktree" is a fresh snapshot. */
   diff(cwd: string, from: string, to: string | "worktree", options?: DiffOptions): Promise<Diff>;
   /** Newest first, at most `limit` commits; an empty repository lists nothing. */
@@ -100,6 +105,14 @@ export interface WorkspaceGit {
     repoCwd: string,
     options: { path: string; branch: string; baseRef: string; existingBranch?: boolean },
   ): Promise<void>;
+  /**
+   * Moves a worktree to `aside`, a path on the same disk where nothing is yet, and forgets it, so its
+   * branch is free again. Ignored files move along; what is at `aside` afterwards is a plain folder
+   * for the caller to delete. Refuses, and leaves everything as it was, while the worktree has a
+   * change, an untracked file, a repository of its own, a submodule or a lock, and with a
+   * ConflictError whose message says why when it has changes or a program keeps it open.
+   */
+  setAsideCleanWorktree(repoCwd: string, path: string, aside: string): Promise<void>;
   /** Force, then prune. */
   removeWorktree(repoCwd: string, path: string): Promise<void>;
   /** A locked worktree is refused by `removeWorktree` and left by prune, until someone unlocks it. */
@@ -116,6 +129,11 @@ export interface WorkspaceGit {
    */
   resetWorktreeClean?(cwd: string, to?: { branch: string; commit: string }): Promise<void>;
   branches(cwd: string): Promise<{ current: string | null; branches: string[] }>;
+  /**
+   * Deletes those of `branches` whose every commit is in `into`, the branch checked out in `cwd`.
+   * One with other commits, or checked out in a worktree, stays.
+   */
+  deleteMergedBranches(cwd: string, branches: readonly string[], into: string): Promise<void>;
   /**
    * Pushes only the current branch, whatever push.default says, and only to a remote branch of the
    * same name. An upstream is reused when it is that same-named branch; otherwise the push sets

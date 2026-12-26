@@ -33,6 +33,8 @@ export interface AuthServicePort {
   getDevicePermissions(deviceId: string | null): DevicePermissions;
   updateDevicePermissions(deviceId: string, permissions: DevicePermissions): Device;
   onDeviceRevoked(listener: (deviceId: string) => void): () => void;
+  /** Called after a device's permissions were stored; `getDevicePermissions` answers the new ones. */
+  onDevicePermissionsChanged(listener: (deviceId: string) => void): () => void;
   createPairingCode(): PairingCodeResult;
   redeemPairingCode(code: string, deviceName: string): PairedDeviceToken;
   listDevices(): Device[];

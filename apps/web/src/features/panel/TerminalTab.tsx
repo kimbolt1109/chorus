@@ -237,9 +237,10 @@ export function TerminalTab({
         snapshot: () => undefined,
         event: () => undefined,
         synced: () => undefined,
-        ended: () => {
+        ended: (_reason, message) => {
           endedRef.current = true;
           setEnded(true);
+          if (message !== undefined) setError(message);
         },
         output: (mode, text) => {
           if (adapter) {

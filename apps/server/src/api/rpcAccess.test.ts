@@ -59,6 +59,10 @@ function recordingRouter(
       : [];
   const overrides: Record<string, unknown> = {
     uploads: { holds: (path: string) => path.startsWith("/uploads/") },
+    attachmentUses: {
+      during: (_attachments: unknown, send: () => unknown) => send(),
+      sendTo: (_threadId: unknown, _attachments: unknown, send: () => unknown) => send(),
+    },
     auth: {
       getDevicePermissions: (deviceId: string | null) => ({
         filesystemWrite: deviceId === null || (options.write ?? false),

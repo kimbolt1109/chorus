@@ -166,6 +166,21 @@ describe("AuthService", () => {
     );
   });
 
+  it("says which device's permissions changed, once they are stored, until told to stop", () => {
+    const auth = makeService();
+    const { device } = auth.redeemPairingCode(auth.createPairingCode().code, "Phone");
+    const heard: Array<[string, boolean]> = [];
+    const stop = auth.onDevicePermissionsChanged((id) => {
+      heard.push([id, auth.getDevicePermissions(id).filesystemWrite]);
+    });
+
+    auth.updateDevicePermissions(device.id, { filesystemWrite: false });
+    stop();
+    auth.updateDevicePermissions(device.id, { filesystemWrite: true });
+
+    expect(heard).toEqual([[device.id, false]]);
+  });
+
   it("loads devices persisted before permissions existed with the write permission on", () => {
     const auth = makeService();
     store.transaction((tx) =>

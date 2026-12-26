@@ -170,6 +170,7 @@ function createStubDeps(): RpcRouterDeps {
       permissions: { filesystemWrite: false },
     })),
     onDeviceRevoked: vi.fn(() => () => {}),
+    onDevicePermissionsChanged: vi.fn(() => () => {}),
     createPairingCode: vi.fn(() => ({
       code: "ABC-DEF",
       expiresAt: "2026-12-06T12:10:00.000Z",
@@ -273,7 +274,7 @@ function createStubDeps(): RpcRouterDeps {
         activeChildren: [],
         recentLogs: [],
       })),
-      reclaim: vi.fn((params) => ({
+      reclaim: vi.fn(async (params) => ({
         dryRun: params.dryRun ?? false,
         prunedEvents: 0,
         prunedUsageRecords: 0,
@@ -290,6 +291,10 @@ function createStubDeps(): RpcRouterDeps {
       transaction: vi.fn(),
     },
     uploads: { holds: vi.fn(() => true) },
+    attachmentUses: {
+      during: (_attachments, send) => send(),
+      sendTo: (_threadId, _attachments, send) => send(),
+    },
   };
 }
 

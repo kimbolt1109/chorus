@@ -52,3 +52,40 @@ deletes files created since. Review of the first implementation found three ways
 - The `infrastructure/git*` code is split by dependency direction: `git-core` (runner, errors,
   repository facts), `git-parsing`, `git-snapshots`, `github`, then `git` (the composition and the
   remaining operations).
+
+## 2026-12-27: one index kept per worktree
+
+Reading every file for each snapshot was the measured need. On a repository of 2,000 files, under
+the load of a busy machine, a snapshot took 2.3 s; with the index of the last one it takes 1.0 s.
+
+- A snapshot copies `chorus-index-<settings>-<attributes>` from the worktree's own git directory to
+  a temporary file, runs `read-tree -m -i HEAD`, stages, writes the tree and renames its index into
+  place. The owner's index is never read or written. Without a kept index, or with one that git
+  rejects, it reads every file as before.
+- The name holds a hash of the `core.*` and `filter.*` settings and of the repository's attribute
+  files, because the same bytes become another blob when these change. Attribute files that are
+  ignored, or that belong to the user or the system, are not covered.
+- The kept index is dated two seconds before its snapshot began. Git trusts a file's size and time
+  only when they are older than the index, so an edit during a snapshot is read again by the next.
+- An edit that keeps both the size and the modification time of a file is not seen, as with
+  `git status`.
+
+## 2026-12-27: when checkpoints are deleted
+
+- Deleting a thread deletes its checkpoints. A merged team run deletes its own and those of its
+  threads.
+- The checkpoints of a chat that is kept go only when the owner agrees to a reclaim that shows how
+  many are older than thirty days. No timer deletes them. Those runs lose `checkpointRef`, so no
+  client offers a revert that cannot work.
+- Only the refs are deleted. Git frees the space at its next garbage collection.
+
+## 2026-12-27: how the worktree of a deleted thread goes
+
+- Git deletes 40,000 small ignored files in 20 to 31 s, about as long as a client waits for an
+  answer. So the worktree is moved to `worktrees/.deleted` in one step, git forgets it, the client
+  gets its answer, and the files are deleted afterwards, one folder at a time. What a stop
+  interrupts goes at the next start.
+- The move leaves a worktree whole that a program still has open, where `git worktree remove` had
+  deleted part of it. After eight seconds of trying it is kept and named.
+- Only the record of that worktree is dropped. `git worktree prune` would also drop those of
+  worktrees on a disk that is not connected.

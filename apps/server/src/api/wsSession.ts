@@ -31,6 +31,8 @@ const WS_READY_STATE_OPEN = 1;
 const DEFAULT_MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const OVERFLOW_SIGNAL = new Error("subscription overflow");
+/** A terminal shows other folders, typed secrets and whatever a command prints. */
+const TERMINAL_REFUSAL = "This device needs write access to watch terminals";
 
 export interface WsSocketLike {
   readonly readyState: number;
@@ -58,6 +60,8 @@ export interface WsSessionDeps {
 }
 
 export interface WsSessionHandle {
+  /** Ends the terminals the caller watches when `mayWrite` no longer allows it. */
+  permissionsChanged(): void;
   dispose(): void;
 }
 
@@ -132,6 +136,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
   const isHost = deps.caller === undefined || deps.caller.deviceId === null;
   const mayWrite = deps.mayWrite ?? (() => isHost);
   const subscriptions = new Map<number, () => void>();
+  const watchedTerminals = new Set<number>();
   let disposed = false;
 
   function sendControl(frame: ServerFrame): void {
@@ -228,6 +233,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
       active = false;
       if (subscriptions.get(subId) === cleanup) {
         subscriptions.delete(subId);
+        watchedTerminals.delete(subId);
       }
       detach();
     };
@@ -291,8 +297,29 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
         subscribeLive(subId, outputKey(topic.threadId, topic.itemId));
         return;
       case "terminal":
-        subscribeLive(subId, terminalKey(topic.terminalId));
+        subscribeTerminal(subId, topic.terminalId);
         return;
+    }
+  }
+
+  function subscribeTerminal(subId: number, terminalId: string): void {
+    if (!mayWrite()) {
+      refuseTerminal(subId);
+      return;
+    }
+    subscribeLive(subId, terminalKey(terminalId));
+    if (subscriptions.has(subId)) watchedTerminals.add(subId);
+  }
+
+  function refuseTerminal(subId: number): void {
+    sendControl({ t: "subend", sub: subId, reason: "closed", message: TERMINAL_REFUSAL });
+  }
+
+  function permissionsChanged(): void {
+    if (disposed || mayWrite()) return;
+    for (const subId of [...watchedTerminals]) {
+      subscriptions.get(subId)?.();
+      refuseTerminal(subId);
     }
   }
 
@@ -347,7 +374,7 @@ export function attachWsSession(socket: WsSocketLike, deps: WsSessionDeps): WsSe
     dispose();
   });
 
-  return { dispose };
+  return { permissionsChanged, dispose };
 }
 
 function mapStreamFrame(sub: number, frame: Exclude<StreamFrame, { kind: "end" }>): ServerFrame {

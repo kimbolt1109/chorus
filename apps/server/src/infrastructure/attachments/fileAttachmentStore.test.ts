@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -88,6 +88,45 @@ describe("FileAttachmentStore", () => {
     expect(store.holds(folder)).toBe(false);
     expect(store.holds(join(folder, "..", "chorus.db"))).toBe(false);
     expect(store.holds(join(dataDir, "attachments-old", "att-1"))).toBe(false);
+  });
+
+  it("counts one device's uploads together, also when they arrive at once", async () => {
+    const store = new FileAttachmentStore({ dataDir });
+    const file = { name: "a.txt", mimeType: "text/plain", bytes: new Uint8Array(1_000) };
+    const phone = { deviceId: "phone", maxTotalBytes: 3_500 };
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () => store.save(file, phone)),
+    );
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(3);
+    await store.save(file, { deviceId: "tablet", maxTotalBytes: 3_500 });
+    await store.save(file, { deviceId: "phone", maxTotalBytes: null });
+    await store.save(file);
+
+    // The room comes back with the file.
+    for (const { id } of store.list()) store.remove(id);
+    await expect(store.save(file, phone)).resolves.toMatchObject({ bytes: 1_000 });
+  });
+
+  it("lists and removes only files it named itself", async () => {
+    const store = new FileAttachmentStore({ dataDir });
+    expect(store.list()).toEqual([]);
+    const saved = await store.save({
+      name: "a.txt",
+      mimeType: "text/plain",
+      bytes: new Uint8Array(10),
+    });
+    const other = join(dataDir, "attachments", "readme.txt");
+    writeFileSync(other, "not an upload");
+
+    expect(store.list().map(({ id }) => id)).toEqual([saved.id]);
+    for (const id of ["readme.txt", "../attachments/readme.txt", saved.id.toUpperCase()]) {
+      store.remove(id);
+    }
+    expect(existsSync(other)).toBe(true);
+    expect(await store.read(saved.id)).not.toBeNull();
+    store.remove(saved.id);
+    expect(readdirSync(join(dataDir, "attachments"))).toEqual(["readme.txt"]);
   });
 
   it("rejects unsafe ids produced by a custom id generator", async () => {

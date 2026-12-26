@@ -77,6 +77,22 @@ describe("a paired device without write access, against the real app", () => {
     return frames;
   }
 
+  /** Everything a socket with this token is sent about one terminal, for as long as it is open. */
+  async function watchTerminal(token: string, terminalId: string): Promise<ServerFrame[]> {
+    const socket = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
+    sockets.push(socket);
+    const frames: ServerFrame[] = [];
+    socket.on("message", (raw) => frames.push(JSON.parse(String(raw)) as ServerFrame));
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    const topic: Topic = { kind: "terminal", terminalId };
+    socket.send(JSON.stringify({ t: "sub", id: 1, topic, afterSeq: null }));
+    await until(() => frames.length > 0, "the terminal's first frame");
+    return frames;
+  }
+
   async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
     const deadline = Date.now() + 120_000;
     while (!(await check())) {
@@ -310,6 +326,40 @@ describe("a paired device without write access, against the real app", () => {
         text: expect.stringContaining("filesystem:write"),
       }),
     ]);
+  });
+
+  it("cannot see that a terminal is open, or what it shows", async () => {
+    const viewer = await pair("Kitchen phone", true);
+    const { terminalId } = await host.call("terminals.open", { projectId, cols: 80, rows: 24 });
+    const terminals = async (): Promise<string[]> =>
+      (await viewer.rpc.call("maintenance.diagnostics", {})).activeChildren
+        .filter((child) => child.kind === "terminal")
+        .map((child) => child.id);
+    const type = (data: string): Promise<unknown> =>
+      host.call("terminals.input", { terminalId, data });
+    const allowed = await watchTerminal(viewer.token, terminalId);
+    expect(await terminals()).toEqual([terminalId]);
+    expect(allowed[0]).toMatchObject({ t: "out", sub: 1 });
+
+    await setWrite(viewer.id, false);
+    await until(() => allowed.at(-1)?.t === "subend", "the end of its subscription");
+    const seen = allowed.length;
+    const late = await watchTerminal(viewer.token, terminalId);
+    await type("echo after-the-change\r");
+    const owner = await watchTerminal(TOKEN, terminalId);
+    await until(() => JSON.stringify(owner).includes("after-the-change"), "the owner's output");
+
+    expect(allowed).toHaveLength(seen);
+    expect(late).toEqual([
+      {
+        t: "subend",
+        sub: 1,
+        reason: "closed",
+        message: "This device needs write access to watch terminals",
+      },
+    ]);
+    expect(await terminals()).toEqual([]);
+    await host.call("terminals.close", { terminalId });
   });
 
   it("cannot send anything through a preview it opened while it still could write", async () => {
