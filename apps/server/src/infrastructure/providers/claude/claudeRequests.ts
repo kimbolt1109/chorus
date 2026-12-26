@@ -124,7 +124,9 @@ function permissionChangeLabel(suggestion: WireObject): string {
       rules.length > 0 &&
       rules.length === suggestion.rules.length
     ) {
-      return "always allow " + rules.join(", ");
+      return destination === "session"
+        ? "allow " + rules.join(", ") + " for this session"
+        : "always allow " + rules.join(", ");
     }
   }
   if (type === "addDirectories" || type === "removeDirectories") {
@@ -183,6 +185,16 @@ export function toolDecision(pending: ClaudeToolRequest, decision: RequestDecisi
   throw new ValidationError("Invalid Claude request decision");
 }
 
+/** In a folder that is thrown away, "always" means this session and writes no settings file. */
+function forSession(request: WireObject): WireObject {
+  const suggestions = wireObjects(request.permission_suggestions).map((suggestion) =>
+    suggestion.destination === "localSettings" || suggestion.destination === "projectSettings"
+      ? { ...suggestion, destination: "session" }
+      : suggestion,
+  );
+  return { ...request, permission_suggestions: suggestions };
+}
+
 export class ClaudeRequests {
   private readonly pending = new Map<string, ClaudeToolRequest>();
   private readonly seen = new Set<string>();
@@ -191,6 +203,7 @@ export class ClaudeRequests {
     private readonly send: (frame: WireObject) => void,
     private readonly emit: (event: AdapterEvent) => void,
     private readonly clock: () => string,
+    private readonly options: { sessionGrantsOnly?: boolean } = {},
   ) {}
 
   open(frame: WireObject, duringTurn: boolean): boolean {
@@ -200,7 +213,11 @@ export class ClaudeRequests {
     const request = wireObject(frame.request);
     const mapped =
       duringTurn && request?.subtype === "can_use_tool"
-        ? toolRequest(request, id, this.clock())
+        ? toolRequest(
+            this.options.sessionGrantsOnly === true ? forSession(request) : request,
+            id,
+            this.clock(),
+          )
         : undefined;
     if (mapped === undefined) {
       this.send({

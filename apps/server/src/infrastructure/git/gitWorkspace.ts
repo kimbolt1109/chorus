@@ -12,7 +12,7 @@ import {
 } from "@/infrastructure/git-snapshots/gitCheckpoints.js";
 import { diffTreeStat, diffTrees } from "@/infrastructure/git-snapshots/gitDiffs.js";
 import { restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
-import { snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
+import { changedOnDisk, snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
 
 import { listBranches, pushCurrentBranch } from "./gitBranches.js";
@@ -40,6 +40,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     status: (cwd) => readStatus(git, cwd, () => github.canOpenPullRequest(cwd)),
     headCommit: (cwd) => headCommit(git, cwd),
     snapshot: (cwd) => snapshotTree(git, cwd),
+    changedOnDisk: (cwd, commit, paths, except) => changedOnDisk(git, cwd, commit, paths, except),
     createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),
     restoreCheckpoint: (cwd, refName) => restoreCheckpoint(git, cwd, refName),
     deleteCheckpoints: (cwd, prefix) => deleteCheckpoints(git, cwd, prefix),

@@ -18,6 +18,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
@@ -194,6 +195,7 @@ export class TeamReviewMergeRunner {
         signal,
       );
       if (signal.aborted) return;
+      if (reviewWorktree !== null && !(await this.sealForReview(run, task, reviewWorktree))) return;
 
       const errors: string[] = [];
       await Promise.all(
@@ -325,6 +327,49 @@ export class TeamReviewMergeRunner {
         releaseSlot(i);
       }
     }
+  }
+
+  /**
+   * Notes the commit the reviewers are about to judge, which is the one a merge will take. Escalates
+   * instead when the work edited agent settings, because a reviewer in that folder would load them.
+   */
+  private async sealForReview(
+    run: TeamRun,
+    task: TeamTask,
+    worktree: { path: string; branch: string; baseRef: string },
+  ): Promise<boolean> {
+    const edited = await changedAgentSettings(this.deps.git, worktree.path, worktree.baseRef);
+    if (edited.length > 0) {
+      const reason = `${settingsChangedReason(edited)}, so no reviewer was opened. Read those files, then merge branch ${worktree.branch} yourself or retry the task`;
+      this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
+      this.deps.pool.escalateTask(run.id, task.id, reason);
+      return false;
+    }
+    const commit = await this.deps.git.headCommit(worktree.path);
+    if (commit !== null) {
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        reviewedCommit: commit,
+      }));
+    }
+    return true;
+  }
+
+  /** The merge takes the reviewed commit; this says so when the branch has moved past it. */
+  private async noteLateCommits(run: TeamRun, task: TeamTask): Promise<void> {
+    const threadId = task.activeThreadId;
+    const thread = threadId === null ? null : this.deps.store.getThread(threadId);
+    const path = thread?.worktree?.path ?? task.pipeline?.worktreePath ?? null;
+    if (task.reviewedCommit === undefined || path === null) return;
+    const head = await this.deps.git.headCommit(path).catch((error: unknown) => {
+      this.logger.warn("could not read the tip of the task branch", { path, error });
+      return null;
+    });
+    if (head === null || head === task.reviewedCommit) return;
+    this.deps.persistence.postSystem(
+      run.id,
+      `Task "${task.planned.id}": commits made after the review were not merged. They are still on branch ${task.branch ?? "of the task"}.`,
+    );
   }
 
   /**
@@ -469,6 +514,7 @@ export class TeamReviewMergeRunner {
     signal: AbortSignal,
   ): Promise<void> {
     try {
+      await this.noteLateCommits(run, task);
       const merged = await this.deps.integration.mergeTaskBranch(run, project, task, signal);
       if (signal.aborted) return;
       if (merged.ok) {

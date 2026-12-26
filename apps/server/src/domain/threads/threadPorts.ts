@@ -26,6 +26,8 @@ export interface TeamTurnOptions {
   systemPromptAppend?: string;
   mcpServers?: McpServerSpec[];
   signal?: AbortSignal;
+  /** Run no hooks, for a session that opens in a folder another agent writes to. */
+  disableHooks?: boolean;
 }
 
 /** One thread holding a live provider session, as the Maintenance panel lists it. */

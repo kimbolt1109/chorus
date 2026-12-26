@@ -233,6 +233,7 @@ export class TeamPersistence {
                   result: null,
                   verdicts: [],
                   reviewRound: 0,
+                  reviewedCommit: undefined,
                   escalation: null,
                   updatedAt: now,
                 }
@@ -294,6 +295,7 @@ export class TeamPersistence {
           : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
       status: depsSettled ? "ready" : "pending",
       attempts: 0,
+      reviewedCommit: undefined,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {

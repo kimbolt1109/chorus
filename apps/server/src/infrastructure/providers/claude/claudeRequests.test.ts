@@ -23,6 +23,37 @@ describe("Claude request mapping", () => {
     expect(toolRequest({ ...PLAN, tool_name: "AskUserQuestion" }, "bad", "")).toBeUndefined();
   });
 
+  it("keeps an always-allow to the session when the folder is thrown away", () => {
+    const send = vi.fn();
+    const emit = vi.fn();
+    const requests = new ClaudeRequests(send, emit, () => OPENED_AT, { sessionGrantsOnly: true });
+    const rules = [{ toolName: "Bash", ruleContent: "npm test:*" }];
+    requests.open(
+      {
+        request_id: "request-1",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "Bash",
+          input: { command: "npm test" },
+          tool_use_id: "tool-1",
+          permission_suggestions: [
+            { type: "addRules", behavior: "allow", rules, destination: "localSettings" },
+          ],
+        },
+      },
+      true,
+    );
+    expect(emit.mock.calls[0]?.[0]).toMatchObject({
+      request: {
+        options: [{}, { label: "Allow Bash(npm test:*) for this session" }, {}],
+      },
+    });
+    requests.respond("request-1", { type: "option", optionId: "allow_always" });
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      response: { response: { updatedPermissions: [{ destination: "session", rules }] } },
+    });
+  });
+
   it("ignores duplicate frames for answered and cancelled request ids", () => {
     const send = vi.fn();
     const emit = vi.fn();

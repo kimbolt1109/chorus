@@ -50,6 +50,8 @@ export interface RecordedTurn {
   turnIndex: number;
   mcpServers: McpServerSpec[] | undefined;
   mcpToken: string | null;
+  /** Whether the turn asked for a session that runs no hooks. */
+  disableHooks: boolean;
 }
 
 export type TurnScript = (
@@ -252,6 +254,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
           turnIndex,
           mcpServers: turnOpts?.mcpServers,
           mcpToken: extractMcpToken(turnOpts?.mcpServers),
+          disableHooks: turnOpts?.disableHooks === true,
         };
         turns.push(recorded);
         const reply = await script(recorded);

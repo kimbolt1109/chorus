@@ -77,6 +77,7 @@ export class ClaudeSession implements ProviderSession {
       (frame) => this.connection.send(frame),
       (event) => this.queue.push(event),
       deps.clock,
+      { sessionGrantsOnly: options.sessionGrantsOnly },
     );
     void this.connection.closed.then((failure) => this.processExited(failure));
   }

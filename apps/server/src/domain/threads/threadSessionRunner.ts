@@ -325,7 +325,11 @@ export class ThreadSessionRunner {
         ? { lean: true }
         : {}),
       // A reviewer starts in the worker's folder, where the worker can write hooks.
-      ...(isReadOnlyTeamRole(thread.team?.role) ? { disableHooks: true } : {}),
+      ...(isReadOnlyTeamRole(thread.team?.role) || teamOptions?.disableHooks === true
+        ? { disableHooks: true }
+        : {}),
+      // A task folder is thrown away, so an "always" saved there would only dirty the work.
+      ...(thread.team !== null && thread.worktree !== null ? { sessionGrantsOnly: true } : {}),
     };
 
     let session: ProviderSession;

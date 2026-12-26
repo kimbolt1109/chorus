@@ -36,6 +36,11 @@ export interface OpenSessionOptions {
    * ignore it.
    */
   disableHooks?: boolean;
+  /**
+   * An "always" approval lasts for this session and writes no settings file, because the folder is
+   * thrown away. Adapters that save no approvals ignore it.
+   */
+  sessionGrantsOnly?: boolean;
 }
 
 export interface TurnInput {

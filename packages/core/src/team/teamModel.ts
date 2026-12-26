@@ -130,6 +130,8 @@ export const TeamTaskSchema = z.object({
   checks: z.array(TaskCheckSchema).optional(),
   /** Which playbook lessons each worker thread got; absent when there were none. */
   lessons: z.array(LessonExposureSchema).optional(),
+  /** The commit the last review round judged; the merge takes it rather than the branch tip. */
+  reviewedCommit: z.string().optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

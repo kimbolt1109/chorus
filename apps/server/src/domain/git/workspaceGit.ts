@@ -59,6 +59,16 @@ export interface WorkspaceGit {
    * worktree placed inside the repository) is left out.
    */
   snapshot(cwd: string): Promise<string>;
+  /**
+   * Paths at or below `paths` that differ on disk from `commit`, untracked and ignored files
+   * included, letter case ignored. `except` entries, which may hold `*`, are left out.
+   */
+  changedOnDisk(
+    cwd: string,
+    commit: string,
+    paths: readonly string[],
+    except: readonly string[],
+  ): Promise<string[]>;
   /** Commit of snapshot() stored at refs/chorus/checkpoints/<refName>; returns the commit id. */
   createCheckpoint(cwd: string, refName: string, message: string): Promise<string>;
   /**

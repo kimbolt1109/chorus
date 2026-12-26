@@ -119,9 +119,10 @@ export class TeamIntegration {
     }
 
     const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
+    // The commit the reviewers judged; the branch may have moved since.
     const merged = await this.deps.git.merge(
       worktreePath,
-      task.branch,
+      task.reviewedCommit ?? task.branch,
       `team(${run.id}): merge ${task.planned.id} (${task.planned.title})`,
     );
     if (merged.ok) return merged;

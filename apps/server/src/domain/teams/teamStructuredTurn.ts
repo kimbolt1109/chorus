@@ -2,6 +2,7 @@ import {
   buildConductorPrompt,
   buildRepairPrompt,
   buildSummaryPrompt,
+  clampPermissionMode,
   parseTeamBlock,
   TeamPlanSchema,
   validateTeamPlan,
@@ -16,9 +17,11 @@ import {
 } from "@chorus/core";
 import type { z } from "zod";
 
+import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
+import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import type { AskAgentRequest } from "./teamBridge.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import {
@@ -227,6 +230,7 @@ export async function executeAskAgentTurn(input: {
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   pool: TeamSessionPool;
+  git: WorkspaceGit;
   signal: AbortSignal;
 }): Promise<string> {
   const target = input.store.getThread(input.request.targetThreadId);
@@ -234,8 +238,11 @@ export async function executeAskAgentTurn(input: {
     throw new Error(`Thread "${input.request.targetThreadId}" does not belong to this run`);
   }
 
-  if (BUSY_THREAD_STATUSES.has(target.status)) {
-    return runBusyAskSideTurn(target, input);
+  // A question must not borrow more permission than its asker has.
+  const asker = input.store.getThread(input.request.fromThreadId);
+  const outranked = asker === null || clampPermissionMode(target.mode, asker.mode) !== target.mode;
+  if (outranked || BUSY_THREAD_STATUSES.has(target.status)) {
+    return runReadOnlySideTurn(target, input);
   }
 
   const targetMcp = input.pool.mcpForThread({
@@ -256,13 +263,15 @@ export async function executeAskAgentTurn(input: {
   return outcome.finalText.trim();
 }
 
-async function runBusyAskSideTurn(
+/** A throwaway Plan-mode agent reads the target's folder and answers, leaving its thread alone. */
+async function runReadOnlySideTurn(
   target: Thread,
   input: {
     runId: string;
     request: AskAgentRequest;
     persistence: TeamPersistence;
     threads: ThreadServicePort;
+    git: WorkspaceGit;
     signal: AbortSignal;
   },
 ): Promise<string> {
@@ -273,6 +282,11 @@ async function runBusyAskSideTurn(
       : undefined;
   if (target.projectId === null) {
     throw new Error(`Thread "${target.id}" has no project to run a side turn in`);
+  }
+  if (target.worktree !== null) {
+    const { path, baseRef } = target.worktree;
+    const edited = await changedAgentSettings(input.git, path, baseRef);
+    if (edited.length > 0) throw new Error(settingsChangedReason(edited));
   }
   const helper = input.threads.createTeamThread({
     projectId: target.projectId,
@@ -298,7 +312,8 @@ async function runBusyAskSideTurn(
         }),
         attachments: [],
       },
-      { signal: input.signal },
+      // It starts in a folder another agent writes to, so no hooks run.
+      { signal: input.signal, disableHooks: true },
     );
     if (outcome.status !== "completed") {
       throw new Error(outcome.failure?.message ?? `side-turn agent ${outcome.status}`);

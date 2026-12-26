@@ -461,6 +461,7 @@ describe("TeamPersistence pipeline recovery and retry", () => {
         branch: "chorus/p-1",
         attempts: 2,
         reviewRound: 2,
+        reviewedCommit: "def456",
         result: { summary: "old", filesChanged: ["polish.txt"], checks: [], openQuestions: [] },
         escalation: "Review failed after max rounds",
         pipeline: {
@@ -511,6 +512,7 @@ describe("TeamPersistence pipeline recovery and retry", () => {
       expect(retried.activeThreadId).toBeNull();
       expect(retried.result).toBeNull();
       expect(retried.verdicts).toEqual([]);
+      expect(retried.reviewedCommit).toBeUndefined();
       expect(retried.pipeline?.completedStages.map((s) => s.stageId)).toEqual(["draft"]);
       expect(retried.pipeline?.currentStageIndex).toBe(1);
     } finally {

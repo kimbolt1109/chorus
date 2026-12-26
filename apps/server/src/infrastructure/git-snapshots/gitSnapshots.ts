@@ -36,6 +36,41 @@ export function snapshotTree(git: ToolRunner, cwd: string): Promise<string> {
 }
 
 /**
+ * Paths at or below `paths` that differ on disk from `commit`, untracked and ignored files
+ * included. Letter case is ignored, since Windows and macOS open a name in any case. `except`
+ * entries, which may hold `*`, are left out. The real index is neither read nor touched, so
+ * flags set on it cannot hide an edit.
+ */
+export function changedOnDisk(
+  git: ToolRunner,
+  cwd: string,
+  commit: string,
+  paths: readonly string[],
+  except: readonly string[],
+): Promise<string[]> {
+  const specs = [
+    ...paths.map((path) => `:(top,icase,literal)${path}`),
+    ...except.map((path) => `:(top,exclude,icase,glob)${path}`),
+  ];
+  return withTemporaryIndex(async (env) => {
+    await git.run(["read-tree", commit], { cwd, env });
+    const edited = await git.run(
+      ["diff", "--name-only", "--no-renames", "-z", commit, "--", ...specs],
+      {
+        cwd,
+        env,
+      },
+    );
+    const added = await git.run(["ls-files", "--others", "--full-name", "-z", "--", ...specs], {
+      cwd,
+      env,
+    });
+    const found = `${edited.stdout}${added.stdout}`.split("\0").filter((path) => path !== "");
+    return [...new Set(found)].sort();
+  });
+}
+
+/**
  * `git add -A` over the whole working tree, leaving out the untracked directories that are their
  * own repository (see `snapshotTree`). Stages into the index `env` names, or the real one without it.
  */

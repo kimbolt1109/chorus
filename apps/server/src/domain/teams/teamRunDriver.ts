@@ -403,6 +403,7 @@ export class TeamRunDriver {
         persistence: this.deps.persistence,
         threads: this.deps.threads,
         pool: this.pool,
+        git: this.deps.git,
         signal: AbortSignal.any([this.controller.signal, request.signal]),
       });
     })();
