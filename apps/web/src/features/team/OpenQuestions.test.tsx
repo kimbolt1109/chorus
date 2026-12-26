@@ -91,10 +91,10 @@ describe("a worker's open questions", () => {
     );
   }
 
-  function openFinalGate(tasks: TeamTask[]) {
+  function openFinalGate(tasks: TeamTask[], feedback: string[] = []) {
     render(
       <FinalGate
-        run={run}
+        run={{ ...run, feedback }}
         tasks={tasks}
         providers={[]}
         busy={false}
@@ -120,13 +120,28 @@ describe("a worker's open questions", () => {
       makeTask("t1", "Strip the marks", [QUESTION]),
       makeTask("t2", "Sort the lines", []),
       { ...makeTask("t3", "Rename the files", ["Which names?"]), status: "skipped" },
+      { ...makeTask("t4", "Split the files", ["How many parts?"]), status: "cancelled" },
     ]);
     const section = screen.getByRole("region", { name: "Questions the agents left open" });
     expect(within(section).getByText("Strip the marks")).toBeTruthy();
     expect(within(section).getByText(QUESTION)).toBeTruthy();
     expect(within(section).queryByText("Sort the lines")).toBeNull();
-    // Skipped work is not in the branch, so its questions no longer matter.
+    // Skipped and cancelled work is not in the branch, so its questions no longer matter.
     expect(within(section).queryByText("Which names?")).toBeNull();
+    expect(within(section).queryByText("How many parts?")).toBeNull();
+  });
+
+  it("are not called unanswered once the owner has sent feedback", () => {
+    const tasks = [makeTask("t1", "Strip the marks", [QUESTION])];
+    openFinalGate(tasks);
+    expect(screen.queryByText(/feedback may have settled/)).toBeNull();
+    cleanup();
+
+    openFinalGate(tasks, ["About alpha.txt: no, keep the BOM."]);
+    const section = screen.getByRole("region", { name: "Questions the agents left open" });
+    expect(within(section).queryByText(/Nobody has answered/)).toBeNull();
+    expect(within(section).getByText(/feedback may have settled some of these/)).toBeTruthy();
+    expect(within(section).getByText(QUESTION)).toBeTruthy();
   });
 
   it("fold away after the first five of a task", () => {

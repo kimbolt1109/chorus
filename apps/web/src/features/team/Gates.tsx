@@ -66,7 +66,7 @@ export function FinalGate({
           </div>
         </section>
 
-        <RunQuestions tasks={tasks} />
+        <RunQuestions tasks={tasks} feedbackSent={run.feedback.length > 0} />
 
         {tasks.length > 0 && (
           <section className="final-block" aria-labelledby="final-verdicts-heading">

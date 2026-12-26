@@ -16,8 +16,17 @@ export function TaskQuestions({ task }: { task: TeamTask }) {
   );
 }
 
-/** At final approval: the questions about work that is in the branch, so the owner sees them first. */
-export function RunQuestions({ tasks }: { tasks: readonly TeamTask[] }) {
+/**
+ * At final approval: the questions about work that is in the branch, so the owner sees them first.
+ * Merged tasks keep their questions after feedback, so some may be answered by then.
+ */
+export function RunQuestions({
+  tasks,
+  feedbackSent,
+}: {
+  tasks: readonly TeamTask[];
+  feedbackSent: boolean;
+}) {
   const asked = tasks
     .filter((task) => task.status !== "skipped" && task.status !== "cancelled")
     .map((task) => ({ task, questions: openQuestions(task) }))
@@ -29,8 +38,8 @@ export function RunQuestions({ tasks }: { tasks: readonly TeamTask[] }) {
         <h3 id="open-questions-heading">Questions the agents left open</h3>
       </div>
       <p className="faint">
-        Nobody has answered these. If an answer changes the work, use Send feedback before you
-        finish the run.
+        {feedbackSent && "Your feedback may have settled some of these. "}
+        If an answer changes the work, use Send feedback before you finish the run.
       </p>
       {asked.map(({ task, questions }) => {
         const title = task.planned.title;
