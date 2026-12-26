@@ -59,8 +59,17 @@ export interface StructuredCouncilTurnOptions<T> {
   readonly usage: MutableTokenUsage;
   readonly tag: string;
   readonly exampleJson: string;
-  readonly parse: (rawText: string) => { ok: true; data: T } | { ok: false; error: string };
+  readonly parse: (rawText: string) => ParsedCouncilReply<T>;
 }
+
+export type ParsedCouncilReply<T> =
+  | { readonly ok: true; readonly data: T }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      /** False when asking the same seat to repair its reply would settle nothing. */
+      readonly repairable?: boolean;
+    };
 
 /** A repair reply is only the block, so the words around the broken one are kept with it. */
 function keepProse(first: string, repaired: string, tag: string): string {
@@ -99,6 +108,10 @@ export async function runStructuredCouncilTurn<T>(
       rawText: firstAttempt.rawText,
       threadId: currentThreadId,
     };
+  }
+
+  if (parsedFirst.repairable === false) {
+    return { ok: false, aborted: false, reason: parsedFirst.error, threadId: currentThreadId };
   }
 
   const repairPrompt = buildCouncilRepairPrompt(

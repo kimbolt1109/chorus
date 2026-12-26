@@ -59,54 +59,70 @@ export async function runVerifierPhase(
   const shown = orderForReader(roundAnswers, reader);
   const labels = shown.map((answer) => answer.label);
 
+  const prompt = buildVerifierPrompt({
+    question: council.question,
+    context: council.context,
+    plan,
+    answers: shown.map((a) => ({ label: a.label, rawText: a.rawText, block: a.block })),
+    critiques: orderForReader(roundCritiques, reader).map((c) => ({
+      label: c.label,
+      block: c.block,
+    })),
+  });
+
   // A pass the rules refuse is still a verdict. It is kept as a failed one, so that the loop goes
   // on with what it asked to have fixed and the chair sees it.
   const kept: { refused?: { rawText: string; block: CouncilVerificationBlock } } = {};
-  // What a reply that was not taken held against a pass, whether or not it could be read.
-  let held: { rawText: string; objections: VerdictObjections } | undefined;
 
-  const outcome = await runStructuredCouncilTurn({
-    turnRunner: ctx.turnRunner,
-    councilId: ctx.councilId,
-    seat: verifier,
-    projectId: council.projectId,
-    prompt: buildVerifierPrompt({
-      question: council.question,
-      context: council.context,
-      plan,
-      answers: shown.map((a) => ({ label: a.label, rawText: a.rawText, block: a.block })),
-      critiques: orderForReader(roundCritiques, reader).map((c) => ({
-        label: c.label,
-        block: c.block,
-      })),
-    }),
-    signal: ctx.signal,
-    usage: ctx.usage,
-    tag: "uriel-verification",
-    exampleJson: verificationExample(labels),
-    parse: (rawText) => {
-      const parsed = parseCouncilVerificationBlock(rawText, {
-        labels,
-        acceptanceChecks: plan?.acceptanceChecks ?? [],
-      });
-      if (parsed.ok) {
-        if (!parsed.data.passed || held === undefined) return parsed;
-        // A repair is asked for a readable verdict. Leaving something out does not make it done.
-        kept.refused ??= { rawText: held.rawText, block: asFailed(parsed.data, held.objections) };
-        return {
-          ok: false,
-          error: "Verification cannot mark passed: true after asking for fixes or an unmet check",
-        };
-      }
-      if (parsed.refused !== undefined) {
-        const block = asFailed(parsed.refused, held?.objections, parsed.objections);
-        kept.refused = { rawText, block };
-      }
-      if (parsed.objections !== undefined) held ??= { rawText, objections: parsed.objections };
-      return parsed;
-    },
-  });
+  /** Asks for a verdict, in the seat's own session or in a fresh one. */
+  const askVerifier = async (session: "own" | "fresh") => {
+    // What a reply that was not taken held against a pass, whether or not it could be read.
+    let held: { rawText: string; objections: VerdictObjections } | undefined;
+    let isRepair = false;
+    let unclear = false;
+    const outcome = await runStructuredCouncilTurn({
+      turnRunner: ctx.turnRunner,
+      councilId: ctx.councilId,
+      seat: verifier,
+      projectId: council.projectId,
+      prompt,
+      ...(session === "fresh" ? { threadId: null } : {}),
+      signal: ctx.signal,
+      usage: ctx.usage,
+      tag: "uriel-verification",
+      exampleJson: verificationExample(labels),
+      parse: (rawText) => {
+        const parsed = parseCouncilVerificationBlock(rawText, {
+          labels,
+          acceptanceChecks: plan?.acceptanceChecks ?? [],
+        });
+        if (parsed.ok) {
+          if (!parsed.data.passed || held === undefined) return parsed;
+          // A repair is asked for a readable verdict. Leaving something out does not make it done.
+          kept.refused ??= { rawText: held.rawText, block: asFailed(parsed.data, held.objections) };
+          return {
+            ok: false,
+            error:
+              "Verification cannot mark passed: true after failing the round or asking for a fix",
+          };
+        }
+        if (parsed.refused !== undefined) {
+          const block = asFailed(parsed.refused, held?.objections, parsed.objections);
+          kept.refused = { rawText, block };
+        }
+        if (parsed.objections !== undefined) held ??= { rawText, objections: parsed.objections };
+        // Asked to repair a verdict it never gave, a verifier would be guessing.
+        unclear = !isRepair && parsed.unclear === true;
+        isRepair = true;
+        return { ok: false, error: parsed.error, repairable: !unclear };
+      },
+    });
+    return { outcome, unclear };
+  };
 
+  const first = await askVerifier("own");
+  if (ctx.isCancelled()) return null;
+  const { outcome } = first.unclear ? await askVerifier("fresh") : first;
   if (ctx.isCancelled()) return null;
 
   const verdict = outcome.ok ? { rawText: outcome.rawText, block: outcome.value } : kept.refused;

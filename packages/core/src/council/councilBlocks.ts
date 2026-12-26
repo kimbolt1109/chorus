@@ -14,6 +14,7 @@ import {
 } from "./councilModel.js";
 import { lastFencedBlock } from "./fencedBlocks.js";
 import { readVerdictObjections, type VerdictObjections } from "./verdictObjections.js";
+import { readVerdictStance } from "./verdictStance.js";
 
 const VERIFICATION_TAGS = ["uriel-verification", "chorus-verification"];
 
@@ -107,7 +108,8 @@ export interface VerdictExpectation {
 
 /**
  * A pass the rules refuse comes back as `refused`, so that the verdict is not lost with it. A reply
- * that is not taken also says what it held against a pass, in `objections`.
+ * that is not taken also says what it held against a pass, in `objections`, or that nobody can tell
+ * which way it went, in `unclear`.
  */
 export function parseCouncilVerificationBlock(
   text: string,
@@ -119,16 +121,21 @@ export function parseCouncilVerificationBlock(
       error: string;
       refused?: CouncilVerificationBlock;
       objections?: VerdictObjections;
+      unclear?: true;
     } {
   const result = parseFencedBlock(text, VERIFICATION_TAGS, CouncilVerificationBlockSchema);
   const held = readVerdictObjections(text, VERIFICATION_TAGS);
-  const objections = held === null ? {} : { objections: held };
-  if (!result.ok) return { ...result, ...objections };
+  const isUnclear = held === null && readVerdictStance(text, VERIFICATION_TAGS) === "unclear";
+  const reading = {
+    ...(held === null ? {} : { objections: held }),
+    ...(isUnclear ? { unclear: true as const } : {}),
+  };
+  if (!result.ok) return { ...result, ...reading };
   if (!result.data.passed) return result;
   const problem = passProblem(result.data, expected);
   return problem === null
     ? result
-    : { ok: false, error: problem, refused: result.data, ...objections };
+    : { ok: false, error: problem, refused: result.data, ...reading };
 }
 
 /** A pass ends the loop, so it has to show its work; a failing verdict is taken as it comes. */

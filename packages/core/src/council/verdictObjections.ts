@@ -1,4 +1,5 @@
 import { lastFencedBlock } from "./fencedBlocks.js";
+import { readVerdictStance } from "./verdictStance.js";
 
 /** What a verifier's reply holds against a pass, read even where the block does not fit its shape. */
 export interface VerdictObjections {
@@ -11,9 +12,13 @@ const UNMET = /"met"\s*:\s*"?false\b/i;
 const FLAT_OBJECT = /\{[^{}]*\}/g;
 const CHECK_NAME = /"check"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 const FIX_LIST = /"requiredFixes"\s*:\s*\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)*)/;
+const MAX_WORDS_CHARS = 1_000;
 const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
 
-/** Null when the reply holds nothing against a pass. */
+/**
+ * Null when the reply holds nothing against a pass. One that fails the round without naming a fix or
+ * a check is held with its own words as the fix, so that the next round learns why.
+ */
 export function readVerdictObjections(
   text: string,
   tags: readonly string[],
@@ -21,7 +26,18 @@ export function readVerdictObjections(
   // A reply fenced under another tag, or not at all, is searched whole.
   const body = lastFencedBlock(text, tags)?.body ?? text;
   const held = fromJson(body) ?? fromText(body);
-  return held.requiredFixes.length === 0 && held.unmetChecks.length === 0 ? null : held;
+  if (held.requiredFixes.length > 0 || held.unmetChecks.length > 0) return held;
+  if (readVerdictStance(text, tags) !== "fail") return null;
+  return { requiredFixes: ownWords(text), unmetChecks: [] };
+}
+
+function ownWords(text: string): string[] {
+  const words = text
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/\{[\s\S]*\}/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return words === "" ? [] : [words.slice(0, MAX_WORDS_CHARS).replace(/[\uD800-\uDBFF]$/, "")];
 }
 
 function fromJson(body: string): VerdictObjections | null {
