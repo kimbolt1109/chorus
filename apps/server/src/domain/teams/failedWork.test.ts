@@ -69,6 +69,17 @@ describe("keepFailedWork", () => {
     expect(unsaved).toEqual({ path: WORKTREE.path, error: "pre-commit hook failed" });
   });
 
+  it("keeps what the retry before it kept when no worker got a folder since", async () => {
+    const { deps, commitAll } = setup();
+    const priorAttempt = { reason: "first", issues: [], branch: "old", baseRef: "base" };
+    const task = failedTask({ activeThreadId: null, branch: null, priorAttempt });
+
+    const { prior } = await keepFailedWork(deps, run, project, task);
+
+    expect(prior).toMatchObject({ reason: "broke", branch: "old", baseRef: "base" });
+    expect(commitAll).not.toHaveBeenCalled();
+  });
+
   it("starts over when the branch did not merge, the folder's settings changed, or a retry must", async () => {
     const plain = setup();
     const edited = setup({ settings: [".claude/settings.json"] });
