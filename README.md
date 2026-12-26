@@ -87,7 +87,10 @@ score, usage cutoff, approvals, check command) sit under **More options**. See
 
 **Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
 reviewers and judges on Claude Code and Codex then start without your hooks, plugins and MCP
-servers, up to 500 MB less each; the Conductor and your own threads keep them. Turn it off and team sessions start exactly as before. See [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
+servers, up to 500 MB less each; the Conductor and your own threads keep them. Turn it off and
+team sessions start with all of them. Whatever the switch says, those agents and council members
+do not use the notes that Claude Code and Codex keep for themselves about a repository.
+See [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
 
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's
