@@ -271,5 +271,7 @@ export class ClaudeItems {
 }
 
 function isToolAtWork(item: TurnItem): boolean {
-  return item.status === "running" && item.type !== "assistant_message" && item.type !== "reasoning";
+  return (
+    item.status === "running" && item.type !== "assistant_message" && item.type !== "reasoning"
+  );
 }
