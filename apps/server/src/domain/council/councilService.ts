@@ -173,6 +173,11 @@ export class CouncilService implements CouncilServicePort {
     question: string,
     options: CouncilRunOptions = {},
   ): Promise<Council> {
+    const started = this.startFollowUp(councilId, question, options);
+    return (await this.waitFor(started.id)).council;
+  }
+
+  startFollowUp(councilId: string, question: string, options: CouncilRunOptions = {}): Council {
     const trimmed = question.trim();
     if (trimmed === "") {
       throw new ValidationError("Follow-up question must not be empty");
@@ -211,14 +216,13 @@ export class CouncilService implements CouncilServicePort {
       });
     }
 
-    const exec = this.launchExecution(councilId, {
+    this.launchExecution(councilId, {
       startRound: nextRound,
       previousDecisionSummary,
       externalSignal: options.signal,
       cleanupListener: unsubscribe,
     });
-    const result = await exec.promise;
-    return result.council;
+    return this.requireCouncil(councilId);
   }
 
   async cancel(councilId: string): Promise<Council> {

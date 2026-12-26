@@ -55,7 +55,7 @@ export interface RpcRouterDeps {
     TimerServicePort,
     "list" | "create" | "sendNow" | "retry" | "cancel" | "cancelAll" | "targets" | "focusTarget"
   >;
-  councils: Pick<CouncilServicePort, "start" | "list" | "get" | "followUp" | "cancel">;
+  councils: Pick<CouncilServicePort, "start" | "list" | "get" | "startFollowUp" | "cancel">;
   playbook: Pick<PlaybookServicePort, "snapshot" | "save" | "decide" | "reflect">;
   folders: FolderServicePort;
 }
@@ -243,7 +243,8 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       if (council === null) throw new NotFoundError("Council", params.councilId);
       return { council };
     },
-    "councils.followUp": (params) => deps.councils.followUp(params.councilId, params.question),
+    // Returns once the round has started: a council outlasts a client's request timeout.
+    "councils.followUp": (params) => deps.councils.startFollowUp(params.councilId, params.question),
     "councils.cancel": (params) => deps.councils.cancel(params.councilId),
 
     "playbook.get": () => deps.playbook.snapshot(),

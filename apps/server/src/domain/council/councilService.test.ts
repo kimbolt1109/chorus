@@ -690,6 +690,88 @@ describe("CouncilService", () => {
     expect(reduceCouncil(store.listEvents(started.id))).toEqual(cancelled);
   });
 
+  const reply = (req: CouncilTurnRequest, rawText: string): CouncilTurnResult => ({
+    rawText,
+    inputTokens: 1,
+    outputTokens: 1,
+    threadId: `th-${req.seatId}`,
+  });
+  const duo = {
+    voices: [{ model: VOICE_CLAUDE }, { model: VOICE_CODEX }],
+    chair: CHAIR_MODEL,
+  };
+
+  it("returns a follow-up's new round at once, while the voices are still answering", async () => {
+    let followingUp = false;
+    const { service } = makeHarness((req) => {
+      if (!followingUp) {
+        return reply(req, req.role === "chair" ? decisionBlock("Enable WAL") : answerBlock("Yes"));
+      }
+      return new Promise<CouncilTurnResult>((_resolve, reject) => {
+        const stop = () => reject(new DOMException("Aborted", "AbortError"));
+        req.signal?.addEventListener("abort", stop, { once: true });
+      });
+    });
+    const first = await service.run({ question: "Enable WAL?", format: "quick_poll", ...duo });
+    followingUp = true;
+
+    const next = service.startFollowUp(first.council.id, "And backups?");
+
+    expect(next).toMatchObject({ round: 2, question: "And backups?", status: "answering" });
+    await service.cancel(first.council.id);
+  });
+
+  it("keeps the words of an answer whose block had to be repaired", async () => {
+    const { service } = makeHarness((req) => {
+      if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+      if (req.prompt.includes("did not contain a valid")) {
+        const block = { position: "Yes", confidence: "high", keyPoints: [] };
+        return reply(req, `\`\`\`uriel-answer\n${JSON.stringify(block)}\n\`\`\``);
+      }
+      if (req.seatId !== "seat-voice-a") return reply(req, answerBlock("No"));
+      return reply(req, "Readers keep going during a write.\n```uriel-answer\n{oops}\n```");
+    });
+
+    const result = await service.run({ question: "Enable WAL?", format: "quick_poll", ...duo });
+
+    const repaired = result.council.answers.find((answer) => answer.label === "A");
+    expect(repaired?.block.position).toBe("Yes");
+    expect(repaired?.rawText).toContain("Readers keep going during a write.");
+    expect(repaired?.rawText).not.toContain("{oops}");
+  });
+
+  it("gives the cross-check, verifier and chair the council's context", async () => {
+    const { service, calls } = makeHarness((req) => {
+      if (req.role === "thinker") return reply(req, planBlock());
+      if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
+      if (req.role === "verifier") {
+        const passed = verificationBlock({ passed: true, winningLabel: "A", score: 90 });
+        return reply(req, passed);
+      }
+      const checking = req.prompt.includes("anonymous peer cross-check");
+      return reply(req, checking ? critiqueBlock(["B"]) : answerBlock("Yes"));
+    });
+    const context = "The database lives on a network share.";
+
+    await service.run({
+      question: "Enable WAL?",
+      context,
+      format: "fugu",
+      thinker: THINKER_MODEL,
+      verifier: VERIFIER_MODEL,
+      ...duo,
+    });
+
+    const judges = calls.filter(
+      (call) =>
+        call.role === "chair" ||
+        call.role === "verifier" ||
+        call.prompt.includes("anonymous peer cross-check"),
+    );
+    expect(judges.length).toBeGreaterThanOrEqual(4);
+    for (const call of judges) expect(call.prompt).toContain(context);
+  });
+
   it("supports followUp, get, list(projectId), and group resolution", async () => {
     const group: Group = {
       id: "balanced",

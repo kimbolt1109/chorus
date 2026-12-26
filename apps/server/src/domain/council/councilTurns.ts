@@ -59,6 +59,13 @@ export interface StructuredCouncilTurnOptions<T> {
   readonly parse: (rawText: string) => { ok: true; data: T } | { ok: false; error: string };
 }
 
+/** A repair reply is only the block, so the words before the broken one are kept with it. */
+function keepProse(first: string, repaired: string, tag: string): string {
+  const at = first.lastIndexOf(`\`\`\`${tag}`);
+  const prose = (at === -1 ? first : first.slice(0, at)).trim();
+  return prose === "" ? repaired : `${prose}\n\n${repaired}`;
+}
+
 /** Runs one structured council turn with at most one repair retry if the fenced block is invalid. */
 export async function runStructuredCouncilTurn<T>(
   options: StructuredCouncilTurnOptions<T>,
@@ -101,7 +108,7 @@ export async function runStructuredCouncilTurn<T>(
     return {
       ok: true,
       value: parsedRepair.data,
-      rawText: repairAttempt.rawText,
+      rawText: keepProse(firstAttempt.rawText, repairAttempt.rawText, options.tag),
       threadId: repairAttempt.threadId,
     };
   }

@@ -564,7 +564,7 @@ describe("createRpcRouter", () => {
       council: aCouncil(),
     });
     await router.dispatch("councils.followUp", { councilId: "council-1", question: "And then?" });
-    expect(deps.councils.followUp).toHaveBeenCalledWith("council-1", "And then?");
+    expect(deps.councils.startFollowUp).toHaveBeenCalledWith("council-1", "And then?");
     await router.dispatch("councils.cancel", { councilId: "council-1" });
     expect(deps.councils.cancel).toHaveBeenCalledWith("council-1");
   });

@@ -71,6 +71,7 @@ export async function runChairDecisionPhase(
 
   const decisionPrompt = buildChairDecisionPrompt({
     question: council.question,
+    context: council.context,
     format: council.format,
     plan: council.plan,
     answers: chairAnswers,

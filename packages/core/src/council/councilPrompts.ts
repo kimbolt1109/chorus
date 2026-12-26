@@ -101,12 +101,25 @@ export function buildVoiceAnswerPrompt(input: {
   return sections.join("\n");
 }
 
+/** Whoever judges an answer needs the background its author had. */
+function contextSection(context: string | null | undefined): string[] {
+  const text = context?.trim() ?? "";
+  return text === "" ? [] : ["", "## Context", text];
+}
+
+/** What a voice believes after seeing the others, when the cross-check changed its mind. */
+function revisedPositionLines(block: CouncilCritiqueRecord["block"]): string[] {
+  const revised = block.revisedPosition?.trim() ?? "";
+  return revised === "" ? [] : [`  - Revised position: ${revised}`];
+}
+
 /**
  * Builds the blind peer-review prompt. Strictly strips all model/provider identities;
  * only anonymous letter labels and written answers are shown.
  */
 export function buildCrossCheckPrompt(input: {
   question: string;
+  context?: string | null;
   ownLabel: string;
   ownAnswer: string;
   otherAnswers: ReadonlyArray<{ label: string; rawText: string; position: string }>;
@@ -117,6 +130,7 @@ export function buildCrossCheckPrompt(input: {
     "",
     "## Original Question",
     input.question,
+    ...contextSection(input.context),
     "",
     `## Your Own Answer (Voice ${input.ownLabel}, for reference only — exclude "${input.ownLabel}" from your ranking)`,
     input.ownAnswer,
@@ -141,6 +155,7 @@ export function buildCrossCheckPrompt(input: {
 
 export function buildVerifierPrompt(input: {
   question: string;
+  context?: string | null;
   plan: CouncilPlanBlock | null;
   answers: ReadonlyArray<Pick<CouncilAnswerRecord, "label" | "rawText" | "block">>;
   critiques: ReadonlyArray<Pick<CouncilCritiqueRecord, "label" | "block">>;
@@ -151,6 +166,7 @@ export function buildVerifierPrompt(input: {
     "",
     "## Request",
     input.question,
+    ...contextSection(input.context),
   ];
   if (input.plan !== null && input.plan.acceptanceChecks.length > 0) {
     sections.push(
@@ -168,6 +184,7 @@ export function buildVerifierPrompt(input: {
     for (const critique of input.critiques) {
       sections.push(
         `- Voice ${critique.label} ranked: ${critique.block.ranking.join(" > ") || "(none)"}`,
+        ...revisedPositionLines(critique.block),
       );
       for (const note of critique.block.notes) {
         sections.push(
@@ -188,6 +205,7 @@ export function buildVerifierPrompt(input: {
 
 export function buildChairDecisionPrompt(input: {
   question: string;
+  context?: string | null;
   format: CouncilFormat;
   plan: CouncilPlanBlock | null;
   answers: ReadonlyArray<Pick<CouncilAnswerRecord, "label" | "rawText" | "block">>;
@@ -200,6 +218,7 @@ export function buildChairDecisionPrompt(input: {
     "",
     "## Question",
     input.question,
+    ...contextSection(input.context),
     "",
     `## Format: ${input.format}`,
   ];
@@ -220,6 +239,7 @@ export function buildChairDecisionPrompt(input: {
     for (const critique of input.critiques) {
       sections.push(
         `- Voice ${critique.label}: ranking=[${critique.block.ranking.join(", ")}], changedPosition=${critique.block.changedPosition}`,
+        ...revisedPositionLines(critique.block),
       );
       for (const note of critique.block.notes) {
         sections.push(

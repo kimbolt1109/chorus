@@ -93,6 +93,9 @@ export interface CouncilServicePort {
   start(input: CreateCouncilInput, options?: CouncilRunOptions): Council;
   run(input: CreateCouncilInput, options?: CouncilRunOptions): Promise<CouncilRunResult>;
   waitFor(councilId: string): Promise<CouncilRunResult>;
+  /** Starts the next round and returns at once, like `start`. */
+  startFollowUp(councilId: string, question: string, options?: CouncilRunOptions): Council;
+  /** `startFollowUp`, resolved once the new round has been decided. */
   followUp(councilId: string, question: string, options?: CouncilRunOptions): Promise<Council>;
   cancel(councilId: string): Promise<Council>;
   get(councilId: string): Council | null;

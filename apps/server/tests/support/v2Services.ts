@@ -124,7 +124,7 @@ export function aV2RpcStubs(): Pick<
       start: vi.fn(() => aCouncil()),
       list: vi.fn(() => [aCouncil()]),
       get: vi.fn((id: string) => (id === "council-1" ? aCouncil() : null)),
-      followUp: vi.fn(async () => aCouncil()),
+      startFollowUp: vi.fn(() => aCouncil()),
       cancel: vi.fn(async () => aCouncil({ status: "cancelled" })),
     },
     playbook: {

@@ -30,6 +30,7 @@ function aCouncilService(): CouncilServicePort {
       council: aCouncil(),
       usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
     })),
+    startFollowUp: vi.fn(() => aCouncil()),
     followUp: vi.fn(async () => aCouncil()),
     cancel: vi.fn(async () => aCouncil()),
     get: vi.fn(() => null),

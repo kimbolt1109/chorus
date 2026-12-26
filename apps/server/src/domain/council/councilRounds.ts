@@ -383,6 +383,7 @@ async function runCrossCheckRound(
 
       const prompt = buildCrossCheckPrompt({
         question: council.question,
+        context: council.context,
         ownLabel: seat.label,
         ownAnswer: ownAnswer.rawText,
         otherAnswers: roundAnswers
@@ -472,6 +473,7 @@ async function runVerifierPhase(
     projectId: council.projectId,
     prompt: buildVerifierPrompt({
       question: council.question,
+      context: council.context,
       plan,
       answers: roundAnswers.map((a) => ({ label: a.label, rawText: a.rawText, block: a.block })),
       critiques: roundCritiques.map((c) => ({ label: c.label, block: c.block })),

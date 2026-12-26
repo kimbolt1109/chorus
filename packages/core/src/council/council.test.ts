@@ -8,7 +8,12 @@ import {
   parseCouncilVerificationBlock,
 } from "./councilBlocks.js";
 import type { Council, CouncilEvent } from "./councilModel.js";
-import { buildCrossCheckPrompt, buildFuguDecomposePrompt } from "./councilPrompts.js";
+import {
+  buildChairDecisionPrompt,
+  buildCrossCheckPrompt,
+  buildFuguDecomposePrompt,
+  buildVerifierPrompt,
+} from "./councilPrompts.js";
 import { extractGatewayPrompt, resolveGatewayModel } from "./openaiContract.js";
 import { rankCouncilVoices, reduceCouncil } from "./reduceCouncil.js";
 
@@ -91,6 +96,43 @@ describe("council anonymity & prompts", () => {
     expect(prompt.toLowerCase()).not.toContain("codex");
     expect(prompt.toLowerCase()).not.toContain("gemini");
     expect(prompt.toLowerCase()).not.toContain("opencode");
+  });
+
+  it("gives the judges the request's context and every changed position", () => {
+    const context = "The database lives on a network share.";
+    const block = { position: "Yes", confidence: "high" as const, keyPoints: [] };
+    const answers = [{ label: "A", rawText: "Enable WAL.", block }];
+    const critiques = [
+      {
+        label: "B",
+        block: {
+          ranking: ["A"],
+          notes: [],
+          changedPosition: true,
+          revisedPosition: "Keep the rollback journal",
+        },
+      },
+    ];
+    const question = "Should we use SQLite WAL mode?";
+    const cross = buildCrossCheckPrompt({
+      question,
+      context,
+      ownLabel: "B",
+      ownAnswer: "No.",
+      otherAnswers: [{ label: "A", rawText: "Enable WAL.", position: "Yes" }],
+    });
+    const verifier = buildVerifierPrompt({ question, context, plan: null, answers, critiques });
+    const chair = buildChairDecisionPrompt({
+      question,
+      context,
+      format: "council",
+      plan: null,
+      answers,
+      critiques,
+      verifications: [],
+    });
+    for (const prompt of [cross, verifier, chair]) expect(prompt).toContain(context);
+    for (const prompt of [verifier, chair]) expect(prompt).toContain("Keep the rollback journal");
   });
 
   it("includes voice count and uriel-plan tag in Fugu decompose prompt", () => {
