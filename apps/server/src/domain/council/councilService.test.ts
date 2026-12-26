@@ -721,7 +721,14 @@ describe("CouncilService", () => {
     await service.cancel(first.council.id);
   });
 
-  it("keeps the words of an answer whose block had to be repaired", async () => {
+  it.each([
+    ["before the broken block", "Readers keep going during a write.\n```uriel-answer\n{oops}\n```"],
+    ["after the broken block", "```uriel-answer\n{oops}\n```\nReaders keep going during a write."],
+    [
+      "after naming the tag",
+      "I end with a ```uriel-answer block.\nReaders keep going during a write.\n```json\n{}\n```",
+    ],
+  ])("keeps the words %s when an answer had to be repaired", async (_where, broken) => {
     const { service } = makeHarness((req) => {
       if (req.role === "chair") return reply(req, decisionBlock("Enable WAL"));
       if (req.prompt.includes("did not contain a valid")) {
@@ -729,7 +736,7 @@ describe("CouncilService", () => {
         return reply(req, `\`\`\`uriel-answer\n${JSON.stringify(block)}\n\`\`\``);
       }
       if (req.seatId !== "seat-voice-a") return reply(req, answerBlock("No"));
-      return reply(req, "Readers keep going during a write.\n```uriel-answer\n{oops}\n```");
+      return reply(req, broken);
     });
 
     const result = await service.run({ question: "Enable WAL?", format: "quick_poll", ...duo });
@@ -738,6 +745,31 @@ describe("CouncilService", () => {
     expect(repaired?.block.position).toBe("Yes");
     expect(repaired?.rawText).toContain("Readers keep going during a write.");
     expect(repaired?.rawText).not.toContain("{oops}");
+  });
+
+  it("tells a stand-in chair what was asked and decided before a follow-up", async () => {
+    let followingUp = false;
+    const chairPrompts: string[] = [];
+    const { service } = makeHarness((req) => {
+      if (req.role !== "chair") return reply(req, answerBlock("Yes"));
+      if (followingUp) {
+        chairPrompts.push(req.prompt);
+        if (req.seatId === "seat-chair") throw new Error("out of quota");
+      }
+      return reply(req, decisionBlock("Turn on write-ahead logging"));
+    });
+    const first = await service.run({
+      question: "Should the orders database use WAL?",
+      format: "quick_poll",
+      ...duo,
+    });
+    followingUp = true;
+
+    await service.followUp(first.council.id, "And what about backing it up?");
+
+    expect(chairPrompts).toHaveLength(2);
+    expect(chairPrompts[1]).toContain("Should the orders database use WAL?");
+    expect(chairPrompts[1]).toContain("Turn on write-ahead logging");
   });
 
   it("gives the cross-check, verifier and chair the council's context", async () => {
@@ -857,7 +889,8 @@ describe("CouncilService", () => {
     expect(followed.round).toBe(2);
     expect(followed.question).toBe("How should we handle backup safety?");
     expect(followed.decision?.block.recommendation).toBe("Use online backup API");
-    expect(seenFollowUpPrompts).toHaveLength(2);
+    // Both voices, and the chair that has to weigh what they answer.
+    expect(seenFollowUpPrompts).toHaveLength(3);
     expect(seenFollowUpPrompts[0]).toContain("Enable WAL");
     expect(reduceCouncil(store.listEvents(first.council.id))).toEqual(followed);
   });

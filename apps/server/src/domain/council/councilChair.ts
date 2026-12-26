@@ -33,6 +33,7 @@ export async function runChairDecisionPhase(
   decisionRound: number,
   answerRounds: readonly number[],
   verificationStartRound: number,
+  previousDecisionSummary: string | null,
 ): Promise<void> {
   const council = ctx.getCouncil();
   const chairSeat = council.seats.find((seat) => seat.role === "chair");
@@ -77,6 +78,7 @@ export async function runChairDecisionPhase(
     answers: chairAnswers,
     critiques: chairCritiques,
     verifications: chairVerifications,
+    previousDecisionSummary,
   });
 
   ctx.emit({

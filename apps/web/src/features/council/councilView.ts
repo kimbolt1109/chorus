@@ -441,6 +441,11 @@ export function seatChip(council: Council, seat: CouncilSeat): Chip {
   }
 }
 
+/** An earlier round's cross-checks say nothing about how far this one has got. */
+function thisRoundsCritiques(council: Council): CouncilCritiqueRecord[] {
+  return latestCritiques(council).filter((critique) => critique.round === council.round);
+}
+
 /** What the room says while the council is still working. */
 export function waitingNote(
   council: Council,
@@ -464,14 +469,14 @@ export function waitingNote(
       };
     }
     case "cross_checking": {
-      const done = latestCritiques(council).length;
+      const done = thisRoundsCritiques(council).length;
       return {
         title: "The voices are ranking each other's answers",
         sub: `${done} of ${voices.length} cross-checks are in. Names stay hidden.`,
       };
     }
     case "verifying": {
-      const leading = leadingLabel(latestCritiques(council));
+      const leading = leadingLabel(thisRoundsCritiques(council));
       const checks = council.plan?.acceptanceChecks.length ?? 0;
       const target = leading === null ? "the leading answer" : `answer ${leading}`;
       const scope = checks > 0 ? ` against the plan's ${checks} checks` : "";

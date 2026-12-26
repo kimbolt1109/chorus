@@ -196,7 +196,13 @@ export class CouncilService implements CouncilServicePort {
     }
 
     const nextRound = current.round + 1;
-    const previousDecisionSummary = buildPreviousDecisionSummary(current.decision);
+    const created = this.store
+      .listEvents(councilId)
+      .find((event) => event.type === "council.created");
+    const previousDecisionSummary = buildPreviousDecisionSummary(current.decision, [
+      created?.type === "council.created" ? created.council.question : current.question,
+      current.question,
+    ]);
     const unsubscribe =
       options.onEvent !== undefined ? this.subscribe(councilId, options.onEvent) : undefined;
 

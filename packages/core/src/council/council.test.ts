@@ -68,6 +68,17 @@ describe("council block parsers", () => {
     if (answer.ok) expect(answer.data.position).toBe("Wrap it in ``` fences");
   });
 
+  it.each([
+    ["at the end of the reply", ""],
+    ["before another code block", "\n```sh\nls\n```"],
+  ])("accepts a block closed on its JSON line %s", (_where, after) => {
+    const answer = parseCouncilAnswerBlock(
+      `\`\`\`uriel-answer\n{"position":"Yes","confidence":"high","keyPoints":[]}\`\`\`${after}`,
+    );
+    expect(answer.ok).toBe(true);
+    if (answer.ok) expect(answer.data.position).toBe("Yes");
+  });
+
   it("parses uriel-decision blocks", () => {
     const decision = parseCouncilDecisionBlock(
       'Summary.\n```uriel-decision\n{"recommendation":"Ship WAL","reasons":["concurrency"],"agreement":"majority","dissent":[{"label":"C","point":"backup safety"}],"confidence":"medium","openQuestions":[],"nextSteps":["update backup script"]}\n```',

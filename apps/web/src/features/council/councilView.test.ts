@@ -239,6 +239,16 @@ describe("while the council works", () => {
     });
   });
 
+  it("counts only this round's cross-checks on a follow-up", () => {
+    const earlier = demoCouncil("wal-live");
+    const followUp = { ...earlier, round: earlier.round + 1, status: "cross_checking" as const };
+
+    expect(waitingNote(followUp, shell.providers)?.sub).toMatch(/^0 of \d+ cross-checks are in/);
+    expect(waitingNote({ ...followUp, status: "verifying" }, shell.providers)?.sub).toContain(
+      "the leading answer",
+    );
+  });
+
   it("has nothing to say once it has decided", () => {
     expect(waitingNote(demoCouncil("wal"), shell.providers)).toBeNull();
   });

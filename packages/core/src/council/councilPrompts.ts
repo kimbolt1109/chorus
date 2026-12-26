@@ -84,13 +84,7 @@ export function buildVoiceAnswerPrompt(input: {
       ...input.previousFixes.map((fix, idx) => `${idx + 1}. ${fix}`),
     );
   }
-  if (
-    input.previousDecisionSummary !== undefined &&
-    input.previousDecisionSummary !== null &&
-    input.previousDecisionSummary.trim() !== ""
-  ) {
-    sections.push("", "## Previous Council Decision", input.previousDecisionSummary.trim());
-  }
+  sections.push(...previousDecisionSection(input.previousDecisionSummary));
   sections.push(
     "",
     "Write a thorough answer, then end with a single fenced JSON block:",
@@ -99,6 +93,11 @@ export function buildVoiceAnswerPrompt(input: {
     "```",
   );
   return sections.join("\n");
+}
+
+function previousDecisionSection(summary: string | null | undefined): string[] {
+  const text = summary?.trim() ?? "";
+  return text === "" ? [] : ["", "## Previous Council Decision", text];
 }
 
 /** Whoever judges an answer needs the background its author had. */
@@ -211,6 +210,7 @@ export function buildChairDecisionPrompt(input: {
   answers: ReadonlyArray<Pick<CouncilAnswerRecord, "label" | "rawText" | "block">>;
   critiques: ReadonlyArray<Pick<CouncilCritiqueRecord, "label" | "block">>;
   verifications: ReadonlyArray<Pick<CouncilVerificationRecord, "round" | "block">>;
+  previousDecisionSummary?: string | null;
 }): string {
   const sections = [
     "You are the Chair synthesizing the final decision for Uriel's council.",
@@ -219,6 +219,7 @@ export function buildChairDecisionPrompt(input: {
     "## Question",
     input.question,
     ...contextSection(input.context),
+    ...previousDecisionSection(input.previousDecisionSummary),
     "",
     `## Format: ${input.format}`,
   ];

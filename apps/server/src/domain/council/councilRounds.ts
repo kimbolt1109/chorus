@@ -88,7 +88,7 @@ async function runQuickPoll(
     failInsufficientVoices(ctx, answered.length);
     return;
   }
-  await runChairDecisionPhase(ctx, round, [round], round);
+  await runChairDecisionPhase(ctx, round, [round], round, previousDecisionSummary);
 }
 
 async function runStandardCouncil(
@@ -113,7 +113,7 @@ async function runStandardCouncil(
   }
   await runCrossCheckRound(ctx, round, answered);
   if (ctx.isCancelled()) return;
-  await runChairDecisionPhase(ctx, round, [round], round);
+  await runChairDecisionPhase(ctx, round, [round], round, previousDecisionSummary);
 }
 
 async function runDebate(
@@ -154,7 +154,7 @@ async function runDebate(
     failInsufficientVoices(ctx, 0);
     return;
   }
-  await runChairDecisionPhase(ctx, round2, [round1, round2], round2);
+  await runChairDecisionPhase(ctx, round2, [round1, round2], round2, previousDecisionSummary);
 }
 
 async function runFugu(
@@ -209,7 +209,7 @@ async function runFugu(
     lastVerificationFixes = verification.block.requiredFixes;
   }
 
-  await runChairDecisionPhase(ctx, finalRound, [finalRound], startRound);
+  await runChairDecisionPhase(ctx, finalRound, [finalRound], startRound, previousDecisionSummary);
 }
 
 async function runThinkerDecompose(ctx: RoundContext): Promise<CouncilPlanBlock | null> {
