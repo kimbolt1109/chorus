@@ -2,8 +2,6 @@ import {
   ConflictError,
   isReadOnlyTeamRole,
   NotFoundError,
-  type ModelSelection,
-  type PermissionMode,
   type RequestDecision,
   type RequestState,
   type Thread,
@@ -21,6 +19,12 @@ import type { Logger } from "@/lib/logger.js";
 
 import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
+import {
+  putBackRefused,
+  tell,
+  type RefusedSetting,
+  type SessionSettings,
+} from "./sessionSettings.js";
 import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
 import { emitThreadEvent } from "./threadRecovery.js";
@@ -236,22 +240,35 @@ export class ThreadSessionManager {
     });
   }
 
-  async applyLiveSettings(
-    threadId: string,
-    patch: { model?: ModelSelection; mode?: PermissionMode },
-  ): Promise<void> {
-    const session = this.runtimes.get(threadId)?.session;
-    if (session === null || session === undefined) return;
-    if (patch.model !== undefined && session.capabilities.supportsModelSwitch) {
-      await session.setModel(patch.model);
-    }
-    if (patch.mode !== undefined && session.capabilities.supportsModeSwitch) {
+  /**
+   * Tells a live session its thread's new model or mode. Throws, with the thread back at what the
+   * session runs, when the CLI refuses it.
+   */
+  async applyLiveSettings(threadId: string, patch: Partial<SessionSettings>): Promise<void> {
+    const runtime = this.runtimes.get(threadId);
+    const session = runtime?.session ?? null;
+    const runs = runtime?.sessionSettings ?? null;
+    if (runtime === undefined || session === null || runs === null) return;
+    const { supportsModelSwitch, supportsModeSwitch } = session.capabilities;
+    const changes: Array<Partial<SessionSettings>> = [];
+    if (patch.model !== undefined && supportsModelSwitch) changes.push({ model: patch.model });
+    if (patch.mode !== undefined && supportsModeSwitch) changes.push({ mode: patch.mode });
+    for (const change of changes) {
+      // An answer given during a turn can be a promise for later, so the next turn asks again.
+      const isFinal = !isRunning(runtime);
+      let refused: RefusedSetting | null;
       try {
-        await session.setMode(patch.mode);
+        refused = await tell(session, change);
       } catch (error) {
         // Claude refuses a live switch to full access; the next message opens a session that has it.
-        if (patch.mode !== "full" || !(error instanceof ConflictError)) throw error;
+        if (change.mode === "full" && error instanceof ConflictError) continue;
+        throw error;
       }
+      if (refused !== null) {
+        putBackRefused({ unitOfWork: this.unitOfWork, clock: this.clock }, threadId, refused, runs);
+        throw refused.error;
+      }
+      if (isFinal && !isRunning(runtime)) Object.assign(runs, change);
     }
   }
 
@@ -377,6 +394,7 @@ export class ThreadSessionManager {
         sessionSystemPrompt: null,
         sessionMcpKey: "",
         sessionPinnedKey: "",
+        sessionSettings: null,
         sessionNeedsHistory: false,
         eventsTask: null,
         pendingForkNativeSessionId: null,

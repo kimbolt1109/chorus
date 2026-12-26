@@ -6,7 +6,6 @@ import {
   type Failure,
   type McpServerSpec,
   type OpenSessionOptions,
-  type ProviderCapabilities,
   type ProviderSession,
   type Run,
   type Thread,
@@ -27,11 +26,18 @@ import type { Logger } from "@/lib/logger.js";
 
 import { startsLean } from "./leanSession.js";
 import { markNoteTold, owedNote } from "./fileRestore.js";
-import { applyModeSetWhileOpening } from "./openedSessionMode.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
 import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
+import {
+  matchSettings,
+  pinnedSettingsKey,
+  putBackRefused,
+  recordTurnSettings,
+  settingsOf,
+  type SessionSettings,
+} from "./sessionSettings.js";
 import { forkableParentSession } from "./threadFork.js";
 import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
@@ -74,6 +80,7 @@ export interface ThreadRuntime {
   sessionSystemPrompt: string | null;
   sessionMcpKey: string;
   sessionPinnedKey: string;
+  sessionSettings: SessionSettings | null;
   sessionNeedsHistory: boolean;
   eventsTask: Promise<void> | null;
   pendingForkNativeSessionId: string | null;
@@ -135,7 +142,7 @@ export class ThreadSessionRunner {
       return;
     }
 
-    const thread = this.deps.store.getThread(runtime.threadId);
+    let thread = this.deps.store.getThread(runtime.threadId);
     const run = this.deps.store.getRun(pending.runId);
     if (thread === null || run === null) {
       this.finishNow(runtime, active, "interrupted", null, true);
@@ -157,6 +164,8 @@ export class ThreadSessionRunner {
     }
 
     await this.takeCheckpointIfGitRepo(thread.id, run, cwd);
+    // Its model or mode can have changed while the files were being saved.
+    thread = this.deps.store.getThread(runtime.threadId) ?? thread;
     if (this.shouldCancel(runtime, active)) {
       this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
       return;
@@ -414,6 +423,8 @@ export class ThreadSessionRunner {
         active.idleGuard?.stop();
         if (!(await this.waitItsTurn(runtime, run.id, active))) return false;
       }
+      if (!(await this.matchThreadSettings(runtime, session, active))) return false;
+      if (this.shouldCancel(runtime, active)) return false;
       if (this.refuseUnsent(runtime, active, pending)) return false;
       this.watchForSilence(runtime, active);
       try {
@@ -426,6 +437,31 @@ export class ThreadSessionRunner {
         if (runtime.background === null) throw error;
       }
     }
+  }
+
+  /** False when the CLI refused the thread's model or mode; that ended the turn, unsent. */
+  private async matchThreadSettings(
+    runtime: ThreadRuntime,
+    session: ProviderSession,
+    active: ActiveTurn,
+  ): Promise<boolean> {
+    const runs = runtime.sessionSettings;
+    if (runs === null) return true;
+    const { store, unitOfWork } = this.deps;
+    const refused = await matchSettings(session, runs, () => {
+      const thread = store.getThread(runtime.threadId);
+      return thread === null || this.shouldCancel(runtime, active) ? null : settingsOf(thread);
+    });
+    if (refused !== null) {
+      putBackRefused(this.deps, runtime.threadId, refused, runs);
+      const failure = classifyRuntimeFailure(refused.error, "The CLI refused a setting");
+      this.finishNow(runtime, active, "failed", failure);
+      return false;
+    }
+    active.model = runs.model;
+    active.mode = runs.mode;
+    recordTurnSettings(unitOfWork, active.runId, runs);
+    return true;
   }
 
   private async openFreshSession(
@@ -501,6 +537,7 @@ export class ThreadSessionRunner {
     runtime.sessionSystemPrompt = teamOptions?.systemPromptAppend ?? null;
     runtime.sessionMcpKey = serializeMcpKey(teamOptions?.mcpServers);
     runtime.sessionPinnedKey = pinnedSettingsKey(session.capabilities, thread);
+    runtime.sessionSettings = settingsOf(thread);
     runtime.sessionNeedsHistory = start !== "blank" && resume === undefined && thread.team === null;
     runtime.pendingForkNativeSessionId = null;
     active.session = session;
@@ -522,7 +559,6 @@ export class ThreadSessionRunner {
     }
 
     runtime.eventsTask = this.consumeEvents(runtime, session, thread.profileId);
-    await applyModeSetWhileOpening(this.deps.store, thread, session);
     return session;
   }
 
@@ -774,6 +810,7 @@ function detachSession(runtime: ThreadRuntime): void {
   runtime.sessionSystemPrompt = null;
   runtime.sessionMcpKey = "";
   runtime.sessionPinnedKey = "";
+  runtime.sessionSettings = null;
   runtime.sessionNeedsHistory = false;
   runtime.eventsTask = null;
 }
@@ -794,15 +831,6 @@ function canReuseSession(
     runtime.sessionMcpKey === mcpKey &&
     runtime.sessionPinnedKey === pinnedSettingsKey(runtime.session.capabilities, thread)
   );
-}
-
-/** The settings a live session cannot change; a different value needs a new session. */
-function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Thread): string {
-  return JSON.stringify([
-    // Full access can only be had from the start, so a session opened without it cannot switch to it.
-    capabilities.supportsModeSwitch ? thread.mode === "full" : thread.mode,
-    capabilities.supportsModelSwitch ? null : thread.model,
-  ]);
 }
 
 function serializeMcpKey(servers?: McpServerSpec[]): string {
