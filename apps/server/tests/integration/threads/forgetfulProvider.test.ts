@@ -30,6 +30,27 @@ const forgetful = () =>
         match: "^long story",
         steps: [{ type: "text", text: `It "ends" in C:\\work\\. ${'"\\'.repeat(3_000)}` }],
       },
+      {
+        id: "asks",
+        title: "Asks before it goes on",
+        match: "build the page$",
+        steps: [
+          { type: "text", text: "I will use port 80." },
+          {
+            type: "question",
+            title: "Go on?",
+            questions: [
+              {
+                id: "go",
+                prompt: "Go on?",
+                choices: ["yes"],
+                multiSelect: false,
+                allowFreeText: false,
+              },
+            ],
+          },
+        ],
+      },
     ],
   });
 
@@ -64,6 +85,26 @@ describe("a CLI that forgets the conversation after every turn", () => {
     await say(worker.id, "remember the word pomelo");
     await say(worker.id, "the review found a mistake");
     expect(sent[1]!.text).toContain("remember the word pomelo");
+  });
+
+  it("is told of a message that went ahead of one waiting in the queue", async () => {
+    const { rig, start, sent } = await forgetful();
+    const thread = await start("claude", "remember the word pomelo");
+    const send = (text: string, delivery: "queue" | "interrupt") =>
+      rig.threads.send({ threadId: thread.id, text, attachments: [], delivery });
+    await send("build the page", "queue");
+    await rig.waitFor(() => rig.store.getThread(thread.id)?.status === "waiting", 30_000);
+    const { runId } = await send("then write the notes", "queue");
+    await send("STOP. Use port 4173, never 80.", "interrupt");
+    await rig.waitFor(() => rig.store.getRun(runId)?.status === "completed", 30_000);
+
+    expect(sent).toHaveLength(4);
+    expect(sent[2]!.text.endsWith("\n\nSTOP. Use port 4173, never 80.")).toBe(true);
+    const { text } = sent[3]!;
+    expect(text.endsWith("\n\nthen write the notes")).toBe(true);
+    expect(text.indexOf('"STOP. Use port 4173')).toBeGreaterThan(text.indexOf('"build the page"'));
+    // The turn that was stopped is not the last one any more.
+    expect(text).not.toContain("\n\nState of the work");
   });
 
   it.each([100, 14_000, 25_000, 29_000])(

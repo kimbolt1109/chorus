@@ -24,7 +24,7 @@ export interface PastConversation {
 export function pastConversation(
   store: Pick<Store, "getThread" | "listRuns">,
   thread: Thread,
-  beforeOrdinal: number,
+  currentRunId: string,
 ): PastConversation {
   const inherited: Run[] = [];
   const seen = new Set([thread.id]);
@@ -39,7 +39,7 @@ export function pastConversation(
       break;
     }
     seen.add(parent.id);
-    const runs = listAllRunsAscending(store, parent.id);
+    const runs = begunRuns(store, parent.id);
     for (const id of undoneRuns(parent, runs)) undone.add(id);
     const known = runs.filter(knownAtFork(child));
     if (known.length > 0) {
@@ -49,18 +49,30 @@ export function pastConversation(
     }
     child = parent;
   }
-  const runs = listAllRunsAscending(store, thread.id).filter((run) => run.ordinal < beforeOrdinal);
-  for (const id of undoneRuns(thread, runs)) undone.add(id);
-  return { inherited, own: runs.filter(hasRun), inheritedElsewhere, undone, parentMissing };
+  const own = begunRuns(store, thread.id).filter(({ id }) => id !== currentRunId);
+  for (const id of undoneRuns(thread, own)) undone.add(id);
+  return { inherited, own, inheritedElsewhere, undone, parentMissing };
 }
 
-function hasRun({ status, startedAt }: Run): boolean {
-  return status === "completed" || (startedAt !== null && status !== "queued");
+/**
+ * The turns of a thread that have begun, in that order. Their numbers give the order in which they
+ * were sent, and a message that interrupts runs before the ones that already wait in the queue.
+ */
+function begunRuns(store: Pick<Store, "listRuns">, threadId: string): Run[] {
+  return listAllRunsAscending(store, threadId)
+    .filter(
+      ({ status, startedAt }) =>
+        status === "completed" || (startedAt !== null && status !== "queued"),
+    )
+    .sort((a, b) => beganAt(a) - beganAt(b));
+}
+
+function beganAt({ startedAt, queuedAt }: Run): number {
+  return Date.parse(startedAt ?? queuedAt);
 }
 
 function knownAtFork({ parent, createdAt }: Thread): (run: Run) => boolean {
-  const through = parent?.throughOrdinal;
-  if (through !== undefined) return (run) => hasRun(run) && run.ordinal <= through;
+  const through = parent?.throughOrdinal ?? Infinity;
   const forkedAt = Date.parse(createdAt);
-  return (run) => hasRun(run) && Date.parse(run.startedAt ?? run.queuedAt) <= forkedAt;
+  return (run) => run.ordinal <= through && beganAt(run) <= forkedAt;
 }

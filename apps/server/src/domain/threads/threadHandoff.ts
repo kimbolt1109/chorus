@@ -118,11 +118,11 @@ export interface HandoffOptions {
 export function withThreadHandoff(
   store: Pick<Store, "getThread" | "listRuns" | "listItems">,
   thread: Thread,
-  beforeOrdinal: number,
+  currentRunId: string,
   input: TurnInput,
   { folder = null, textLimit = Infinity }: HandoffOptions = {},
 ): TurnInput {
-  const past = pastConversation(store, thread, beforeOrdinal);
+  const past = pastConversation(store, thread, currentRunId);
   const turns = [...past.inherited, ...past.own];
   const elsewhere = new Set(past.inheritedElsewhere ? past.inherited.map(({ id }) => id) : []);
   const state = new HandoffState(folder);

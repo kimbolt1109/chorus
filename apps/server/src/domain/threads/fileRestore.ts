@@ -73,7 +73,8 @@ interface Applied {
 
 /**
  * The turns whose file changes are not in the files any more. A later restore can bring back what
- * an earlier one undid, so the files are followed through every turn and every restore.
+ * an earlier one undid, so the files are followed through every turn and every restore. The turns
+ * have to be given in the order they ran.
  */
 export function undoneRuns(thread: Thread, runs: readonly Run[]): Set<string> {
   const restores = [...(thread.fileRestores ?? [])];

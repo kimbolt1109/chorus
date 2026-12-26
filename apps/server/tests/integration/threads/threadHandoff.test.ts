@@ -65,7 +65,7 @@ function handoffAfter(
     });
   });
   const input = { text: CURRENT, attachments: [] };
-  const { text } = withThreadHandoff(store, thread, turns.length + 1, input);
+  const { text } = withThreadHandoff(store, thread, "run-now", input);
   const json = text === CURRENT ? "[]" : text.split("\n\n")[1]!;
   return { text, carried: JSON.parse(json) as Carried[] };
 }

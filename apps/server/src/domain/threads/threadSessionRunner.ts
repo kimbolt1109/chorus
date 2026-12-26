@@ -560,7 +560,7 @@ export class ThreadSessionRunner {
 
     if (
       runtime.sessionNeedsHistory &&
-      pastConversation(this.deps.store, thread, run.ordinal).parentMissing
+      pastConversation(this.deps.store, thread, run.id).parentMissing
     ) {
       this.addNotice(runtime, thread, active, forkParentMissingNotice(run.id));
     }
@@ -580,7 +580,7 @@ export class ThreadSessionRunner {
     const note = owedNote(this.deps.store, thread.id, input);
     const lead = note === null ? "" : `${note}\n\n`;
     const payload = runtime.sessionNeedsHistory
-      ? withThreadHandoff(this.deps.store, thread, run.ordinal, input, {
+      ? withThreadHandoff(this.deps.store, thread, run.id, input, {
           folder: runtime.sessionCwd,
           textLimit: turnTextLimit === undefined ? undefined : turnTextLimit - quotedLength(lead),
         })
@@ -738,7 +738,7 @@ export class ThreadSessionRunner {
   ): void {
     this.deps.queueStore.persistNativeSessionId(thread.id, null);
     runtime.pendingForkNativeSessionId = null;
-    const { inherited, own } = pastConversation(this.deps.store, thread, run.ordinal);
+    const { inherited, own } = pastConversation(this.deps.store, thread, run.id);
     const told = thread.team === null && inherited.length + own.length > 0;
     this.addNotice(runtime, thread, active, lostSessionNotice(run.id, told));
   }

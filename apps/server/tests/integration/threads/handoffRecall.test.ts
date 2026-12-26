@@ -14,7 +14,7 @@ function measure(turns: number) {
   for (const seed of SEEDS) {
     const { store, thread, recall } = generateHistory(turns, seed * 1_000 + turns);
     const input = { text: "continue", attachments: [] };
-    const { text } = withThreadHandoff(store, thread, turns + 1, input);
+    const { text } = withThreadHandoff(store, thread, "run-now", input);
     longest = Math.max(longest, text.length);
     for (const kind of Object.keys(totals) as FactKind[]) {
       const { found, planted } = recall(text, kind);
