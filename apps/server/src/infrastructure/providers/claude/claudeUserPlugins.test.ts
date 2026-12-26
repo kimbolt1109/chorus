@@ -1,0 +1,56 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { readUserPlugins } from "./claudeUserPlugins.js";
+
+let home: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "chorus-claude-plugins-"));
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+function writeSettings(folder: string, text: string): void {
+  mkdirSync(join(home, folder), { recursive: true });
+  writeFileSync(join(home, folder, "settings.json"), text);
+}
+
+const PLUGINS = JSON.stringify({ enabledPlugins: { "tools@shop": true, "old@shop": false } });
+
+describe("readUserPlugins", () => {
+  it("names the plugins of the user's settings, in the home folder of each system", async () => {
+    writeSettings(".claude", PLUGINS);
+
+    expect(await readUserPlugins({ UserProfile: home }, "win32")).toEqual([
+      "tools@shop",
+      "old@shop",
+    ]);
+    expect(await readUserPlugins({ HOME: home }, "linux")).toEqual(["tools@shop", "old@shop"]);
+  });
+
+  it("follows a moved config folder", async () => {
+    writeSettings("moved", PLUGINS);
+    const env = { CLAUDE_CONFIG_DIR: join(home, "moved"), USERPROFILE: home, HOME: home };
+
+    expect(await readUserPlugins(env)).toEqual(["tools@shop", "old@shop"]);
+  });
+
+  it.each([
+    ["that are not JSON", "{ enabledPlugins"],
+    ["without plugins", "{}"],
+    ["with plugins of another shape", '{"enabledPlugins":["tools@shop"]}'],
+    ["that hold nothing", "null"],
+  ])("names none for settings %s", async (_what, text) => {
+    writeSettings(".claude", text);
+
+    expect(await readUserPlugins({ USERPROFILE: home, HOME: home })).toEqual([]);
+  });
+
+  it("names none without settings, or without a home folder", async () => {
+    expect(await readUserPlugins({ USERPROFILE: home, HOME: home })).toEqual([]);
+    expect(await readUserPlugins({})).toEqual([]);
+  });
+});

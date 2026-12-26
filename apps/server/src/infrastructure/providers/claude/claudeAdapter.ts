@@ -15,12 +15,14 @@ import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
   isLeanSession,
+  keepsUserSettings,
   passiveArgs,
   prepareSessionArgs,
   resolveClaude,
 } from "./claudeLaunch.js";
 import { ClaudeSession, type ClaudeSessionTimeouts } from "./claudeSession.js";
 import { cliQuota } from "./claudeUsage.js";
+import { readUserPlugins } from "./claudeUserPlugins.js";
 import { parseWireLine } from "./claudeWire.js";
 
 export function createClaudeAdapter(
@@ -156,6 +158,7 @@ export function createClaudeAdapter(
         options,
         isLeanSession(profile.lean, options),
         deps.dataDir,
+        keepsUserSettings(profile.lean, options) ? await readUserPlugins(env) : undefined,
       );
       cleanup = launch.cleanup;
       options.signal?.throwIfAborted();

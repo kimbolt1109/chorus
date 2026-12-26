@@ -562,12 +562,16 @@ describe("councils and the gateway through createChorusApp", () => {
         async () => (await rig.rpc.call("councils.get", { councilId: id })).council,
         (council: Council) => council.status === "decided",
       );
-      return rig.opened.map((options) => [options.lean === true, options.disableHooks === true]);
+      return rig.opened.map((options) => [
+        options.lean === true,
+        options.disableHooks === true,
+        options.keepUserSettings === true,
+      ]);
     };
 
-    expect(await ask()).toEqual(Array(3).fill([true, true]));
+    expect(await ask()).toEqual(Array(3).fill([true, true, true]));
     await rig.rpc.call("preferences.update", { patch: { leanTeamAgents: false } });
-    expect(await ask()).toEqual(Array(3).fill([false, false]));
+    expect(await ask()).toEqual(Array(3).fill([false, false, false]));
   });
 
   it("ends a council the last server left unfinished", async () => {

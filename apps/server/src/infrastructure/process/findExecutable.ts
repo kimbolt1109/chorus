@@ -65,7 +65,12 @@ function pathDirectories(env: Environment, platform: NodeJS.Platform): string[] 
     .filter((entry) => entry !== "" && isAbsolute(entry));
 }
 
-function readEnv(env: Environment, key: string, platform: NodeJS.Platform): string | undefined {
+/** One variable by name; Windows variable names ignore case. */
+export function readEnv(
+  env: Environment,
+  key: string,
+  platform: NodeJS.Platform,
+): string | undefined {
   if (platform !== "win32") return env[key];
   const wanted = key.toLowerCase();
   for (const [name, value] of Object.entries(env)) {

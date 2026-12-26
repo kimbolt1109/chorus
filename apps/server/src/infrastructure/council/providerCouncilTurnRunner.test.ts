@@ -165,10 +165,16 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
     lean = false;
     await runner.runTurn(aRequest());
 
-    expect(spy.opened.map((options) => [options.lean, options.disableHooks])).toEqual([
-      [true, true],
-      [true, true],
-      [undefined, undefined],
+    const asked = ({ lean, disableHooks, keepUserSettings }: OpenSessionOptions) => [
+      lean,
+      disableHooks,
+      keepUserSettings,
+    ];
+    // The owner's settings stay: they hold the permission rules and the backend a seat must follow.
+    expect(spy.opened.map(asked)).toEqual([
+      [true, true, true],
+      [true, true, true],
+      [undefined, undefined, undefined],
     ]);
   });
 

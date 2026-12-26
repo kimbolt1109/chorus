@@ -32,6 +32,12 @@ export interface OpenSessionOptions {
   /** Start without the user's own settings layer. Adapters with no lean mode ignore it. */
   lean?: boolean;
   /**
+   * With `lean`: still read the user's settings, because their permission rules and their model
+   * backend must count, and leave out only their plugins and MCP servers. Their hooks go with
+   * `disableHooks`.
+   */
+  keepUserSettings?: boolean;
+  /**
    * Run no hooks, because the folder may hold settings another agent wrote. Adapters with no hooks
    * ignore it.
    */

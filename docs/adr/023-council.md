@@ -58,7 +58,9 @@ Still open:
   seats are marked absent.
 - **Lean seats.** With "lean team agents" on (the default), every seat starts without the owner's
   hooks, plugins and MCP servers. With four small stand-in MCP servers and two seats at a time, the
-  server and its agents peaked at 301 MB instead of 517 MB, and started 0 MCP servers instead of 24.
+  server and its agents peaked at 289 to 301 MB instead of 517 to 530 MB, and started 0 MCP servers
+  instead of 24. A seat still loads the owner's Claude Code settings, unlike a lean team agent:
+  without them it read files the owner had denied, and skipped the backend set with "Use everywhere".
 - **Ranking.** Voices are ordered by points per ballot, so a lost ballot no longer favours its author.
   Ties are shown as ties, and there is no ranking for fewer than three answers. The server, the
   terminal and the web page use the same function (`voiceRanking.ts` in core).
