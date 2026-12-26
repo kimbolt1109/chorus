@@ -16,7 +16,7 @@ import { useToast } from "@/ui/overlays/useToast";
 
 import { Composer } from "./Composer";
 import { modelDisplayName } from "./composerMenus";
-import { oldestOrdinal, mergePages, type HistoryPage } from "./historyPages";
+import { joinHistory } from "./historyPages";
 import { RequestCard } from "./RequestCard";
 import { RunBlock } from "./RunBlock";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -25,6 +25,7 @@ import { groupByRun } from "./transcript";
 import { collectAnnouncements } from "./transcriptAnnouncements";
 import { ThreadIntro } from "./ThreadIntro";
 import { FollowStreamContext } from "./useFollowStream";
+import { useHistoryPages } from "./useHistoryPages";
 import { WorkspaceRootContext } from "./useWorkspaceRoot";
 import { threadWorkspaceRoot } from "./workspacePaths";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
@@ -33,7 +34,6 @@ import "./ThreadControls.css";
 
 /** How close to the bottom (px) before the view counts as "following" the stream. */
 const FOLLOW_MARGIN_PX = 80;
-const HISTORY_PAGE_RUNS = 20;
 
 export function ThreadView({
   threadId,
@@ -48,9 +48,7 @@ export function ThreadView({
   const { preferences } = usePreferences();
   const toast = useToast();
   const [deciding, setDeciding] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [older, setOlder] = useState<HistoryPage | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [revertTarget, setRevertTarget] = useState<Run | null>(null);
   const [reverting, setReverting] = useState(false);
@@ -58,6 +56,7 @@ export function ThreadView({
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [finding, setFinding] = useState(false);
 
+  const history = useHistoryPages(threadId, data);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
@@ -79,7 +78,7 @@ export function ThreadView({
       prependAnchor.current = null;
       element.scrollTop = element.scrollHeight - anchor.scrollHeight + anchor.scrollTop;
     }
-  }, [older]);
+  });
 
   // Follow the stream only while already at the bottom.
   const followStream = useCallback(() => {
@@ -139,28 +138,19 @@ export function ThreadView({
   }
 
   async function loadOlder() {
-    if (data === null || loadingOlder || older?.hasOlder === false) return;
-    setLoadingOlder(true);
     setActionError(null);
     try {
-      const page = await client.call("threads.history", {
-        threadId,
-        beforeOrdinal: oldestOrdinal(older, data),
-        maxRuns: HISTORY_PAGE_RUNS,
-      });
-      const element = scroller.current;
-      if (element !== null) {
+      await history.loadOlder(() => {
+        const element = scroller.current;
+        if (element === null) return;
         prependAnchor.current = {
           scrollHeight: element.scrollHeight,
           scrollTop: element.scrollTop,
         };
         follow.current = false;
-      }
-      setOlder((current) => mergePages(current, page));
+      });
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not load earlier messages");
-    } finally {
-      setLoadingOlder(false);
     }
   }
 
@@ -240,11 +230,10 @@ export function ThreadView({
     );
   }
 
-  const allRequests = [...(older?.requests ?? []), ...data.requests];
+  const transcript = joinHistory(history.pages, data);
+  const allRequests = transcript.requests;
   const requestsById = new Map(allRequests.map((req) => [req.request.id, req]));
-  const groups = groupByRun(data);
-  const olderGroups = older === null ? [] : groupByRun(older);
-  const showLoadOlder = older === null ? data.hasOlder : older.hasOlder;
+  const groups = groupByRun(transcript);
 
   const view = (
     <WorkspaceRootContext.Provider value={workspaceRoot}>
@@ -280,37 +269,19 @@ export function ThreadView({
           onScroll={onScroll}
         >
           <div className="thread__col">
-            {showLoadOlder && (
+            {history.hasOlder && (
               <div className="thread__more">
                 <button
                   type="button"
                   className="btn btn--ghost"
-                  disabled={loadingOlder}
+                  disabled={history.loading}
                   onClick={() => void loadOlder()}
                 >
-                  {loadingOlder ? "Loading" : "Load earlier messages"}
+                  {history.loading ? "Loading" : "Load earlier messages"}
                 </button>
               </div>
             )}
-            {olderGroups.map((group) => (
-              <RunBlock
-                group={group}
-                threadId={threadId}
-                providers={shell?.providers}
-                fallbackProvider={fallbackProvider}
-                requestsById={requestsById}
-                runRequests={allRequests.filter(
-                  (req) => req.runId === group.run.id && req.status !== "open",
-                )}
-                busy={busy}
-                toolDisplay={preferences.toolDisplay}
-                onRevert={setRevertTarget}
-                onOpenPanel={onOpenPanel}
-                onStop={() => void interrupt()}
-                key={"older-" + group.run.id}
-              />
-            ))}
-            {older === null && groups.length === 0 && (
+            {groups.length === 0 && (
               <div className="thread__empty">
                 {thread ? (
                   <ThreadIntro

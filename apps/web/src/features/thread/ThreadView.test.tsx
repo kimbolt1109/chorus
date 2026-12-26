@@ -139,6 +139,65 @@ describe("ThreadView", () => {
     });
   });
 
+  it("offers earlier messages again when a reconnect leaves a hole behind the loaded pages", async () => {
+    const turns = (from: number, to: number) => {
+      const ordinals = Array.from({ length: to - from + 1 }, (_, index) => from + index);
+      return { from, ordinals };
+    };
+    const part = (snap: ThreadSnapshot, { from, ordinals }: ReturnType<typeof turns>) => ({
+      runs: ordinals.map((ordinal) => ({
+        ...snap.runs[0]!,
+        id: `turn-${ordinal}`,
+        ordinal,
+        status: "completed" as const,
+        input: { text: `question ${ordinal}`, attachments: [] },
+      })),
+      items: [],
+      requests: [],
+      hasOlder: from > 1,
+    });
+    const rig = mountThread((snap) => ({ ...snap, ...part(snap, turns(21, 30)) }));
+    const user = userEvent.setup();
+    const shown = () =>
+      [...document.querySelectorAll(".run .user-msg")].map((node) =>
+        Number(node.textContent?.replace("question ", "")),
+      );
+    const loadEarlier = async (from: number, to: number) => {
+      await user.click(screen.getByRole("button", { name: "Load earlier messages" }));
+      const request = rig.requests("threads.history").at(-1)!;
+      await act(async () => {
+        rig.socket().receive({
+          t: "res",
+          id: request.id,
+          ok: true,
+          result: part(rig.snapshot, turns(from, to)),
+        });
+      });
+      return request.params;
+    };
+    const reconnectWith = (from: number, to: number) => {
+      const sub = rig.frames.find((frame) => frame.t === "sub" && frame.topic.kind === "thread");
+      if (sub?.t !== "sub") throw new Error("The thread is not subscribed");
+      const data = { ...rig.snapshot, ...part(rig.snapshot, turns(from, to)) };
+      act(() => rig.socket().receive({ t: "snap", sub: sub.id, seq: 900 + to, data }));
+    };
+
+    await loadEarlier(1, 20);
+    expect(shown()).toEqual(turns(1, 30).ordinals);
+    expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+
+    reconnectWith(51, 60);
+    expect(shown()).toEqual(turns(51, 60).ordinals);
+    expect(await loadEarlier(31, 50)).toMatchObject({ beforeOrdinal: 51 });
+    expect(shown()).toEqual(turns(31, 60).ordinals);
+
+    // The same turns again, but fewer of them fit into the snapshot.
+    reconnectWith(58, 60);
+    expect(shown()).toEqual([58, 59, 60]);
+    expect(await loadEarlier(38, 57)).toMatchObject({ beforeOrdinal: 58 });
+    expect(shown()).toEqual(turns(38, 60).ordinals);
+  });
+
   it("disables revert while running, and confirms threads.revert when idle", async () => {
     mountThread();
     const disabledRevertButtons = screen.getAllByRole("button", {
