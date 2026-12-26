@@ -81,5 +81,7 @@ Given up:
 
 Still open:
 
+- The server's own shutdown has no time limit: a request in flight holds it. When the terminal quits,
+  it ends such a server after 8 seconds; when the terminal is killed, nobody does.
 - Shipping `uriel` in the Windows installer next to the desktop app.
 - A `uriel timer` and `uriel workflow run` command family (ADR 025 already names the first).
