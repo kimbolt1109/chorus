@@ -91,7 +91,8 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
           cursor === null ? {} : { cursor },
         );
         councils.push(...page.councils);
-        cursor = page.nextCursor;
+        // A server from before the pages sends every council and no cursor.
+        cursor = page.nextCursor ?? null;
         if (cursor === null) break;
       }
       for (const id of [...opened.keys()]) if (id !== selectedId) opened.delete(id);

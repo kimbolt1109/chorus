@@ -315,6 +315,19 @@ describe("councils screen", () => {
     expect(opened().at(-1)?.params).toEqual({ councilId: "c2" });
   });
 
+  it("offers nothing older when a server without pages has sent every council", async () => {
+    const fake = fakeHost({
+      answers: { "councils.list": () => ({ councils: [council] }), "councils.get": getCouncil },
+    });
+    const screen = createCouncilsScreen(fake.host);
+    await screen.enter();
+    expect(text(screen.view(120, 30))).toContain("Which runtime?");
+    expect(text(screen.view(120, 30))).not.toContain("o older councils");
+
+    await screen.key({ kind: "insert", text: "o" }, press("o"));
+    expect(fake.calls.filter(({ method }) => method === "councils.list")).toHaveLength(1);
+  });
+
   it("says why a council's detail could not be read, and tries again on refresh", async () => {
     let broken = true;
     const fake = fakeHost({
