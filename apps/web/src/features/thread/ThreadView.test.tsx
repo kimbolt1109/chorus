@@ -2,6 +2,7 @@ import {
   DEFAULT_PREFERENCES,
   type ClientFrame,
   type Preferences,
+  type RequestState,
   type ThreadSnapshot,
 } from "@chorus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -19,6 +20,8 @@ import { ThreadView } from "./ThreadView";
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -86,6 +89,29 @@ function mountThread(
     );
 
   return { ...fixture, snapshot, onOpenPanel, requests, setPreferences };
+}
+
+/** The same request as an open approval that all three keys can answer. */
+function asOpenApproval(state: RequestState): RequestState {
+  return {
+    ...state,
+    status: "open",
+    decision: null,
+    resolvedAt: null,
+    request: {
+      kind: "approval",
+      id: state.request.id,
+      subject: "command",
+      title: "Run tests",
+      detail: "pnpm test",
+      openedAt: state.request.openedAt,
+      options: [
+        { id: "yes", label: "Allow once", kind: "allow_once" },
+        { id: "always", label: "Always allow", kind: "allow_always" },
+        { id: "no", label: "Deny", kind: "reject_once" },
+      ],
+    },
+  };
 }
 
 describe("ThreadView", () => {
@@ -491,6 +517,25 @@ describe("ThreadView", () => {
     mountThread((snap) => ({ ...snap, thread: { ...snap.thread, worktree: null } }));
     expect(document.querySelector(".thread__meta .thread-chip--mono")).toBeNull();
   });
+
+  it.each(["{Enter}", "a click on Send"])(
+    "never answers a request with the message typed after %s sent the last one",
+    async (sendWith) => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      const rig = mountThread((snap) => ({ ...snap, requests: snap.requests.map(asOpenApproval) }));
+      act(() => vi.advanceTimersByTime(3_000));
+      const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+      await userEvent.type(box, "first message");
+      if (sendWith === "{Enter}") await userEvent.keyboard(sendWith);
+      else await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
+      expect(rig.requests("threads.send")).toHaveLength(1);
+
+      await userEvent.keyboard("also run the tests, yes");
+
+      expect(rig.requests("threads.respond")).toHaveLength(0);
+      expect(box.value).toBe("also run the tests, yes");
+    },
+  );
 
   it("docks an open request above the composer, away from the transcript", () => {
     mountThread();

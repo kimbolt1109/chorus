@@ -330,28 +330,30 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const draftText = text;
-    const body = formatReferencesForMessage(references, draftText);
-    const snapshot = draftFiles.attachments;
+    const message = { text, attachments: draftFiles.attachments };
+    const body = formatReferencesForMessage(references, text);
     setSending(true);
+    // The box is free for the next message at once and keeps the focus: anywhere else, its first
+    // letters would answer an open approval.
+    setText("");
+    updateDraftFiles(thread.id, (draft) => ({ ...draft, attachments: [] }));
+    innerRef.current?.focus();
     try {
-      if (pendingUpdateRef.current !== null) {
-        const synced = await pendingUpdateRef.current;
-        if (!synced) return;
+      if (pendingUpdateRef.current !== null && !(await pendingUpdateRef.current)) {
+        restoreDraft(thread.id, message);
+        return;
       }
-      setText("");
-      updateDraftFiles(thread.id, (draft) => ({ ...draft, attachments: [] }));
       await client.call("threads.send", {
         threadId: thread.id,
         text: body,
-        attachments: snapshot.map((item) => item.attachment),
+        attachments: message.attachments.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
       });
       clearComposerReferences(thread.id);
-      releasePreviews(snapshot);
+      releasePreviews(message.attachments);
       onSent?.();
     } catch (error) {
-      restoreDraft(thread.id, { text: draftText, attachments: snapshot });
+      restoreDraft(thread.id, message);
       toast({
         kind: "danger",
         title: "Message not sent",
@@ -359,7 +361,6 @@ export function Composer({
       });
     } finally {
       setSending(false);
-      innerRef.current?.focus();
     }
   }
 
@@ -548,7 +549,6 @@ export function Composer({
           }
           value={text}
           rows={1}
-          disabled={sending}
           onChange={(event) => {
             setText(event.target.value);
             setCaret(event.target.selectionStart ?? event.target.value.length);

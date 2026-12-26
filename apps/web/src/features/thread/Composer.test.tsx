@@ -126,6 +126,57 @@ describe("an unsent message", () => {
     expect(message().value).toBe("keep me");
   });
 
+  it("can be typed while the last one is on its way, and stays when that one arrives", async () => {
+    const rig = mount(here);
+    await type("first message");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("also run the tests");
+    expect(message().value).toBe("also run the tests");
+
+    await act(async () => rig.respondLast({ runId: "run-1" }));
+    await userEvent.keyboard(" now");
+    expect(message().value).toBe("also run the tests now");
+    expect(rig.requests("threads.send")).toHaveLength(1);
+  });
+
+  it("can be typed while a sent one waits for a mode change, and is no part of it", async () => {
+    const rig = mount(here);
+    await userEvent.click(message());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}first message{Enter}");
+    await userEvent.keyboard("the next one");
+    expect(rig.requests("threads.send")).toHaveLength(0);
+
+    await act(async () => rig.respondLast({ ...here, mode: "edits" }));
+    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({ text: "first message" });
+    expect(message().value).toBe("the next one");
+  });
+
+  it("goes behind the last one when that one could not be sent", async () => {
+    const rig = mount(here);
+    await type("first message");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("also this");
+    await act(async () => {
+      rig.socket().receive({
+        t: "err",
+        id: rig.frame("req").id,
+        error: { code: "internal", message: "provider offline" },
+      });
+    });
+
+    expect(message().value).toBe("first message\n\nalso this");
+  });
+
+  it("can be typed right after a click on Send", async () => {
+    mount(here);
+    await type("first message");
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await userEvent.keyboard("also this");
+
+    expect(document.activeElement).toBe(message());
+    expect(message().value).toBe("also this");
+  });
+
   it("keeps its files, also one that finished uploading while another thread was open", async () => {
     let finishUpload: ((response: Response) => void) | undefined;
     vi.spyOn(globalThis, "fetch").mockReturnValue(
