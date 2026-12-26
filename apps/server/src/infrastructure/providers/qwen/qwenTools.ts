@@ -26,7 +26,9 @@ const SHARED_NAMES: Record<string, string> = {
   web_fetch: "WebFetch",
 };
 
-const EXIT_CODE = /(?:^|\n)(?:Exit Code|(?:PowerShell c|C)ommand exited with code):? (\d+)\b/;
+const REPORTED_CODE = /^\nExit Code: (\d+)\nSignal: /;
+const ONLY_CODE =
+  /^(?:Command exited with code:|PowerShell command exited with code) (\d+)\.?(?:\n|$)/;
 
 export function openQwenTool(
   block: WireObject,
@@ -46,7 +48,6 @@ export function openQwenTool(
     : item;
 }
 
-/** Qwen words a failed command's exit code in its own ways. */
 export function finishQwenTool(
   item: TurnItem,
   result: WireObject,
@@ -54,13 +55,25 @@ export function finishQwenTool(
   status: ItemStatus,
 ): TurnItem {
   const code =
-    item.type === "command" ? EXIT_CODE.exec(resultText(result.content) ?? "")?.[1] : undefined;
+    item.type === "command" ? exitCodeOf(resultText(result.content) ?? "", status) : undefined;
   return finishTool(
     item,
     result,
-    code === undefined ? payload : { exitCode: Number(code), ...wireObject(payload) },
+    code === undefined ? payload : { exitCode: code, ...wireObject(payload) },
     status,
   );
+}
+
+/**
+ * Qwen words the exit code in its own ways: 0.x can end a result with a report, and a command
+ * without output has a sentence as its result. The command's own output can hold such lines too,
+ * so they count only in those places.
+ */
+function exitCodeOf(text: string, status: ItemStatus): number | undefined {
+  const report = text.slice(Math.max(text.lastIndexOf("\nExit Code: "), 0));
+  const code = REPORTED_CODE.exec(report)?.[1] ?? ONLY_CODE.exec(text)?.[1];
+  if (code !== undefined) return Number(code);
+  return status === "completed" ? 0 : undefined;
 }
 
 function sharedInput(name: string, input: WireObject): WireObject {

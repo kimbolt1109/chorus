@@ -85,17 +85,35 @@ describe("Qwen tools", () => {
     expect(openQwenTool({ name: "read_file" }, undefined, undefined)).toBeUndefined();
   });
 
+  const report = (output: string, code: string) =>
+    `Directory: (root)\nOutput (stdout and stderr combined): ${output}\nExecution Error: (none)\nExit Code: ${code}\nSignal: (none)\nProcess Group PGID: 42`;
+
   it.each([
-    ["Output (stdout and stderr combined): 1 failed\nExit Code: 2\nSignal: (none)", 2],
-    ["Command exited with code: 3", 3],
-    ["PowerShell command exited with code 4.", 4],
-    ["Exit code 5\n1 failed", 5],
-  ])("reads the exit code from %j", (content, exitCode) => {
+    ["failed", report("1 failed", "2"), 2],
+    ["completed", report("child\nExit Code: 7\nSignal: (none)\nhandled", "0"), 0],
+    ["completed", report("child\nExit Code: 7\nhandled", "1"), 1],
+    ["failed", report("child\nExit Code: 7\nhandled", "(none)"), undefined],
+    ["completed", "Command exited with code: 3", 3],
+    ["completed", "Command exited with code: 3\nShell cwd was reset to /work", 3],
+    ["failed", "PowerShell command exited with code 4.", 4],
+    ["failed", "Exit code 5\n1 failed", 5],
+    ["completed", "PASS\nCommand exited with code 1 as expected\nok", 0],
+    ["completed", "PASS\nCommand exited with code: 1\nok", 0],
+    ["completed", "PASS\nExit code 1 is expected\nExit Code: 7\nok", 0],
+    ["completed", "Exit code 1 is expected\nok", 0],
+    ["completed", "ok", 0],
+  ] as const)("reads the exit code of a %s command from %j", (status, content, exitCode) => {
     const command = open("run_shell_command", { command: "npm test" });
-    expect(finishQwenTool(command, { content }, undefined, "failed")).toMatchObject({
-      status: "failed",
-      exitCode,
-      outputPreview: content,
+    const finished = finishQwenTool(command, { content }, undefined, status);
+    expect(finished).toMatchObject({ status, outputPreview: content });
+    expect(finished).toHaveProperty("exitCode", exitCode);
+  });
+
+  it("prefers the exit code that Qwen sends as a number", () => {
+    const command = open("Bash", { command: "grep x a.txt" });
+    const content = "Command exited with code: 3";
+    expect(finishQwenTool(command, { content }, { exitCode: 1 }, "completed")).toMatchObject({
+      exitCode: 1,
     });
   });
 });
