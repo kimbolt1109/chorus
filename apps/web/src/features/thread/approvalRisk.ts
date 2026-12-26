@@ -95,6 +95,8 @@ const SHELLS = new Set([
   "python",
   "node",
 ]);
+const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
+const POWERSHELLS = new Set(["powershell", "pwsh"]);
 const NULL_DEVICES = new Set(["/dev/null", "nul", "$null"]);
 
 const REASON = {
@@ -140,11 +142,29 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
       if (earlier.some((name) => DOWNLOADERS.has(name))) reasons.add(REASON.downloadRun);
     }
     for (const reason of programReasons(program, args, workspaceRoot)) reasons.add(reason);
+    const script = shellScript(program, args);
+    if (script !== "") {
+      const inner = approvalRisk({ ...request, detail: script }, workspaceRoot);
+      for (const reason of inner.reasons) reasons.add(reason);
+    }
     if (!isReadOnly(program, args)) readOnly = false;
   });
 
   if (reasons.size > 0) return { level: "risky", reasons: [...reasons] };
   return { level: readOnly ? "read" : "change", reasons: [] };
+}
+
+/** The script handed to a shell on its command line, as in `bash -lc "..."`; empty without one. */
+function shellScript(program: string, args: string[]): string {
+  if (POSIX_SHELLS.has(program)) {
+    const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
+    return flag === -1 ? "" : (args[flag + 1] ?? "");
+  }
+  if (POWERSHELLS.has(program)) {
+    const flag = args.findIndex((arg) => /^-c(ommand)?$/i.test(arg));
+    return flag === -1 ? "" : args.slice(flag + 1).join(" ");
+  }
+  return "";
 }
 
 function programReasons(program: string, args: string[], root: string | null): string[] {

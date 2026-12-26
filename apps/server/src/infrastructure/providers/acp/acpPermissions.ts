@@ -12,10 +12,10 @@ import type {
 import {
   diffEntries,
   locationPaths,
-  previewOf,
-  unifiedDiff,
   type ToolCallFacts,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
+import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
+import { valueText } from "@/infrastructure/providers/toolResults.js";
 
 export type ApprovalRequest = Extract<RuntimeRequest, { kind: "approval" }>;
 
@@ -77,7 +77,9 @@ export function buildApproval(
     openedAt: ids.openedAt,
   };
   if (diffs.length > 0) {
-    approval.diff = diffs.map((d) => unifiedDiff(d.path, d.oldText, d.newText)).join("\n");
+    approval.diff = diffs
+      .map(({ path, oldText, newText }) => textChangeDiff(path, oldText, newText).diff)
+      .join("\n");
   }
   return approval;
 }
@@ -129,9 +131,9 @@ function subjectOf(record: ToolCallRecord, facts: ToolCallFacts): ApprovalReques
 }
 
 function detailOf(record: ToolCallRecord, facts: ToolCallFacts): string {
-  if (facts.command !== undefined) return facts.command.slice(0, DETAIL_MAX);
+  if (facts.command !== undefined) return facts.command;
   const paths = locationPaths(record);
   if (paths.length > 0) return paths.join("\n").slice(0, DETAIL_MAX);
-  const input = previewOf(facts.input ?? record.rawInput);
+  const input = valueText(facts.input ?? record.rawInput);
   return (input ?? record.title ?? facts.toolName).slice(0, DETAIL_MAX);
 }

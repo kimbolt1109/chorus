@@ -84,7 +84,12 @@ export class CodexSession implements ProviderSession {
       this.mode,
       this.profile.id,
     );
-    const turn = new CodexTurn(this.deps, (event) => this.output.emit(event), this.model.effort);
+    const turn = new CodexTurn(
+      this.deps,
+      (event) => this.output.emit(event),
+      this.model.effort,
+      this.options.cwd,
+    );
     this.active = turn;
     let wire: WireTurn;
     try {

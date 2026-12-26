@@ -1,6 +1,12 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
 
 import {
+  finishedRecord,
+  isFinished,
+  withKnownTool,
+  withLateUpdate,
+} from "@/infrastructure/providers/acp/acpLateUpdates.js";
+import {
   ContentChunkSchema,
   PlanUpdateSchema,
   ToolCallRecordSchema,
@@ -17,6 +23,8 @@ export interface LedgerOptions {
   emit: (item: TurnItem) => void;
   newId: () => string;
   normalizeToolCall: (record: ToolCallRecord) => ToolCallFacts;
+  /** The session's folder; paths inside it are shown relative to it. */
+  cwd?: string | undefined;
   /** A `usage_update` marks the end of one model reply. */
   usageEndsReply: boolean;
   /** Called with the kinds of updates the ledger does not use. */
@@ -51,6 +59,8 @@ const OPEN_TOOL_STATUSES: ReadonlySet<ItemStatus> = new Set(["pending", "running
 export class TurnLedger {
   private readonly latest = new Map<string, TurnItem>();
   private readonly tools = new Map<string, ToolCallRecord>();
+  /** Calls whose record no longer holds their input and output. */
+  private readonly trimmed = new Set<string>();
   private message: TextRun | null = null;
   private thought: TextRun | null = null;
   private planId: string | null = null;
@@ -115,10 +125,23 @@ export class TurnLedger {
   upsertToolCall(update: ToolCallRecord): void {
     this.closeMessage();
     this.closeThought();
-    if (!this.tools.has(update.toolCallId)) this.toolCalls += 1;
-    const record = mergeToolCall(this.tools.get(update.toolCallId), update);
-    this.tools.set(record.toolCallId, record);
-    this.publish(toolCallItem(record, this.options.normalizeToolCall(record)));
+    const { toolCallId: id } = update;
+    const known = this.tools.get(id);
+    if (known === undefined) this.toolCalls += 1;
+    const record = mergeToolCall(known, update);
+    const published = this.trimmed.has(id) ? this.latest.get(id) : undefined;
+    const facts = withKnownTool(this.options.normalizeToolCall(record), published);
+    const item = toolCallItem(record, facts, this.options.cwd);
+    if (isFinished(record)) this.trimmed.add(id);
+    this.tools.set(id, this.trimmed.has(id) ? finishedRecord(record) : record);
+    this.publish(
+      published === undefined
+        ? item
+        : withLateUpdate(published, item, {
+            status: record.status !== known?.status || facts.exitCode !== undefined,
+            input: update.rawInput !== undefined,
+          }),
+    );
   }
 
   setPlan(entries: PlanEntry[]): void {
@@ -283,7 +306,7 @@ export interface ActiveTurn {
 
 export interface ActiveTurnOptions extends Pick<
   LedgerOptions,
-  "newId" | "normalizeToolCall" | "usageEndsReply" | "onIgnored"
+  "newId" | "normalizeToolCall" | "cwd" | "usageEndsReply" | "onIgnored"
 > {
   emitItem: (item: TurnItem) => void;
   idleMs: number;
@@ -297,6 +320,7 @@ export function createActiveTurn(options: ActiveTurnOptions): ActiveTurn {
     emit: options.emitItem,
     newId: options.newId,
     normalizeToolCall: options.normalizeToolCall,
+    cwd: options.cwd,
     usageEndsReply: options.usageEndsReply,
     onIgnored: options.onIgnored,
   });

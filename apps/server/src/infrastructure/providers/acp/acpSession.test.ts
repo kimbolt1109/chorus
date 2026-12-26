@@ -193,6 +193,28 @@ describe("AcpSession.start", () => {
   });
 });
 
+describe("AcpSession tool calls", () => {
+  it("shows a path inside the session's folder relative to it", async () => {
+    const { agent, session, events } = await started({ promptStopReason: null });
+    await session.startTurn(turnInput);
+    agent.notify("session/update", {
+      sessionId: "native-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "read",
+        kind: "read",
+        rawInput: { path: "C:\\lab\\src\\a.ts" },
+      },
+    });
+    await vi.waitFor(() =>
+      expect(events.find((event) => event.type === "item.updated")).toMatchObject({
+        item: { id: "t1", type: "tool_call", title: "src\\a.ts" },
+      }),
+    );
+  });
+});
+
 describe("AcpSession.interrupt", () => {
   it("stops a turn that is still being prepared, without sending the prompt", async () => {
     const test = await started();

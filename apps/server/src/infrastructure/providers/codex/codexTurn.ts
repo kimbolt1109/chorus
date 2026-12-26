@@ -55,8 +55,9 @@ export class CodexTurn {
     private readonly deps: AdapterDeps,
     private readonly emit: (event: AdapterEvent) => void,
     readonly requestedEffort: Effort,
+    cwd: string,
   ) {
-    this.items = new CodexItems(emit, deps.newId);
+    this.items = new CodexItems(emit, deps.newId, cwd);
   }
 
   expectEcho(text: string): string {

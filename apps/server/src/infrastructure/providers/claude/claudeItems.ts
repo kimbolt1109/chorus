@@ -22,6 +22,7 @@ export class ClaudeItems {
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
     private readonly newId: () => string,
+    private readonly cwd: string | undefined,
   ) {}
 
   stream(frame: WireObject): boolean {
@@ -135,7 +136,7 @@ export class ClaudeItems {
           (message.blocks.size === 0 ? 0 : Math.max(...message.blocks.keys()) + 1);
         this.text(id, message, blockIndex, parent, block.type, value, false);
       } else if (block.type === "tool_use") {
-        const item = openTool(block, parent);
+        const item = openTool(block, parent, this.cwd);
         if (item !== undefined && !this.items.has(item.id)) this.upsert(item);
       }
     }

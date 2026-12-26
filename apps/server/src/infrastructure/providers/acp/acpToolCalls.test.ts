@@ -8,11 +8,9 @@ import {
   locationPaths,
   mergeToolCall,
   normalizeToolPath,
-  previewOf,
   readExitCode,
   toolCallItem,
   toolCallStatus,
-  unifiedDiff,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
 
 function record(fields: Partial<ToolCallRecord> & { toolCallId?: string } = {}): ToolCallRecord {
@@ -121,6 +119,68 @@ describe("toolCallItem", () => {
     expect(item.type === "file_change" && item.changes[0]?.diff).toContain("+hi");
   });
 
+  it("shows the changed line of an edit that carries the whole file", () => {
+    const lines = Array.from({ length: 3000 }, (_, index) => `${index} ${"x".repeat(45)}`);
+    const oldText = lines.join("\n") + "\n";
+    lines[1499] = "the new line";
+    const call = record({
+      kind: "edit",
+      status: "completed",
+      content: [{ type: "diff", path: "big.ts", oldText, newText: lines.join("\n") + "\n" }],
+    });
+    const item = toolCallItem(call, genericToolFacts(call));
+    const change = item.type === "file_change" ? item.changes[0] : undefined;
+    expect(change?.diff).toContain("@@ -1497,7 +1497,7 @@");
+    expect(change?.diff?.match(/^[-+][^-+].*$/gm)).toEqual([
+      `-1499 ${"x".repeat(45)}`,
+      "+the new line",
+    ]);
+    expect(change).not.toHaveProperty("diffTruncated");
+  });
+
+  it.each([
+    [{ content: [{ type: "content", content: { type: "text", text: "Could not find it" } }] }],
+    [{ rawOutput: "Could not find it" }],
+    [{ rawOutput: { error: "Could not find it", metadata: {} } }],
+    [{ rawOutput: { error: { message: "Could not find it" } } }],
+    [{ content: [], rawOutput: { output: "Could not find it" } }],
+  ])("keeps the reason an edit failed, from %j", (answer) => {
+    const call = record({ kind: "edit", locations: [{ path: "a.ts" }], ...answer });
+    const failed = { ...call, status: "failed" };
+    expect(toolCallItem(failed, genericToolFacts(failed))).toEqual({
+      id: "t1",
+      status: "failed",
+      type: "file_change",
+      changes: [{ path: "a.ts", kind: "modify" }],
+      failure: "Could not find it",
+    });
+    const done = { ...call, status: "completed" };
+    expect(toolCallItem(done, genericToolFacts(done))).not.toHaveProperty("failure");
+  });
+
+  it("names an image instead of showing its data", () => {
+    const data = "A".repeat(4096);
+    const image = { type: "content", content: { type: "image", data, mimeType: "image/png" } };
+    const attachments = [{ type: "file", mime: "image/png", url: `data:image/png;base64,${data}` }];
+    const read = record({ kind: "read", content: [image] });
+    expect(toolCallItem(read, genericToolFacts(read))).toMatchObject({
+      resultPreview: "[image/png, 3 KB]",
+    });
+    const attached = record({ kind: "read", rawOutput: { output: "ok", attachments } });
+    const item = toolCallItem(attached, genericToolFacts(attached));
+    expect(item.type === "tool_call" && item.resultPreview).toBe(
+      '{"output":"ok","attachments":[{"type":"file","mime":"image/png","url":"[image/png, 3 KB]"}]}',
+    );
+  });
+
+  it("marks a diff that had to be cut", () => {
+    const newText = "line\n".repeat(100_000);
+    const call = record({ kind: "edit", content: [{ type: "diff", path: "big.txt", newText }] });
+    expect(toolCallItem(call, genericToolFacts(call))).toMatchObject({
+      changes: [{ kind: "add", diffTruncated: true }],
+    });
+  });
+
   it("marks an edit with old text as modify and a delete call as delete", () => {
     const edit = record({
       kind: "edit",
@@ -163,6 +223,26 @@ describe("toolCallItem", () => {
     });
   });
 
+  it.each([
+    ["read", { filePath: "/C:/lab/src/a.ts", offset: 5, limit: 2 }, "src\\a.ts lines 5-6"],
+    ["search", { pattern: "TODO", path: "C:\\lab\\src" }, "TODO in src"],
+    ["fetch", { url: "https://example.com" }, "https://example.com"],
+    ["read", {}, "grep"],
+    ["other", { path: "C:\\lab\\src" }, "grep"],
+  ])("titles a %s call %j with its target", (kind, rawInput, title) => {
+    const call = record({ kind, title: "grep", rawInput });
+    expect(toolCallItem(call, genericToolFacts(call), "C:\\lab")).toMatchObject({ title });
+  });
+
+  it("titles an MCP call with its first short argument, or as the agent does", () => {
+    const call = record({ title: "MCP Tool create_issue", rawInput: { title: "A bug" } });
+    const facts = { ...genericToolFacts(call), isMcp: true, toolName: "create_issue" };
+    expect(toolCallItem(call, facts)).toMatchObject({ title: "create_issue: A bug" });
+    expect(toolCallItem({ ...call, rawInput: {} }, facts)).toMatchObject({
+      title: "MCP Tool create_issue",
+    });
+  });
+
   it("previews the input and prefers the content text as the result", () => {
     const call = record({
       kind: "read",
@@ -174,6 +254,18 @@ describe("toolCallItem", () => {
       inputPreview: `{"path":"a"}`,
       resultPreview: "file body",
     });
+  });
+
+  it("keeps the start of a long result and marks it as cut", () => {
+    const text = `first line\n${"x".repeat(20_000)}`;
+    const content = [{ type: "content", content: { type: "text", text } }];
+    for (const result of [{ content }, { rawOutput: text }]) {
+      const call = record({ kind: "read", status: "completed", ...result });
+      expect(toolCallItem(call, genericToolFacts(call))).toMatchObject({
+        resultPreview: text.slice(0, 16_384),
+        resultTruncated: true,
+      });
+    }
   });
 
   it("uses a flavor's isMcp flag to report an mcp tool", () => {
@@ -219,39 +311,9 @@ describe("paths and diffs", () => {
       ]),
     ).toBe("ab");
   });
-
-  it("writes a whole-file unified diff", () => {
-    expect(unifiedDiff("C:\\a\\b.txt", "one\ntwo\n", "one\nTWO\n")).toBe(
-      [
-        "--- a/C:/a/b.txt",
-        "+++ b/C:/a/b.txt",
-        "@@ -1,2 +1,2 @@",
-        "-one",
-        "-two",
-        "+one",
-        "+TWO",
-        "",
-      ].join("\n"),
-    );
-    expect(unifiedDiff("n.txt", null, "x")).toContain("--- /dev/null");
-    expect(unifiedDiff("n.txt", null, "x")).toContain("@@ -0,0 +1,1 @@");
-  });
-
-  it("cuts an enormous diff", () => {
-    const diff = unifiedDiff("big.txt", null, "line\n".repeat(100_000));
-    expect(diff.endsWith("[diff truncated]\n")).toBe(true);
-  });
 });
 
-describe("previewOf and mergeToolCall", () => {
-  it("previews strings whole, objects as JSON and nothing as undefined", () => {
-    expect(previewOf("text")).toBe("text");
-    expect(previewOf({ a: 1 })).toBe('{"a":1}');
-    expect(previewOf(undefined)).toBeUndefined();
-    expect(previewOf(null)).toBeUndefined();
-    expect(previewOf(10n)).toBeUndefined();
-  });
-
+describe("mergeToolCall", () => {
   it("lets a later update override fields of the earlier call but keep the rest", () => {
     const merged = mergeToolCall(
       record({ kind: "execute", status: "in_progress", title: "ls" }),

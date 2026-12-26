@@ -269,6 +269,36 @@ describe("qwenAdapter", () => {
     ]);
   });
 
+  it("titles a file read with its path inside the session's folder", async () => {
+    const cwd = process.cwd();
+    const input = { file_path: join(cwd, "docs", "notes.md") };
+    const read = { type: "tool_use", id: "read", name: "Read", input };
+    const adapter = createQwenAdapter(
+      makeProfile({ binaryPath: "/fake/qwen" }),
+      depsStub({
+        spawn: () =>
+          new FakeCliProcess((_line, proc) => {
+            proc.pushLine(
+              JSON.stringify({ type: "assistant", message: { id: "msg", content: [read] } }),
+            );
+            proc.pushLine(JSON.stringify({ type: "result", subtype: "success", is_error: false }));
+          }),
+      }),
+    );
+    const session = await adapter.open(makeOptions({ cwd }));
+    await session.startTurn({ text: "Read the notes", attachments: [] });
+    const events = await collectEvents(
+      session.events,
+      ({ type }) => type === "turn.terminal",
+      5_000,
+    );
+    await session.close();
+    expect(events).toContainEqual({
+      type: "item.updated",
+      item: expect.objectContaining({ id: "read", title: join("docs", "notes.md") }),
+    });
+  });
+
   it("streams stream-json messages, tool calls, tokens, and multi-turn completions cleanly", async () => {
     const spawned: SpawnCliOptions[] = [];
     let activeProc: FakeCliProcess | null = null;

@@ -66,6 +66,31 @@ describe("approvalRisk", () => {
     expect(risk.reasons).toContain(reason);
   });
 
+  it.each([
+    ["bash -lc 'git push origin main' extra", "Pushes commits to a remote"],
+    ["bash -x -c 'cat notes.txt | tee /etc/hosts'", "Writes outside this project"],
+    [
+      "powershell.exe -ExecutionPolicy Bypass -Command 'git push --force'",
+      "Pushes commits to a remote",
+    ],
+    [
+      "\"C:\\\\WINDOWS\\\\System32\\\\powershell.exe\" -NoExit -Command 'Remove-Item C:\\other -Recurse'",
+      "Deletes files outside this project",
+    ],
+    ["pwsh -c git reset --hard", "Discards Git work"],
+  ])("looks inside the shell of %s", (command, reason) => {
+    const risk = approvalRisk(approval(command), ROOT);
+    expect(risk.level).toBe("risky");
+    expect(risk.reasons).toContain(reason);
+  });
+
+  it("does not call a wrapped command read-only", () => {
+    expect(approvalRisk(approval("bash -lc 'git status'"), ROOT)).toEqual({
+      level: "change",
+      reasons: [],
+    });
+  });
+
   it("judges file changes by where they land", () => {
     expect(approvalRisk(approval("src/export.ts\nREADME.md", "file_change"), ROOT)).toEqual({
       level: "change",

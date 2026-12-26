@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 import { ClaudeItems } from "./claudeItems.js";
 import type { WireObject } from "./claudeWire.js";
 
-function mapping() {
+function mapping(cwd?: string) {
   const events: AdapterEvent[] = [];
   const mapper = new ClaudeItems(
     (event) => events.push(event),
     () => "generated-id",
+    cwd,
   );
   return {
     mapper,
@@ -20,6 +21,12 @@ function mapping() {
 }
 
 describe("Claude turn items", () => {
+  it("titles a tool with its path inside the working folder", () => {
+    const { assistant, items } = mapping("/work");
+    assistant({ type: "tool_use", id: "r", name: "Read", input: { file_path: "/work/src/a.ts" } });
+    expect(items()).toMatchObject([{ id: "r", type: "tool_call", title: "src/a.ts" }]);
+  });
+
   it("matches separate assistant blocks to their streamed indices and preserves their content", () => {
     const { stream, assistant, items } = mapping();
     const thinking = "Consider a password: string field.";

@@ -1,7 +1,7 @@
 import type { AdapterEvent } from "@chorus/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { CodexItems, commandText, contentPreview, itemSnapshot } from "./codexItems.js";
+import { CodexItems, commandText, itemSnapshot } from "./codexItems.js";
 import { patchChanges } from "./codexPatch.js";
 
 describe("Codex item conversion", () => {
@@ -18,6 +18,42 @@ describe("Codex item conversion", () => {
       { path: "old.txt", kind: "rename", movePath: "new.txt", diff: "patch" },
       { path: "gone.txt", kind: "delete" },
     ]);
+  });
+
+  it("shows the whole command of an item and falls back to its actions without one", () => {
+    const actions = [{ type: "search", command: "rg -l TODO" }];
+    expect(
+      itemSnapshot(
+        {
+          type: "commandExecution",
+          id: "command",
+          command: "/bin/bash -lc 'rg -l TODO | xargs rm'",
+          commandActions: actions,
+        },
+        false,
+      ),
+    ).toMatchObject({ type: "command", command: "rg -l TODO | xargs rm" });
+    expect(commandText(null, actions)).toBe("rg -l TODO");
+    expect(commandText(undefined, undefined)).toBeUndefined();
+    expect(commandText(null, [])).toBeUndefined();
+  });
+
+  it("keeps the command of an item when an update carries neither command nor actions", () => {
+    const items = new CodexItems(
+      () => undefined,
+      () => "generated",
+    );
+    const update = (method: string, fields: Record<string, unknown>) => {
+      items.update(method, { item: { id: "command", type: "commandExecution", ...fields } });
+      return items.get("command");
+    };
+    expect(update("item/started", { command: null, commandActions: [] })).toMatchObject({
+      command: "Codex command",
+    });
+    update("item/updated", { command: "npm test" });
+    expect(update("item/completed", { command: null, commandActions: [] })).toMatchObject({
+      command: "npm test",
+    });
   });
 
   it("projects tool results and ignores unknown item variants", () => {
@@ -43,13 +79,125 @@ describe("Codex item conversion", () => {
     expect(itemSnapshot({ type: "futureItem", id: "future" }, true)).toBeUndefined();
   });
 
-  it("keeps tool payloads intact within the preview limit", () => {
+  it.each([
+    [{ type: "mcpToolCall", server: "github", tool: "get_issue" }, "github get_issue"],
+    [
+      { type: "mcpToolCall", server: "github", tool: "get_issue", arguments: { number: 12 } },
+      "github get_issue: 12",
+    ],
+    [{ type: "webSearch", query: "zod unions", action: null }, "zod unions"],
+    [{ type: "webSearch", query: "", action: { type: "search", queries: ["a", "b"] } }, "a, b"],
+    [
+      { type: "webSearch", query: "x", action: { type: "openPage", url: "https://example.com" } },
+      "https://example.com",
+    ],
+    [
+      {
+        type: "webSearch",
+        query: "",
+        action: { type: "findInPage", url: "https://example.com", pattern: "union" },
+      },
+      "union in https://example.com",
+    ],
+    [{ type: "webSearch", query: "", action: null }, "Web search"],
+    [{ type: "imageView", path: "C:\\lab\\shots\\a.png" }, "shots\\a.png"],
+    [
+      { type: "subAgentActivity", kind: "started", agentPath: "/root/tests" },
+      "/root/tests started",
+    ],
+    [{ type: "dynamicToolCall", tool: "lookup" }, "lookup"],
+  ])("titles %j with its target", (item, title) => {
+    const snapshot = itemSnapshot({ id: "t", ...item }, true, undefined, undefined, "C:\\lab");
+    expect(snapshot).toMatchObject({ type: "tool_call", title });
+  });
+
+  it("titles a live item with its path inside the working folder", () => {
+    const events: AdapterEvent[] = [];
+    const items = new CodexItems(
+      (event) => events.push(event),
+      () => "new",
+      "/work",
+    );
+    items.update("item/started", { item: { type: "imageView", id: "i", path: "/work/a.png" } });
+    expect(events).toMatchObject([{ type: "item.updated", item: { title: "a.png" } }]);
+  });
+
+  it("shows what a spawned agent was asked and what it answered", () => {
+    const spawn = {
+      type: "collabAgentToolCall",
+      id: "spawn",
+      tool: "spawnAgent",
+      status: "completed",
+      prompt: "Check the tests.\nReport what fails.",
+      agentsStates: {
+        one: { status: "completed", message: "All pass" },
+        two: { status: "running", message: null },
+      },
+    };
+    expect(itemSnapshot(spawn, true)).toMatchObject({
+      toolName: "spawnAgent",
+      title: "Check the tests. Report what fails.",
+      inputPreview: "Check the tests.\nReport what fails.",
+      resultPreview: "All pass",
+    });
+    const wait = { ...spawn, tool: "wait", prompt: null, agentsStates: {} };
+    expect(itemSnapshot(wait, true)).toMatchObject({ title: "wait" });
+  });
+
+  it("shows what a review looks at and what it found", () => {
+    expect(
+      itemSnapshot({ type: "enteredReviewMode", id: "in", review: "current changes" }, true),
+    ).toMatchObject({ title: "Review of current changes" });
+    const found = itemSnapshot({ type: "exitedReviewMode", id: "out", review: "One bug" }, true);
+    expect(found).toMatchObject({ title: "Review finished", resultPreview: "One bug" });
+  });
+
+  it("shows the text, images and error of an MCP call without their JSON envelope", () => {
+    const call = { type: "mcpToolCall", id: "mcp", server: "github", tool: "get_issue" };
+    const text = { type: "text", text: "Title: A bug\nBody" };
+    const image = { type: "image", data: "A".repeat(4096), mimeType: "image/png" };
+    expect(
+      itemSnapshot({ ...call, result: { content: [text, image], structuredContent: null } }, true),
+    ).toMatchObject({ resultPreview: "Title: A bug\nBody\n[image/png, 3 KB]" });
+    expect(
+      itemSnapshot({ ...call, result: { content: [], structuredContent: { open: 3 } } }, true),
+    ).toMatchObject({ resultPreview: '{"open":3}' });
+    expect(
+      itemSnapshot({ ...call, status: "failed", error: { message: "Not found" } }, true),
+    ).toMatchObject({ status: "failed", resultPreview: "Not found" });
+  });
+
+  it("names a generated image and where it was saved", () => {
+    const generation = {
+      type: "imageGeneration",
+      id: "image",
+      status: "completed",
+      revisedPrompt: "A red kite over a hill",
+      result: `iVBORw0KGgo${"A".repeat(4085)}`,
+    };
+    expect(itemSnapshot({ ...generation, savedPath: "C:\\out\\kite.png" }, true)).toMatchObject({
+      inputPreview: "A red kite over a hill",
+      resultPreview: "[image/png, 3 KB]\nC:\\out\\kite.png",
+    });
+    expect(itemSnapshot(generation, true)).toMatchObject({ resultPreview: "[image/png, 3 KB]" });
+  });
+
+  it("keeps tool payloads intact within the preview limit and marks a longer one", () => {
+    const call = { type: "dynamicToolCall", id: "call", tool: "lookup" };
     const payload = {
       name: "test",
       data: [{ refreshToken: "demo-token", Authorization: "Bearer demo-auth" }],
     };
-    expect(contentPreview(payload)).toBe(JSON.stringify(payload));
-    expect(contentPreview("x".repeat(18_000))).toHaveLength(16_384);
+    const short = itemSnapshot({ ...call, arguments: payload, result: payload }, true);
+    expect(short).toMatchObject({
+      inputPreview: JSON.stringify(payload),
+      resultPreview: JSON.stringify(payload),
+    });
+    expect(short).not.toHaveProperty("resultTruncated");
+    expect(itemSnapshot({ ...call, result: `start${"x".repeat(18_000)}` }, true)).toMatchObject({
+      resultPreview: `start${"x".repeat(16_379)}`,
+      resultTruncated: true,
+    });
   });
 
   it("streams each raw command chunk immediately and retains the full preview for short output", () => {
@@ -112,6 +260,27 @@ describe("Codex item conversion", () => {
       outputPreview: "a".repeat(16_384),
       outputTruncated: true,
     });
+  });
+
+  it("does not copy the kept output again for every further piece", () => {
+    const items = new CodexItems(
+      () => undefined,
+      () => "generated",
+    );
+    const update = (delta: string) =>
+      items.update("item/commandExecution/outputDelta", { itemId: "command", delta });
+    items.update("item/started", {
+      item: { id: "command", type: "commandExecution", command: "build" },
+    });
+    update("a".repeat(20_000));
+    const copy = vi.spyOn(Buffer, "from");
+    for (let line = 0; line < 1000; line += 1) update(`line ${line}\n`);
+    const copies = copy.mock.calls.length;
+    copy.mockRestore();
+    expect(copies).toBe(0);
+    const item = items.get("command");
+    expect(item).toMatchObject({ outputTruncated: true });
+    expect(item?.type === "command" && item.outputPreview).toMatch(/^a+line 0\n[^]*line 999\n$/);
   });
 
   it("streams a long line and keeps its tail when the command arrives after a delta", () => {

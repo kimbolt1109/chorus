@@ -71,6 +71,11 @@ export function writeTranscript(path: string, records: TranscriptRecord[]): void
   writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""), "utf8");
 }
 
+/** A frame of a transcript with `<cwd>` replaced by the folder the session runs in. */
+export function withCwd(line: string, cwd: string): string {
+  return line.replaceAll("<cwd>", () => JSON.stringify(cwd).slice(1, -1));
+}
+
 /** The command that runs the fake CLI against a transcript, ready for spawnCli. */
 export function fakeCliCommand(transcriptPath: string): { command: string; args: string[] } {
   return { command: process.execPath, args: [FAKE_CLI_PATH, resolve(transcriptPath)] };

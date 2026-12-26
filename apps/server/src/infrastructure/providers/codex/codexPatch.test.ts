@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { unifiedApprovalDiff } from "./codexPatch.js";
+import { patchChanges, unifiedApprovalDiff } from "./codexPatch.js";
 
 it("builds a multi-file unified patch with literal add content and old and new paths", () => {
   expect(
@@ -105,4 +105,34 @@ it("resolves POSIX cwd paths by directory boundaries", () => {
     "--- a//project/root/../outside.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-line\n" +
       "--- /dev/null\n+++ b/.config\n@@ -0,0 +1,1 @@\n+config\n",
   );
+});
+
+it("limits very large changes and still builds an approval diff from them", () => {
+  const content = "a line of text\n".repeat(30_000);
+  const update = `@@ -1,30000 +1,30000 @@\n${"-old\n".repeat(30_000)}${"+new\n".repeat(30_000)}`;
+  const changes = patchChanges([
+    { path: "new.txt", kind: { type: "add" }, diff: content },
+    { path: "gone.txt", kind: { type: "delete" }, diff: content },
+    { path: "same.txt", kind: { type: "update", move_path: null }, diff: update },
+    { path: "small.txt", kind: { type: "add" }, diff: "hi\n" },
+  ]);
+  expect(changes?.map(({ diffTruncated }) => diffTruncated)).toEqual([true, true, true, undefined]);
+  for (const change of changes ?? []) expect(change.diff?.length).toBeLessThanOrEqual(200_000);
+  expect(changes?.[3]).toEqual({ path: "small.txt", kind: "add", diff: "hi\n" });
+
+  const approval = unifiedApprovalDiff(changes ?? []) ?? "";
+  expect(approval.match(/^(---|\+\+\+) .*$/gm)).toEqual([
+    "--- /dev/null",
+    "+++ b/new.txt",
+    "--- a/gone.txt",
+    "+++ /dev/null",
+    "--- a/same.txt",
+    "+++ b/same.txt",
+    "--- /dev/null",
+    "+++ b/small.txt",
+  ]);
+  expect(approval).toMatch(/^@@ -0,0 \+1,\d+ @@\n\+a line of text$/m);
+  expect(approval).toMatch(/^@@ -1,\d+ \+0,0 @@\n-a line of text$/m);
+  expect(approval).not.toMatch(/^[-+]@@/m);
+  expect(approval.match(/ lines left out$/gm)).toHaveLength(4);
 });

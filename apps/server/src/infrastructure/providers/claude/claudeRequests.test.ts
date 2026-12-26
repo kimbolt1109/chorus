@@ -127,6 +127,16 @@ describe("Claude request mapping", () => {
     });
   });
 
+  it("asks about a PowerShell command as a command", () => {
+    const command = "git push --force origin main";
+    const request = toolRequest(
+      { tool_name: "PowerShell", tool_use_id: "shell", input: { command, timeout: 1000 } },
+      "request-1",
+      OPENED_AT,
+    );
+    expect(request?.request).toMatchObject({ subject: "command", detail: command });
+  });
+
   it("preserves the approval title and full command shown to the user", () => {
     const command = "echo 'interface Login { password: string; }'";
     const title = "Show password: string.";

@@ -29,6 +29,43 @@ describe("Codex request mapping", () => {
     expect(mapping.reply({ type: "decline" })).toEqual({ decision: "cancel" });
   });
 
+  it.each([
+    [
+      "bash -lc 'rg -l TODO src | xargs rm -rf'",
+      ["rg -l TODO src"],
+      "rg -l TODO src | xargs rm -rf",
+    ],
+    [
+      "bash -lc 'cat notes.txt | tee /etc/hosts'",
+      ["cat notes.txt"],
+      "cat notes.txt | tee /etc/hosts",
+    ],
+    ["bash -lc 'cd /etc && cat hosts'", ["cat hosts"], "cd /etc && cat hosts"],
+    ["bash -lc 'cat a' extra", ["cat a"], "bash -lc 'cat a' extra"],
+  ])("shows all of %s, not Codex's short version", (command, actions, detail) => {
+    const mapping = mapRequest(
+      "item/commandExecution/requestApproval",
+      { command, commandActions: actions.map((action) => ({ type: "read", command: action })) },
+      envelope,
+    );
+    expect(mapping?.request).toMatchObject({ subject: "command", detail });
+  });
+
+  it.each([
+    [{ command: null, commandActions: null, reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: null, commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: "", commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
+    [
+      { command: null, commandActions: [{ type: "read", command: "cat a" }], reason: "Look" },
+      "cat a",
+    ],
+    [{ command: "ls", commandActions: null, reason: "Look" }, "ls"],
+    [{ command: null, commandActions: [], reason: null }, "Codex command"],
+  ])("shows the best text Codex sends for an approval: %j", (params, detail) => {
+    const mapping = mapRequest("item/commandExecution/requestApproval", params, envelope);
+    expect(mapping?.request).toMatchObject({ subject: "command", detail });
+  });
+
   it("declines a permissions request with an empty grant and turn scope", () => {
     const mapping = mapRequest(
       "item/permissions/requestApproval",

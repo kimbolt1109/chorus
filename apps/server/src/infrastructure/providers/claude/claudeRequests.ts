@@ -6,6 +6,7 @@ import {
   type RuntimeRequest,
 } from "@chorus/core";
 
+import { isShellTool } from "./claudeTools.js";
 import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
 const ALLOW_ONCE: RequestOption = { id: "allow_once", label: "Allow once", kind: "allow_once" };
@@ -72,17 +73,20 @@ export function toolRequest(
     });
   }
   options.push(REJECT_ONCE);
+  const shell = isShellTool(name);
   const file = ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(name);
-  const subject =
-    name === "Bash"
-      ? "command"
-      : file
-        ? "file_change"
-        : name === "ExitPlanMode"
-          ? "plan_exit"
-          : "tool";
-  const detail =
-    name === "Bash" ? input.command : file ? (input.file_path ?? input.notebook_path) : undefined;
+  const subject = shell
+    ? "command"
+    : file
+      ? "file_change"
+      : name === "ExitPlanMode"
+        ? "plan_exit"
+        : "tool";
+  const detail = shell
+    ? input.command
+    : file
+      ? (input.file_path ?? input.notebook_path)
+      : undefined;
   return {
     ...base,
     request: {

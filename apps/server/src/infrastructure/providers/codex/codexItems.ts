@@ -1,10 +1,13 @@
 import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
+import { unwrapShellCommand } from "@/infrastructure/providers/shellCommand.js";
+import { extendedEnd, previewEnd, PREVIEW_MAX } from "@/infrastructure/providers/toolPreviews.js";
+
 import { patchChanges } from "./codexPatch.js";
+import { codexToolItem } from "./codexToolItem.js";
 
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" | "todo_list" }>;
-const PREVIEW_LIMIT = 16_384;
 
 // ThreadItem is an open tagged union. Only fields used by Chorus are interpreted.
 const itemFrame = z.looseObject({
@@ -19,16 +22,18 @@ function string(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-export function commandText(command: unknown, actions: unknown): string {
-  const parsed = z.array(z.object({ command: z.string() })).safeParse(actions);
-  return (
-    parsed.data?.map(({ command }) => command).join("\n") || string(command) || "Codex command"
-  );
-}
+/** What a command is called when Codex says nothing about it. */
+export const UNNAMED_COMMAND = "Codex command";
 
-export function contentPreview(value: unknown): string | undefined {
-  if (value == null) return undefined;
-  return (typeof value === "string" ? value : JSON.stringify(value))?.slice(0, PREVIEW_LIMIT);
+/**
+ * The whole command. Codex's `actions` are a short form for display that can leave out what
+ * follows a pipe, so they are used only when it sends no command. Undefined without either.
+ */
+export function commandText(command: unknown, actions: unknown): string | undefined {
+  const text = string(command);
+  if (text) return unwrapShellCommand(text);
+  const parsed = z.array(z.object({ command: z.string() })).safeParse(actions);
+  return parsed.data?.map(({ command }) => command).join("\n") || undefined;
 }
 
 function statusOf(status: string | undefined, completed: boolean): ItemStatus {
@@ -50,27 +55,12 @@ function textItem(id: string, type: TextItem["type"], text: string, status: Item
     : { id, type, status, text, streaming: status === "running" };
 }
 
-const toolKinds = {
-  webSearch: "web_search",
-  imageView: "read",
-  mcpToolCall: "mcp",
-  functionCallOutput: "other",
-  dynamicToolCall: "other",
-  collabAgentToolCall: "other",
-  subAgentActivity: "other",
-  sleep: "other",
-  imageGeneration: "other",
-  enteredReviewMode: "other",
-  exitedReviewMode: "other",
-  hookPrompt: "other",
-  contextCompaction: "other",
-} as const;
-
 export function itemSnapshot(
   raw: unknown,
   completed: boolean,
   previous?: TurnItem,
   accumulatedOutput?: CommandOutput,
+  cwd?: string,
 ): TurnItem | undefined {
   const { data: item } = itemFrame.safeParse(raw);
   if (item === undefined) return undefined;
@@ -126,16 +116,12 @@ export function itemSnapshot(
         type: "command",
         status,
         command:
-          item.command == null && item.commandActions == null
-            ? (command?.command ?? "Codex command")
-            : commandText(item.command, item.commandActions),
+          commandText(item.command, item.commandActions) ?? command?.command ?? UNNAMED_COMMAND,
         cwd: string(item.cwd) ?? command?.cwd,
         exitCode: z.number().int().safeParse(item.exitCode).data ?? command?.exitCode,
         outputPreview: output?.tail ?? command?.outputPreview,
         outputTruncated:
-          output === undefined
-            ? (command?.outputTruncated ?? false)
-            : output.length > PREVIEW_LIMIT,
+          output === undefined ? (command?.outputTruncated ?? false) : output.length > PREVIEW_MAX,
       };
     }
     case "fileChange": {
@@ -144,25 +130,8 @@ export function itemSnapshot(
         (previous?.type === "file_change" ? previous.changes : undefined);
       return changes === undefined ? undefined : { id, type: "file_change", status, changes };
     }
-    default: {
-      if (!Object.hasOwn(toolKinds, item.type)) return undefined;
-      const kind = toolKinds[item.type as keyof typeof toolKinds];
-      const tool = string(item.tool) ?? string(item.name) ?? item.type;
-      const server = string(item.server);
-      const toolName = server === undefined ? tool : `${server}/${tool}`;
-      return {
-        id,
-        type: "tool_call",
-        status,
-        kind,
-        toolName,
-        title: kind === "web_search" ? "Web search" : toolName,
-        inputPreview: contentPreview(item.arguments ?? item.query ?? item.path),
-        resultPreview: contentPreview(
-          item.result ?? item.output ?? item.contentItems ?? item.error,
-        ),
-      };
-    }
+    default:
+      return codexToolItem(item, status, cwd);
   }
 }
 
@@ -172,19 +141,12 @@ interface CommandOutput {
   length: number;
 }
 
-/** The end of `text` as its own string, so a long aggregate is not kept alive behind a slice. */
-function previewTail(text: string): string {
-  return text.length <= PREVIEW_LIMIT
-    ? text
-    : Buffer.from(text.slice(-PREVIEW_LIMIT), "utf16le").toString("utf16le");
-}
-
 function commandOutput(
   aggregate: string | undefined,
   accumulated: CommandOutput | undefined,
 ): CommandOutput | undefined {
   return aggregate !== undefined && aggregate.length >= (accumulated?.length ?? 0)
-    ? { tail: previewTail(aggregate), length: aggregate.length }
+    ? { tail: previewEnd(aggregate), length: aggregate.length }
     : accumulated;
 }
 
@@ -196,6 +158,7 @@ export class CodexItems {
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
     private readonly newId: () => string,
+    private readonly cwd?: string,
   ) {}
 
   get(id: string): TurnItem | undefined {
@@ -219,6 +182,7 @@ export class CodexItems {
           method === "item/completed",
           this.items.get(id),
           this.output.get(id),
+          this.cwd,
         );
         if (item === undefined) return false;
         this.put(item);
@@ -314,14 +278,11 @@ export class CodexItems {
     if (!isCommand) return true;
     const previous = this.output.get(id);
     const length = (previous?.length ?? 0) + delta.length;
-    this.output.set(id, { tail: ((previous?.tail ?? "") + delta).slice(-PREVIEW_LIMIT), length });
+    const tail = extendedEnd(previous?.tail ?? "", delta);
+    this.output.set(id, { tail, length });
     const item = this.items.get(id);
     if (item?.type === "command") {
-      this.put({
-        ...item,
-        outputPreview: ((item.outputPreview ?? "") + delta).slice(-PREVIEW_LIMIT),
-        outputTruncated: length > PREVIEW_LIMIT,
-      });
+      this.put({ ...item, outputPreview: tail, outputTruncated: length > PREVIEW_MAX });
     }
     return true;
   }

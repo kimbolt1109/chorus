@@ -78,6 +78,7 @@ export class QwenSession implements ProviderSession {
     this.tracker = new QwenStreamTracker(
       (event) => this.queue.push(event),
       () => this.deps.newId(),
+      options.cwd,
     );
   }
 
