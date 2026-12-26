@@ -23,6 +23,7 @@ import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
 import { buildResolverPrompt, type CheckOutput } from "./teamPrompts.js";
+import { commitIfDirty } from "./teamSessionPool.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   checkRunner: CheckCommandRunner;
@@ -318,7 +319,7 @@ export class TeamIntegration {
     };
     try {
       const beforeResolve = await this.deps.git.snapshot(worktreePath);
-      await this.turns.begin(run.id, worktreePath);
+      const before = await this.turns.begin(run.id, worktreePath);
       const { outcome, author } = await runIntegrationAgent(this.deps, {
         run,
         project,
@@ -365,10 +366,16 @@ export class TeamIntegration {
         from: beforeResolve,
         signal: input.signal,
       });
-      const commit = await this.deps.git.commitAll(
-        worktreePath,
-        `team(${run.id}): resolve merge for ${task.planned.id}`,
-      );
+      const message = `team(${run.id}): resolve merge for ${task.planned.id}`;
+      // Told not to, many agents still commit, and then there may be nothing left to commit.
+      await commitIfDirty(this.deps.git, worktreePath, message);
+      const commit = await this.mergedHead(worktreePath, input.integrationBranch, [
+        before,
+        task.reviewedCommit ?? input.taskBranch,
+      ]);
+      if (commit === null) {
+        return await giveUp("The conflict resolver did not merge the task into the run", conflicts);
+      }
       this.turns.keep(run.id);
       if (held === null) return { ok: true, commit };
       await held.secondOpinion();
@@ -376,6 +383,22 @@ export class TeamIntegration {
     } catch (error) {
       return giveUp(`Conflict resolution failed: ${describeError(error)}`, conflicts);
     }
+  }
+
+  /** The commit in the folder when it is the tip of `branch` and holds all of `parts`, else null. */
+  private async mergedHead(
+    cwd: string,
+    branch: string,
+    parts: readonly string[],
+  ): Promise<string | null> {
+    const { git } = this.deps;
+    const isTip =
+      (await git.isAncestor(cwd, "HEAD", branch)) && (await git.isAncestor(cwd, branch, "HEAD"));
+    if (!isTip) return null;
+    for (const part of parts) {
+      if (!(await git.isAncestor(cwd, part, "HEAD"))) return null;
+    }
+    return git.headCommit(cwd);
   }
 
   private holdTestChanges(change: HelperChange): Promise<HeldTestChange | null> {
