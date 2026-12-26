@@ -47,6 +47,7 @@ import {
   applyAdapterEvent,
   createActiveTurn,
   noteProviderSession,
+  persistFlushedItem,
   settleActiveTurn,
   type ActiveTurn,
   type TurnEventContext,
@@ -60,6 +61,7 @@ import {
   turnOf,
   untilBackgroundSettles,
 } from "./unattendedTurns.js";
+import { firstMessageOf } from "./userMessages.js";
 
 export interface PendingRun {
   runId: string;
@@ -573,6 +575,10 @@ export class ThreadSessionRunner {
       ? withThreadHandoff(this.deps.store, thread, run.ordinal, input)
       : input;
     const note = owedNote(this.deps.store, thread.id, input);
+    if (session.capabilities.supportsSteer) {
+      const first = firstMessageOf(run.id, run.input);
+      persistFlushedItem(this.deps.unitOfWork, thread.id, run.id, first);
+    }
     await session.startTurn(
       note === null ? payload : { ...payload, text: `${note}\n\n${payload.text}` },
     );

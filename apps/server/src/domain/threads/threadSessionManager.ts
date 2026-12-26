@@ -30,6 +30,7 @@ import { ThreadQueueStore } from "./threadQueueStore.js";
 import { emitThreadEvent } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
+import { userMessage } from "./userMessages.js";
 
 export type DeliveryMode = "queue" | "steer" | "interrupt";
 
@@ -52,6 +53,7 @@ export class ThreadSessionManager {
   private readonly unitOfWork: UnitOfWork;
   private readonly projects: ProjectServicePort;
   private readonly clock: () => string;
+  private readonly newId: () => string;
   private readonly queueStore: ThreadQueueStore;
   private readonly runner: ThreadSessionRunner;
 
@@ -64,6 +66,7 @@ export class ThreadSessionManager {
     this.unitOfWork = deps.unitOfWork;
     this.projects = deps.projects;
     this.clock = deps.clock;
+    this.newId = deps.newId;
     this.queueStore = new ThreadQueueStore(deps.store, deps.unitOfWork, deps.clock, deps.newId);
     this.runner = new ThreadSessionRunner({
       store: deps.store,
@@ -106,6 +109,10 @@ export class ThreadSessionManager {
       const targetRunId = runtime.active.runId;
       try {
         await runtime.session.steer(input);
+        // What the agent said until now goes first, so that the message lands at its place.
+        runtime.paragraphBuffer.flushAll();
+        const message = userMessage(this.newId(), input);
+        persistFlushedItem(this.unitOfWork, thread.id, targetRunId, message);
         return { runId: targetRunId };
       } catch (error) {
         if (!(error instanceof ConflictError)) throw error;

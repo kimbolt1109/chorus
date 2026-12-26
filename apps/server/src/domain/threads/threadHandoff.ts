@@ -4,6 +4,7 @@ import type { Store } from "@/domain/persistence/store.js";
 
 import { fitMessages, type HandoffMessage } from "./handoffMessages.js";
 import { pastConversation } from "./pastConversation.js";
+import { repeatsInput } from "./userMessages.js";
 
 /** Replies are read from this many of the newest turns only, so a long thread stays cheap. */
 const REPLY_RUN_LIMIT = 20;
@@ -11,15 +12,20 @@ const FAILURE_REASON_LIMIT = 300;
 const INHERITED_ELSEWHERE =
   "The turns before this thread was forked ran in another folder: the files of those turns are not in this folder.";
 
-function repliesByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
-  const replies = new Map<string, string[]>();
-  for (const { runId, item } of store.listItems(runs.map(({ id }) => id))) {
-    if (item.type !== "assistant_message" || item.parentItemId !== undefined) continue;
-    const texts = replies.get(runId) ?? [];
-    texts.push(item.text);
-    replies.set(runId, texts);
+/** What was said during each turn after the message that began it, in order. */
+function talkByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
+  const talk = new Map<string, HandoffMessage[]>(runs.map(({ id }) => [id, []]));
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  for (const { runId, item } of store.listItems([...byId.keys()])) {
+    const run = byId.get(runId);
+    if (run === undefined) continue;
+    if (item.type === "assistant_message" && item.parentItemId === undefined) {
+      talk.get(runId)?.push({ role: "assistant", text: item.text });
+    } else if (item.type === "user_message" && !repeatsInput(run, item)) {
+      talk.get(runId)?.push({ role: "user", text: item.text });
+    }
   }
-  return replies;
+  return talk;
 }
 
 /** What the next provider should know of a turn beyond its words, if anything. */
@@ -51,7 +57,7 @@ function isSameRequest(a: TurnInput, b: TurnInput): boolean {
 /** What was said in these turns, oldest first. A request sent again right away is asked once. */
 function messagesOf(
   runs: readonly Run[],
-  replies: ReadonlyMap<string, readonly string[]>,
+  talk: ReadonlyMap<string, readonly HandoffMessage[]>,
   undone: ReadonlySet<string>,
 ): HandoffMessage[] {
   const messages: HandoffMessage[] = [];
@@ -65,7 +71,7 @@ function messagesOf(
       asked = { input, message: { role: "user", text: input.text, note } };
       messages.push(asked.message);
     }
-    for (const text of replies.get(run.id) ?? []) messages.push({ role: "assistant", text });
+    messages.push(...(talk.get(run.id) ?? []));
   }
   return messages.filter(({ text }) => text.trim() !== "");
 }
@@ -84,8 +90,7 @@ export function withThreadHandoff(
   );
   const settled = [...inherited, ...own];
   const recent = settled.slice(-REPLY_RUN_LIMIT);
-  const replies = repliesByRun(store, recent);
-  const messages = messagesOf(settled, replies, undone);
+  const messages = messagesOf(settled, talkByRun(store, recent), undone);
   const transcript = fitMessages(messages);
   if (transcript.length === 0) return input;
   const partial = transcript.length < messages.length || recent.length < settled.length;
