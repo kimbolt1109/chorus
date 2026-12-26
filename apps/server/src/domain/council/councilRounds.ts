@@ -2,33 +2,27 @@ import {
   bestScoredRound,
   buildCrossCheckPrompt,
   buildFuguDecomposePrompt,
-  buildVerifierPrompt,
   buildVoiceAnswerPrompt,
   critiqueExample,
   parseCouncilAnswerBlock,
   parseCouncilCritiqueBlock,
   parseCouncilPlanBlock,
-  parseCouncilVerificationBlock,
-  verificationExample,
   type Council,
   type CouncilAnswerRecord,
   type CouncilCritiqueRecord,
-  type CouncilEvent,
   type CouncilPlanBlock,
   type CouncilSeat,
-  type CouncilVerificationBlock,
-  type CouncilVerificationRecord,
 } from "@chorus/core";
 
 import { runChairDecisionPhase } from "./councilChair.js";
-import type { CouncilTurnRunner } from "./councilPorts.js";
 import {
   buildDebateRebuttalContext,
   formatInsufficientVoicesError,
   runStructuredCouncilTurn,
-  type MutableTokenUsage,
 } from "./councilTurns.js";
+import { runVerifierPhase } from "./councilVerifier.js";
 import { orderForReader } from "./readerOrder.js";
+import type { RoundContext } from "./roundContext.js";
 
 const MIN_VOICES_REQUIRED = 2;
 
@@ -36,17 +30,6 @@ const PLAN_EXAMPLE =
   '{"summary":"...","subproblems":["..."],"acceptanceChecks":["..."],"suggestedLenses":["..."]}';
 const ANSWER_EXAMPLE =
   '{"position":"one-sentence stance","confidence":"low|medium|high","keyPoints":["..."]}';
-
-export interface RoundContext {
-  readonly councilId: string;
-  readonly turnRunner: CouncilTurnRunner;
-  readonly signal: AbortSignal;
-  readonly usage: MutableTokenUsage;
-  readonly isCancelled: () => boolean;
-  readonly clock: () => string;
-  readonly emit: (event: CouncilEvent) => void;
-  readonly getCouncil: () => Council;
-}
 
 /** Runs all 4 formats according to `council.format`. */
 export async function executeCouncilFormat(
@@ -470,91 +453,6 @@ async function runCrossCheckRound(
   );
 
   return results.filter((entry): entry is CouncilCritiqueRecord => entry !== null);
-}
-
-async function runVerifierPhase(
-  ctx: RoundContext,
-  round: number,
-  plan: CouncilPlanBlock | null,
-  roundAnswers: readonly CouncilAnswerRecord[],
-  roundCritiques: readonly CouncilCritiqueRecord[],
-): Promise<CouncilVerificationRecord | null> {
-  const council = ctx.getCouncil();
-  const verifier = council.seats.find((seat) => seat.role === "verifier");
-  if (verifier === undefined) return null;
-
-  ctx.emit({ type: "council.status", status: "verifying", round, at: ctx.clock() });
-  ctx.emit({
-    type: "council.seat.updated",
-    seatId: verifier.seatId,
-    status: "working",
-    at: ctx.clock(),
-  });
-
-  const reader = { councilId: ctx.councilId, round, seatId: verifier.seatId };
-  const shown = orderForReader(roundAnswers, reader);
-  const labels = shown.map((answer) => answer.label);
-
-  // A pass the rules refuse is still a verdict. It is kept as a failed one, so that the loop goes
-  // on with what it asked to have fixed and the chair sees it.
-  const kept: { refused?: { rawText: string; block: CouncilVerificationBlock } } = {};
-
-  const outcome = await runStructuredCouncilTurn({
-    turnRunner: ctx.turnRunner,
-    councilId: ctx.councilId,
-    seat: verifier,
-    projectId: council.projectId,
-    prompt: buildVerifierPrompt({
-      question: council.question,
-      context: council.context,
-      plan,
-      answers: shown.map((a) => ({ label: a.label, rawText: a.rawText, block: a.block })),
-      critiques: orderForReader(roundCritiques, reader).map((c) => ({
-        label: c.label,
-        block: c.block,
-      })),
-    }),
-    signal: ctx.signal,
-    usage: ctx.usage,
-    tag: "uriel-verification",
-    exampleJson: verificationExample(labels),
-    parse: (rawText) => {
-      const parsed = parseCouncilVerificationBlock(rawText, {
-        labels,
-        acceptanceChecks: plan?.acceptanceChecks ?? [],
-      });
-      if (!parsed.ok && parsed.refused !== undefined) {
-        // A repair that only drops a fix to get past the rule does not make the fix go away.
-        const earlier = kept.refused?.block.requiredFixes ?? [];
-        const requiredFixes = [...new Set([...earlier, ...parsed.refused.requiredFixes])];
-        kept.refused = { rawText, block: { ...parsed.refused, passed: false, requiredFixes } };
-      }
-      return parsed;
-    },
-  });
-
-  if (ctx.isCancelled()) return null;
-
-  const verdict = outcome.ok ? { rawText: outcome.rawText, block: outcome.value } : kept.refused;
-  const now = ctx.clock();
-  ctx.emit({
-    type: "council.seat.updated",
-    seatId: verifier.seatId,
-    status: verdict === undefined ? "absent" : "done",
-    threadId: outcome.threadId,
-    absentReason: outcome.ok ? null : outcome.reason,
-    at: now,
-  });
-  if (verdict === undefined) return null;
-
-  const record: CouncilVerificationRecord = {
-    seatId: verifier.seatId,
-    round,
-    ...verdict,
-    at: now,
-  };
-  ctx.emit({ type: "council.verification.recorded", verification: record });
-  return record;
 }
 
 function failInsufficientVoices(ctx: RoundContext, answeredCount: number): void {

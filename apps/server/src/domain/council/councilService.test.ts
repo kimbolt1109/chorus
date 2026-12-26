@@ -1257,6 +1257,35 @@ describe("CouncilService", () => {
     expect(council.verifications[0]?.block.requiredFixes).toEqual([RESTART_FIX]);
   });
 
+  it("does not accept a repaired pass that only dropped the fixes it asked for", async () => {
+    const first = claimedPass({ requiredFixes: [RESTART_FIX] });
+    const { run, calls, store } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]?.block.requiredFixes).toEqual([RESTART_FIX]);
+    expect(
+      calls.filter((call) => call.role === "voice" && call.prompt.includes(RESTART_FIX)),
+    ).toHaveLength(2);
+    expect(council.decision?.round).toBe(2);
+    expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+  });
+
+  it("accepts a repaired pass when the first reply was refused without asking for a fix", async () => {
+    const first = claimedPass({ winningLabel: null });
+    const { run } = refusedFugu([first, claimedPass()]);
+
+    const { council } = await run();
+
+    expect(council.verifications.map((entry) => [entry.round, entry.block.passed])).toEqual([
+      [1, true],
+    ]);
+  });
+
   it("shows each reader the answers in an order of its own, the same every time", async () => {
     const voices = [VOICE_CLAUDE, VOICE_CODEX, VOICE_GEMINI, VOICE_CLAUDE, VOICE_CODEX];
     const labels = ["A", "B", "C", "D", "E"];
