@@ -2,6 +2,7 @@ import type { Run, Thread, TurnInput } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import { quotedLength } from "@/lib/commandLine.js";
 import { oneLine } from "@/lib/oneLine.js";
 
 import { fileRestoreNotice } from "./sessionNotices.js";
@@ -46,14 +47,24 @@ function noteFor({ ordinal, input }: Run): string {
   return `The owner put the files back to their state before ${which}. Commits were not undone. Check the files before you rely on earlier changes.`;
 }
 
-/** The note the provider still has to be told, unless this message could not carry it. */
+interface OwedNote {
+  note: string | null;
+  /** The note as it goes in front of the message. */
+  lead: string;
+}
+const NOTHING_OWED: OwedNote = { note: null, lead: "" };
+
+/** The note the provider still has to be told, unless this message cannot carry it: a later one will. */
 export function owedNote(
   store: Pick<Store, "getThread">,
   threadId: string,
-  input: TurnInput,
-): string | null {
-  if (CLI_COMMAND.test(input.text)) return null;
-  return store.getThread(threadId)?.pendingNote ?? null;
+  { text }: TurnInput,
+  textLimit = Infinity,
+): OwedNote {
+  const note = store.getThread(threadId)?.pendingNote ?? null;
+  if (note === null || CLI_COMMAND.test(text)) return NOTHING_OWED;
+  const lead = `${note}\n\n`;
+  return quotedLength(lead + text) > textLimit ? NOTHING_OWED : { note, lead };
 }
 
 export function markNoteTold(unitOfWork: UnitOfWork, threadId: string, note: string): void {

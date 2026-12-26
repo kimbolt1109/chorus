@@ -1,8 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { quotedLength } from "@/lib/commandLine.js";
+import { removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { createConversationRig } from "./conversationRig.js";
+import {
+  createConversationRig,
+  type ConversationRig,
+  type ConversationRigOptions,
+} from "./conversationRig.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -14,8 +19,11 @@ const FORGETS = {
   turnTextLimit: LIMIT,
 };
 
-const forgetful = () =>
-  createConversationRig({
+const rigs: ConversationRig[] = [];
+
+async function forgetful(options: ConversationRigOptions = {}): Promise<ConversationRig> {
+  const made = await createConversationRig({
+    ...options,
     capabilities: { claude: FORGETS },
     scenarios: [
       {
@@ -53,8 +61,16 @@ const forgetful = () =>
       },
     ],
   });
+  rigs.push(made);
+  return made;
+}
 
 describe("a CLI that forgets the conversation after every turn", () => {
+  afterEach(async () => {
+    for (const { rig } of rigs.splice(0)) await rig.close();
+    removeTempDirs();
+  });
+
   it("is told it again with each message", async () => {
     const { start, say, sent } = await forgetful();
     const thread = await start("claude", "remember the word pomelo");
@@ -133,5 +149,22 @@ describe("a CLI that forgets the conversation after every turn", () => {
     const tooLong = "x".repeat(29_990);
     await say(thread.id, tooLong);
     expect(sent[2]!.text).toBe(tooLong);
+  });
+
+  it("gets a long message without the note on a restore, which waits for one with room", async () => {
+    const { rig, start, say, sent } = await forgetful({ inGit: true });
+    const thread = await start("claude", "remember the word pomelo");
+    const run = await say(thread.id, "add a page");
+    await rig.threads.revert({ threadId: thread.id, runId: run.id });
+
+    const long = "x".repeat(29_850);
+    await say(thread.id, long);
+    expect(sent.at(-1)!.text.endsWith(`\n\n${long}`)).toBe(true);
+    expect(sent.at(-1)!.text).not.toContain("The owner put the files back");
+    expect(quotedLength(sent.at(-1)!.text)).toBeLessThanOrEqual(LIMIT);
+    await say(thread.id, "is the page there?");
+    expect(sent.at(-1)!.text).toMatch(/^The owner put the files back to their state before turn 2/);
+    await say(thread.id, "and now?");
+    expect(sent.at(-1)!.text).not.toMatch(/^The owner put the files back/);
   });
 });

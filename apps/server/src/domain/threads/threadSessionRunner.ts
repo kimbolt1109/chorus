@@ -577,8 +577,7 @@ export class ThreadSessionRunner {
     input: TurnInput,
   ): Promise<void> {
     const { supportsSteer, forgetsBetweenTurns, turnTextLimit } = session.capabilities;
-    const note = owedNote(this.deps.store, thread.id, input);
-    const lead = note === null ? "" : `${note}\n\n`;
+    const { note, lead } = owedNote(this.deps.store, thread.id, input, turnTextLimit);
     const payload = runtime.sessionNeedsHistory
       ? withThreadHandoff(this.deps.store, thread, run.id, input, {
           folder: runtime.sessionCwd,
