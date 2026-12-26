@@ -154,9 +154,12 @@ loads from a separate loopback port that serves only previews, through a single-
 expires after 60 seconds. Any other browser, such as a paired device or a page opened on
 `localhost`, loads it through the main server in a stricter sandbox whose pages never get Chorus's
 origin, and revoking a device ends its preview on the next request. Comments and annotations become
-removable chips on the thread composer and are sent with the next message. A paired device can edit
-files only while **Can edit files** is enabled for it. That setting covers file writes only: a
-paired device otherwise controls Chorus as the host does, so pair only devices you trust.
+removable chips on the thread composer and are sent with the next message. While **Can edit
+files** is off for a paired device, it can read, talk to agents in Plan or Ask mode, use councils
+and turn approvals down. It cannot write files, start anything that runs unattended, open a terminal
+or a preview, change settings, or see webhook secrets. It can still read your projects, and an agent
+in Ask mode follows the allow rules saved in that CLI's own settings. With the setting on, a paired
+device controls Chorus as the host does, so pair only devices you trust.
 
 ## Councils
 
@@ -317,8 +320,8 @@ tick public networks as well as private ones, then Allow. Away from home, use Ta
 devices. **Advanced** holds the host, the port and a switch to turn phone access off. The code is
 single-use and expires after ten minutes. Only the host session can create pairing codes or change a device's
 permissions. A paired device can revoke only itself; the host can revoke any device. Revoke a device
-in the same settings section to end its access. A paired device controls Chorus as the host does,
-apart from those limits and the file-write permission, so pair only devices you trust.
+in the same settings section to end its access. A new device starts with **Can edit files** on,
+and then controls Chorus as the host does apart from those limits, so pair only devices you trust.
 For PWA installation from another device, use an HTTPS origin supported by that browser and set
 `APP_PUBLIC_URL` to the address if Chorus cannot infer it.
 

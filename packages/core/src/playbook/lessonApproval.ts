@@ -35,7 +35,7 @@ const NEEDS_OWNER: readonly RegExp[] = [
   /\b(?:exclude|deselect|filter out|leave out|omit)\w*\b[^.;]{0,40}\b(?:tests?|specs?|suites?)\b/i,
   /\btest\s+(?:selection|pattern|filter|path|name pattern)s?\b|\b(?:targeted|a subset of)\b[^.;]{0,20}\btests?\b/i,
   /\b(?:testPathIgnorePatterns|testMatch|testpaths|collect_ignore)\b|(?:^|\s)-[kt]\s/,
-  /\b(?:whole|full|entire)\s+(?:test\s+)?suite\b/i,
+  /\bsuites?\b/i,
 ];
 
 /** True when a rule may only start after the owner has read it. */
