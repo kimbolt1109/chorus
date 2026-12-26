@@ -129,7 +129,7 @@ function subjectOf(record: ToolCallRecord, facts: ToolCallFacts): ApprovalReques
 }
 
 function detailOf(record: ToolCallRecord, facts: ToolCallFacts): string {
-  if (facts.command !== undefined) return facts.command.slice(0, DETAIL_MAX);
+  if (facts.command !== undefined) return facts.command;
   const paths = locationPaths(record);
   if (paths.length > 0) return paths.join("\n").slice(0, DETAIL_MAX);
   const input = previewOf(facts.input ?? record.rawInput);

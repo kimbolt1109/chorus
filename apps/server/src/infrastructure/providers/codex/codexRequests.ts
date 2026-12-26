@@ -179,7 +179,10 @@ export function mapRequest(
   const changes = item?.type === "file_change" ? item.changes : [];
   const reason = typeof params.reason === "string" ? params.reason : undefined;
   const detail = command
-    ? commandText(params.command ?? params.reason, params.commandActions)
+    ? commandText(
+        params.command ?? (params.commandActions ? null : params.reason),
+        params.commandActions,
+      )
     : changes.map(({ path }) => path).join("\n") || reason || "Apply the requested changes";
   return {
     request: {

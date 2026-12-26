@@ -107,11 +107,11 @@ describe("buildApproval", () => {
     expect(approvalFor(params({ name: "tool_x" })).title).toBe("tool_x");
   });
 
-  it("cuts a very long command", () => {
+  it("shows a very long command in full", () => {
     const approval = approvalFor(
       params({ kind: "execute", rawInput: { command: "x".repeat(5000) } }),
     );
-    expect(approval.detail).toHaveLength(2000);
+    expect(approval.detail).toHaveLength(5000);
   });
 });
 

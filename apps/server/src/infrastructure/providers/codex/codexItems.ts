@@ -1,6 +1,8 @@
 import type { AdapterEvent, ItemStatus, TurnItem } from "@chorus/core";
 import { z } from "zod";
 
+import { unwrapShellCommand } from "@/infrastructure/providers/shellCommand.js";
+
 import { patchChanges } from "./codexPatch.js";
 
 type TextItem = Extract<TurnItem, { type: "assistant_message" | "reasoning" | "todo_list" }>;
@@ -19,11 +21,15 @@ function string(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/**
+ * The whole command. Codex's `actions` are a short form for display that can leave out what
+ * follows a pipe, so they are used only when it sends no command.
+ */
 export function commandText(command: unknown, actions: unknown): string {
+  const text = string(command);
+  if (text) return unwrapShellCommand(text);
   const parsed = z.array(z.object({ command: z.string() })).safeParse(actions);
-  return (
-    parsed.data?.map(({ command }) => command).join("\n") || string(command) || "Codex command"
-  );
+  return parsed.data?.map(({ command }) => command).join("\n") || "Codex command";
 }
 
 export function contentPreview(value: unknown): string | undefined {

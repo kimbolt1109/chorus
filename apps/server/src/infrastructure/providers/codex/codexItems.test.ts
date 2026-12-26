@@ -20,6 +20,23 @@ describe("Codex item conversion", () => {
     ]);
   });
 
+  it("shows the whole command of an item and falls back to its actions without one", () => {
+    const actions = [{ type: "search", command: "rg -l TODO" }];
+    expect(
+      itemSnapshot(
+        {
+          type: "commandExecution",
+          id: "command",
+          command: "/bin/bash -lc 'rg -l TODO | xargs rm'",
+          commandActions: actions,
+        },
+        false,
+      ),
+    ).toMatchObject({ type: "command", command: "rg -l TODO | xargs rm" });
+    expect(commandText(null, actions)).toBe("rg -l TODO");
+    expect(commandText(undefined, undefined)).toBe("Codex command");
+  });
+
   it("projects tool results and ignores unknown item variants", () => {
     expect(
       itemSnapshot(
