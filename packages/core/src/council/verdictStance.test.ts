@@ -137,6 +137,19 @@ describe("an unreadable verdict", () => {
     });
   });
 
+  it.each([
+    ["a field", block('{"passed":false,"score":10,}'), 10],
+    ["a field written as text", block('{"passed":false,"score":"40"}'), 40],
+    ["a fraction", block('{"passed":false,"score":12.5}'), 13],
+    ["more than there is", block('{"passed":false,"score":950}'), 100],
+    ["a line of its own", "This round fails.\n**Score:** 10/100", 10],
+    ["nothing", "This round fails.", null],
+    ["words", block('{"passed":false,"score":"twenty"}'), null],
+    ["the score of another round", "This round fails. In round 1 I gave the score: 95.", null],
+  ])("that fails the round is held with its own score, from %s", (_what, reply, score) => {
+    expect(parse(reply)).toMatchObject({ objections: { score } });
+  });
+
   it("holds nothing for a failure of an earlier round", () => {
     const reply = `Round 1 failed.\n${block('{"passed":true,}')}`;
 

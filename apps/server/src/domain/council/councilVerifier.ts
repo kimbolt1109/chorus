@@ -14,21 +14,42 @@ import { runStructuredCouncilTurn } from "./councilTurns.js";
 import { orderForReader } from "./readerOrder.js";
 import type { RoundContext } from "./roundContext.js";
 
-/** A verdict kept as failed, with everything the replies held against the answers. */
+/**
+ * A verdict kept as failed, with everything the replies held against the answers. One that `first`
+ * already failed keeps the score of that reply: the score of a pass that was not taken would let
+ * the round win over a better one.
+ */
 function asFailed(
   block: CouncilVerificationBlock,
-  ...held: (VerdictObjections | undefined)[]
+  first: VerdictObjections | undefined,
+  own?: VerdictObjections,
 ): CouncilVerificationBlock {
   const named = (check: string) => check.trim().toLowerCase();
+  const held = [first, own];
   const unmet = new Set(held.flatMap((entry) => entry?.unmetChecks ?? []).map(named));
   const fixes = held.flatMap((entry) => entry?.requiredFixes ?? []);
   return {
     ...block,
     passed: false,
+    score: first === undefined ? block.score : (first.score ?? 0),
     checks: block.checks.map((check) =>
       unmet.has(named(check.check)) ? { ...check, met: false } : check,
     ),
     requiredFixes: [...new Set([...fixes, ...block.requiredFixes])],
+  };
+}
+
+const UNREAD_EVIDENCE = "The verifier called it unmet in a reply that could not be read.";
+
+/** The verdict of a reply that failed the round, when no block came to put it in. */
+function failedInWords(held: VerdictObjections): CouncilVerificationBlock {
+  const unmet = held.unmetChecks.filter((check) => check.trim() !== "");
+  return {
+    passed: false,
+    winningLabel: null,
+    score: held.score ?? 0,
+    checks: unmet.map((check) => ({ check, met: false, evidence: UNREAD_EVIDENCE })),
+    requiredFixes: held.requiredFixes,
   };
 }
 
@@ -70,8 +91,8 @@ export async function runVerifierPhase(
     })),
   });
 
-  // A pass the rules refuse is still a verdict. It is kept as a failed one, so that the loop goes
-  // on with what it asked to have fixed and the chair sees it.
+  // A pass the rules refuse is still a verdict, and so is a failure nobody could repair. It is kept
+  // as a failed one, so that the loop goes on with what it asked to have fixed and the chair sees it.
   const kept: { refused?: { rawText: string; block: CouncilVerificationBlock } } = {};
 
   /** Asks for a verdict, in the seat's own session or in a fresh one. */
@@ -118,6 +139,9 @@ export async function runVerifierPhase(
         return { ok: false, error: parsed.error, repairable: !unclear };
       },
     });
+    if (!outcome.ok && held !== undefined) {
+      kept.refused ??= { rawText: held.rawText, block: failedInWords(held.objections) };
+    }
     return { outcome, unclear };
   };
 

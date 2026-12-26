@@ -1,4 +1,4 @@
-import { reduceCouncil } from "@chorus/core";
+import { CouncilSchema, reduceCouncil } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import type { CouncilTurnRequest, CouncilTurnRunner } from "./councilPorts.js";
@@ -64,6 +64,7 @@ async function runFugu(turns: readonly (string | null)[]) {
     verifier: model("v"),
   });
   expect(reduceCouncil(store.listEvents(council.id))).toEqual(council);
+  expect(CouncilSchema.parse(council)).toEqual(council);
   const verdicts = council.verifications.map((entry) => [entry.round, entry.block.passed]);
   return { council, calls, verifierCalls, verdicts };
 }
@@ -103,6 +104,74 @@ describe("a first verdict that fails the round and cannot be read", () => {
       (call) => call.role === "voice" && call.prompt.includes("Neither answer survives a restart."),
     );
     expect(told.map((call) => call.seatId)).toEqual(["seat-voice-a", "seat-voice-b"]);
+  });
+});
+
+describe("a round held as failed", () => {
+  const LOST = "Neither answer survives a restart. I fail this round.";
+  const BETTER = block("verification", {
+    ...PASS,
+    passed: false,
+    score: 30,
+    requiredFixes: ["bound the memory"],
+  });
+
+  it.each([
+    ["its own score", `${LOST}\n${fenced("verification", '{"passed":false,"score":10,}')}`, 10],
+    ["0 when it gave none", LOST, 0],
+  ])(
+    "is scored by the reply that failed it, with %s, not by the repair",
+    async (_what, first, score) => {
+      const { council, verdicts } = await runFugu([first, PASSES, BETTER]);
+
+      expect(verdicts).toEqual([
+        [1, false],
+        [2, false],
+      ]);
+      expect(council.verifications.map((entry) => entry.block.score)).toEqual([score, 30]);
+      expect(council.decision?.round).toBe(2);
+    },
+  );
+
+  it("keeps the first score when the repair passes the round and still asks for a fix", async () => {
+    const half = block("verification", { ...PASS, requiredFixes: ["bound the memory"] });
+
+    const { council } = await runFugu([LOST, half, BETTER]);
+
+    expect(council.verifications[0]?.block).toMatchObject({ passed: false, score: 0 });
+    expect(council.decision?.round).toBe(2);
+  });
+
+  it.each([
+    ["cannot be read", "sorry"],
+    ["fails", null],
+  ])("stays failed when its repair %s, and the next round is told", async (_what, repair) => {
+    const first = `${LOST}\n${fenced("verification", '{"passed":false,"score":10,"checks":[ }')}`;
+
+    const { council, calls, verdicts } = await runFugu([first, repair, PASSES]);
+
+    expect(verdicts).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+    expect(council.verifications[0]).toMatchObject({
+      rawText: first,
+      block: { passed: false, winningLabel: null, score: 10, checks: [], requiredFixes: [LOST] },
+    });
+    const told = calls.filter((call) => call.role === "voice" && call.prompt.includes(LOST));
+    expect(told).toHaveLength(2);
+  });
+
+  it("names the checks its reply called unmet when there is no repair", async () => {
+    const unmet = { check: CHECKS[1], met: false, evidence: "grows" };
+    const first = fenced("verification", `${JSON.stringify({ checks: [unmet] }).slice(0, -1)},}`);
+
+    const { council } = await runFugu([first, "sorry", PASSES]);
+
+    expect(council.verifications[0]?.block).toMatchObject({
+      passed: false,
+      checks: [{ check: CHECKS[1], met: false }],
+    });
   });
 });
 
