@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
 
 import { ConflictError, type TeamRun } from "@chorus/core";
 
@@ -31,8 +29,8 @@ export interface HelperTurnsDeps {
   git: WorkspaceGit;
   /** Kept on the run, so that a restart still knows. Omitted, it lasts as long as the process. */
   starts?: TurnStarts;
-  /** The integration folder Uriel made for a run; nothing else is ever reset. */
-  integrationPath: (runId: string) => string;
+  /** Whether a folder is the integration folder Uriel made for a run; nothing else is ever reset. */
+  isOwnFolder: (runId: string, path: string) => boolean;
   /** The folder of the run's integration branch, made again if it is gone. */
   ensureFolder: (run: TeamRun, projectPath: string) => Promise<string>;
   onNotice?: (runId: string, text: string) => void;
@@ -71,12 +69,11 @@ export class HelperTurns {
     const from = this.starts.get(run.id);
     if (from === null || run.integrationBranch === null) return;
     const { git } = this.deps;
-    const own = await comparable(this.deps.integrationPath(run.id));
-    const cwd = await this.folder(run, projectPath, own);
+    const cwd = await this.folder(run, projectPath);
     const changed =
       (await git.headCommit(cwd)) !== from || (await git.status(cwd)).files.length > 0;
     if (changed) {
-      if ((await comparable(cwd)) !== own || git.resetWorktreeClean === undefined) {
+      if (!this.deps.isOwnFolder(run.id, cwd) || git.resetWorktreeClean === undefined) {
         throw new ConflictError(
           `A change by a helper was never examined and is still in ${cwd}, which Uriel does not reset`,
         );
@@ -93,11 +90,12 @@ export class HelperTurns {
   }
 
   /** By path first: the helper may have left the folder on another branch. */
-  private async folder(run: TeamRun, projectPath: string, own: string): Promise<string> {
-    for (const worktree of await this.deps.git.listWorktrees(projectPath)) {
-      if ((await comparable(worktree.path)) === own) return worktree.path;
-    }
-    return this.deps.ensureFolder(run, projectPath);
+  private async folder(run: TeamRun, projectPath: string): Promise<string> {
+    const listed = await this.deps.git.listWorktrees(projectPath);
+    const own = listed.find(
+      ({ path, missing }) => missing !== true && this.deps.isOwnFolder(run.id, path),
+    );
+    return own?.path ?? this.deps.ensureFolder(run, projectPath);
   }
 }
 
@@ -110,11 +108,4 @@ function inMemory(): TurnStarts {
       else starts.set(runId, from);
     },
   };
-}
-
-/** A path written one way, links followed, so that one folder is known by one name. */
-async function comparable(path: string): Promise<string> {
-  const real = await realpath(path).catch(() => resolve(path));
-  const slashed = resolve(real).replace(/\\/g, "/");
-  return process.platform === "win32" ? slashed.toLowerCase() : slashed;
 }

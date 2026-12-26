@@ -326,9 +326,10 @@ describe("TeamIntegration", () => {
   });
 
   it("pushes and opens a pull request when finishRun action is pull_request", async () => {
+    const folder = join("/wt", "team-pr-1", "integration");
     const git = {
       listWorktrees: vi.fn(async () => [
-        { path: "/wt/int", branch: "chorus/team/pr-1", head: "abc123" },
+        { path: folder, branch: "chorus/team/pr-1", head: "abc123" },
       ]),
       push: vi.fn(async () => undefined),
       removeWorktree: vi.fn(async () => undefined),
@@ -363,8 +364,8 @@ describe("TeamIntegration", () => {
 
     const result = await integration.finishRun(run, "/repo", "pull_request");
     expect(result).toEqual({ commit: "abc123", url: "https://github.com/org/repo/pull/42" });
-    expect(git.push).toHaveBeenCalledWith("/wt/int");
-    expect(git.openPullRequest).toHaveBeenCalledWith("/wt/int", {
+    expect(git.push).toHaveBeenCalledWith(folder);
+    expect(git.openPullRequest).toHaveBeenCalledWith(folder, {
       title: "Ship the feature",
       body: "All tasks shipped cleanly.",
       draft: false,

@@ -1,5 +1,3 @@
-import { join, resolve } from "node:path";
-
 import {
   ConflictError,
   workerPreferences,
@@ -16,9 +14,9 @@ import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldT
 import { HelperTurns, type TurnStarts } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
 import { IntegrationCheck } from "./integrationCheck.js";
+import { IntegrationFolder } from "./integrationFolder.js";
 import { mergeIntoProject } from "./mergeIntoProject.js";
 import { ProjectQueue } from "./projectQueue.js";
-import { restoreFolder } from "./taskFolders.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
@@ -47,13 +45,13 @@ type FinishAction = "merge" | "pull_request" | "keep_branch";
 const DEFAULT_MAX_FIXER_ATTEMPTS = 2;
 
 /**
- * Owns the integration worktree for each team run: merges task branches (with conflict resolution),
+ * Works in the integration folder of each team run: merges task branches (with conflict resolution),
  * runs post-merge check commands (with fixer retries), and finalizes the branch into main or a PR.
  */
 export class TeamIntegration {
   private readonly maxFixerAttempts: number;
   private readonly logger: Logger;
-  private readonly pendingWorktrees = new Map<string, Promise<string>>();
+  private readonly folder: IntegrationFolder;
   private readonly finishes = new ProjectQueue();
   private readonly checked: IntegrationCheck;
   private readonly turns: HelperTurns;
@@ -61,63 +59,48 @@ export class TeamIntegration {
   constructor(private readonly deps: TeamIntegrationDeps) {
     this.maxFixerAttempts = deps.maxFixerAttempts ?? DEFAULT_MAX_FIXER_ATTEMPTS;
     this.logger = deps.logger ?? getLogger("teams.integration");
+    this.folder = new IntegrationFolder({ ...deps, logger: this.logger });
     this.checked = new IntegrationCheck({ ...deps, logger: this.logger });
     this.turns = new HelperTurns({
       ...deps,
       starts: deps.turnStarts,
-      integrationPath: (runId) => this.integrationPath(runId),
-      ensureFolder: (run, projectPath) => this.ensureIntegrationWorktree(run, projectPath),
+      isOwnFolder: (runId, path) => this.folder.isOwn(runId, path),
+      ensureFolder: (run, projectPath) => this.folder.ensure(run, projectPath),
     });
   }
 
   integrationPath(runId: string): string {
-    return join(this.deps.worktreesDir, `team-${runId}`, "integration");
+    return this.folder.defaultPath(runId);
   }
 
-  async ensureIntegrationWorktree(run: TeamRun, projectPath: string): Promise<string> {
-    const inFlight = this.pendingWorktrees.get(run.id);
-    if (inFlight !== undefined) return inFlight;
-
-    const task = this.doEnsureIntegrationWorktree(run, projectPath).finally(() => {
-      if (this.pendingWorktrees.get(run.id) === task) {
-        this.pendingWorktrees.delete(run.id);
-      }
-    });
-    this.pendingWorktrees.set(run.id, task);
-    return task;
+  /** Whether `path` is the integration folder Uriel made for a run, and nobody else's. */
+  isIntegrationFolder(runId: string, path: string): boolean {
+    return this.folder.isOwn(runId, path);
   }
 
-  /** The run's integration folder, or null when it has none now. */
-  async existingWorktree(run: TeamRun, projectPath: string): Promise<string | null> {
-    const existing = await this.deps.git.listWorktrees(projectPath);
-    const expected = normalizeComparePath(this.integrationPath(run.id));
-    const match = existing.find(
-      (wt) =>
-        (run.integrationBranch !== null && wt.branch === run.integrationBranch) ||
-        normalizeComparePath(wt.path) === expected,
-    );
-    return match?.path ?? null;
+  ensureIntegrationWorktree(run: TeamRun, projectPath: string): Promise<string> {
+    return this.folder.ensure(run, projectPath);
   }
 
-  async removeIntegrationWorktree(run: TeamRun, projectPath: string): Promise<void> {
-    try {
-      const path = await this.existingWorktree(run, projectPath);
-      if (path !== null) await this.deps.git.removeWorktree(projectPath, path);
-    } catch (error) {
-      this.logger.warn("failed to remove integration worktree", {
-        runId: run.id,
-        projectPath,
-        error,
-      });
-    }
+  /** The run's integration folder, or null when it has none on the disk now. */
+  existingWorktree(run: TeamRun, projectPath: string): Promise<string | null> {
+    return this.folder.existing(run, projectPath);
+  }
+
+  removeIntegrationWorktree(run: TeamRun, projectPath: string): Promise<void> {
+    return this.folder.remove(run, projectPath);
+  }
+
+  /** Throws, saying where, when the owner has the run's branch checked out in a folder of theirs. */
+  assertBranchFree(run: TeamRun, projectPath: string): Promise<void> {
+    return this.folder.assertBranchFree(run, projectPath);
   }
 
   async abortDanglingMerge(run: TeamRun, projectPath: string): Promise<void> {
     if (run.integrationBranch === null) return;
     await this.turns.discard(run, projectPath);
-    const existing = await this.deps.git.listWorktrees(projectPath);
-    const match = existing.find((wt) => wt.branch === run.integrationBranch);
-    if (match !== undefined) await this.safeAbortMerge(match.path);
+    const path = await this.folder.existing(run, projectPath);
+    if (path !== null) await this.safeAbortMerge(path);
   }
 
   async mergeTaskBranch(
@@ -274,24 +257,6 @@ export class TeamIntegration {
     return { commit, url: pr.url };
   }
 
-  private async doEnsureIntegrationWorktree(run: TeamRun, projectPath: string): Promise<string> {
-    if (run.baseRef === null || run.integrationBranch === null) {
-      throw new ConflictError(`Team run "${run.id}" has no baseRef or integrationBranch`);
-    }
-    const existing = await this.deps.git.listWorktrees(projectPath);
-    const branch = run.integrationBranch;
-    const match = existing.find((wt) => wt.branch === branch);
-    if (match !== undefined && match.missing !== true) return match.path;
-    const path = match?.path ?? this.integrationPath(run.id);
-    // A resumed run has its branch, with all that was merged, but no folder any more.
-    if (match !== undefined || (await this.deps.git.isAncestor(projectPath, run.baseRef, branch))) {
-      await restoreFolder(this.deps.git, projectPath, { path, branch });
-    } else {
-      await this.deps.git.createWorktree(projectPath, { path, branch, baseRef: run.baseRef });
-    }
-    return path;
-  }
-
   private async resolveConflict(input: {
     run: TeamRun;
     project: Project;
@@ -418,11 +383,6 @@ export class TeamIntegration {
 function integrationCommand(run: TeamRun, project: Project): string | null {
   const command = (run.options.checkCommand ?? project.checkCommand ?? "").trim();
   return command === "" ? null : command;
-}
-
-function normalizeComparePath(filePath: string): string {
-  const normalized = resolve(filePath).replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 function oneLine(text: string, maxLength: number): string {

@@ -322,19 +322,19 @@ export async function cleanupAllRunWorktrees(input: {
   unsaved?: "copy" | "keep";
   logger: Logger;
 }): Promise<void> {
-  const integrationKey = comparePathKey(input.integration.integrationPath(input.run.id));
+  const isIntegration = (path: string) => input.integration.isIntegrationFolder(input.run.id, path);
   const workerPaths = new Set<string>();
   for (const thread of input.store.listThreads({
     projectId: input.run.projectId,
     includeArchived: true,
   })) {
     if (thread.team?.runId !== input.run.id || thread.worktree === null) continue;
-    if (comparePathKey(thread.worktree.path) === integrationKey) continue;
+    if (isIntegration(thread.worktree.path)) continue;
     workerPaths.add(thread.worktree.path);
   }
   for (const task of input.store.listTeamTasks(input.run.id)) {
     const wt = task.pipeline?.worktreePath;
-    if (wt == null || comparePathKey(wt) === integrationKey) continue;
+    if (wt == null || isIntegration(wt)) continue;
     workerPaths.add(wt);
   }
   await removeTaskFolders(input, input.run.id, input.projectPath, workerPaths, input.unsaved);

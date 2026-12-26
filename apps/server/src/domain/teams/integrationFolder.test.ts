@@ -1,0 +1,117 @@
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { ConflictError } from "@chorus/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Logger } from "@/lib/logger.js";
+import { aTeamRun } from "@tests/support/entities.js";
+import {
+  createRepo,
+  createTempDir,
+  createWorkspaceForTests,
+  removeTempDirs,
+  repoAt,
+} from "@tests/support/gitRepo.js";
+
+import { IntegrationFolder } from "./integrationFolder.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+afterEach(removeTempDirs);
+
+const BRANCH = "chorus/team/run-1";
+
+function project() {
+  const repo = createRepo();
+  const worktreesDir = createTempDir("chorus wt ");
+  const git = createWorkspaceForTests();
+  const logger = { warn: vi.fn() } as unknown as Logger;
+  const folder = new IntegrationFolder({ git, worktreesDir, logger });
+  const baseRef = repo.git("rev-parse", "HEAD");
+  const run = aTeamRun({ id: "run-1", baseRef, integrationBranch: BRANCH });
+  const branchIn = (path: string) => repo.gitIn(path, "branch", "--show-current");
+  return { repo, worktreesDir, git, folder, run, branchIn };
+}
+
+describe("the integration folder of a run", () => {
+  it("is made once on the run's branch, however many ask at once", async () => {
+    const { repo, folder, run, branchIn } = project();
+
+    const [first, second] = await Promise.all([
+      folder.ensure(run, repo.dir),
+      folder.ensure(run, repo.dir),
+    ]);
+
+    expect(first).toBe(folder.defaultPath("run-1"));
+    expect(second).toBe(first);
+    expect(await folder.ensure(run, repo.dir)).toBe(first);
+    expect(await folder.existing(run, repo.dir)).toBe(first);
+    expect(branchIn(first)).toBe(BRANCH);
+  });
+
+  it("is never a folder of the owner's that has the run's branch checked out", async () => {
+    const { repo, folder, run, branchIn } = project();
+    const owners = join(createTempDir("owner "), "look");
+    repo.git("worktree", "add", "--quiet", "-b", BRANCH, owners);
+
+    expect(await folder.existing(run, repo.dir)).toBeNull();
+    await folder.remove(run, repo.dir);
+    await expect(folder.assertBranchFree(run, repo.dir)).rejects.toThrow(ConflictError);
+    await expect(folder.ensure(run, repo.dir)).rejects.toThrow(`is checked out in ${owners}`);
+    expect(branchIn(owners)).toBe(BRANCH);
+
+    repo.gitIn(owners, "switch", "--quiet", "--detach");
+    await expect(folder.assertBranchFree(run, repo.dir)).resolves.toBeUndefined();
+    expect(await folder.ensure(run, repo.dir)).toBe(folder.defaultPath("run-1"));
+  });
+
+  it("is made beside what git could not delete of the last one, and is found there", async () => {
+    const { repo, folder, run, branchIn } = project();
+    const left = repoAt(folder.defaultPath("run-1"));
+    left.write("node_modules/tool.lock", "in use\n");
+
+    const path = await folder.ensure(run, repo.dir);
+
+    expect(path).not.toBe(left.dir);
+    expect(branchIn(path)).toBe(BRANCH);
+    expect(await folder.existing(run, repo.dir)).toBe(path);
+    expect(await folder.ensure(run, repo.dir)).toBe(path);
+    await folder.remove(run, repo.dir);
+    expect(existsSync(path)).toBe(false);
+    expect(left.exists("node_modules/tool.lock")).toBe(true);
+  });
+
+  it("is made again from its branch when somebody deleted it", async () => {
+    const { repo, folder, run } = project();
+    const path = await folder.ensure(run, repo.dir);
+    repoAt(path).write("merged.txt", "merged\n");
+    const tip = repoAt(path).commit("a task");
+    rmSync(path, { recursive: true, force: true });
+
+    expect(await folder.existing(run, repo.dir)).toBeNull();
+    expect(await folder.ensure(run, repo.dir)).toBe(path);
+
+    expect(repo.gitIn(path, "rev-parse", "HEAD")).toBe(tip);
+  });
+
+  it("is made although the owner deleted a folder that had its branch", async () => {
+    const { repo, folder, run, branchIn } = project();
+    const owners = join(createTempDir("owner "), "look");
+    repo.git("worktree", "add", "--quiet", "-b", BRANCH, owners);
+    rmSync(owners, { recursive: true, force: true });
+
+    expect(branchIn(await folder.ensure(run, repo.dir))).toBe(BRANCH);
+  });
+
+  it("is told apart from a task's folder and from another run's", () => {
+    const { folder, worktreesDir } = project();
+    const inRun = (name: string) => join(worktreesDir, "team-run-1", name);
+
+    expect(folder.isOwn("run-1", inRun("integration"))).toBe(true);
+    expect(folder.isOwn("run-1", inRun("integration.0ab1c2d3"))).toBe(true);
+    // The folder of a task whose id is "integration".
+    expect(folder.isOwn("run-1", inRun("integration-a1-0ab1c2d3"))).toBe(false);
+    expect(folder.isOwn("run-2", inRun("integration"))).toBe(false);
+  });
+});

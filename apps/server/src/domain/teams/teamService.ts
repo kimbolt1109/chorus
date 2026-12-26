@@ -338,10 +338,12 @@ export class TeamService implements TeamServicePort {
     if (run.status !== "failed") {
       throw new ConflictError("This run has not failed, so there is nothing to resume");
     }
+    const project = this.deps.store.getProject(run.projectId);
     this.runLocks.set(run.id, "resuming");
     try {
       // The driver that failed may still be looking after its folders.
       await this.stopDriver(run.id);
+      if (project !== null) await this.integration.assertBranchFree(run, project.path);
     } finally {
       this.runLocks.delete(run.id);
     }
