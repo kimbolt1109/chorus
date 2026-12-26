@@ -11,6 +11,7 @@ import {
   type Run,
   type Thread,
   type TurnInput,
+  type TurnItem,
 } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -26,7 +27,10 @@ import type { Logger } from "@/lib/logger.js";
 import { startsLean } from "./leanSession.js";
 import { applyModeSetWhileOpening } from "./openedSessionMode.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
+import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
+import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
+import { forkableParentSession } from "./threadFork.js";
 import { withThreadHandoff } from "./threadHandoff.js";
 import type { TeamTurnOptions, TeamTurnOutcome } from "./threadPorts.js";
 import type { ThreadQueueStore } from "./threadQueueStore.js";
@@ -445,7 +449,8 @@ export class ThreadSessionRunner {
     }
     const forkSource =
       start === "resume"
-        ? (runtime.pendingForkNativeSessionId ?? this.inferPendingFork(thread, run))
+        ? (runtime.pendingForkNativeSessionId ??
+          forkableParentSession(this.deps.store, thread, run))
         : null;
 
     let resume: OpenSessionOptions["resume"];
@@ -487,7 +492,7 @@ export class ThreadSessionRunner {
       if (resume === undefined || classifyRuntimeFailure(error, "").code !== LOST_SESSION) {
         throw error;
       }
-      this.forgetSession(runtime, thread, active);
+      this.forgetSession(runtime, thread, run, active);
       const gone = { ...thread, nativeSessionId: null };
       return this.openFreshSession(runtime, gone, run, cwd, active, teamOptions, "replay");
     }
@@ -509,6 +514,13 @@ export class ThreadSessionRunner {
       if (nativeId !== thread.nativeSessionId) {
         this.deps.queueStore.persistNativeSessionId(thread.id, nativeId);
       }
+    }
+
+    if (
+      runtime.sessionNeedsHistory &&
+      pastConversation(this.deps.store, thread, run.ordinal).parentMissing
+    ) {
+      this.addNotice(runtime, thread, active, forkParentMissingNotice(run.id));
     }
 
     runtime.eventsTask = this.consumeEvents(runtime, session, thread.profileId);
@@ -646,7 +658,7 @@ export class ThreadSessionRunner {
       await opening;
       const thread = this.deps.store.getThread(runtime.threadId);
       if (thread === null || active.settled || runtime.active !== active) return;
-      this.forgetSession(runtime, thread, active);
+      this.forgetSession(runtime, thread, run, active);
       active.started = false;
       active.openAbort = new AbortController();
       const gone = { ...thread, nativeSessionId: null };
@@ -666,19 +678,28 @@ export class ThreadSessionRunner {
   }
 
   /** Drops a session ID the CLI no longer has and says so in the thread. */
-  private forgetSession(runtime: ThreadRuntime, thread: Thread, active: ActiveTurn): void {
+  private forgetSession(
+    runtime: ThreadRuntime,
+    thread: Thread,
+    run: Run,
+    active: ActiveTurn,
+  ): void {
     this.deps.queueStore.persistNativeSessionId(thread.id, null);
     runtime.pendingForkNativeSessionId = null;
-    const told = thread.team === null ? " with the conversation so far" : "";
+    const { inherited, own } = pastConversation(this.deps.store, thread, run.ordinal);
+    const told = thread.team === null && inherited.length + own.length > 0;
+    this.addNotice(runtime, thread, active, lostSessionNotice(run.id, told));
+  }
+
+  private addNotice(
+    runtime: ThreadRuntime,
+    thread: Thread,
+    active: ActiveTurn,
+    item: TurnItem,
+  ): void {
     applyAdapterEvent(this.eventContext(runtime, thread.profileId), active, {
       type: "item.updated",
-      item: {
-        id: `lost-session-${active.runId}`,
-        type: "notice",
-        status: "completed",
-        level: "warning",
-        text: `The earlier session could not be resumed, so a new one was started${told}.`,
-      },
+      item,
     });
   }
 
@@ -703,20 +724,6 @@ export class ThreadSessionRunner {
 
   private shouldCancel(runtime: ThreadRuntime, active: ActiveTurn): boolean {
     return active.cancellingStartup || runtime.deleted || this.deps.isShuttingDown();
-  }
-
-  private inferPendingFork(thread: Thread, run: Run): string | null {
-    if (
-      thread.scratch ||
-      thread.nativeSessionId !== null ||
-      thread.parent?.kind !== "fork" ||
-      run.ordinal !== 1
-    ) {
-      return null;
-    }
-    const parent = this.deps.store.getThread(thread.parent.threadId);
-    if (parent === null || parent.scratch) return null;
-    return parent.profileId === thread.profileId ? parent.nativeSessionId : null;
   }
 
   private eventContext(runtime: ThreadRuntime, sessionProfileId: string): TurnEventContext {

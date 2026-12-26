@@ -3,11 +3,13 @@ import type { Run, Thread, TurnInput } from "@chorus/core";
 import type { Store } from "@/domain/persistence/store.js";
 
 import { fitMessages, type HandoffMessage } from "./handoffMessages.js";
-import { listAllRunsAscending } from "./threadRecovery.js";
+import { pastConversation } from "./pastConversation.js";
 
 /** Replies are read from this many of the newest turns only, so a long thread stays cheap. */
 const REPLY_RUN_LIMIT = 20;
 const FAILURE_REASON_LIMIT = 300;
+const INHERITED_ELSEWHERE =
+  "The turns before this thread was forked ran in another folder: the files of those turns are not in this folder.";
 
 function repliesByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
   const replies = new Map<string, string[]>();
@@ -20,11 +22,10 @@ function repliesByRun(store: Pick<Store, "listItems">, runs: readonly Run[]) {
   return replies;
 }
 
-const isOver = (status: Run["status"]) => status === "interrupted" || status === "failed";
-
 /** How a turn ended, for one that did not run to its end. */
 function endingOf({ status, failure }: Run): string | undefined {
   if (status === "completed") return undefined;
+  if (status === "running" || status === "waiting") return "This turn had not finished yet.";
   const reason = failure?.message.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "";
   const how =
     reason === ""
@@ -60,27 +61,28 @@ function messagesOf(
 
 /** Gives a fresh provider session the conversation so far: visible user and assistant text only. */
 export function withThreadHandoff(
-  store: Pick<Store, "listRuns" | "listItems">,
+  store: Pick<Store, "getThread" | "listRuns" | "listItems">,
   thread: Thread,
   beforeOrdinal: number,
   input: TurnInput,
 ): TurnInput {
-  const settled = listAllRunsAscending(store, thread.id).filter(
-    ({ ordinal, status, startedAt }) =>
-      ordinal < beforeOrdinal && (status === "completed" || (startedAt !== null && isOver(status))),
-  );
+  const { inherited, own, inheritedElsewhere } = pastConversation(store, thread, beforeOrdinal);
+  const settled = [...inherited, ...own];
   const recent = settled.slice(-REPLY_RUN_LIMIT);
   const replies = repliesByRun(store, recent);
   const messages = messagesOf(settled, replies);
   const transcript = fitMessages(messages);
   if (transcript.length === 0) return input;
   const partial = transcript.length < messages.length || recent.length < settled.length;
+  const about = [
+    "Messages from this Chorus thread are provided as JSON for context, oldest first.",
+    ...(inheritedElsewhere ? [INHERITED_ELSEWHERE] : []),
+    ...(partial ? ["Some messages are left out."] : []),
+  ];
   return {
     ...input,
     text: [
-      `Messages from this Chorus thread are provided as JSON for context, oldest first.${
-        partial ? " Some messages are left out." : ""
-      }`,
+      about.join(" "),
       `[${transcript.join(",\n")}]`,
       "Current user message follows.",
       input.text,

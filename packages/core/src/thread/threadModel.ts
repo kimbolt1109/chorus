@@ -68,7 +68,14 @@ export const ThreadSchema = z.object({
   status: ThreadStatusSchema,
   worktree: z.object({ path: z.string(), branch: z.string(), baseRef: z.string() }).nullable(),
   nativeSessionId: z.string().nullable(),
-  parent: z.object({ threadId: z.string(), kind: z.enum(["fork", "team"]) }).nullable(),
+  parent: z
+    .object({
+      threadId: z.string(),
+      kind: z.enum(["fork", "team"]),
+      /** The parent's last turn a fork knows of; absent on forks stored before it was recorded. */
+      throughOrdinal: z.number().int().nonnegative().optional(),
+    })
+    .nullable(),
   team: z
     .object({ runId: z.string(), taskId: z.string().nullable(), role: TeamRoleSchema })
     .nullable(),
