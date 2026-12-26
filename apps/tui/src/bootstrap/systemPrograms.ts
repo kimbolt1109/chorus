@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { win32 } from "node:path";
 
 /*
@@ -24,6 +24,19 @@ export function systemProgram(name: keyof typeof PROGRAMS, env: NodeJS.ProcessEn
   return win32.join(readVariable(env, "SYSTEMROOT") ?? "C:\\Windows", "System32", PROGRAMS[name]);
 }
 
+/**
+ * Whether a program is there. An app from the Microsoft Store is started through an alias file:
+ * Windows runs it, but refuses to say what it points to, so `existsSync` calls it missing.
+ */
+export function isInstalled(path: string, stat: (path: string) => unknown = statSync): boolean {
+  try {
+    stat(path);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EACCES";
+  }
+}
+
 export interface FindProgramDeps {
   readonly platform?: NodeJS.Platform;
   readonly exists?: (path: string) => boolean;
@@ -39,7 +52,7 @@ export function findProgram(
   env: NodeJS.ProcessEnv,
   deps: FindProgramDeps = {},
 ): string | null {
-  const exists = deps.exists ?? existsSync;
+  const exists = deps.exists ?? isInstalled;
   if ((deps.platform ?? process.platform) !== "win32" || /[\\/]/.test(command)) return command;
   const endings = (readVariable(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";");
   const names = endings.some((ending) => ending !== "" && command.toLowerCase().endsWith(ending))

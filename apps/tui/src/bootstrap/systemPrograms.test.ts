@@ -1,7 +1,7 @@
 import { win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { findProgram, systemProgram } from "./systemPrograms.js";
+import { findProgram, isInstalled, systemProgram } from "./systemPrograms.js";
 
 describe("systemProgram", () => {
   it("names the program by its full path, whatever the case of the variable", () => {
@@ -47,5 +47,25 @@ describe("findProgram", () => {
   it("leaves a program named with its folder, and every name outside Windows, as they are", () => {
     expect(findProgram("D:\\my tools\\ed.exe", env, on())).toBe("D:\\my tools\\ed.exe");
     expect(findProgram("vi", {}, { platform: "linux", exists: () => false })).toBe("vi");
+  });
+});
+
+describe("isInstalled", () => {
+  const refusing = (code: string) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+
+  it("sees a file that is there", () => {
+    expect(isInstalled(process.execPath)).toBe(true);
+    expect(isInstalled(`${process.execPath}.missing`)).toBe(false);
+  });
+
+  it("counts an app from the Microsoft Store, which Windows starts but Node may not look into", () => {
+    const alias = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\codex.exe";
+    expect(isInstalled(alias, refusing("EACCES"))).toBe(true);
+  });
+
+  it("does not count a link whose program is gone", () => {
+    expect(isInstalled("C:\\npm\\codex.exe", refusing("ENOENT"))).toBe(false);
   });
 });
