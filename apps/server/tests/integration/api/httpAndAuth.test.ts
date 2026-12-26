@@ -97,6 +97,63 @@ describe("HTTP API, pairing, attachments, and static web serving", () => {
     expect(limited.headers.get("retry-after")).toBeTruthy();
   });
 
+  it.each([
+    ["shot.png", "image/png", "inline"],
+    ["photo.jpg", "image/jpeg", "inline"],
+    ["drawing.svg", "image/svg+xml", "attachment"],
+    ["page.html", "text/html", "attachment"],
+    ["paper.pdf", "application/pdf", "attachment"],
+    ["notes.txt", "text/plain", "attachment"],
+    ["화면 캡처.png", "image/png", "inline"],
+    ["it's (1).png", "image/png", "inline"],
+  ])("serves %s so that nothing in it can run as a page", async (name, mimeType, disposition) => {
+    harness = await startApiTestHarness();
+    const authorization = `Bearer ${harness.sessionToken}`;
+    const upload = await fetch(`${harness.baseUrl}/api/attachments`, {
+      method: "POST",
+      headers: {
+        authorization,
+        "content-type": mimeType,
+        "x-filename": encodeURIComponent(name),
+      },
+      body: "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+    });
+    const { id } = (await upload.json()) as { id: string };
+
+    const download = await fetch(`${harness.baseUrl}/api/attachments/${id}`, {
+      headers: { authorization },
+    });
+
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-type")).toBe(mimeType);
+    expect(download.headers.get("content-security-policy")).toBe(
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    );
+    expect(download.headers.get("x-content-type-options")).toBe("nosniff");
+    const [shown, ...parameters] = (download.headers.get("content-disposition") ?? "").split("; ");
+    expect(shown).toBe(disposition);
+    const encoded = parameters.find((entry) => entry.startsWith("filename*=UTF-8''")) ?? "";
+    expect(encoded.slice("filename*=UTF-8''".length)).toMatch(/^[\w%.~-]+$/);
+    expect(decodeURIComponent(encoded.slice("filename*=UTF-8''".length))).toBe(name);
+  });
+
+  it("still serves a file whose name was cut in the middle of an emoji", async () => {
+    harness = await startApiTestHarness();
+    const authorization = `Bearer ${harness.sessionToken}`;
+    const upload = await fetch(`${harness.baseUrl}/api/attachments`, {
+      method: "POST",
+      headers: { authorization, "content-type": "application/json" },
+      body: JSON.stringify({ name: "a\ud83d", mimeType: "text/plain", base64: "aGk=" }),
+    });
+    const { id } = (await upload.json()) as { id: string };
+
+    const download = await fetch(`${harness.baseUrl}/api/attachments/${id}`, {
+      headers: { authorization },
+    });
+
+    expect(await download.text()).toBe("hi");
+  });
+
   it("uploads and downloads attachments (raw binary and JSON base64) with auth and security headers", async () => {
     harness = await startApiTestHarness({ maxAttachmentBytes: 1024 });
 

@@ -18,6 +18,14 @@ import { toWireError } from "./rpcRouter.js";
 const ATTACHMENTS_PREFIX = "/api/attachments/";
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
 
+/**
+ * The address of a thumbnail holds the caller's token, so an uploaded file opened as a page must not
+ * run a script: a sandbox without permissions, and nothing loaded from anywhere.
+ */
+const ATTACHMENT_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+/** Pictures that hold no script. SVG is a document, so it is offered as a download like any file. */
+const RASTER_IMAGE = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/i;
+
 const JsonAttachmentSchema = z.object({
   name: z.string().min(1),
   mimeType: z.string().min(1),
@@ -122,7 +130,8 @@ async function handleDownload(
     "content-type": stored.mimeType,
     "content-length": String(stored.bytes.byteLength),
     "x-content-type-options": "nosniff",
-    "content-disposition": `inline; filename="${safeHeaderFilename(stored.name)}"`,
+    "content-security-policy": ATTACHMENT_POLICY,
+    "content-disposition": contentDisposition(stored),
     "cache-control": "private, max-age=3600",
   });
   res.end(stored.bytes);
@@ -186,7 +195,14 @@ function decodeFilenameHeader(header: string | string[] | undefined): string {
   }
 }
 
-function safeHeaderFilename(name: string): string {
-  const cleaned = name.replace(/["\\\r\n]/g, "_").trim();
-  return cleaned.length > 0 ? cleaned : "attachment";
+/** A header holds only Latin letters, so any other name travels percent-encoded (RFC 6266). */
+function contentDisposition(stored: { name: string; mimeType: string }): string {
+  const shown = RASTER_IMAGE.test(stored.mimeType) ? "inline" : "attachment";
+  const plain = stored.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  // Through UTF-8 and back: a name cut in the middle of an emoji cannot be percent-encoded.
+  const encoded = encodeURIComponent(Buffer.from(stored.name).toString()).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${shown}; filename="${plain}"; filename*=UTF-8''${encoded}`;
 }
