@@ -20,7 +20,7 @@ import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { wireObject, wireString } from "@/infrastructure/providers/claude/claudeWire.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
-import { fakeCliCommand, loadTranscript } from "@tests/support/transcript.js";
+import { fakeCliCommand, loadTranscript, withCwd } from "@tests/support/transcript.js";
 
 export const STREAM_ARGS = [
   "-p",
@@ -135,14 +135,13 @@ export function replay(
     }
     const launched = spawnCli({ ...options, ...fakeCliCommand(path) });
     processes.push(launched);
-    if (name !== "malformed-line" && settings.beforeWrite === undefined) return launched;
     return {
       pid: launched.pid,
       exited: launched.exited,
       // The shared replayer JSON-encodes its records. This fixture uses a string for the raw line.
       lines: (async function* () {
         for await (const line of launched.lines)
-          yield line === '"{invalid JSON"' ? "{invalid JSON" : line;
+          yield line === '"{invalid JSON"' ? "{invalid JSON" : withCwd(line, directory);
       })(),
       write: (line) => {
         settings.beforeWrite?.(line);

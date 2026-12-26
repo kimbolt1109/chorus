@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -52,6 +54,19 @@ describe("Codex app-server replay", () => {
     expect(new Set(messages.map(({ id }) => id)).size).toBe(1);
     expect(items(seen).some((item) => item.type === "user_message")).toBe(false);
     assertContract(seen, 1);
+    await run.assertExit([0]);
+  });
+
+  it("titles a viewed image with its path inside the session's folder", async () => {
+    const run = replay("view-image");
+    const session = await run.open();
+    const events = watch(session);
+    await start(session);
+    await events.until("turn.terminal");
+    await session.close();
+    expect(items(await events.done)).toContainEqual(
+      expect.objectContaining({ type: "tool_call", title: join("docs", "shot.png") }),
+    );
     await run.assertExit([0]);
   });
 

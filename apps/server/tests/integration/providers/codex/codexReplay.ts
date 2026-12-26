@@ -19,7 +19,7 @@ import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapte
 import type { CodexTimeouts } from "@/infrastructure/providers/codex/codexSession.js";
 import { nodeScript } from "@tests/support/nodeScript.js";
 import { collectEvents, sessionContractViolations } from "@tests/support/sessionContract.js";
-import { fakeCliCommand } from "@tests/support/transcript.js";
+import { fakeCliCommand, withCwd } from "@tests/support/transcript.js";
 
 export const CWD = fileURLToPath(new URL(".", import.meta.url));
 export const DEFAULT_CWD = dirname(process.execPath);
@@ -138,12 +138,6 @@ export function replay(
       started.push(child);
       if (launch.role === "session") spawned?.();
       const gate = launch.role === "session" ? beforeInbound : undefined;
-      if (
-        launch.fixture !== "08-garbage-and-deletion" &&
-        launch.configReadCwd === undefined &&
-        gate === undefined
-      )
-        return child;
       return {
         pid: child.pid,
         exited: child.exited,
@@ -152,7 +146,9 @@ export function replay(
             for await (const line of child.lines) {
               if (gate !== undefined) await gate(line);
               // The fake CLI JSON-encodes strings. Reproduce the non-JSON stdout line.
-              yield line === '"not JSON from Codex"' ? "not JSON from Codex" : line;
+              yield line === '"not JSON from Codex"'
+                ? "not JSON from Codex"
+                : withCwd(line, options.cwd);
             }
           },
         },
