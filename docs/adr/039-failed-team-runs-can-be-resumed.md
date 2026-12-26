@@ -34,6 +34,7 @@ removed with what they had not committed.
 - **A failing run leaves folders with unsaved files as they are,** with a line in the run that names
   them. Clean ones are removed; their branches hold everything.
 - **A git step that fails while the scheduler is readied is tried once more** before the run fails.
+  So is one that fails while a run is picked up after a restart or a resume.
 
 ## Consequences
 
