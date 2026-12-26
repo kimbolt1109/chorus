@@ -79,12 +79,18 @@ export function decideReview(
       reason: `Review did not pass after ${round} of ${options.maxReviewRounds} rounds; ${remaining}`,
     };
   }
-  // The worker needs to be told why when no issue does: nothing was listed, or only the score
-  // failed the round.
-  const unexplained =
-    issues.length === 0 ||
-    (blockers + majors === 0 && current.every((verdict) => verdict.decision === "pass"));
-  const reasons = unexplained ? verdictReasons(current, options.passScore) : [];
+  // Every rejection has to reach the worker with a reason, and another reviewer's nit is not one. A
+  // "fail" that lists issues has given its own; an empty list, or a "pass" held back by its score
+  // with nothing serious listed, has not.
+  const silent = current.filter(
+    (verdict) =>
+      verdict.issues.length === 0 ||
+      (verdict.decision === "pass" &&
+        !verdict.issues.some(
+          (issue) => issue.severity === "blocker" || issue.severity === "major",
+        )),
+  );
+  const reasons = verdictReasons(silent, options.passScore);
   return { outcome: "changes_requested", issues: [...reasons, ...issues].sort(compareIssues) };
 }
 

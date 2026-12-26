@@ -296,6 +296,7 @@ export class TeamPersistence {
       status: depsSettled ? "ready" : "pending",
       attempts: 0,
       reviewedCommit: undefined,
+      freshRetry: undefined,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {
@@ -374,6 +375,7 @@ export class TeamPersistence {
 export function canKeepPipelineStages(task: TeamTask): boolean {
   const progress = task.pipeline;
   return (
+    task.freshRetry !== true &&
     task.planned.topology === "pipeline" &&
     progress !== undefined &&
     progress.completedStages.length > 0 &&

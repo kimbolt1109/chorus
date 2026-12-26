@@ -57,7 +57,25 @@ function envLoadingAgents(): ProviderEntry[] {
   });
 }
 
-async function start(hooks: Hooks, entries?: ProviderEntry[]) {
+const PIPELINE_PLAN = {
+  ...PLAN,
+  tasks: [
+    {
+      ...PLAN.tasks[0],
+      topology: "pipeline",
+      stages: ["draft", "finish"].map((id) => ({
+        id,
+        title: id,
+        brief: "Write alpha.txt",
+        kind: "implement",
+        difficulty: "easy",
+        acceptance: ["alpha.txt exists"],
+      })),
+    },
+  ],
+};
+
+async function start(hooks: Hooks, entries?: ProviderEntry[], plan: object = PLAN) {
   const harness: TeamTestHarness = createTeamHarness({
     ...(entries === undefined ? {} : { entries }),
     script: async (turn) => {
@@ -65,7 +83,7 @@ async function start(hooks: Hooks, entries?: ProviderEntry[]) {
       if (turn.prompt.includes("Direct question from teammate")) return "Because the plan asks.";
       if (role === "conductor") {
         if (turn.prompt.includes("Write the summary")) return "Done.";
-        return fencedBlock("chorus-plan", PLAN);
+        return fencedBlock("chorus-plan", plan);
       }
       if (role === "worker") {
         writeFileSync(join(turn.thread.worktree!.path, "alpha.txt"), "alpha\n");
@@ -123,6 +141,33 @@ describe("a reviewer is kept apart from what the worker wrote", () => {
 
     expect(task()?.escalation).toContain(".env");
     expect(reviews()).toHaveLength(0);
+  });
+
+  it("starts a pipeline task over on retry, leaving the changed settings behind", async () => {
+    let written = false;
+    const { harness, run, task, reviews } = await start(
+      {
+        worker: (turn) => {
+          if (written) return;
+          written = true;
+          const folder = join(turn.thread.worktree!.path, ".claude");
+          mkdirSync(folder, { recursive: true });
+          writeFileSync(join(folder, "settings.local.json"), '{"env":{"A":"1"}}\n');
+        },
+      },
+      undefined,
+      PIPELINE_PLAN,
+    );
+    await harness.waitForRun(run.id, () => task()?.status === "escalated");
+    const branch = task()!.branch;
+    expect(task()?.escalation).toContain("start it over");
+
+    await harness.service.retryTask({ runId: run.id, taskId: task()!.id });
+
+    await harness.waitForRun(run.id, ({ status }) => status === "awaiting_final_approval");
+    expect(reviews().length).toBeGreaterThan(0);
+    expect(task()?.status).toBe("merged");
+    expect(harness.repo.git("branch", "--list", branch!)).toContain(branch!);
   });
 
   it("merges the commit the reviewers saw, not one made after it", async () => {

@@ -141,7 +141,8 @@ describe("the check before a review", () => {
     };
     // Two review rounds of real git work: give a loaded machine time.
     const { harness } = await runOnce(checkRunner, {}, 150_000);
-    const committed = harness.repo.git("log", "--all", "--name-only", "--pretty=format:");
+    // Branches only: the copy the restore keeps is a checkpoint ref, not part of any branch.
+    const committed = harness.repo.git("log", "--branches", "--name-only", "--pretty=format:");
     expect(committed).toContain("alpha.txt");
     expect(committed).not.toContain("coverage.out");
   }, 200_000);
@@ -170,5 +171,44 @@ describe("the check before a review", () => {
     const { reviews } = await runOnce({ run }, { checkBeforeReview: false });
     expect(run).toHaveBeenCalledTimes(1);
     expect(reviews[0]!.prompt).not.toContain("Check command `");
+  });
+
+  it("never commits what the integration check left behind", async () => {
+    let integrationRuns = 0;
+    const { harness } = await runOnce(
+      {
+        run: async (cwd, command) => {
+          if (!cwd.endsWith("integration"))
+            return { command, passed: true, exitCode: 0, tail: "ok" };
+          integrationRuns += 1;
+          writeFileSync(join(cwd, "coverage.out"), `run ${integrationRuns}\n`);
+          return integrationRuns === 1
+            ? { command, passed: false, exitCode: 1, tail: "1 failed" }
+            : { command, passed: true, exitCode: 0, tail: "ok" };
+        },
+      },
+      {},
+      150_000,
+    );
+    expect(integrationRuns).toBe(2);
+    const committed = harness.repo.git("log", "--branches", "--name-only", "--pretty=format:");
+    expect(committed).toContain("alpha.txt");
+    expect(committed).not.toContain("coverage.out");
+  }, 200_000);
+
+  it("keeps a copy of whatever it removes, and says where", async () => {
+    const { harness } = await runOnce({
+      run: async (cwd, command) => {
+        // Stands in for an edit someone makes while the check runs.
+        if (!cwd.endsWith("integration")) writeFileSync(join(cwd, "note.txt"), "keep me\n");
+        return { command, passed: true, exitCode: 0, tail: "ok" };
+      },
+    });
+    const runId = harness.turns[0]!.thread.team!.runId;
+    const notes = harness.rig.store.listTeamMessages(runId, { limit: 100 }).map((m) => m.text);
+    const note = notes.find((text) => text.includes("note.txt"));
+    expect(note).toBeDefined();
+    const commit = note!.match(/commit ([0-9a-f]{7,40})/)![1]!;
+    expect(harness.repo.git("show", `${commit}:note.txt`)).toContain("keep me");
   });
 });

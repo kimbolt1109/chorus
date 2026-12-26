@@ -19,6 +19,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { runAndRestore } from "./checkRestore.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
@@ -350,7 +351,11 @@ export class TeamReviewMergeRunner {
       envFile,
     });
     if (edited.length > 0) {
-      const reason = `${settingsChangedReason(edited)}, so no reviewer was opened. Read those files, then merge branch ${worktree.branch} yourself or retry the task`;
+      const reason = `${settingsChangedReason(edited)}, so no reviewer was opened. Read those files, then merge branch ${worktree.branch} yourself, or retry the task to start it over`;
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        freshRetry: true,
+      }));
       this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
       this.deps.pool.escalateTask(run.id, task.id, reason);
       return false;
@@ -402,9 +407,14 @@ export class TeamReviewMergeRunner {
     if (run.options.checkBeforeReview === false || checkRunner === undefined) return nothing;
     if (command === "" || cwd === null) return nothing;
     try {
-      const result = await this.runAndRestore(cwd, `team/${run.id}/${task.id}/check`, () =>
-        checkRunner.run(cwd, command, signal),
-      );
+      const result = await runAndRestore(this.deps.git, {
+        cwd,
+        scope: `team/${run.id}/${task.id}`,
+        work: () => checkRunner.run(cwd, command, signal),
+        onReplaced: (note) =>
+          this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${note}`),
+        logger: this.logger,
+      });
       if (signal.aborted) return nothing;
       const check: TaskCheck = {
         command: result.command,
@@ -425,22 +435,6 @@ export class TeamReviewMergeRunner {
         error,
       });
       return nothing;
-    }
-  }
-
-  /** Runs `work` in `cwd`, then puts the files back as they were before it. */
-  private async runAndRestore<T>(cwd: string, ref: string, work: () => Promise<T>): Promise<T> {
-    const { git } = this.deps;
-    await git.createCheckpoint(cwd, ref, "before the check");
-    try {
-      return await work();
-    } finally {
-      try {
-        await git.restoreCheckpoint(cwd, ref);
-        await git.deleteCheckpoints(cwd, ref);
-      } catch (error) {
-        this.logger.warn("could not put the worktree back after the check", { cwd, error });
-      }
     }
   }
 

@@ -18,6 +18,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { runAndRestore } from "./checkRestore.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import { buildRoutingContext } from "./teamPersistence.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
@@ -154,7 +155,15 @@ export class TeamIntegration {
     if (command === null || command.trim() === "") return null;
 
     const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
-    let result = await this.deps.checkRunner.run(worktreePath, command, signal);
+    const check = () =>
+      runAndRestore(this.deps.git, {
+        cwd: worktreePath,
+        scope: `team/${run.id}/integration`,
+        work: () => this.deps.checkRunner.run(worktreePath, command, signal),
+        onReplaced: (note) => this.deps.onNotice?.(run.id, `Integration check: ${note}`),
+        logger: this.logger,
+      });
+    let result = await check();
     if (result.passed || isSignalAborted(signal)) {
       return { command: result.command, passed: result.passed, tail: result.tail };
     }
@@ -189,7 +198,7 @@ export class TeamIntegration {
         worktreePath,
         `team(${run.id}): integration fix attempt ${attempt}`,
       );
-      result = await this.deps.checkRunner.run(worktreePath, command, signal);
+      result = await check();
       if (result.passed) break;
     }
 

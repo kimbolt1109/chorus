@@ -155,6 +155,26 @@ describe("decideReview", () => {
     expect(outcome.issues[0]?.description).toContain("Wrong module.");
   });
 
+  it("keeps a failing reviewer's reason when another passes with only a nit", () => {
+    const verdicts = [
+      reviewVerdict("a", 1, {
+        decision: "fail",
+        score: 30,
+        summary: "The feature is missing.",
+        issues: [],
+      }),
+      reviewVerdict("b", 1, {
+        decision: "pass",
+        score: 92,
+        issues: [{ severity: "nit", description: "Rename x." }],
+      }),
+    ];
+    const outcome = decideReview(verdicts, 1, OPTIONS);
+    expect(outcome.outcome).toBe("changes_requested");
+    expect(JSON.stringify(outcome)).toContain("The feature is missing.");
+    expect(JSON.stringify(outcome)).toContain("Rename x.");
+  });
+
   it("names the score when the last round fails on the score alone", () => {
     const verdicts = [reviewVerdict("a", 3, { score: 70 })];
     const outcome = decideReview(verdicts, 3, OPTIONS);

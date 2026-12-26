@@ -132,6 +132,8 @@ export const TeamTaskSchema = z.object({
   lessons: z.array(LessonExposureSchema).optional(),
   /** The commit the last review round judged; the merge takes it rather than the branch tip. */
   reviewedCommit: z.string().optional(),
+  /** The task folder holds settings no agent should load, so a retry starts over in a new one. */
+  freshRetry: z.boolean().optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;
