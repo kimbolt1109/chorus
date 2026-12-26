@@ -1,8 +1,17 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
-import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import {
+  createRepo,
+  createTempDir,
+  createWorkspaceForTests,
+  removeTempDirs,
+  repoAt,
+} from "@tests/support/gitRepo.js";
 
 import { keepLeftFiles, removeTaskFolders, restoreFolder } from "./taskFolders.js";
 
@@ -65,6 +74,31 @@ describe("restoreFolder", () => {
     await restoreFolder(deps.git, "C:/repo", folder);
     expect(git.removeWorktree).not.toHaveBeenCalled();
     expect(git.createWorktree).not.toHaveBeenCalled();
+  });
+
+  it("leaves it alone too when its worker switched it to another branch", async () => {
+    const { deps, git, listed } = rig([]);
+    listed[0] = { path: folder.path, branch: "elsewhere", head: "h" };
+    await restoreFolder(deps.git, "C:/repo", folder);
+    expect(git.removeWorktree).not.toHaveBeenCalled();
+    expect(git.createWorktree).not.toHaveBeenCalled();
+  });
+
+  it("moves aside what git could not delete of the folder", async () => {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    const runFolder = createTempDir("task folders ");
+    const path = join(runFolder, "alpha-a1");
+    repo.git("branch", "b");
+    repoAt(path).write("node_modules/tool.lock", "in use\n");
+
+    await restoreFolder(git, repo.dir, { path, branch: "b" });
+
+    expect(repo.gitIn(path, "branch", "--show-current")).toBe("b");
+    expect(existsSync(join(path, "node_modules"))).toBe(false);
+    const aside = readdirSync(runFolder).filter((name) => name !== "alpha-a1");
+    expect(aside).toEqual([expect.stringMatching(/^alpha-a1\.left-/)]);
+    expect(existsSync(join(runFolder, aside[0]!, "node_modules", "tool.lock"))).toBe(true);
   });
 });
 

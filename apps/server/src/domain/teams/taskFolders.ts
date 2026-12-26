@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { readdir, rename } from "node:fs/promises";
 import { basename } from "node:path";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -94,7 +95,10 @@ async function removeTaskFolder(
   await removeWorktreeSafely(deps.git, projectPath, path, deps.logger);
 }
 
-/** Puts the folder of a branch back where it was when it is gone, by whoever's hand. */
+/**
+ * Puts the folder of a branch back where it was when it is gone, by whoever's hand. What git could
+ * not delete of it, such as a file in use, is moved aside.
+ */
 export async function restoreFolder(
   git: WorkspaceGit,
   projectPath: string,
@@ -108,6 +112,8 @@ export async function restoreFolder(
     // Git refuses to make a folder it still has on its list.
     await git.removeWorktree(projectPath, path);
   }
+  const left = await readdir(path).catch(() => []);
+  if (left.length > 0) await rename(path, `${path}.left-${randomUUID().slice(0, 8)}`);
   await git.createWorktree(projectPath, { path, branch, baseRef: branch, existingBranch: true });
 }
 
