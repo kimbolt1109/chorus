@@ -1,6 +1,7 @@
 import {
   ConflictError,
   type Attachment,
+  type MaintenanceDiagnostics,
   type ModelSelection,
   type RpcMethod,
   type RpcMethods,
@@ -323,6 +324,12 @@ export function mayWrite(caller: RpcCallerContext, deps: Pick<RpcAccessDeps, "au
   return (
     caller.deviceId === null || deps.auth.getDevicePermissions(caller.deviceId).filesystemWrite
   );
+}
+
+/** The diagnostics for a device that may not watch terminals: it is not told which are open. */
+export function withoutTerminals(diagnostics: MaintenanceDiagnostics): MaintenanceDiagnostics {
+  const activeChildren = diagnostics.activeChildren.filter((child) => child.kind !== "terminal");
+  return { ...diagnostics, activeChildren };
 }
 
 function refuseIf(action: string | null): void {

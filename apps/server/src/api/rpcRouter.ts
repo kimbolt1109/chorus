@@ -41,6 +41,7 @@ import {
   sendOptions,
   type ThreadLookup,
   type UploadCheck,
+  withoutTerminals,
 } from "./rpcAccess.js";
 
 /** Re-exported so api callers get the caller type from the router they dispatch through. */
@@ -235,7 +236,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       entries: deps.orchestration.computeModelScorecard(params),
     }),
 
-    "maintenance.diagnostics": () => deps.maintenance.diagnostics(),
+    "maintenance.diagnostics": (_params, caller) => {
+      const diagnostics = deps.maintenance.diagnostics();
+      return mayWrite(caller, deps) ? diagnostics : withoutTerminals(diagnostics);
+    },
     "maintenance.reclaim": (params) => deps.maintenance.reclaim(params),
     "maintenance.stopChild": (params) => deps.maintenance.stopChild(params),
   };

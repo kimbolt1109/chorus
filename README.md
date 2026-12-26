@@ -156,7 +156,7 @@ expires after 60 seconds. Any other browser, such as a paired device or a page o
 origin, and revoking a device ends its preview on the next request. Comments and annotations become
 removable chips on the thread composer and are sent with the next message. While **Can edit
 files** is off for a paired device, it can read, talk to agents in Plan or Ask mode, use councils
-and turn approvals down. It cannot write files, start anything that runs unattended, open a terminal
+and turn approvals down. It cannot write files, start anything that runs unattended, open or watch a terminal
 or a preview, change settings, or see webhook secrets. It can still read your projects, and an agent
 in Ask mode follows the allow rules saved in that CLI's own settings. With the setting on, a paired
 device controls Chorus as the host does, so pair only devices you trust.

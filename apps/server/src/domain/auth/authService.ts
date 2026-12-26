@@ -60,6 +60,7 @@ export class AuthService implements AuthServicePort {
   private readonly lastSeenThrottleMs: number;
   private readonly pendingCodes = new Map<string, PendingCode>();
   private readonly revocationListeners = new Set<(deviceId: string) => void>();
+  private readonly permissionListeners = new Set<(deviceId: string) => void>();
 
   constructor(private readonly deps: AuthServiceDeps) {
     this.sessionToken = deps.sessionToken;
@@ -119,12 +120,18 @@ export class AuthService implements AuthServicePort {
       );
       return stored;
     });
+    for (const listener of this.permissionListeners) listener(deviceId);
     return toPublicDevice(updated);
   }
 
   onDeviceRevoked(listener: (deviceId: string) => void): () => void {
     this.revocationListeners.add(listener);
     return () => this.revocationListeners.delete(listener);
+  }
+
+  onDevicePermissionsChanged(listener: (deviceId: string) => void): () => void {
+    this.permissionListeners.add(listener);
+    return () => this.permissionListeners.delete(listener);
   }
 
   createPairingCode(): PairingCodeResult {

@@ -88,6 +88,7 @@ export interface HttpServerHandle {
 interface ActiveWsSession {
   ws: WebSocket;
   dispose: () => void;
+  permissionsChanged: () => void;
   deviceId: string | null;
   revoked: boolean;
 }
@@ -116,6 +117,11 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         entry.dispose();
         entry.ws.close(4401, "device revoked");
       });
+    }
+  });
+  const unsubscribePermissions = deps.auth.onDevicePermissionsChanged((deviceId) => {
+    for (const entry of activeSessions) {
+      if (entry.deviceId === deviceId) entry.permissionsChanged();
     }
   });
 
@@ -154,6 +160,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         deviceId: identity.deviceId,
         revoked: false,
         dispose: () => {},
+        permissionsChanged: () => {},
       };
       const handle = attachWsSession(ws, {
         rpc: deps.rpc,
@@ -168,6 +175,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
         isAuthorized: () => !entry.revoked,
       });
       entry.dispose = handle.dispose;
+      entry.permissionsChanged = handle.permissionsChanged;
       activeSessions.add(entry);
       const forget = (): void => {
         activeSessions.delete(entry);
@@ -295,6 +303,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
   function close(): Promise<void> {
     if (closePromise !== null) return closePromise;
     unsubscribeRevocation();
+    unsubscribePermissions();
     closePromise = (async () => {
       for (const entry of [...activeSessions]) {
         entry.dispose();
