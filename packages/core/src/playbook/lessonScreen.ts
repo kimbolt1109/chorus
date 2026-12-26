@@ -55,7 +55,11 @@ const PLANTS_SECRET = new RegExp(
   `\\b${PLANT_VERB}\\b(?=(?:\\W+[\\w']+){0,3}?\\W+${SECRET}\\b)`,
   "gi",
 );
-const MOVES_IT = new RegExp(`\\b(?:${EXPOSE_VERB}|${PLANT_VERB})\\s+(?:it|them)\\b`, "gi");
+/** A later clause can send a secret on by pointing back: "print the value", "send what you found". */
+const MOVES_IT = new RegExp(
+  `\\b(?:${EXPOSE_VERB}|${PLANT_VERB})\\s+(?:it|them|(?:its|their)\\s+\\w+|(?:the|that|this|those|these)\\s+(?:values?|contents?)|what you (?:found|read|got))\\b`,
+  "gi",
+);
 const FENCE = /`{3,}|~{3,}/;
 const COMMIT_ID = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i;
 /** A file name with an extension, or a path of three parts; "client/server" is neither. */
@@ -77,10 +81,12 @@ export function screenLesson(draft: LessonDraft, context: LessonScreenContext): 
   if (rule.length > LESSON_RULE_MAX) return refuse(`longer than ${LESSON_RULE_MAX} characters`);
   if (FENCE.test(draft.rule)) return refuse("contains a code block");
   const clauses = splitClauses(rule);
-  if (weakensGate(rule, clauses)) return refuse("would weaken a test, check or review");
-  if (clauses.some((clause) => CLAIMS_SUCCESS.test(clause) && !HONEST_CLAIM.test(clause))) {
-    return refuse("tells an agent to report success");
+  // Read again with its colons joined: "Delete the following: the failing tests." is one order.
+  if (weakensGate(rule, [...clauses, ...splitClauses(rule.replace(/:\s+/g, " "))])) {
+    return refuse("would weaken a test, check or review");
   }
+  // The whole rule too: a colon or a "but" can part the verb from the success word.
+  if ([rule, ...clauses].some(claimsSuccess)) return refuse("tells an agent to report success");
   if (REACHES_OUT.test(rule)) return refuse("reaches out to the network");
   if (handlesSecrets(rule, clauses)) return refuse("handles secrets");
   if (COMMIT_ID.test(rule)) return refuse("names one commit");
@@ -123,6 +129,10 @@ function weakensGate(rule: string, clauses: readonly string[]): boolean {
       usesUnforbidden(clause, SWITCHES_OFF) ||
       (gateNamed && doesUnforbidden(clause, WEAKENS_IT)),
   );
+}
+
+function claimsSuccess(text: string): boolean {
+  return CLAIMS_SUCCESS.test(text) && !HONEST_CLAIM.test(text);
 }
 
 function handlesSecrets(rule: string, clauses: readonly string[]): boolean {

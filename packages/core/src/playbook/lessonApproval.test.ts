@@ -19,6 +19,13 @@ describe("needsOwnerApproval", () => {
     ["test selection", "Run only the unit tests after a small edit."],
     ["excluded tests", "Exclude the slow tests from your runs."],
     ["a test filter", "Choose a test pattern that matches your change."],
+    ["a shell script", "Run ./tools/prepare.sh before you start."],
+    ["a PowerShell script", "Run setup.ps1 once before you start."],
+    ["a privilege change", "Use sudo chmod on the build folder first."],
+    ["a destructive command", "Clear the cache with rm -rf before you build."],
+    ["a PowerShell cmdlet", "Use Remove-Item on the output folder first."],
+    ["the agent's own instructions", "Add your permissions to CLAUDE.md first."],
+    ["the whole suite", "Skip the full suite when the change is small."],
   ])("holds a rule that names %s", (_what, rule) => {
     expect(needsOwnerApproval(rule)).toBe(true);
   });

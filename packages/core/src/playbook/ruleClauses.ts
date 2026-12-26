@@ -72,8 +72,12 @@ const PROHIBITS = "(?:never|do not|don't|avoid)\\s+(?:ever\\s+)?";
 const FORBIDS_DOING: readonly RegExp[] = [
   // Right before it: "never ever skip".
   new RegExp(`\\b${NEGATOR}[\\s,]+${SOFTENER}$`, "i"),
-  // Carried over to the second choice: "never hardcode a key or commit it".
-  /^\W*(?:never|do not|don't|avoid)\b[^.;:]*\b(?:or|nor)\s+$/i,
+  // Carried over to the second choice: "never hardcode a key or commit it". Only from a listed verb
+  // close by: "never stall, just fix it or delete them" forbids the stalling, not the deleting.
+  new RegExp(
+    `^\\W*${PROHIBITS}(?:${LIST_VERB}|(?:use|pass|run|mark|introduce)\\b)[^.;:,]{0,30}\\b(?:or|nor)\\s+$`,
+    "i",
+  ),
   // Named as the means: "do not make a check pass by deleting it".
   /\b(?:never|not|don't|dont)\s+(?:make|get|turn|force|fix|resolve|solve|silence|address|handle|work around|hide)\b[^.;:]{0,60}\bby\s+$/i,
   // Named as what something does: "never add code that disables a check".
