@@ -90,6 +90,9 @@ export interface StoreReader {
   /** Newest first. */
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[];
 
+  /** Every run of any thread that has not ended, by thread and then oldest first. */
+  listUnfinishedRuns(): Run[];
+
   /** Ordered by run ordinal, then by the first insertion of each item. */
   listItems(runIds: string[]): ThreadItem[];
 

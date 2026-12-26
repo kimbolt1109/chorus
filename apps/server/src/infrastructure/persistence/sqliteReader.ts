@@ -40,6 +40,7 @@ import type {
   WorkflowRunFilter,
 } from "@/domain/persistence/storeQueries.js";
 
+import { RUN_IS_UNFINISHED } from "./migrations.js";
 import { decodePayload, readNumber, readString, type Row } from "./rowCodec.js";
 import type { SqliteEventFeed } from "./sqliteEventFeed.js";
 import type { StatementCache } from "./statementCache.js";
@@ -133,6 +134,15 @@ export class SqliteReader {
       if (last === undefined || rows.length < wanted || read.length === wanted) return runs;
       before = readNumber(last, "ordinal");
     }
+  }
+
+  listUnfinishedRuns(): Run[] {
+    return this.findMany(
+      RunSchema,
+      "runs",
+      `SELECT id, payload_json FROM runs WHERE ${RUN_IS_UNFINISHED} ORDER BY thread_id, ordinal`,
+      [],
+    );
   }
 
   listItems(runIds: string[]): ThreadItem[] {

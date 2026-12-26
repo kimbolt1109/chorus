@@ -4,7 +4,6 @@ import {
   type Failure,
   type RequestState,
   type Run,
-  type RunStatus,
   type ShellEvent,
   type Thread,
   type ThreadEvent,
@@ -20,7 +19,6 @@ const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "running",
   "waiting",
 ]);
-const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(["queued", "running", "waiting"]);
 const RUN_PAGE_SIZE = 200;
 
 const SERVER_RESTART_FAILURE: Failure = {
@@ -149,11 +147,14 @@ export function recoverThreadsOnStartup(
   unitOfWork: UnitOfWork,
   clock: () => string,
 ): void {
-  const threads = store.listThreads({ includeArchived: true });
-  for (const thread of threads) {
-    const runs = listAllRunsAscending(store, thread.id).filter((run) =>
-      ACTIVE_RUN_STATUSES.has(run.status),
-    );
+  const unfinished = new Map<string, Run[]>();
+  for (const run of store.listUnfinishedRuns()) {
+    const runs = unfinished.get(run.threadId);
+    if (runs === undefined) unfinished.set(run.threadId, [run]);
+    else runs.push(run);
+  }
+  for (const thread of store.listThreads({ includeArchived: true })) {
+    const runs = unfinished.get(thread.id) ?? [];
     const openRequests = store.listRequests(thread.id, { status: "open" });
     const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;

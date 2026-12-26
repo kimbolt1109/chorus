@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { AppError } from "@chorus/core";
 
+import { UNFINISHED_RUN_STATUSES } from "@/domain/persistence/storeQueries.js";
+
 /**
  * Forward-only. Entry `i` upgrades a database from `user_version` i to i + 1. Never edit a
  * shipped entry; append a new one. Plain CREATE TABLE (no IF NOT EXISTS) makes a rerun fail loudly.
@@ -259,6 +261,27 @@ export const MIGRATIONS: readonly string[] = [
   );
   `,
 ];
+
+/**
+ * True for a run that has not ended. A query must repeat this text exactly to use the index below.
+ * The JSON is checked first, so one damaged row cannot fail the index and with it the start.
+ */
+export const RUN_IS_UNFINISHED = `CASE WHEN json_valid(payload_json)
+  THEN json_extract(payload_json, '$.status') END
+  IN (${UNFINISHED_RUN_STATUSES.map((status) => `'${status}'`).join(", ")})`;
+
+/**
+ * Made at every start when missing, not by a migration: a build refuses a database with a higher
+ * version than it knows, and going back to an older build must stay possible. SQLite keeps the
+ * index up to date for such a build too. A changed condition needs a new index name.
+ */
+const INDEXES = `
+  CREATE INDEX IF NOT EXISTS runs_unfinished ON runs (thread_id, ordinal) WHERE ${RUN_IS_UNFINISHED};
+`;
+
+export function ensureIndexes(db: DatabaseSync): void {
+  db.exec(INDEXES);
+}
 
 export function readSchemaVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get();

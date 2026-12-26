@@ -10,7 +10,7 @@ import type {
   UsageFileCursor,
 } from "@/domain/usage/externalUsage.js";
 
-import { applyMigrations } from "./migrations.js";
+import { applyMigrations, ensureIndexes } from "./migrations.js";
 import {
   deleteBackend,
   readBackend,
@@ -55,6 +55,7 @@ export function openSqliteStore(options: SqliteStoreOptions): Store {
   try {
     configure(db, options.path);
     applyMigrations(db);
+    ensureIndexes(db);
   } catch (error) {
     db.close();
     throw error;
