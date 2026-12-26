@@ -57,6 +57,7 @@ const read = (id: string, title: string, parentItemId?: string): TurnItem => ({
   toolName: "Read",
   kind: "read",
   title,
+  resultPreview: "the text of the file",
   parentItemId,
 });
 const HELPER: TurnItem = {
@@ -153,6 +154,44 @@ function mountThread() {
   };
 }
 
+/** The same thread, 1,000 px high in a 400 px window, whose height a test changes by hand. */
+function mountMeasuredThread() {
+  const watched: (() => void)[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        watched.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const rig = mountThread();
+  vi.unstubAllGlobals();
+  const log = screen.getByRole("log", { name: "Conversation transcript" });
+  let height = 1_000;
+  let top = 600;
+  Object.defineProperties(log, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: () => height },
+    scrollTop: { get: () => top, set: (to: number) => (top = Math.min(to, height - 400)) },
+  });
+  return {
+    rig,
+    log,
+    grow: (pixels: number) => {
+      height += pixels;
+      log.scrollTop = top;
+      act(() => watched.forEach((callback) => callback()));
+    },
+    scrollTo: (to: number) => {
+      log.scrollTop = to;
+      fireEvent.scroll(log);
+    },
+  };
+}
+
 const upsert = (runId: string, item: TurnItem): ThreadEvent => ({
   type: "item.upserted",
   runId,
@@ -200,35 +239,66 @@ describe("ThreadView and turns that are off screen", () => {
   });
 
   it("stays at the bottom when a turn gets its real height late, unless the reader left", () => {
-    const watched: (() => void)[] = [];
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          watched.push(callback);
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    mountThread();
-    vi.unstubAllGlobals();
-    const log = screen.getByRole("log", { name: "Conversation transcript" });
-    let height = 1_000;
-    Object.defineProperty(log, "scrollHeight", { get: () => height, configurable: true });
-    Object.defineProperty(log, "clientHeight", { value: 400, configurable: true });
-    const grow = () => {
-      height += 500;
-      act(() => watched.forEach((callback) => callback()));
-    };
+    const { log, grow, scrollTo } = mountMeasuredThread();
+    grow(500);
+    expect(log.scrollTop).toBe(1_100);
 
-    grow();
-    expect(log.scrollTop).toBe(1_500);
-
-    log.scrollTop = 200;
-    fireEvent.scroll(log);
-    grow();
+    scrollTo(200);
+    grow(500);
     expect(log.scrollTop).toBe(200);
+  });
+});
+
+describe("ThreadView when the reader opens a row at the bottom", () => {
+  const lastTurn = () => within(screen.getByRole("region", { name: "Turn in progress" }));
+  const openRow = () => fireEvent.click(lastTurn().getByText("three.ts"));
+  const jump = () => screen.queryByRole("button", { name: "Jump to latest" });
+
+  it("leaves the row where it is, also while the reply below it grows", () => {
+    const { rig, log, grow } = mountMeasuredThread();
+    openRow();
+    grow(570);
+    expect(log.scrollTop).toBe(600);
+    expect(jump()).toBeTruthy();
+
+    rig.emit(upsert("run-3", reply("a4", "still writing")));
+    grow(40);
+    expect(log.scrollTop).toBe(600);
+  });
+
+  it("does not scroll when a folded work log is opened again", () => {
+    const { log, grow } = mountMeasuredThread();
+    const fold = lastTurn().getByRole("button", { expanded: true });
+    fireEvent.click(fold);
+    grow(-300);
+    fireEvent.scroll(log);
+    expect(log.scrollTop).toBe(300);
+
+    fireEvent.click(fold);
+    grow(300);
+    expect(log.scrollTop).toBe(300);
+  });
+
+  it("keeps following when the opened row takes almost no room", () => {
+    const { rig, log, grow } = mountMeasuredThread();
+    openRow();
+    grow(30);
+    expect(jump()).toBeNull();
+
+    rig.emit(upsert("run-3", reply("a4", "still writing")));
+    expect(log.scrollTop).toBe(630);
+  });
+
+  it("follows again once the reader is back at the end", () => {
+    const { log, grow } = mountMeasuredThread();
+    openRow();
+    grow(570);
+    fireEvent.click(jump()!);
+    fireEvent.scroll(log);
+    expect(log.scrollTop).toBe(1_170);
+
+    grow(500);
+    expect(log.scrollTop).toBe(1_670);
   });
 });
 

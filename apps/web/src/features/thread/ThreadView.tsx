@@ -1,5 +1,13 @@
 import { isReadOnlyTeamRole, type RequestDecision, type Run } from "@chorus/core";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
@@ -62,6 +70,7 @@ export function ThreadView({
   const openPanel = useStableHandler((tab?: PanelTab) => onOpenPanel?.(tab));
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const readerOpened = useRef(false);
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const announced = useRef<Set<string>>(new Set());
   const primed = useRef(false);
@@ -91,14 +100,27 @@ export function ThreadView({
   }, []);
   useEffect(followStream);
 
+  const readPosition = useCallback(() => {
+    const element = scroller.current;
+    if (element === null) return;
+    const nearBottom =
+      element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_MARGIN_PX;
+    follow.current = nearBottom;
+    setAtBottom(nearBottom);
+  }, []);
+
   // A turn gets its real height only when it comes near the screen, some time after it was drawn.
+  // A row the reader opens also changes the height, and that one has to stay where it is.
   const watchHeight = useCallback(
     (column: HTMLDivElement) => {
-      const observer = new ResizeObserver(followStream);
+      const observer = new ResizeObserver(() => {
+        if (readerOpened.current) readPosition();
+        else followStream();
+      });
       observer.observe(column);
       return () => observer.disconnect();
     },
-    [followStream],
+    [followStream, readPosition],
   );
 
   const openRequests = useMemo(
@@ -134,12 +156,15 @@ export function ThreadView({
   );
 
   function onScroll() {
-    const element = scroller.current;
-    if (element === null) return;
-    const nearBottom =
-      element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_MARGIN_PX;
-    follow.current = nearBottom;
-    setAtBottom(nearBottom);
+    readerOpened.current = false;
+    readPosition();
+  }
+
+  function onTranscriptClick(event: MouseEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (target instanceof Element && target.closest("summary, [aria-expanded]") !== null) {
+      readerOpened.current = true;
+    }
   }
 
   function jumpToLatest() {
@@ -275,6 +300,7 @@ export function ThreadView({
           role="log"
           aria-label="Conversation transcript"
           onScroll={onScroll}
+          onClick={onTranscriptClick}
         >
           <div className="thread__col" ref={watchHeight}>
             {history.hasOlder && (
