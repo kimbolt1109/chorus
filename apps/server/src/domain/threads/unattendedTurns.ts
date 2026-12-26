@@ -104,6 +104,8 @@ export function keepWithItsRun(
     if (item.type === "subagent" && reportsLate) runtime.itemRuns.set(item.id, active.runId);
     return false;
   }
+  // Its own agents report under it, so their items are found through it.
+  if (item.type === "subagent") runtime.itemRuns.set(item.id, owner);
   if (owner === active?.runId) return false;
   runtime.paragraphBuffer.push(owner, item);
   return true;

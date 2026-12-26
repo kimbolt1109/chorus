@@ -193,7 +193,7 @@ export class ClaudeItems {
     });
     if (frame.subtype === "task_notification") {
       for (const item of this.items.values()) {
-        if (item.parentItemId === id && isToolAtWork(item)) this.upsert({ ...item, status });
+        if (isToolAtWork(item) && this.worksFor(item, id)) this.upsert({ ...item, status });
       }
       this.background.delete(id);
       this.taskItems.delete(taskId);
@@ -206,8 +206,7 @@ export class ClaudeItems {
     for (const item of this.items.values()) {
       if (keepBackground && this.background.has(item.id)) continue;
       // What a background agent is doing goes on after the turn, or waits for the owner's yes.
-      if (keepBackground && this.background.has(item.parentItemId ?? "") && isToolAtWork(item))
-        continue;
+      if (keepBackground && isToolAtWork(item) && this.worksInBackground(item)) continue;
       if (item.status === "running" || item.status === "pending") {
         this.upsert(
           item.type === "assistant_message" || item.type === "reasoning"
@@ -224,6 +223,28 @@ export class ClaudeItems {
     this.messages.clear();
     this.activeMessages.clear();
     this.seenAssistantFrames.clear();
+  }
+
+  /** The agent an item belongs to, then the agent that started that one, and so on. */
+  private agentsAbove(item: TurnItem): string[] {
+    const agents: string[] = [];
+    let above = item.parentItemId;
+    while (above !== undefined && !agents.includes(above)) {
+      agents.push(above);
+      above = this.items.get(above)?.parentItemId;
+    }
+    return agents;
+  }
+
+  private worksInBackground(item: TurnItem): boolean {
+    return this.agentsAbove(item).some((agent) => this.background.has(agent));
+  }
+
+  /** Whether the end of `agent` ends this item. One that goes on by itself outlives its starter. */
+  private worksFor(item: TurnItem, agent: string): boolean {
+    const chain = [item.id, ...this.agentsAbove(item)];
+    const end = chain.indexOf(agent);
+    return end > 0 && !chain.slice(0, end).some((id) => this.background.has(id));
   }
 
   private message(id: string): MessageBlocks {

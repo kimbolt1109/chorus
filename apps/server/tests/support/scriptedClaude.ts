@@ -16,6 +16,7 @@ export class ScriptedClaude implements CliProcess {
     this.markExited = resolve;
   });
   private results = 0;
+  private backgroundTasks: WireObject[] = [];
 
   say(...frames: WireObject[]): void {
     for (const frame of frames) {
@@ -96,24 +97,17 @@ export class ScriptedClaude implements CliProcess {
 
   /** The main agent starts an agent that goes on by itself. */
   startAgent(taskId: string, toolUseId: string): void {
-    this.say(
-      toolUse(toolUseId, "Agent", { description: "Write the file", prompt: "write it" }, null),
-      {
-        type: "system",
-        subtype: "background_tasks_changed",
-        tasks: [{ task_id: taskId, task_type: "local_agent", subagent_type: "general-purpose" }],
-      },
-      {
-        type: "system",
-        subtype: "task_started",
-        task_id: taskId,
-        tool_use_id: toolUseId,
-        description: "Write the file",
-        subagent_type: "general-purpose",
-        is_backgrounded: true,
-        task_type: "local_agent",
-      },
-    );
+    this.launchAgent(taskId, toolUseId, null, true);
+  }
+
+  /** An agent starts one of its own, and waits for it or lets it go on by itself. */
+  startInnerAgent(
+    taskId: string,
+    toolUseId: string,
+    outerToolUseId: string,
+    inBackground: boolean,
+  ): void {
+    this.launchAgent(taskId, toolUseId, outerToolUseId, inBackground);
   }
 
   /** That agent wants to write a file, which needs the owner's yes. */
@@ -147,17 +141,48 @@ export class ScriptedClaude implements CliProcess {
   }
 
   endAgent(taskId: string, toolUseId: string, status: "completed" | "stopped"): void {
+    this.say({
+      type: "system",
+      subtype: "task_notification",
+      task_id: taskId,
+      tool_use_id: toolUseId,
+      status,
+      summary: "file written",
+    });
+    this.setBackgroundTasks(this.backgroundTasks.filter((task) => task.task_id !== taskId));
+  }
+
+  /** The CLI lists what goes on by itself, and nothing else about it. */
+  setBackgroundTasks(tasks: WireObject[]): void {
+    this.backgroundTasks = tasks;
+    this.say({ type: "system", subtype: "background_tasks_changed", tasks });
+  }
+
+  private launchAgent(
+    taskId: string,
+    toolUseId: string,
+    parent: string | null,
+    inBackground: boolean,
+  ): void {
     this.say(
-      {
-        type: "system",
-        subtype: "task_notification",
-        task_id: taskId,
-        tool_use_id: toolUseId,
-        status,
-        summary: "file written",
-      },
-      { type: "system", subtype: "background_tasks_changed", tasks: [] },
+      toolUse(toolUseId, "Agent", { description: "Write the file", prompt: "write it" }, parent),
     );
+    if (inBackground) {
+      this.setBackgroundTasks([
+        ...this.backgroundTasks,
+        { task_id: taskId, task_type: "local_agent", subagent_type: "general-purpose" },
+      ]);
+    }
+    this.say({
+      type: "system",
+      subtype: "task_started",
+      task_id: taskId,
+      tool_use_id: toolUseId,
+      description: "Write the file",
+      subagent_type: "general-purpose",
+      is_backgrounded: inBackground,
+      task_type: "local_agent",
+    });
   }
 }
 

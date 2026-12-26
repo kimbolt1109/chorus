@@ -11,6 +11,8 @@ import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
 const TASK = "task-1";
 const AGENT = "agent-1";
+const INNER_TASK = "task-2";
+const INNER_AGENT = "agent-2";
 
 describe("approvals of Claude's background agents", () => {
   const rigs: ThreadTestRig[] = [];
@@ -64,8 +66,8 @@ describe("approvals of Claude's background agents", () => {
       cli.endTurn("I started an agent.");
       await rig.waitFor(() => runs()[0]?.status === "completed");
     };
-    const ask = async () => {
-      cli.askToWrite(TASK, AGENT, "ask-1");
+    const ask = async (taskId = TASK, agent = AGENT) => {
+      cli.askToWrite(taskId, agent, "ask-1");
       await rig.waitFor(() => request()?.status === "open");
     };
     const answer = (optionId: string) =>
@@ -125,6 +127,37 @@ describe("approvals of Claude's background agents", () => {
 
     expect(cli.answersTo("ask-1")).toMatchObject([{ response: { behavior: "deny" } }]);
     expect(request()?.status).toBe("answered");
+  });
+
+  it("keeps the change open that an agent's own agent asks for, and marks it declined", async () => {
+    const { rig, cli, item, ...act } = await setUp();
+    cli.startInnerAgent(INNER_TASK, INNER_AGENT, AGENT, false);
+    await act.ask(INNER_TASK, INNER_AGENT);
+    await act.endMainTurn();
+
+    expect(item("write-1")?.status).toBe("running");
+    await act.answer("reject_once");
+    await rig.waitFor(() => item("write-1")?.status === "declined");
+  });
+
+  it("keeps an agent open that goes on after the agent that started it", async () => {
+    const { rig, cli, runs, status, item, ...act } = await setUp();
+    await act.endMainTurn();
+    cli.startInnerAgent(INNER_TASK, INNER_AGENT, AGENT, true);
+    cli.endAgent(TASK, AGENT, "completed");
+    await act.ask(INNER_TASK, INNER_AGENT);
+
+    expect(item(AGENT)?.status).toBe("completed");
+    expect(item(INNER_AGENT)?.status).toBe("running");
+    expect(item("write-1")?.status).toBe("running");
+    expect(status()).toBe("waiting");
+
+    await act.answer("allow_once");
+    cli.writeDone(INNER_AGENT);
+    cli.endAgent(INNER_TASK, INNER_AGENT, "completed");
+    await rig.waitFor(() => item(INNER_AGENT)?.status === "completed");
+    expect(item("write-1")?.status).toBe("completed");
+    expect(runs()).toHaveLength(1);
   });
 
   it("stops the agents of a thread whose turn has ended", async () => {
