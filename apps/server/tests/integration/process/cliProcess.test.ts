@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -292,6 +292,23 @@ describe("killTree", () => {
     const exit = await proc.exited;
     expect(exit.code !== 0 || exit.signal !== null).toBe(true);
   });
+
+  it.runIf(process.platform === "win32")(
+    "ends it with the taskkill of Windows, not with one found first on PATH",
+    async () => {
+      const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+      // A harmless Windows program that cannot end a process.
+      copyFileSync(join(system32, "hostname.exe"), join(workDir, "taskkill.exe"));
+      const proc = start(IDLE);
+      vi.stubEnv("PATH", `${workDir};${process.env.PATH ?? ""}`);
+      try {
+        await killTree(proc.pid);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(isAlive(proc.pid)).toBe(false);
+    },
+  );
 
   it("resolves for a process that already exited", async () => {
     const proc = start("process.exit(0);");
