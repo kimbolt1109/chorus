@@ -182,6 +182,17 @@ export function latestReview(task: TeamTask): {
   return { round, verdicts, score, issues };
 }
 
+/** What the task's agents put to the owner; a pipeline's finished stages count before it is done. */
+export function openQuestions(task: TeamTask): string[] {
+  const results = task.result
+    ? [task.result]
+    : (task.pipeline?.completedStages.map((stage) => stage.result) ?? []);
+  return results
+    .flatMap((result) => result.openQuestions)
+    .map((question) => question.trim())
+    .filter((question) => question !== "");
+}
+
 /** Matches server TeamService preconditions for assigning, retrying, and skipping a task. */
 export function taskActionState(run: TeamRun, task: TeamTask): TaskActionPreconditions {
   const runAllowsAssign = run.status === "awaiting_plan_approval" || run.status === "running";

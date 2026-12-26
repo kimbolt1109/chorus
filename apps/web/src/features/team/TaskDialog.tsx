@@ -10,6 +10,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 
 import { taskActionState, taskStatusLabel } from "./board";
+import { TaskQuestions } from "./OpenQuestions";
 import { TaskCheckNote } from "./TaskCheckNote";
 import { VerdictCards } from "./VerdictPanel";
 
@@ -168,6 +169,8 @@ export function TaskDialog({
             )}
           </div>
         )}
+
+        <TaskQuestions task={task} />
 
         {task.checks !== undefined && <TaskCheckNote checks={task.checks} />}
 

@@ -6,6 +6,7 @@ import {
   columnId,
   groupTasksByAgent,
   latestReview,
+  openQuestions,
   progress,
   taskActionState,
   taskStatusLabel,
@@ -261,6 +262,35 @@ describe("progress, reviews and server preconditions", () => {
       canRetry: false,
       canSkip: false,
     });
+  });
+
+  it("reads a task's open questions, those of finished pipeline stages while it still works", () => {
+    const result = (questions: string[]) => ({
+      summary: "Done",
+      filesChanged: [],
+      checks: [],
+      openQuestions: questions,
+    });
+    const pipeline = {
+      worktreePath: "C:/wt",
+      baseRef: "abc123",
+      currentStageIndex: 1,
+      completedStages: [
+        {
+          stageId: "draft",
+          title: "Draft",
+          threadId: "th-1",
+          assignee: { profileId: "claude", model: "opus-5.5" },
+          result: result(["Which format?"]),
+          completedAt: "",
+        },
+      ],
+    };
+    expect(openQuestions(aTask("running"))).toEqual([]);
+    expect(openQuestions(aTask("running", { pipeline }))).toEqual(["Which format?"]);
+    expect(
+      openQuestions(aTask("merged", { pipeline, result: result([" Which format? ", ""]) })),
+    ).toEqual(["Which format?"]);
   });
 
   it("treats gates and attention counts properly and labels every status", () => {

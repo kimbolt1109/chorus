@@ -10,6 +10,7 @@ import { badgeForProfile, ProviderBadge } from "@/ui/display/ProviderBadge";
 import { Icon } from "@/ui/icons/Icon";
 
 import { latestReview, progress } from "./board";
+import { RunQuestions } from "./OpenQuestions";
 
 /** Final approval gate: conductor summary, task verdict summary, Mod+Enter merge, PR, keep, feedback. */
 export function FinalGate({
@@ -64,6 +65,8 @@ export function FinalGate({
             )}
           </div>
         </section>
+
+        <RunQuestions tasks={tasks} />
 
         {tasks.length > 0 && (
           <section className="final-block" aria-labelledby="final-verdicts-heading">
