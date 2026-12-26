@@ -582,7 +582,8 @@ export class TeamReviewMergeRunner {
   ): Promise<void> {
     try {
       await this.noteLateCommits(run, task);
-      const merged = await this.deps.integration.mergeTaskBranch(run, project, task, signal);
+      const { checks, integration } = this.deps;
+      const merged = await integration.mergeAndCheck(run, project, task, checks, signal);
       if (signal.aborted) return;
       if (merged.ok) {
         await Promise.all(
@@ -592,7 +593,8 @@ export class TeamReviewMergeRunner {
         this.deps.persistence.updateTask(run.id, task.id, (current) => ({
           ...current,
           status: "merged",
-          escalation: null,
+          // A merge that weakened tests stays marked on the task until the owner approves the run.
+          escalation: merged.held ?? null,
         }));
         return;
       }

@@ -13,6 +13,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { withApprovalNotes } from "./heldTestChanges.js";
 import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
@@ -384,12 +385,15 @@ export class TeamRunDriver {
       });
       if (this.isAborted()) return;
 
-      const nextStatus = ctx.run.options.requireFinalApproval
-        ? "awaiting_final_approval"
-        : "completed";
+      // Read again: a fixer may have weakened a test during the check above.
+      const held = this.deps.persistence.getRun(ctx.run.id)?.heldForOwner ?? [];
+      const nextStatus =
+        ctx.run.options.requireFinalApproval || held.length > 0
+          ? "awaiting_final_approval"
+          : "completed";
       this.deps.persistence.updateRun(ctx.run.id, (current) => ({
         ...current,
-        summary,
+        summary: withApprovalNotes(summary, held),
         status: nextStatus,
         failure: null,
       }));

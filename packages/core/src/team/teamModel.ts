@@ -203,6 +203,8 @@ export const TeamRunSchema = z.object({
   integrationBranch: z.string().nullable(),
   /** Conductor's final summary for the approval gate. */
   summary: z.string().nullable(),
+  /** Why this run's result waits for the owner even when it asks for no final approval. */
+  heldForOwner: z.array(z.string()).optional(),
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */
   finalization: TeamFinishResultSchema.extend({ action: TeamFinishActionSchema }).optional(),
   failure: FailureSchema.nullable(),

@@ -104,6 +104,12 @@ export class TeamService implements TeamServicePort {
         return { mcpServers, revoke: () => deps.bridge.revokeToken(token) };
       },
       onNotice: (runId, text) => this.persistence.postSystem(runId, text),
+      onHeld: (runId, reason) => {
+        this.persistence.updateRun(runId, (run) => ({
+          ...run,
+          heldForOwner: [...(run.heldForOwner ?? []), reason],
+        }));
+      },
     });
   }
 
