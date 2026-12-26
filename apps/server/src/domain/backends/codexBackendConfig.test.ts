@@ -1,3 +1,4 @@
+import { ValidationError } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -90,5 +91,98 @@ describe("codexConfig", () => {
       modelProvider: null,
       modelContextWindow: null,
     });
+  });
+});
+
+const GATEWAY: Backend = {
+  ...SAMPLE_PROFILE,
+  id: "b1",
+  modelName: "glm-5",
+  maxContextLength: null,
+};
+
+/** The keys before the first table header, which is where Codex looks for the model. */
+function linesBefore(content: string, header: string): string {
+  return content.slice(0, content.indexOf(header));
+}
+
+describe("codexConfig on ordinary files with unusual shapes", () => {
+  it.each([
+    [
+      "an array of tables comes first",
+      'approval_policy = "never"\n\n[[skills.config]]\npath = "a"\nenabled = true\n',
+      "[[skills.config]]",
+    ],
+    [
+      "a header carries a comment",
+      'model = "gpt-5.6"\n\n[profiles.fast] # cheap runs\nmodel = "gpt-5.6-mini"\n',
+      "[profiles.fast]",
+    ],
+    [
+      "a quoted text holds a line that looks like a header",
+      'model = "gpt-5.6"\ndeveloper_instructions = """\nBe brief.\n\n[Style]\nmodel = "none"\n"""\n\n[tui]\ntheme = "dark"\n',
+      "[tui]",
+    ],
+    [
+      "a literal text holds a line that looks like a header",
+      "developer_instructions = '''\n[Style]\nC:\\temp\\'''\nmodel = \"gpt-5.6\"\n\n[tui]\ntheme = \"dark\"\n",
+      "[tui]",
+    ],
+    [
+      "a list value spans lines",
+      'notify = [\n  ["a"], # first\n  ["b"]\n]\nmodel = "gpt-5.6"\n\n[tui]\ntheme = "dark"\n',
+      "[tui]",
+    ],
+  ])("switches the root keys and puts the file back when %s", (_shape, original, firstHeader) => {
+    const patched = applyCodexCustomProvider(original, GATEWAY, false);
+
+    const root = linesBefore(patched.content, firstHeader);
+    expect(root).toContain('model = "glm-5"');
+    expect(root).toContain('model_provider = "switchboard_b1"');
+    expect(inspectCodexConfig(patched.content)).toEqual({
+      model: "glm-5",
+      modelProvider: "switchboard_b1",
+      modelContextWindow: null,
+    });
+    expect(applyCodexOfficialAccount(patched.content, patched.capturedOfficialModel)).toBe(
+      original,
+    );
+  });
+
+  it("keeps Windows line endings and a comment behind the model", () => {
+    const original = 'model = "gpt-5.6" # daily\r\n\r\n[tui]\r\ntheme = "dark"\r\n';
+
+    const patched = applyCodexCustomProvider(original, GATEWAY, false);
+
+    expect(patched.content).toContain('model = "glm-5" # daily\r\n');
+    expect(patched.content.replaceAll("\r\n", "")).not.toContain("\n");
+    expect(applyCodexOfficialAccount(patched.content, "gpt-5.6")).toBe(original);
+  });
+
+  it("keeps a comment that the owner wrote under Uriel's provider block", () => {
+    const patched = applyCodexCustomProvider(SAMPLE_TOML, GATEWAY, false).content;
+    const edited = `${patched}\n# my own table\n[history]\npersistence = "none"\n`;
+
+    const restored = applyCodexOfficialAccount(edited, "gpt-5.4");
+
+    expect(restored).toContain('# my own table\n[history]\npersistence = "none"\n');
+    expect(restored).not.toContain("switchboard_b1");
+  });
+
+  it.each([
+    ["an unfinished text", 'developer_instructions = """\nsk-live-1234\n[tui]\n', "line 1"],
+    ["a line that is not a setting", 'model = "x"\nsk-live-1234\n', "line 2"],
+    [
+      "providers written as one inline value",
+      'model_providers = { corp = { name = "sk-live-1234" } }\n',
+      "line 1",
+    ],
+  ])("refuses to change a file with %s, and does not quote it", (_shape, original, line) => {
+    const attempt = () => applyCodexCustomProvider(original, GATEWAY, false);
+
+    expect(attempt).toThrow(ValidationError);
+    expect(attempt).toThrow(/~\/\.codex\/config\.toml/);
+    expect(attempt).toThrow(new RegExp(line));
+    expect(attempt).not.toThrow(/sk-live/);
   });
 });
