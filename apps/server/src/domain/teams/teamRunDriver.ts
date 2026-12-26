@@ -15,6 +15,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { withApprovalNotes } from "./heldTestChanges.js";
 import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
+import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
 import type { TeamIntegration } from "./teamIntegration.js";
@@ -39,6 +40,8 @@ export interface TeamRunDriverDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
+  /** Tasks the owner is changing right now, which are not to be started or merged. */
+  claims: TaskClaims;
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
@@ -237,12 +240,13 @@ export class TeamRunDriver {
           this.deps.getGlobalActiveSessions(),
           ctx.run.options.usageCutoffPercent,
         );
-        const actions = nextTeamActions({
+        const wanted = nextTeamActions({
           run: this.memoryCappedRun(ctx.run),
           tasks,
           active: this.pool.snapshotActive(),
           routing,
         });
+        const actions = this.deps.claims.withoutClaimed(ctx.run.id, wanted);
         if (actions.length === 0) break;
         this.dispatchActions(ctx.run, ctx.project, tasks, actions);
       } while (this.scheduleRequested && !this.isAborted());

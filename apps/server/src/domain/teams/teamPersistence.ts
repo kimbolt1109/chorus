@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   isNoChangeVerdict,
   isReviewCandidate,
+  NotFoundError,
   PreferencesSchema,
   TeamOptionsSchema,
   ValidationError,
@@ -204,8 +205,20 @@ export class TeamPersistence {
     return this.store.getTeamRun(runId);
   }
 
+  requireRun(runId: string): TeamRun {
+    const run = this.getRun(runId);
+    if (run === null) throw new NotFoundError("team run", runId);
+    return run;
+  }
+
   listTasks(runId: string): TeamTask[] {
     return this.store.listTeamTasks(runId);
+  }
+
+  requireTask(runId: string, taskId: string): TeamTask {
+    const task = this.listTasks(runId).find((entry) => entry.id === taskId);
+    if (task === undefined) throw new NotFoundError("team task", taskId);
+    return task;
   }
 
   /** Resets in-flight tasks after an unexpected server restart; returns true if a merge was in progress. */
