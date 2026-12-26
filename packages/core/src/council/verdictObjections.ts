@@ -19,7 +19,7 @@ const FIX_LIST = /"requiredFixes"\s*:\s*\[((?:\s*"(?:[^"\\]|\\.)*"\s*,?)*)/;
 const MAX_WORDS_CHARS = 1_000;
 const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
 /** As a field or a line of its own: a sentence can name the score of an earlier round. */
-const SCORE = /(?:^[ \t#>*-]*|[{,]\s*)["'`*]*score["'`*]*\s*[:=]\s*["'`*]*(\d+(?:\.\d+)?)/im;
+const SCORE = /(?:^[ \t#>*-]*|[{,]\s*)["'`*]*score["'`*]*\s*[:=][\s"'`*]*(\d+(?:\.\d+)?)/im;
 
 /**
  * Null when the reply holds nothing against a pass. One that fails the round without naming a fix or
