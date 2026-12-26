@@ -258,6 +258,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       providers,
       resolveCwd: (projectId) => (projectId === null ? councilDir : projects.resolveCwd(projectId)),
       idleLimits: () => turnIdleLimits(projects.getPreferences()),
+      startsLean: () => projects.getPreferences().leanTeamAgents,
       onProviderSession: (info) => {
         providerSessions.note({
           threadId: info.councilId,

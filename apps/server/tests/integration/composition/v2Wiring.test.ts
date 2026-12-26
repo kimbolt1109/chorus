@@ -5,7 +5,13 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { UsageSummarySchema, type Council, type Group, type UsageSummary } from "@chorus/core";
+import {
+  UsageSummarySchema,
+  type Council,
+  type Group,
+  type OpenSessionOptions,
+  type UsageSummary,
+} from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -175,6 +181,8 @@ interface Rig {
   dataDir: string;
   runner: FakeCommandRunner;
   consoles: FakeConsoles;
+  /** How each provider session was opened, in order. */
+  opened: OpenSessionOptions[];
   close(): Promise<void>;
 }
 
@@ -204,13 +212,21 @@ async function startRig(
   };
   // Every profile plays through the replay adapter but keeps its own kind, so the session ledger
   // sees a Claude or Codex profile.
-  const adapterFactory: AdapterFactory = (profile) => ({
-    ...createReplayAdapter({ ...profile, kind: "replay" }, adapterDeps, {
+  const opened: OpenSessionOptions[] = [];
+  const adapterFactory: AdapterFactory = (profile) => {
+    const replay = createReplayAdapter({ ...profile, kind: "replay" }, adapterDeps, {
       stepDelayMs: 0,
       scenarios: COUNCIL_SCENARIOS,
-    }),
-    profile,
-  });
+    });
+    return {
+      ...replay,
+      profile,
+      open(options) {
+        opened.push(options);
+        return replay.open(options);
+      },
+    };
+  };
   const runner = new FakeCommandRunner();
   const consoles = new FakeConsoles();
   const app = createChorusApp({
@@ -246,6 +262,7 @@ async function startRig(
     dataDir,
     runner,
     consoles,
+    opened,
     async close() {
       rpc.close();
       await app.close();
@@ -533,6 +550,24 @@ describe("councils and the gateway through createChorusApp", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("opens every council seat lean and without hooks, until the switch is off", async () => {
+    const rig = await startRig();
+    await saveGroup(rig);
+    const ask = async (): Promise<unknown[]> => {
+      rig.opened.length = 0;
+      const { id } = await rig.rpc.call("councils.start", { question: "Q?", format: "quick_poll" });
+      await waitFor(
+        async () => (await rig.rpc.call("councils.get", { councilId: id })).council,
+        (council: Council) => council.status === "decided",
+      );
+      return rig.opened.map((options) => [options.lean === true, options.disableHooks === true]);
+    };
+
+    expect(await ask()).toEqual(Array(3).fill([true, true]));
+    await rig.rpc.call("preferences.update", { patch: { leanTeamAgents: false } });
+    expect(await ask()).toEqual(Array(3).fill([false, false]));
   });
 
   it("ends a council the last server left unfinished", async () => {

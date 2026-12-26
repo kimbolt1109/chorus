@@ -39,6 +39,8 @@ export interface ProviderCouncilTurnRunnerDeps {
   readonly onProviderSession?: (info: CouncilSessionInfo) => void;
   /** How long a member may be silent before its turn is failed; unlimited when absent. */
   readonly idleLimits?: () => TurnIdleLimits;
+  /** Whether a turn starts without the owner's hooks, plugins and MCP servers; never when absent. */
+  readonly startsLean?: () => boolean;
   readonly logger?: Logger;
 }
 
@@ -88,6 +90,7 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
         ...(request.model.effort === undefined ? {} : { effort: request.model.effort }),
       },
       mode: "plan",
+      ...(this.deps.startsLean?.() === true ? { lean: true, disableHooks: true } : {}),
       ...(request.threadId != null && capabilities.supportsResume
         ? { resume: { nativeSessionId: request.threadId, fork: false } }
         : {}),

@@ -105,6 +105,7 @@ function runnerFor(
   options: {
     onProviderSession?: (info: CouncilSessionInfo) => void;
     idleLimits?: () => TurnIdleLimits;
+    startsLean?: () => boolean;
   } = {},
 ): ProviderCouncilTurnRunner {
   return new ProviderCouncilTurnRunner({
@@ -150,6 +151,25 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
       model: { model: "replay-fast", effort: "high" },
     });
     expect(spy.opened[0]?.resume).toBeUndefined();
+  });
+
+  it("starts lean and without hooks while the switch is on, resumed sessions included", async () => {
+    const { adapter, spy } = spyOn(
+      createReplayAdapter(PROFILE, depsStub(), { stepDelayMs: 0, scenarios: [ANSWER_SCENARIO] }),
+    );
+    let lean = true;
+    const runner = runnerFor(adapter, { startsLean: () => lean });
+
+    await runner.runTurn(aRequest());
+    await runner.runTurn(aRequest({ threadId: "native-seat-session" }));
+    lean = false;
+    await runner.runTurn(aRequest());
+
+    expect(spy.opened.map((options) => [options.lean, options.disableHooks])).toEqual([
+      [true, true],
+      [true, true],
+      [undefined, undefined],
+    ]);
   });
 
   it("asks for the directory of the request's project", async () => {
