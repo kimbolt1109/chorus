@@ -88,6 +88,8 @@ export class ProviderCouncilTurnRunner implements CouncilTurnRunner {
         ...(request.model.effort === undefined ? {} : { effort: request.model.effort }),
       },
       mode: "plan",
+      // Voices are asked for independent answers, not for what one model noted down earlier.
+      disableMemory: true,
       ...(request.threadId != null && capabilities.supportsResume
         ? { resume: { nativeSessionId: request.threadId, fork: false } }
         : {}),

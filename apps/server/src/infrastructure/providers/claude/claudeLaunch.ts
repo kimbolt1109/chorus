@@ -91,6 +91,13 @@ export function claudeEnv(env: AdapterDeps["env"]): AdapterDeps["env"] {
   return { ...Object.fromEntries(entries), [ENTRYPOINT]: "chorus" };
 }
 
+export function sessionEnv(
+  env: AdapterDeps["env"],
+  options: Pick<OpenSessionOptions, "disableMemory">,
+): AdapterDeps["env"] {
+  return options.disableMemory === true ? { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : env;
+}
+
 export function resolveClaude(
   profile: ProviderProfile,
   env: AdapterDeps["env"],

@@ -37,6 +37,11 @@ export interface OpenSessionOptions {
    */
   disableHooks?: boolean;
   /**
+   * Neither read nor write the notes a CLI keeps for itself about a repository. All worktrees share
+   * them, so one agent could tell another what to do there. Adapters without such notes ignore it.
+   */
+  disableMemory?: boolean;
+  /**
    * An "always" approval lasts for this session and writes no settings file, because the folder is
    * thrown away. Adapters that save no approvals ignore it.
    */

@@ -69,41 +69,42 @@ function repository(...files: string[]): string {
   return root;
 }
 
+afterEach(removeTempDirs);
+
+/** Opens a session and says which rule files Codex was told to fall back to. */
+async function open(
+  cwd: string,
+  options: Pick<OpenSessionOptions, "resume" | "disableMemory"> = {},
+  config: Record<string, unknown> | null = {},
+) {
+  const cli = new ScriptedCodex(config);
+  const { logger, entries } = recordingLogger();
+  const adapter = createCodexAdapter(
+    {
+      id: "codex-test",
+      kind: "codex",
+      label: "Codex",
+      binaryPath: process.execPath,
+      enabled: true,
+      lean: false,
+      maxConcurrentSessions: 1,
+    },
+    depsStub({ dataDir: cwd, env: {}, logger, spawn: () => cli }),
+  );
+  const session = await adapter.open({
+    cwd,
+    model: { model: "gpt-6.2-sol", effort: "low" },
+    mode: "plan",
+    ...options,
+  });
+  await session.close();
+  const thread = cli.received.find(({ method }) => method.startsWith("thread/"));
+  const sent = thread?.params?.config as Record<string, unknown>;
+  const fallback = sent.project_doc_fallback_filenames;
+  return { method: thread?.method, fallback, sent, entries };
+}
+
 describe("a project's rules on Codex", () => {
-  afterEach(removeTempDirs);
-
-  /** Opens a session and says which rule files Codex was told to fall back to. */
-  async function open(
-    cwd: string,
-    resume?: OpenSessionOptions["resume"],
-    config: Record<string, unknown> | null = {},
-  ) {
-    const cli = new ScriptedCodex(config);
-    const { logger, entries } = recordingLogger();
-    const adapter = createCodexAdapter(
-      {
-        id: "codex-test",
-        kind: "codex",
-        label: "Codex",
-        binaryPath: process.execPath,
-        enabled: true,
-        lean: false,
-        maxConcurrentSessions: 1,
-      },
-      depsStub({ dataDir: cwd, env: {}, logger, spawn: () => cli }),
-    );
-    const session = await adapter.open({
-      cwd,
-      model: { model: "gpt-6.2-sol", effort: "low" },
-      mode: "plan",
-      ...(resume === undefined ? {} : { resume }),
-    });
-    await session.close();
-    const thread = cli.received.find(({ method }) => method.startsWith("thread/"));
-    const sent = thread?.params?.config as Record<string, unknown>;
-    return { method: thread?.method, fallback: sent.project_doc_fallback_filenames, entries };
-  }
-
   it("come from CLAUDE.md in new, resumed and forked threads when there is no AGENTS.md", async () => {
     const root = repository("CLAUDE.md");
     const fallback = ["CLAUDE.md"];
@@ -111,7 +112,7 @@ describe("a project's rules on Codex", () => {
     expect(await open(root)).toMatchObject({ method: "thread/start", fallback });
     expect(await open(join(root, "app"))).toMatchObject({ method: "thread/start", fallback });
     for (const fork of [false, true]) {
-      expect(await open(root, { nativeSessionId: "thread-0", fork })).toMatchObject({
+      expect(await open(root, { resume: { nativeSessionId: "thread-0", fork } })).toMatchObject({
         method: fork ? "thread/fork" : "thread/resume",
         fallback,
       });
@@ -133,18 +134,15 @@ describe("a project's rules on Codex", () => {
     const root = repository("CLAUDE.md");
     const own = (names: string[]) => ({ project_doc_fallback_filenames: names });
 
-    expect((await open(root, undefined, own(["RULES.md"]))).fallback).toEqual([
-      "RULES.md",
-      "CLAUDE.md",
-    ]);
-    expect((await open(root, undefined, own(["CLAUDE.md", "RULES.md"]))).fallback).toEqual([
+    expect((await open(root, {}, own(["RULES.md"]))).fallback).toEqual(["RULES.md", "CLAUDE.md"]);
+    expect((await open(root, {}, own(["CLAUDE.md", "RULES.md"]))).fallback).toEqual([
       "CLAUDE.md",
       "RULES.md",
     ]);
   });
 
   it("are left alone when Codex does not say what the owner set", async () => {
-    expect((await open(repository("CLAUDE.md"), undefined, null)).fallback).toBeUndefined();
+    expect((await open(repository("CLAUDE.md"), {}, null)).fallback).toBeUndefined();
   });
 
   it("are named in the log as Codex reports them", async () => {
@@ -156,4 +154,15 @@ describe("a project's rules on Codex", () => {
       fields: { cwd: root, instructionSources: ["C:\\repo\\RULES.md"] },
     });
   });
+});
+
+it("turns Codex's own notes off for new, resumed and forked threads that ask for it", async () => {
+  const cwd = repository();
+  const off = { "memories.use_memories": false, "memories.generate_memories": false };
+  const resume = { nativeSessionId: "thread-0", fork: false };
+
+  expect((await open(cwd)).sent).toEqual({ model_reasoning_effort: "low" });
+  for (const options of [{}, { resume }, { resume: { ...resume, fork: true } }]) {
+    expect((await open(cwd, { ...options, disableMemory: true })).sent).toMatchObject(off);
+  }
 });

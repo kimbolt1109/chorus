@@ -23,7 +23,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { startsLean } from "./leanSession.js";
+import { isTeamHelper, startsLean } from "./leanSession.js";
 import { applyModeSetWhileOpening } from "./openedSessionMode.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
@@ -474,6 +474,7 @@ export class ThreadSessionRunner {
       ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
         ? { lean: true }
         : {}),
+      ...(isTeamHelper(thread.team?.role) ? { disableMemory: true } : {}),
       // A reviewer starts in the worker's folder, where the worker can write hooks.
       ...(isReadOnlyTeamRole(thread.team?.role) || teamOptions?.disableHooks === true
         ? { disableHooks: true }

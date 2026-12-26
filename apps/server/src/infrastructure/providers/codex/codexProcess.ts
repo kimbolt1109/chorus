@@ -121,6 +121,8 @@ const threadResponse = z.object({
   model: z.string().optional(),
   instructionSources: z.array(z.string()).optional().catch(undefined),
 });
+/** Codex 0.180.0 obeys these for one thread, and passes over a name it does not know. */
+const NO_MEMORY = { "memories.use_memories": false, "memories.generate_memories": false };
 const ruleFilesResponse = z.object({
   config: z.object({ project_doc_fallback_filenames: z.array(z.string()).nullish() }),
 });
@@ -217,7 +219,11 @@ export class CodexProcess {
         approvalPolicy,
         approvalsReviewer,
         sandbox,
-        config: { model_reasoning_effort: effort, ...(await this.ruleFiles(cwd)) },
+        config: {
+          model_reasoning_effort: effort,
+          ...(options.disableMemory === true ? NO_MEMORY : {}),
+          ...(await this.ruleFiles(cwd)),
+        },
       };
       const raw =
         resume === undefined

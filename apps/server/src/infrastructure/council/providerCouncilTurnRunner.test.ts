@@ -150,6 +150,7 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
       cwd: workspace,
       mode: "plan",
       model: { model: "replay-fast", effort: "high" },
+      disableMemory: true,
     });
     expect(spy.opened[0]?.resume).toBeUndefined();
   });

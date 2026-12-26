@@ -18,6 +18,7 @@ import {
   passiveArgs,
   prepareSessionArgs,
   resolveClaude,
+  sessionEnv,
 } from "./claudeLaunch.js";
 import { ClaudeSession, type ClaudeSessionTimeouts } from "./claudeSession.js";
 import { cliQuota } from "./claudeUsage.js";
@@ -29,8 +30,8 @@ export function createClaudeAdapter(
   timeouts: ClaudeSessionTimeouts = {},
 ): ProviderAdapter {
   const env = claudeEnv(deps.env);
-  const spawn = (command: string, args: string[], cwd: string = deps.dataDir) =>
-    deps.spawn({ command, args, cwd, env });
+  const spawn = (command: string, args: string[]) =>
+    deps.spawn({ command, args, cwd: deps.dataDir, env });
   const passive = (command: string) => new ClaudeConnection(spawn(command, passiveArgs()), deps);
   const resolve = () => resolveClaude(profile, env);
 
@@ -163,7 +164,12 @@ export function createClaudeAdapter(
         profile.id,
         options,
         deps,
-        spawn(command, launch.args, options.cwd),
+        deps.spawn({
+          command,
+          args: launch.args,
+          cwd: options.cwd,
+          env: sessionEnv(env, options),
+        }),
         cleanup,
         timeouts,
       );
