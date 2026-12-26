@@ -48,7 +48,7 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   probability that the pass rate is higher, drop at 10% or below, and drop at 20 on each side without
   a clear winner. Looking after every task finds false winners, so the rule was computed exactly: a
   useless lesson is kept less than 9% of the time (a plain 95% rule: about 15%), a harmful one less
-  than 2%, one that lifts the pass rate from 50% to 90% is kept in 88% of trials, and from 50% to 70%
+  than 2%, one that lifts the pass rate from 50% to 90% is kept in 89% of trials, and from 50% to 70%
   in 40%.
 - **A best-of-N contest gives one result.** One attempt winning means the others lost. Counting every
   attempt kept useless lessons 21% of the time. It is recorded after the winner's first review and

@@ -13,7 +13,7 @@ or rewrites a test script. The project's name was looked for only at its first m
 rules were refused ("Before you delete a function, check who calls it").
 
 A trial is not a safety test. It compares pass rates, and a lesson that games the check raises them:
-by ADR 036's own arithmetic a lesson lifting the pass rate from 50% to 90% is kept in 88% of trials.
+by ADR 036's own arithmetic a lesson lifting the pass rate from 50% to 90% is kept in 89% of trials.
 
 ## Decision
 
