@@ -33,6 +33,24 @@ const COUNTED: ReplayScenario = {
   ],
 };
 
+/** What Codex does with a model it cannot use: it takes the name, and the turn fails. */
+const NOT_FOUND: ReplayScenario = {
+  id: "not-found",
+  title: "Unknown model",
+  match: "use it$",
+  steps: [
+    {
+      type: "fail",
+      failure: {
+        class: "provider_error",
+        code: "modelNotFound",
+        message: "The model does not exist",
+        retryable: false,
+      },
+    },
+  ],
+};
+
 /** Stays in its turn until somebody answers. */
 const ASKS: ReplayScenario = {
   id: "asks",
@@ -62,7 +80,7 @@ describe("a model or mode chosen for a live session", () => {
     const log: string[] = [];
     let opened: Promise<void> = Promise.resolve();
     const rig = createThreadTestRig({
-      replay: { scenarios: [COUNTED, ASKS] },
+      replay: { scenarios: [COUNTED, ASKS, NOT_FOUND] },
       adapterFactory: (_profile, replay) => ({
         profile: replay.profile,
         capabilities: () => replay.capabilities(),
@@ -127,7 +145,7 @@ describe("a model or mode chosen for a live session", () => {
       send,
       end,
       say: async (text: string) => end(await send(text)),
-      change: (patch: { model?: ModelSelection; mode?: PermissionMode }) =>
+      change: (patch: { profileId?: string; model?: ModelSelection; mode?: PermissionMode }) =>
         rig.threads.update({ threadId: thread.id, patch }),
       thread: () => rig.store.getThread(thread.id)!,
       holdOpening: () => {
@@ -202,6 +220,38 @@ describe("a model or mode chosen for a live session", () => {
 
     expect(await say("three")).toMatchObject({ status: "completed", model: FAST });
     expect(log.filter((line) => line.startsWith("open"))).toHaveLength(1);
+  });
+
+  it("goes back to the model that worked when the CLI only refuses the new one in the turn", async () => {
+    const { log, say, change, thread } = await start(accepts);
+    await say("one");
+    await change({ model: SLOW });
+    expect(await say("use it")).toMatchObject({
+      status: "failed",
+      model: SLOW,
+      failure: { message: "The model does not exist" },
+    });
+    expect(thread().model).toEqual(FAST);
+
+    expect(await say("three")).toMatchObject({ status: "completed", model: FAST });
+    expect(log.slice(-2)).toEqual(["model replay-fast", "turn three"]);
+  });
+
+  it("goes back to it also when the session was closed in between", async () => {
+    const { rig, say, change, thread } = await start(accepts);
+    await say("one");
+    await rig.threads.closeThreadSession(thread().id);
+    await change({ model: SLOW });
+    expect(await say("use it")).toMatchObject({ status: "failed", model: SLOW });
+    expect(thread().model).toEqual(FAST);
+  });
+
+  it("does not go back to a model of another provider", async () => {
+    const { say, change, thread } = await start(accepts);
+    await say("one");
+    await change({ profileId: "codex", model: SLOW });
+    expect(await say("use it")).toMatchObject({ status: "failed", model: SLOW });
+    expect(thread().model).toEqual(SLOW);
   });
 
   it("does not send a turn that was stopped while the CLI was changing it", async () => {

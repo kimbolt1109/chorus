@@ -402,6 +402,7 @@ export class ThreadSessionManager {
         sessionMcpKey: "",
         sessionPinnedKey: "",
         sessionSettings: null,
+        workingModel: null,
         sessionNeedsHistory: false,
         eventsTask: null,
         pendingForkNativeSessionId: null,

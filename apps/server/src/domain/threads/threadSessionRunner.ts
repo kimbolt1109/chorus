@@ -38,7 +38,8 @@ import {
   putBackRefused,
   recordTurnSettings,
   settingsOf,
-  type SessionSettings,
+  settleModel,
+  type ModelInUse,
 } from "./sessionSettings.js";
 import { forkableParentSession } from "./threadFork.js";
 import { withThreadHandoff } from "./threadHandoff.js";
@@ -76,15 +77,12 @@ export interface PendingRun {
   cleanupQueueAbort?: () => void;
 }
 
-export interface ThreadRuntime {
-  threadId: string;
+export interface ThreadRuntime extends ModelInUse {
   session: ProviderSession | null;
-  sessionProfileId: string | null;
   sessionCwd: string | null;
   sessionSystemPrompt: string | null;
   sessionMcpKey: string;
   sessionPinnedKey: string;
-  sessionSettings: SessionSettings | null;
   sessionNeedsHistory: boolean;
   eventsTask: Promise<void> | null;
   pendingForkNativeSessionId: string | null;
@@ -638,6 +636,7 @@ export class ThreadSessionRunner {
             failure: terminal.failure,
             tokens: terminal.tokens,
           });
+          settleModel(this.deps, runtime, terminal);
           releaseTurn(runtime, active);
           if (!terminal.sessionReusable && runtime.session === session) {
             detachSession(runtime);

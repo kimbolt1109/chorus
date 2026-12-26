@@ -26,6 +26,17 @@ export interface RefusedSetting {
   error: Error;
 }
 
+/** What a thread's session runs with, and the model that last completed a turn. */
+export interface ModelInUse {
+  readonly threadId: string;
+  sessionProfileId: string | null;
+  sessionSettings: SessionSettings | null;
+  workingModel: { profileId: string; model: ModelSelection } | null;
+}
+
+/** The code Codex gives a turn whose model does not exist or is not open to the account. */
+const MODEL_NOT_FOUND = "modelNotFound";
+
 const REFUSALS: ReadonlySet<Failure["class"]> = new Set([
   "provider_error",
   "permission_error",
@@ -108,7 +119,7 @@ function isSameModel(a: ModelSelection, b: ModelSelection): boolean {
 export function putBackRefused(
   { unitOfWork, clock }: { unitOfWork: UnitOfWork; clock: () => string },
   threadId: string,
-  { change }: RefusedSetting,
+  { change }: Pick<RefusedSetting, "change">,
   runs: SessionSettings,
 ): void {
   unitOfWork.run((tx) => {
@@ -126,6 +137,25 @@ export function putBackRefused(
     tx.putThread(updated);
     emitThreadUpsert(tx, updated);
   });
+}
+
+/**
+ * Codex takes any model and only says in the turn that it cannot use it. The thread then goes back
+ * to the model that worked last with this provider, if any did since the server started.
+ */
+export function settleModel(
+  deps: { unitOfWork: UnitOfWork; clock: () => string },
+  use: ModelInUse,
+  { status, failure }: { status: string; failure: Failure | null },
+): void {
+  const { threadId, sessionProfileId: profileId, sessionSettings: runs, workingModel } = use;
+  if (profileId === null || runs === null) return;
+  if (status === "completed") {
+    use.workingModel = { profileId, model: runs.model };
+  } else if (failure?.code === MODEL_NOT_FOUND && workingModel?.profileId === profileId) {
+    const { model } = workingModel;
+    putBackRefused(deps, threadId, { change: { model: runs.model } }, { ...runs, model });
+  }
 }
 
 /** Keeps the model and mode a turn really runs with, which may differ from when it was queued. */
