@@ -43,7 +43,7 @@ export class NodePtySpawner implements PtySpawner {
       cwd: options.cwd,
       env,
     });
-    return wrapPty(pty, this.deps.logger);
+    return wrapPty(pty, this.platform === "win32", this.deps.logger);
   }
 }
 
@@ -108,7 +108,45 @@ function readEnvValue(
   return undefined;
 }
 
-function wrapPty(pty: IPty, logger: Logger): PtyHandle {
+/** The private part of node-pty's Windows terminal that `wrapPty` needs. */
+interface WindowsAgent {
+  /** Undefined while the shell runs. */
+  readonly exitCode: number | undefined;
+  releaseReader(): void;
+}
+
+/**
+ * node-pty 1.1.0 reads a Windows terminal on a worker thread of about 16 MB, and only `kill()`
+ * ends that thread: a shell that exits by itself leaves it behind. Calling `kill()` afterwards is
+ * no answer, because it then stops processes by ids that Windows may have given out again. So the
+ * thread is released through node-pty's private fields. Their shape is checked here, and
+ * package.json pins the exact version.
+ */
+function windowsAgent(pty: IPty, logger: Logger): WindowsAgent | null {
+  const agent: unknown = Reflect.get(pty, "_agent");
+  if (typeof agent === "object" && agent !== null && "exitCode" in agent) {
+    const reader: unknown = Reflect.get(agent, "_conoutSocketWorker");
+    if (typeof reader === "object" && reader !== null && "dispose" in reader) {
+      const { dispose } = reader;
+      if (typeof dispose === "function") {
+        return {
+          get exitCode() {
+            return typeof agent.exitCode === "number" ? agent.exitCode : undefined;
+          },
+          releaseReader: () => {
+            dispose.call(reader);
+          },
+        };
+      }
+    }
+  }
+  logger.warn("node-pty has changed: a terminal that ends by itself will keep its reader thread");
+  return null;
+}
+
+function wrapPty(pty: IPty, isWindows: boolean, logger: Logger): PtyHandle {
+  const agent = isWindows ? windowsAgent(pty, logger) : null;
+  if (agent !== null) pty.onExit(() => agent.releaseReader());
   let killed = false;
   return {
     get pid(): number {
@@ -123,6 +161,10 @@ function wrapPty(pty: IPty, logger: Logger): PtyHandle {
     kill(): void {
       if (killed) return;
       killed = true;
+      if (agent !== null && agent.exitCode !== undefined) {
+        agent.releaseReader();
+        return;
+      }
       try {
         pty.kill();
       } catch (error) {
