@@ -357,3 +357,71 @@ describe("runCli", () => {
     expect(runDashboard).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the server uriel starts itself", () => {
+  const localConfig = (): TuiConfig => ({ ...baseConfig(), explicitUrl: false, autoStart: true });
+
+  function startedServer(stop: () => Promise<boolean>) {
+    return {
+      serverUrl: "http://127.0.0.1:5555",
+      sessionToken: "own-token",
+      port: 5555,
+      stop,
+      onLost: () => undefined,
+    };
+  }
+
+  function deps(stop: () => Promise<boolean>) {
+    const stderr = captureStream();
+    return {
+      createClient: vi.fn(() => ({}) as UrielClient),
+      probeServer: async () => false,
+      findServerEntryFn: () => "C:\\uriel\\apps\\server\\dist\\index.js",
+      startServerFn: vi.fn(async () => startedServer(stop)),
+      stdout: captureStream().stream,
+      stderr: stderr.stream,
+      readStderr: stderr.read,
+    };
+  }
+
+  it("connects with the server's own address and token and waits until it has stopped", async () => {
+    const order: string[] = [];
+    const cliDeps = deps(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      order.push("stopped");
+      return true;
+    });
+    const code = await runCli([], localConfig(), {
+      ...cliDeps,
+      runWorkbench: async (config) => {
+        order.push(`${config.serverUrl} ${config.sessionToken}`);
+      },
+    });
+    expect(code).toBe(0);
+    expect(order).toEqual(["http://127.0.0.1:5555 own-token", "stopped"]);
+    expect(cliDeps.readStderr()).toBe("");
+  });
+
+  it("stops the server when the screen fails, and still reports the failure", async () => {
+    const stop = vi.fn(async () => true);
+    await expect(
+      runCli([], localConfig(), {
+        ...deps(stop),
+        runWorkbench: async () => {
+          throw new Error("screen failed");
+        },
+      }),
+    ).rejects.toThrow("screen failed");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("says that it is stopping when that takes a moment, and when it did not work", async () => {
+    const cliDeps = deps(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return false;
+    });
+    await runCli([], localConfig(), { ...cliDeps, runWorkbench: async () => {} });
+    expect(cliDeps.readStderr()).toMatch(/Stopping Uriel and its agents/);
+    expect(cliDeps.readStderr()).toMatch(/did not stop/);
+  });
+});

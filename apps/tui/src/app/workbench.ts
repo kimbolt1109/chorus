@@ -10,7 +10,7 @@ import type { PermissionMode } from "@chorus/core";
 import type { UrielClient } from "@/client/urielClient.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
 import type { TuiConfig } from "@/config.js";
-import { attachTui } from "@/terminalAttach.js";
+import { attachTui, withoutInterrupts } from "@/terminalAttach.js";
 import {
   CURSOR_HIDE,
   CURSOR_SHOW,
@@ -442,14 +442,17 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     stdout.write(leaveAltScreen());
     const editor = editorCommand(config.env);
     try {
-      await new Promise<void>((resolve) => {
-        const child = spawn(editor.command, [...editor.args, file], {
-          stdio: "inherit",
-          shell: process.platform === "win32",
-        });
-        child.once("exit", () => resolve());
-        child.once("error", () => resolve());
-      });
+      await withoutInterrupts(
+        () =>
+          new Promise<void>((resolve) => {
+            const child = spawn(editor.command, [...editor.args, file], {
+              stdio: "inherit",
+              shell: process.platform === "win32",
+            });
+            child.once("exit", () => resolve());
+            child.once("error", () => resolve());
+          }),
+      );
       const text = readFileSync(file, "utf8");
       return text === initial ? null : text;
     } catch {

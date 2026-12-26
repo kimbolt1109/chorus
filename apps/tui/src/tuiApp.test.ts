@@ -444,4 +444,14 @@ describe("attachTui", () => {
     await expect(task).resolves.toEqual({ exitCode: 0, signal: null });
     expect(afterExit).toHaveBeenCalledTimes(1);
   });
+
+  it("leaves Ctrl+C to the attached program while it owns the screen", async () => {
+    const child = new EventEmitter();
+    const before = process.listenerCount("SIGINT");
+    const task = attachTui("claude", [], { spawnFn: vi.fn(() => child as never) as never });
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    child.emit("exit", 0, null);
+    await task;
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
 });

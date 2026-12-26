@@ -5,7 +5,12 @@ import {
   type ShellSnapshot,
 } from "@chorus/core";
 
-import { findServerEntry, startServer, type StartedServer } from "@/bootstrap/serverProcess.js";
+import {
+  resolveLocalServer,
+  stopLocalServer,
+  type LocalServer,
+  type LocalServerDeps,
+} from "@/bootstrap/localServer.js";
 import { formatCouncilOutput, formatStatusOutput, formatUsageGuide } from "@/cliFormat.js";
 import {
   createUrielClient,
@@ -60,7 +65,7 @@ export class CliUsageError extends Error {
   }
 }
 
-export interface CliDeps {
+export interface CliDeps extends LocalServerDeps {
   readonly createClient?: (options: UrielClientOptions) => UrielClient;
   readonly attachFn?: (
     command: string,
@@ -75,20 +80,9 @@ export interface CliDeps {
   ) => Promise<void>;
   /** Runs the six-tab supervision dashboard. */
   readonly runDashboard?: (config: TuiConfig, client: UrielClient) => Promise<void>;
-  /** Starts the built server; injected so tests never spawn a process. */
-  readonly startServerFn?: (options: {
-    readonly entry: string;
-    readonly env: NodeJS.ProcessEnv;
-  }) => Promise<StartedServer>;
-  readonly findServerEntryFn?: (options: {
-    readonly env: NodeJS.ProcessEnv;
-    readonly cwd: string;
-  }) => string | null;
-  readonly probeServer?: (url: string) => Promise<boolean>;
   readonly stdout?: Pick<NodeJS.WriteStream, "write">;
   readonly stderr?: Pick<NodeJS.WriteStream, "write">;
   readonly statusTimeoutMs?: number;
-  readonly cwd?: string;
 }
 
 function takeFlagValue(argv: readonly string[], index: number, flag: string): string {
@@ -348,13 +342,12 @@ export async function runCli(
     }
   }
 
-  let stopServer: (() => void) | null = null;
+  let started: LocalServer["started"] = null;
   const interactive = cmd.kind === "workbench" || cmd.kind === "dashboard";
-  const injectedRunner = deps.runWorkbench !== undefined || deps.runDashboard !== undefined;
-  if (interactive && effectiveConfig.autoStart && !effectiveConfig.explicitUrl && !injectedRunner) {
+  if (interactive && effectiveConfig.autoStart && !effectiveConfig.explicitUrl) {
     const local = await resolveLocalServer(effectiveConfig, deps);
     effectiveConfig = local.config;
-    stopServer = local.stop;
+    started = local.started;
     if (local.message !== null) stderr.write(local.message);
   }
 
@@ -435,66 +428,6 @@ export async function runCli(
     await workbench.run();
     return 0;
   } finally {
-    stopServer?.();
-  }
-}
-
-interface LocalServer {
-  readonly config: TuiConfig;
-  readonly stop: (() => void) | null;
-  readonly message: string | null;
-}
-
-async function defaultProbe(url: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${url.replace(/\/+$/, "")}/api/health`, {
-      signal: AbortSignal.timeout(600),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Picks the server the workbench talks to: one that is already answering on the configured URL,
- * or a fresh child process on an ephemeral port. Starting one is a convenience of running `uriel`
- * from a checkout; `--no-start`, an explicit `--url` or `APP_URIEL_URL` skip it entirely.
- */
-async function resolveLocalServer(config: TuiConfig, deps: CliDeps): Promise<LocalServer> {
-  const probe = deps.probeServer ?? defaultProbe;
-  if (await probe(config.serverUrl)) return { config, stop: null, message: null };
-
-  const findEntry =
-    deps.findServerEntryFn ??
-    ((options: { env: NodeJS.ProcessEnv; cwd: string }) => findServerEntry(options));
-  const entry = findEntry({ env: config.env, cwd: deps.cwd ?? process.cwd() });
-  if (entry === null) {
-    return {
-      config,
-      stop: null,
-      message:
-        "No Uriel server was found. Run `pnpm run build` first, or pass --url/--token for a running server.\n",
-    };
-  }
-
-  const start = deps.startServerFn ?? startServer;
-  try {
-    const started = await start({ entry, env: config.env });
-    return {
-      config: {
-        ...config,
-        serverUrl: started.serverUrl,
-        sessionToken: started.sessionToken,
-      },
-      stop: started.stop,
-      message: null,
-    };
-  } catch (error) {
-    return {
-      config,
-      stop: null,
-      message: `Could not start the Uriel server: ${error instanceof Error ? error.message : String(error)}\n`,
-    };
+    if (started !== null) await stopLocalServer(started, stderr);
   }
 }
