@@ -108,6 +108,68 @@ describe("Codex discovery and startup", () => {
     await run.assertExit([0, 0, 0]);
   });
 
+  it("reads the server names once for sessions that start at the same moment", async () => {
+    const worktrees = [createTempDir("chorus-codex-"), createTempDir("chorus-codex-")];
+    const run = replay("03-fork", {
+      profileLean: false,
+      launches: [
+        { role: "discovery", fixture: "lean-user-mcp", configReadCwd: worktrees[0] },
+        ...worktrees.map((cwd) => ({
+          role: "session" as const,
+          fixture: "03-fork",
+          cwd,
+          mcpOverrides: ["-c", "mcp_servers.codegraph.enabled=false"],
+        })),
+      ],
+    });
+    const sessions = await Promise.all(
+      worktrees.map((cwd) =>
+        run.open({ cwd, lean: true, resume: { nativeSessionId: THREAD, fork: true } }),
+      ),
+    );
+    for (const session of sessions) await session.close();
+    await run.assertExit([0, 0, 0]);
+  });
+
+  it("goes on reading the names for the other sessions when one start is aborted", async () => {
+    const run = replay("03-fork", {
+      launches: [
+        { role: "discovery", fixture: "lean-no-mcp", configReadCwd: CWD },
+        { role: "session", fixture: "03-fork" },
+      ],
+    });
+    const controller = new AbortController();
+    const resume = { nativeSessionId: THREAD, fork: true };
+    const aborted = run.open({ signal: controller.signal, resume });
+    const other = run.open({ resume });
+    controller.abort();
+
+    await expect(aborted).rejects.toMatchObject({ message: "Codex startup aborted" });
+    await (await other).close();
+    await run.assertExit([0, 0]);
+  });
+
+  it("stops reading the names when no session waits for them, and reads them for the next", async () => {
+    const run = replay("03-fork", {
+      launches: [
+        { role: "discovery", fixture: "abort-startup" },
+        { role: "discovery", fixture: "lean-no-mcp", configReadCwd: CWD },
+        { role: "session", fixture: "03-fork" },
+      ],
+    });
+    const controller = new AbortController();
+    const resume = { nativeSessionId: THREAD, fork: true };
+    const aborted = run.open({ signal: controller.signal, resume });
+    controller.abort();
+    // By now the first lookup is being stopped, but its process is not gone yet.
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = run.open({ resume });
+
+    await expect(aborted).rejects.toMatchObject({ message: "Codex startup aborted" });
+    await (await next).close();
+    await run.assertExit([0, 0, 0]);
+  });
+
   it("closes malformed passive discovery without opening an unisolated lean session", async () => {
     const run = replay("lean-config-failure", {
       launches: [{ role: "discovery", fixture: "lean-config-failure", configReadCwd: CWD }],

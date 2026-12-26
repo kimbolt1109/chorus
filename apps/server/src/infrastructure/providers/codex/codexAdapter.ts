@@ -15,12 +15,11 @@ import { z } from "zod";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { codexFailure, redactText } from "./codexFailure.js";
-import { configurationKey } from "./codexFolders.js";
+import { LeanMcpServers } from "./codexLeanServers.js";
 import { codexCapabilities, permissionSettings } from "./codexOptions.js";
 import {
-  canDisableMcpServer,
   CodexProcess,
-  duringStartup,
+  DISCOVERY_TIMEOUT_MS,
   readCodexVersion,
   resolveCodexBinary,
   startupAborted,
@@ -28,7 +27,6 @@ import {
 import { CodexSession, type CodexTimeouts } from "./codexSession.js";
 import { mergeRateLimits, quotaSnapshot } from "./codexUsage.js";
 
-const DISCOVERY_TIMEOUT_MS = 30_000;
 const RESEARCH_VERSION = "0.173.0";
 
 // Decode the fields Chorus consumes from ModelListResponse, Model and GetAccountResponse.
@@ -86,86 +84,6 @@ export function createCodexAdapter(
     readQuota: () => readQuota(profile, deps),
     open: (options) => open(profile, deps, options, leanServers, timeouts),
   };
-}
-
-const configResponse = z.object({ config: z.object({ mcp_servers: z.unknown().optional() }) });
-
-async function configuredMcpNames(appServer: CodexProcess, cwd: string): Promise<string[]> {
-  const response = configResponse.safeParse(
-    await appServer.peer.request(
-      "config/read",
-      { includeLayers: false, cwd },
-      { timeoutMs: DISCOVERY_TIMEOUT_MS },
-    ),
-  );
-  if (!response.success) throw new Error("Malformed Codex configuration response");
-  const table = response.data.config.mcp_servers;
-  if (table == null) return [];
-  if (typeof table !== "object" || Array.isArray(table))
-    throw new Error("Malformed Codex MCP table");
-  return Object.keys(table).sort();
-}
-
-/** The MCP servers a lean session has to turn off by name, read once per configuration. */
-class LeanMcpServers {
-  private readonly namesByConfiguration = new Map<string, readonly string[]>();
-
-  constructor(
-    private readonly profile: ProviderProfile,
-    private readonly deps: AdapterDeps,
-  ) {}
-
-  invalidateAll(): void {
-    this.namesByConfiguration.clear();
-  }
-
-  async refresh(appServer: CodexProcess, cwd: string): Promise<string[]> {
-    const names = await configuredMcpNames(appServer, cwd);
-    this.namesByConfiguration.set(configurationKey(this.deps.env, cwd), names);
-    return this.warnUnsupportedNames(names);
-  }
-
-  async forSession(binary: string, cwd: string, signal?: AbortSignal): Promise<readonly string[]> {
-    const key = configurationKey(this.deps.env, cwd);
-    const cached = this.namesByConfiguration.get(key);
-    if (cached !== undefined) return cached;
-    let appServer: CodexProcess | undefined;
-    try {
-      const names = await duringStartup(signal, async () => {
-        appServer = new CodexProcess(binary, dirname(binary), this.profile, this.deps, {
-          lean: true,
-        });
-        await appServer.initialize();
-        return configuredMcpNames(appServer, cwd);
-      });
-      const concurrent = this.namesByConfiguration.get(key);
-      if (concurrent !== undefined) return concurrent;
-      this.namesByConfiguration.set(key, names);
-      this.warnUnsupportedNames(names);
-      return names;
-    } catch {
-      if (signal?.aborted) throw startupAborted();
-      throw new ProviderError({
-        class: "provider_error",
-        message: "Codex could not read user MCP server names for lean mode",
-        retryable: true,
-      });
-    } finally {
-      await closeDiscovery(appServer, this.deps);
-    }
-  }
-
-  private warnUnsupportedNames(names: readonly string[]): string[] {
-    const warnings: string[] = [];
-    for (const name of names) {
-      if (canDisableMcpServer(name)) continue;
-      this.deps.logger.warn("Codex lean mode cannot disable this MCP server", {
-        server: redactText(name),
-      });
-      warnings.push(`Codex lean mode cannot disable MCP server ${JSON.stringify(name)}.`);
-    }
-    return warnings;
-  }
 }
 
 async function probe(

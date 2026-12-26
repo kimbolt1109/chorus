@@ -25,6 +25,8 @@ import { modelSettings, permissionSettings } from "./codexOptions.js";
 
 const STARTUP_TIMEOUT_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 120_000;
+/** For a question to an app-server that serves no session. */
+export const DISCOVERY_TIMEOUT_MS = 30_000;
 const EXIT_STATUS_GRACE_MS = 250;
 const SHUTDOWN_GRACE_MS = 1_500;
 const STDERR_TAIL_BYTES = 8192;
