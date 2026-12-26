@@ -50,19 +50,37 @@ describe("turns sent by a device without write access", () => {
     removeTempDirs();
   });
 
-  /** The rig, and every message that reached the provider. */
+  /** The rig, every message that reached the provider, and the mode its session was in by then. */
   async function start() {
     const sent: string[] = [];
+    const modes: PermissionMode[] = [];
+    let opening: Promise<void> = Promise.resolve();
+    /** Keeps sessions from finishing to open until the returned function is called. */
+    const holdOpening = () => {
+      let release = (): void => {};
+      opening = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
+    };
     const recording = (replay: ProviderAdapter): ProviderAdapter => ({
       profile: replay.profile,
       capabilities: () => replay.capabilities(),
       probe: () => replay.probe(),
       readQuota: () => replay.readQuota(),
       open: async (options) => {
+        await opening;
         const session = await replay.open(options);
+        let { mode } = options;
+        const setMode = session.setMode.bind(session);
+        session.setMode = async (next) => {
+          await setMode(next);
+          mode = next;
+        };
         const startTurn = session.startTurn.bind(session);
         session.startTurn = async (input) => {
           sent.push(input.text);
+          modes.push(mode);
           await startTurn(input);
         };
         return session;
@@ -110,7 +128,7 @@ describe("turns sent by a device without write access", () => {
         decision: { type: "answers", answers: { confirm: "yes" } },
       });
     const itemsOf = (runId: string) => rig.store.listItems([runId]).map((entry) => entry.item);
-    return { rig, sent, create, send, ended, openRequest, release, itemsOf };
+    return { rig, sent, modes, holdOpening, create, send, ended, openRequest, release, itemsOf };
   }
 
   const unsent = (reason: RegExp) => [
@@ -168,6 +186,23 @@ describe("turns sent by a device without write access", () => {
     // The queue goes on, and the run says the mode it really started in.
     expect(sent).toEqual(["hold-open", "the owner's own follow-up"]);
     expect(rig.store.getRun(next.runId)).toMatchObject({ status: "completed", mode: "full" });
+  });
+
+  it("reach a session in the mode the owner lowered it to while it was opening", async () => {
+    const { rig, sent, modes, holdOpening, create, send, ended } = await start();
+    const thread = await create("auto");
+    const open = holdOpening();
+    await send(thread.id, "the owner's first message");
+    await rig.waitFor(() => rig.openCalls.length === 1);
+
+    await rig.threads.update({ threadId: thread.id, patch: { mode: "ask" } });
+    const viewer = await send(thread.id, "from a viewer", RESTRICTED);
+    open();
+    await ended(viewer.runId);
+
+    expect(sent).toEqual(["the owner's first message", "from a viewer"]);
+    expect(modes).toEqual(["ask", "ask"]);
+    expect(rig.openCalls).toHaveLength(1);
   });
 
   it("are checked for the first message of a new thread too", async () => {

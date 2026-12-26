@@ -24,6 +24,7 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import type { Logger } from "@/lib/logger.js";
 
 import { startsLean } from "./leanSession.js";
+import { applyModeSetWhileOpening } from "./openedSessionMode.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
 import { withThreadHandoff } from "./threadHandoff.js";
@@ -511,6 +512,7 @@ export class ThreadSessionRunner {
     }
 
     runtime.eventsTask = this.consumeEvents(runtime, session, thread.profileId);
+    await applyModeSetWhileOpening(this.deps.store, thread, session);
     return session;
   }
 
