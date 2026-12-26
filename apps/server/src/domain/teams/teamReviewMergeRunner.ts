@@ -3,6 +3,7 @@ import {
   buildReviewerPrompt,
   mergeIssues,
   noChangeVerdict,
+  reviewersStillNeeded,
   TaskResultSchema,
   VerdictBlockSchema,
   type BaseCheck,
@@ -82,17 +83,19 @@ export class TeamReviewMergeRunner {
       escalation: null,
     }));
     const wanted = run.options.reviewersPerTask;
-    if (action.reviewers.length < wanted) {
+    const answered = task.verdicts.filter(({ round }) => round === action.round).length;
+    const reviewers = reviewersStillNeeded(task, action.round, action.reviewers, wanted);
+    if (answered + reviewers.length < wanted) {
       this.deps.persistence.postSystem(
         run.id,
-        `Task "${task.planned.id}": only ${action.reviewers.length} of ${wanted} reviewers could be staffed for round ${action.round}.`,
+        `Task "${task.planned.id}": only ${answered + reviewers.length} of ${wanted} reviewers could be staffed for round ${action.round}.`,
       );
     }
-    for (const reviewer of action.reviewers) {
+    for (const reviewer of reviewers) {
       this.deps.pool.increment("reviewers", reviewer.ref.profileId);
     }
     this.deps.pool.track(
-      this.runReviewRound(run, project, task, action, signal).finally(onSettled),
+      this.runReviewRound(run, project, task, { ...action, reviewers }, signal).finally(onSettled),
     );
   }
 
@@ -316,18 +319,26 @@ export class TeamReviewMergeRunner {
       if (signal.aborted) return;
       const latest = this.deps.persistence.listTasks(run.id).find((entry) => entry.id === task.id);
       const roundVerdicts = latest?.verdicts.filter((v) => v.round === action.round) ?? [];
-      if (errors.length > 0 || roundVerdicts.length < action.reviewers.length) {
+      // A round resumed after it lost a reviewer already holds some of its verdicts.
+      const expected =
+        task.verdicts.filter(({ round }) => round === action.round).length +
+        action.reviewers.length;
+      if (errors.length > 0 || roundVerdicts.length < expected) {
         const detail = errors.join("; ") || "incomplete review panel";
-        const reason = `Review round ${action.round} incomplete (${roundVerdicts.length}/${action.reviewers.length} verdicts): ${detail}`;
+        const reason = `Review round ${action.round} incomplete (${roundVerdicts.length}/${expected} verdicts): ${detail}`;
         this.logger.warn("review round failed or lost reviewer coverage", {
           runId: run.id,
           taskId: task.id,
           round: action.round,
-          expected: action.reviewers.length,
+          expected,
           received: roundVerdicts.length,
           errors,
         });
         this.deps.persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
+        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+          ...current,
+          reviewGap: true,
+        }));
         this.deps.pool.escalateTask(run.id, task.id, reason);
         return;
       }
@@ -598,6 +609,10 @@ export class TeamReviewMergeRunner {
         }));
         return;
       }
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        unmergeable: true,
+      }));
       this.deps.pool.escalateTask(run.id, task.id, merged.reason);
     } catch (error) {
       if (!signal.aborted) {

@@ -7,6 +7,7 @@ import {
   TeamOptionsSchema,
   ValidationError,
   type ModelRef,
+  type PriorAttempt,
   type ProviderEntry,
   type RoutingContext,
   type ShellEvent,
@@ -265,7 +266,12 @@ export class TeamPersistence {
     return hadMerging;
   }
 
-  resetTaskForRetry(runId: string, taskId: string, note: string): boolean {
+  resetTaskForRetry(
+    runId: string,
+    taskId: string,
+    note: string,
+    priorAttempt?: PriorAttempt,
+  ): boolean {
     const byPlanned = new Map(this.listTasks(runId).map((t) => [t.planned.id, t]));
     const task = this.listTasks(runId).find((entry) => entry.id === taskId);
     if (task === undefined) return false;
@@ -298,6 +304,9 @@ export class TeamPersistence {
       attempts: 0,
       reviewedCommit: undefined,
       freshRetry: undefined,
+      unmergeable: undefined,
+      reviewGap: undefined,
+      priorAttempt,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {

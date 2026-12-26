@@ -20,6 +20,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { continueKeptBranch } from "./keptBranch.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
@@ -204,7 +205,7 @@ export class TeamSessionPool {
     dirSuffix: string,
     branchTag: string,
     options: { existingBranch?: string } = {},
-  ): Promise<{ path: string; branch: string; baseRef: string }> {
+  ): Promise<{ path: string; branch: string; baseRef: string; continued?: true }> {
     const integrationPath = await this.deps.integration.ensureIntegrationWorktree(
       run,
       project.path,
@@ -230,6 +231,12 @@ export class TeamSessionPool {
       };
     }
     const branch = branchNameFor("task", `${task.planned.id}${branchTag}`, uid);
+    // A retried task carries on from the branch its failed attempt left.
+    const kept = await continueKeptBranch(
+      { git: this.deps.git, logger: this.logger },
+      { projectPath: project.path, path: wtPath, prior: task.priorAttempt, newBranch: branch },
+    );
+    if (kept !== null) return { ...kept, continued: true };
     await this.deps.git.createWorktree(project.path, {
       path: wtPath,
       branch,

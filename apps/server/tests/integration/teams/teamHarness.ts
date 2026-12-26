@@ -165,6 +165,8 @@ export interface CreateHarnessOptions {
   projectDefaultMode?: Project["defaultMode"];
   handoffs?: HandoffRecorderPort;
   memory?: MemoryProbe;
+  /** The wait before a failed turn is tried again; omitted, the test does not wait. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Builds the playbook on the harness's own store and providers. */
   lessons?: (rig: StreamRig, providers: ProviderRegistryPort) => LessonGuidePort;
 }
@@ -304,6 +306,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       bridgeBaseUrl: () => bridgeUrl,
       handoffs: options.handoffs,
       memory: options.memory,
+      sleep: options.sleep ?? (async () => undefined),
       lessons,
     });
     activeServices.add(svc);

@@ -16,6 +16,7 @@ export * from "./sync/outputTail.js";
 export * from "./sync/streams.js";
 export * from "./team/checkFailure.js";
 export * from "./team/judgeEvidence.js";
+export * from "./team/retryContext.js";
 export * from "./team/review.js";
 export * from "./team/routing.js";
 export * from "./team/scheduler.js";

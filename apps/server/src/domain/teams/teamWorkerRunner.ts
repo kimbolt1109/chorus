@@ -1,4 +1,5 @@
 import {
+  briefAfterFailure,
   buildWorkerPrompt,
   clampPermissionMode,
   TaskResultSchema,
@@ -223,7 +224,7 @@ export class TeamWorkerRunner {
     const handoff = this.handoffs.open(workerHandoff(task, assignee, opts.title));
     let scope: ChangeScope | null = null;
     try {
-      const worktree = await this.deps.pool.createWorkerWorktree(
+      const { continued, ...worktree } = await this.deps.pool.createWorkerWorktree(
         run,
         project,
         task,
@@ -259,7 +260,7 @@ export class TeamWorkerRunner {
         project,
         task,
         opened,
-        opts.brief,
+        briefAfterFailure(opts.brief, task.priorAttempt, continued === true),
         null,
         lessons,
         opts.signal,
@@ -368,7 +369,7 @@ export class TeamWorkerRunner {
         project,
         task,
         opened,
-        task.planned.brief,
+        briefAfterFailure(task.planned.brief, task.priorAttempt, false),
         variant,
         lessons,
         signal,

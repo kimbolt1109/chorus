@@ -1,0 +1,117 @@
+import type { Failure } from "@chorus/core";
+import { describe, expect, it, vi } from "vitest";
+
+import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
+
+import { retryTransientTurns, RETRY_BACKOFF_MS, sleepUnlessAborted } from "./transientRetry.js";
+
+const NOW = Date.parse("2026-01-01T00:00:00.000Z");
+const OVERLOADED: Failure = { class: "provider_error", message: "overloaded", retryable: true };
+
+function outcome(failure: Failure | null): TeamTurnOutcome {
+  const status = failure === null ? "completed" : "failed";
+  return { runId: "r", status, finalText: "", failure, tokens: null };
+}
+
+function setup(...outcomes: TeamTurnOutcome[]) {
+  const runTeamTurn = vi.fn<ThreadServicePort["runTeamTurn"]>();
+  for (const next of outcomes) runTeamTurn.mockResolvedValueOnce(next);
+  const slept: number[] = [];
+  const retried: string[] = [];
+  const threads = retryTransientTurns(
+    {
+      runTeamTurn,
+      closeThreadSession: async (id: string) => void retried.push(`closed ${id}`),
+    } as unknown as ThreadServicePort,
+    {
+      sleep: async (ms) => void slept.push(ms),
+      now: () => NOW,
+      onRetry: (threadId) => retried.push(threadId),
+    },
+  );
+  const run = (signal?: AbortSignal) =>
+    threads.runTeamTurn("t1", { text: "go", attachments: [] }, { signal });
+  return { threads, run, runTeamTurn, slept, retried };
+}
+
+describe("retryTransientTurns", () => {
+  it("tries a retryable failure once more after the backoff", async () => {
+    const turn = setup(outcome(OVERLOADED), outcome(null));
+
+    await expect(turn.run()).resolves.toMatchObject({ status: "completed" });
+
+    expect(turn.slept).toEqual([RETRY_BACKOFF_MS]);
+    expect(turn.retried).toEqual(["t1"]);
+  });
+
+  it("returns the second failure rather than trying a third time", async () => {
+    const turn = setup(outcome(OVERLOADED), outcome(OVERLOADED), outcome(null));
+
+    await expect(turn.run()).resolves.toMatchObject({ status: "failed" });
+
+    expect(turn.runTeamTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves alone a failure that is not retryable, and a turn that did not fail", async () => {
+    const refused = setup(outcome({ ...OVERLOADED, retryable: false }));
+    const done = setup(outcome(null));
+    const stopped = setup({ ...outcome(OVERLOADED), status: "interrupted" });
+
+    await refused.run();
+    await done.run();
+    await stopped.run();
+
+    for (const turn of [refused, done, stopped]) {
+      expect(turn.runTeamTurn).toHaveBeenCalledTimes(1);
+      expect(turn.slept).toEqual([]);
+    }
+  });
+
+  it("does not try again once the run is cancelled", async () => {
+    const controller = new AbortController();
+    const turn = setup(outcome(OVERLOADED), outcome(null));
+    controller.abort();
+
+    await turn.run(controller.signal);
+
+    expect(turn.runTeamTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not try again when the usage limit resets later than the backoff", async () => {
+    const limit: Failure = { class: "usage_limit", message: "limit", retryable: true };
+    const later = new Date(NOW + 3_600_000).toISOString();
+    const turn = setup(outcome({ ...limit, resetsAt: later }), outcome(null));
+
+    await turn.run();
+
+    expect(turn.runTeamTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes every other call through to the threads it wraps", async () => {
+    const turn = setup();
+
+    await turn.threads.closeThreadSession("t9");
+
+    expect(turn.retried).toEqual(["closed t9"]);
+  });
+});
+
+describe("sleepUnlessAborted", () => {
+  it("ends when the time is up, or at once when the signal aborts", async () => {
+    vi.useFakeTimers();
+    try {
+      const done = vi.fn();
+      const controller = new AbortController();
+      void sleepUnlessAborted(1_000).then(() => done("slept"));
+      void sleepUnlessAborted(60_000, controller.signal).then(() => done("aborted"));
+
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done.mock.calls).toEqual([["aborted"]]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(done.mock.calls).toEqual([["aborted"], ["slept"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

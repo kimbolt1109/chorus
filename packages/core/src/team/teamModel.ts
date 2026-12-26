@@ -7,6 +7,7 @@ import { TeamRoleSchema } from "../thread/threadModel.js";
 import {
   DifficultySchema,
   PlannedTaskSchema,
+  ReviewIssueSchema,
   ReviewVerdictSchema,
   TaskKindSchema,
   TaskResultSchema,
@@ -93,6 +94,17 @@ export const BaseCheckSchema = TaskCheckSchema.pick({
 }).extend({ commit: z.string() });
 export type BaseCheck = z.infer<typeof BaseCheckSchema>;
 
+/** What a failed attempt leaves to the retry. */
+export const PriorAttemptSchema = z.object({
+  reason: z.string(),
+  issues: z.array(ReviewIssueSchema),
+  check: TaskCheckSchema.optional(),
+  /** The branch holding its work and the commit that started from; absent when the retry does too. */
+  branch: z.string().optional(),
+  baseRef: z.string().optional(),
+});
+export type PriorAttempt = z.infer<typeof PriorAttemptSchema>;
+
 /**
  * Task lifecycle. The engine records facts (a worker submitted, all verdicts of a round arrived);
  * the pure scheduler turns statuses into actions:
@@ -148,6 +160,12 @@ export const TeamTaskSchema = z.object({
   reviewedCommit: z.string().optional(),
   /** The task folder holds settings no agent should load, so a retry starts over in a new one. */
   freshRetry: z.boolean().optional(),
+  /** Set by a retry, for the worker it starts. */
+  priorAttempt: PriorAttemptSchema.optional(),
+  /** The branch did not merge, so a retry starts a new one. */
+  unmergeable: z.boolean().optional(),
+  /** The last round lost a reviewer and nothing else, so a retry asks only for the missing ones. */
+  reviewGap: z.boolean().optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

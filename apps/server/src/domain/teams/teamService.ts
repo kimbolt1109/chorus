@@ -19,6 +19,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { canResumeReview, keepFailedWork, type FailedWorkDeps } from "./failedWork.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
@@ -31,6 +32,7 @@ import type {
 } from "./teamPorts.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees, cleanupThreadWorktrees } from "./teamSessionPool.js";
+import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
 
 export interface TeamServiceDeps {
   store: Store;
@@ -52,6 +54,8 @@ export interface TeamServiceDeps {
   memory?: MemoryProbe;
   /** The playbook; omitted means no lessons and nothing learned. */
   lessons?: LessonGuidePort;
+  /** The wait before a failed turn is tried again; omitted means a real timer. */
+  sleep?: Sleep;
 }
 
 const TERMINAL_RUN_STATUSES = new Set<TeamRun["status"]>(["completed", "failed", "cancelled"]);
@@ -77,8 +81,23 @@ export class TeamService implements TeamServicePort {
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
   private readonly logger: Logger;
+  private readonly deps: TeamServiceDeps;
 
-  constructor(private readonly deps: TeamServiceDeps) {
+  constructor(given: TeamServiceDeps) {
+    // Every team turn goes through this, so a passing provider error needs no user action.
+    const threads = retryTransientTurns(given.threads, {
+      sleep: given.sleep,
+      onRetry: (threadId, failure) => {
+        const thread = given.store.getThread(threadId);
+        if (thread?.team == null) return;
+        this.persistence.postSystem(
+          thread.team.runId,
+          `"${thread.title}" hit a provider error (${failure.message}). Trying once more in ${RETRY_BACKOFF_MS / 1000} s.`,
+        );
+      },
+    });
+    const deps = { ...given, threads };
+    this.deps = deps;
     this.logger = deps.logger ?? getLogger("teams.service");
     this.persistence = new TeamPersistence(deps.store, deps.unitOfWork, {
       clock: deps.clock,
@@ -222,6 +241,8 @@ export class TeamService implements TeamServicePort {
     this.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       assignee: params.assignee,
+      // Whoever is picked here is to do the work, so a retry does not just finish the review.
+      reviewGap: undefined,
     }));
     return { ok: true };
   }
@@ -235,10 +256,31 @@ export class TeamService implements TeamServicePort {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
 
-    const keepsStages = canKeepPipelineStages(task);
-    await this.teardownTaskResources(run, task, { keepWorktrees: keepsStages });
     const note = params.note?.trim() ?? "";
-    this.persistence.resetTaskForRetry(run.id, task.id, note);
+    const work: FailedWorkDeps = { ...this.deps, logger: this.logger };
+    if (await canResumeReview(work, task, note)) {
+      // The same round again; reviewers who answered it are not asked twice.
+      this.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "awaiting_review",
+        reviewRound: current.reviewRound - 1,
+        escalation: null,
+        reviewGap: undefined,
+      }));
+    } else {
+      const project = this.deps.store.getProject(run.projectId);
+      const kept = project === null ? null : await keepFailedWork(work, run, project, task);
+      const unsaved = kept?.unsaved ?? null;
+      if (unsaved !== null) {
+        this.persistence.postSystem(
+          run.id,
+          `Task "${task.planned.id}": the failed attempt's uncommitted work could not be committed (${unsaved.error}), so its folder was kept: ${unsaved.path}`,
+        );
+      }
+      const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;
+      await this.teardownTaskResources(run, task, { keepWorktrees });
+      this.persistence.resetTaskForRetry(run.id, task.id, note, kept?.prior);
+    }
     if (note !== "") this.postUserMessage(run.id, "all", `Retrying "${task.planned.id}": ${note}`);
     this.ensureDriver(run.id).startRunning();
     return { ok: true };

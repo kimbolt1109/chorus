@@ -358,7 +358,7 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
   it("supports rejectPlan, retryTask with note, skipTask, and final feedback re-entering planning", async () => {
     let planCount = 0;
-    let taskAFailedOnce = false;
+    let taskAFailures = 0;
     const harness = createTeamHarness({
       script: (turn) => {
         const role = turn.thread.team?.role;
@@ -450,8 +450,9 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
 
         if (role === "worker") {
           const wt = turn.thread.worktree!.path;
-          if (taskId === "first" && !taskAFailedOnce) {
-            taskAFailedOnce = true;
+          if (taskId === "first" && taskAFailures < 2) {
+            // Twice: a retryable error is tried once more before the user hears of it.
+            taskAFailures += 1;
             return {
               runId: "fail-1",
               status: "failed",
@@ -495,7 +496,7 @@ describe("Team engine: solo DAG lifecycle, gates, and plan repair", () => {
     await harness.service.skipTask({ runId: created.id, taskId: "optional" });
     await harness.service.approvePlan({ runId: created.id });
 
-    // `first` crashes once -> escalates -> retry with note -> completes!
+    // `first` crashes, and crashes again when tried once more -> escalates -> retry with note -> completes!
     // `optional` was skipped before plan approval and must stay skipped.
     const escalated = await harness.waitForTask(
       created.id,

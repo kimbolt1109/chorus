@@ -1,4 +1,5 @@
 import {
+  briefAfterFailure,
   buildWorkerPrompt,
   clampPermissionMode,
   pickAssignee,
@@ -177,7 +178,14 @@ export class TeamPipelineRunner {
         threads: this.deps.threads,
         threadId: opened.thread.id,
         prompt: buildWorkerPrompt({
-          task: task.planned,
+          task: {
+            ...task.planned,
+            brief: briefAfterFailure(
+              task.planned.brief,
+              task.priorAttempt,
+              worktree.branch === task.branch,
+            ),
+          },
           goal: run.goal,
           planSummary: run.plan?.summary ?? run.goal,
           dependencies: this.deps.pool.dependencySummaries(run.id, task.planned.dependsOn),
