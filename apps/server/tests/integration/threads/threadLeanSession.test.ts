@@ -70,6 +70,20 @@ describe("lean team sessions (integration)", () => {
     expect(leanCalls.every((lean) => lean !== true)).toBe(true);
   });
 
+  // The owner's deny and ask rules and the backend of "Use everywhere" are in their settings.
+  it("keeps the user's settings in every lean team session", async () => {
+    const { rig } = makeRig();
+    await runOnePerRole(rig);
+    expect(rig.openCalls.map(({ options }) => options.keepUserSettings)).toEqual([
+      undefined,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
   it("keeps the CLI's own notes from every role but the conductor, even when not lean", async () => {
     const { rig } = makeRig();
     rig.projects.updatePreferences({ patch: { leanTeamAgents: false } });

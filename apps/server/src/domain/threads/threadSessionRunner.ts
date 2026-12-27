@@ -516,7 +516,7 @@ export class ThreadSessionRunner {
       ...(teamOptions?.mcpServers === undefined ? {} : { mcpServers: teamOptions.mcpServers }),
       ...(active.openAbort === null ? {} : { signal: active.openAbort.signal }),
       ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
-        ? { lean: true }
+        ? { lean: true, keepUserSettings: true }
         : {}),
       ...(isTeamHelper(thread.team?.role) ? { disableMemory: true } : {}),
       // A reviewer starts in the worker's folder, where the worker can write hooks.

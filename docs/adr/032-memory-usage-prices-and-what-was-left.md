@@ -1,7 +1,8 @@
 # ADR 032: Memory, the usage summary, per-version prices, and what was left as it is
 
 Date: 2026-12-11
-Status: accepted. Amended 2026-12-26 (one-hour cache writes; see the price rule below).
+Status: accepted. Amended 2026-12-26 (one-hour cache writes; see the price rule below) and
+2026-12-27 (lean team agents follow the owner's settings).
 
 ## Context
 
@@ -43,7 +44,7 @@ source is named each time.
 - **Team agents other than the Conductor start lean behind one switch.** With `Lean team agents`
   on (the default), worker, reviewer, judge, resolver and fixer sessions on Claude Code start
   with only project and local settings and an explicit MCP config, so the team bridge still
-  works. At rest a full Claude Code session measured 691 MB in 17 processes and a lean one
+  works (since 2026-12-27 with the owner's settings too, see the next rule). At rest a full Claude Code session measured 691 MB in 17 processes and a lean one
   178 MB in 1, a saving of 513 MB and 16 processes per agent, and a cold first turn saved 32,191
   cache-write tokens lean
   (`docs/research/agent-memory-2026-12-11.md`, opening table and "Lean first turns"). The per-role
@@ -53,6 +54,29 @@ source is named each time.
   prompt): two team runs on Claude Code's `haiku`, both completed. With the switch on, the run
   used 1 lean process (the worker) and 1 full process (the Conductor) and peaked at 1,135 MB
   private; with it off, it used 2 full processes and peaked at 1,843 MB.
+- **Lean team agents follow the owner's settings (2026-12-27).** Lean first meant that Claude Code
+  did not read the owner's settings at all, so their deny and ask rules and the backend of "Use
+  everywhere" did not count for a team's workers. Lean team agents now read those settings, as
+  council seats do, and what makes a session heavy is turned off by name through `--settings`: the
+  owner's plugins (`enabledPlugins`), their own skills and commands (`skillOverrides`, except names
+  the project uses too) and, with `--strict-mcp-config`, every MCP server but Uriel's. Claude Code
+  has no setting for only the owner's hooks, so `disableAllHooks` is set when their settings name
+  any, or cannot be read; the project's hooks then do not run either. An ask rule can stop a worker
+  until the owner answers, as it did before this ADR.
+
+  Measured with Claude Code 2.1.358 in an empty home against two loopback stand-ins for the API,
+  with a denied file, a file to ask for, one plugin, two MCP servers and a hook in each settings
+  file. "First request" is its size in characters:
+
+  | Session     | Denied file | Requests to the owner's backend | Started besides the CLI | Memory | First request | With 150 own skills |
+  | ----------- | ----------- | ------------------------------- | ----------------------- | ------ | ------------- | ------------------- |
+  | Full        | refused     | 4 of 4                          | 3 MCP servers, 3 hooks  | 212 MB | 61,367        | 85,111              |
+  | Lean before | read        | 0 of 4                          | the project's hook      | 143 MB | 61,255        | 61,255              |
+  | Lean now    | refused     | 4 of 4                          | nothing                 | 140 MB | 61,255        | 61,255              |
+
+  Without `skillOverrides` the 150 skills added 23,817 characters to a lean session. The owner's own
+  agents (`~/.claude/agents`) are still listed, about 270 characters each.
+
 - **The usage summary is reused until an input changes or 10 minutes pass.** `usage.summary`
   reloads every stored row (110,995 rows in the before measurement) when its inputs change: the
   local day, a store version raised by the writers of `external_usage`, `usage_records` and

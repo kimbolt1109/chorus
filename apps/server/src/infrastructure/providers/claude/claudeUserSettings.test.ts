@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { readUserPlugins } from "./claudeUserPlugins.js";
+import { hasUserHooks, readUserPlugins } from "./claudeUserSettings.js";
 
 let home: string;
 
@@ -52,5 +52,26 @@ describe("readUserPlugins", () => {
   it("names none without settings, or without a home folder", async () => {
     expect(await readUserPlugins({ USERPROFILE: home, HOME: home })).toEqual([]);
     expect(await readUserPlugins({})).toEqual([]);
+  });
+});
+
+describe("hasUserHooks", () => {
+  const isSet = () => hasUserHooks({ USERPROFILE: home, HOME: home });
+
+  it.each([
+    ["with a hook", '{"hooks":{"Stop":[{"hooks":[]}]}}', true],
+    ["with hooks of another shape", '{"hooks":{"Stop":{}}}', true],
+    ["with an event that has none", '{"hooks":{"Stop":[]}}', false],
+    ["without hooks", '{"permissions":{}}', false],
+    ["that are not JSON", "{ hooks", true],
+  ])("reads settings %s", async (_what, text, expected) => {
+    writeSettings(".claude", text);
+
+    expect(await isSet()).toBe(expected);
+  });
+
+  it("is false without settings, or without a home folder", async () => {
+    expect(await isSet()).toBe(false);
+    expect(await hasUserHooks({})).toBe(false);
   });
 });
