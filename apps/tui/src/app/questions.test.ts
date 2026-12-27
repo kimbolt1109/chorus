@@ -28,6 +28,23 @@ async function openThread(server: FakeServer = {}) {
   };
 }
 
+/** A command that waits for a yes. */
+function approvalAsked(id: string) {
+  const { request, ...rest } = questionAsked(id, { id: "x" });
+  return {
+    ...rest,
+    request: {
+      kind: "approval" as const,
+      id,
+      subject: "command" as const,
+      title: "Run it",
+      detail: "",
+      options: [{ id: "once", label: "Allow", kind: "allow_once" as const }],
+      openedAt: request.openedAt,
+    },
+  };
+}
+
 const answers = (given: Record<string, string>) => ({ type: "answers", answers: given });
 
 describe("a message that was being written when a question came", () => {
@@ -139,6 +156,17 @@ describe("a message that was being written when a question came", () => {
     expect(app.decisions()).toHaveLength(1);
   });
 
+  it("is on the screen again when the server is lost, with the answer that was begun", async () => {
+    const app = await openThread();
+    await app.type("Also fix the footer");
+    app.question({ id: "env" });
+    await app.press("tab");
+    await app.type("stag");
+    app.loseServer("exit code 1");
+    expect(app.screen()).toContain("Your unsent message is not saved");
+    expect(app.draft()).toBe("Also fix the footer\n\nstag");
+  });
+
   it("survives a skipped question and a decided approval", async () => {
     const app = await openThread();
     await app.type("Also this");
@@ -147,19 +175,7 @@ describe("a message that was being written when a question came", () => {
     expect(app.decisions()).toMatchObject([{ type: "decline" }]);
     expect(app.draft()).toBe("Also this");
 
-    const { request, ...rest } = questionAsked("a1", { id: "x" });
-    app.ask({
-      ...rest,
-      request: {
-        kind: "approval",
-        id: "a1",
-        subject: "command",
-        title: "Run it",
-        detail: "",
-        options: [{ id: "once", label: "Allow", kind: "allow_once" }],
-        openedAt: request.openedAt,
-      },
-    });
+    app.ask(approvalAsked("a1"));
     app.clock.now += 5_000;
     await app.press("tab");
     await app.type("y");
@@ -469,7 +485,47 @@ describe("a skipped question", () => {
   });
 });
 
+describe("files attached to the next message", () => {
+  it("stay in the prompt when a question is answered", async () => {
+    const app = await openThread();
+    app.question({ id: "env" });
+    await app.workbench.actions.uploadAttachment("notes.txt");
+    await app.type("staging");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "staging" })]);
+    app.ask();
+    await app.type("Read this");
+    await app.press("return");
+    expect(app.sent("threads.send")).toMatchObject([
+      { text: "Read this", attachments: [{ name: "notes.txt" }] },
+    ]);
+  });
+});
+
 describe("an answer the server refuses", () => {
+  it.each([
+    ["an answer", questionAsked("q1", { id: "env" }), "2", answers({ env: "test" })],
+    ["an approval", approvalAsked("q1"), "y", { type: "option", optionId: "once" }],
+  ])("can be given again: %s", async (_name, request, key, decision) => {
+    let refusals = 1;
+    const app = await openThread({
+      answer: (method) => {
+        if (method === "threads.respond" && refusals-- > 0) throw new Error("Not connected");
+      },
+    });
+    app.ask(request);
+    app.clock.now += 5_000;
+    const give = async () => {
+      await app.type(key);
+      if (request.request.kind === "question") await app.press("return");
+    };
+    await give();
+    expect(app.toastText()).toBe("Not connected");
+    await give();
+    await give();
+    expect(app.decisions()).toEqual([decision, decision]);
+  });
+
   it("is there again, with what was typed since, and is not sent twice at once", async () => {
     const reply = heldAnswer<object>();
     const app = await openThread({

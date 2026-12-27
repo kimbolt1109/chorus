@@ -170,6 +170,15 @@ describe("a message sent while the chosen thread is loading", () => {
     expect(app.sent("threads.send")).toMatchObject([{ threadId: "t1", text: "go on" }]);
   });
 
+  it("finds the chosen thread open once it has arrived", async () => {
+    const app = await openWorkbench({ thread: () => null });
+    await app.workbench.actions.openThread("t1");
+    expect(app.workbench.state().openingThreadId).toBe("t1");
+    app.push("thread", threadSnapshot("t1"));
+    expect(app.workbench.state().openingThreadId).toBeNull();
+    expect(app.screen()).not.toContain("Opening t1");
+  });
+
   it("starts a new thread when the chosen one cannot be loaded", async () => {
     const app = await openWorkbench({ thread: () => null, answer: () => threadNamed("t9") });
     await app.workbench.actions.openThread("t1");

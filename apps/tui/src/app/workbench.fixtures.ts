@@ -170,6 +170,8 @@ export interface WorkbenchRig {
   following(kind: Topic["kind"]): number;
   /** Shows the open thread with these requests. */
   ask(...requests: RequestState[]): void;
+  /** Ends the server that this terminal started. */
+  loseServer(reason: string): void;
   settle(): Promise<void>;
 }
 
@@ -192,6 +194,7 @@ export async function openWorkbench(server: FakeServer = {}): Promise<WorkbenchR
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
   const calls: WorkbenchRig["calls"] = [];
   const followed: { topic: Topic; handlers: TopicSubscriptionHandlers<unknown, unknown> }[] = [];
+  let lose: (reason: string) => void = () => {};
   const shell: ShellSnapshot = {
     projects: [projectNamed("p1")],
     threads: [threadNamed("t1")],
@@ -253,6 +256,9 @@ export async function openWorkbench(server: FakeServer = {}): Promise<WorkbenchR
     theme: createTheme({ noColor: true }),
     now: () => clock.now,
     cwd: "C:/work/p1",
+    onServerLost: (listener) => {
+      lose = listener;
+    },
   });
   await workbench.actions.start();
 
@@ -292,6 +298,7 @@ export async function openWorkbench(server: FakeServer = {}): Promise<WorkbenchR
         handlers.onSnapshot({ ...open, requests }, 3);
       }
     },
+    loseServer: (reason) => lose(reason),
     settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
   };
 }

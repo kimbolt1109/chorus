@@ -135,17 +135,19 @@ describe("a message the server refuses", () => {
     expect(again?.text).toContain(`new ${rows("new")} [Image #2]`);
   });
 
-  it("stands in the order of sending when several are refused", async () => {
-    const { app, enter, refuse } = await openThread();
-    for (const text of ["one", "two"]) {
-      await app.type(text);
-      await enter();
-    }
-    await app.type("three");
-    await refuse(0);
-    await refuse(1);
-    expect(app.workbench.state().draft.text).toBe("one\n\ntwo\n\nthree");
-  });
+  it.each([{ refused: [0, 1, 2] }, { refused: [2, 1, 0] }, { refused: [1, 2, 0] }])(
+    "stands in the order of sending when refused as $refused",
+    async ({ refused }) => {
+      const { app, enter, refuse } = await openThread();
+      for (const text of ["one", "two", "three"]) {
+        await app.type(text);
+        await enter();
+      }
+      await app.type("four");
+      for (const index of refused) await refuse(index);
+      expect(app.workbench.state().draft.text).toBe("one\n\ntwo\n\nthree\n\nfour");
+    },
+  );
 
   it("comes back in front of a sentence that was put aside to look through the history", async () => {
     const { app, enter, refuse } = await openThread();
