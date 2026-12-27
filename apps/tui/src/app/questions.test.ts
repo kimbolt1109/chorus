@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { heldAnswer, openWorkbench, questionAsked, type FakeServer } from "./workbench.fixtures.js";
+import {
+  heldAnswer,
+  openWorkbench,
+  questionAsked,
+  threadNamed,
+  threadSnapshot,
+  type FakeServer,
+} from "./workbench.fixtures.js";
 
 /** An open thread whose agent asks these parts, read by the owner unless told otherwise. */
 async function openThread(server: FakeServer = {}) {
@@ -354,6 +361,91 @@ describe("a question with several parts", () => {
     await app.type("2");
     await app.press("return");
     expect(app.decisions()).toEqual([answers({ env: "test", branch: "main" })]);
+  });
+});
+
+describe("a question the owner leaves for another thread and comes back to", () => {
+  /** t1 asks these parts, and so does t2 when told to; `visit` opens a thread and reads it. */
+  async function openTwo(parts: Parameters<typeof questionAsked>[1][], other = false) {
+    const asked = { t1: [questionAsked("q1", ...parts)], t2: [questionAsked("q2", ...parts)] };
+    const app = await openThread({
+      shell: { threads: [threadNamed("t1"), threadNamed("t2")] },
+      thread: (id) =>
+        threadSnapshot(id, { requests: id === "t1" ? asked.t1 : other ? asked.t2 : [] }),
+    });
+    const visit = async (id: string) => {
+      await app.workbench.actions.openThread(id);
+      app.clock.now += 5_000;
+    };
+    app.clock.now += 5_000;
+    return { app, visit };
+  }
+
+  it("still has the answer that was begun, typed on at once", async () => {
+    const { app, visit } = await openTwo([{ id: "env" }]);
+    await app.type("stag");
+    await visit("t2");
+    await app.workbench.actions.openThread("t1");
+    await app.type("ing");
+    app.clock.now += 5_000;
+    expect(app.screen()).toContain("answer: staging");
+    await app.press("return");
+    expect(app.sentTexts()).toEqual([]);
+    expect(app.decisions()).toEqual([answers({ env: "staging" })]);
+  });
+
+  it("still has its marks, and the words of each part, also after another question", async () => {
+    const { app, visit } = await openTwo([{ id: "env" }, { id: "branch" }], true);
+    await app.type("2");
+    await app.press("tab");
+    await app.type("main");
+    await visit("t2");
+    expect(app.screen()).toContain("Which env?");
+    expect(app.screen()).toContain("Your message is not the answer");
+    await visit("t1");
+    expect(app.screen()).toContain("Which branch?");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "test", branch: "main" })]);
+  });
+
+  it("reads a number pressed on the earlier visit as a mark, not as the start of a text", async () => {
+    const { app, visit } = await openTwo([{ id: "env" }]);
+    await app.type("1");
+    await visit("t2");
+    await visit("t1");
+    expect(app.screen()).toContain("1) ● prod");
+    await app.type("main");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "main" })]);
+  });
+
+  it.each([
+    ["written before the question came", "Also this", ""],
+    ["begun as the owner came back", "", "Also this"],
+  ])("still tells a message that was %s from an answer", async (_when, before, after) => {
+    const { app, visit } = await openTwo([{ id: "env" }]);
+    await visit("t2");
+    await app.type(before);
+    for (const id of ["t1", "t2"]) await visit(id);
+    await app.workbench.actions.openThread("t1");
+    await app.type(after);
+    app.clock.now += 5_000;
+    await app.press("return");
+    expect(app.decisions()).toEqual([]);
+    expect(app.sentTexts()).toEqual(["Also this"]);
+  });
+
+  it("does not take a message for its answer", async () => {
+    const { app, visit } = await openTwo([{ id: "env" }]);
+    await app.type("stag");
+    await visit("t2");
+    await app.press("u", { ctrl: true });
+    await app.type("Stop the deploy");
+    await visit("t1");
+    expect(app.screen()).toContain("Your message is not the answer");
+    await app.press("return");
+    expect(app.decisions()).toEqual([]);
+    expect(app.sentTexts()).toEqual(["Stop the deploy"]);
   });
 });
 

@@ -262,6 +262,7 @@ export function createQuestions(deps: {
       const isHalfAnswer = !get().isDraftMessage && !answered.has(requestId);
       if (aside.length > 0 && isHalfAnswer) prompt.takeText();
       returnMessage();
+      pressed = null;
     },
   };
 }

@@ -225,6 +225,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   let lastKeyAt = now();
   let requestId: string | null = null;
   let requestSeenAt = 0;
+  /** What a request had got when it left the screen, for an owner who comes back to its thread. */
+  const begun = new Map<
+    string,
+    Pick<AppState, "questionIndex" | "answers"> & { readonly written: string | null }
+  >();
+  /** The words in the prompt were written as an answer to the open request on an earlier visit. */
+  let isAnswerBegun = false;
   /** The turn the open question names: a newer one can start before it is answered. */
   let reverting: Run | null = null;
 
@@ -233,16 +240,23 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     const nextRequest = openRequest(state)?.request.id ?? null;
     if (nextRequest !== requestId) {
       const closed = requestId;
+      if (closed !== null) {
+        const { questionIndex, answers, isDraftMessage, draft } = state;
+        begun.set(closed, { questionIndex, answers, written: isDraftMessage ? null : draft.text });
+      }
       requestId = nextRequest;
       requestSeenAt = now();
-      state = { ...state, dockIndex: 0, questionIndex: 0, answers: {} };
+      const earlier = requestId === null ? undefined : begun.get(requestId);
+      isAnswerBegun = !isBlank(state.draft) && earlier?.written === state.draft.text;
+      const { questionIndex, answers } = earlier ?? { questionIndex: 0, answers: {} };
+      state = { ...state, dockIndex: 0, questionIndex, answers };
       if (closed !== null) actions.questions.close(closed);
     }
     // Words begun before the question could be read are a message, for as long as any are left.
     const isDraftMessage =
       requestId !== null &&
       !isBlank(state.draft) &&
-      (state.isDraftMessage || now() - requestSeenAt < REQUEST_GRACE_MS);
+      (state.isDraftMessage || (!isAnswerBegun && now() - requestSeenAt < REQUEST_GRACE_MS));
     if (isDraftMessage !== state.isDraftMessage) state = { ...state, isDraftMessage };
     for (const listener of [...listeners]) listener();
   }
