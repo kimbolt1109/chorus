@@ -179,7 +179,7 @@ export class TeamService implements TeamServicePort {
       ...deps,
       persistence: this.persistence,
       integration: this.integration,
-      startOver: (run, task, restarts) => this.taskActions.startOver(run, task, { restarts }),
+      startOver: (run, task, kept) => this.taskActions.startOver(run, task, { kept }),
       driverFor: (runId) => this.ensureDriver(runId),
       logger: this.logger,
     });

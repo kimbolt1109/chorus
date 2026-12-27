@@ -245,7 +245,7 @@ export const TeamTaskSchema = z.object({
   isPastCutoff: z.boolean().optional(),
   /** The session that a usage limit cut off; the same account goes on in it. */
   cutOffThreadId: z.string().optional(),
-  /** What the judge of a debate decided, while nobody has been able to carry it out. */
+  /** What the judge of a debate decided. Its presence means that one worker is to carry it out. */
   approach: z.string().optional(),
   updatedAt: isoTime,
 });

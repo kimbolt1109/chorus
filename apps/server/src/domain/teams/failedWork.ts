@@ -32,21 +32,23 @@ export interface KeptWork {
 }
 
 /**
- * What a retry of a failed task starts from. A solo task keeps its branch, with whatever its worker
- * left uncommitted committed to it first. It starts over when that branch could not be merged, when
- * its folder's agent settings changed, and for attempts that compete, which each start clean.
+ * What a retry of a failed task starts from. The work of one that is alone at it keeps its branch,
+ * with whatever was left uncommitted committed to it first. The task starts over when that branch
+ * could not be merged, when its folder's agent settings changed, and when attempts compete, which
+ * each start clean.
  */
 export async function keepFailedWork(
   deps: FailedWorkDeps,
   run: TeamRun,
   project: Project,
   task: TeamTask,
+  isAlone = task.planned.topology === "solo",
 ): Promise<KeptWork> {
   const prior = priorAttemptOf(task, lastWordsOf(deps.store, task));
   const startOver = { prior, unsaved: null };
   const { branch } = task;
   const worktree = workerWorktree(deps, task);
-  if (task.planned.topology !== "solo" || task.unmergeable || task.freshRetry) return startOver;
+  if (!isAlone || task.unmergeable || task.freshRetry) return startOver;
   if (branch === null || worktree === null) {
     // The last retry never got a worker into a folder, so what it kept is still what to continue.
     const { branch: keptName, baseRef } = task.priorAttempt ?? {};

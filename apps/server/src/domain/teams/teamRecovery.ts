@@ -13,7 +13,7 @@ import { reviewStands } from "./failedWork.js";
 import { afterRestart, countRestart } from "./interruptedTasks.js";
 import { lostGitNotice, restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import { buildRoutingContext, type KeptOnRetry, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 import { describeError } from "./teamSessionPool.js";
 import { tryTwice, type Sleep } from "./transientRetry.js";
@@ -28,7 +28,7 @@ export interface TeamRecoveryDeps {
   persistence: TeamPersistence;
   integration: TeamIntegration;
   /** Saves what a cut-off worker left and readies its task for the next one. */
-  startOver: (run: TeamRun, task: TeamTask, restarts: number) => Promise<PriorAttempt | undefined>;
+  startOver: (run: TeamRun, task: TeamTask, kept: KeptOnRetry) => Promise<PriorAttempt | undefined>;
   driverFor: (runId: string) => TeamRunDriver;
   /** The wait before a failed git step is tried again; omitted means a real timer. */
   sleep?: Sleep;
@@ -176,7 +176,9 @@ export class TeamRecovery {
     // Counted before the folder work, so that even a crash in the middle of that is not for ever.
     persistence.updateTask(run.id, task.id, (current) => ({ ...current, ...count }));
     const cutOff = { ...task, escalation: CUT_OFF };
-    const prior = await this.deps.startOver(run, cutOff, count.restarts);
+    // What a debate decided stands: only the worker that carried it out has to start again.
+    const kept = { ...count, approach: task.approach };
+    const prior = await this.deps.startOver(run, cutOff, kept);
     this.sayWhereWorkIs(run, task, prior?.branch);
   }
 

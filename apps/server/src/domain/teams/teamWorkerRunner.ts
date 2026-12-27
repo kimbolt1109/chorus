@@ -100,10 +100,6 @@ export class TeamWorkerRunner {
       checks: deps.checks,
       pool: deps.pool,
       variants: this.variants,
-      getGlobalActiveSessions: deps.getGlobalActiveSessions,
-      accounts: deps.accounts,
-      runImplementer: (run, project, task, assignee, opts) =>
-        this.runImplementer(run, project, task, assignee, opts),
       handoffs: this.handoffs,
     });
     this.pipeline = new TeamPipelineRunner({

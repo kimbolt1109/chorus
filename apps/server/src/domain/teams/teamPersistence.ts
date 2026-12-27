@@ -103,6 +103,9 @@ export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
 }
 
 /** Transactional persistence and stream emission helpers for team runs, tasks and messages. */
+/** What stays on a task that starts over without the owner having asked for it. */
+export type KeptOnRetry = Pick<TeamTask, "restarts" | "cutOffRound" | "approach">;
+
 export class TeamPersistence {
   readonly clock: () => string;
   readonly idGenerator: () => string;
@@ -312,7 +315,7 @@ export class TeamPersistence {
     taskId: string,
     note: string,
     priorAttempt?: PriorAttempt,
-    restarts?: number,
+    kept: KeptOnRetry = {},
   ): boolean {
     const byPlanned = new Map(this.listTasks(runId).map((t) => [t.planned.id, t]));
     const task = this.listTasks(runId).find((entry) => entry.id === taskId);
@@ -345,8 +348,8 @@ export class TeamPersistence {
           : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
       status: depsSettled ? "ready" : "pending",
       attempts: 0,
-      restarts,
-      cutOffRound: restarts === undefined ? undefined : current.cutOffRound,
+      restarts: kept.restarts,
+      cutOffRound: kept.cutOffRound,
       reviewedCommit: undefined,
       changed: undefined,
       freshRetry: undefined,
@@ -354,7 +357,7 @@ export class TeamPersistence {
       reviewGap: undefined,
       priorAttempt,
       cutOffThreadId: undefined,
-      approach: undefined,
+      approach: kept.approach,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {
