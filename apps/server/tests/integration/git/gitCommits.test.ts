@@ -411,6 +411,29 @@ describe("unfinishedOperation", () => {
   });
 });
 
+describe("resetWorktreeClean", () => {
+  it("puts the folder back on a branch and the branch on a commit, also when the branch is gone", async () => {
+    const repo = createRepo();
+    const start = repo.git("rev-parse", "HEAD");
+    for (const leave of [
+      () => repo.git("switch", "--quiet", "--create", "other"),
+      () => repo.git("branch", "--move", "renamed"),
+    ]) {
+      leave();
+      repo.write("made.txt", "made\n");
+      repo.commit("made elsewhere");
+      repo.write("left.txt", "left\n");
+
+      await git.resetWorktreeClean!(repo.dir, { branch: "main", commit: start });
+
+      expect(repo.git("symbolic-ref", "HEAD")).toBe("refs/heads/main");
+      expect(repo.git("rev-parse", "main")).toBe(start);
+      expect(repo.git("status", "--porcelain")).toBe("");
+    }
+    expect(repo.git("ls-tree", "--name-only", "renamed")).toContain("made.txt");
+  });
+});
+
 describe("branches", () => {
   it("lists local branches and the current one", async () => {
     const repo = createRepo();

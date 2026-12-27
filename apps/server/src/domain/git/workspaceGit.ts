@@ -157,7 +157,8 @@ export interface WorkspaceGit {
   abortMerge(cwd: string): Promise<void>;
   /**
    * Discards uncommitted tracked edits and untracked files back to HEAD (for stage retries). With
-   * `to`, the folder is first put back on that branch and the branch on that commit.
+   * `to`, the folder is first put back on that branch and the branch on that commit; a branch that
+   * is gone is made again there.
    */
   resetWorktreeClean?(cwd: string, to?: { branch: string; commit: string }): Promise<void>;
   branches(cwd: string): Promise<{ current: string | null; branches: string[] }>;

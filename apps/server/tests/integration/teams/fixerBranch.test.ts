@@ -35,6 +35,22 @@ describe("a fixer that leaves its fix off the run's branch", () => {
         folder.commit("the fix");
       },
     ],
+    [
+      "on the run's branch under another name",
+      (folder, attempt) => {
+        fix(folder);
+        folder.git("branch", "--move", `mine-${attempt}`);
+      },
+    ],
+    [
+      "on another branch, with the run's own deleted",
+      (folder, attempt) => {
+        folder.git("switch", "--quiet", "--create", `mine-${attempt}`);
+        fix(folder);
+        folder.commit("the fix");
+        folder.git("branch", "--delete", "--force", BRANCH);
+      },
+    ],
   ])("has the attempt counted as failed when it is %s", async (_where, leave) => {
     const rig = await fixerRig({ fixer: (folder, attempt) => leave(folder, attempt) });
 

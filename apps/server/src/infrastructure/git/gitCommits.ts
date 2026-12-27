@@ -245,7 +245,7 @@ export async function resetWorktreeClean(
   await git.run(["clean", "-fd"], { cwd });
 }
 
-/** The branch named is the one reset, even when the folder was left on another. */
+/** The branch named is the one reset, even when the folder was left on another; gone, it is made. */
 async function moveBack(
   git: ToolRunner,
   cwd: string,
@@ -256,7 +256,9 @@ async function moveBack(
   }
   const head = await git.run(["symbolic-ref", "--quiet", "HEAD"], { cwd, okCodes: "any" });
   if (head.stdout.trim() !== `refs/heads/${branch}`) {
-    await git.run(["checkout", "--force", branch, "--"], { cwd });
+    const isThere = await refExists(git, cwd, `refs/heads/${branch}`);
+    const target = isThere ? [branch] : ["-b", branch, commit];
+    await git.run(["checkout", "--force", ...target, "--"], { cwd });
   }
   await git.run(["reset", "--hard", commit, "--"], { cwd });
 }

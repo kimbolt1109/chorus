@@ -80,8 +80,9 @@ export class HelperTurns {
     const cwd = await this.folder(run, projectPath);
     const inFolder =
       (await git.headCommit(cwd)) !== from || (await git.status(cwd)).files.length > 0;
-    // The helper may have moved the branch and then left it.
-    const onBranch = !(await git.isAncestor(cwd, branch, from));
+    // The helper may have moved the branch and then left it, or have renamed or deleted it.
+    const isThere = (await git.branches(cwd)).branches.includes(branch);
+    const onBranch = isThere && !(await git.isAncestor(cwd, branch, from));
     if (inFolder || onBranch || !(await git.isAncestor(cwd, from, branch))) {
       if (!this.deps.isOwnFolder(run.id, cwd) || git.resetWorktreeClean === undefined) {
         throw new ConflictError(
