@@ -10,7 +10,7 @@ describe("light threads", () => {
   });
 
   it("are not offered to a team's threads, whose role decides", () => {
-    const team = { runId: "run-1", role: "builder", taskId: "task-1" } as const;
+    const team = { runId: "run-1", role: "worker", taskId: "task-1" } as const;
     expect(lightModeOf({ team }, { lightThreads: "keepsProject" })).toBeUndefined();
   });
 
