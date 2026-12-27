@@ -169,6 +169,9 @@ export function clearResults(experiment) {
 }
 
 export function writeReport(experiment) {
+  if (experiment.dryRun && !existsSync(experiment.logFile)) {
+    throw new CompareError("This experiment has had no dry run yet.");
+  }
   const report = core.buildReport(experiment.plan, readLog(experiment), {
     dryRun: experiment.dryRun,
   });

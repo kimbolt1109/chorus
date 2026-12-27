@@ -271,6 +271,13 @@ describe.skipIf(!existsSync(SERVER_ENTRY))("comparing a team with one agent", ()
     expect(output).toContain("must install what it needs");
   });
 
+  it("says that there has been no dry run instead of reporting on one", async () => {
+    writePlan();
+    const { status, output } = await compare("report", folder, "--dry-run");
+    expect(status).toBe(1);
+    expect(output.trim()).toBe("error: This experiment has had no dry run yet.");
+  });
+
   it("starts no agent before the owner agrees to what a run costs", async () => {
     writePlan({ passes: 4 });
     expect((await compare("run", folder)).output).toContain("not prepared yet");
