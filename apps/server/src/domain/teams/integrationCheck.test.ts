@@ -12,6 +12,7 @@ function fakeGit() {
   const git = {
     snapshot: async () => state.tree,
     createCheckpoint: async () => "checkpoint",
+    changedOnDisk: async () => [],
     restoreCheckpoint: async () => undefined,
     deleteCheckpoints: async () => 0,
     diff: async () => ({ baseRef: null, files: [] }),
