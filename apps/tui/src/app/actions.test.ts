@@ -70,6 +70,24 @@ describe("nextPermissionMode", () => {
   });
 });
 
+describe("Stop", () => {
+  it("names the run at work, and none when only something in the background is left", async () => {
+    const asked: unknown[] = [];
+    const { actions, open } = harness(async (method, params) => {
+      if (method === "threads.interrupt") asked.push(params);
+      return {};
+    });
+    await actions.openThread("t1");
+    const run = { id: "r1", status: "waiting" } as ThreadSnapshot["runs"][number];
+    const [thread] = open("thread");
+    thread?.handlers.onSnapshot({ ...snapshot, runs: [run] }, 1);
+    await actions.interrupt();
+    thread?.handlers.onSnapshot({ ...snapshot, runs: [{ ...run, status: "completed" }] }, 2);
+    await actions.interrupt();
+    expect(asked).toEqual([{ threadId: "t1", runId: "r1" }, { threadId: "t1" }]);
+  });
+});
+
 describe("live output across a re-sent thread snapshot", () => {
   it("subscribes again, so a running thought is replaced whole and not left as its tail", async () => {
     const { actions, open, liveOutput } = harness();

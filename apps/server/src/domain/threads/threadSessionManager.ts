@@ -206,7 +206,11 @@ export class ThreadSessionManager {
     });
   }
 
-  async interrupt(threadId: string): Promise<void> {
+  /**
+   * Stops the turn that runs and drops what is queued. With no turn running it ends the work that
+   * goes on in the background, unless the caller meant a run: that one has ended by itself.
+   */
+  async interrupt(threadId: string, runId?: string): Promise<void> {
     const runtime = this.runtimes.get(threadId);
     if (runtime === undefined) {
       this.queueStore.cancelOrphanedQueuedRuns(threadId);
@@ -218,7 +222,7 @@ export class ThreadSessionManager {
       this.cancelPendingRuns(runtime, cancelled);
     }
 
-    if (isRunning(runtime) || worksUnattended(runtime)) {
+    if (isRunning(runtime) || (runId === undefined && worksUnattended(runtime))) {
       await this.runner.interruptActive(runtime);
       return;
     }

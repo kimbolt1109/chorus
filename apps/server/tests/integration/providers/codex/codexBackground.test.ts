@@ -86,6 +86,19 @@ describe("Codex programs that outlive their turn", () => {
     await run.assertExit([0]);
   });
 
+  it("go on when a Stop is meant for a turn, which then ended by itself", async () => {
+    const run = replay("background-failed-turn");
+    const session = await run.open();
+    const events = watch(session);
+    await start(session);
+    await events.until("turn.terminal");
+    await session.interrupt({ turnOnly: true });
+    expect(counts(events.seen())).toEqual([[1, 0]]);
+    expect(command(events.seen(), "dev")).toMatchObject({ status: "running" });
+    await session.close();
+    await run.assertExit([0]);
+  });
+
   it("are still counted when Codex refuses to stop them, and end with the session", async () => {
     const run = replay("background-clean-refused");
     const session = await run.open();

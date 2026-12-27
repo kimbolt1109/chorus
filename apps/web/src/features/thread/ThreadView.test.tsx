@@ -482,6 +482,7 @@ describe("ThreadView", () => {
     await waitFor(() => expect(running.requests("threads.interrupt")).toHaveLength(1));
     expect(running.requests("threads.interrupt")[0]?.params).toEqual({
       threadId: running.snapshot.thread.id,
+      runId: running.snapshot.runs.at(-1)?.id,
     });
     cleanup();
 
@@ -518,6 +519,16 @@ describe("ThreadView", () => {
     );
     fireEvent.keyDown(document.body, { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(waiting.requests("threads.interrupt")).toHaveLength(1));
+    expect(waiting.requests("threads.interrupt")[0]?.params).not.toHaveProperty("runId");
+  });
+
+  it("names the running turn when Stop is pressed in the composer", async () => {
+    const running = mountThread();
+    await userEvent.click(await screen.findByRole("button", { name: "Stop the running turn" }));
+    expect(running.requests("threads.interrupt")[0]?.params).toEqual({
+      threadId: running.snapshot.thread.id,
+      runId: running.snapshot.runs.at(-1)?.id,
+    });
   });
 
   it("renders each user message once in the demo thread, whose runs already carry user_message items", () => {

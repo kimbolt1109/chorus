@@ -69,7 +69,8 @@ export interface TurnInput {
  * - `events` has exactly one consumer and ends after close() or process exit.
  * - Every turn ends with exactly one `turn.terminal`, after open items and requests are settled.
  *   What goes on in the background stays open: agents, whose requests can still be answered after
- *   it, and programs such as a dev server. `interrupt()` between turns stops both.
+ *   it, and programs such as a dev server. `interrupt()` between turns stops both; with
+ *   `turnOnly` it leaves them alone, because the turn that was meant has ended by itself.
  * - Methods guarded by a false capability reject with an error whose `code` is "unsupported".
  * - A crashed process yields `session.updated {status:"error"}` and, if a turn was running,
  *   `turn.terminal {status:"failed", sessionReusable:false}`; it never hangs.
@@ -83,7 +84,7 @@ export interface ProviderSession {
   startTurn(input: TurnInput): Promise<void>;
   /** Adds input to the running turn. Requires capabilities.supportsSteer. */
   steer(input: TurnInput): Promise<void>;
-  interrupt(): Promise<void>;
+  interrupt(options?: { turnOnly?: boolean }): Promise<void>;
   respond(requestId: string, decision: RequestDecision): Promise<void>;
   /** Requires capabilities.supportsModelSwitch. Applies from the next turn. */
   setModel(model: ModelSelection): Promise<void>;

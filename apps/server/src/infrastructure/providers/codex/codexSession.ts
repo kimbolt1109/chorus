@@ -180,9 +180,9 @@ export class CodexSession implements ProviderSession {
     }
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt({ turnOnly = false } = {}): Promise<void> {
     const turn = this.active;
-    if (turn === undefined) return this.background.stop();
+    if (turn === undefined) return turnOnly ? undefined : this.background.stop();
     if (turn.finalizing) return;
     turn.interrupted ??= this.interruptTurn(turn);
     await turn.interrupted;

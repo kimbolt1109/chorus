@@ -330,7 +330,17 @@ export const RpcMethods = {
     }),
     z.object({ runId: id }),
   ),
-  "threads.interrupt": method(z.object({ threadId: id }), Ok),
+  "threads.interrupt": method(
+    z.object({
+      threadId: id,
+      /**
+       * The run that the caller saw at work. When it has ended meanwhile, what goes on in the
+       * background is left alone; without it that ends too, once no turn runs.
+       */
+      runId: id.optional(),
+    }),
+    Ok,
+  ),
   "threads.respond": method(
     z.object({ threadId: id, requestId: id, decision: RequestDecisionSchema }),
     Ok,

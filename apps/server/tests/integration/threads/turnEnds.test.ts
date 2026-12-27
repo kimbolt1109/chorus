@@ -41,7 +41,8 @@ const CAPABILITIES: ProviderCapabilities = {
 class ScriptedCli {
   readonly events = new AsyncQueue<AdapterEvent>();
   readonly sent: string[] = [];
-  interrupts = 0;
+  /** What each Stop was meant for: only a turn, or also the work in the background. */
+  readonly stops: Array<"turn" | "everything"> = [];
   closes = 0;
   opens = 0;
   private busy = false;
@@ -66,8 +67,8 @@ class ScriptedCli {
         this.emit({ type: "turn.started" });
       },
       steer: async () => undefined,
-      interrupt: async () => {
-        this.interrupts += 1;
+      interrupt: async (options) => {
+        this.stops.push(options?.turnOnly === true ? "turn" : "everything");
         this.emit({ type: "turn.terminal", status: "interrupted", sessionReusable: true });
       },
       respond: async () => undefined,
@@ -377,7 +378,37 @@ describe("every turn ends or is shown", () => {
       cli.emit(server("running"), programs(1), done());
       await until(() => rig.store.getRun(runId)?.status === "completed");
       await rig.threads.interrupt({ threadId });
-      expect(cli.interrupts).toBe(1);
+      expect(cli.stops).toEqual(["everything"]);
+    });
+
+    it("goes on when Stop names a turn that has just ended by itself", async () => {
+      const { rig, cli, projectId } = await setUp();
+      const { threadId, runId } = await soloTurn(rig, cli, projectId);
+      cli.emit(server("running"), programs(1), done());
+      await until(() => rig.store.getRun(runId)?.status === "completed");
+      const next = await rig.threads.send({
+        threadId,
+        text: "and now?",
+        attachments: [],
+        delivery: "queue",
+      });
+      await until(() => cli.sent.length === 2);
+      cli.emit(done());
+      await until(() => rig.store.getRun(next.runId)?.status === "completed");
+
+      await rig.threads.interrupt({ threadId, runId: next.runId });
+      expect(cli.stops).toEqual([]);
+    });
+
+    it("is left out of a Stop that is meant for the running turn", async () => {
+      const { rig, cli, projectId } = await setUp();
+      const { threadId, runId } = await soloTurn(rig, cli, projectId);
+      cli.emit(server("running"), programs(1));
+      await until(() => itemsOf(rig, runId).length === 1);
+      // The turn may end by itself before this reaches the CLI, also when the client names none.
+      await rig.threads.interrupt({ threadId });
+      expect(cli.stops).toEqual(["turn"]);
+      await until(() => rig.store.getRun(runId)?.status === "interrupted");
     });
   });
 
@@ -415,7 +446,7 @@ describe("every turn ends or is shown", () => {
     await rig.threads.interrupt({ threadId });
     await until(() => runs(rig, threadId)[1]?.status === "interrupted");
 
-    expect(cli.interrupts).toBe(1);
+    expect(cli.stops).toEqual(["turn"]);
   });
 
   it("accepts a team turn only after its background agents and their follow-up", async () => {

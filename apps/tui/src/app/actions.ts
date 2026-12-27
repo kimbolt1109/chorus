@@ -1,5 +1,6 @@
 import {
   PERMISSION_MODE_ORDER,
+  runAtWork,
   type Attachment,
   type ModelSelection,
   type PermissionMode,
@@ -533,10 +534,11 @@ export function createActions(deps: ActionDeps): Actions {
   }
 
   async function interrupt(): Promise<void> {
-    const threadId = get().thread?.thread.id;
-    if (threadId === undefined) return;
+    const shown = get().thread;
+    if (shown === null) return;
+    const threadId = shown.thread.id;
     try {
-      await client.request("threads.interrupt", { threadId });
+      await client.request("threads.interrupt", { threadId, runId: runAtWork(shown.runs)?.id });
       notify("info", "Stopped the running turn.");
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));

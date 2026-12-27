@@ -171,7 +171,7 @@ export class ClaudeSession implements ProviderSession {
     throw new UnsupportedError("Steering", this.profileId);
   }
 
-  interrupt(): Promise<void> {
+  interrupt({ turnOnly = false } = {}): Promise<void> {
     const request = () =>
       this.connection.request({ subtype: "interrupt" }, this.timeouts.interruptRequestTimeoutMs);
     const giveUp = () => {
@@ -179,7 +179,8 @@ export class ClaudeSession implements ProviderSession {
         this.deps.logger.warn("Claude CLI could not be stopped after the interrupt failed");
       });
     };
-    if (!this.turns.running && this.pendingCount > 0) return this.stopAgents(request, giveUp);
+    if (!turnOnly && !this.turns.running && this.pendingCount > 0)
+      return this.stopAgents(request, giveUp);
     return this.turns.interrupt(request, () => this.requests.cancelAll(), giveUp);
   }
 

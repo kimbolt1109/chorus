@@ -1,4 +1,10 @@
-import { isReadOnlyTeamRole, lightModeOf, type RequestDecision, type Run } from "@chorus/core";
+import {
+  isReadOnlyTeamRole,
+  lightModeOf,
+  runAtWork,
+  type RequestDecision,
+  type Run,
+} from "@chorus/core";
 import {
   useCallback,
   useEffect,
@@ -84,6 +90,7 @@ export function ThreadView({
   const workspaceRoot = thread === null ? null : threadWorkspaceRoot(thread, project?.path ?? null);
   const busy = thread?.status === "running" || thread?.status === "starting";
   const stoppable = canStop(thread?.status);
+  const atWork = runAtWork(data?.runs ?? []);
 
   // Preserve scroll offset when older history runs are prepended.
   useLayoutEffect(() => {
@@ -209,7 +216,7 @@ export function ThreadView({
 
   async function interrupt() {
     try {
-      await client.call("threads.interrupt", { threadId });
+      await client.call("threads.interrupt", { threadId, runId: atWork?.id });
     } catch (error) {
       toast({
         kind: "danger",
@@ -392,7 +399,13 @@ export function ThreadView({
           )}
 
           {thread && (
-            <Composer thread={thread} textareaRef={null} seed={seed} onOpenPanel={onOpenPanel} />
+            <Composer
+              thread={thread}
+              runId={atWork?.id}
+              textareaRef={null}
+              seed={seed}
+              onOpenPanel={onOpenPanel}
+            />
           )}
         </div>
 
