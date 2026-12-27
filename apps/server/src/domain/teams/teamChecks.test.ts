@@ -15,7 +15,7 @@ function setUp(runCheck: CheckCommandRunner["run"]) {
     createCheckpoint: vi.fn(async () => "0123456789abcdef"),
     diff: vi.fn(async () => ({ files: [] })),
     restoreCheckpoint: vi.fn(async () => undefined),
-    deleteCheckpoints: vi.fn(async () => 1),
+    deleteCheckpoints: vi.fn(async () => []),
   } as unknown as WorkspaceGit;
   const persistence = {
     getRun: () => run,

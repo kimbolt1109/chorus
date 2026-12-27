@@ -125,8 +125,8 @@ export interface WorkspaceGit {
    * written into. Files are written back before the leftovers are deleted.
    */
   restoreCheckpoint(cwd: string, refName: string): Promise<void>;
-  /** Deletes the checkpoint called `name` and those below it (`name/...`); returns the count. */
-  deleteCheckpoints(cwd: string, name: string): Promise<number>;
+  /** Deletes the checkpoint called `name` and those below it (`name/...`); returns their names. */
+  deleteCheckpoints(cwd: string, name: string): Promise<string[]>;
   /** Every checkpoint in the repository, whichever project or thread it belongs to. */
   listCheckpoints(cwd: string): Promise<{ name: string; createdAtMs: number }[]>;
   /** Deletes exactly these checkpoints, all of them or, when it throws, none. */

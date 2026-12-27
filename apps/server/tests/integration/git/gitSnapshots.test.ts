@@ -378,31 +378,34 @@ describe("deleteCheckpoints", () => {
     await git.createCheckpoint(repo.dir, "run-1", "a");
     await git.createCheckpoint(repo.dir, "run-10", "b");
 
-    expect(await git.deleteCheckpoints(repo.dir, "run-1")).toBe(1);
-    expect(await git.deleteCheckpoints(repo.dir, "")).toBe(0);
+    expect(await git.deleteCheckpoints(repo.dir, "run-1")).toEqual(["run-1"]);
+    expect(await git.deleteCheckpoints(repo.dir, "")).toEqual([]);
 
     expect(repo.git("for-each-ref", "--format=%(refname)", "refs/chorus")).toBe(
       "refs/chorus/checkpoints/run-10",
     );
   });
 
-  it("deletes the checkpoints below a name and counts them", async () => {
+  it("deletes the checkpoints below a name and says which they were", async () => {
     const repo = createRepo();
     await git.createCheckpoint(repo.dir, "run-1/before", "a");
     await git.createCheckpoint(repo.dir, "run-1/after", "b");
     await git.createCheckpoint(repo.dir, "run-2/before", "c");
 
-    expect(await git.deleteCheckpoints(repo.dir, "run-1/")).toBe(2);
+    expect(await git.deleteCheckpoints(repo.dir, "run-1/")).toEqual([
+      "run-1/after",
+      "run-1/before",
+    ]);
 
     expect(repo.git("for-each-ref", "--format=%(refname)", "refs/chorus")).toBe(
       "refs/chorus/checkpoints/run-2/before",
     );
   });
 
-  it("returns 0 when nothing matches", async () => {
+  it("returns no names when nothing matches", async () => {
     const repo = createRepo();
     await git.createCheckpoint(repo.dir, "run-1", "a");
-    expect(await git.deleteCheckpoints(repo.dir, "other")).toBe(0);
-    expect(await git.deleteCheckpoints(createRepo().dir, "run")).toBe(0);
+    expect(await git.deleteCheckpoints(repo.dir, "other")).toEqual([]);
+    expect(await git.deleteCheckpoints(createRepo().dir, "run")).toEqual([]);
   });
 });

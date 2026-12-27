@@ -45,15 +45,20 @@ describe("what a deleted thread leaves behind", () => {
 
   async function threadWithTurn(worktree: { branch?: string } | null = {}): Promise<Thread> {
     const thread = await createThread(worktree);
+    await runTurn(thread.id);
+    return thread;
+  }
+
+  async function runTurn(threadId: string): Promise<string> {
     const { runId } = await rig.threads.send({
-      threadId: thread.id,
+      threadId,
       text: "hello",
       attachments: [],
       delivery: "queue",
     });
     await rig.waitFor(() => rig.store.getRun(runId)?.endedAt != null, 20_000);
-    expect(rig.store.getRun(runId)?.checkpointRef).toBe(`${thread.id}/${runId}`);
-    return thread;
+    expect(rig.store.getRun(runId)?.checkpointRef).toBe(`${threadId}/${runId}`);
+    return runId;
   }
 
   function checkpoints(of: TempRepo = repo): string[] {
@@ -259,6 +264,19 @@ describe("what a deleted thread leaves behind", () => {
     expect(checkpoints()).toHaveLength(1);
 
     await rig.threads.delete({ threadId: thread.id });
+    expect([...checkpoints(), ...checkpoints(other)]).toEqual([]);
+  });
+
+  it("does so too when copies from before a revert are among those in its new project", async () => {
+    const other = createRepo();
+    const target = await rig.projects.addProject({ path: other.dir });
+    const { id: threadId } = await threadWithTurn(null);
+    await rig.threads.move({ threadId, targetProjectId: target.id });
+    const runId = await runTurn(threadId);
+    await rig.threads.revert({ threadId, runId });
+    expect([checkpoints().length, checkpoints(other).length]).toEqual([1, 2]);
+
+    await rig.threads.delete({ threadId });
     expect([...checkpoints(), ...checkpoints(other)]).toEqual([]);
   });
 });

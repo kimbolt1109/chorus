@@ -37,12 +37,12 @@ export async function createCheckpoint(
   return id;
 }
 
-/** Deletes the checkpoint called `name` and those below it (`name/...`); returns how many there were. */
+/** Deletes the checkpoint called `name` and those below it (`name/...`); returns their names. */
 export async function deleteCheckpoints(
   git: ToolRunner,
   cwd: string,
   name: string,
-): Promise<number> {
+): Promise<string[]> {
   const ref = `${CHECKPOINT_REF_PREFIX}${name.replace(/\/$/, "")}`;
   // Git is asked for these alone: a repository can hold thousands of other checkpoints.
   const listed = await git.run(["for-each-ref", "--format=%(refname)", ref], { cwd });
@@ -50,7 +50,7 @@ export async function deleteCheckpoints(
     .split("\n")
     .filter((found) => found === ref || found.startsWith(`${ref}/`));
   await deleteRefs(git, cwd, refs);
-  return refs.length;
+  return refs.map((found) => found.slice(CHECKPOINT_REF_PREFIX.length));
 }
 
 export async function listCheckpoints(

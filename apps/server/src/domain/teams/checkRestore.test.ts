@@ -17,7 +17,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
     }),
     diff: vi.fn(async () => ({ files: changed.map((path) => ({ path })) })),
     restoreCheckpoint: vi.fn(async () => void steps.push("restore")),
-    deleteCheckpoints: vi.fn(async () => 1),
+    deleteCheckpoints: vi.fn(async () => []),
     isAncestor: vi.fn(async () => headAtCheck),
   } as unknown as WorkspaceGit;
   const logger = { warn: vi.fn() } as unknown as Logger;
