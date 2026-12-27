@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ProviderProfile } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { CliProcess } from "@/infrastructure/process/cliProcess.js";
+import type { CliProcess, SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
 import type { AgentFacts } from "@/infrastructure/providers/acp/acpMessages.js";
 import type { CliContext } from "@/infrastructure/providers/acp/cliCommand.js";
 import { opencodeFlavor } from "@/infrastructure/providers/acp/opencodeFlavor.js";
@@ -214,7 +214,7 @@ describe("opencode flavor", () => {
       rmSync(dataDir, { recursive: true, force: true });
     });
 
-    function fakeProcess(answer: Answer): CliProcess {
+    function fakeProcess(answer: Answer, onEnd: () => void): CliProcess {
       const exited = Promise.resolve({ code: answer.code ?? 0, signal: null });
       return {
         pid: 1,
@@ -226,25 +226,33 @@ describe("opencode flavor", () => {
         closeStdin: () => undefined,
         stderrTail: () => answer.stderr ?? "",
         exited,
-        terminate: () => exited,
+        terminate: () => {
+          onEnd();
+          return exited;
+        },
       };
     }
 
     /** A context whose spawns are recorded by their arguments and answered from `answers`. */
     function probeContext(answers: Record<string, Answer>, timeoutMs = 5000) {
       const spawned: string[][] = [];
+      const specs: SpawnCliOptions[] = [];
+      const ended: string[] = [];
       const deps = depsStub({
         dataDir,
+        env: { OPENCODE_PASSWORD: "the owner's" },
         spawn: (spec) => {
           spawned.push(spec.args);
-          const answer = answers[spec.args.join(" ")];
+          specs.push(spec);
+          const command = spec.args.join(" ");
+          const answer = answers[command];
           if (answer === undefined) throw new Error(`unexpected command: ${spec.args.join(" ")}`);
           if (answer.throws === true) throw new Error("spawn EACCES");
-          return fakeProcess(answer);
+          return fakeProcess(answer, () => ended.push(command));
         },
       });
       const context: CliContext = { deps, binary: "opencode", profileId: "opencode", timeoutMs };
-      return { context, spawned };
+      return { context, spawned, specs, ended };
     }
 
     const HEALTHY: Record<string, Answer> = {
@@ -253,8 +261,51 @@ describe("opencode flavor", () => {
       "auth list --standalone": { lines: AUTH },
     };
 
-    const current = { ...HEALTHY, "--version": { lines: ["opencode v2.5.1"] } };
-    const metadata = () => `api model.list --param location[directory]=${dataDir}`;
+    const SERVE = "serve --stdio --port 0";
+    const URL = "http://127.0.0.1:60242";
+    const current = {
+      ...HEALTHY,
+      "--version": { lines: ["opencode v2.6.6"] },
+      [SERVE]: { lines: [`{"url":"${URL}"}`] },
+    };
+    const metadata = () => `api model.list --param location[directory]=${dataDir} --server ${URL}`;
+
+    // Without a server of its own the command starts OpenCode's shared service, which stays.
+    it("asks a private server for the efforts, which only it can sign in to", async () => {
+      const data = MODELS.map((id) => ({
+        providerID: id.split("/")[0],
+        id: id.slice(id.indexOf("/") + 1),
+        variants: [{ id: "high" }],
+      }));
+      const { context, specs, ended } = probeContext({
+        ...current,
+        [metadata()]: { lines: [JSON.stringify({ data })] },
+      });
+      const result = await opencodeFlavor.probe(context);
+      expect(result.models.every(({ efforts }) => efforts.includes("high"))).toBe(true);
+      const [server, call] = specs.slice(-2);
+      expect(server?.args.join(" ")).toBe(SERVE);
+      const password = server?.env.OPENCODE_PASSWORD ?? "";
+      expect(password.length).toBeGreaterThan(30);
+      expect(call?.env.OPENCODE_PASSWORD).toBe(password);
+      expect(JSON.stringify([result, specs.map(({ args }) => args)])).not.toContain(password);
+      expect(ended).toEqual([SERVE]);
+    });
+
+    it.each([
+      ["the call fails", { code: 1 }, {}],
+      ["the call cannot start", { throws: true }, {}],
+      ["the call hangs", { hang: true }, {}],
+      ["the server names no address", {}, { lines: ["hello"] }],
+      ["the server says nothing", {}, { hang: true }],
+    ])("ends the private server when %s", async (_, call: Answer, server: Answer) => {
+      const answers = { ...current, [metadata()]: call, [SERVE]: { ...current[SERVE], ...server } };
+      const { context, ended } = probeContext(answers, 150);
+      const result = await opencodeFlavor.probe(context);
+      expect(result.models).toHaveLength(MODELS.length);
+      expect(result.warnings).toEqual([expect.stringContaining("model.list")]);
+      expect(ended).toContain(SERVE);
+    });
 
     it("reads only supported efforts for each exact vendor and model after a cold start", async () => {
       const ids = ["opencode-go/muse", "opencode/muse", "openrouter/meta/muse", "opencode/plain"];
