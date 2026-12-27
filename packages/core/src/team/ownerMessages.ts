@@ -1,8 +1,11 @@
+import { evenShare, startOfText } from "./evenShare.js";
 import { insertBeforeBlockFormat, safeUserText } from "./promptBlocks.js";
 import type { TeamMessage } from "./teamModel.js";
 
-/** All that one prompt quotes of what the owner said; the newest messages come first in line. */
+/** All that one prompt quotes of what the owner said; when that is too little, long messages are cut. */
 const MAX_QUOTED_CHARS = 6_000;
+/** With more than the newest of these, each would get too little of that room to make sense. */
+const MAX_QUOTED_MESSAGES = 20;
 
 /** An agent about to be spoken to. */
 export interface OwnerMessageReader {
@@ -28,7 +31,7 @@ export function isOwnerInstruction(message: TeamMessage): boolean {
 }
 
 /**
- * What the owner told this agent since it was last given anything. A message for one agent is for
+ * What the owner told this agent and it has not been given yet. A message for one agent is for
  * everyone who works on that agent's task: whoever takes the work over or judges it needs it too.
  * Null when there is nothing new.
  */
@@ -37,36 +40,29 @@ export function unreadOwnerMessages(
   reader: OwnerMessageReader,
   targetOf: (threadId: string) => OwnerMessageTarget | null,
 ): UnreadOwnerMessages | null {
-  const given = messages.findLastIndex(
-    ({ deliveredTo }) => deliveredTo?.includes(reader.threadId) === true,
-  );
-  const unread = messages.slice(given + 1).flatMap((message) => {
+  const forReader = messages.flatMap((message) => {
     if (!isOwnerInstruction(message)) return [];
-    if (message.to === "all") return [{ message, to: "everyone" }];
-    if (message.to === reader.threadId) return [{ message, to: "you" }];
+    const isGiven = message.deliveredTo?.includes(reader.threadId) === true;
+    if (message.to === "all") return [{ message, isGiven, to: "everyone" }];
+    if (message.to === reader.threadId) return [{ message, isGiven, to: "you" }];
     const target = targetOf(message.to);
     const isSameTask = reader.taskId !== null && target?.taskId === reader.taskId;
-    return isSameTask ? [{ message, to: `"${target.label}", on this task` }] : [];
+    return isSameTask ? [{ message, isGiven, to: `"${target.label}", on this task` }] : [];
   });
+  // Only ever the newest: what was left out once must not come up later as if it were new.
+  const unread = forReader.slice(-MAX_QUOTED_MESSAGES).filter(({ isGiven }) => !isGiven);
   if (unread.length === 0) return null;
 
-  const lines: string[] = [];
-  const quoted: string[] = [];
-  let left = MAX_QUOTED_CHARS;
-  for (const { message, to } of unread.toReversed()) {
-    const text = message.text.trim();
-    if (text.length > left && quoted.length > 0) break;
-    const shown =
-      text.length <= left
-        ? text
-        : `${text.slice(0, left)}\n(${text.length - left} more characters left out)`;
-    lines.unshift(`To ${to}:\n${safeUserText(shown)}`);
-    quoted.push(message.id);
-    left -= Math.min(text.length, left);
-  }
-  const leftOut = unread.length - quoted.length;
+  const texts = unread.map(({ message }) => message.text.trim());
+  const sizes = texts.map(({ length }) => length);
+  const share = evenShare(sizes, MAX_QUOTED_CHARS);
+  const lines = unread.map(
+    ({ to }, at) => `To ${to}:\n${safeUserText(startOfText(texts[at]!, share))}`,
+  );
+  const lastGiven = forReader.findLastIndex(({ isGiven }) => isGiven);
+  const leftOut = forReader.slice(lastGiven + 1, -MAX_QUOTED_MESSAGES).length;
   if (leftOut > 0) lines.unshift(`(${leftOut} earlier left out)`);
-  return { text: lines.join("\n\n"), quoted: quoted.reverse() };
+  return { text: lines.join("\n\n"), quoted: unread.map(({ message }) => message.id) };
 }
 
 const WINS =

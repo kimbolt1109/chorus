@@ -84,17 +84,38 @@ describe("unreadOwnerMessages", () => {
     );
   });
 
-  it("keeps the newest when there is too much, and never brings the older ones up later", () => {
-    const messages = Array.from({ length: 5 }, (_, i) => said(`${i}${"x".repeat(1_900)}`));
+  it.each([
+    [4_500, 1_700],
+    [5_900, 200],
+    [3_001, 3_000],
+    [5_900, 5_900],
+  ])("says something of both when %i and %i characters are too much together", (first, second) => {
+    const messages = [said(`A${"a".repeat(first - 1)}`), said(`B${"b".repeat(second - 1)}`)];
     const unread = unreadOwnerMessages(messages, WORKER_A, targetOf)!;
-    expect(unread.quoted).toEqual(messages.slice(2).map(({ id }) => id));
-    expect(unread.text).toContain("(2 earlier left out)");
+    expect(unread.quoted).toEqual(messages.map(({ id }) => id));
+    expect(unread.text).toMatch(
+      /To everyone:\nA[\s\S]*more characters left out\)\n\nTo everyone:\nB/,
+    );
+    expect(unread.text.match(/[ab]/gi)!.length).toBeGreaterThan(5_900);
     expect(unread.text.length).toBeLessThan(6_200);
+  });
+
+  it("quotes the twenty newest, and never brings the older ones up later", () => {
+    const messages = Array.from({ length: 25 }, (_, i) => said(`${i}:${"x".repeat(1_900)}`));
+    const unread = unreadOwnerMessages(messages, WORKER_A, targetOf)!;
+    expect(unread.quoted).toEqual(messages.slice(5).map(({ id }) => id));
+    expect(unread.text).toMatch(/^\(5 earlier left out\)\n\nTo everyone:\n5:xxx/);
+    expect(unread.text.length).toBeLessThan(8_000);
     const after = messages.map((message) =>
       unread.quoted.includes(message.id) ? { ...message, deliveredTo: ["th-a"] } : message,
     );
     expect(textFor(after, WORKER_A)).toBeNull();
     expect(textFor([...after, said("new")], WORKER_A)).toBe("To everyone:\nnew");
+  });
+
+  it("still gives an earlier message to an agent that was only given a later one", () => {
+    const messages = [said("first"), said("second", { deliveredTo: ["th-a"] })];
+    expect(textFor(messages, WORKER_A)).toBe("To everyone:\nfirst");
   });
 
   it("cuts one message that is too long on its own, and says so", () => {

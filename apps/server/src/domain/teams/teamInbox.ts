@@ -68,7 +68,8 @@ export function viewInbox(input: InboxInput): InboxView {
 
   const whole = new Set(shown.filter((_, at) => sizes[at]! <= share).map(({ id }) => id));
   const givenByOwner: string[] = [];
-  // An agent given one of the owner's messages counts as given all before it, so stop at a gap.
+  // Stop at a gap: a cut message comes again in the next prompt, and what was said after it has to
+  // follow it there, because the later one wins.
   for (const message of wanted.filter((entry) => isOwnerInstruction(entry) && !isGiven(entry))) {
     if (!whole.has(message.id)) break;
     givenByOwner.push(message.id);
