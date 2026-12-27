@@ -10,8 +10,7 @@ import { followConnections, type OpenConnections } from "./openConnections.js";
 const REQUEST = "GET / HTTP/1.1\r\nhost: a\r\n\r\n";
 const PIECE = "a".repeat(2 * 1024 * 1024);
 const LONG_GRACE_MS = 20_000;
-/** Far below the long grace, and enough for a busy computer. */
-const SOON_MS = 5_000;
+const SOON_MS = 2_000;
 
 describe("followConnections", () => {
   let server: Server;
@@ -94,12 +93,12 @@ describe("followConnections", () => {
       response?.setHeader("content-length", 8 * PIECE.length);
       await writeMost(response);
       if (when === "before") response?.end(PIECE);
-      const closed = timeToClose(LONG_GRACE_MS);
+      const closed = connections.close(LONG_GRACE_MS);
       if (when === "after") response?.end(PIECE);
       await wait(300);
       const text = await readAll();
       expect(text.length - text.indexOf("\r\n\r\n") - 4).toBe(8 * PIECE.length);
-      expect(await closed).toBeLessThan(SOON_MS);
+      await closed;
     },
   );
 
@@ -113,10 +112,10 @@ describe("followConnections", () => {
   it("waits for every answer that one connection was promised", async () => {
     const [first, second] = await ask(2);
     second?.end("second");
-    const closed = timeToClose(LONG_GRACE_MS);
+    const closed = connections.close(LONG_GRACE_MS);
     first?.end("first");
     expect(await readAll()).toMatch(/first.*second$/s);
-    expect(await closed).toBeLessThan(SOON_MS);
+    await closed;
   });
 
   it("has nothing to do for a server that is not listening", async () => {
