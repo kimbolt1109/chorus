@@ -111,6 +111,7 @@ describe("sections in-process", () => {
 async function openSection(
   command: string,
   options: {
+    /** An error is a refusal. */
     answers?: Readonly<Record<string, unknown>>;
     snapshots?: Readonly<Record<string, unknown>>;
     env?: NodeJS.ProcessEnv;
@@ -118,8 +119,11 @@ async function openSection(
 ) {
   const client = {
     ...fakeClient([]),
-    request: async (method: string) =>
-      options.answers?.[method] ?? { defaultProfileId: null, defaultMode: "ask" },
+    request: async (method: string) => {
+      const answer = options.answers?.[method] ?? { defaultProfileId: null, defaultMode: "ask" };
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
     subscribe: (
       topic: { kind: string },
       handlers: { onSnapshot?: (value: unknown, seq: number) => void },
@@ -167,6 +171,30 @@ describe("editing a project file", () => {
     await type("e");
     expect(workbench.state().toast?.kind).toBe("danger");
     expect(workbench.state().toast?.text).toMatch(/no-such-editor/);
+  });
+});
+
+describe("a pull request comment that the server refuses", () => {
+  it("stays in its dialog, with the reason", async () => {
+    const { workbench, type, enter } = await openSection("/pr", {
+      snapshots: { shell: { projects: [project], threads: [], teamRuns: [], providers: [] } },
+      answers: {
+        "git.listPullRequests": { available: true, reason: null, items: [{ number: 7 }] },
+        "git.commentPullRequest": new Error(
+          "GitHub did not take the comment: the pull request is locked and only maintainers may comment on it.",
+        ),
+      },
+    });
+    expect(workbench.state().screen).toBe("pullRequests");
+    await type("c");
+    await type("Looks good");
+    await enter();
+
+    const { modal } = workbench.state();
+    expect(modal?.kind === "prompt" ? modal.value.text : null).toBe("Looks good");
+    const shown = workbench.render({ width: 100, height: 30 }).rows.join(" ");
+    expect(shown).toContain("GitHub did not take the comment");
+    expect(shown).toContain("maintainers may comment on it.");
   });
 });
 

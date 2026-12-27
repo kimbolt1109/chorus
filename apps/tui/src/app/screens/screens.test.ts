@@ -903,6 +903,93 @@ describe("pull request screen", () => {
       params: { projectId: "p1", threadId: "t1", number: 7, method: "squash" },
     });
   });
+
+  describe("when a comment is refused", () => {
+    /** Two pull requests, the first one selected, and a comment on it that the server refuses once. */
+    async function refuseOnce() {
+      const answers = [new Error("GitHub is down")];
+      let refuse = (): void => undefined;
+      const fake = fakeHost({
+        answers: {
+          "git.listPullRequests": () => ({
+            available: true,
+            reason: null,
+            items: [{ number: 7 }, { number: 8 }],
+          }),
+          "git.commentPullRequest": async () => {
+            const error = answers.pop();
+            if (error === undefined) return { ok: true };
+            await new Promise<void>((resolve) => (refuse = resolve));
+            throw error;
+          },
+        },
+        state: {
+          screen: "pullRequests",
+          thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+        },
+      });
+      const screen = createPullRequestsScreen(fake.host);
+      await screen.enter();
+      const pressC = () => screen.key({ kind: "insert", text: "c" }, press("c"));
+      const down = () => screen.key({ kind: "move", delta: 1 }, press("j"));
+      await pressC();
+      fake.patch({ modal: null });
+      const posting = screen.submit!("comment", "Looks good");
+      const commented = () =>
+        fake.calls
+          .filter(({ method }) => method === "git.commentPullRequest")
+          .map(({ params }) => (params as { number: number }).number);
+      return { fake, screen, pressC, down, posting, refuse: () => refuse(), commented };
+    }
+
+    it("asks again with the text, for the pull request it was written for", async () => {
+      const { fake, screen, down, posting, refuse, commented } = await refuseOnce();
+      await down();
+      refuse();
+      await posting;
+      expect(fake.prompts.at(-1)).toMatchObject({
+        title: "Comment on pull request #7",
+        label: "Not posted: GitHub is down",
+        initial: "Looks good",
+      });
+
+      await screen.submit?.("comment", "Looks good");
+      expect(commented()).toEqual([7, 7]);
+      expect(fake.toasts.at(-1)).toEqual({ kind: "success", text: "Comment posted." });
+    });
+
+    it("keeps the text for the next comment there when another dialog is open by then", async () => {
+      const { fake, screen, pressC, down, posting, refuse, commented } = await refuseOnce();
+      await down();
+      await pressC();
+      refuse();
+      await posting;
+      expect(fake.prompts.map(({ initial }) => initial)).toEqual(["", ""]);
+      expect(fake.toasts.at(-1)?.text).toBe(
+        "The comment on #7 was not posted. Press c on it to try again.",
+      );
+
+      await screen.submit?.("comment", "On the other one");
+      await screen.key({ kind: "move", delta: -1 }, press("k"));
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+      await screen.submit?.("comment", "Looks good");
+      expect(commented()).toEqual([7, 8, 7]);
+
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("");
+    });
+
+    it("is not lost to a second comment there that was begun before the answer", async () => {
+      const { fake, screen, pressC, posting, refuse } = await refuseOnce();
+      await pressC();
+      refuse();
+      await posting;
+      await screen.submit?.("comment", "One more thing");
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+    });
+  });
 });
 
 describe("every section", () => {
