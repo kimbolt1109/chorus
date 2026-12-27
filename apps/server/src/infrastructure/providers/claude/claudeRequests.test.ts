@@ -145,6 +145,16 @@ describe("Claude request mapping", () => {
     });
   });
 
+  it.each([
+    ["Bash", { command: "ls" }, "posix"],
+    ["PowerShell", { command: "ls" }, "powershell"],
+    ["Write", { file_path: "a.txt" }, undefined],
+  ])("says which shell reads the command of a %s call", (tool_name, input, shell) => {
+    const mapped = toolRequest({ tool_name, tool_use_id: "t", input }, "request-1", OPENED_AT);
+    const request = mapped?.request;
+    expect(request?.kind === "approval" ? request.shell : null).toBe(shell);
+  });
+
   it("asks about a PowerShell command as a command", () => {
     const command = "git push --force origin main";
     const request = toolRequest(

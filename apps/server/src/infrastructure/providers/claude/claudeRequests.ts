@@ -101,6 +101,7 @@ export function toolRequest(
       subject,
       title: wireString(frame.display_name) ?? name,
       detail: textPreview(detail ?? input),
+      ...(shell ? { shell: name === "PowerShell" ? "powershell" : "posix" } : {}),
       options,
       openedAt,
     },

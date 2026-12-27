@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { unwrapShellCommand } from "./shellCommand.js";
+import { unwrapShellCommand, wrappingShell } from "./shellCommand.js";
 
 const WINDOWS_POWERSHELL =
   '"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe"';
@@ -99,3 +99,18 @@ function seeded(seed: number): () => number {
     return state / 2_147_483_648;
   };
 }
+
+describe("wrappingShell", () => {
+  it.each([
+    ["bash -lc 'git status'", "posix"],
+    ["/bin/zsh -lc 'git status'", "posix"],
+    ["powershell.exe -Command 'git status'", "powershell"],
+    ["pwsh -NoProfile -c 'git status'", "powershell"],
+    ["git status", undefined],
+    ["cmd.exe /c 'git status'", undefined],
+    ["./bash -lc 'git status'", undefined],
+    ["bash -lc 'git status' extra", undefined],
+  ])("says which shell reads the script of %s", (command, shell) => {
+    expect(wrappingShell(command)).toBe(shell);
+  });
+});

@@ -2,6 +2,8 @@
 export interface Segment {
   tokens: string[];
   piped: boolean;
+  /** A word begins with a wildcard, so the name of any file can stand there, also `--option`. */
+  startsWithGlob?: true;
 }
 
 const NULL_DEVICES = new Set(["/dev/null", "nul", "$null"]);
@@ -11,14 +13,17 @@ const REDIRECT_START = /^[\d&*]?>?$/;
 
 /**
  * Splits a line into its commands at `&&`, `||`, `&`, `;`, `|` and newlines outside quotes. A quoted
- * piece and what touches it are one word, as in `"ls"/../evil`.
+ * piece and what touches it are one word, as in `"ls"/../evil`. For cmd.exe a single quote and
+ * a semicolon are letters like any other, `^` disappears, and the end of a line ends a quote.
  */
-export function splitCommand(command: string): Segment[] {
+export function splitCommand(command: string, shell?: "cmd"): Segment[] {
+  const isCmd = shell === "cmd";
   const segments: Segment[] = [];
   let tokens: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
   let piped = false;
+  let startsWithGlob = false;
   const endWord = () => {
     if (word !== null) tokens.push(word);
     word = null;
@@ -30,21 +35,27 @@ export function splitCommand(command: string): Segment[] {
       piped ||= nextPiped;
       return;
     }
-    segments.push({ tokens, piped });
+    segments.push({ tokens, piped, ...(startsWithGlob ? { startsWithGlob } : {}) });
     tokens = [];
+    startsWithGlob = false;
     piped = nextPiped;
   };
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index] ?? "";
     const next = command[index + 1];
     const before: string = word ?? "";
-    if (quote !== null) {
+    const isLineEnd = char === "\n" || char === "\r";
+    if (quote !== null && !(isCmd && isLineEnd)) {
       if (char === quote) quote = null;
       else word = before + char;
-    } else if (char === '"' || char === "'") {
+    } else if (char === '"' || (char === "'" && !isCmd)) {
       quote = char;
       word = before;
-    } else if (char === ";" || char === "\n" || char === "\r") {
+    } else if (isCmd && char === "^") {
+      if (next !== undefined) word = before + next;
+      index += 1;
+    } else if ((char === ";" && !isCmd) || isLineEnd) {
+      quote = null;
       endCommand(false);
     } else if (/\s/.test(char)) {
       endWord();
@@ -63,6 +74,7 @@ export function splitCommand(command: string): Segment[] {
       endWord();
       word = char;
     } else {
+      if (before === "" && /[*?[]/.test(char)) startsWithGlob = true;
       word = before + char;
     }
   }
@@ -90,15 +102,26 @@ export function redirectTargets(tokens: string[]): string[] {
 /**
  * False when the line can start a program that `splitCommand` does not see: inside a substitution,
  * brackets or a PowerShell block, or where a shell ends a quote at another place, as after an
- * escaped or curly quote, in a comment or in a here-document.
+ * escaped or curly quote, in a comment or in a here-document; or when a word is written in codes, as
+ * in `$'\x2d-pre'`.
  */
 export function isPlainCommand(command: string): boolean {
   if (/\$\(|`|[\\^]["']|[\u2018-\u201f]/.test(command)) return false;
   const outsideQuotes = command
-    .replace(/"[^"]*"|'[^']*'/g, "_")
+    .replace(/\$?(?:"[^"]*"|'[^']*')/g, (piece) => (piece.startsWith("$") ? "(" : "_"))
     // `\( -name a -o -name b \)` groups the tests of find.
     .replace(/\\\(\s+-/g, "_")
     // `${name}`, and the Git revisions `@{1}` and `@{u}`.
     .replace(/\$\{\w+\}|@\{(?:\d+|u|upstream|push)\}/g, "_");
   return !/[({"']|<[<#]|(?:^|[\s;&|])#/.test(outsideQuotes);
+}
+
+/**
+ * False when cmd.exe would put a variable in the line from which a quote or any other character can
+ * be cut: `%CMDCMDLINE%`, which holds quotes, `%NAME:~3,1%` and `%NAME:a=b%`. Also when the line
+ * begins with a quote and `cmd /c`, which drops the first and the last one of such a line, would
+ * then read an operator that stood in quotes.
+ */
+export function isPlainInCmd(command: string): boolean {
+  return !/^\s*"(?![^"&|<>^]*"[^"]*$)|%cmdcmdline|%[^%\s:]+:(?:~|[^%=]*=[^%]*%)/i.test(command);
 }

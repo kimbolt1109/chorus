@@ -19,15 +19,25 @@ const WORD_PIECE = /'([^']*)'|"((?:[^"\\$`]|\\[^\n])*)"|([\w+\-./:@\]\\]+)/y;
  * that wrapper comes back unchanged.
  */
 export function unwrapShellCommand(command: string): string {
+  return shellWrapper(command)?.script ?? command;
+}
+
+/** The shell such a wrapper hands its script to; undefined without that wrapper. */
+export function wrappingShell(command: string): "posix" | "powershell" | undefined {
+  return shellWrapper(command)?.shell;
+}
+
+function shellWrapper(
+  command: string,
+): { script: string; shell: "posix" | "powershell" } | undefined {
   const words = quotedWords(command);
   const script = words?.at(-1);
-  if (words === undefined || script === undefined || script.trim() === "") return command;
-  const shell = shellName(words[0] ?? "");
+  if (words === undefined || script === undefined || script.trim() === "") return undefined;
+  const name = shellName(words[0] ?? "");
   const flags = words.slice(1, -1).join(" ");
-  const isWrapper =
-    (POSIX_SHELLS.has(shell) && POSIX_FLAG.test(flags)) ||
-    (POWERSHELLS.has(shell) && POWERSHELL_FLAGS.test(flags));
-  return isWrapper ? script : command;
+  if (POSIX_SHELLS.has(name) && POSIX_FLAG.test(flags)) return { script, shell: "posix" };
+  if (POWERSHELLS.has(name) && POWERSHELL_FLAGS.test(flags)) return { script, shell: "powershell" };
+  return undefined;
 }
 
 /** The shell a program path stands for; empty when the path could lead to another program. */
