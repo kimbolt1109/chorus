@@ -1,18 +1,25 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import {
-  TaskResultSchema,
-  type TaskResult,
-  type TeamEvent,
-  type TeamMessage,
-  type TeamRole,
-} from "@chorus/core";
-import { z } from "zod";
+import type { TaskResult, TeamEvent, TeamMessage, TeamRole } from "@chorus/core";
+import type { z } from "zod";
 
 import type { StoreReader } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
+import { DEFAULT_INBOX_LIMIT, viewInbox } from "./teamInbox.js";
+import { MESSAGES_SEARCHED } from "./teamPersistence.js";
 import type { TeamBridgeCallResult, TeamBridgePort, TeamToolDescriptor } from "./teamPorts.js";
+import { TeamRoster } from "./teamRoster.js";
+import {
+  AskAgentArgsSchema,
+  MAX_MESSAGE_CHARS,
+  ReportStatusArgsSchema,
+  SubmitResultArgsSchema,
+  TEAM_TOOLS,
+  TeamInboxArgsSchema,
+  TeamPostArgsSchema,
+  TeamStatusArgsSchema,
+} from "./teamTools.js";
 
 export interface TeamAgentBinding {
   runId: string;
@@ -51,30 +58,6 @@ interface AgentSession {
 }
 
 const DEFAULT_ASK_TIMEOUT_MS = 60_000;
-const DEFAULT_INBOX_LIMIT = 50;
-const MAX_INBOX_LIMIT = 200;
-const MAX_MESSAGE_CHARS = 20_000;
-
-const TeamPostArgsSchema = z.object({
-  to: z.string().min(1),
-  text: z.string().min(1).max(MAX_MESSAGE_CHARS),
-});
-
-const TeamInboxArgsSchema = z
-  .object({
-    limit: z.number().int().min(1).max(MAX_INBOX_LIMIT).optional(),
-  })
-  .optional();
-
-const AskAgentArgsSchema = z.object({
-  targetThreadId: z.string().min(1),
-  question: z.string().min(1).max(MAX_MESSAGE_CHARS),
-});
-
-const ReportStatusArgsSchema = z.object({
-  message: z.string().min(1).max(MAX_MESSAGE_CHARS),
-});
-
 /** What each other role ends its turn with. */
 const OWED: Record<Exclude<TeamRole, "worker">, string> = {
   conductor: "End your reply with the chorus-plan block, or with the text you were asked for.",
@@ -84,92 +67,11 @@ const OWED: Record<Exclude<TeamRole, "worker">, string> = {
   fixer: "Fix the files and say in your reply what you did.",
 };
 
-const TOOL_DESCRIPTORS: readonly TeamToolDescriptor[] = [
-  {
-    name: "team_post",
-    description:
-      'Post a message to the Chorus team board ("all" for everyone, a threadId for one agent, or "user").',
-    inputSchema: {
-      type: "object",
-      properties: {
-        to: { type: "string", minLength: 1 },
-        text: { type: "string", minLength: 1, maxLength: MAX_MESSAGE_CHARS },
-      },
-      required: ["to", "text"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "team_inbox",
-    description:
-      "Read recent team messages addressed to everyone or to this agent on the current team run.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        limit: { type: "integer", minimum: 1, maximum: MAX_INBOX_LIMIT },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "ask_agent",
-    description:
-      "Ask another agent in the same team run a direct question and wait for a short side-turn answer.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        targetThreadId: { type: "string", minLength: 1 },
-        question: { type: "string", minLength: 1, maxLength: MAX_MESSAGE_CHARS },
-      },
-      required: ["targetThreadId", "question"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "report_status",
-    description: "Post a brief progress update to the shared team board.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        message: { type: "string", minLength: 1, maxLength: MAX_MESSAGE_CHARS },
-      },
-      required: ["message"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "submit_result",
-    description:
-      "Store the result of your task. A chorus-result block at the end of your reply replaces it.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        summary: { type: "string", minLength: 1 },
-        filesChanged: { type: "array", items: { type: "string" } },
-        checks: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              command: { type: "string" },
-              passed: { type: "boolean" },
-              note: { type: "string" },
-            },
-            required: ["command", "passed"],
-            additionalProperties: false,
-          },
-        },
-        openQuestions: { type: "array", items: { type: "string" } },
-      },
-      required: ["summary", "filesChanged", "checks", "openQuestions"],
-      additionalProperties: false,
-    },
-  },
-];
-
 /** Loopback HTTP MCP bridge (ADR 009) managing per-agent session tokens and team tool calls. */
 export class TeamBridge implements TeamBridgePort {
   private readonly sessions = new Map<string, AgentSession>();
+  /** Messages each thread of a run was shown; one thread can hold several tokens in turn. */
+  private readonly seen = new Map<string, Map<string, Set<string>>>();
   private readonly askHandlers = new Map<string, AskAgentHandler>();
   private readonly activeAskCallers = new Map<string, number>();
   private readonly activeAskTargets = new Map<string, number>();
@@ -197,11 +99,13 @@ export class TeamBridge implements TeamBridgePort {
     for (const [token, session] of this.sessions) {
       if (session.binding.runId === runId) this.sessions.delete(token);
     }
+    this.seen.delete(runId);
   }
 
   revokeAll(): void {
     this.sessions.clear();
     this.askHandlers.clear();
+    this.seen.clear();
   }
 
   getSubmittedResult(token: string): TaskResult | null {
@@ -226,7 +130,7 @@ export class TeamBridge implements TeamBridgePort {
 
   listTools(token: string): TeamToolDescriptor[] {
     const role = this.sessions.get(token)?.binding.role;
-    return TOOL_DESCRIPTORS.filter(({ name }) => name !== "submit_result" || role === "worker").map(
+    return TEAM_TOOLS.filter(({ name }) => name !== "submit_result" || role === "worker").map(
       (tool) => ({ ...tool }),
     );
   }
@@ -242,6 +146,8 @@ export class TeamBridge implements TeamBridgePort {
     }
 
     switch (toolName) {
+      case "team_status":
+        return this.handleTeamStatus(session, args);
       case "team_post":
         return this.handleTeamPost(session, args);
       case "team_inbox":
@@ -260,22 +166,72 @@ export class TeamBridge implements TeamBridgePort {
   private handleTeamPost(session: AgentSession, args: unknown): TeamBridgeCallResult {
     const parsed = TeamPostArgsSchema.safeParse(args);
     if (!parsed.success) return validationError("team_post", parsed.error);
-    const message = this.appendMessage(session.binding, parsed.data.to, parsed.data.text);
+    const { to, text } = parsed.data;
+    const isBoard = to === "all" || to === "user";
+    const target = isBoard ? { threadId: to } : this.rosterOf(session).find(to);
+    if ("error" in target) return errorResult(target.error);
+    const message = this.appendMessage(session.binding, target.threadId, text);
     return okResult(JSON.stringify({ ok: true, messageId: message.id }));
+  }
+
+  private handleTeamStatus(session: AgentSession, args: unknown): TeamBridgeCallResult {
+    const parsed = TeamStatusArgsSchema.safeParse(args ?? {});
+    if (!parsed.success) return validationError("team_status", parsed.error);
+    return okResult(this.rosterOf(session).status(session.binding.threadId));
+  }
+
+  private rosterOf({ binding }: AgentSession): TeamRoster {
+    return new TeamRoster(this.deps.store, binding.runId);
   }
 
   private handleTeamInbox(session: AgentSession, args: unknown): TeamBridgeCallResult {
     const parsed = TeamInboxArgsSchema.safeParse(args ?? {});
     if (!parsed.success) return validationError("team_inbox", parsed.error);
-    const limit = parsed.data?.limit ?? DEFAULT_INBOX_LIMIT;
-    const { runId, threadId } = session.binding;
-    const recent = this.deps.store.listTeamMessages(runId, {
-      limit: Math.max(limit * 4, MAX_INBOX_LIMIT),
+    const { limit = DEFAULT_INBOX_LIMIT, all = false } = parsed.data;
+    const { runId, threadId, taskId } = session.binding;
+    const messages = this.deps.store.listTeamMessages(runId, { limit: MESSAGES_SEARCHED });
+    const roster = this.rosterOf(session);
+    const view = viewInbox({
+      messages,
+      reader: { threadId, taskId },
+      seen: all ? null : this.seenBy(session.binding),
+      limit,
+      now: this.clock(),
+      taskOf: (id) => roster.taskOf(id),
     });
-    const relevant = recent.filter(
-      (msg) => msg.to === "all" || msg.to === threadId || msg.from.threadId === threadId,
-    );
-    return okResult(JSON.stringify({ messages: relevant.slice(-limit) }));
+    this.markSeen(session.binding, messages);
+    this.markGiven(session.binding, messages, view.givenByOwner);
+    return okResult(view.text);
+  }
+
+  private seenBy({ runId, threadId }: TeamAgentBinding): Set<string> {
+    const byThread = this.seen.get(runId) ?? new Map<string, Set<string>>();
+    this.seen.set(runId, byThread);
+    const seen = byThread.get(threadId) ?? new Set<string>();
+    byThread.set(threadId, seen);
+    return seen;
+  }
+
+  private markSeen(binding: TeamAgentBinding, messages: readonly TeamMessage[]): void {
+    const seen = this.seenBy(binding);
+    for (const { id } of messages) seen.add(id);
+  }
+
+  /** What an agent read here need not be in its next prompt, and the owner sees that it arrived. */
+  private markGiven(
+    { runId, threadId }: TeamAgentBinding,
+    messages: readonly TeamMessage[],
+    ids: readonly string[],
+  ): void {
+    if (ids.length === 0) return;
+    this.deps.unitOfWork.run((tx) => {
+      for (const message of messages.filter(({ id }) => ids.includes(id))) {
+        const next = { ...message, deliveredTo: [...(message.deliveredTo ?? []), threadId] };
+        const event: TeamEvent = { type: "message.added", message: next };
+        tx.putTeamMessage(next);
+        tx.appendEvent(`team:${runId}`, event);
+      }
+    });
   }
 
   private async handleAskAgent(
@@ -286,7 +242,10 @@ export class TeamBridge implements TeamBridgePort {
     if (!parsed.success) return validationError("ask_agent", parsed.error);
 
     const { binding } = session;
-    const { targetThreadId, question } = parsed.data;
+    const { to, targetThreadId: earlierName, question } = parsed.data;
+    const target = this.rosterOf(session).find(to ?? earlierName ?? "");
+    if ("error" in target) return errorResult(target.error);
+    const targetThreadId = target.threadId;
     if (targetThreadId === binding.threadId) {
       return errorResult("Cannot ask yourself a question with ask_agent.");
     }
@@ -298,7 +257,7 @@ export class TeamBridge implements TeamBridgePort {
     }
 
     const targetThread = this.deps.store.getThread(targetThreadId);
-    if (targetThread === null || targetThread.team?.runId !== binding.runId) {
+    if (targetThread === null || targetThread.team === null) {
       return errorResult(`Target thread "${targetThreadId}" is not part of this team run.`);
     }
 
@@ -325,7 +284,7 @@ export class TeamBridge implements TeamBridgePort {
         signal: controller.signal,
       });
       const trimmed = truncateMessage(answer.trim() === "" ? "(no answer)" : answer.trim());
-      this.appendMessage(
+      const reply = this.appendMessage(
         {
           runId: binding.runId,
           taskId: targetThread.team.taskId,
@@ -336,6 +295,7 @@ export class TeamBridge implements TeamBridgePort {
         binding.threadId,
         trimmed,
       );
+      this.markSeen(binding, [reply]);
       return okResult(trimmed);
     } catch (error) {
       const reason = controller.signal.aborted
@@ -361,7 +321,7 @@ export class TeamBridge implements TeamBridgePort {
     if (role !== "worker") {
       return errorResult(`Not stored: only a worker submits a task result. ${OWED[role]}`);
     }
-    const parsed = TaskResultSchema.safeParse(args);
+    const parsed = SubmitResultArgsSchema.safeParse(args);
     if (!parsed.success) return validationError("submit_result", parsed.error);
     session.submittedResult = parsed.data;
     const notice = truncateMessage(`Submitted result: ${parsed.data.summary}`);

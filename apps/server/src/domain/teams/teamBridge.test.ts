@@ -81,6 +81,7 @@ describe("TeamBridge", () => {
     const names = (token: string) => bridge.listTools(token).map((tool) => tool.name);
 
     expect(names(worker)).toEqual([
+      "team_status",
       "team_post",
       "team_inbox",
       "ask_agent",
@@ -121,26 +122,29 @@ describe("TeamBridge", () => {
     });
     expect(postDirect.isError).toBeUndefined();
 
-    const postPrivate = await bridge.handleToolCall(tokenA, "team_post", {
+    const postOutside = await bridge.handleToolCall(tokenA, "team_post", {
       to: "thread-other",
+      text: "Not for this run",
+    });
+    expect(postOutside.isError).toBe(true);
+
+    const postOwner = await bridge.handleToolCall(tokenA, "team_post", {
+      to: "user",
       text: "Not for B",
     });
-    expect(postPrivate.isError).toBeUndefined();
+    expect(postOwner.isError).toBeUndefined();
 
     const status = await bridge.handleToolCall(tokenB, "report_status", {
       message: "Tests running",
     });
     expect(status.isError).toBeUndefined();
 
-    const inboxB = await bridge.handleToolCall(tokenB, "team_inbox", { limit: 10 });
+    const inboxB = await bridge.handleToolCall(tokenB, "team_inbox", { limit: 10, all: true });
     expect(inboxB.isError).toBeUndefined();
-    const parsed = JSON.parse(inboxB.content[0]?.text ?? "{}") as {
-      messages: Array<{ to: string; text: string }>;
-    };
-    expect(parsed.messages.map((m) => m.text)).toEqual([
-      "Starting API endpoint",
-      "Check schema change",
-      "Tests running",
+    expect(inboxB.content[0]?.text.split("\n")).toEqual([
+      "- just now, Worker A to all: Starting API endpoint",
+      "- just now, Worker A to you: Check schema change",
+      "- just now, you to all: Tests running",
     ]);
 
     const addedEvents = sink.frames.filter((frame) => frame.kind === "event");

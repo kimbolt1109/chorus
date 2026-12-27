@@ -5,6 +5,7 @@ import { ValidationError } from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
+import { TEAM_TOOLS_INSTRUCTIONS } from "@/domain/teams/teamTools.js";
 
 import { recordingLogger } from "@tests/support/loggers.js";
 
@@ -198,6 +199,7 @@ describe("handleTeamMcpRequest", () => {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
         serverInfo: { name: "chorus-team", version: "0.1.0" },
+        instructions: TEAM_TOOLS_INSTRUCTIONS,
       },
     });
 

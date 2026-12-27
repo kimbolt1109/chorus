@@ -43,6 +43,11 @@ The team bridge is one HTTP MCP endpoint served by the Chorus server process:
 
 ## Later changes
 
+- 2026-12-27: agents name each other. `team_post` and `ask_agent` take a task id, an agent label or
+  a thread id, and answer a wrong name with the valid ones. `team_status` lists the tasks and who
+  works on them. `team_inbox` returns only what is new, as short lines under a fixed size. The
+  `initialize` reply says what the tools are for, and each tool asks Claude Code to load it at once
+  (`_meta: {"anthropic/alwaysLoad": true}`).
 - 2026-12-27: `submit_result` is offered to workers only. A `chorus-result` block at the end of the
   reply wins over an earlier submission; the submission counts when the reply has no block, or none
   that could be repaired.

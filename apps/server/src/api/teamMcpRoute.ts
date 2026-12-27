@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { AppError } from "@chorus/core";
 
 import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
+import { TEAM_TOOLS_INSTRUCTIONS } from "@/domain/teams/teamTools.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { PayloadTooLargeError, readBody, sendJson } from "./httpCodec.js";
@@ -130,6 +131,7 @@ async function handleMcpPost(
           protocolVersion,
           capabilities: { tools: {} },
           serverInfo: SERVER_INFO,
+          instructions: TEAM_TOOLS_INSTRUCTIONS,
         }),
       );
       return;

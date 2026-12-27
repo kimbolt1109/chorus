@@ -12,6 +12,8 @@ export interface TeamToolDescriptor {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Hints for the CLI that reads the list, by MCP's rules for `_meta`. */
+  _meta?: Record<string, unknown>;
 }
 
 export interface TeamBridgeCallResult {

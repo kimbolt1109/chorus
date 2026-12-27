@@ -54,8 +54,9 @@ describe("readOnlyConfigContent", () => {
   describe("the team bridge's own tools", () => {
     const bridgeActions = TEAM_BRIDGE_TOOLS.map((tool) => `${TEAM_BRIDGE_SERVER}_${tool}`);
 
-    it("allows exactly the five bridge tools, by their `<server>_<tool>` action", () => {
+    it("allows exactly the bridge's tools, by their `<server>_<tool>` action", () => {
       expect(bridgeActions).toEqual([
+        "chorus-team_team_status",
         "chorus-team_team_post",
         "chorus-team_team_inbox",
         "chorus-team_ask_agent",
