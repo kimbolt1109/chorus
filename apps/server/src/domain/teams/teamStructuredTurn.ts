@@ -4,6 +4,7 @@ import {
   buildSummaryPrompt,
   clampPermissionMode,
   extractFencedBlock,
+  openQuestionsSection,
   parseTeamBlock,
   teamPlanProblems,
   TeamPlanSchema,
@@ -213,6 +214,7 @@ export async function generateConductorSummary(input: {
     role: "conductor",
     label: "Conductor",
   });
+  const openQuestions = openQuestionsSection(input.tasks);
   const outcome = await input.threads.runTeamTurn(
     conductorId,
     {
@@ -224,14 +226,18 @@ export async function generateConductorSummary(input: {
           summary: t.result?.summary ?? t.escalation,
         })),
         checkOutput: input.checkOutput,
+        openQuestions,
       }),
       attachments: [],
     },
     { mcpServers: mcp.mcpServers, signal: input.signal },
   );
-  return outcome.status === "completed" && outcome.finalText.trim() !== ""
-    ? outcome.finalText.trim()
-    : fallbackSummary(input.run.goal, input.tasks, input.checkOutput);
+  const summary =
+    outcome.status === "completed" && outcome.finalText.trim() !== ""
+      ? outcome.finalText.trim()
+      : fallbackSummary(input.run.goal, input.tasks, input.checkOutput);
+  // In the agents' own words, since a model may leave out or soften what the owner has to decide.
+  return openQuestions === "" ? summary : `${summary}\n\n${openQuestions}`;
 }
 
 /**

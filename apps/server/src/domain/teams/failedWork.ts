@@ -14,12 +14,13 @@ import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { lastWordsOf } from "./lastWords.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 import { commitIfDirty, describeError } from "./teamSessionPool.js";
 
 export interface FailedWorkDeps {
   git: WorkspaceGit;
-  store: Pick<Store, "getThread">;
+  store: Pick<Store, "getThread" | "listRuns" | "listItemsOfType">;
   providers: Pick<ProviderRegistryPort, "getEntry">;
   logger: Logger;
 }
@@ -41,7 +42,7 @@ export async function keepFailedWork(
   project: Project,
   task: TeamTask,
 ): Promise<KeptWork> {
-  const prior = priorAttemptOf(task);
+  const prior = priorAttemptOf(task, lastWordsOf(deps.store, task));
   const startOver = { prior, unsaved: null };
   const { branch } = task;
   const worktree = workerWorktree(deps, task);

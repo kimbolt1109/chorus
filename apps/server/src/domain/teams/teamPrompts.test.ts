@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aTeamTask } from "@tests/support/entities.js";
 
-import { buildAskAgentPrompt, buildFixerPrompt, buildResolverPrompt } from "./teamPrompts.js";
+import {
+  buildAskAgentPrompt,
+  buildFixerPrompt,
+  buildResolverPrompt,
+  fallbackSummary,
+} from "./teamPrompts.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
 
 describe("teamPrompts and teamStructuredTurn", () => {
@@ -162,5 +167,18 @@ describe("teamPrompts and teamStructuredTurn", () => {
       expect(result.value.summary).toBe("valid repaired result");
       expect(result.value.filesChanged).toEqual(["a.ts"]);
     }
+  });
+});
+
+describe("fallbackSummary", () => {
+  const asking = (openQuestions: string[]) =>
+    aTeamTask({
+      status: "merged",
+      result: { summary: "Done", filesChanged: [], checks: [], openQuestions },
+    });
+
+  it("does not call a run free of risks while a question is open", () => {
+    expect(fallbackSummary("Ship", [asking([])], null)).toMatch(/Open risks\nNone recorded\.$/);
+    expect(fallbackSummary("Ship", [asking(["Drop it?"])], null)).toMatch(/still open\.$/);
   });
 });

@@ -39,6 +39,39 @@ describe("priorAttemptOf", () => {
   });
 });
 
+describe("what a failed worker said last", () => {
+  const said = { lastWords: "FINDING: the header is optional.", openTodos: ["the totals line"] };
+
+  it("is kept for the retry, also when the retry fails before it says anything", () => {
+    const task = teamTask("a", "escalated", { escalation: "Usage limit reached" });
+    expect(priorAttemptOf(task, said)).toMatchObject(said);
+    const again = { ...task, priorAttempt: priorAttemptOf(task, said) };
+    expect(priorAttemptOf(again)).toMatchObject(said);
+    expect(priorAttemptOf(again, { lastWords: "Newer" })).toMatchObject({ lastWords: "Newer" });
+    expect(priorAttemptOf(again, { lastWords: "Newer" })).not.toHaveProperty("openTodos");
+  });
+
+  it("is quoted as unchecked", () => {
+    const prior = { reason: "Usage limit reached", issues: [] };
+    const brief = briefAfterFailure("Write a.txt", { ...prior, ...said }, true);
+    expect(brief).toContain("last words, not checked:\nFINDING: the header is optional.");
+    expect(brief).toContain("Its open to-dos:\n- the totals line");
+    expect(briefAfterFailure("Write a.txt", prior, true)).not.toContain("last words");
+  });
+
+  it("adds at most 1,600 characters, and keeps the end", () => {
+    const prior = { reason: "Usage limit reached", issues: [] };
+    const without = briefAfterFailure("Write a.txt", prior, true).length;
+    const lastWords = `${"word ".repeat(2_000)}LEFT: the totals line.`;
+    const openTodos = Array.from({ length: 40 }, (_, at) => `Item ${at} of the list to do`);
+    for (const left of [{ lastWords }, { openTodos }, { lastWords, openTodos }]) {
+      const brief = briefAfterFailure("Write a.txt", { ...prior, ...left }, true);
+      expect(brief.length - without).toBeLessThanOrEqual(1_600);
+      if ("lastWords" in left) expect(brief).toContain("LEFT: the totals line.");
+    }
+  });
+});
+
 describe("briefAfterFailure", () => {
   const prior = { reason: "Review failed", issues: [OFF_BY_ONE], check: CHECK };
 

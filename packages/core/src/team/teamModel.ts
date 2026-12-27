@@ -114,6 +114,9 @@ export const PriorAttemptSchema = z.object({
   baseRef: z.string().optional(),
   /** Some of its work stayed uncommitted in a folder that was kept, so the branch is not all of it. */
   uncommittedLeft: z.boolean().optional(),
+  /** The end of what its worker said, and what was still open on that worker's own list. */
+  lastWords: z.string().optional(),
+  openTodos: z.array(z.string()).optional(),
 });
 export type PriorAttempt = z.infer<typeof PriorAttemptSchema>;
 

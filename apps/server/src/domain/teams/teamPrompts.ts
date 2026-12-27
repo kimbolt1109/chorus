@@ -2,6 +2,7 @@ import {
   endOfText,
   evenShare,
   filesOfTask,
+  openQuestionsOf,
   outputLabel,
   renderGoal,
   renderMergedTasks,
@@ -216,7 +217,9 @@ export function fallbackSummary(
     checkOutput === null
       ? "No integration check command was configured."
       : `\`${checkOutput.command}\`: ${checkOutput.passed ? "passed" : "failed"}.`;
-  return `## What changed\nGoal: ${goal}\n${changed}\n\n## What was verified\n${verified}\n\n## Open risks\nNone recorded.`;
+  const isAsked = tasks.some((task) => openQuestionsOf(task).length > 0);
+  const risks = isAsked ? "The questions below are still open." : "None recorded.";
+  return `## What changed\nGoal: ${goal}\n${changed}\n\n## What was verified\n${verified}\n\n## Open risks\n${risks}`;
 }
 
 function codeFenceFor(content: string): string {

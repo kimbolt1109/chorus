@@ -466,17 +466,23 @@ export interface SummaryPromptInput {
   goal: string;
   tasks: Array<{ title: string; status: string; summary: string | null }>;
   checkOutput: CheckOutput | null;
+  /** What `openQuestionsSection` made of the run's open questions; empty when there are none. */
+  openQuestions?: string;
 }
 
 export function buildSummaryPrompt(input: SummaryPromptInput): string {
   const tasks = input.tasks
     .map((task) => `- ${task.title} [${task.status}]: ${task.summary ?? "(no summary)"}`)
     .join("\n");
+  const questions = input.openQuestions ?? "";
   return joinSections([
     "You are the lead engineer of a team of AI coding agents. The team has finished. Write the summary the user reads before approving the result.",
     `Goal:\n${safeUserText(input.goal)}`,
     `Tasks:\n${tasks === "" ? "- (none)" : safeUserText(tasks)}`,
     input.checkOutput === null ? "No final check was run." : renderCheckOutput(input.checkOutput),
+    questions === ""
+      ? null
+      : `Uriel puts this below your summary as it stands, so do not repeat them. Under "Open risks" say what depends on the answers:\n${safeUserText(questions)}`,
     'Write concise markdown with three short sections: "What changed", "What was verified" and "Open risks". Use only the information above and do not invent results. Say plainly which tasks did not finish and why it matters. Do not output JSON or any block.',
   ]);
 }
