@@ -111,28 +111,34 @@ describe("a message to the team while a gate opens", () => {
     elsewhere.remove();
   });
 
-  it("merges nothing when the box was still empty and the words went nowhere", () => {
-    vi.useFakeTimers({ toFake: ["performance"] });
-    // The app around the page always has shortcuts of its own.
-    renderHook(() => useShortcut("F9", () => undefined));
-    try {
-      const run = openRun("running");
-      act(() => teamBox().focus());
-      vi.advanceTimersByTime(60_000);
-      run.become("awaiting_final_approval");
-      expect(document.activeElement).toBe(document.body);
-      for (const key of "keep it") {
-        vi.advanceTimersByTime(400);
-        press(key);
-      }
-      pressModEnter();
-      expect(run.requests()).toEqual([]);
+  it.each([
+    ["merges", "running", "awaiting_final_approval", "teams.finish"],
+    ["approves", "planning", "awaiting_plan_approval", "teams.approvePlan"],
+  ] as const)(
+    "%s nothing when the box was still empty and the words went nowhere",
+    (_, working, gate, method) => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      // The app around the page always has shortcuts of its own.
+      renderHook(() => useShortcut("F9", () => undefined));
+      try {
+        const run = openRun(working);
+        act(() => teamBox().focus());
+        vi.advanceTimersByTime(60_000);
+        run.become(gate);
+        expect(document.activeElement).toBe(document.body);
+        for (const key of "keep it") {
+          vi.advanceTimersByTime(400);
+          press(key);
+        }
+        pressModEnter();
+        expect(run.requests()).toEqual([]);
 
-      vi.advanceTimersByTime(5_000);
-      pressModEnter();
-      expect(run.requests().at(-1)?.method).toBe("teams.finish");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        vi.advanceTimersByTime(5_000);
+        pressModEnter();
+        expect(run.requests().at(-1)?.method).toBe(method);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
