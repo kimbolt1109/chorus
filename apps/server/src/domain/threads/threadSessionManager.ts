@@ -17,8 +17,10 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
 
+import type { EarlyRestFacts } from "./earlyRest.js";
 import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
+import { isStandingGrant } from "./restrictedTurn.js";
 import {
   putBackRefused,
   tell,
@@ -231,7 +233,11 @@ export class ThreadSessionManager {
       throw new ConflictError(`Thread "${threadId}" has no live session to answer this request`);
     }
 
-    await runtime.session.respond(requestId, decision);
+    const { session } = runtime;
+    await session.respond(requestId, decision);
+    if (isStandingGrant({ ...existing, decision }) && runtime.session === session) {
+      runtime.hasStandingApproval = true;
+    }
 
     const now = this.clock();
     this.unitOfWork.run((tx) => {
@@ -333,6 +339,19 @@ export class ThreadSessionManager {
     return rested;
   }
 
+  /** The open sessions, with everything that decides whether one may rest before its time. */
+  earlyRestFacts(): EarlyRestFacts[] {
+    return [...this.runtimes.values()]
+      .filter((runtime) => runtime.session !== null)
+      .map((runtime) => ({
+        ...this.restFacts(runtime, runtime.threadId),
+        threadId: runtime.threadId,
+        lastActivityMs: runtime.lastActivityMs,
+        hasOpenRequest: this.store.listRequests(runtime.threadId, { status: "open" }).length > 0,
+        hasStandingApproval: runtime.hasStandingApproval,
+      }));
+  }
+
   private restFacts(runtime: ThreadRuntime, threadId: string): SessionRestFacts {
     const thread = this.store.getThread(threadId);
     return {
@@ -420,6 +439,7 @@ export class ThreadSessionManager {
         backgroundAgents: 0,
         itemRuns: new Map(),
         lastActivityMs: 0,
+        hasStandingApproval: false,
       };
       this.runtimes.set(threadId, runtime);
     }

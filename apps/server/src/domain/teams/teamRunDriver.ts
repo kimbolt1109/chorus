@@ -333,9 +333,22 @@ export class TeamRunDriver {
     } finally {
       this.scheduling = false;
     }
-    if (this.loadActiveContext("running") === null) return;
+    const ctx = this.loadActiveContext("running");
+    if (ctx === null) return;
     const isWorkWaiting = this.deps.persistence.listTasks(this.deps.runId).some(waitsForSlot);
     this.memoryCap.lookAgainLater(isWorkWaiting, () => this.kickScheduler());
+    if (isWorkWaiting) this.trackPhase(this.makeRoom(ctx.run));
+  }
+
+  /** Rests chats and agents that have been quiet for a while, so that waiting work can start. */
+  private async makeRoom(run: TeamRun): Promise<void> {
+    const reason = "a team run waits for free memory";
+    const rested = await this.memoryCap.makeRoom(
+      run,
+      () => this.pool.snapshotActive(),
+      (hasRoom) => this.deps.threads.restQuietSessions(() => this.isAborted() || hasRoom(), reason),
+    );
+    if (rested) this.kickScheduler();
   }
 
   private dispatchActions(

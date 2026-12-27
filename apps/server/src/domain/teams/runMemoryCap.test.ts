@@ -84,3 +84,65 @@ describe("looking at free memory again", () => {
     expect(look).not.toHaveBeenCalled();
   });
 });
+
+describe("making room for waiting work", () => {
+  /** A PC with `room` for that many more agents, and chats that each hold an agent's worth. */
+  function crowded(room: number, chats: number) {
+    const state = { room, chats, open: 1, asked: 0 };
+    const { cap } = capped(() => state.room);
+    const rest = async (hasRoom: () => boolean): Promise<string[]> => {
+      state.asked += 1;
+      const rested: string[] = [];
+      while (!hasRoom() && state.chats > 0) {
+        state.chats -= 1;
+        state.room += 1;
+        rested.push(`chat-${state.chats}`);
+      }
+      return rested;
+    };
+    return { state, cap, make: () => cap.makeRoom(RUN, () => open(state.open), rest) };
+  }
+
+  it("rests sessions until the run has room for all its agents, and no more", async () => {
+    const { state, cap, make } = crowded(0, 5);
+    expect(cap.slotLimit(RUN, open(1))).toBe(1);
+    expect(await make()).toBe(true);
+    expect(state.chats).toBe(3);
+    expect(cap.slotLimit(RUN, open(1))).toBe(3);
+  });
+
+  it("goes on charging for an agent that has only just started", async () => {
+    const { state, cap, make } = crowded(1, 1);
+    expect(cap.slotLimit(RUN, open(0))).toBe(1);
+    // Free memory still shows the room this one is about to take.
+    expect(cap.slotLimit(RUN, open(1))).toBe(1);
+    expect(await make()).toBe(true);
+    expect(state.room).toBe(2);
+    expect(cap.slotLimit(RUN, open(1))).toBe(2);
+  });
+
+  it("asks for nothing while a slot is free, or when memory is not short", async () => {
+    const free = crowded(1, 5);
+    expect(await free.make()).toBe(false);
+    const plenty = crowded(9, 5);
+    expect(await plenty.make()).toBe(false);
+    expect([free.state.asked, plenty.state.asked]).toEqual([0, 0]);
+  });
+
+  it("says that nothing came of it when no session could rest", async () => {
+    const { state, make } = crowded(0, 0);
+    expect(await make()).toBe(false);
+    expect(state.asked).toBe(1);
+  });
+
+  it("asks once at a time", async () => {
+    const { cap } = capped(() => 0);
+    let done = (): void => undefined;
+    const rest = vi.fn(() => new Promise<string[]>((resolve) => (done = () => resolve(["a"]))));
+    const first = cap.makeRoom(RUN, () => open(1), rest);
+    expect(await cap.makeRoom(RUN, () => open(1), rest)).toBe(false);
+    done();
+    expect(await first).toBe(true);
+    expect(rest).toHaveBeenCalledTimes(1);
+  });
+});

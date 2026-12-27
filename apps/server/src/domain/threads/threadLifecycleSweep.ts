@@ -24,6 +24,8 @@ export interface ThreadLifecycleSweepDeps {
   closeSession: (threadId: string) => Promise<void>;
   /** Puts sessions quiet for at least `idleMs` to rest; returns the ids it rested. */
   restIdleSessions: (nowMs: number, idleMs: number) => Promise<string[]>;
+  /** Rests quiet sessions before their time while the PC is short of memory. */
+  restForMemory: () => Promise<unknown>;
   /** Wired in the composition root to close the thread's open terminals on settle. */
   onThreadSettled?: (threadId: string) => void;
   clock: () => string;
@@ -75,6 +77,7 @@ export class ThreadLifecycleSweep {
       }
       const idleMs = IDLE_SESSION_CLOSE_MS[this.deps.preferences().performanceProfile];
       await this.deps.restIdleSessions(nowMs, idleMs);
+      await this.deps.restForMemory();
     } finally {
       this.sweeping = false;
     }

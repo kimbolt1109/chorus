@@ -111,7 +111,12 @@ export class ScriptedClaude implements CliProcess {
   }
 
   /** That agent wants to write a file, which needs the owner's yes. */
-  askToWrite(taskId: string, toolUseId: string, requestId: string): void {
+  askToWrite(
+    taskId: string,
+    toolUseId: string,
+    requestId: string,
+    suggestions: WireObject[] = [],
+  ): void {
     const input = { file_path: "made.txt", content: "hello" };
     this.say(toolUse("write-1", "Write", input, toolUseId), {
       type: "control_request",
@@ -121,7 +126,7 @@ export class ScriptedClaude implements CliProcess {
         tool_name: "Write",
         display_name: "Write",
         input,
-        permission_suggestions: [],
+        permission_suggestions: suggestions,
         tool_use_id: "write-1",
         agent_id: taskId,
       },

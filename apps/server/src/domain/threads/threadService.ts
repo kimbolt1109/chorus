@@ -25,6 +25,7 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { EarlyRest } from "./earlyRest.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
@@ -66,6 +67,8 @@ export interface ThreadServiceDeps {
   providerSessions?: ProviderSessionLedgerPort;
   /** Deletes the uploads that only a deleted thread used. */
   attachments?: Pick<AttachmentUsesPort, "beforeDelete">;
+  /** Whether the PC has too little free memory; omitted means sessions only rest when it is time. */
+  isMemoryShort?: () => boolean;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -86,6 +89,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly gitActions: ThreadGitActions;
   private readonly workspace: ThreadWorkspace;
   private readonly lifecycle: ThreadLifecycleSweep;
+  private readonly earlyRest: EarlyRest;
   private readonly onThreadClosed?: (threadId: string) => void;
   private readonly leftovers: ThreadLeftovers;
 
@@ -131,6 +135,13 @@ export class ThreadService implements ThreadServicePort {
       clock: this.clock,
       logger,
     });
+    this.earlyRest = new EarlyRest({
+      sessions: () => this.sessions.earlyRestFacts(),
+      rest: (threadId) => this.sessions.restSession(threadId),
+      nowMs: () => Date.parse(this.clock()),
+      logger,
+    });
+    const { isMemoryShort = () => false } = deps;
     this.lifecycle = new ThreadLifecycleSweep({
       store: deps.store,
       unitOfWork: deps.unitOfWork,
@@ -138,6 +149,7 @@ export class ThreadService implements ThreadServicePort {
       isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
       closeSession: (threadId) => this.sessions.closeSession(threadId),
       restIdleSessions: (nowMs, idleMs) => this.sessions.restIdleSessions(nowMs, idleMs),
+      restForMemory: () => this.restQuietSessions(() => !isMemoryShort(), "free memory is low"),
       ...(deps.onThreadSettled === undefined ? {} : { onThreadSettled: deps.onThreadSettled }),
       clock: this.clock,
       logger,
@@ -556,6 +568,10 @@ export class ThreadService implements ThreadServicePort {
 
   restThreadSession(threadId: string): Promise<boolean> {
     return this.sessions.restSession(threadId);
+  }
+
+  restQuietSessions(isEnough: () => boolean, reason: string): Promise<string[]> {
+    return this.earlyRest.restUntil(isEnough, reason);
   }
 
   listActiveSessions(): ActiveThreadSession[] {

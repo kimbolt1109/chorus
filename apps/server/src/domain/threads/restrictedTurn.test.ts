@@ -8,6 +8,7 @@ import { aThread } from "@tests/support/entities.js";
 import {
   instructionRefusal,
   isAskModeOrLower,
+  isStandingGrant,
   threadRefusal,
   unsentNotice,
 } from "./restrictedTurn.js";
@@ -62,6 +63,14 @@ describe("what a device without write access may drive", () => {
     );
     expect(instructionRefusal(lookup("ask", [answered("allow_once")]), "thread-1")).toBeNull();
     expect(instructionRefusal(lookup("full"), "thread-1")).toBe("drive an agent above ask mode");
+  });
+
+  it("counts only an answer that allows more than this once as a standing one", () => {
+    expect(isStandingGrant(answered("allow_always"))).toBe(true);
+    expect(isStandingGrant(answered("allow_once"))).toBe(false);
+    expect(isStandingGrant({ ...answered("allow_always"), decision: { type: "decline" } })).toBe(
+      false,
+    );
   });
 
   it("refuses to instruct an agent whose earlier answers cannot all be read", () => {

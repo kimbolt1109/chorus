@@ -109,6 +109,11 @@ export interface ThreadServicePort {
   closeThreadSession(threadId: string): Promise<void>;
   /** Puts a quiet thread's session to rest when it can safely resume later; says whether it did. */
   restThreadSession(threadId: string): Promise<boolean>;
+  /**
+   * Rests quiet sessions, the longest quiet first, until `isEnough` or none is left. It is asked
+   * before each one. Returns the threads put to rest; `reason` goes to the log.
+   */
+  restQuietSessions(isEnough: () => boolean, reason: string): Promise<string[]>;
   /** Threads holding a live provider session right now, for the Maintenance panel. */
   listActiveSessions(): ActiveThreadSession[];
 

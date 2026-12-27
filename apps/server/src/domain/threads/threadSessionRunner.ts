@@ -104,6 +104,8 @@ export interface ThreadRuntime extends ModelInUse {
   itemRuns: Map<string, string>;
   /** When the session last opened or produced an event, so the sweep can rest a quiet one. */
   lastActivityMs: number;
+  /** The owner allowed something for the rest of this session, which ends with its process. */
+  hasStandingApproval: boolean;
 }
 
 export interface SessionRunnerDeps {
@@ -828,6 +830,7 @@ export async function interruptLiveSession(session: ProviderSession): Promise<vo
 }
 
 function detachSession(runtime: ThreadRuntime): void {
+  runtime.hasStandingApproval = false;
   runtime.backgroundPending = 0;
   runtime.backgroundAgents = 0;
   runtime.itemRuns = new Map();

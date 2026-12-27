@@ -53,7 +53,7 @@ import { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import { readSnapshot } from "@/domain/streams/snapshots.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";
-import type { MemoryProbe } from "@/domain/teams/memoryCap.js";
+import { isMemoryShort, type MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
@@ -145,7 +145,7 @@ export interface CreateAppOptions {
   tokenVault?: TokenVault;
   /** Test seam: replaces the Orca and Windows-console adapters that timers send through. */
   timerConsoles?: MessageDispatcherPort & TerminalListerPort & TerminalFocusPort;
-  /** Test seam: replaces the free-memory source for the team drivers' parallel cap. */
+  /** Test seam: replaces the free-memory source of the team drivers and the early rest. */
   memory?: MemoryProbe;
 }
 
@@ -251,6 +251,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const attachments = new FileAttachmentStore({ dataDir: config.dataDir });
   const attachmentUses = new AttachmentUses({ store, files: attachments, logger });
 
+  const memory = options.memory ?? systemMemory;
   const threads = new ThreadService({
     store,
     unitOfWork,
@@ -265,6 +266,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       terminalsRef.current?.closeByThread(threadId);
     },
     attachments: attachmentUses,
+    isMemoryShort: () => isMemoryShort(memory),
     clock,
     newId,
     logger,
@@ -320,7 +322,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     idGenerator: newId,
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),
     handoffs: new OrchestrationHandoffRecorder(orchestration),
-    memory: options.memory ?? systemMemory,
+    memory,
     lessons: playbook,
   });
   teamsRef.current = teams;

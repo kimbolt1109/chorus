@@ -167,6 +167,8 @@ export interface CreateHarnessOptions {
   projectDefaultMode?: Project["defaultMode"];
   handoffs?: HandoffRecorderPort;
   memory?: MemoryProbe;
+  /** What resting quiet sessions does; omitted, there are none. */
+  restQuietSessions?: ThreadServicePort["restQuietSessions"];
   /** The wait before a failed turn is tried again; omitted, the test does not wait. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Builds the playbook on the harness's own store and providers. */
@@ -290,6 +292,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
         restedThreads.push(threadId);
         return liveSessions.delete(threadId);
       },
+      restQuietSessions: options.restQuietSessions ?? (() => Promise.resolve([])),
       listActiveSessions: () =>
         [...liveSessions].map((id) => ({ id, label: id, profileId: "claude-main" })),
     }) as unknown as ThreadServicePort;

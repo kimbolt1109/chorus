@@ -26,6 +26,11 @@ export function memoryParallelCap(input: {
   return Math.min(input.maxParallel, Math.max(1, input.openAgents + room));
 }
 
+/** Whether there is less free memory than what is kept back for everything but agents. */
+export function isMemoryShort(memory: MemoryProbe): boolean {
+  return memory.freeBytes() < MEMORY_RESERVE_BYTES;
+}
+
 /** A free-memory reading is taken again once it is this old, so a long run follows the PC. */
 export const MEMORY_REREAD_MS = 30_000;
 
@@ -52,6 +57,11 @@ export class FreeMemoryTracker {
   /** Makes the next call read again, however young the reading is. */
   forget(): void {
     this.reading = null;
+  }
+
+  /** Adds memory that came free to the reading, which goes on charging for agents still starting. */
+  credit(bytes: number): void {
+    if (this.reading !== null && bytes > 0) this.reading.freeBytes += bytes;
   }
 
   freeBytes(openAgents: number): number {

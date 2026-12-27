@@ -14,10 +14,11 @@ export class RunMemoryCap {
   private readonly freeMemory: FreeMemoryTracker | null;
   /** Whether the last answer was below the run's own limit. */
   private isShort = false;
+  private isMakingRoom = false;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
-    memory: MemoryProbe | undefined,
+    private readonly memory: MemoryProbe | undefined,
     private readonly post: (runId: string, text: string) => void,
   ) {
     this.freeMemory = memory === undefined ? null : new FreeMemoryTracker(memory);
@@ -30,17 +31,42 @@ export class RunMemoryCap {
   slotLimit(run: TeamRun, active: SchedulerInput["active"]): number {
     const { maxParallel } = run.options;
     if (this.freeMemory === null) return maxParallel;
-    const openAgents = [active.workers, active.reviewers, active.judges]
-      .flatMap((counts) => Object.values(counts))
-      .reduce((sum, count) => sum + count, 0);
-    const cap = memoryParallelCap({
-      maxParallel,
-      openAgents,
-      freeBytes: this.freeMemory.freeBytes(openAgents),
-    });
+    const cap = this.capNow(this.freeMemory, maxParallel, countAgents(active));
     this.isShort = cap < maxParallel;
     this.announce(run.id, cap, maxParallel);
     return cap;
+  }
+
+  /**
+   * Has `rest` put quiet sessions to rest when memory is what keeps the next agent from starting,
+   * until the run has room for all its agents. Says whether any was. `rest` asks its argument
+   * between two sessions, which reads free memory again and counts what came free.
+   */
+  async makeRoom(
+    run: TeamRun,
+    active: () => SchedulerInput["active"],
+    rest: (hasRoom: () => boolean) => Promise<string[]>,
+  ): Promise<boolean> {
+    const { memory, freeMemory } = this;
+    if (memory === undefined || freeMemory === null || this.isMakingRoom) return false;
+    const { maxParallel } = run.options;
+    const openAgents = countAgents(active());
+    const cap = this.capNow(freeMemory, maxParallel, openAgents);
+    if (cap === maxParallel || openAgents < cap) return false;
+
+    this.isMakingRoom = true;
+    let before = memory.freeBytes();
+    try {
+      const rested = await rest(() => {
+        const now = memory.freeBytes();
+        freeMemory.credit(now - before);
+        before = now;
+        return this.capNow(freeMemory, maxParallel, countAgents(active())) === maxParallel;
+      });
+      return rested.length > 0;
+    } finally {
+      this.isMakingRoom = false;
+    }
   }
 
   /**
@@ -63,6 +89,11 @@ export class RunMemoryCap {
     this.timer = null;
   }
 
+  private capNow(freeMemory: FreeMemoryTracker, maxParallel: number, openAgents: number): number {
+    const freeBytes = freeMemory.freeBytes(openAgents);
+    return memoryParallelCap({ maxParallel, openAgents, freeBytes });
+  }
+
   private announce(runId: string, cap: number, maxParallel: number): void {
     if (cap < maxParallel && cap !== this.lastPosted) {
       this.lastPosted = cap;
@@ -75,4 +106,10 @@ export class RunMemoryCap {
       this.post(runId, `Memory is back: running ${maxParallel} agents at a time.`);
     }
   }
+}
+
+function countAgents({ workers, reviewers, judges }: SchedulerInput["active"]): number {
+  return [workers, reviewers, judges]
+    .flatMap((counts) => Object.values(counts))
+    .reduce((sum, count) => sum + count, 0);
 }
