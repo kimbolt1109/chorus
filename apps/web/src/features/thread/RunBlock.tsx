@@ -159,7 +159,13 @@ export const RunBlock = memo(function RunBlock({
   onOpenPanel?(tab?: PanelTab): void;
   onStop(): void;
 }) {
-  const running = group.run.status === "running" || group.run.status === "queued";
+  const queued = group.run.status === "queued";
+  const running = queued || group.run.status === "running";
+  // Stopping a thread also cancels what is queued. Whatever else ends a waiting run says why itself.
+  const neverSent =
+    group.run.status === "interrupted" &&
+    group.run.startedAt === null &&
+    group.run.failure === null;
   const input = useMemo(() => runInputItem(group.run), [group.run]);
   const requestsById = useMemo(
     () => new Map(group.requests.map((state) => [state.request.id, state])),
@@ -189,7 +195,9 @@ export const RunBlock = memo(function RunBlock({
   return (
     <section
       className={isLast ? "run" : "run run--earlier"}
-      aria-label={running ? "Turn in progress" : `Turn ${group.run.ordinal}`}
+      aria-label={
+        queued ? "Queued turn" : running ? "Turn in progress" : `Turn ${group.run.ordinal}`
+      }
     >
       {input !== null && <TranscriptItem item={input} />}
 
@@ -197,11 +205,23 @@ export const RunBlock = memo(function RunBlock({
         <div className="turn__who">
           {runProvider && <Voice profile={runProvider.profile} size={24} />}
           <span title={modelLabel}>{runProvider?.profile.label ?? "Agent"}</span>
-          {running && (
+          {queued && (
+            <span className="turn__queued" role="status">
+              Queued
+            </span>
+          )}
+          {running && !queued && (
             <span className="turn__working" role="status" aria-label="Agent is working">
               <DotCharacter sprite="uriel" state="speaking" size={16} decorative />
             </span>
           )}
+        </div>
+      )}
+
+      {neverSent && (
+        <div className="notice notice--warning">
+          <Icon name="alert-circle" />
+          <p>Not sent: the thread was stopped first.</p>
         </div>
       )}
 

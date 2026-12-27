@@ -141,7 +141,7 @@ export function CommandCard({
         <div className="tool__body">
           {running && onStop && (
             <Button variant="ghost" className="btn--chip cmdcard__stop" onClick={onStop}>
-              Stop command
+              Stop the turn
             </Button>
           )}
           {start > 0 ? (

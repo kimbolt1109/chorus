@@ -246,6 +246,10 @@
   font: 700 13px/18px var(--font-sans);
 }
 
+.turn__queued {
+  font: var(--text-caption);
+}
+
 .turn__working {
   display: inline-flex;
   align-items: center;
