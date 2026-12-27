@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { agents, failed, result, startRun, write } from "./retryRig.js";
+import { agents, ALPHA, failed, result, startRun, write } from "./retryRig.js";
 import {
   AGY_REF,
   cleanupTeamHarnesses,
@@ -11,6 +11,7 @@ import {
   CODEX_REF,
   createTeamHarness,
   defaultTeamOptions,
+  fencedBlock,
 } from "./teamHarness.js";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -47,6 +48,46 @@ describe("an agent without the project's permission mode", () => {
 
     expect(run.turnsOf("worker").map((turn) => turn.thread.profileId)).toEqual(["codex-main"]);
     expect(run.messages().split(NOTICE)).toHaveLength(2);
+  });
+
+  it("may win a debate, but another agent then writes the code", async () => {
+    const wrote: string[] = [];
+    let winner = "";
+    const run = await startRun({
+      entries: entries(),
+      options,
+      plan: { ...ALPHA, topology: "debate" },
+      worker: (turn) => {
+        const { profileId, title, team } = turn.thread;
+        if (team?.role === "judge") {
+          // The proposals are shown in a random order.
+          const [before = ""] = turn.prompt.split("the plan of agy-main");
+          const isB = before.lastIndexOf("Proposal B") > before.lastIndexOf("Proposal A");
+          winner = isB ? "B" : "A";
+          const verdict = { winner, reasons: "Best", synthesis: "Do that" };
+          return fencedBlock("chorus-judge", verdict);
+        }
+        if (title.startsWith("Proposal")) {
+          const summary = `the plan of ${profileId}`;
+          const nothing = { filesChanged: [], checks: [], openQuestions: [] };
+          return fencedBlock("chorus-result", { summary, ...nothing });
+        }
+        wrote.push(profileId);
+        write(turn, "alpha.txt");
+        return result();
+      },
+    });
+
+    const done = await run.harness.waitForTask(run.run.id, "alpha", ({ status }) =>
+      ["merged", "escalated"].includes(status),
+    );
+
+    expect(done.escalation).toBeNull();
+    const proposals = run
+      .turnsOf("worker")
+      .map(({ thread }) => `${thread.title} ${thread.profileId}`);
+    expect(proposals).toContain(`Proposal ${winner}: Alpha agy-main`);
+    expect(wrote).toEqual(["codex-main"]);
   });
 
   it("cannot be given a task by hand", async () => {
