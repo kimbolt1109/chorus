@@ -63,6 +63,7 @@ import {
   nextMode,
 } from "./permissionModes";
 import {
+  messageIdFor,
   removeFromDraft,
   restoreDraft,
   updateDraftFiles,
@@ -373,8 +374,10 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const message = { text, attachments: draftFiles.attachments };
+    const { attachments } = draftFiles;
     const body = formatReferencesForMessage(references, text);
+    const id = messageIdFor(thread.id, body, attachments);
+    const message = { text, attachments, id, body };
     setSending(true);
     // The box is free for the next message at once and keeps the focus: anywhere else, its first
     // letters would answer an open approval.
@@ -389,11 +392,12 @@ export function Composer({
       await client.call("threads.send", {
         threadId: thread.id,
         text: body,
-        attachments: message.attachments.map((item) => item.attachment),
+        attachments: attachments.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
+        clientMessageId: id,
       });
       removeSentReferences(thread.id, references);
-      releasePreviews(message.attachments);
+      releasePreviews(attachments);
       // One that came while this message was on its way is about the message after it.
       setNotice((shown) => (shown === notice && shown?.untilSent === true ? null : shown));
       onSent?.();

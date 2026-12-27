@@ -14,9 +14,11 @@ export interface DraftFiles {
 
 /** Session storage, not local storage: a draft may be private and should end with the tab. */
 const TEXT_KEY = "chorus.draft.";
+/** The id and the content of a message that was put back, for as long as nobody changes it. */
+const RETURNED_KEY = "chorus.returned.";
 const NO_FILES: DraftFiles = { attachments: [], uploading: 0 };
 
-/** Texts the browser refused to store; they last until the page is closed or loaded again. */
+/** What the browser refused to store; it lasts until the page is closed or loaded again. */
 const unstored = new Map<string, string>();
 const files = new Map<string, DraftFiles>();
 const listeners = new Set<() => void>();
@@ -32,25 +34,34 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** What was typed for a thread and not sent yet. */
-export function readDraftText(threadId: string): string {
-  const kept = unstored.get(threadId);
+function recall(key: string): string {
+  const kept = unstored.get(key);
   if (kept !== undefined) return kept;
   try {
-    return sessionStorage.getItem(TEXT_KEY + threadId) ?? "";
+    return sessionStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 
-export function writeDraftText(threadId: string, text: string): void {
-  unstored.delete(threadId);
+function keep(key: string, value: string) {
+  unstored.delete(key);
   try {
-    if (text === "") sessionStorage.removeItem(TEXT_KEY + threadId);
-    else sessionStorage.setItem(TEXT_KEY + threadId, text);
+    if (value === "") sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
   } catch {
-    unstored.set(threadId, text);
+    unstored.set(key, value);
   }
+}
+
+/** What was typed for a thread and not sent yet. */
+export function readDraftText(threadId: string): string {
+  return recall(TEXT_KEY + threadId);
+}
+
+export function writeDraftText(threadId: string, text: string): void {
+  keep(TEXT_KEY + threadId, text);
+  keep(RETURNED_KEY + threadId, "");
   publish();
 }
 
@@ -64,11 +75,40 @@ export function updateDraftFiles(
   publish();
 }
 
-/** Puts back a message that could not be sent, in front of anything written since. */
-export function restoreDraft(
+/** Random, and made without `crypto.randomUUID`, which a phone on the plain-http link has not. */
+function newMessageId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function returnedAs(id: string, body: string, attachments: readonly DraftAttachment[]): string {
+  return [id, body, ...attachments.map(({ attachment }) => attachment.id)].join(" ");
+}
+
+/**
+ * The id a message goes to the server under. One that was put back and not changed since keeps the
+ * id it had: the server may have it already, and must not run it twice.
+ */
+export function messageIdFor(
   threadId: string,
-  message: { text: string; attachments: readonly DraftAttachment[] },
-): void {
+  body: string,
+  attachments: readonly DraftAttachment[],
+): string {
+  const returned = recall(RETURNED_KEY + threadId);
+  const id = returned.slice(0, returned.indexOf(" "));
+  return id !== "" && returned === returnedAs(id, body, attachments) ? id : newMessageId();
+}
+
+/** A message on its way: what was in the box, and what the server was given of it. */
+export interface OutgoingMessage {
+  text: string;
+  attachments: readonly DraftAttachment[];
+  id: string;
+  body: string;
+}
+
+/** Puts back a message that could not be sent, in front of anything written since. */
+export function restoreDraft(threadId: string, message: OutgoingMessage): void {
   const since = readDraftText(threadId);
   writeDraftText(
     threadId,
@@ -78,6 +118,7 @@ export function restoreDraft(
     ...current,
     attachments: [...message.attachments, ...current.attachments],
   }));
+  keep(RETURNED_KEY + threadId, returnedAs(message.id, message.body, message.attachments));
 }
 
 const WORD = /[\p{L}\p{N}_]/u;

@@ -327,6 +327,8 @@ export const RpcMethods = {
       delivery: z.enum(["queue", "steer", "interrupt"]),
       /** The client wrote the text from what others said, such as a council's decision. */
       composed: z.boolean().optional(),
+      /** The client's own id for this message: sent again, it is still the same message. */
+      clientMessageId: z.string().min(1).max(100).optional(),
     }),
     z.object({ runId: id }),
   ),

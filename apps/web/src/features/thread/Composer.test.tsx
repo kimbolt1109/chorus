@@ -237,6 +237,66 @@ describe("an unsent message", () => {
   });
 });
 
+describe("a message that comes back", () => {
+  const thread = idleThread();
+  const failLast = (rig: ReturnType<typeof mount>) =>
+    act(async () => {
+      const error = { code: "disconnected", message: "The connection dropped" };
+      rig.socket().receive({ t: "err", id: rig.frame("req").id, error });
+    });
+  const lastId = (rig: ReturnType<typeof mount>) => {
+    const { params } = rig.requests("threads.send").at(-1)!;
+    return (params as { clientMessageId?: string }).clientMessageId;
+  };
+
+  it("is sent again as the same message, so that a server that has it does not run it twice", async () => {
+    const rig = mount(thread);
+    await type("deploy it{Enter}");
+    const first = lastId(rig);
+    expect(first).toMatch(/^[0-9a-f]{32}$/);
+    await failLast(rig);
+    cleanup();
+
+    const again = mount(thread);
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(lastId(again)).toBe(first);
+    await act(async () => again.respondLast({ runId: "run-1" }));
+
+    await type("deploy it{Enter}");
+    expect(lastId(again)).not.toBe(first);
+  });
+
+  it("is a new message once its text was changed, also when it was changed back", async () => {
+    const rig = mount(thread);
+    await type("deploy it{Enter}");
+    const first = lastId(rig);
+    await failLast(rig);
+    await type(" x{Backspace}{Backspace}{Enter}");
+
+    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({ text: "deploy it" });
+    expect(lastId(rig)).not.toBe(first);
+  });
+
+  it("is a new message when a review comment was added to it", async () => {
+    const rig = mount(thread);
+    await type("deploy it{Enter}");
+    const first = lastId(rig);
+    await failLast(rig);
+    act(() =>
+      addComposerReference(thread.id, {
+        kind: "file_comment",
+        file: "src/pay.ts",
+        line: 12,
+        snippet: "",
+        comment: "Rounds the wrong way",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(lastId(rig)).not.toBe(first);
+    await act(async () => rig.respondLast({ runId: "run-1" }));
+  });
+});
+
 describe("review comments", () => {
   const thread = idleThread();
   const comment = (line: number) => ({
@@ -454,6 +514,7 @@ describe("Composer", () => {
       text: "fix the flaky test",
       attachments: [],
       delivery: "queue",
+      clientMessageId: expect.any(String),
     });
     await waitFor(() => {
       expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("");
