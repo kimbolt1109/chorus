@@ -300,7 +300,7 @@ export function settleActiveTurn(
         outcome.status === "failed" && needsWake(thread) ? awakeThread(thread, now) : thread;
       const settledThread: Thread = {
         ...woken,
-        status: statusAfterTurn(tx, thread.id, outcome.status),
+        status: statusAfterTurn(ctx.store, thread.id, outcome.status),
         lastError: outcome.status === "failed" ? failure : null,
         tokens: resolvedTokens ?? thread.tokens,
         queuedCount: ctx.getQueuedCount(),

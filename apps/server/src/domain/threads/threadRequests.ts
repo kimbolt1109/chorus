@@ -106,7 +106,7 @@ function storeOutcome(
   }
 
   if (active === null) {
-    stopWaiting(tx, thread, now);
+    stopWaiting(ctx.store, tx, thread, now);
   } else if (!active.settled && active.openRequests.size === 0) {
     const run = tx.getRun(active.runId);
     if (run !== null && run.status === "waiting") {
@@ -137,8 +137,8 @@ export function dropRequests(
 }
 
 /** With no turn at work a thread waits only for the questions of its background agents. */
-function stopWaiting(tx: StoreWriter, thread: Thread, now: string): void {
-  if (thread.status !== "waiting" || hasOpenRequest(tx, thread.id)) return;
+function stopWaiting(store: StoreReader, tx: StoreWriter, thread: Thread, now: string): void {
+  if (thread.status !== "waiting" || hasOpenRequest(store, thread.id)) return;
   const run = thread.lastRunId === null ? null : tx.getRun(thread.lastRunId);
   if (run === null) return;
   // A run that has not ended is still being prepared: its session does not have the message yet.
@@ -146,6 +146,10 @@ function stopWaiting(tx: StoreWriter, thread: Thread, now: string): void {
   putThread(tx, { ...thread, status, updatedAt: now });
 }
 
+/**
+ * Has to be asked of the store: a transaction throws on a request this build cannot read, and the
+ * store leaves it out. It sees what the transaction has written so far.
+ */
 function hasOpenRequest(store: Pick<StoreReader, "listRequests">, threadId: string): boolean {
   return store.listRequests(threadId, { status: "open" }).length > 0;
 }
