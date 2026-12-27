@@ -10,12 +10,11 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
 import { checkOutputOf } from "./checkOutputs.js";
+import { shareOutDiff } from "./diffShares.js";
 import type { FailedCheck, TeamChecks } from "./teamChecks.js";
 
 /** Shared between the candidates of one judge prompt, so more attempts do not mean a longer one. */
 const DIFF_BUDGET_BYTES = 48_000;
-/** One generated file must not crowd out the rest of a change. */
-const FILE_DIFF_BYTES = 8_000;
 /** How many of the files left out are named; a committed build folder can leave out thousands. */
 const NAMED_LEFT_OUT = 5;
 
@@ -72,15 +71,12 @@ export async function gatherEvidence(
   signal: AbortSignal,
 ): Promise<JudgeEvidence> {
   const command = deps.checks.commandFor(run, project);
-  const maxTotalBytes = Math.floor(DIFF_BUDGET_BYTES / Math.max(1, candidates.length));
+  const budget = Math.floor(DIFF_BUDGET_BYTES / Math.max(1, candidates.length));
   const byLabel = new Map<string, CandidateEvidence>();
   const failures: Array<{ label: string; failed: FailedCheck }> = [];
   for (const { label, worktreePath, baseRef } of candidates) {
     if (worktreePath === null || baseRef === null || signal.aborted) continue;
-    const diff = await deps.git.diff(worktreePath, baseRef, "HEAD", {
-      maxFileBytes: FILE_DIFF_BYTES,
-      maxTotalBytes,
-    });
+    const diff = await deps.git.diff(worktreePath, baseRef, "HEAD");
     const result =
       command === null
         ? null
@@ -99,7 +95,7 @@ export async function gatherEvidence(
       result === null ? null : checkOutputOf(result.result, JUDGE_CHECK_CHARS, [worktreePath]);
     byLabel.set(label, {
       changed: diff.files.length > 0,
-      diff: renderDiff(diff),
+      diff: shareOutDiff(diff, budget),
       check,
       failedBefore: false,
     });
