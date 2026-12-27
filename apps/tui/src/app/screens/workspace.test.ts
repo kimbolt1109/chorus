@@ -198,6 +198,27 @@ describe("a file that cannot be read", () => {
     expect(reads()).toBe(2);
   });
 
+  it("does not stay on the screen as it was read before", async () => {
+    let isGone = false;
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "a.md", kind: "file" }],
+        "files.read": () => {
+          if (isGone) throw new Error("a.md no longer exists");
+          return { text: "text of a.md", truncated: false, binary: false };
+        },
+      },
+    });
+    const screen = createFilesScreen(fake.host);
+    await screen.submit?.("search", "md");
+    const shown = () => screen.view(120, 24).map(stripAnsi).join("\n");
+    expect(shown()).toContain("text of a.md");
+    isGone = true;
+    await screen.key({ kind: "insert", text: "r" }, press("r"));
+    expect(shown()).toContain("Not read: a.md no longer exists");
+    expect(shown()).not.toContain("text of a.md");
+  });
+
   it("is asked for once when it is the first one found, until it is selected again", async () => {
     const fake = fakeHost({
       answers: {

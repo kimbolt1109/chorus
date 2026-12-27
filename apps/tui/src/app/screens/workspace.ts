@@ -51,12 +51,13 @@ export function createFilesScreen(host: ScreenHost): Screen {
     };
   }
 
-  /** Reads one file into the cache, or notes why that failed. */
+  /** Reads one file into the cache, or notes why that failed in place of an older text. */
   async function readContent(path: string): Promise<void> {
     try {
       const file = await host.client.request("files.read", { ...scope(), path });
       cache.set(path, { path, ...file });
     } catch (error) {
+      cache.delete(path);
       failed.set(path, error instanceof Error ? error.message : String(error));
     }
   }
