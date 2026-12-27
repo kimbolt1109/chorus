@@ -12,6 +12,10 @@ const ANY_ATX = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const ITEM = /^( *)([-*+])[ \t]+\S/;
+/** Starts something of its own right below a list entry: a comment, a tag, a quote or a number. */
+const NOT_ITS_TEXT = /^ ?(?:[<>]|\d+[.)][ \t])/;
+/** The end of a block that a tool or the owner keeps in the file, such as "<!-- END RULES -->". */
+const BLOCK_END = /^ {0,3}(?:<\/[a-z][\w-]*>|<!--\s*(?:\/.*|.*\bend\b.*)-->)[ \t]*$/i;
 const DATED = /^(.*\S)\s*\((\d{4}-\d{2}-\d{2})\)$/;
 
 /** A line with the ending it has, so that joining the lines gives the file back. */
@@ -80,7 +84,9 @@ export function addFact(text: string, line: string): FileEdit | null {
     return insert(layout, lines.length, [...heading, `- ${line}`]);
   }
   let at = section.to;
-  while (at > section.from && (lines[at - 1]?.text ?? "").trim() === "") at -= 1;
+  const isPassed = (line: string): boolean =>
+    line.trim() === "" || (line.length <= LONG_LINE && BLOCK_END.test(line));
+  while (at > section.from && isPassed(lines[at - 1]?.text ?? "")) at -= 1;
   const touchesNext = (lines[at]?.text ?? "").trim() !== "";
   return insert(layout, at, ["", `- ${line}`, ...(touchesNext ? [""] : [])]);
 }
@@ -264,7 +270,8 @@ function entriesOf(layout: Layout): Entry[] {
     }
     const isPlain = !layout.hidden.has(at) && !RULE.test(text);
     const item = isPlain ? ITEM.exec(text) : null;
-    const goesOn = /^(?: {2}|\t)/.test(text) || (isPlain && !afterBlank);
+    const goesOn =
+      /^(?: {2}|\t)/.test(text) || (isPlain && !afterBlank && !NOT_ITS_TEXT.test(text));
     const last = found.at(-1);
     if (item !== null && (item[1] ?? "").length <= (found[0]?.indent.length ?? 3)) {
       found.push({ at, last: at, indent: item[1] ?? "", marker: item[2] ?? "-" });

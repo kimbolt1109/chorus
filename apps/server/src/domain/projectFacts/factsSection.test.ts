@@ -98,6 +98,37 @@ describe("adding a fact", () => {
     },
   );
 
+  it.each([
+    "<!-- END RULES -->",
+    "</project-rules>",
+    "> Ask Kim before you change this.",
+    "1. Read this.",
+  ])("takes %j right below the last fact for no part of it", (next) => {
+    const text = `## Project facts\n\n- One.\n- Two.\n${next}\n\n## Other\n`;
+    expect(readFacts(text).map((fact) => fact.text)).toEqual(["One.", "Two."]);
+    expect(removeFact(text, "- Two.")?.text).toBe(
+      `## Project facts\n\n- One.\n${next}\n\n## Other\n`,
+    );
+    expect(added(text)).toBe(
+      `## Project facts\n\n- One.\n- Two.\n- ${LINE}\n${next}\n\n## Other\n`,
+    );
+  });
+
+  it.each(["<!-- END RULES -->", "<!-- /rules -->", "</project-rules>"])(
+    "starts the list above %j, which ends the block it stands in",
+    (end) => {
+      expect(added(`<rules>\n## Project facts\n\n${end}\n`)).toBe(
+        `<rules>\n## Project facts\n\n- ${LINE}\n\n${end}\n`,
+      );
+    },
+  );
+
+  it("starts the list below a comment that introduces it", () => {
+    expect(added("## Project facts\n<!-- What holds today -->\n")).toBe(
+      `## Project facts\n<!-- What holds today -->\n\n- ${LINE}\n`,
+    );
+  });
+
   it("still adds to a list above a block that is never closed", () => {
     expect(added("## Project facts\n- One.\n\n```\nnpm start\n")).toBe(
       `## Project facts\n- One.\n- ${LINE}\n\n\`\`\`\nnpm start\n`,
@@ -197,6 +228,8 @@ it("reads a file with very long lines without hanging", () => {
   const started = performance.now();
   expect(addFact(`## Project facts\n- One.\n${text}`, LINE)).not.toBeNull();
   expect(hasLine(`## Project facts\n${text}`, "The dev port is 4173.")).toBe(false);
+  expect(addFact(`## Project facts\n<!-- ${"end ".repeat(100_000)}\n-->`, LINE)).not.toBeNull();
+  expect(addFact(`## Project facts\n<!-- ${"end ".repeat(100_000)}--> x`, LINE)).not.toBeNull();
   expect(performance.now() - started).toBeLessThan(5_000);
 });
 
