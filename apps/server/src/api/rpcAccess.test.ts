@@ -40,12 +40,14 @@ function recordingRouter(
     new Proxy(
       {},
       {
-        get: (_target, method) => (params: unknown, how: unknown) => {
-          calls.push(`${name}.${String(method)}`);
-          received.push(params);
-          carried.push(how);
-          return {};
-        },
+        get:
+          (_target, method) =>
+          (params: unknown, how: unknown, ...more: unknown[]) => {
+            calls.push(`${name}.${String(method)}`);
+            received.push(params);
+            carried.push(how, ...more);
+            return {};
+          },
       },
     );
   const answeredRequests = (threadId: string) =>
@@ -462,6 +464,24 @@ describe("agent conversations without write access", () => {
     expect(viewer.carried).toEqual([{ withoutWriteAccess: true }]);
     expect(writer.carried).toEqual([{ fromOwner: true }, { fromOwner: true }]);
   });
+
+  // Its agents read the project, so what the owner set up to stop them has to run.
+  it.each<[RpcMethod, unknown, unknown[]]>([
+    ["councils.start", { question: "Which?" }, []],
+    ["councils.followUp", { councilId: "c1", question: "Why?" }, ["Why?"]],
+  ])(
+    "tells the council when %s comes from a device without write access",
+    async (method, p, how) => {
+      const viewer = recordingRouter();
+      const writer = recordingRouter({ write: true });
+
+      await viewer.router.dispatch(method, p, VIEWER);
+      await writer.router.dispatch(method, p, WRITER);
+
+      expect(viewer.carried).toEqual([...how, { withoutWriteAccess: true }]);
+      expect(writer.carried.filter((value) => value !== undefined)).toEqual(how);
+    },
+  );
 
   it("does not take a message for the owner's words that a client put together", async () => {
     const { router, carried } = recordingRouter({ threads });

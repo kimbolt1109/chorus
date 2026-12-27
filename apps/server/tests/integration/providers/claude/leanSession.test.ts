@@ -15,6 +15,8 @@ let home: string;
 let cwd: string;
 /** What a settings file held when the CLI would have started; it is deleted after that. */
 let settingsFile: string | undefined;
+/** The environment the CLI would have started with. */
+let startEnv: Record<string, string | undefined>;
 let logs: LogEntry[];
 
 beforeEach(() => {
@@ -47,6 +49,7 @@ async function argsFor(
     env: { USERPROFILE: home, HOME: home },
     spawn: (launch) => {
       args = launch.args;
+      startEnv = launch.env ?? {};
       const settings = args[args.indexOf("--settings") + 1] ?? "";
       if (existsSync(settings)) settingsFile = readFileSync(settings, "utf8");
       throw new Error("no process in this test");
@@ -64,17 +67,82 @@ const settingsOf = (args: string[]) => {
 };
 
 describe("a lean Claude session that keeps the user's settings", () => {
-  const SEAT = { lean: true, disableHooks: true, keepUserSettings: true };
+  const REVIEWER = { lean: true, disableHooks: true, keepUserSettings: true };
 
   // Their permission rules, and the backend "Use everywhere" writes, are in the settings.
   it("loads them, without the user's plugins, hooks and MCP servers", async () => {
-    const args = await argsFor(SEAT);
+    const args = await argsFor(REVIEWER);
 
     expect(args).not.toContain("--setting-sources");
     expect(args).toContain("--strict-mcp-config");
     expect(settingsOf(args)).toEqual({
       disableAllHooks: true,
       enabledPlugins: { "tools@shop": false },
+    });
+  });
+
+  describe("when a hook can stop a tool", () => {
+    const WORKER = { lean: true, keepUserSettings: true };
+    const SEAT = { ...WORKER, keepGuardHooks: true };
+    const GUARD = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [] }] } };
+    const OTHER = { hooks: { Stop: [{ hooks: [] }] } };
+    const allow = ["Bash(git tag:*)"];
+    const inProject = (settings: object, file = "settings.json") => {
+      mkdirSync(join(cwd, ".claude"), { recursive: true });
+      writeFileSync(join(cwd, ".claude", file), JSON.stringify(settings));
+    };
+
+    it.each<[string, object, () => void]>([
+      ["the owner's settings", GUARD, () => undefined],
+      ["the project's settings", OTHER, () => inProject(GUARD)],
+      ["the project's local settings", OTHER, () => inProject(GUARD, "settings.local.json")],
+    ])("a council seat runs the hooks while %s name it", async (_where, own, prepare) => {
+      writeUserFile("settings.json", JSON.stringify({ ...own, permissions: { allow } }));
+      prepare();
+
+      const args = await argsFor(SEAT);
+
+      expect(args).not.toContain("--setting-sources");
+      expect(args).toContain("--strict-mcp-config");
+      expect(settingsOf(args)).toBeUndefined();
+    });
+
+    it("a council seat still runs no hooks that stop nothing", async () => {
+      writeUserFile("settings.json", JSON.stringify({ ...OTHER, permissions: { allow } }));
+
+      expect(settingsOf(await argsFor(SEAT))).toEqual({ disableAllHooks: true });
+    });
+
+    it.each([
+      ["a worker, which runs the project's hooks only", WORKER, {}],
+      ["a reviewer, which runs none", REVIEWER, { disableAllHooks: true }],
+    ])("counts every rule but the allow rules for %s", async (_who, options, hooks) => {
+      const rules = { ask: ["Bash(git push:*)"], deny: ["Read(/keys/**)", "Read(./.env)"] };
+      const env = { ANTHROPIC_BASE_URL: "https://backend.test", ANTHROPIC_AUTH_TOKEN: "secret-1" };
+      const own = { ...GUARD, permissions: { allow, ...rules }, env, claudeMdExcludes: ["x.md"] };
+      writeUserFile("settings.json", JSON.stringify(own));
+
+      const args = await argsFor(options);
+
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      const folder = join(home, ".claude").replaceAll("\\", "/");
+      const rooted = `//${folder.replace(/^([A-Z]):/i, (_all, drive: string) => drive.toLowerCase()).replace(/^\//, "")}`;
+      expect(settingsOf(args)).toEqual({
+        ...hooks,
+        claudeMdExcludes: ["x.md"],
+        permissions: { ask: rules.ask, deny: [`Read(${rooted}/keys/**)`, "Read(./.env)"] },
+      });
+      expect(startEnv).toMatchObject(env);
+      expect(args.join(" ") + (settingsFile ?? "")).not.toContain("secret-1");
+    });
+
+    it("leaves a light thread as the owner chose it, without their hooks", async () => {
+      writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions: { allow } }));
+
+      const args = await argsFor({ ...WORKER, keepProjectServers: true });
+
+      expect(args).not.toContain("--setting-sources");
+      expect(settingsOf(args)).toMatchObject({ disableAllHooks: true });
     });
   });
 
@@ -184,7 +252,7 @@ describe("a lean Claude session that keeps the user's settings", () => {
       inProject("settings.local.json", { enabledPlugins: { local: true, dropped: false } });
 
       expect(switches(await argsFor(LIGHT))).toEqual({ mine: false, dropped: false });
-      expect(switches(await argsFor(SEAT))).toEqual({
+      expect(switches(await argsFor(REVIEWER))).toEqual({
         mine: false,
         shared: false,
         local: false,
@@ -227,7 +295,7 @@ describe("a lean Claude session that keeps the user's settings", () => {
   });
 
   it("still leaves them out when the owner made the whole profile lean", async () => {
-    for (const options of [SEAT, { ...SEAT, keepProjectServers: true }]) {
+    for (const options of [REVIEWER, { ...REVIEWER, keepProjectServers: true }]) {
       const args = await argsFor(options, { lean: true });
 
       expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");

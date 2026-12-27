@@ -40,6 +40,7 @@ import { hideScheduleSecrets, hideWorkflowSecrets } from "./automationSecrets.js
 import {
   assertMayCall,
   assertMayChange,
+  councilOptions,
   limitConverse,
   mayWrite,
   sendOptions,
@@ -234,7 +235,8 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "timers.targets": (params) => deps.timers.targets(params),
     "timers.focusTarget": (params) => deps.timers.focusTarget(params),
 
-    "councils.start": (params) => deps.councils.start(toCreateCouncilInput(params)),
+    "councils.start": (params, caller) =>
+      deps.councils.start(toCreateCouncilInput(params), ...councilOptions(caller, deps)),
     "councils.list": (params) => deps.councils.list(params),
     "councils.get": (params) => {
       const council = deps.councils.get(params.councilId);
@@ -242,7 +244,12 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       return { council };
     },
     // Returns once the round has started: a council outlasts a client's request timeout.
-    "councils.followUp": (params) => deps.councils.startFollowUp(params.councilId, params.question),
+    "councils.followUp": (params, caller) =>
+      deps.councils.startFollowUp(
+        params.councilId,
+        params.question,
+        ...councilOptions(caller, deps),
+      ),
     "councils.cancel": (params) => deps.councils.cancel(params.councilId),
 
     "playbook.get": () => deps.playbook.snapshot(),

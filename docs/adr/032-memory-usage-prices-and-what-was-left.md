@@ -72,6 +72,17 @@ source is named each time.
   any, or cannot be read; the project's hooks then do not run either. An ask rule can stop a worker
   until the owner answers, as it did before this ADR.
 
+  **Allow rules do not count without the hooks that limit them (2026-12-28).** When the owner's
+  settings or the project's name a `PreToolUse` hook, a lean team agent does not read the owner's
+  file. Uriel hands it a copy without allow rules, hooks and plugins in a file of the session's own,
+  and the variables in the environment of the process, so that no token is written down. Deny and ask
+  rules, a rule for a file below the settings folder included, and the backend count as before, and
+  the project's hooks run again (not for a reviewer or a judge, whose folder another agent wrote to).
+  Tried with Claude Code 2.1.358: an allowed `git tag` asks in a worker and is refused in a
+  reviewer. A `PermissionRequest` hook is never asked about an allowed tool, so it does not count
+  here. Not covered: a hook that only a plugin brings, because a lean session turns the plugin off
+  without reading it, and Codex, whose lean sessions run no hooks.
+
   Measured with Claude Code 2.1.358 in an empty home against two loopback stand-ins for the API,
   with a denied file, a file to ask for, one plugin, two MCP servers and a hook in each settings
   file. "First request" is its size in characters:

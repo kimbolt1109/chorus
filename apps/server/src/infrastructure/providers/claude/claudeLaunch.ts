@@ -242,7 +242,7 @@ export interface LaunchParts {
 }
 
 function leanArgs(kept: KeptSettings | undefined): string[] {
-  if (kept === undefined) return LEAN_ARGS;
+  if (kept === undefined || kept.standIn !== undefined) return LEAN_ARGS;
   return kept.servers === undefined ? [NO_OTHER_MCP] : [];
 }
 
@@ -322,8 +322,9 @@ export async function prepareSessionArgs(
     const mcp = needsMcp
       ? await put("mcp.json", JSON.stringify({ mcpServers: servers }))
       : undefined;
+    const isPrivate = kept?.standIn !== undefined;
     const settings =
-      overrides !== undefined && overrides.length > MAX_INLINE_SETTINGS
+      overrides !== undefined && (isPrivate || overrides.length > MAX_INLINE_SETTINGS)
         ? await put("settings.json", overrides)
         : overrides;
     return { args: sessionArgs(options, lean, { prompt, mcp, settings, kept }), cleanup };

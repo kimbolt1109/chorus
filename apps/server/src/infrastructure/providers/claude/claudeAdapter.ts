@@ -9,6 +9,7 @@ import {
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { ClaudeMcpHandover } from "@/infrastructure/providers/claudeMcp/claudeMcpHandover.js";
+import { mergeEnv } from "@/infrastructure/providers/claudeMcp/claudeServerEnv.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
 import { claudeFailure } from "./claudeFailure.js";
@@ -178,13 +179,14 @@ export function createClaudeAdapter(
             });
       cleanup = async () => mcp?.close();
       const kept = keepsUserSettings(profile.lean, options)
-        ? await readKeptSettings(env, options.cwd, projectOnly)
+        ? await readKeptSettings(env, options, projectOnly)
         : undefined;
       if (projectOnly && kept?.servers === undefined) {
         deps.logger.warn(
           "the owner's Claude Code settings could not be read, so this light session gets only the MCP servers that Uriel hands it",
         );
       }
+      const ownEnv = kept?.standIn ? mergeEnv(process.platform, env, kept.standIn.env) : env;
       const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
         kept,
         ownerServers: mcp?.entries,
@@ -201,7 +203,7 @@ export function createClaudeAdapter(
           command,
           args: launch.args,
           cwd: options.cwd,
-          env: sessionEnv(env, options),
+          env: sessionEnv(ownEnv, options),
         }),
         cleanup,
         timeouts,

@@ -552,7 +552,7 @@ describe("councils and the gateway through createChorusApp", () => {
     }
   });
 
-  it("opens every council seat lean and without hooks, until the switch is off", async () => {
+  it("opens every council seat lean, but never without the hooks that can stop a tool", async () => {
     const rig = await startRig();
     await saveGroup(rig);
     const ask = async (): Promise<unknown[]> => {
@@ -564,14 +564,15 @@ describe("councils and the gateway through createChorusApp", () => {
       );
       return rig.opened.map((options) => [
         options.lean === true,
-        options.disableHooks === true,
         options.keepUserSettings === true,
+        options.keepGuardHooks === true,
+        options.disableHooks === true,
       ]);
     };
 
-    expect(await ask()).toEqual(Array(3).fill([true, true, true]));
+    expect(await ask()).toEqual(Array(3).fill([true, true, true, false]));
     await rig.rpc.call("preferences.update", { patch: { leanTeamAgents: false } });
-    expect(await ask()).toEqual(Array(3).fill([false, false, false]));
+    expect(await ask()).toEqual(Array(3).fill([false, false, false, false]));
   });
 
   it("ends a council the last server left unfinished", async () => {

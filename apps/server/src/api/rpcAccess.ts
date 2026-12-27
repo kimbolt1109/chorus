@@ -11,6 +11,7 @@ import type { z } from "zod";
 
 import type { AttachmentStorePort } from "@/domain/attachments/attachmentPort.js";
 import type { RpcCallerContext } from "@/domain/auth/authPort.js";
+import type { CouncilRunOptions } from "@/domain/council/councilPorts.js";
 import type { Store } from "@/domain/persistence/store.js";
 import {
   instructionRefusal,
@@ -246,7 +247,7 @@ export function limitConverse(
 ): unknown {
   if (RPC_CAPABILITIES[method] !== "converse" || mayWrite(caller, deps)) return params;
   switch (method) {
-    // A council's agents run read-only and have their approvals declined.
+    // A council's agents run read-only, with the owner's hooks, and have their approvals declined.
     case "councils.start": {
       const { voices = [], chair, thinker, verifier } = params as Params<"councils.start">;
       assertPlainModels([...voices.map((voice) => voice.model), chair, thinker, verifier]);
@@ -356,6 +357,14 @@ export function sendOptions(
 ): ThreadSendOptions | undefined {
   if (!mayWrite(caller, deps)) return { withoutWriteAccess: true };
   return isComposed ? undefined : { fromOwner: true };
+}
+
+/** What to tell the council service about this caller; nothing to add for one who may write. */
+export function councilOptions(
+  caller: RpcCallerContext,
+  deps: Pick<RpcAccessDeps, "auth">,
+): [options?: CouncilRunOptions] {
+  return mayWrite(caller, deps) ? [] : [{ withoutWriteAccess: true }];
 }
 
 /** Whether this caller may change this computer, and so may see what would let it. */

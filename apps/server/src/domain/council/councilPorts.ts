@@ -19,6 +19,8 @@ export interface CouncilTurnRequest {
   /** Optional prior thread id for continuing a seat across rounds or repair retries. */
   readonly threadId?: string | null;
   readonly signal?: AbortSignal;
+  /** Asked for by a paired device that may not write, so all the owner's hooks have to run. */
+  readonly withoutWriteAccess?: boolean;
 }
 
 /** Output returned from a single isolated read-only council turn. */
@@ -103,6 +105,8 @@ export interface CouncilTokenUsage {
 
 export interface CouncilRunOptions {
   readonly signal?: AbortSignal;
+  /** Asked for by a paired device that may not write; counts for the round it starts. */
+  readonly withoutWriteAccess?: boolean;
   readonly onEvent?: (event: CouncilEvent, state: Council) => void;
 }
 
