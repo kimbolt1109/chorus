@@ -49,7 +49,7 @@ export interface RoundMaterial extends RoundCheck, ReviewScope {
   worktree: ReviewWorktree | null;
   baseRef: string;
   previousIssues: ReviewIssue[];
-  /** The commit this round judges; undefined when no reviewer opens or git could not tell. */
+  /** The commit this round judges; undefined when the task has no folder or git could not tell. */
   commit: string | undefined;
 }
 
@@ -96,15 +96,17 @@ export async function openReviewRound(
 
   const checked = await runCheck(deps, run, project, task, worktree, round, signal);
   if (signal.aborted) return null;
-  let commit: string | undefined;
   if (worktree !== null && request.hasReviewers) {
     const changed = await changedSettings(deps.git, worktree, request.readsEnvFile);
     if (changed !== null) {
       const reason = `${changed}, so no reviewer was opened. ${afterRefusal(worktree)}`;
       return { kind: "refused", reason, freshRetry: true };
     }
-    commit = (await noteReviewedCommit(deps, run.id, task.id, worktree.path)) ?? undefined;
   }
+  const commit =
+    worktree === null
+      ? undefined
+      : ((await noteReviewedCommit(deps, run.id, task.id, worktree.path)) ?? undefined);
   const scope =
     worktree === null
       ? { changed: null, sinceLastRound: null }
@@ -173,7 +175,10 @@ function reviewWorktreeOf(
   return { path, branch: task.branch, baseRef: task.pipeline?.baseRef ?? run.baseRef ?? "HEAD" };
 }
 
-/** The commit the reviewers are about to judge, which is the one a merge will take. */
+/**
+ * The commit this round is about, which is the one a merge will take. The worker may have put it on
+ * a branch of its own, or on none, so without this a merge would find the task's branch empty.
+ */
 async function noteReviewedCommit(
   { git, persistence }: RoundOpeningDeps,
   runId: string,
