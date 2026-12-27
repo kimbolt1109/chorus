@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useShell } from "@/features/sync/useShell";
 import { renderProse } from "@/features/thread/TranscriptItem";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
+import { describeFailure, isUnanswered } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Select } from "@/ui/controls/Select";
 import { Badge } from "@/ui/display/Badge";
@@ -117,11 +118,8 @@ export function PullRequestDetail({
       toast({ kind: "success", title: "Comment posted" });
       setAttempt((n) => n + 1);
     } catch (reason) {
-      toast({
-        kind: "danger",
-        title: "Could not post the comment",
-        message: reason instanceof Error ? reason.message : "Try again.",
-      });
+      toast(describeFailure("Could not post the comment", reason));
+      if (isUnanswered(reason)) setAttempt((n) => n + 1);
     } finally {
       setCommenting(false);
     }
@@ -156,11 +154,11 @@ export function PullRequestDetail({
       onLinkedChanged?.();
       setAttempt((n) => n + 1);
     } catch (reason) {
-      toast({
-        kind: "danger",
-        title: "Could not merge",
-        message: reason instanceof Error ? reason.message : "Try again.",
-      });
+      toast(describeFailure("Could not merge", reason));
+      if (isUnanswered(reason)) {
+        setConfirming(false);
+        setAttempt((n) => n + 1);
+      }
     } finally {
       setMerging(false);
     }

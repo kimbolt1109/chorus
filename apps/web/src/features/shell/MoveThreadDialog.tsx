@@ -3,6 +3,7 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { Select } from "@/ui/controls/Select";
@@ -35,11 +36,7 @@ export function MoveThreadDialog({ thread, close }: { thread: Thread; close(): v
       });
       close();
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not move thread",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not move thread", error));
     } finally {
       setBusy(false);
     }

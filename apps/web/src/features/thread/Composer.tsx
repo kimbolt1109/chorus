@@ -29,6 +29,7 @@ import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { SendLaterButton } from "@/features/timers/SendLaterButton";
 import { platformModifier } from "@/lib/keyboard";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Pill } from "@/ui/controls/Pill";
@@ -403,11 +404,7 @@ export function Composer({
       onSent?.();
     } catch (error) {
       restoreDraft(thread.id, message);
-      toast({
-        kind: "danger",
-        title: "Message not sent",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Message not sent", error));
     } finally {
       setSending(false);
     }

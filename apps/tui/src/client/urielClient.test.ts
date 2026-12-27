@@ -88,6 +88,36 @@ describe("createUrielClient WebSocket RPC and subscriptions", () => {
     client.close();
   });
 
+  it("waits for a slow commit, and then says that it may still be running", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeSocket();
+      const client = createUrielClient({
+        serverUrl: "http://127.0.0.1:4317",
+        sessionToken: "ok",
+        createWebSocket: () => socket,
+      });
+      const connected = client.connect();
+      socket.emitOpen();
+      await connected;
+
+      const outcomes: string[] = [];
+      const note = (name: string) => (error: UrielRpcError) => {
+        outcomes.push(`${name}, ${error.code}: ${error.message}`);
+      };
+      client.request("git.commit", { projectId: "p1" }).catch(note("commit"));
+      client.request("threads.interrupt", { threadId: "t1" }).catch(note("stop"));
+      const hint = "Uriel may still be working on this, so check before you try again.";
+      await vi.advanceTimersByTimeAsync(175_000);
+      expect(outcomes).toEqual([`stop, timeout: No answer after 30 seconds. ${hint}`]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(outcomes.at(-1)).toBe(`commit, timeout: No answer after 3 minutes. ${hint}`);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects RPC requests on server err frame and unauthorized close", async () => {
     const socket = new FakeSocket();
     const client = createUrielClient({
