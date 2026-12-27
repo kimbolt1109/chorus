@@ -206,8 +206,15 @@ export class TeamIntegration {
         run.id,
         `Integration check \`${command}\` failed (exit ${result.exitCode ?? "unknown"}). Spawning fixer attempt ${attempt}/${this.maxFixerAttempts}.`,
       );
-      const { finished, held } = await runFixerTurn(
-        { ...this.deps, turns: this.turns, holdTestChanges: (c) => this.holdTestChanges(c) },
+      const { outcome, held } = await runFixerTurn(
+        {
+          ...this.deps,
+          turns: this.turns,
+          holdTestChanges: (change) => this.holdTestChanges(change),
+          isOnRunBranch: async (cwd, from) =>
+            run.integrationBranch !== null &&
+            (await this.mergedHead(run, cwd, run.integrationBranch, [from])) !== null,
+        },
         {
           run,
           project,
@@ -224,7 +231,7 @@ export class TeamIntegration {
       if (isSignalAborted(signal)) break;
       // A fixer that did not finish changed nothing, but the failure may not come back.
       result = await check();
-      if (!finished || result.passed) break;
+      if (outcome === "unfinished" || result.passed) break;
     }
 
     return { command: result.command, passed: result.passed, tail: result.tail };

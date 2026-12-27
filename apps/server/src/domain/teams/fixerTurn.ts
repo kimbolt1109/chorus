@@ -11,6 +11,8 @@ import { buildFixerPrompt } from "./teamPrompts.js";
 export interface FixerTurnDeps extends IntegrationAgentDeps {
   turns: HelperTurns;
   holdTestChanges: (change: HelperChange) => Promise<HeldTestChange | null>;
+  /** Whether what is committed in the folder is on the run's branch, with all of `from` in it. */
+  isOnRunBranch: (cwd: string, from: string) => Promise<boolean>;
 }
 
 export interface FixerTurnInput {
@@ -27,8 +29,11 @@ export interface FixerTurnInput {
 }
 
 export interface FixerTurn {
-  /** It completed, so its change was examined and committed. Otherwise nothing of it is left. */
-  finished: boolean;
+  /**
+   * "kept": its change was examined and committed. "off_branch": it finished, but left its change
+   * somewhere else than on the run's branch. Unless it is kept, nothing of the change is left.
+   */
+  outcome: "kept" | "off_branch" | "unfinished";
   /** Set when the change weakened the tests. */
   held: HeldTestChange | null;
 }
@@ -38,7 +43,7 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
   const { run, project, failed, attempt, cwd, signal } = input;
   const from = await deps.turns.begin(run.id, cwd);
   try {
-    const { outcome, author } = await runIntegrationAgent(deps, {
+    const { outcome: turn, author } = await runIntegrationAgent(deps, {
       run,
       project,
       taskId: null,
@@ -56,14 +61,25 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
       }),
       signal,
     });
-    if (outcome.status !== "completed" || signal?.aborted === true) {
-      return { finished: false, held: null };
+    if (turn.status !== "completed" || signal?.aborted === true) {
+      return { outcome: "unfinished", held: null };
+    }
+    const { git } = deps;
+    const isElsewhere = (await git.branches(cwd)).current !== run.integrationBranch;
+    // Never a commit on a branch that is not the run's: it may be one of the owner's.
+    if (!isElsewhere) {
+      await commitIfDirty(git, cwd, `team(${run.id}): integration fix attempt ${attempt}`);
+    }
+    const isLoose = isElsewhere && (await git.uncommittedPaths(cwd)).length > 0;
+    if (isLoose || !(await deps.isOnRunBranch(cwd, from))) {
+      const why = `Integration fixer ${attempt} did not leave its change on ${run.integrationBranch}, so the attempt counts as failed and the change was taken out again.`;
+      await deps.turns.discard(run, project.path, why);
+      return { outcome: "off_branch", held: null };
     }
     const change = { run, project, task: null, helper: "fixer" as const, author, signal };
     const held = await deps.holdTestChanges({ ...change, cwd, from });
-    await commitIfDirty(deps.git, cwd, `team(${run.id}): integration fix attempt ${attempt}`);
     deps.turns.keep(run.id);
-    return { finished: true, held };
+    return { outcome: "kept", held };
   } finally {
     await deps.turns.discard(run, project.path);
   }
