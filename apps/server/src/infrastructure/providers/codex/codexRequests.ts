@@ -204,6 +204,9 @@ export function mapRequest(
   const changes = item?.type === "file_change" ? item.changes : [];
   const reason = typeof params.reason === "string" ? params.reason : undefined;
   const text = command ? commandText(params.command, params.commandActions) : undefined;
+  const isForNetwork = params.networkApprovalContext != null;
+  // An escalation without a justification comes in exactly the form of an ordinary command.
+  const mayLeaveSandbox = command && !reason && !isForNetwork;
   const detail = command
     ? (text ?? (reason || UNNAMED_COMMAND))
     : changes.map(({ path }) => path).join("\n") || reason || "Apply the requested changes";
@@ -213,7 +216,11 @@ export function mapRequest(
       kind: "approval",
       // Clients read a "command" detail as a command line, which a reason in plain words is not.
       subject: !command ? "file_change" : text === undefined ? "other" : "command",
-      title: command ? "Run command" : "Apply file changes",
+      title: !command
+        ? "Apply file changes"
+        : mayLeaveSandbox
+          ? "Run command (may leave the sandbox)"
+          : "Run command",
       detail,
       ...(command && typeof params.command === "string"
         ? { shell: wrappingShell(params.command) }
@@ -224,8 +231,7 @@ export function mapRequest(
         sessionCwd: cwd,
         reason: detail === reason ? undefined : reason,
         // Codex gives a reason to a command it cannot keep in the sandbox, not to an ordinary one.
-        leavesSandbox:
-          text !== undefined && Boolean(reason) && params.networkApprovalContext == null,
+        leavesSandbox: text !== undefined && Boolean(reason) && !isForNetwork,
       }),
       options: choices.map(({ option }) => option),
     },

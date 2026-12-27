@@ -43,6 +43,7 @@ describe("Codex request mapping", () => {
         cwd,
       })?.request;
     expect(requestFor({})).toMatchObject({
+      title: "Run command",
       detail: params.command,
       cwd: params.cwd,
       reason: params.reason,
@@ -52,6 +53,19 @@ describe("Codex request mapping", () => {
     for (const field of ["cwd", "reason", "leavesSandbox"]) expect(plain).not.toHaveProperty(field);
     const network = { networkApprovalContext: { host: "example.com", protocol: "https" } };
     expect(requestFor(network)).not.toHaveProperty("leavesSandbox");
+  });
+
+  it("does not let a command without a reason pass for one that stays in the sandbox", () => {
+    const titleOf = (extra: object) =>
+      mapRequest(
+        "item/commandExecution/requestApproval",
+        { command: "npm run deploy", ...extra },
+        envelope,
+      )?.request.title;
+    expect(titleOf({})).toBe("Run command (may leave the sandbox)");
+    expect(titleOf({ reason: "" })).toBe("Run command (may leave the sandbox)");
+    const network = { networkApprovalContext: { host: "example.com", protocol: "https" } };
+    expect(titleOf(network)).toBe("Run command");
   });
 
   it("gives the reason of a file change beside its files, once", () => {
