@@ -97,6 +97,8 @@ slots stood empty, and a slot came free only when the last reviewer had answered
   `guardTaskFolders` takes the same look before every turn of a team agent, whoever starts it: a
   worker woken by a teammate's question, a stage of a pipeline, another account that goes on with
   kept work, a try after an outage. The task then stops for the owner.
+  Only a worker that is asked for a better answer in the session it has open is not looked at, since
+  no CLI starts for it. If one has to after all, the look comes first.
 - What Uriel's own check leaves is not the agent's. Settings files that git ignores, such as a `.env`
   the check copies into place, are taken out after it when they were not there before it.
 - A resolver or fixer answers only for settings files that it wrote itself. The integration folder is

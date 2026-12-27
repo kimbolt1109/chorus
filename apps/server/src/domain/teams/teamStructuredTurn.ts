@@ -96,7 +96,7 @@ export async function runStructuredTurn<T>(
         signal,
         seat: options.seat,
         isAwaited: options.isAwaited,
-        ...(repairs > 0 ? { withoutOwnerMessages: true } : {}),
+        ...(repairs > 0 ? { withoutOwnerMessages: true, isFollowUp: true } : {}),
       },
     );
     if (isAbortedSignal(signal)) return { ok: false, reason: "aborted" };

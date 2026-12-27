@@ -1,4 +1,4 @@
-import { ConflictError } from "@chorus/core";
+import { ConflictError, type ProviderEntry } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { StoreReader } from "@/domain/persistence/store.js";
@@ -62,10 +62,16 @@ export interface FolderGuardDeps {
   providers: Pick<ProviderRegistryPort, "getEntry">;
 }
 
+/** Whether the CLI is started for every message, also in a session that is open. */
+function startsForEveryTurn(entry: ProviderEntry | null): boolean {
+  return entry?.profile.kind === "tui" || entry?.capabilities.forgetsBetweenTurns === true;
+}
+
 /**
  * The same thread service, except that no team turn starts in a folder whose agent settings changed.
  * A turn can start a CLI, which loads them: the first one in a folder that holds earlier work, one
- * that is tried again after a failure, or one that wakes an agent at rest.
+ * that is tried again after a failure, or one that wakes an agent at rest. A worker that is asked
+ * for a better answer in the session it has open loads nothing, so it may give one.
  */
 export function guardTaskFolders(
   threads: ThreadServicePort,
@@ -73,11 +79,19 @@ export function guardTaskFolders(
 ): ThreadServicePort {
   return overrideTeamTurns(threads, async (threadId, input, options) => {
     const thread = store.getThread(threadId);
-    if (thread !== null) {
-      const { capabilities } = providers.getEntry(thread.profileId) ?? {};
-      const readsEnvFile = capabilities?.readsProjectEnvFile === true;
-      await assertSafeToOpen(git, thread.worktree, readsEnvFile, "no agent was started there");
+    if (thread === null) return threads.runTeamTurn(threadId, input, options);
+    const entry = providers.getEntry(thread.profileId);
+    const readsEnvFile = entry?.capabilities.readsProjectEnvFile === true;
+    const look = () =>
+      assertSafeToOpen(git, thread.worktree, readsEnvFile, "no agent was started there");
+    const isInSession =
+      options?.isFollowUp === true &&
+      !startsForEveryTurn(entry) &&
+      threads.listActiveSessions().some(({ id }) => id === threadId);
+    if (isInSession) {
+      return threads.runTeamTurn(threadId, input, { ...options, beforeOpen: look });
     }
+    await look();
     return threads.runTeamTurn(threadId, input, options);
   });
 }

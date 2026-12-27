@@ -46,6 +46,10 @@ export interface TeamTurnOptions {
    * turn may answer only one narrow question.
    */
   withoutOwnerMessages?: boolean;
+  /** Asks the agent for a better answer than the one its last turn ended with, in the same session. */
+  isFollowUp?: boolean;
+  /** Runs before a CLI is started for this turn, which fails when it throws; not in a live session. */
+  beforeOpen?: () => Promise<void>;
   /** Gives the words of the prompt once more as it is sent, since the turn may have had to wait. */
   textAtStart?: () => string;
 }

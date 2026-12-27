@@ -128,6 +128,33 @@ describe("a folder in which an agent changed the agent settings", () => {
     expect(() => run.file(SETTINGS)).toThrow();
   });
 
+  it("does not keep its own worker from answering again in the session it has open", async () => {
+    const run = await startRun({
+      entries: agents().map((entry) => ({
+        ...entry,
+        capabilities: {
+          ...entry.capabilities,
+          readsProjectEnvFile: entry.profile.id === "agy-main",
+        },
+      })),
+      options: { routing: routedTo([AGY], { reviewers: [CODEX] }) },
+      prepare: ({ repo }) => {
+        repo.write(".gitignore", ".env\n");
+        repo.commit("ignore the .env");
+      },
+      worker: (turn, call) => {
+        write(turn, "alpha.txt");
+        write(turn, ".env", "A=1\n");
+        return call === 1 ? "I am done." : result();
+      },
+    });
+
+    await run.settle();
+
+    expect(run.turnsOf("worker")).toHaveLength(2);
+    expect(run.merged("alpha.txt")).toBe("alpha");
+  });
+
   it("is not made again from its branch for the worker of another account", async () => {
     const run = await startQuotaRun({
       options: { routing: routedTo([CLAUDE, CODEX], { reviewers: [AGY] }) },
