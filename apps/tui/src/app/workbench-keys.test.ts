@@ -473,9 +473,10 @@ describe("the running screen", () => {
     expect(app.written.at(-1)).toContain("\u001b[?1049l");
   });
 
-  it("shows why the server refused what a key asked for, and goes on", async () => {
+  /** Uriel running with pull request #7 selected, on a server that refuses one method. */
+  async function runAtPullRequest(refuse: string) {
     const app = await open({
-      refuse: "git.commentPullRequest",
+      refuse,
       answers: {
         "git.listPullRequests": {
           available: true,
@@ -485,7 +486,6 @@ describe("the running screen", () => {
       },
     });
     const running = app.workbench.run();
-    const toast = () => app.workbench.state().toast?.text;
     await vi.waitFor(() => expect(app.written.join("")).toContain("queue"));
     const send = async (keys: string): Promise<void> => {
       for (const key of keys) {
@@ -495,12 +495,34 @@ describe("the running screen", () => {
     };
     await send("/pr\r");
     await vi.waitFor(() => expect(app.screen()).toContain("#7 Add ledger"));
-    await send("clooks good\r");
-    await vi.waitFor(() => expect(toast()).toBe("The database is locked"));
+    const stop = async (): Promise<void> => {
+      app.workbench.stop();
+      await running;
+    };
+    return { app, send, stop };
+  }
+
+  it("shows why the server refused what a key asked for, and goes on", async () => {
+    const { app, send, stop } = await runAtPullRequest("git.mergePullRequest");
+    await send("m\r");
+    await vi.waitFor(() =>
+      expect(app.workbench.state().toast?.text).toBe("The database is locked"),
+    );
     await send("?");
     await vi.waitFor(() => expect(app.workbench.state().modal?.kind).toBe("help"));
-    app.workbench.stop();
-    await running;
+    await stop();
+  });
+
+  it("shows a refused pull request comment again with the reason, and posts it on Enter", async () => {
+    const { app, send, stop } = await runAtPullRequest("git.commentPullRequest");
+    const comments = () => app.calls.filter(({ method }) => method === "git.commentPullRequest");
+    await send("clooks good\r");
+    await vi.waitFor(() => expect(app.screen()).toContain("Not posted: The database is locked"));
+    expect(app.screen()).toContain("looks good");
+    await send("\r");
+    await vi.waitFor(() => expect(comments()).toHaveLength(2));
+    expect(comments()[1]?.params).toMatchObject({ number: 7, body: "looks good" });
+    await stop();
   });
 
   it("writes nothing while idle with motion off", async () => {
