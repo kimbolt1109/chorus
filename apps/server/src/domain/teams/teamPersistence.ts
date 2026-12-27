@@ -42,6 +42,12 @@ function withoutOldMarks(before: TeamTask, after: TeamTask): TeamTask {
   return { ...after, parked: undefined, parkCount, escalationCode };
 }
 
+/** A task nobody wants any more; it waits for nothing. */
+function cancelledTask(task: TeamTask, updatedAt: string): TeamTask {
+  const marks = { parked: undefined, parkCount: undefined, outage: undefined };
+  return { ...task, ...marks, status: "cancelled", updatedAt };
+}
+
 /** How far back in a run a message to deliver or to change is looked for. */
 export const MESSAGES_SEARCHED = 1_000;
 
@@ -227,7 +233,7 @@ export class TeamPersistence {
 
       for (const oldTask of existing) {
         if (plannedIds.has(oldTask.id) || TERMINAL_TASK_STATUSES.has(oldTask.status)) continue;
-        const cancelled: TeamTask = { ...oldTask, status: "cancelled", updatedAt: now };
+        const cancelled = cancelledTask(oldTask, now);
         tx.putTeamTask(cancelled);
         emitTaskUpsert(tx, cancelled);
       }
@@ -383,12 +389,7 @@ export class TeamPersistence {
     this.unitOfWork.run((tx) => {
       for (const task of this.store.listTeamTasks(runId)) {
         if (TERMINAL_TASK_STATUSES.has(task.status)) continue;
-        const cancelled: TeamTask = {
-          ...task,
-          status: "cancelled",
-          activeThreadId: null,
-          updatedAt: now,
-        };
+        const cancelled = { ...cancelledTask(task, now), activeThreadId: null };
         tx.putTeamTask(cancelled);
         emitTaskUpsert(tx, cancelled);
       }

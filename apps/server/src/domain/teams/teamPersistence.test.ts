@@ -312,6 +312,38 @@ describe("TeamPersistence.applyPlan", () => {
   });
 });
 
+describe("a task that is cancelled while it waits", () => {
+  const until = "2026-07-15T00:00:00.000Z";
+  const waiting = {
+    parked: { until, opensAt: until, profileId: "claude-main", canStartAnyway: false },
+    parkCount: 2,
+    outage: { profileId: "claude-main", nextTryAt: until },
+  };
+
+  function withWaitingTask() {
+    const rig = createStreamRig();
+    const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+    rig.store.transaction((tx) => {
+      tx.putProject(aProject());
+      tx.putTeamRun(aTeamRun());
+      tx.putTeamTask(aTeamTask({ status: "ready", ...waiting }));
+    });
+    return { persistence, task: () => rig.store.listTeamTasks("team-1")[0]! };
+  }
+
+  it("waits for nothing any more, whether its run ends or a new plan has no use for it", () => {
+    const ended = withWaitingTask();
+    ended.persistence.cancelRunAndTasks("team-1");
+    const replaced = withWaitingTask();
+    const plan = { summary: "", risks: [], tasks: [] };
+    replaced.persistence.applyPlan("team-1", plan, (run) => run);
+    for (const { task } of [ended, replaced]) {
+      const { status, parked, parkCount, outage } = task();
+      expect({ status, parked, parkCount, outage }).toEqual({ status: "cancelled" });
+    }
+  });
+});
+
 describe("TeamPersistence pipeline recovery and retry", () => {
   const pipelinePlanned = {
     id: "p-1",
