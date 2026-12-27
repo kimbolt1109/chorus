@@ -32,6 +32,7 @@ function setup(passes: () => boolean = () => true, timedOut = false) {
   const check = new IntegrationCheck({
     git,
     checkRunner: { run },
+    folderSettings: { given: () => new Map() },
     restores: { run: (_folder, restore) => restore() },
     logger: getLogger("test"),
   });
@@ -83,6 +84,7 @@ describe("IntegrationCheck.checkMerge", () => {
           throw new Error("spawn failed");
         },
       },
+      folderSettings: { given: () => new Map() },
       restores: { run: (_folder, restore) => restore() },
       logger: { ...getLogger("test"), warn: warned },
     });

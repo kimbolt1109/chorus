@@ -5,6 +5,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aProviderEntry, aThread } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
 import { FolderRefusedError, guardTaskFolders, refusalOf } from "./folderGuard.js";
 
@@ -33,7 +34,7 @@ function guarded({ worktree = FOLDER, capabilities, kind = "claude", isLive }: A
   const changedOnDisk = vi.fn<WorkspaceGit["changedOnDisk"]>(async () => []);
   const service = { runTeamTurn, listActiveSessions } as unknown as ThreadServicePort;
   const threads = guardTaskFolders(service, {
-    git: { changedOnDisk } as unknown as WorkspaceGit,
+    folderSettings: folderSettingsFor({ changedOnDisk } as unknown as WorkspaceGit),
     store: { getThread: (id) => (id === thread.id ? thread : null) },
     providers: {
       getEntry: () => ({
@@ -113,10 +114,11 @@ describe("guardTaskFolders", () => {
 
 describe("refusalOf", () => {
   it("says what does not happen and what the owner can do", async () => {
-    const git = (files: string[]) =>
-      ({ changedOnDisk: async () => files }) as unknown as WorkspaceGit;
-    expect(await refusalOf(git([]), FOLDER, false, "it stopped")).toBeNull();
-    expect(await refusalOf(git([".claude/settings.json"]), FOLDER, false, "it stopped")).toMatch(
+    const settings = (files: string[]) => ({ changed: async () => files });
+    expect(await refusalOf(settings([]), "run", FOLDER, false, "it stopped")).toBeNull();
+    expect(
+      await refusalOf(settings([".claude/settings.json"]), "run", FOLDER, false, "it stopped"),
+    ).toMatch(
       /, so it stopped\. Read those files, then merge branch chorus\/task\/alpha yourself, or retry the task to start it over$/,
     );
   });

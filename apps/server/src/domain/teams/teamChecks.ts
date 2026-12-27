@@ -16,6 +16,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { checkOutputOf } from "./checkOutputs.js";
 import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
@@ -27,6 +28,7 @@ const STORED_CHECK_CHARS = 4_000;
 export interface TeamChecksDeps {
   git: WorkspaceGit;
   persistence: Pick<TeamPersistence, "getRun" | "updateRun" | "postSystem" | "idGenerator">;
+  folderSettings: Pick<FolderSettings, "given">;
   worktreesDir: string;
   /** Turns that would begin in a folder wait while its files are put back. */
   restores: Pick<FolderRestores, "run">;
@@ -125,12 +127,13 @@ export class TeamChecks {
     input: CheckInput,
     signal: AbortSignal,
   ): Promise<CheckRun | null> {
-    const { checkRunner, git, persistence, restores } = this.deps;
+    const { checkRunner, folderSettings, git, persistence, restores } = this.deps;
     if (checkRunner === undefined) return null;
     try {
       const result = await runAndRestore(git, {
         cwd: input.cwd,
         scope: input.scope,
+        given: folderSettings.given(run.id, input.cwd),
         work: () => checkRunner.run(input.cwd, input.command, signal),
         onReplaced: (note) => persistence.postSystem(run.id, `${input.label}: ${note}`),
         restores,

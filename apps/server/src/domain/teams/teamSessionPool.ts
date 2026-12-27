@@ -23,6 +23,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { AgentSeats, type SeatRole } from "./agentSeats.js";
 import { runLoadsEnvFile } from "./agentSettings.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { continueKeptBranch } from "./keptBranch.js";
 import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
 import { cleanupAllRunWorktrees } from "./runFolders.js";
@@ -40,6 +41,7 @@ export interface TeamSessionPoolDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
+  folderSettings: Pick<FolderSettings, "noteFresh">;
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
   /** Whether one more agent may open a session on the account now; omitted means always. */
@@ -235,7 +237,16 @@ export class TeamSessionPool {
     }
   }
 
+  /** A folder of its own for a worker. What a hook of the project's put in it is noted. */
   async createWorkerWorktree(
+    ...request: Parameters<TeamSessionPool["makeWorkerWorktree"]>
+  ): ReturnType<TeamSessionPool["makeWorkerWorktree"]> {
+    const made = await this.makeWorkerWorktree(...request);
+    await this.deps.folderSettings.noteFresh(request[0], made);
+    return made;
+  }
+
+  private async makeWorkerWorktree(
     run: TeamRun,
     project: Project,
     task: TeamTask,

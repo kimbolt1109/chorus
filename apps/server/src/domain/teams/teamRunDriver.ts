@@ -26,6 +26,7 @@ import {
   UNKNOWN_CAUSE,
   type FailureCause,
 } from "./failedRuns.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { countAgents, RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
@@ -62,6 +63,7 @@ export interface TeamRunDriverDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
+  folderSettings: FolderSettings;
   /** Tasks the owner is changing right now, which are not to be started or merged. */
   claims: TaskClaims;
   worktreesDir: string;
@@ -586,7 +588,7 @@ export class TeamRunDriver {
         persistence: this.deps.persistence,
         threads: this.deps.threads,
         pool: this.pool,
-        git: this.deps.git,
+        folderSettings: this.deps.folderSettings,
         signal: AbortSignal.any([this.controller.signal, request.signal]),
       });
     })();

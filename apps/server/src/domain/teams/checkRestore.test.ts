@@ -14,6 +14,7 @@ import {
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 
+import { readAgentSettings } from "./agentSettings.js";
 import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
 
 /** No turn is waiting. */
@@ -47,6 +48,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       scope: "team/run/task",
       work: async () => "passed",
       onReplaced: (note) => void notes.push(note),
+      given: new Map(),
       restores,
       logger,
     });
@@ -55,6 +57,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       cwd: "/task",
       scope: "team/run/task",
       onReplaced: (note) => void notes.push(note),
+      given: new Map(),
       restores,
     });
   return { run, undo, steps, notes, logger, git };
@@ -94,6 +97,7 @@ describe("running a check and putting the files back", () => {
         repo.write(".gitignore", "notes.txt\nsettings.local\n");
       },
       onReplaced: (note) => void notes.push(note),
+      given: new Map(),
       restores,
       logger: { warn: vi.fn() } as unknown as Logger,
     });
@@ -120,6 +124,7 @@ describe("running a check and putting the files back", () => {
           scope: "team/run/task",
           work: async () => work(),
           onReplaced: (note) => void notes.push(note),
+          given: new Map(),
           restores,
           logger: { warn: vi.fn() } as unknown as Logger,
         });
@@ -170,7 +175,15 @@ describe("undoing a check that was cut off", () => {
     expect(await isCutOff()).toBe(false);
 
     const work = async () => expect(await isCutOff()).toBe(true);
-    await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), restores, logger });
+    await runAndRestore(git, {
+      cwd: repo.dir,
+      scope,
+      work,
+      onReplaced: vi.fn(),
+      given: new Map(),
+      restores,
+      logger,
+    });
 
     expect(await isCutOff()).toBe(false);
   }, 60_000);
@@ -212,12 +225,17 @@ describe("agent settings that git ignores", () => {
   }
   const git = createWorkspaceForTests();
   const logger = { warn: vi.fn() } as unknown as Logger;
-  const check = (repo: TempRepo, work: () => Promise<void>) =>
+  const check = (
+    repo: TempRepo,
+    work: () => Promise<void>,
+    given: ReadonlyMap<string, string> = new Map(),
+  ) =>
     runAndRestore(git, {
       cwd: repo.dir,
       scope: SCOPE,
       work,
       onReplaced: vi.fn(),
+      given,
       restores,
       logger,
     });
@@ -247,6 +265,58 @@ describe("agent settings that git ignores", () => {
   }, 60_000);
 
   it.each([
+    ["rewrites", (repo: TempRepo) => repo.write(".env", "FROM=check\n")],
+    ["deletes", (repo: TempRepo) => repo.remove(".env")],
+  ])(
+    "are as the project gave them after a check that %s them",
+    async (_, touch) => {
+      const repo = folder({ ".env": "FROM=hook\n" });
+      const given = await readAgentSettings(git, repo.dir, "HEAD", { envFile: true });
+
+      await check(
+        repo,
+        async () => {
+          touch(repo);
+          repo.write(SETTINGS, "{}\n");
+        },
+        given,
+      );
+
+      expect(repo.read(".env")).toBe("FROM=hook\n");
+      expect(repo.exists(SETTINGS)).toBe(false);
+    },
+    60_000,
+  );
+
+  it("that the project gave stay after a cut-off check, and those the check made go", async () => {
+    const repo = folder({ ".env": "FROM=hook\n" });
+    const given = await readAgentSettings(git, repo.dir, "HEAD", { envFile: true });
+    let cutOff = (): void => undefined;
+    const running = check(
+      repo,
+      () => {
+        repo.write(SETTINGS, "{}\n");
+        return new Promise<void>((resolve) => (cutOff = resolve));
+      },
+      given,
+    );
+    await vi.waitFor(() => expect(repo.exists(SETTINGS)).toBe(true), 20_000);
+
+    await undoInterruptedCheck(git, {
+      cwd: repo.dir,
+      scope: SCOPE,
+      onReplaced: vi.fn(),
+      given,
+      restores,
+    });
+
+    expect(repo.read(".env")).toBe("FROM=hook\n");
+    expect(repo.exists(SETTINGS)).toBe(false);
+    cutOff();
+    await running;
+  }, 60_000);
+
+  it.each([
     ["go when a check that was cut off made them", {}, false],
     ["stay after a cut-off check when some were there before it", { ".env": "A=1\n" }, true],
   ])(
@@ -264,6 +334,7 @@ describe("agent settings that git ignores", () => {
         cwd: repo.dir,
         scope: SCOPE,
         onReplaced: vi.fn(),
+        given: new Map(),
         restores,
       });
 

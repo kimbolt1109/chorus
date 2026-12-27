@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import { aThread } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
 import { TeamSessionPool } from "./teamSessionPool.js";
 import { executeAskAgentTurn } from "./teamStructuredTurn.js";
@@ -56,7 +57,7 @@ function ask(changed: string[], target: Thread = worker, asker: Thread = reviewe
     persistence: { listTasks: () => [], getRun: () => ({ goal: "Never touch billing." }) } as never,
     threads: threads as never,
     pool,
-    git: { changedOnDisk } as unknown as WorkspaceGit,
+    folderSettings: folderSettingsFor({ changedOnDisk } as unknown as WorkspaceGit),
     signal: new AbortController().signal,
   });
   return { reply, threads, changedOnDisk };

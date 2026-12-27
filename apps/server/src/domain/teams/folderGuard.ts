@@ -1,11 +1,11 @@
 import { ConflictError, type ProviderEntry } from "@chorus/core";
 
-import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { StoreReader } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { settingsChangedReason } from "./agentSettings.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { overrideTeamTurns } from "./teamTurnOverride.js";
 
 export interface TaskFolder {
@@ -25,31 +25,34 @@ export class FolderRefusedError extends ConflictError {
 }
 
 /**
- * Throws when the agent settings in the folder differ from the commit its work started from: another
+ * Throws when somebody wrote in the agent settings of the folder since its work started: another
  * agent of the run can have had its worker write there at any time. `stopped` says what does not
  * happen then.
  */
 export async function assertSafeToOpen(
-  git: WorkspaceGit,
+  settings: Pick<FolderSettings, "changed">,
+  runId: string | null,
   folder: TaskFolder | null,
   readsEnvFile: boolean,
   stopped: string,
 ): Promise<void> {
   if (folder === null) return;
-  const { path, branch, baseRef } = folder;
-  const edited = await changedAgentSettings(git, path, baseRef, { envFile: readsEnvFile });
-  if (edited.length > 0) throw new FolderRefusedError(refusal(edited, branch, stopped), edited);
+  const edited = await settings.changed(runId, folder, readsEnvFile);
+  if (edited.length > 0) {
+    throw new FolderRefusedError(refusal(edited, folder.branch, stopped), edited);
+  }
 }
 
 /** Why the folder's settings stop the task, and what its owner can do; null when they do not. */
 export async function refusalOf(
-  git: WorkspaceGit,
-  { path, branch, baseRef }: TaskFolder,
+  settings: Pick<FolderSettings, "changed">,
+  runId: string,
+  folder: TaskFolder,
   envFile: boolean,
   stopped: string,
 ): Promise<string | null> {
-  const edited = await changedAgentSettings(git, path, baseRef, { envFile });
-  return edited.length === 0 ? null : refusal(edited, branch, stopped);
+  const edited = await settings.changed(runId, folder, envFile);
+  return edited.length === 0 ? null : refusal(edited, folder.branch, stopped);
 }
 
 function refusal(edited: readonly string[], branch: string, stopped: string): string {
@@ -57,7 +60,7 @@ function refusal(edited: readonly string[], branch: string, stopped: string): st
 }
 
 export interface FolderGuardDeps {
-  git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   store: Pick<StoreReader, "getThread">;
   providers: Pick<ProviderRegistryPort, "getEntry">;
 }
@@ -75,15 +78,17 @@ function startsForEveryTurn(entry: ProviderEntry | null): boolean {
  */
 export function guardTaskFolders(
   threads: ThreadServicePort,
-  { git, store, providers }: FolderGuardDeps,
+  { folderSettings, store, providers }: FolderGuardDeps,
 ): ThreadServicePort {
   return overrideTeamTurns(threads, async (threadId, input, options) => {
     const thread = store.getThread(threadId);
     if (thread === null) return threads.runTeamTurn(threadId, input, options);
     const entry = providers.getEntry(thread.profileId);
     const readsEnvFile = entry?.capabilities.readsProjectEnvFile === true;
+    const runId = thread.team?.runId ?? null;
+    const stopped = "no agent was started there";
     const look = () =>
-      assertSafeToOpen(git, thread.worktree, readsEnvFile, "no agent was started there");
+      assertSafeToOpen(folderSettings, runId, thread.worktree, readsEnvFile, stopped);
     const isInSession =
       options?.isFollowUp === true &&
       !startsForEveryTurn(entry) &&

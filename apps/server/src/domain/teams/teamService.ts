@@ -21,6 +21,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
 import { guardTaskFolders } from "./folderGuard.js";
+import { FolderSettings } from "./folderSettings.js";
 import { turnStartsOn } from "./helperTurns.js";
 import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
@@ -88,7 +89,10 @@ export class TeamService implements TeamServicePort {
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
   private readonly logger: Logger;
-  private readonly deps: TeamServiceDeps & { accounts: AccountStates };
+  private readonly deps: TeamServiceDeps & {
+    accounts: AccountStates;
+    folderSettings: FolderSettings;
+  };
   private readonly outages: ProviderOutages;
   private readonly limits: UsageLimits;
 
@@ -105,7 +109,8 @@ export class TeamService implements TeamServicePort {
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
     // Each try reads the owner's messages again: what the one before was told may be lost.
-    const guarded = guardTaskFolders(given.threads, given);
+    const folderSettings = new FolderSettings(given.git, this.persistence);
+    const guarded = guardTaskFolders(given.threads, { ...given, folderSettings });
     const told = this.ownerMessages.tellBeforeTurns(guarded);
     const once = retryTransientTurns(told, {
       sleep: given.sleep,
@@ -136,7 +141,7 @@ export class TeamService implements TeamServicePort {
       unreachable: () => this.outages.unreachable(),
       limits: () => this.limits.known(),
     };
-    const deps = { ...given, threads, accounts };
+    const deps = { ...given, threads, accounts, folderSettings };
     this.deps = deps;
     this.bridgeBaseUrl = deps.bridgeBaseUrl ?? (() => null);
     this.integration = new TeamIntegration({

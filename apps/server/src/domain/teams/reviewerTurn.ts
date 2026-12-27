@@ -12,6 +12,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { assertSafeToOpen } from "./folderGuard.js";
+import type { FolderSettings } from "./folderSettings.js";
 import type { RoundMaterial } from "./reviewRoundOpening.js";
 import { pathsChangedSince, readOnlyHandoff } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
@@ -23,6 +24,7 @@ export interface ReviewerTurnDeps {
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   pool: TeamSessionPool;
   handoffs: HandoffRecorderPort;
 }
@@ -59,7 +61,8 @@ export async function askReviewer(
   let threadId: string | null = null;
   try {
     const readsEnvFile = pool.readsProjectEnvFile(profileId);
-    await assertSafeToOpen(deps.git, worktree, readsEnvFile, "the review was stopped");
+    const stopped = "the review was stopped";
+    await assertSafeToOpen(deps.folderSettings, run.id, worktree, readsEnvFile, stopped);
     const thread = threads.createTeamThread({
       projectId: project.id,
       profileId,

@@ -2,6 +2,7 @@ import { ConflictError, type TeamTaskStatus } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FolderRestores } from "@/domain/threads/folderRestores.js";
+import { FolderSettings } from "@/domain/teams/folderSettings.js";
 import { TaskClaims } from "@/domain/teams/taskClaims.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import { TeamPersistence } from "@/domain/teams/teamPersistence.js";
@@ -135,12 +136,15 @@ describe("the scheduler", () => {
     const claims = new TaskClaims();
     const restores = new FolderRestores(git);
     const checkRunner = { run: vi.fn() };
-    const shared = { git, restores, threads, providers, worktreesDir, checkRunner };
+    const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
+    const folderSettings = new FolderSettings(git, persistence);
+    const folders = { git, folderSettings, restores, worktreesDir };
+    const shared = { ...folders, threads, providers, checkRunner };
     const driver = new TeamRunDriver({
       ...shared,
       runId: "run-1",
       store: rig.store,
-      persistence: new TeamPersistence(rig.store, rig.unitOfWork),
+      persistence,
       bridge,
       integration: new TeamIntegration(shared),
       claims,

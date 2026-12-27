@@ -1,3 +1,6 @@
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -14,6 +17,7 @@ import {
   ignoredAgentSettings,
   readAgentSettings,
   settingsChangedReason,
+  settingsTouchedSince,
   touchedSettings,
 } from "./agentSettings.js";
 
@@ -98,6 +102,41 @@ describe("the agent settings that somebody touched", () => {
 
     expect(touchedSettings(before, await read())).toEqual([".env", ".mcp.json"]);
   }, 60_000);
+
+  it("include one that git ignores and somebody deleted, but none that is as committed again", async () => {
+    const repo = createRepo();
+    repo.write(".gitignore", ".env\n");
+    repo.write(".mcp.json", "{}\n");
+    const base = repo.commit("settings");
+    const git = createWorkspaceForTests();
+    repo.write(".env", "A=1\n");
+    repo.write(".mcp.json", '{"port":1}\n');
+    const before = await readAgentSettings(git, repo.dir, base, { envFile: true });
+    const touched = (envFile: boolean) =>
+      settingsTouchedSince(git, repo.dir, base, before, { envFile });
+    expect(await touched(true)).toEqual([]);
+
+    repo.remove(".env");
+    repo.write(".mcp.json", "{}\n");
+
+    expect(await touched(true)).toEqual([".env"]);
+    expect(await touched(false)).toEqual([]);
+  }, 60_000);
+
+  it("include a link to a folder when somebody wrote in that folder", async () => {
+    const [folder, target] = [repoAt(createTempDir()), repoAt(createTempDir())];
+    target.write("agents/one.md", "one\n");
+    symlinkSync(target.dir, join(folder.dir, ".claude"), "junction");
+    symlinkSync(target.dir, join(target.dir, "itself"), "junction");
+    const git = { changedOnDisk: async () => [".claude"] } as unknown as WorkspaceGit;
+    const read = () => readAgentSettings(git, folder.dir, "base");
+    const before = await read();
+    target.write("scheduled_tasks.lock", "what a CLI writes while it works\n");
+    expect(touchedSettings(before, await read())).toEqual([]);
+
+    target.write("agents/one.md", "another\n");
+    expect(touchedSettings(before, await read())).toEqual([".claude"]);
+  });
 
   it("include one that cannot be read, since nobody can say that it stayed as it was", async () => {
     const folder = repoAt(createTempDir());

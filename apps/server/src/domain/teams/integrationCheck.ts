@@ -13,6 +13,7 @@ import type { Logger } from "@/lib/logger.js";
 import { checkOutputOf } from "./checkOutputs.js";
 import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { mergeBlamesInMemory, type MergeBlames } from "./mergeBlames.js";
 import type { TeamChecks } from "./teamChecks.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
@@ -23,6 +24,7 @@ const QUOTED_CHECK_CHARS = 1_000;
 export interface IntegrationCheckDeps {
   git: WorkspaceGit;
   checkRunner: CheckCommandRunner;
+  folderSettings: Pick<FolderSettings, "given">;
   /** Turns that would begin in a folder wait while its files are put back. */
   restores: Pick<FolderRestores, "run">;
   logger: Logger;
@@ -90,13 +92,14 @@ export class IntegrationCheck {
     options: { reuse?: boolean } = {},
   ): Promise<CheckRunResult> {
     const { runId, cwd, command, signal } = request;
-    const { git, checkRunner, restores, logger, onNotice } = this.deps;
+    const { git, checkRunner, folderSettings, restores, logger, onNotice } = this.deps;
     const tree = await git.snapshot(cwd);
     const kept = options.reuse === true ? this.previous(runId, tree, command) : null;
     if (kept !== null) return kept;
     const result = await runAndRestore(git, {
       cwd,
       scope: `team/${runId}/integration`,
+      given: folderSettings.given(runId, cwd),
       work: () => checkRunner.run(cwd, command, signal),
       onReplaced: (note) => onNotice?.(runId, `Integration check: ${note}`),
       restores,

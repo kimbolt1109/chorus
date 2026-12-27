@@ -283,6 +283,15 @@ export const MergeBlameSchema = z.object({
 });
 export type MergeBlame = z.infer<typeof MergeBlameSchema>;
 
+/** Agent settings that folders of a run were given when git made them; never what is in the files. */
+export const GivenSettingsSchema = z.object({
+  /** Names of the folders that got exactly these. */
+  folders: z.array(z.string()),
+  /** A digest of each file, by its path in the folder. */
+  files: z.record(z.string(), z.string()),
+});
+export type GivenSettings = z.infer<typeof GivenSettingsSchema>;
+
 export const TeamRunStatusSchema = z.enum([
   "planning",
   "awaiting_plan_approval",
@@ -326,6 +335,11 @@ export const TeamRunSchema = z.object({
   unexaminedFrom: z.string().optional(),
   /** The merges that broke the check since it last passed, oldest first. */
   checkBrokenBy: z.array(MergeBlameSchema).optional(),
+  /**
+   * The agent settings that were in folders of the run as soon as git had made them, as a hook of the
+   * project's own puts them there. Whatever else is in such a file was written by somebody since.
+   */
+  givenSettings: z.array(GivenSettingsSchema).optional(),
   /** Why this run's result waits for the owner even when it asks for no final approval. */
   heldForOwner: z.array(z.string()).optional(),
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */

@@ -20,6 +20,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { canResumeReview, keepFailedWork } from "./failedWork.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { OUT_OF_QUOTA } from "./quotaStops.js";
 import { canChangeHands } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
@@ -44,6 +45,7 @@ export interface TaskActionsDeps {
   threads: ThreadServicePort;
   providers: ProviderRegistryPort;
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   persistence: TeamPersistence;
   claims: TaskClaims;
   /** The run's driver when it has one; the task's threads are then closed through it. */

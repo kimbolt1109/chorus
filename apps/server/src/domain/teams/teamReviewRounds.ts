@@ -16,6 +16,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { FolderRefusedError } from "./folderGuard.js";
+import type { FolderSettings } from "./folderSettings.js";
 import { restartsAtRound } from "./interruptedTasks.js";
 import { sayOutOfQuota } from "./quotaStops.js";
 import { askReviewer, ReviewerOutOfQuotaError } from "./reviewerTurn.js";
@@ -32,6 +33,7 @@ export interface TeamReviewRoundsDeps {
   persistence: TeamPersistence;
   threads: ThreadServicePort;
   git: WorkspaceGit;
+  folderSettings: Pick<FolderSettings, "changed">;
   pool: TeamSessionPool;
   checks: TeamChecks;
   logger?: Logger;

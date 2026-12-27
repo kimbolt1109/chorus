@@ -4,6 +4,7 @@ import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import { getLogger } from "@/lib/logger.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
+import { folderSettingsFor } from "@tests/support/folderSettings.js";
 
 import { canResumeReview, keepFailedWork } from "./failedWork.js";
 
@@ -43,7 +44,8 @@ function setup(options: Setup = {}) {
   const entry = aProviderEntry();
   const capabilities = { ...entry.capabilities, readsProjectEnvFile: options.readsEnv === true };
   const providers = { getEntry: () => ({ ...entry, capabilities }) };
-  const deps = { git, store, providers, logger: getLogger("test") };
+  const folderSettings = folderSettingsFor(git);
+  const deps = { git, folderSettings, store, providers, logger: getLogger("test") };
   return { deps, commitAll, lockWorktree };
 }
 
