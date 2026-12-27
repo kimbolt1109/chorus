@@ -247,10 +247,12 @@ describe("the light switch", () => {
       threadId: onClaude.id,
       patch: { light: true },
     });
-    const notice = screen.getByText(/^Light from the next message\./);
+    const notice = screen.getByText(
+      /^Light from the next message, or once background work is done\./,
+    );
     expect(notice.textContent).toContain("your own hooks, plugins, skills and MCP servers");
     await userEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
-    expect(screen.queryByText(/^Light from the next message\./)).toBeNull();
+    expect(screen.queryByText(/^Light from the next message/)).toBeNull();
   });
 
   it("turns it off again with /light", async () => {
@@ -261,8 +263,14 @@ describe("the light switch", () => {
       threadId: onClaude.id,
       patch: { light: false },
     });
-    expect(screen.getByText("Back to your full setup from the next message.")).toBeTruthy();
+    expect(screen.getByText(/^Back to your full setup from the next message/)).toBeTruthy();
     expect(message().value).toBe("");
+  });
+
+  it("speaks of background work only with a provider that can have some", async () => {
+    mount({ ...onClaude, profileId: "codex" });
+    await userEvent.click(lightSwitch()!);
+    expect(screen.getByText(/^Light from the next message\. Leaves out/)).toBeTruthy();
   });
 
   it("goes back when the server says no", async () => {
@@ -277,7 +285,7 @@ describe("the light switch", () => {
     });
 
     expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByText(/^Light from the next message\./)).toBeNull();
+    expect(screen.queryByText(/^Light from the next message/)).toBeNull();
     expect(screen.getByText("Could not change the light setting")).toBeTruthy();
   });
 

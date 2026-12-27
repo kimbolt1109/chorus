@@ -1,9 +1,15 @@
-import type { PermissionMode, ProviderSession } from "@chorus/core";
+import type { PermissionMode, ProviderSession, Thread } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { replayCapabilities } from "@/infrastructure/providers/replay/replayCapabilities.js";
 import { aThread } from "@tests/support/entities.js";
 
-import { matchSettings, pinnedSettingsKey, settingsOf } from "./sessionSettings.js";
+import {
+  keepsPinnedSettings,
+  matchSettings,
+  pinnedSettingsKey,
+  settingsOf,
+} from "./sessionSettings.js";
 
 /** The modes a session opened in `opened` is told, when its thread stands at `now`. */
 async function told(opened: PermissionMode, now: PermissionMode | null, switches = true) {
@@ -49,6 +55,21 @@ describe("the settings that need a new session", () => {
   it("are only full access when the CLI can switch the rest", () => {
     expect(key("ask", "a", true)).toBe(key("edits", "b", true));
     expect(key("ask", "a", true)).not.toBe(key("full", "a", true));
+  });
+
+  it("wait for work in the background when only light was switched", () => {
+    const capabilities = { ...replayCapabilities(), lightThreads: "keepsProject" as const };
+    const opened = aThread({ mode: "ask" });
+    const keeps = (now: Partial<Thread>, hasBackgroundWork: boolean) => {
+      const pinnedKey = pinnedSettingsKey(capabilities, opened);
+      const live = { pinnedKey, hasBackgroundWork };
+      return keepsPinnedSettings(capabilities, live, { ...opened, ...now });
+    };
+    expect(keeps({}, false)).toBe(true);
+    expect(keeps({ light: true }, false)).toBe(false);
+    expect(keeps({ light: true }, true)).toBe(true);
+    expect(keeps({ mode: "full" }, true)).toBe(false);
+    expect(keeps({ light: true, mode: "full" }, true)).toBe(false);
   });
 
   it("are the mode and the model when it cannot", () => {

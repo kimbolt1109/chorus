@@ -1,4 +1,4 @@
-import type { ProviderCapabilities } from "@chorus/core";
+import type { AdapterEvent, ProviderCapabilities } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { replayCapabilities } from "@/infrastructure/providers/replay/replayCapabilities.js";
@@ -22,16 +22,30 @@ describe("a light thread", () => {
     offered: Partial<ProviderCapabilities> = { lightThreads: "keepsProject" },
   ) {
     const capabilities = { ...replayCapabilities(), ...offered };
+    /** What the session still runs in the background when its next turn ends. */
+    const background = { tasks: 0 };
+    async function* withBackground(events: AsyncIterable<AdapterEvent>) {
+      for await (const event of events) {
+        if (event.type === "turn.terminal") {
+          const pendingCount = background.tasks;
+          yield { type: "background.updated", pendingCount, agentCount: 0 } as const;
+        }
+        yield event;
+      }
+    }
     const rig = createThreadTestRig({
       adapterFactory: (_profile, replay) => ({
         profile: replay.profile,
         capabilities: () => capabilities,
         probe: () => replay.probe(),
         readQuota: () => replay.readQuota(),
-        open: async (options) =>
-          Object.defineProperty(await replay.open(options), "capabilities", {
-            value: capabilities,
-          }),
+        open: async (options) => {
+          const session = await replay.open(options);
+          return Object.defineProperties(session, {
+            capabilities: { value: capabilities },
+            events: { value: withBackground(session.events) },
+          });
+        },
       }),
     });
     rigs.push(rig);
@@ -59,7 +73,7 @@ describe("a light thread", () => {
         keepUserSettings: options.keepUserSettings,
         keepProjectServers: options.keepProjectServers,
       }));
-    return { rig, project, thread, send, opened };
+    return { rig, project, thread, send, opened, background };
   }
 
   it("starts lean, with the owner's rules and the project's own servers", async () => {
@@ -94,6 +108,31 @@ describe("a light thread", () => {
       { nativeSessionId: native, fork: false },
       { nativeSessionId: native, fork: false },
     ]);
+  });
+
+  it("does not end work in the background: the switch waits until that is done", async () => {
+    for (const light of [true, false]) {
+      const [before, after] = light ? [FULL, LIGHT] : [LIGHT, FULL];
+      const { rig, thread, send, opened, background } = await openThread(!light);
+      background.tasks = 1;
+      await send(thread.id);
+      await rig.threads.update({ threadId: thread.id, patch: { light } });
+      background.tasks = 0;
+      await send(thread.id);
+      expect(opened()).toEqual([before]);
+
+      await send(thread.id);
+      expect(opened()).toEqual([before, after]);
+    }
+  });
+
+  it("does not hold back a change to full access with it", async () => {
+    const { rig, thread, send, opened, background } = await openThread(false);
+    background.tasks = 1;
+    await send(thread.id);
+    await rig.threads.update({ threadId: thread.id, patch: { light: true, mode: "full" } });
+    await send(thread.id);
+    expect(opened()).toEqual([FULL, LIGHT]);
   });
 
   it("keeps its session when something else about the thread changes", async () => {

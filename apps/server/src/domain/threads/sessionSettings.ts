@@ -59,6 +59,20 @@ export function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Th
 }
 
 /**
+ * Whether a live session can take the next turn of its thread. Work it still runs in the background
+ * would end with it, so a switch to or from light waits until that is done.
+ */
+export function keepsPinnedSettings(
+  capabilities: ProviderCapabilities,
+  live: { pinnedKey: string; hasBackgroundWork: boolean },
+  thread: Thread,
+): boolean {
+  if (live.pinnedKey === pinnedSettingsKey(capabilities, thread)) return true;
+  const unswitched = { ...thread, light: thread.light !== true };
+  return live.hasBackgroundWork && live.pinnedKey === pinnedSettingsKey(capabilities, unswitched);
+}
+
+/**
  * Brings a session to the model and mode its thread has now, right before a turn. A change made
  * while the session was opening or working had nobody to tell then, and a device without write
  * access is let through on the thread's mode alone, so the session must not stay above it.

@@ -20,6 +20,10 @@ and that session resumes the conversation. Forks keep the choice, and a schedule
 for the threads it starts. A team's threads follow the team's rule. An approval given "for this
 session" ends with the old session.
 
+A command or an agent that still runs in the background would end with the old session too. The
+switch waits for it: messages go to the old session until that work is done, and the notice after the
+switch says so. A change to or from full access does not wait, as before.
+
 **Claude Code: the owner's own setup goes, the project's stays.** The session reads the owner's
 settings, so their permission rules and backend count, as for lean team agents. Turned off by name are
 their plugins, skills and commands. New for light threads:

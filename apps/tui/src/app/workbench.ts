@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
 
-import { describeLightThread, lightModeOf, type PermissionMode } from "@chorus/core";
+import {
+  describeLightThread,
+  lightModeOf,
+  type PermissionMode,
+  whenLightCounts,
+} from "@chorus/core";
 
 import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
@@ -947,21 +952,22 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     }
     const provider = state.shell.providers.find((entry) => entry.profile.id === thread.profileId);
     const mode = lightModeOf(thread, provider?.capabilities);
-    if (mode === undefined) {
+    if (provider === undefined || mode === undefined) {
       actions.toast("info", "This thread has no light mode.");
       return;
     }
     const light = thread.light !== true;
+    const when = whenLightCounts(provider.capabilities);
     if (!(await actions.updateThread({ light }))) return;
     if (!light) {
-      actions.toast("info", "Back to your full setup from the next message.");
+      actions.toast("info", `Full setup ${when}.`);
       return;
     }
     set((previous) => ({
       ...previous,
       modal: {
         kind: "notice",
-        title: "Light from the next message",
+        title: `Light ${when}`,
         rows: [describeLightThread(mode)],
       },
     }));

@@ -11,6 +11,16 @@ export function lightModeOf(
   return thread.team === null ? capabilities?.lightThreads : undefined;
 }
 
+/** From when a switch to or from light counts, to follow what the thread gets. */
+export function whenLightCounts({
+  hasBackgroundWork,
+}: Pick<ProviderCapabilities, "hasBackgroundWork">): string {
+  // The switch takes a new session, and the old one is kept while something still runs in it.
+  return hasBackgroundWork
+    ? "from the next message, or once background work is done"
+    : "from the next message";
+}
+
 const DESCRIPTIONS: Record<LightMode, string> = {
   // Measured in docs/adr/043: 2 MB and 3% of the first request with 5 skills, 24% with 150.
   keepsProject:

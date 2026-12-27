@@ -140,6 +140,7 @@ async function open(
     thread?: Partial<Thread>;
     /** How the provider's threads can be light; by default they cannot. */
     lightThreads?: LightMode;
+    hasBackgroundWork?: boolean;
   } = {},
 ) {
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
@@ -197,6 +198,7 @@ async function open(
                   capabilities: {
                     ...claudeEntry.capabilities,
                     lightThreads: options.lightThreads,
+                    hasBackgroundWork: options.hasBackgroundWork ?? false,
                   },
                 },
               ],
@@ -428,9 +430,19 @@ describe("light threads", () => {
     await app.type("/light");
     await app.press("return");
     expect(updates(app.calls)).toEqual([{ threadId: "t1", patch: { light: false } }]);
-    expect(app.workbench.state().toast?.text).toBe(
-      "Back to your full setup from the next message.",
-    );
+    expect(app.workbench.state().toast?.text).toBe("Full setup from the next message.");
+  });
+
+  it("says that a switch waits for work in the background", async () => {
+    const waits = "from the next message, or once background work is done";
+    for (const light of [true, false]) {
+      const thread = { light: !light };
+      const app = await open({ lightThreads: "keepsProject", hasBackgroundWork: true, thread });
+      await app.openThread();
+      await app.type("/light");
+      await app.press("return");
+      expect(flat(app.screen())).toContain(light ? `Light ${waits}` : `Full setup ${waits}.`);
+    }
   });
 
   it("claims nothing when the server says no", async () => {

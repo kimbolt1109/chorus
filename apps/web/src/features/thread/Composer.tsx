@@ -7,6 +7,7 @@ import {
   type RpcParams,
   type RpcResult,
   type Thread,
+  whenLightCounts,
 } from "@chorus/core";
 import {
   useEffect,
@@ -247,13 +248,14 @@ export function Composer({
   }
 
   function toggleLight() {
-    if (lightMode === undefined) return;
+    if (capabilities === undefined || lightMode === undefined) return;
+    const when = whenLightCounts(capabilities);
     const next = !light;
     setLight(next);
     setNotice(
       next
-        ? `Light from the next message. ${describeLightThread(lightMode)}`
-        : "Back to your full setup from the next message.",
+        ? `Light ${when}. ${describeLightThread(lightMode)}`
+        : `Back to your full setup ${when}.`,
     );
     queueThreadUpdate(
       { light: next },

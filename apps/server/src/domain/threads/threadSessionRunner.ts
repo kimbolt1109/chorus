@@ -35,6 +35,7 @@ import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
 import { followReopening, reopeningOf, type SessionReopening } from "./sessionReopening.js";
 import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
 import {
+  keepsPinnedSettings,
   matchSettings,
   pinnedSettingsKey,
   putBackRefused,
@@ -894,7 +895,14 @@ function canReuseSession(
     runtime.sessionCwd === cwd &&
     runtime.sessionSystemPrompt === systemPrompt &&
     runtime.sessionMcpKey === mcpKey &&
-    runtime.sessionPinnedKey === pinnedSettingsKey(runtime.session.capabilities, thread)
+    keepsPinnedSettings(
+      runtime.session.capabilities,
+      {
+        pinnedKey: runtime.sessionPinnedKey,
+        hasBackgroundWork: runtime.backgroundPending > 0,
+      },
+      thread,
+    )
   );
 }
 
