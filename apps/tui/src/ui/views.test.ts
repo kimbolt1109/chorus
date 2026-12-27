@@ -2,6 +2,7 @@ import {
   renderDotSpriteBraille,
   renderDotSpriteInline,
   type ProviderEntry,
+  type RequestState,
   type TeamRun,
   type Thread,
 } from "@chorus/core";
@@ -200,6 +201,41 @@ describe("views", () => {
     expect(out).toContain("Ship Uriel TUI");
     expect(out).toContain(renderDotSpriteInline("claude", "needs_you"));
     expect(out).not.toMatch(/\b(Cl|Cx|Ag)\b/);
+  });
+
+  it("says in the Today view where an approval runs and why the agent asks", () => {
+    const state = makeSampleState();
+    const [thread] = state.shell.threads;
+    const open: RequestState = {
+      threadId: thread!.id,
+      runId: "run-1",
+      request: {
+        kind: "approval",
+        id: "ask-1",
+        subject: "command",
+        title: "Run command",
+        detail: "npm run clean",
+        cwd: "/owners/other",
+        reason: "The build is stale",
+        leavesSandbox: true,
+        options: [],
+        openedAt: "2026-12-28T00:00:00.000Z",
+      },
+      status: "open",
+      decision: null,
+      resolvedAt: null,
+    };
+    const shown = { thread: thread!, runs: [], items: [], requests: [open], hasOlder: false };
+    const out = stripAnsi(
+      renderTodayView(
+        { ...state, threadsById: { [thread!.id]: shown } },
+        { width: 96, noColor: true },
+      ),
+    );
+    expect(out).toContain("Run command — npm run clean");
+    expect(out).toContain("Runs in /owners/other, outside this project");
+    expect(out).toContain("Asks to run outside the sandbox");
+    expect(out).toContain("Reason given: The build is stale");
   });
 
   it("renders Threads view and Help overlay deterministically", () => {

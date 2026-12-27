@@ -1,7 +1,6 @@
 import {
   needsDeliberateApproval,
   previewDiff,
-  runsOutside,
   type RequestOption,
   type RequestState,
   type RuntimeRequest,
@@ -9,6 +8,7 @@ import {
 
 import { cleanText, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import type { AnsiStyler } from "@/ui/ansi.js";
+import { approvalFacts } from "@/ui/approvalFacts.js";
 import { band, keyHints } from "@/ui/rows.js";
 import type { Glyphs, Palette } from "@/ui/theme.js";
 import { diffLines } from "./transcript.js";
@@ -156,19 +156,11 @@ export function renderApprovalDock(request: RequestState, options: DockOptions):
   ];
 
   const folder = options.folder ?? null;
-  const isOutside = runsOutside(body, folder);
-  const warnings = [
-    ...(isOutside ? [`Runs in ${body.cwd}, outside this project`] : []),
-    ...(body.leavesSandbox === true ? ["Asks to run outside the sandbox"] : []),
-  ];
-  const facts = [
-    ...(body.cwd !== undefined && !isOutside ? [`Runs in ${body.cwd}`] : []),
-    ...(body.reason ? [`Reason given: ${body.reason}`] : []),
-  ];
-  const rowsOf = (text: string) => wrapText(cleanText(text), inner);
+  const { warnings, notes } = approvalFacts(body, folder);
+  const rowsOf = (text: string) => wrapText(text, inner);
   lines.push(
     ...warnings.flatMap(rowsOf).map((line) => styler.fgHex(palette.warn, line)),
-    ...facts.flatMap(rowsOf).map((line) => styler.fgHex(palette.text, line)),
+    ...notes.flatMap(rowsOf).map((line) => styler.fgHex(palette.text, line)),
   );
 
   const detail = cleanText(body.detail).trim();
