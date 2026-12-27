@@ -92,6 +92,8 @@ export interface KeyContext {
   readonly typing?: boolean;
   /** True while those words were there before the question that waits. */
   readonly isDraftMessage?: boolean;
+  /** True where no words of the owner are an answer, so a number key chooses also after some. */
+  readonly takesOnlyChoices?: boolean;
   /** How many parts the waiting question has; Tab goes between them. */
   readonly questionParts?: number;
 }
@@ -320,7 +322,11 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
 
   // A waiting request owns its keys wherever focus sits: the answer is what the thread needs.
   // Words being typed are the exception: an "a" inside a sentence must never grant a permission.
-  const typedDigit = typing && context.dockKind === "question" && /^[0-9]$/.test(keyName);
+  const typedDigit =
+    typing &&
+    context.dockKind === "question" &&
+    (isMessage || context.takesOnlyChoices !== true) &&
+    /^[0-9]$/.test(keyName);
   const sendsMessage = isMessage && (keyName === "return" || keyName === "enter");
   if (
     context.dockKind !== null &&

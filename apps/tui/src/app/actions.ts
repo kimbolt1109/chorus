@@ -882,9 +882,11 @@ export function keyContext(state: AppState): {
   draftEmpty: boolean;
   typing: boolean;
   isDraftMessage: boolean;
+  takesOnlyChoices: boolean;
   questionParts: number;
 } {
   const request = openRequest(state);
+  const parts = request?.request.kind === "question" ? request.request.questions : [];
   const draft = state.draft.text.trim();
   return {
     modal: state.modal,
@@ -896,7 +898,8 @@ export function keyContext(state: AppState): {
     draftEmpty: draft === "",
     typing: state.focus === "composer" && draft !== "",
     isDraftMessage: state.isDraftMessage,
-    questionParts: request?.request.kind === "question" ? request.request.questions.length : 0,
+    takesOnlyChoices: parts[state.questionIndex]?.allowFreeText === false,
+    questionParts: parts.length,
   };
 }
 

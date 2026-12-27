@@ -222,6 +222,41 @@ describe("choosing with the number keys", () => {
   });
 });
 
+describe("a question that takes only its choices", () => {
+  const only = (...choices: string[]) => ({ id: "env", allowFreeText: false, choices });
+
+  it("is answered with a number key, also after a stray letter", async () => {
+    const app = await openThread();
+    app.question(only("prod", "test"));
+    await app.type("p");
+    await app.press("return");
+    expect(app.toastText()).toBe("Press the number of a choice. No other answer is taken here.");
+    await app.type("2");
+    expect(app.draft()).toBe("");
+    expect(app.screen()).toContain("2) ● test");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "test" })]);
+  });
+
+  it("takes the name of a choice that has a number in it", async () => {
+    const app = await openThread();
+    app.question(only("v2", "v1"));
+    await app.type("v1");
+    expect(app.draft()).toBe("v1");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "v1" })]);
+  });
+
+  it("leaves a message in the prompt alone", async () => {
+    const app = await openThread();
+    await app.type("Also this");
+    app.question(only("prod", "test"));
+    await app.type(" in 2 places");
+    await app.press("return");
+    expect(app.sentTexts()).toEqual(["Also this in 2 places"]);
+  });
+});
+
 describe("a question with several parts", () => {
   it("keeps what is typed for a part when the owner looks at another", async () => {
     const app = await openThread();

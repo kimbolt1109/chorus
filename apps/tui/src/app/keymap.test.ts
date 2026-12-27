@@ -166,6 +166,19 @@ describe("keymap", () => {
     expect(resolveKey({ name: "return" }, writing)).toEqual({ kind: "dock", action: "submit" });
   });
 
+  it("chooses with a digit after words where a question takes only its choices", () => {
+    const writing = { dockKind: "question", typing: true, takesOnlyChoices: true } as const;
+    expect(resolveKey({ name: "3", sequence: "3" }, context(writing))).toEqual({
+      kind: "dock",
+      action: { kind: "digit", value: 3 },
+    });
+    const message = context({ ...writing, isDraftMessage: true });
+    expect(resolveKey({ name: "3", sequence: "3" }, message)).toEqual({
+      kind: "insert",
+      text: "3",
+    });
+  });
+
   it("sends a message that was there before the question, or puts it aside with Tab", () => {
     const writing = context({ dockKind: "question", typing: true, isDraftMessage: true });
     expect(resolveKey({ name: "return" }, writing)).toEqual({ kind: "send", delivery: "queue" });

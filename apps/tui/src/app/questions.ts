@@ -39,10 +39,14 @@ interface PressedNumbers {
   readonly answers: AppState["answers"];
 }
 
+function startsChoice(part: QuestionPart, typed: string): boolean {
+  const start = typed.trim().toLowerCase();
+  return part.choices.some((choice) => choice.toLowerCase().startsWith(start));
+}
+
 /** Whether what is typed after numbers makes them the start of a text and not choices. */
 function isTextAfterNumbers(part: QuestionPart, numbers: string, typed: string): boolean {
-  const text = `${numbers}${typed}`.trim().toLowerCase();
-  if (part.choices.some((choice) => choice.toLowerCase().startsWith(text))) return true;
+  if (startsChoice(part, `${numbers}${typed}`)) return true;
   // Where several can be chosen the marks are sent with the words, so a letter starts new words.
   return part.allowFreeText && !(part.multiSelect && /^\p{L}/u.test(typed));
 }
@@ -143,29 +147,39 @@ export function createQuestions(deps: {
       const open = current();
       if (open === null) return;
       const { part, answer } = open;
+      const { draft, isDraftMessage } = open.state;
+      const longer = insertText(draft, String(number));
+      // Words typed where only the choices are an answer: a name such as "v1", or a slip.
+      const isNaming = !isBlank(draft) && !isDraftMessage && !part.allowFreeText;
+      if (isNaming && startsChoice(part, longer.text)) {
+        set((previous) => ({ ...previous, draft: longer }));
+        return;
+      }
       const choice = part.choices[number - 1];
       if (choice === undefined) {
-        if (!part.allowFreeText || open.state.isDraftMessage) return;
+        if (!part.allowFreeText || isDraftMessage) return;
         if (goOnFromNumbers(String(number))) return;
-        set((previous) => ({ ...previous, draft: insertText(previous.draft, String(number)) }));
+        set((previous) => ({ ...previous, draft: longer }));
         return;
       }
       const others = answer.picks.filter((pick) => pick !== choice);
       const isMarked = others.length < answer.picks.length;
       const picks = !part.multiSelect ? [choice] : isMarked ? others : [...others, choice];
       const answers = { ...open.state.answers, [part.id]: { ...answer, picks } };
-      const { draft } = open.state;
-      if (!isBlank(draft)) {
-        set((previous) => ({ ...previous, answers }));
-        return;
+      if (isBlank(draft)) {
+        const numbers = numbersBefore(open.state);
+        pressed = {
+          typed: `${numbers?.typed ?? ""}${draft.text}${number}`,
+          before: numbers?.before ?? answer.picks,
+          answers,
+        };
       }
-      const numbers = numbersBefore(open.state);
-      pressed = {
-        typed: `${numbers?.typed ?? ""}${draft.text}${number}`,
-        before: numbers?.before ?? answer.picks,
+      const isEmptied = isBlank(draft) || isNaming;
+      set((previous) => ({
+        ...previous,
         answers,
-      };
-      set((previous) => ({ ...previous, answers, draft: setText(draft, "") }));
+        draft: isEmptied ? setText(draft, "") : draft,
+      }));
     },
 
     async submit() {
