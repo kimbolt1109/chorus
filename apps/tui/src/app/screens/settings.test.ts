@@ -1,3 +1,4 @@
+import type { Device } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { CLAUDE, heldAnswer, openWorkbench, type WorkbenchRig } from "@/app/workbench.fixtures.js";
@@ -13,10 +14,21 @@ const preferences = {
   remote: { enabled: false, host: "127.0.0.1", port: 4317 },
 };
 
-/** The settings section of a server that answers these methods besides the usual ones. */
+/**
+ * The settings section of a server that answers these methods besides the usual ones. A function
+ * is asked each time.
+ */
 async function openSettings(answers: Record<string, unknown> = {}) {
   const app = await openWorkbench({
-    answer: (method) => ({ ...ANSWERS, "preferences.get": preferences, ...answers })[method],
+    answer: (method, params) => {
+      const all: Record<string, unknown> = {
+        ...ANSWERS,
+        "preferences.get": preferences,
+        ...answers,
+      };
+      const answer = all[method];
+      return typeof answer === "function" ? answer(params) : answer;
+    },
   });
   await app.type("/settings");
   await app.press("return");
@@ -28,6 +40,27 @@ async function openSettings(answers: Record<string, unknown> = {}) {
 async function goTo(app: WorkbenchRig, words: string) {
   for (let step = 0; step < 60 && !app.screen().includes(words); step += 1) await app.press("down");
   expect(app.screen()).toContain(words);
+}
+
+/** Presses a key without waiting for what it started. */
+async function tap(app: WorkbenchRig, name: string, sequence?: string) {
+  void app.tap(name, sequence === undefined ? {} : { sequence });
+  await app.settle();
+}
+
+/** Looking up the tools starts their programs, which takes longer than a key press, or fails. */
+const LATER_LOOKUPS = [
+  { name: "take long", lookUp: () => new Promise(() => {}) },
+  { name: "fail", lookUp: () => Promise.reject(new Error("No answer from claude")) },
+];
+
+/** `backends.list` of a server that looks its tools up at once only the first time. */
+function onceQuick(lookUp: () => Promise<unknown>) {
+  let lookups = 0;
+  return () => {
+    lookups += 1;
+    return lookups === 1 ? { clis: [] } : lookUp();
+  };
 }
 
 describe("the providers in the settings", () => {
@@ -74,6 +107,46 @@ describe("a preference", () => {
     expect(app.sent("preferences.update")).toEqual([{ patch: { [row.key]: row.next } }]);
     expect(app.toastText()).toBe(`${row.label}: ${String(row.next)}.`);
   });
+
+  /** A server that keeps what it is told, with `announcements` selected. */
+  async function kept(lookUp: () => Promise<unknown>) {
+    const stored: Record<string, unknown> = { ...preferences, announcements: "status" };
+    const app = await openSettings({
+      "backends.list": onceQuick(lookUp),
+      "preferences.get": () => ({ ...stored }),
+      "preferences.update": ({ patch }: { patch: object }) => ({ ...Object.assign(stored, patch) }),
+    });
+    await goTo(app, "› announcements");
+    return { app, stored };
+  }
+
+  it.each(LATER_LOOKUPS)(
+    "goes on with each Enter while the lookups of the tools $name",
+    async ({ lookUp }) => {
+      const { app, stored } = await kept(lookUp);
+      for (const next of ["status_and_messages", "everything", "status"]) {
+        await tap(app, "return");
+        expect(app.toastText()).toBe(`announcements: ${next}.`);
+        expect(app.screen()).toContain(`Currently ${next}.`);
+      }
+      expect(app.sent("preferences.update")).toHaveLength(3);
+
+      stored.announcements = "everything";
+      await tap(app, "return");
+      expect(app.toastText()).toBe("announcements is everything now. Enter changes it.");
+      expect(app.screen()).toContain("Currently everything.");
+    },
+  );
+
+  it("stays as it was changed while the section was loaded again", async () => {
+    const tools = heldAnswer<object>();
+    const { app } = await kept(() => tools.promise);
+    await tap(app, "r", "r");
+    await tap(app, "return");
+    tools.give({ clis: [] });
+    await app.settle();
+    expect(app.screen()).toContain("Currently status_and_messages.");
+  });
 });
 
 describe("what a device may do", () => {
@@ -117,6 +190,31 @@ describe("what a device may do", () => {
     expect(app.screen()).toContain("0 paired");
     expect(app.toastText()).toBe("Pixel is not paired any more.");
   });
+
+  it.each(LATER_LOOKUPS)(
+    "goes on with each press while the lookups of the tools $name",
+    async ({ lookUp }) => {
+      let isAllowed = true;
+      const app = await openSettings({
+        "backends.list": onceQuick(lookUp),
+        "devices.list": () => [phone(isAllowed)],
+        "devices.updatePermissions": ({ permissions }: Pick<Device, "permissions">) => {
+          isAllowed = permissions.filesystemWrite;
+          return phone(isAllowed);
+        },
+      });
+      await goTo(app, "› Pixel");
+      for (const next of [false, true]) {
+        await tap(app, "w", "w");
+        expect(isAllowed).toBe(next);
+        expect(app.screen()).toContain(`Can edit files: ${next ? "yes" : "no"}`);
+      }
+      isAllowed = false;
+      await tap(app, "w", "w");
+      expect(app.toastText()).toBe("Pixel cannot edit files now. Press w to change it.");
+      expect(app.screen()).toContain("Can edit files: no");
+    },
+  );
 });
 
 describe("what the server is asked for and shown in a dialog", () => {

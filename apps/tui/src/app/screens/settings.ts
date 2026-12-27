@@ -12,8 +12,9 @@ import type { Screen, ScreenHost } from "./types.js";
 interface SettingsData {
   readonly providers: readonly ProviderEntry[];
   readonly backends: readonly BackendCliOverview[];
-  readonly preferences: Preferences;
-  readonly devices: readonly Device[];
+  /** These two are replaced after a change: loading all again waits for programs that start. */
+  preferences: Preferences;
+  devices: readonly Device[];
 }
 
 function backendRows(backends: readonly BackendCliOverview[]): PanelRow[] {
@@ -136,25 +137,29 @@ function detail(data: SettingsData, rowId: string | null): string[] {
   return [];
 }
 
-/** Gives or takes the right the list shows, unless that was changed elsewhere since. */
-async function toggleFileWrites(host: ScreenHost, shown: Device): Promise<void> {
+/**
+ * Gives or takes the right the list shows, unless that was changed elsewhere since. Answers with
+ * the devices as they are then.
+ */
+async function toggleFileWrites(host: ScreenHost, shown: Device): Promise<readonly Device[]> {
   const devices = await host.client.request("devices.list", {});
   const device = devices.find(({ id }) => id === shown.id);
   if (device === undefined) {
     host.toast("info", `${shown.name} is not paired any more.`);
-    return;
+    return devices;
   }
   const { filesystemWrite: mayWrite } = device.permissions;
   if (mayWrite !== shown.permissions.filesystemWrite) {
     const can = mayWrite ? "can" : "cannot";
     host.toast("info", `${device.name} ${can} edit files now. Press w to change it.`);
-    return;
+    return devices;
   }
-  await host.client.request("devices.updatePermissions", {
+  const changed = await host.client.request("devices.updatePermissions", {
     deviceId: device.id,
     permissions: { filesystemWrite: !mayWrite },
   });
   host.toast("success", `${device.name} can ${mayWrite ? "no longer" : "now"} edit files.`);
+  return devices.map((each) => (each.id === changed.id ? changed : each));
 }
 
 export function createSettingsScreen(host: ScreenHost): Screen {
@@ -162,8 +167,9 @@ export function createSettingsScreen(host: ScreenHost): Screen {
   const maintenance = createMaintenance(host, dialogs);
 
   async function load(): Promise<SettingsData> {
-    const [backends, preferences, devices] = await Promise.all([
-      host.client.request("backends.list", {}),
+    const backends = await host.client.request("backends.list", {});
+    // Read last, so that a change made while the backends were looked up is among them.
+    const [preferences, devices] = await Promise.all([
       host.client.request("preferences.get", {}),
       host.client.request("devices.list", {}),
     ]);
@@ -428,8 +434,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         async run(screenHost, data, rowId) {
           const device = data.devices.find((candidate) => `d:${candidate.id}` === rowId);
           if (device === undefined) return;
-          await toggleFileWrites(screenHost, device);
-          return "refresh";
+          data.devices = await toggleFileWrites(screenHost, device);
         },
       },
       {
@@ -450,8 +455,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       if (rowId.startsWith("pref:")) {
         const item = PREF_ITEMS.find((candidate) => `pref:${String(candidate.key)}` === rowId);
         if (item === undefined) return false;
-        await changePreference(screenHost, item, data.preferences);
-        return "refresh";
+        data.preferences = await changePreference(screenHost, item, data.preferences);
+        return true;
       }
       return maintenance.open(rowId);
     },

@@ -48,20 +48,23 @@ export function nextPreferenceValue(item: PrefItem, current: unknown): string | 
 }
 
 /**
- * Writes the value after the one the owner looks at. When it was changed elsewhere since, nothing
- * is written: they have not seen yet what they would change.
+ * Writes the value after the one the owner looks at, and answers with the preferences as they are
+ * then. When it was changed elsewhere since, nothing is written: they have not seen yet what they
+ * would change.
  */
 export async function changePreference(
   host: Pick<ScreenHost, "client" | "toast">,
   item: PrefItem,
   shown: Preferences,
-): Promise<void> {
-  const { [item.key]: current } = await host.client.request("preferences.get", {});
+): Promise<Preferences> {
+  const preferences = await host.client.request("preferences.get", {});
+  const current = preferences[item.key];
   if (current !== shown[item.key]) {
     host.toast("info", `${item.label} is ${String(current)} now. Enter changes it.`);
-    return;
+    return preferences;
   }
   const next = nextPreferenceValue(item, current);
-  await host.client.request("preferences.update", { patch: { [item.key]: next } });
+  const changed = await host.client.request("preferences.update", { patch: { [item.key]: next } });
   host.toast("success", `${item.label}: ${String(next)}.`);
+  return changed;
 }
