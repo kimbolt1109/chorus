@@ -19,6 +19,7 @@ import { attemptRecord, GROUP, planInput, sideRecord } from "./experiment.fixtur
 import { ExperimentPlanSchema, orderPairs } from "./experimentPlan.js";
 import {
   finishedOutcomes,
+  isAgentDone,
   isOutOfQuota,
   isTeamStuck,
   nextPair,
@@ -164,6 +165,30 @@ describe("a side that opened the answer", () => {
     expect(finishedOutcomes([attempt(1, { team: opened, one: noted })])).toEqual([
       { team: false, one: true },
     ]);
+  });
+});
+
+describe("one agent that has nothing more to do", () => {
+  const done = {
+    status: "idle" as const,
+    runs: [{ status: "completed" as const }],
+    items: [{ type: "subagent" as const, status: "completed" as const }],
+  };
+
+  it("has ended every turn that was asked of it", () => {
+    expect(isAgentDone(done, 1)).toBe(true);
+    expect(isAgentDone(done, 2)).toBe(false);
+    expect(isAgentDone({ ...done, status: "running" }, 1)).toBe(false);
+    for (const status of ["queued", "running", "waiting"] as const) {
+      expect(isAgentDone({ ...done, runs: [...done.runs, { status }] }, 1)).toBe(false);
+    }
+  });
+
+  it("has no agent of its own still at work after its turn", () => {
+    const items = [...done.items, { type: "subagent" as const, status: "running" as const }];
+    expect(isAgentDone({ ...done, items }, 1)).toBe(false);
+    const other = { type: "command" as const, status: "running" as const };
+    expect(isAgentDone({ ...done, items: [other] }, 1)).toBe(true);
   });
 });
 

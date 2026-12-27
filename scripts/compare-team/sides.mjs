@@ -12,9 +12,7 @@ import { itemsOfThread, startUriel } from "./uriel-app.mjs";
 const STUCK_MS = 5_000;
 const STOP_MS = 20_000;
 const TEAM_ENDS = new Set(["completed", "failed", "cancelled", "awaiting_final_approval"]);
-const RUN_ENDS = new Set(["completed", "failed", "interrupted"]);
 const THREAD_BUSY = new Set(["starting", "running"]);
-const ITEM_BUSY = new Set(["pending", "running"]);
 const CLOSED_TASKS = new Set(["merged", "skipped"]);
 const NO_ERROR = { outsideError: null, quotaSpent: false };
 /** Team agents are told the same; the check can only count work that somebody finished. */
@@ -237,18 +235,12 @@ async function waitForTurn(context, threadId, turns) {
   let thread = null;
   const runs = new Map();
   const items = new Map();
-  const isQuiet = () => {
-    const all = [...runs.values()];
-    const hasAgentAtWork = [...items.values()].some(
-      (item) => item.type === "subagent" && ITEM_BUSY.has(item.status),
+  const isQuiet = () =>
+    thread !== null &&
+    core.isAgentDone(
+      { status: thread.status, runs: [...runs.values()], items: [...items.values()] },
+      turns,
     );
-    return (
-      all.length >= turns &&
-      all.every(({ status }) => RUN_ENDS.has(status)) &&
-      !THREAD_BUSY.has(thread.status) &&
-      !hasAgentAtWork
-    );
-  };
   const reason = await waitFor(context, { kind: "thread", threadId }, (frame, state) => {
     if (frame?.t === "snap") {
       thread = frame.data.thread;

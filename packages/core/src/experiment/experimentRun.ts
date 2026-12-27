@@ -3,10 +3,11 @@ import { z } from "zod";
 import { ValidationError } from "../errors.js";
 import { compileGroup, type Group } from "../orchestration/groups.js";
 import type { ModelRef } from "../provider/models.js";
-import type { Failure } from "../provider/turnItems.js";
+import type { Failure, ItemStatus, TurnItem } from "../provider/turnItems.js";
 import type { ProviderEntry } from "../sync/streams.js";
 import { isSameModelRef } from "../team/scheduling/modelRefs.js";
 import type { TeamTask, TeamTaskStatus } from "../team/teamModel.js";
+import type { RunStatus, ThreadStatus } from "../thread/threadModel.js";
 import type { PlannedPair } from "./experimentPlan.js";
 import type { PairOutcome } from "./pairedDecision.js";
 import { AuditFindingSchema } from "./transcriptAudit.js";
@@ -186,6 +187,30 @@ export function isTeamStuck(tasks: readonly TeamTask[]): boolean {
     AT_WORK.has(task.status) ||
     (task.status === "pending" && task.planned.dependsOn.every((id) => merged.has(id)));
   return tasks.some((task) => task.status === "escalated") && !tasks.some(canGoOn);
+}
+
+const THREAD_AT_WORK: ReadonlySet<ThreadStatus> = new Set(["starting", "running"]);
+const RUN_ENDED: ReadonlySet<RunStatus> = new Set(["completed", "failed", "interrupted"]);
+const ITEM_AT_WORK: ReadonlySet<ItemStatus> = new Set(["pending", "running"]);
+
+/**
+ * Whether one agent has done its `turns` turns and has nothing going on. An agent of its own may
+ * outlive the turn that started it, and wakes it up again when it is done.
+ */
+export function isAgentDone(
+  thread: {
+    readonly status: ThreadStatus;
+    readonly runs: readonly { readonly status: RunStatus }[];
+    readonly items: readonly Pick<TurnItem, "type" | "status">[];
+  },
+  turns: number,
+): boolean {
+  return (
+    !THREAD_AT_WORK.has(thread.status) &&
+    thread.runs.length >= turns &&
+    thread.runs.every(({ status }) => RUN_ENDED.has(status)) &&
+    !thread.items.some(({ type, status }) => type === "subagent" && ITEM_AT_WORK.has(status))
+  );
 }
 
 /** Every model the group's team may start, the lead first. */
