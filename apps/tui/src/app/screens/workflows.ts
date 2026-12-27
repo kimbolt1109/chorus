@@ -1,4 +1,9 @@
-import type { AutomationSnapshot, WorkflowDefinition, WorkflowRun } from "@chorus/core";
+import type {
+  AutomationSnapshot,
+  HumanQuestion,
+  WorkflowDefinition,
+  WorkflowRun,
+} from "@chorus/core";
 
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
@@ -53,8 +58,34 @@ function runDetail(run: WorkflowRun): string[] {
 }
 
 export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore): Screen {
-  let selectedId: string | null = null;
-  const dialogs = createDialogs(host);
+  const dialogs = createDialogs(host, "workflows");
+
+  function askForAnswer(question: HumanQuestion): void {
+    dialogs.ask({
+      title: "Answer",
+      command: "answer",
+      about: question.id,
+      label: "Your answer",
+      ...(question.requireReason
+        ? {
+            fields: [
+              { key: "answer", label: "Answer", kind: "text" },
+              { key: "reason", label: "Reason", kind: "text", hint: "this question needs one" },
+            ],
+          }
+        : {}),
+      refusal: "Not answered",
+      later: "Answer not sent, press Enter on that question to try again",
+      async send({ text, values }) {
+        await host.client.request("humanQueue.answer", {
+          questionId: question.id,
+          answer: values.answer ?? text,
+          ...(values.reason === undefined ? {} : { reason: values.reason }),
+        });
+        host.toast("success", "Answer sent.");
+      },
+    });
+  }
 
   const spec: ListScreenSpec<WorkflowData> = {
     id: "workflows",
@@ -116,10 +147,6 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
       ];
     },
 
-    onSelect(_host, _data, rowId) {
-      selectedId = rowId;
-    },
-
     detail(_host, data, rowId) {
       const snapshot = data.snapshot;
       if (snapshot === null) return ["Loading the automation state…"];
@@ -151,8 +178,9 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
         async run(screenHost, data, rowId) {
           const snapshot = data.snapshot;
           if (snapshot === null || rowId === null) return;
-          if (rowId.startsWith("q:")) {
-            screenHost.prompt("Answer", "Your answer", "answer");
+          const question = snapshot.questions.find(({ id }) => rowId === `q:${id}`);
+          if (question !== undefined) {
+            askForAnswer(question);
             return;
           }
           if (rowId.startsWith("run:")) {
@@ -265,22 +293,8 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
       store.ensure();
       await screen.enter();
     },
-    async submit(command, value) {
-      if (await dialogs.submit(command)) return;
-      if (command !== "answer") return;
-      const snapshot = store.snapshot();
-      const question = snapshot?.questions.find(
-        (candidate) => candidate.id === selectedId?.slice(2),
-      );
-      if (question === undefined) {
-        host.toast("info", "Select an open question first.");
-        return;
-      }
-      await host.client.request("humanQueue.answer", {
-        questionId: question.id,
-        answer: value,
-      });
-      host.toast("success", "Answer sent.");
+    async submit(command, value, values) {
+      await dialogs.submit(command, value, values);
     },
   };
 }

@@ -1,5 +1,6 @@
 import type { PullRequestDetail, PullRequestSummary } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -217,25 +218,13 @@ interface PrTarget {
   readonly number: number;
 }
 
-interface PrComment {
-  readonly target: PrTarget;
-  readonly text: string;
-  /** What the dialog says above the text: why the server refused it, if it did. */
-  readonly label: string;
-}
-
 function itemFor(data: PrData, rowId: string | null): PullRequestSummary | undefined {
   return data.items.find(({ number }) => String(number) === rowId);
 }
 
 export function createPullRequestsScreen(host: ScreenHost): Screen {
   let selectedNumber: number | null = null;
-  /** What the merge dialog asked about: the selection can move while it is open. */
-  let merging: PrTarget | null = null;
-  /** What the comment dialog opened with: the selection can move before the server has answered. */
-  let commenting: PrComment | null = null;
-  /** The comments that were refused, oldest first, until each is sent again. */
-  let refused: readonly PrComment[] = [];
+  const dialogs = createDialogs(host, "pullRequests");
 
   function scope(): { projectId: string | null; threadId?: string } {
     const thread = host.state().thread?.thread;
@@ -248,35 +237,13 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
     return { projectId: host.state().shell.projects[0]?.id ?? null };
   }
 
-  function askForComment(comment: PrComment): void {
-    commenting = comment;
-    const title = `Comment on pull request #${comment.target.number}`;
-    host.prompt(title, comment.label, "comment", comment.text);
+  /** The pull request as it is asked about, wherever the selection is when the answer comes. */
+  function targetFor(number: number): PrTarget {
+    return { ...scope(), number };
   }
 
-  function refusedOn({ projectId, number }: PrTarget): PrComment | undefined {
-    return refused.find(({ target }) => target.projectId === projectId && target.number === number);
-  }
-
-  async function postComment(opened: PrComment, text: string): Promise<void> {
-    const { target } = opened;
-    refused = refused.filter((comment) => comment !== opened);
-    try {
-      await host.client.request("git.commentPullRequest", { ...target, body: text });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const comment = { target, text, label: `Not posted: ${reason}` };
-      refused = [...refused, comment];
-      const { screen, modal } = host.state();
-      if (screen === "pullRequests" && modal === null) {
-        askForComment(comment);
-      } else {
-        const notPosted = `Comment on #${target.number} not posted, press c on it to try again`;
-        host.toast("danger", `${notPosted}: ${reason}`);
-      }
-      return;
-    }
-    host.toast("success", "Comment posted.");
+  function about({ projectId, number }: PrTarget): string {
+    return `${projectId ?? ""}#${number}`;
   }
 
   const spec: ListScreenSpec<PrData> = {
@@ -376,8 +343,19 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
         label: "Comment",
         async run() {
           if (selectedNumber === null) return;
-          const target = { ...scope(), number: selectedNumber };
-          askForComment(refusedOn(target) ?? { target, text: "", label: "Your comment" });
+          const target = targetFor(selectedNumber);
+          dialogs.ask({
+            title: `Comment on pull request #${target.number}`,
+            command: "comment",
+            about: about(target),
+            label: "Your comment",
+            refusal: "Not posted",
+            later: `Comment on #${target.number} not posted, press c on it to try again`,
+            async send({ text }) {
+              await host.client.request("git.commentPullRequest", { ...target, body: text });
+              host.toast("success", "Comment posted.");
+            },
+          });
         },
       },
       {
@@ -385,10 +363,12 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
         label: "Merge",
         async run(screenHost) {
           if (selectedNumber === null) return;
-          merging = { ...scope(), number: selectedNumber };
-          screenHost.form(
-            `Merge pull request #${selectedNumber}`,
-            [
+          const target = targetFor(selectedNumber);
+          dialogs.ask({
+            title: `Merge pull request #${target.number}`,
+            command: "merge",
+            about: about(target),
+            fields: [
               {
                 key: "method",
                 label: "Method",
@@ -397,8 +377,14 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
                 value: "squash",
               },
             ],
-            "merge",
-          );
+            refusal: "Not merged",
+            later: `#${target.number} not merged, press m on it to try again`,
+            async send({ values }) {
+              const method = (values.method ?? "squash") as "merge" | "squash" | "rebase";
+              await screenHost.client.request("git.mergePullRequest", { ...target, method });
+              screenHost.toast("success", `Merged #${target.number} (${method}).`);
+            },
+          });
         },
       },
       {
@@ -438,13 +424,7 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (command === "comment" && commenting !== null) await postComment(commenting, value);
-      if (command === "merge" && merging !== null) {
-        const target = merging;
-        const method = (values?.method ?? "squash") as "merge" | "squash" | "rebase";
-        await host.client.request("git.mergePullRequest", { ...target, method });
-        host.toast("success", `Merged #${target.number} (${method}).`);
-      }
+      await dialogs.submit(command, value, values);
     },
   };
 }

@@ -33,10 +33,9 @@ function checkNote(task: TeamTask): string {
  * selected run.
  */
 export function createTeamsScreen(host: ScreenHost): Screen {
-  let selectedRunId: string | null = null;
   let snapshot: TeamSnapshot | null = null;
   let unsubscribe: (() => void) | null = null;
-  const dialogs = createDialogs(host);
+  const dialogs = createDialogs(host, "teams");
 
   function unfollow(): void {
     unsubscribe?.();
@@ -158,7 +157,6 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     detail,
 
     onSelect(_screenHost, _data, runId) {
-      selectedRunId = runId;
       unfollow();
       if (runId !== null) follow(runId);
     },
@@ -191,8 +189,24 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "x",
         label: "Reject the plan",
-        async run(screenHost) {
-          screenHost.prompt("Reject the plan", "What should the conductor change?", "reject");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          dialogs.ask({
+            title: "Reject the plan",
+            command: "reject",
+            about: run.id,
+            label: "What should the conductor change?",
+            refusal: "Not rejected",
+            later: "Plan not rejected, press x on that run to try again",
+            async send({ text }) {
+              await screenHost.client.request("teams.rejectPlan", {
+                runId: run.id,
+                feedback: text,
+              });
+              screenHost.toast("success", "Plan rejected with feedback.");
+            },
+          });
         },
       },
       {
@@ -205,9 +219,11 @@ export function createTeamsScreen(host: ScreenHost): Screen {
             screenHost.toast("info", "This run is not waiting for final approval.");
             return;
           }
-          screenHost.form(
-            "Finish the run",
-            [
+          dialogs.ask({
+            title: "Finish the run",
+            command: "finish",
+            about: run.id,
+            fields: [
               {
                 key: "action",
                 label: "How",
@@ -217,29 +233,83 @@ export function createTeamsScreen(host: ScreenHost): Screen {
                 hint: "merge into the base branch, open a pull request, or keep the branch",
               },
             ],
-            "finish",
-          );
+            refusal: "Not finished",
+            later: "Run not finished, press f on it to try again",
+            async send({ values }) {
+              const action = (values.action ?? "merge") as "merge" | "pull_request" | "keep_branch";
+              const { commit } = await screenHost.client.request("teams.finish", {
+                runId: run.id,
+                action,
+              });
+              screenHost.toast(
+                "success",
+                commit === null ? `Finished (${action}).` : `Finished: ${commit.slice(0, 8)}`,
+              );
+            },
+          });
         },
       },
       {
         key: "b",
         label: "Send the run back with feedback",
-        async run(screenHost) {
-          screenHost.prompt("Send back", "What should the team change?", "feedback");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          dialogs.ask({
+            title: "Send back",
+            command: "feedback",
+            about: run.id,
+            label: "What should the team change?",
+            refusal: "Not sent back",
+            later: "Run not sent back, press b on it to try again",
+            async send({ text }) {
+              await screenHost.client.request("teams.feedback", { runId: run.id, text });
+              screenHost.toast("success", "Feedback sent.");
+            },
+          });
         },
       },
       {
         key: "p",
         label: "Post to the team board",
-        async run(screenHost) {
-          screenHost.prompt("Post to the board", "Message to the whole team", "post");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          dialogs.ask({
+            title: "Post to the board",
+            command: "post",
+            about: run.id,
+            label: "Message to the whole team",
+            refusal: "Not posted",
+            later: "Message not posted, press p on that run to try again",
+            async send({ text }) {
+              await screenHost.client.request("teams.post", { runId: run.id, to: "all", text });
+              screenHost.toast("success", "Posted to the board.");
+            },
+          });
         },
       },
       {
         key: "s",
         label: "Skip a task",
-        async run(screenHost) {
-          screenHost.prompt("Skip a task", "Task id (shown in the web board)", "skip");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          const tasks = snapshot?.tasks ?? [];
+          dialogs.ask({
+            title: "Skip a task",
+            command: "skip",
+            about: run.id,
+            label: "Task id (shown in the web board)",
+            refusal: "Not skipped",
+            later: "Task not skipped, press s on that run to try again",
+            async send({ text }) {
+              const task = tasks.find(({ id }) => id === text.trim());
+              if (task === undefined) throw new Error("No task with that id.");
+              await screenHost.client.request("teams.skipTask", { runId: run.id, taskId: task.id });
+              screenHost.toast("success", "Task skipped.");
+            },
+          });
         },
       },
       {
@@ -295,39 +365,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (await dialogs.submit(command)) return;
-      const run = runWith({ runs: host.state().shell.teamRuns }, selectedRunId);
-      if (run === null) {
-        host.toast("info", "Select a run first.");
-        return;
-      }
-      if (command === "reject") {
-        await host.client.request("teams.rejectPlan", { runId: run.id, feedback: value });
-        host.toast("success", "Plan rejected with feedback.");
-      } else if (command === "feedback") {
-        await host.client.request("teams.feedback", { runId: run.id, text: value });
-        host.toast("success", "Feedback sent.");
-      } else if (command === "post") {
-        await host.client.request("teams.post", { runId: run.id, to: "all", text: value });
-        host.toast("success", "Posted to the board.");
-      } else if (command === "skip") {
-        const task = snapshot?.tasks.find((candidate) => candidate.id === value);
-        if (task === undefined) {
-          host.toast("danger", "No task with that id.");
-          return;
-        }
-        await host.client.request("teams.skipTask", { runId: run.id, taskId: task.id });
-        host.toast("success", "Task skipped.");
-      } else if (command === "finish") {
-        const action = (values?.action ?? "merge") as "merge" | "pull_request" | "keep_branch";
-        const result = await host.client.request("teams.finish", { runId: run.id, action });
-        host.toast(
-          "success",
-          result.commit === null
-            ? `Finished (${action}).`
-            : `Finished: ${result.commit.slice(0, 8)}`,
-        );
-      }
+      await dialogs.submit(command, value, values);
     },
     leave() {
       screen.leave();

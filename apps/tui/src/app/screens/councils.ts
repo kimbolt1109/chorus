@@ -67,7 +67,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
   let selectedId: string | null = null;
   let pages = 1;
   const opened = new Map<string, OpenedCouncil>();
-  const dialogs = createDialogs(host);
+  const dialogs = createDialogs(host, "councils");
 
   async function open(councilId: string): Promise<void> {
     try {
@@ -156,9 +156,11 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
         key: "n",
         label: "New council",
         async run(screenHost) {
-          screenHost.form(
-            "New council",
-            [
+          dialogs.ask({
+            title: "New council",
+            command: "start",
+            about: "new",
+            fields: [
               {
                 key: "question",
                 label: "Question",
@@ -174,15 +176,40 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
                 hint: "quick poll · council · debate · fugu",
               },
             ],
-            "start",
-          );
+            refusal: "Not started",
+            later: "Council not started, press n to try again",
+            async send({ values }) {
+              const question = values.question?.trim() ?? "";
+              if (question === "") throw new Error("A council needs a question.");
+              const format = (values.format ?? "council") as Council["format"];
+              await screenHost.client.request("councils.start", { question, format });
+              screenHost.toast("success", "Council started.");
+              await screen.reload();
+            },
+          });
         },
       },
       {
         key: "f",
         label: "Follow-up round",
-        async run(screenHost) {
-          screenHost.prompt("Follow-up", "Ask the same voices another question", "followUp");
+        async run(screenHost, _data, councilId) {
+          if (councilId === null) {
+            screenHost.toast("info", "Select a council first.");
+            return;
+          }
+          dialogs.ask({
+            title: "Follow-up",
+            command: "followUp",
+            about: councilId,
+            label: "Ask the same voices another question",
+            refusal: "Not sent",
+            later: "Follow-up not sent, press f on that council to try again",
+            async send({ text }) {
+              await screenHost.client.request("councils.followUp", { councilId, question: text });
+              screenHost.toast("success", "Follow-up sent.");
+              await screen.reload();
+            },
+          });
         },
       },
       {
@@ -211,28 +238,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (await dialogs.submit(command)) return;
-      if (command === "start") {
-        const question = values?.question?.trim() ?? value.trim();
-        if (question === "") {
-          host.toast("danger", "A council needs a question.");
-          return;
-        }
-        const format = (values?.format ?? "council") as
-          "quick_poll" | "council" | "debate" | "fugu";
-        await host.client.request("councils.start", { question, format });
-        host.toast("success", "Council started.");
-        return;
-      }
-      const current = selectedId;
-      if (current === null) {
-        host.toast("info", "Select a council first.");
-        return;
-      }
-      if (command === "followUp") {
-        await host.client.request("councils.followUp", { councilId: current, question: value });
-        host.toast("success", "Follow-up sent.");
-      }
+      await dialogs.submit(command, value, values);
     },
   };
 }

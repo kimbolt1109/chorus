@@ -1,4 +1,4 @@
-import type { ScreenHost } from "./types.js";
+import type { FormFieldSpec, ScreenHost, ScreenId } from "./types.js";
 
 /** An Enter this soon after the dialog appeared was meant for what was there before. */
 const GRACE_MS = 500;
@@ -14,36 +14,138 @@ export interface Confirmation {
   run(): Promise<void>;
 }
 
+export interface Answer {
+  readonly text: string;
+  /** What a form holds, by the key of its fields. */
+  readonly values: Readonly<Record<string, string>>;
+}
+
+export interface Question {
+  readonly title: string;
+  readonly command: string;
+  /** What it is about, such as one run: a refused answer is offered there again. */
+  readonly about: string;
+  /** Above the line to type in. */
+  readonly label?: string;
+  /** Asks with a form and not with one line. */
+  readonly fields?: readonly FormFieldSpec[];
+  /** Said before the reason of a refusal: "Not posted". */
+  readonly refusal: string;
+  /** Says where a refused answer is found again when it cannot be shown at once. */
+  readonly later: string;
+  /** Sends the answer for what was asked about. Throws when it is refused. */
+  send(answer: Answer): Promise<void>;
+}
+
 export interface Dialogs {
   /** Asks before something that cannot be taken back. */
   confirm(question: Confirmation): void;
-  /** Takes the answer of an open question. False when it was not one of these. */
-  submit(command: string): Promise<boolean>;
+  /** Asks for words or choices, starting with those that were refused here before. */
+  ask(question: Question): void;
+  /** Takes the answer of an open dialog. False when it was not one of these. */
+  submit(
+    command: string,
+    value: string,
+    values?: Readonly<Record<string, string>>,
+  ): Promise<boolean>;
 }
 
-/** The questions a section asks, each with what its answer is for. */
-export function createDialogs(host: Pick<ScreenHost, "openModal" | "now">): Dialogs {
-  let asked: { readonly question: Confirmation; readonly at: number } | null = null;
+/** An answer the server refused, kept until it is sent again. */
+interface Refused {
+  readonly question: Question;
+  readonly answer: Answer;
+  readonly reason: string;
+}
 
-  function show({ title, body, label, command }: Confirmation): void {
+function hasWords({ fields }: Question, { text, values }: Answer): boolean {
+  if (fields === undefined) return text.trim() !== "";
+  return fields.some(({ key, kind }) => kind === "text" && (values[key] ?? "").trim() !== "");
+}
+
+/** The dialogs of one section, each with what its answer is for. */
+export function createDialogs(
+  host: Pick<ScreenHost, "openModal" | "now" | "prompt" | "form" | "toast" | "state">,
+  section: ScreenId,
+): Dialogs {
+  let confirming: { readonly question: Confirmation; readonly at: number } | null = null;
+  let asked: { readonly question: Question; readonly refused: Refused | null } | null = null;
+  /** Oldest first. */
+  let refusals: readonly Refused[] = [];
+
+  function showConfirmation({ title, body, label, command }: Confirmation): void {
     host.openModal({ kind: "confirm", title, body, label, command, argument: null });
+  }
+
+  function show(question: Question, refused: Refused | null): void {
+    asked = { question, refused };
+    const { title, command, fields, label = "" } = question;
+    if (fields === undefined) {
+      const why = refused === null ? label : `${question.refusal}: ${refused.reason}`;
+      host.prompt(title, why, command, refused?.answer.text ?? "");
+      return;
+    }
+    const values = refused?.answer.values ?? {};
+    host.form(
+      title,
+      fields.map((field) => ({ ...field, value: values[field.key] ?? field.value ?? "" })),
+      command,
+    );
+  }
+
+  async function send(
+    { question, refused }: NonNullable<typeof asked>,
+    answer: Answer,
+  ): Promise<void> {
+    refusals = refusals.filter((kept) => kept !== refused);
+    const isWritten = hasWords(question, answer);
+    if (!isWritten && question.fields === undefined) return;
+    try {
+      await question.send(answer);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (!isWritten) {
+        host.toast("danger", reason);
+        return;
+      }
+      const kept = { question, answer, reason };
+      refusals = [...refusals, kept];
+      const { screen, modal } = host.state();
+      if (screen !== section || modal !== null) {
+        host.toast("danger", `${question.later}: ${reason}`);
+        return;
+      }
+      if (question.fields !== undefined) host.toast("danger", `${question.refusal}: ${reason}`);
+      show(question, kept);
+    }
   }
 
   return {
     confirm(question) {
-      asked = { question, at: host.now() };
-      show(question);
+      confirming = { question, at: host.now() };
+      showConfirmation(question);
     },
 
-    async submit(command) {
-      if (asked === null || asked.question.command !== command) return false;
-      const { question, at } = asked;
-      if (host.now() - at < GRACE_MS) {
-        show(question);
+    ask(question) {
+      const { command, about } = question;
+      const refused = refusals.find(
+        (kept) => kept.question.command === command && kept.question.about === about,
+      );
+      show(question, refused ?? null);
+    },
+
+    async submit(command, value, values = {}) {
+      if (confirming?.question.command === command) {
+        const { question, at } = confirming;
+        if (host.now() - at < GRACE_MS) {
+          showConfirmation(question);
+          return true;
+        }
+        confirming = null;
+        await question.run();
         return true;
       }
-      asked = null;
-      await question.run();
+      if (asked?.question.command !== command) return false;
+      await send(asked, { text: value, values });
       return true;
     },
   };

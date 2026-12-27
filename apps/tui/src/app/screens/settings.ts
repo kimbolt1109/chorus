@@ -208,7 +208,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
 }
 
 export function createSettingsScreen(host: ScreenHost): Screen {
-  const dialogs = createDialogs(host);
+  const dialogs = createDialogs(host, "settings");
 
   async function load(): Promise<SettingsData> {
     const [backends, preferences, devices] = await Promise.all([
@@ -465,7 +465,20 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         key: "n",
         label: "Create a pairing code",
         async run(screenHost) {
-          screenHost.form("Pair a device", [...PAIRING_FIELDS], "pair");
+          dialogs.ask({
+            title: "Pair a device",
+            command: "pair",
+            about: "new",
+            fields: PAIRING_FIELDS,
+            refusal: "Not paired",
+            later: "No pairing code, press n to try again",
+            async send({ values }) {
+              const code = await screenHost.client.request("devices.createPairingCode", {
+                permissions: { filesystemWrite: mayEdit(values) },
+              });
+              screenHost.openModal(pairingNotice(code));
+            },
+          });
         },
       },
       {
@@ -574,13 +587,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       await screen.enter();
       void load;
     },
-    async submit(command, _value, values) {
-      if (await dialogs.submit(command)) return;
-      if (command !== "pair") return;
-      const code = await host.client.request("devices.createPairingCode", {
-        permissions: { filesystemWrite: mayEdit(values ?? {}) },
-      });
-      host.openModal(pairingNotice(code));
+    async submit(command, value, values) {
+      await dialogs.submit(command, value, values);
     },
   };
 }
