@@ -19,11 +19,13 @@ export function forkParentMissingNotice(runId: string): NoticeItem {
   );
 }
 
-export function fileRestoreNotice(id: string, ordinal: number): NoticeItem {
+/** `copy` is the commit with the files as they were just before. */
+export function fileRestoreNotice(id: string, ordinal: number, copy: string): NoticeItem {
+  const commit = copy.slice(0, 12);
   return {
     ...warning(
       id,
-      `Files were put back to their state before turn ${ordinal}. Commits were not undone.`,
+      `Files were put back to their state before turn ${ordinal}. Commits were not undone. A copy of the files as they were is in commit ${commit}. To get one of them back, run: git restore --source=${commit} -- <file>`,
     ),
     level: "info",
   };

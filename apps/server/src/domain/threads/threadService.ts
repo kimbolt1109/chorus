@@ -30,7 +30,6 @@ import { EarlyRest } from "./earlyRest.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
-import { recordFileRestore } from "./fileRestore.js";
 import { requireIdle } from "./idleGuard.js";
 import { forkOf } from "./threadFork.js";
 import type {
@@ -49,8 +48,7 @@ import {
 } from "./threadRecovery.js";
 import { ThreadSessionManager } from "./threadSessionManager.js";
 import { ThreadWorkspace, worktreePathKey } from "./threadWorkspace.js";
-
-const CHECKPOINT_PREFIX = "refs/chorus/checkpoints/";
+import { revertWorkspace } from "./workspaceRevert.js";
 
 export interface ThreadServiceDeps {
   store: Store;
@@ -414,26 +412,18 @@ export class ThreadService implements ThreadServicePort {
 
   async revert(params: RpcParams<"threads.revert">): Promise<{ ok: true }> {
     const thread = this.requireThread(params.threadId);
-    requireIdle(thread, this.sessions, "putting its files back");
-
-    const run = this.store.getRun(params.runId);
-    if (run === null || run.threadId !== thread.id) {
-      throw new NotFoundError("Run", params.runId);
-    }
-    if (run.checkpointRef === null) {
-      throw new ConflictError(`Run "${params.runId}" has no git checkpoint to revert to`);
-    }
-
-    const cwd = this.projects.resolveCwd(thread.projectId, thread.id);
-    const refName = run.checkpointRef.startsWith(CHECKPOINT_PREFIX)
-      ? run.checkpointRef.slice(CHECKPOINT_PREFIX.length)
-      : run.checkpointRef;
-    const last = this.store.listRuns(thread.id, { limit: 1 })[0] ?? run;
-    await this.git.restoreCheckpoint(cwd, refName);
-    recordFileRestore(
-      { unitOfWork: this.unitOfWork, clock: this.clock, newId: this.newId },
-      run,
-      last,
+    await revertWorkspace(
+      {
+        store: this.store,
+        unitOfWork: this.unitOfWork,
+        projects: this.projects,
+        git: this.git,
+        work: this.sessions,
+        clock: this.clock,
+        newId: this.newId,
+      },
+      thread,
+      params.runId,
     );
     return { ok: true };
   }

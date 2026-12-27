@@ -308,7 +308,9 @@ describe("what a provider is told of a conversation it did not have", () => {
     it("says so in the thread, and once to the session that made the changes", async () => {
       const { say, sent, rig, notices, thread, run } = await reverted();
       expect(notices(run.id)).toEqual([
-        "Files were put back to their state before turn 2. Commits were not undone.",
+        expect.stringMatching(
+          /^Files were put back to their state before turn 2\. Commits were not undone\. A copy .+ is in commit \w{12}\./,
+        ),
       ]);
 
       const next = await say(thread.id, "now use beta");

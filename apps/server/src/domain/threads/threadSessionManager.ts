@@ -382,6 +382,10 @@ export class ThreadSessionManager {
     return hasTurn(runtime) || runtime.backgroundAgents > 0;
   }
 
+  chatsAtWork(): string[] {
+    return [...this.runtimes.keys()].filter((threadId) => this.isBusy(threadId));
+  }
+
   /** None while a turn runs or waits, since that is what has to end first. */
   agentsAtWork(threadId: string): AgentsAtWork {
     const runtime = this.runtimes.get(threadId);

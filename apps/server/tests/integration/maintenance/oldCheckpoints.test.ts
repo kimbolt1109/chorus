@@ -101,6 +101,14 @@ describe("the checkpoints of old chat turns", () => {
     expect(await reclaim(false)).toBe(0);
   });
 
+  it("go together with the copies made before files were put back", async () => {
+    checkpointFrom(repo, "chat/before-revert-1", 31);
+    checkpointFrom(repo, "chat/before-revert-2", 29);
+    expect(await reclaim(false)).toBe(3);
+    expect(checkpoints(repo)).toContain("chat/before-revert-2");
+    expect(checkpoints(repo)).not.toContain("chat/before-revert-1");
+  });
+
   it("are counted once when two projects share a repository", async () => {
     repo.write("inner/file.txt", "1\n");
     rig.unitOfWork.run((tx) =>

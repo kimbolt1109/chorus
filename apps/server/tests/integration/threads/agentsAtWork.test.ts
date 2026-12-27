@@ -114,7 +114,7 @@ describe("a chat whose turn has ended while its agents go on", () => {
 
     await expect(update(SWITCH)).rejects.toThrow(refusal("changing its account"));
     await expect(rig.threads.revert({ threadId, runId })).rejects.toThrow(
-      refusal("putting its files back"),
+      refusal("putting the files back"),
     );
     await expect(rig.threads.move({ threadId, targetProjectId: other.id })).rejects.toThrow(
       refusal("moving this thread"),
