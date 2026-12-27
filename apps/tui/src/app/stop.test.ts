@@ -66,11 +66,25 @@ describe("agents that go on in an idle chat", () => {
     expect(app.sent("threads.interrupt")).toEqual([]);
   });
 
-  it("are known by their cards when the server does not count them", async () => {
-    const item = { id: "a1", type: "subagent", status: "running", name: "x", description: "y" };
-    const card = { runId: "r1", item } as unknown as ThreadSnapshot["items"][number];
-    const app = await open(snapshotOf({}, { items: [card] }));
+  /** A thread of a server that does not count agents, with a card for each of these. */
+  function withCards(...statuses: string[]): ThreadSnapshot {
+    const cards = statuses.map((status, index) => ({
+      runId: "r1",
+      item: { id: `a${index}`, type: "subagent", status, name: "x", description: "y" },
+    }));
+    return snapshotOf({}, { items: cards as unknown as ThreadSnapshot["items"] });
+  }
+
+  it("are known by their running cards when the server does not count them", async () => {
+    const app = await open(withCards("completed", "running", "failed"));
     expect(app.screen()).toContain("1 agent is still at work.");
+  });
+
+  it("are not named when all their cards have ended", async () => {
+    const app = await open(withCards("completed", "failed"));
+    expect(app.screen()).not.toContain("at work");
+    await app.press("s", { ctrl: true });
+    expect(app.sent("threads.interrupt")).toEqual([]);
   });
 
   it("are what Stop ends when one of them asks and no turn runs", async () => {
