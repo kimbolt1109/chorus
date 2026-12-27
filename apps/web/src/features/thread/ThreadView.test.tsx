@@ -115,6 +115,22 @@ function asOpenApproval(state: RequestState): RequestState {
 }
 
 describe("ThreadView", () => {
+  it("offers to remember what the owner wrote, on a device that may write", async () => {
+    const rig = mountThread((snapshot) => ({
+      ...snapshot,
+      runs: snapshot.runs.map((run, index) => ({ ...run, fromOwner: index === 0 })),
+    }));
+    expect(rig.snapshot.thread.projectId).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Remember this" })).toBeNull();
+    const [asked] = rig.requests("devices.access");
+    act(() =>
+      rig
+        .socket()
+        .receive({ t: "res", id: asked!.id, ok: true, result: { filesystemWrite: true } }),
+    );
+    expect(await screen.findAllByRole("button", { name: "Remember this" })).toHaveLength(1);
+  });
+
   it("renders role=log transcript, live command output stream, inline resolved requests, and unsubscribes on unmount", async () => {
     const rig = mountThread();
 

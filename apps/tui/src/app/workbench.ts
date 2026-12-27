@@ -53,6 +53,7 @@ import { deleteThreadQuestion } from "./deleteThread.js";
 import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
+import { createRemember } from "./remember.js";
 import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
@@ -329,6 +330,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     repaint: () => paintSoon(),
   };
 
+  const remember = createRemember(host, now);
   const screens: Partial<Record<AppState["screen"], Screen>> = {};
   const automation = createAutomationStore(host);
 
@@ -1057,6 +1059,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }
         return;
       }
+      case "rememberDo":
+        await remember.write();
+        return;
       case "deleteDo":
         if (await actions.deleteThread()) actions.toast("success", "Deleted.");
         return;
@@ -1248,6 +1253,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         actions.clearDraft();
         if (argument === "") actions.toast("info", "Usage: /rename <title>");
         else await actions.updateThread({ title: argument });
+        return true;
+      case "/remember":
+        await remember.propose(argument);
         return true;
       case "/pin": {
         actions.clearDraft();

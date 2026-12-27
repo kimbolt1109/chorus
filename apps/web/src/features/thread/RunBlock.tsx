@@ -73,7 +73,8 @@ function segmentAgentItems(
 
 /** The message that started the run, or null when it had neither text nor files. */
 function runInputItem(run: Run): TurnItem | null {
-  const { text, attachments } = run.input;
+  const { fromOwner, input } = run;
+  const { text, attachments } = input;
   if (text.trim() === "" && attachments.length === 0) return null;
   return {
     id: `${run.id}:input`,
@@ -81,6 +82,7 @@ function runInputItem(run: Run): TurnItem | null {
     status: "completed",
     text,
     attachments,
+    fromOwner,
   };
 }
 

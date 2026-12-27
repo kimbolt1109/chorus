@@ -1,6 +1,7 @@
 import type { PermissionMode, Project } from "@chorus/core";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { ProjectFactsDialog } from "@/features/facts/ProjectFactsDialog";
 import { useRpc } from "@/features/sync/useRpc";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
@@ -21,7 +22,7 @@ export function ProjectActions({
   const { client } = useRpc();
   const toast = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [modal, setModal] = useState<"edit" | "remove" | null>(null);
+  const [modal, setModal] = useState<"edit" | "facts" | "remove" | null>(null);
   const [name, setName] = useState(project.name);
   const [checkCommand, setCheckCommand] = useState(project.checkCommand ?? "");
   const [defaultMode, setDefaultMode] = useState<PermissionMode>(project.defaultMode);
@@ -128,6 +129,18 @@ export function ProjectActions({
           </button>
           <button
             type="button"
+            className="menu__item"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              setModal("facts");
+            }}
+          >
+            <Icon name="pin" size="sm" />
+            <span>Project facts</span>
+          </button>
+          <button
+            type="button"
             className="menu__item menu__item--danger"
             role="menuitem"
             onClick={() => {
@@ -196,6 +209,10 @@ export function ProjectActions({
             </Select>
           </form>
         </Dialog>
+      )}
+
+      {modal === "facts" && (
+        <ProjectFactsDialog project={project} onDismiss={() => setModal(null)} />
       )}
 
       {modal === "remove" && (

@@ -903,3 +903,43 @@ describe("settling, archiving and deleting", () => {
     expect(app.screen()).toContain(worktree.path);
   });
 });
+
+describe("remembering a fact", () => {
+  it("runs from the message box, and Esc leaves the words there to edit", async () => {
+    const line = "- The dev port is 4173. (2026-12-27)";
+    const app = await open({
+      answers: {
+        "projectFacts.propose": {
+          file: "CLAUDE.md",
+          fileExists: true,
+          firstLine: 7,
+          lines: [{ kind: "added", text: line }],
+          note: null,
+          revision: "revision-1",
+        },
+        "projectFacts.apply": { status: "written", file: "CLAUDE.md" },
+      },
+    });
+    await app.openThread();
+    const applied = () => app.calls.filter((call) => call.method === "projectFacts.apply");
+
+    await app.type("/remember");
+    await app.press("return");
+    expect(app.workbench.state().draft.text).toBe("/remember ");
+    await app.type("The dev port is 4173.");
+    await app.press("return");
+    expect(app.screen()).toContain(line);
+
+    await app.press("escape");
+    expect(app.workbench.state().modal).toBeNull();
+    expect(app.workbench.state().draft.text).toBe("/remember The dev port is 4173.");
+    expect(applied()).toEqual([]);
+
+    await app.press("return");
+    app.clock.now += 1_000;
+    await app.press("return");
+    expect(applied()).toHaveLength(1);
+    expect(app.workbench.state().draft.text).toBe("");
+    expect(app.calls.some((call) => call.method === "threads.send")).toBe(false);
+  });
+});

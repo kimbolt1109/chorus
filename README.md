@@ -209,6 +209,20 @@ points. The same engines answer as the models `uriel/quick-poll`,
 `gpt-4o`, runs `uriel/council`; a request that names no model runs `uriel/fugu`.
 See [ADR 023](docs/adr/023-council.md).
 
+## Remember this: facts for every agent
+
+When a message of yours says something that will stay true, such as "The dev port is 4173", choose
+the pin next to it, or type `/remember The dev port is 4173` in the terminal app. Uriel shows the
+exact line and its place in the project's own `CLAUDE.md` or `AGENTS.md`. You can change the words,
+and nothing is written before you confirm. The line goes under the heading "Project facts" with the
+date, and agents read it when a new session starts, also in a CLI you start without Uriel. When a CLI
+reads only the other of the two files, Uriel says so.
+
+**Project facts** in a project's menu lists them. A fact older than 60 days is marked, so you can check
+whether it still holds, and **Remove** takes it out of the file the same way. Keys and passwords are
+refused, and so is a line that would tell agents to weaken a check. A paired device without write
+access sees the list only. See [ADR 044](docs/adr/044-facts-in-the-projects-instruction-file.md).
+
 ## Playbook: Uriel learns from its own runs
 
 When a team run finishes and a reviewer had to send a task back, a check failed or you sent the result

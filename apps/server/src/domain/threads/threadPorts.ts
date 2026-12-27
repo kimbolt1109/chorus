@@ -73,6 +73,8 @@ export interface ThreadSendOptions {
    * unsent if by then the thread is one such a device may not instruct.
    */
   withoutWriteAccess?: boolean;
+  /** The owner wrote the text themselves. */
+  fromOwner?: boolean;
 }
 
 export interface ThreadServicePort {

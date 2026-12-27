@@ -107,6 +107,7 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
 
   "devices.createPairingCode": { hostOnly: "Only the host session can create pairing codes" },
   "devices.list": "view",
+  "devices.access": "view",
   "devices.revoke": "self",
   "devices.updatePermissions": {
     hostOnly: "Only the host session can update device permissions",
@@ -159,6 +160,11 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
   "playbook.save": "write",
   "playbook.decide": "write",
   "playbook.reflect": "write",
+
+  "projectFacts.list": "view",
+  // Reads what would be written, but only somebody who may write it has a use for that.
+  "projectFacts.propose": "write",
+  "projectFacts.apply": "write",
 
   "mcpServers.list": "view",
 
@@ -319,8 +325,10 @@ function assertUploaded(attachments: readonly Attachment[], deps: RpcAccessDeps)
 export function sendOptions(
   caller: RpcCallerContext,
   deps: Pick<RpcAccessDeps, "auth">,
+  isComposed = false,
 ): ThreadSendOptions | undefined {
-  return mayWrite(caller, deps) ? undefined : { withoutWriteAccess: true };
+  if (!mayWrite(caller, deps)) return { withoutWriteAccess: true };
+  return isComposed ? undefined : { fromOwner: true };
 }
 
 /** Whether this caller may change this computer, and so may see what would let it. */

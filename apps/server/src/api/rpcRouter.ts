@@ -25,6 +25,7 @@ import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePor
 import type { McpServerListPort } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
+import type { ProjectFactsPort } from "@/domain/projectFacts/projectFactsPorts.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamServicePort } from "@/domain/teams/teamPorts.js";
@@ -70,6 +71,7 @@ export interface RpcRouterDeps {
   >;
   councils: Pick<CouncilServicePort, "start" | "list" | "get" | "startFollowUp" | "cancel">;
   playbook: Pick<PlaybookServicePort, "snapshot" | "save" | "decide" | "reflect">;
+  projectFacts: ProjectFactsPort;
   mcpServers: McpServerListPort;
   folders: FolderServicePort;
   /** Read to decide whether a device without write access may drive a thread. */
@@ -108,7 +110,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       ),
     "threads.send": (params, caller) =>
       deps.attachmentUses.sendTo(params.threadId, params.attachments, () =>
-        deps.threads.send(params, sendOptions(caller, deps)),
+        deps.threads.send(params, sendOptions(caller, deps, params.composed)),
       ),
     "threads.interrupt": (params) => deps.threads.interrupt(params),
     "threads.respond": (params) => deps.threads.respond(params),
@@ -175,6 +177,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
 
     "devices.createPairingCode": (params) => deps.auth.createPairingCode(params.permissions),
     "devices.list": () => deps.auth.listDevices(),
+    "devices.access": (_params, caller) => ({ filesystemWrite: mayWrite(caller, deps) }),
     "devices.revoke": (params, caller) => {
       if (caller.deviceId !== null && caller.deviceId !== params.deviceId) {
         throw new ConflictError("A paired device can only revoke itself");
@@ -242,6 +245,10 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "playbook.save": (params) => deps.playbook.save(params),
     "playbook.decide": (params) => deps.playbook.decide(params),
     "playbook.reflect": (params) => deps.playbook.reflect(params.runId),
+
+    "projectFacts.list": (params) => deps.projectFacts.list(params),
+    "projectFacts.propose": (params) => deps.projectFacts.propose(params),
+    "projectFacts.apply": (params) => deps.projectFacts.apply(params),
 
     "mcpServers.list": async () => ({ servers: await deps.mcpServers.list() }),
 

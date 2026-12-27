@@ -75,6 +75,7 @@ export function useStartThread(council: Council) {
         text,
         attachments: [],
         delivery: "queue",
+        composed: true,
       });
       navigate(`/t/${encodeURIComponent(thread.id)}`);
     } catch (failure) {

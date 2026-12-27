@@ -9,6 +9,7 @@ import {
   type MouseEvent,
 } from "react";
 
+import { RememberProvider } from "@/features/facts/RememberProvider";
 import type { PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
 import { usePreferences } from "@/features/sync/usePreferences";
@@ -422,5 +423,9 @@ export function ThreadView({
       </section>
     </WorkspaceRootContext.Provider>
   );
-  return <FollowStreamContext.Provider value={followStream}>{view}</FollowStreamContext.Provider>;
+  return (
+    <FollowStreamContext.Provider value={followStream}>
+      <RememberProvider projectId={thread?.projectId ?? null}>{view}</RememberProvider>
+    </FollowStreamContext.Provider>
+  );
 }

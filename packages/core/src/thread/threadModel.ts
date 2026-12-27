@@ -140,6 +140,8 @@ export const RunSchema = z.object({
   ordinal: z.number().int().positive(),
   status: RunStatusSchema,
   input: z.object({ text: z.string(), attachments: z.array(AttachmentSchema) }),
+  /** The owner wrote the message in a client. A schedule, a workflow or a team leaves this out. */
+  fromOwner: z.boolean().optional(),
   model: ModelSelectionSchema,
   mode: PermissionModeSchema,
   /** Hidden git ref of the workspace before the run; null when the project is not a git repo. */

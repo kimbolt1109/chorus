@@ -285,6 +285,8 @@ describe("the decision", () => {
       threadId: "from-council",
       attachments: [],
       delivery: "queue",
+      // The models' words, not the owner's: never offered as something to remember.
+      composed: true,
     });
     const text = (send.params as { text: string }).text;
     expect(text).toContain("Decision: Yes. Move the event store to WAL");
