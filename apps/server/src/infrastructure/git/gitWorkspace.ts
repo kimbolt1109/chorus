@@ -19,7 +19,12 @@ import { changedOnDisk, snapshotTree } from "@/infrastructure/git-snapshots/gitS
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
 import { getLogger } from "@/lib/logger.js";
 
-import { deleteMergedBranches, listBranches, pushCurrentBranch } from "./gitBranches.js";
+import {
+  deleteMergedBranches,
+  isOnBranch,
+  listBranches,
+  pushCurrentBranch,
+} from "./gitBranches.js";
 import {
   abortMerge,
   baseBranchRef,
@@ -64,6 +69,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     status: (cwd) => readStatus(git, cwd, () => github.canOpenPullRequest(cwd)),
     headCommit: (cwd) => headCommit(git, cwd),
     isAncestor: (cwd, commit, of) => isAncestor(git, cwd, commit, of),
+    isOnBranch: (cwd) => isOnBranch(worktrees, cwd),
     commitsIn: (cwd, commits, of) => commitsIn(git, cwd, commits, of),
     uncommittedPaths: (cwd) => uncommittedPaths(git, cwd),
     nestedRepositories: (cwd) => nestedRepositories(git, cwd),

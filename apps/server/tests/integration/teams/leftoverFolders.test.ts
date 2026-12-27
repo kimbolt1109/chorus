@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,7 @@ import { removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
 import { leaveHalfMade } from "@tests/support/halfMade.js";
 
 import { busyTurns, quitDuring } from "./restartRig.js";
-import { agents, ALPHA, folderOf, PASS, result, WAIT_MS, write } from "./retryRig.js";
+import { agents, ALPHA, folderOf, PASS, result, startRun, WAIT_MS, write } from "./retryRig.js";
 import {
   cleanupTeamHarnesses,
   createTeamHarness,
@@ -99,6 +99,36 @@ describe("a task folder that was made when Uriel died, and that nothing names", 
     );
     expect(messages().filter((text) => text.includes("kept in commit"))).toEqual([]);
   });
+});
+
+describe("a worktree that an agent made for itself in the run's folder", () => {
+  it.each(["merge", "cancel"] as const)(
+    "goes with the run on %s, and its commits on no branch stay in a copy",
+    async (end) => {
+      let commit = "";
+      const run = await startRun({
+        worker: (turn) => {
+          const mine = join(dirname(folderOf(turn)), "mine");
+          repoAt(folderOf(turn)).git("worktree", "add", "--quiet", "--detach", mine);
+          repoAt(mine).write("tried.txt", "an hour of work\n");
+          commit = repoAt(mine).commit("tried here");
+          write(turn, "alpha.txt");
+          return result();
+        },
+      });
+      await run.settle();
+      const { repo, service, worktreesDir } = run.harness;
+
+      if (end === "merge") await service.finish({ runId: run.run.id, action: "merge" });
+      else await service.cancel({ runId: run.run.id });
+
+      expect(existsSync(join(worktreesDir, `team-${run.run.id}`, "mine"))).toBe(false);
+      const [, copy] = /Folder mine: .* no branch .* kept in commit (\w+)/.exec(run.messages())!;
+      expect(repo.git("show", `${copy}:tried.txt`)).toBe("an hour of work");
+      expect(repo.git("rev-parse", `${copy}^`)).toBe(commit);
+      expect(repo.git("for-each-ref", "--contains", commit, "--format=%(refname)")).not.toBe("");
+    },
+  );
 });
 
 describe("a folder that git was stopped in the middle of making", () => {

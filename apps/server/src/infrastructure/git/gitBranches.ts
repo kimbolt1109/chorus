@@ -30,6 +30,13 @@ export async function listBranches(
 }
 
 /** Deletes those of `branches` whose every commit is in `into`, unless a worktree has them open. */
+/** Asked in `cwd` about its HEAD. Checkpoints do not count: they are deleted after a while. */
+export async function isOnBranch(git: ToolRunner, cwd: string): Promise<boolean> {
+  const holders = ["for-each-ref", "--contains=HEAD", "--count=1", "--format=%(refname)"];
+  const listed = await git.run([...holders, HEADS_PREFIX, "refs/remotes/", "refs/tags/"], { cwd });
+  return listed.stdout.trim() !== "";
+}
+
 export async function deleteMergedBranches(
   git: ToolRunner,
   cwd: string,

@@ -26,6 +26,7 @@ function rig(files: string[], copy: () => Promise<string> = async () => COPY) {
   const git = {
     listWorktrees: vi.fn(async () => listed),
     uncommittedPaths: vi.fn(async () => files),
+    isOnBranch: vi.fn(async () => true),
     nestedRepositories: vi.fn(async (): Promise<string[]> => []),
     lockWorktree: vi.fn(async () => undefined),
     createCheckpoint: vi.fn(copy),
@@ -248,6 +249,47 @@ describe("removeTaskFolders", () => {
       expect(posts[0]).toContain("sub/");
     },
   );
+
+  describe("a folder on no branch", () => {
+    function detached(files: string[], isOnBranch: () => Promise<boolean>) {
+      const made = rig(files);
+      made.listed[0] = { path: made.path, branch: null, head: "h" };
+      made.git.isOnBranch.mockImplementation(isOnBranch);
+      return made;
+    }
+
+    it.each([
+      [[], /no branch are kept in commit 0123456789ab/],
+      [["a.txt"], /no branch.*not committed \(a\.txt\).*kept in commit 0123456789ab/],
+    ])("goes once its commits are in a copy, and with files %j", async (files, said) => {
+      const { deps, git, path, posts } = detached(files, async () => false);
+      await removeTaskFolders(deps, "run", "C:/repo", [path]);
+      expect(git.createCheckpoint).toHaveBeenCalledTimes(1);
+      expect(git.removeWorktree).toHaveBeenCalledWith("C:/repo", path);
+      expect(posts).toEqual([expect.stringMatching(said)]);
+    });
+
+    it("goes without a copy when some branch holds its commits", async () => {
+      const { deps, git, path, posts } = detached([], async () => true);
+      await removeTaskFolders(deps, "run", "C:/repo", [path]);
+      expect(git.createCheckpoint).not.toHaveBeenCalled();
+      expect(git.removeWorktree).toHaveBeenCalledWith("C:/repo", path);
+      expect(posts).toEqual([]);
+    });
+
+    const unknown = (): Promise<boolean> => Promise.reject(new Error("git died"));
+    it.each([
+      ["asked to keep what is unsaved", "keep", async () => false],
+      ["git cannot say whether its commits are on one", "copy", unknown],
+    ] as const)("stays, and the run says so, when %s", async (_when, unsaved, isOnBranch) => {
+      const { deps, git, path, posts } = detached([], isOnBranch);
+      await removeTaskFolders(deps, "run", "C:/repo", [path], unsaved);
+      expect(git.removeWorktree).not.toHaveBeenCalled();
+      expect(posts).toEqual([
+        expect.stringMatching(/^Folder .* (stays|was not removed).* commits/),
+      ]);
+    });
+  });
 
   it("leaves a locked folder and a folder that is no worktree alone", async () => {
     const { deps, git, listed, path, posts } = rig(["a.txt"]);

@@ -78,6 +78,8 @@ export interface WorkspaceGit {
    * name. False when either is not there.
    */
   isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /** Whether a branch, here or as last fetched, or a tag holds the commit checked out in `cwd`. */
+  isOnBranch(cwd: string): Promise<boolean>;
   /**
    * Those of `commits`, each a commit or branch, that are `of` itself or one of its ancestors, at the
    * cost of one question for all of them. One that is not there is left out.
