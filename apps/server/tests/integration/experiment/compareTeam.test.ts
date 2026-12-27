@@ -335,6 +335,13 @@ describe("comparing a team with one agent", () => {
     expect(output.trim()).toBe("error: This experiment has had no dry run yet.");
   });
 
+  it("does not keep a small plan going after its end", async () => {
+    writePlan();
+    const { status, output } = await compare("run", folder, "--dry-run", "--keep-going");
+    expect(status).toBe(1);
+    expect(output).toContain("--keep-going needs a plan of more than 60 pairs.");
+  });
+
   it("starts no agent before the owner agrees to what a run costs", async () => {
     writePlan({ passes: 4 });
     expect((await compare("run", folder)).output).toContain("not prepared yet");
