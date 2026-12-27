@@ -12,8 +12,10 @@ import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 
 import { redactText } from "./codexFailure.js";
+import type { RpcId } from "./codexOpenRequests.js";
 import { unsupportedRequest } from "./codexRequests.js";
-import type { CodexTurn, RpcId } from "./codexTurn.js";
+import type { SubagentTurn } from "./codexSubagents.js";
+import type { CodexTurn } from "./codexTurn.js";
 import { exhaustedReset, mergeRateLimits, quotaSnapshot } from "./codexUsage.js";
 
 const turnFields = z.object({
@@ -162,7 +164,14 @@ export class CodexEvents {
     return undefined;
   }
 
-  async request(method: string, raw: unknown, nativeId: RpcId, turn?: CodexTurn): Promise<unknown> {
+  /** `helper` is the subagent's turn that asks, when it is not the session's own `turn`. */
+  async request(
+    method: string,
+    raw: unknown,
+    nativeId: RpcId,
+    turn?: CodexTurn,
+    helper?: SubagentTurn,
+  ): Promise<unknown> {
     const unsupported = unsupportedRequest(method);
     if (unsupported.notice) {
       const deliver = () => this.notice(unsupported.message, turn);
@@ -178,9 +187,11 @@ export class CodexEvents {
       this.ignored(method);
       throw new JsonRpcError(-32601, unsupported.message);
     }
+    const params = notificationFields.safeParse(raw).data;
+    if (params !== undefined && helper !== undefined)
+      return this.askOwner(helper, method, params, nativeId, turn);
     if (turn === undefined || turn.finalizing || turn.interrupted !== undefined)
       throw noActiveTurn();
-    const params = notificationFields.safeParse(raw).data;
     if (params === undefined || params.threadId !== this.threadId || params.turnId === undefined)
       throw noActiveTurn();
 
@@ -197,8 +208,18 @@ export class CodexEvents {
     }
     if (params.turnId !== turn.id) throw noActiveTurn();
     this.start(turn);
+    return this.askOwner(turn, method, params, nativeId, turn);
+  }
+
+  private async askOwner(
+    asker: CodexTurn | SubagentTurn,
+    method: string,
+    params: Record<string, unknown>,
+    nativeId: RpcId,
+    turn: CodexTurn | undefined,
+  ): Promise<unknown> {
     try {
-      return await turn.receiveRequest(method, params, nativeId, this.session);
+      return await asker.receiveRequest(method, params, nativeId, this.session);
     } catch (error) {
       if (error instanceof JsonRpcError && error.code === -32601) this.notice(error.message, turn);
       else if (error instanceof JsonRpcError && error.code === -32602) this.ignored(method);

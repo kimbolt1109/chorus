@@ -20,6 +20,11 @@ export interface CodexRequest {
   reply(decision: RequestDecision): unknown;
 }
 
+/** Says that a subagent waits, not the agent that the owner talks to and whose work the chat shows. */
+export function askedByHelper(request: RuntimeRequest): RuntimeRequest {
+  return { ...request, title: `A helper asks: ${request.title}` };
+}
+
 export function unsupportedRequest(method: string): { message: string; notice: boolean } {
   if (/auth|credential|token|login|credit|purchase|attestation/i.test(method)) {
     return {

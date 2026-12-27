@@ -19,9 +19,10 @@ import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 import { CodexBackground } from "./codexBackground.js";
 import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./codexEvents.js";
 import { codexFailure } from "./codexFailure.js";
+import { CodexOpenRequests } from "./codexOpenRequests.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
 import { CodexProcess } from "./codexProcess.js";
-import { CodexSubagents } from "./codexSubagents.js";
+import { CodexSubagents, type SubagentTurn } from "./codexSubagents.js";
 import { CodexTerminals, stillRunningNotice } from "./codexTerminals.js";
 import { CodexTurn, type TerminalStatus } from "./codexTurn.js";
 
@@ -66,7 +67,8 @@ export class CodexSession implements ProviderSession {
       requestTimeoutMs: timeouts.requestTimeoutMs,
       handlers: {
         onNotification: (method, params) => this.notify(method, params),
-        onRequest: (method, params, id) => this.output.request(method, params, id, this.active),
+        onRequest: (method, params, id) =>
+          this.output.request(method, params, id, this.active, this.helperAsking(params)),
       },
     });
     // Not a `runtimeRequest`: a Codex that knows no terminals must keep its session.
@@ -80,6 +82,7 @@ export class CodexSession implements ProviderSession {
     this.subagents = new CodexSubagents({
       threadId: () => this.output.threadId,
       ask,
+      newRequests: () => new CodexOpenRequests(this.deps, (event) => this.output.emit(event), true),
       onChange: () => this.background.count(),
       endTimeoutMs: timeouts.commandEndTimeoutMs,
     });
@@ -189,6 +192,9 @@ export class CodexSession implements ProviderSession {
   }
 
   async respond(requestId: string, decision: RequestDecision): Promise<void> {
+    const helper = this.subagents.holderOf(requestId);
+    if (helper !== undefined && !this.isEnding(helper))
+      return helper.requests.answer(requestId, decision);
     if (this.active === undefined) throw new ValidationError("Codex request is not open");
     this.active.respond(requestId, decision);
   }
@@ -207,6 +213,18 @@ export class CodexSession implements ProviderSession {
   close(): Promise<void> {
     this.closing ??= this.shutdown();
     return this.closing;
+  }
+
+  /** The subagent's turn that this request comes from; a stop also ends what it may ask. */
+  private helperAsking(params: unknown): SubagentTurn | undefined {
+    const helper = this.subagents.askerOf(params, this.active?.id);
+    return helper === undefined || this.isEnding(helper) ? undefined : helper;
+  }
+
+  /** Stop reaches a subagent only after the turn it works for. */
+  private isEnding(helper: SubagentTurn): boolean {
+    const isStopped = this.active?.interrupted !== undefined;
+    return !helper.canAsk || (isStopped && helper.rootTurnId === this.active?.id);
   }
 
   private async interruptTurn(turn: CodexTurn): Promise<void> {
