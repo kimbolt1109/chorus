@@ -88,6 +88,7 @@ export function Composer({
   thread,
   textareaRef,
   seed,
+  agentsAtWork = false,
   onSent,
   onOpenPanel,
 }: {
@@ -96,6 +97,8 @@ export function Composer({
   textareaRef: Ref<HTMLTextAreaElement>;
   /** Replaces the draft whenever a new object arrives (an example prompt was picked). */
   seed?: { text: string } | null;
+  /** Agents of the chat may go on after its turn has ended. */
+  agentsAtWork?: boolean;
   onSent?(): void;
   onOpenPanel?(tab?: PanelTab): void;
 }) {
@@ -133,6 +136,7 @@ export function Composer({
   const reviewSettingsLocked = isReadOnlyTeamRole(thread.team?.role);
   const cycleEnabled = !reviewSettingsLocked && canCycleModes(mode, capabilities);
   const busy = thread.status === "running" || thread.status === "starting";
+  // Escape stops only what the chat shows as busy: agents that go on quietly take the button.
   const stoppable = canStop(thread.status);
   const empty =
     text.trim() === "" && draftFiles.attachments.length === 0 && references.length === 0;
@@ -542,7 +546,11 @@ export function Composer({
         ? `${modeHint(mode)} Press Shift+Tab to change.`
         : `This provider does not support this mode. Press Shift+Tab to change to ${modeSentence(following)}.`;
   const canSwitchModel = !reviewSettingsLocked && modelOptions.length > 1;
-  const stopLabel = busy ? "Stop the running turn" : "Stop the waiting agent";
+  const stopLabel = busy
+    ? "Stop the running turn"
+    : stoppable
+      ? "Stop the waiting agent"
+      : "Stop the agents at work";
   const sendShortcut = sendKey === "mod-enter" ? "Mod+Enter" : "Enter";
 
   return (
@@ -731,13 +739,13 @@ export function Composer({
                 <option value="interrupt">Interrupt</option>
               </select>
             )}
-            {stoppable && (
+            {canStop(thread.status, agentsAtWork) && (
               <Button
                 variant="danger"
                 className="btn--mini"
                 aria-label={stopLabel}
-                aria-keyshortcuts="Escape"
-                title={`${stopLabel} (Esc)`}
+                aria-keyshortcuts={stoppable ? "Escape" : undefined}
+                title={stoppable ? `${stopLabel} (Esc)` : stopLabel}
                 onClick={() => void stop()}
               >
                 Stop

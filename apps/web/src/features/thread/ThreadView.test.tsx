@@ -310,6 +310,29 @@ describe("ThreadView", () => {
     expect(await screen.findByText("Workspace reverted")).toBeTruthy();
   });
 
+  it("offers Stop in an idle thread while an agent of an ended turn goes on", async () => {
+    const rig = mountThread((snap) => ({
+      ...snap,
+      thread: { ...snap.thread, status: "idle" },
+      runs: snap.runs.map((run) => ({ ...run, status: "completed" as const })),
+      requests: [],
+      items: [
+        {
+          runId: snap.runs[0]!.id,
+          item: {
+            id: "agent-1",
+            type: "subagent",
+            status: "running",
+            name: "Explore",
+            description: "read the parser",
+          },
+        },
+      ],
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop the agents at work" }));
+    await waitFor(() => expect(rig.requests("threads.interrupt")).toHaveLength(1));
+  });
+
   it("nests subagent children inside .subagent__body and groups consecutive quiet tools", () => {
     mountThread((snap) => ({
       ...snap,

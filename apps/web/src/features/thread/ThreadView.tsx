@@ -23,7 +23,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { canStop } from "./canStop";
+import { canStop, hasAgentsAtWork } from "./canStop";
 import { Composer } from "./Composer";
 import { modelDisplayName } from "./composerMenus";
 import { RequestCard } from "./RequestCard";
@@ -83,7 +83,8 @@ export function ThreadView({
   const project = shell?.projects.find((entry) => entry.id === thread?.projectId);
   const workspaceRoot = thread === null ? null : threadWorkspaceRoot(thread, project?.path ?? null);
   const busy = thread?.status === "running" || thread?.status === "starting";
-  const stoppable = canStop(thread?.status);
+  const agentsAtWork = useMemo(() => hasAgentsAtWork(data?.items), [data?.items]);
+  const stoppable = canStop(thread?.status, agentsAtWork);
 
   // Preserve scroll offset when older history runs are prepended.
   useLayoutEffect(() => {
@@ -392,7 +393,13 @@ export function ThreadView({
           )}
 
           {thread && (
-            <Composer thread={thread} textareaRef={null} seed={seed} onOpenPanel={onOpenPanel} />
+            <Composer
+              thread={thread}
+              textareaRef={null}
+              seed={seed}
+              agentsAtWork={agentsAtWork}
+              onOpenPanel={onOpenPanel}
+            />
           )}
         </div>
 
