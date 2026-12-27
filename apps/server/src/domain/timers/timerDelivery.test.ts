@@ -54,17 +54,15 @@ describe("parseTargetHandle", () => {
 });
 
 describe("TimerDeliveryRouter", () => {
-  it("sends text to a thread as a normal queued turn", async () => {
+  it("sends text to a thread as a normal queued turn in the owner's own words", async () => {
     const { router, threads } = makeRouter();
 
     await router.deliver({ kind: "thread", id: "t-1" }, "continue please");
 
-    expect(threads.send).toHaveBeenCalledWith({
-      threadId: "t-1",
-      text: "continue please",
-      attachments: [],
-      delivery: "queue",
-    });
+    expect(threads.send).toHaveBeenCalledWith(
+      { threadId: "t-1", text: "continue please", attachments: [], delivery: "queue" },
+      { fromOwner: true },
+    );
   });
 
   it("posts text to everyone on a team run's board", async () => {

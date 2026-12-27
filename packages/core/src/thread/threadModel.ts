@@ -140,7 +140,7 @@ export const RunSchema = z.object({
   ordinal: z.number().int().positive(),
   status: RunStatusSchema,
   input: z.object({ text: z.string(), attachments: z.array(AttachmentSchema) }),
-  /** The owner wrote the message in a client. A schedule, a workflow or a team leaves this out. */
+  /** The owner wrote the message, now or for a timer. A schedule, a workflow or a team leaves this out. */
   fromOwner: z.boolean().optional(),
   /** The id the sender gave the message, by which a client finds out whether it arrived. */
   clientMessageId: z.string().optional(),
