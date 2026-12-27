@@ -50,7 +50,7 @@ export interface LastingGrants {
   /** Offer none: ACP has no way to ask for a grant that ends with the session. */
   sessionGrantsOnly?: boolean;
   /** What a lasting grant covers, where the agent's own name for it does not say. */
-  nameLastingGrant?: (kind: string | undefined) => string;
+  nameLastingGrant?: (toolCall: ToolCallRecord) => string;
 }
 
 /** The options the agent offered that Chorus can represent; unknown kinds are dropped. */
@@ -65,7 +65,7 @@ export function offeredOptions(
     if (lasts && sessionGrantsOnly === true) continue;
     options.push({
       id: option.optionId,
-      label: (lasts ? nameLastingGrant?.(params.toolCall.kind) : undefined) ?? option.name,
+      label: (lasts ? nameLastingGrant?.(params.toolCall) : undefined) ?? option.name,
       kind: option.kind as RequestOption["kind"],
     });
   }

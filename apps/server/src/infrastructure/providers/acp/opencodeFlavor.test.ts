@@ -91,12 +91,34 @@ describe("opencode flavor", () => {
   });
 
   it.each([
-    ["execute", "Always allow commands like this, with any options, in this repository"],
-    ["edit", "Always allow every file change, in this repository"],
-    ["fetch", "Always allow pages of this site, in this repository"],
-    [undefined, "Always allow requests like this, in this repository"],
+    ["edit", "Always allow every file change, in any folder, for sessions in this repository"],
+    ["fetch", "Always allow pages of this site, for sessions in this repository"],
+    [undefined, "Always allow requests like this, for sessions in this repository"],
   ])("says what an always for a %s request covers", (kind, label) => {
-    expect(opencodeFlavor.nameLastingGrant?.(kind)).toBe(label);
+    expect(opencodeFlavor.nameLastingGrant?.({ toolCallId: "t", kind })).toBe(label);
+  });
+
+  it.each([
+    // OpenCode 2.6.6 saves `Remove-Item *` and `node *` for these.
+    ["Remove-Item a.txt", "every Remove-Item command"],
+    ["node scripts/build.js", "every node command"],
+    ["whoami", "every whoami command"],
+    // It saves `git push *` and `npm run dev *`, but `rm *` for a folder that looks the same.
+    ["git push origin main", "git commands like this, with any options"],
+    ["npm run dev", "npm commands like this, with any options"],
+    ["rm build", "rm commands like this, with any options"],
+    // One rule for each program, or a program that has no plain name.
+    ["Get-Date; python x.py", "every program in this command, with any options"],
+    ["echo $(tasklist)", "every program in this command, with any options"],
+    ["git status\nRemove-Item a.txt", "every program in this command, with any options"],
+    ["& 'C:/tools/x.exe' /all", "every program in this command, with any options"],
+    ["TOKEN=1 node a.js", "every program in this command, with any options"],
+    [undefined, "every program in this command, with any options"],
+  ])("names the program that an always for %j covers, and that any file is", (command, what) => {
+    const toolCall = { toolCallId: "t", kind: "execute", rawInput: { command } };
+    expect(opencodeFlavor.nameLastingGrant?.(toolCall)).toBe(
+      `Always allow ${what}, on any file, for sessions in this repository`,
+    );
   });
 
   describe("refuseMode", () => {

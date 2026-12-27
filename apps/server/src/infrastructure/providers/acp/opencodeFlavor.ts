@@ -9,6 +9,7 @@ import {
   type ModeMapping,
   type ProbeResult,
 } from "@/infrastructure/providers/acp/acpFlavor.js";
+import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
 import { genericToolFacts } from "@/infrastructure/providers/acp/acpToolCalls.js";
 import {
   readCliVersion,
@@ -110,23 +111,45 @@ export const opencodeFlavor: AcpFlavor = {
 };
 
 /**
- * Its request does not name the rule that an "always" saves. Seen on 2.6.6: `git push *` for
- * `git push`, `*` for a file change and the whole site for a page, each for all folders of the
- * repository.
+ * Its request does not name the rule that an "always" saves. Seen on 2.6.6: `Remove-Item *` for
+ * `Remove-Item a.txt`, `git push *` for `git push origin`, `*` for a file change and the whole site
+ * for a page. A rule holds in all folders of the repository, for files outside it too.
  */
-function nameLastingGrant(kind: string | undefined): string {
-  switch (kind) {
+function nameLastingGrant(toolCall: ToolCallRecord): string {
+  return `Always allow ${grantedByAlways(toolCall)}, for sessions in this repository`;
+}
+
+function grantedByAlways(toolCall: ToolCallRecord): string {
+  switch (toolCall.kind) {
     case "execute":
-      return "Always allow commands like this, with any options, in this repository";
+      return `${commandsGranted(genericToolFacts(toolCall).command ?? "")}, on any file`;
     case "edit":
     case "delete":
     case "move":
-      return "Always allow every file change, in this repository";
+      return "every file change, in any folder";
     case "fetch":
-      return "Always allow pages of this site, in this repository";
+      return "pages of this site";
     default:
-      return "Always allow requests like this, in this repository";
+      return "requests like this";
   }
+}
+
+const SEVERAL_PROGRAMS = /[;|&(){}<>`\r\n]/;
+const PROGRAM_NAME = /^[A-Za-z][\w.-]{0,40}$/;
+const SUBCOMMAND = /^[A-Za-z][\w:-]*$/;
+
+/**
+ * OpenCode keeps the subcommand of the tools it knows (`npm run dev *`), and only the program of
+ * all others. Which tools those are is not told, so a word that may be a subcommand is left open.
+ */
+function commandsGranted(command: string): string {
+  const [program = "", next = ""] = command.trim().split(/\s+/);
+  if (SEVERAL_PROGRAMS.test(command.trim()) || !PROGRAM_NAME.test(program)) {
+    return "every program in this command, with any options";
+  }
+  return SUBCOMMAND.test(next)
+    ? `${program} commands like this, with any options`
+    : `every ${program} command`;
 }
 
 /**

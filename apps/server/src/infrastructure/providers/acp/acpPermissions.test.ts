@@ -48,11 +48,11 @@ describe("offeredOptions", () => {
   });
 
   it("uses the flavor's words for a lasting grant, and the agent's own without them", () => {
-    const label = (nameLastingGrant?: (kind: string | undefined) => string) =>
+    const label = (nameLastingGrant?: (toolCall: { kind?: string }) => string) =>
       offeredOptions(params({ kind: "edit" }, [ALLOW, always]), { nameLastingGrant }).map(
         (option) => option.label,
       );
-    expect(label((kind) => `Always allow ${kind} here`)).toEqual([
+    expect(label(({ kind }) => `Always allow ${kind} here`)).toEqual([
       "Allow",
       "Always allow edit here",
     ]);
