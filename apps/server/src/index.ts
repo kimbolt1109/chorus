@@ -428,7 +428,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     clock,
   });
 
-  const commandRunner = options.commandRunner ?? new SystemCommandRunner();
+  const commandRunner = options.commandRunner ?? new SystemCommandRunner({ env: config.env });
   const backends = new BackendService({
     store,
     vault: options.tokenVault ?? new DpapiTokenVault(),
@@ -800,6 +800,13 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
     : entryPath === selfPath;
 }
 
+/**
+ * How long an orderly shutdown may take, as long as the desktop shell and the terminal wait for it. A
+ * request in flight would otherwise hold the server for ever: Node stops timing requests out once
+ * `close()` was called, and whoever started the server may be gone.
+ */
+const SHUTDOWN_LIMIT_MS = 8_000;
+
 if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   ignoreProgramsInWorkingFolder();
   const config = loadConfig();
@@ -811,6 +818,10 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     if (exiting) return;
     exiting = true;
     logger.info("shutting down", { signal });
+    setTimeout(() => {
+      logger.error("shutdown took too long", { limitMs: SHUTDOWN_LIMIT_MS });
+      process.exit(1);
+    }, SHUTDOWN_LIMIT_MS).unref();
     void app.close().then(
       () => process.exit(exitCode),
       (error: unknown) => {

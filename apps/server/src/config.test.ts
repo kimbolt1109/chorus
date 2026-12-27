@@ -113,6 +113,13 @@ describe("loadConfig", () => {
     expect(config.env.APP_SESSION_TOKEN).toBeUndefined();
   });
 
+  it("keeps the shell protocol to itself: a server started by an agent has no shell", () => {
+    const config = loadConfig({ APP_SHELL_STDIO: "1", PATH: "C:\\bin" }, NO_WEB_DIR);
+
+    expect(config.shellStdio).toBe(true);
+    expect(config.env).toEqual({ PATH: "C:\\bin" });
+  });
+
   it("keeps the packaged desktop's ELECTRON_RUN_AS_NODE out of the environment children inherit", () => {
     const config = loadConfig(
       { ELECTRON_RUN_AS_NODE: "1", electron_run_as_node: "1", PATH: "C:\\bin" },

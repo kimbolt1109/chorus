@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -202,6 +203,30 @@ describe("shell link over stdin and stdout", () => {
     server.child.stdin.end();
 
     expect(await exitWithin(server, EXIT_TIMEOUT_MS)).toBe(0);
+  });
+
+  it("ends when its input closes even while a request never finishes", async () => {
+    const server = startServer();
+
+    const port = await server.ready;
+    const client = connect(port, "127.0.0.1");
+    client.on("error", () => undefined);
+    client.write(
+      [
+        "POST /api/attachments?name=a.png HTTP/1.1",
+        `Host: 127.0.0.1:${port}`,
+        `Authorization: Bearer ${server.token}`,
+        "Content-Type: image/png",
+        "Content-Length: 100000",
+        "",
+        "part",
+      ].join("\r\n"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    server.child.stdin.end();
+
+    expect(await exitWithin(server, 2 * EXIT_TIMEOUT_MS)).toBe(1);
+    client.destroy();
   });
 });
 

@@ -53,11 +53,13 @@ const MIN_TOKEN_BYTES = 32;
 // Never inherited by terminals, Git or agents: the session secret; the flag Electron hosts
 // (VS Code among them) set to run Node, which would make any Electron app started from a Uriel
 // terminal run as plain Node instead of opening; the folder the desktop app gives Node for the
-// server's compiled code, which other Node programs would fill with theirs; and the switch of
-// `ignoreProgramsInWorkingFolder` below, with which a build script that an agent calls as
-// `build.cmd` would no longer be found.
+// server's compiled code, which other Node programs would fill with theirs; APP_SHELL_STDIO, which a
+// Uriel server started by one of them would take for its own and shut down as soon as its input is
+// closed; and the switch of `ignoreProgramsInWorkingFolder` below, with which a build script that an
+// agent calls as `build.cmd` would no longer be found.
 const CHILD_ENV_EXCLUDED = new Set([
   "APP_SESSION_TOKEN",
+  "APP_SHELL_STDIO",
   "ELECTRON_RUN_AS_NODE",
   "NODE_COMPILE_CACHE",
   "NODEFAULTCURRENTDIRECTORYINEXEPATH",
