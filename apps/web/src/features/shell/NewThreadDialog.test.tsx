@@ -43,6 +43,39 @@ function mount() {
   return { dialog, created, user: userEvent.setup() };
 }
 
+describe("New thread dialog light switch", () => {
+  it("starts a light thread, and says what that leaves out", async () => {
+    const { dialog, created, user } = mount();
+    const light = within(dialog).getByRole("switch", { name: /^Light thread/ });
+    expect(light.getAttribute("aria-checked")).toBe("false");
+    expect(light.closest("label")?.textContent).toContain("Leaves out your own hooks");
+
+    await user.click(light);
+    await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
+    expect(created()).toMatchObject({ params: { profileId: "claude", light: true } });
+  });
+
+  it("asks for a full thread unless it is on", async () => {
+    const { dialog, created, user } = mount();
+    await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
+    expect(created()).toMatchObject({ params: { profileId: "claude" } });
+    expect(JSON.stringify(created())).not.toContain("light");
+  });
+
+  it("goes away with a tool that has no light mode, and is not sent for it", async () => {
+    const { dialog, created, user } = mount();
+    await user.click(within(dialog).getByRole("switch", { name: /^Light thread/ }));
+    await user.click(within(dialog).getByRole("button", { name: /^Model/ }));
+    await user.type(screen.getByRole("combobox", { name: "Search models" }), "glm");
+    await user.keyboard("{Enter}");
+    expect(within(dialog).queryByRole("switch", { name: /^Light thread/ })).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Create thread" }));
+    expect(created()).toMatchObject({ params: { profileId: "opencode" } });
+    expect(JSON.stringify(created())).not.toContain("light");
+  });
+});
+
 describe("New thread dialog model field", () => {
   it("starts on the project's default model and effort", async () => {
     const { dialog, created, user } = mount();

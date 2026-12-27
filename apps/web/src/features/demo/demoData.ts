@@ -38,6 +38,8 @@ export function createDemoData(now = Date.now()) {
         supportsSystemPromptAppend: true,
         supportsMcpInjection: true,
         supportsImages: true,
+        lightThreads:
+          id === "claude" ? "keepsProject" : id === "codex" ? "leavesProjectOut" : undefined,
         streamsCommandOutput: true,
         hasBackgroundWork: id === "claude",
         reportsQuota: true,

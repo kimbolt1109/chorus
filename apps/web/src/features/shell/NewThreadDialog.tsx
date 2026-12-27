@@ -1,5 +1,10 @@
 import { useId, useState } from "react";
-import type { ModelSelection, ShellSnapshot, Thread } from "@chorus/core";
+import {
+  describeLightThread,
+  type ModelSelection,
+  type ShellSnapshot,
+  type Thread,
+} from "@chorus/core";
 
 import { ModelPicker } from "@/features/models/ModelPicker";
 import { navigate } from "@/features/routing/routes";
@@ -36,6 +41,7 @@ export function NewThreadDialog({
   const [model, setModel] = useState<ModelSelection>();
   const [title, setTitle] = useState("");
   const [isolated, setIsolated] = useState(false);
+  const [light, setLight] = useState(false);
   const modelLabelId = useId();
   const modelValueId = useId();
 
@@ -69,6 +75,7 @@ export function NewThreadDialog({
     [project?.defaultMode, preferences.defaultMode, "ask" as const].find(
       (candidate) => candidate !== undefined && modes?.includes(candidate),
     ) ?? modes?.[0];
+  const lightMode = provider?.capabilities.lightThreads;
 
   return (
     <CreationDialog
@@ -93,6 +100,7 @@ export function NewThreadDialog({
           },
           mode,
           title: title.trim() || undefined,
+          ...(light && lightMode !== undefined ? { light } : {}),
         };
         if (scratch) {
           return client.call("threads.create", { ...thread, projectId: null, worktree: null });
@@ -192,6 +200,14 @@ export function NewThreadDialog({
               description="Start from the current commit on a new Git branch."
               checked={isolated}
               onChange={setIsolated}
+            />
+          )}
+          {lightMode !== undefined && (
+            <Switch
+              label="Light thread"
+              description={describeLightThread(lightMode)}
+              checked={light}
+              onChange={setLight}
             />
           )}
         </>

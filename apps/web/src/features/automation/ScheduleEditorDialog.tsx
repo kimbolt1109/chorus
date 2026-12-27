@@ -1,9 +1,10 @@
-import type {
-  PermissionMode,
-  Project,
-  ProviderEntry,
-  ScheduleSpec,
-  ScheduledTask,
+import {
+  describeLightThread,
+  type PermissionMode,
+  type Project,
+  type ProviderEntry,
+  type ScheduleSpec,
+  type ScheduledTask,
 } from "@chorus/core";
 import { useState } from "react";
 
@@ -49,9 +50,12 @@ export function ScheduleEditorDialog({
     task?.destination ?? "new_thread",
   );
   const [targetThreadId, setTargetThreadId] = useState(task?.targetThreadId ?? "");
+  const [light, setLight] = useState(task?.light ?? false);
   const [enabled, setEnabled] = useState(task?.enabled ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lightMode = providers.find((entry) => entry.profile.id === profileId)?.capabilities
+    .lightThreads;
 
   async function save(): Promise<void> {
     const trimmed = name.trim();
@@ -85,6 +89,7 @@ export function ScheduleEditorDialog({
           schedule,
           destination,
           targetThreadId: destination === "new_thread" ? null : targetThreadId.trim() || null,
+          light,
           enabled,
         },
       });
@@ -299,6 +304,14 @@ export function ScheduleEditorDialog({
           />
         )}
       </div>
+      {lightMode !== undefined && (
+        <Switch
+          checked={light}
+          label="Light threads"
+          description={"For the threads this task starts. " + describeLightThread(lightMode)}
+          onChange={setLight}
+        />
+      )}
       <Switch
         checked={enabled}
         label="Enabled"

@@ -232,6 +232,67 @@ describe("an unsent message", () => {
   });
 });
 
+describe("the light switch", () => {
+  const onClaude = { ...idleThread(), profileId: "claude", light: undefined };
+  const lightSwitch = () => screen.queryByRole("button", { name: "Light thread" });
+
+  it("turns light on for the next message and says what is left out", async () => {
+    const rig = mount(onClaude);
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
+    expect(lightSwitch()?.title).toContain("your own hooks, plugins, skills and MCP servers");
+    await userEvent.click(lightSwitch()!);
+
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("true");
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: onClaude.id,
+      patch: { light: true },
+    });
+    const notice = screen.getByText(/^Light from the next message\./);
+    expect(notice.textContent).toContain("your own hooks, plugins, skills and MCP servers");
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByText(/^Light from the next message\./)).toBeNull();
+  });
+
+  it("turns it off again with /light", async () => {
+    const rig = mount({ ...onClaude, light: true });
+    await type("/light{Enter}");
+
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: onClaude.id,
+      patch: { light: false },
+    });
+    expect(screen.getByText("Back to your full setup from the next message.")).toBeTruthy();
+    expect(message().value).toBe("");
+  });
+
+  it("goes back when the server says no", async () => {
+    const rig = mount(onClaude);
+    await userEvent.click(lightSwitch()!);
+    await act(async () => {
+      rig.socket().receive({
+        t: "err",
+        id: rig.frame("req").id,
+        error: { code: "internal", message: "provider offline" },
+      });
+    });
+
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText(/^Light from the next message\./)).toBeNull();
+    expect(screen.getByText("Could not change the light setting")).toBeTruthy();
+  });
+
+  it("is missing where nothing would change: a provider without it, and a team's thread", async () => {
+    mount({ ...onClaude, profileId: "agy" });
+    expect(lightSwitch()).toBeNull();
+    await type("/light");
+    expect(screen.getByText("No matching commands")).toBeTruthy();
+    cleanup();
+
+    mount({ ...onClaude, team: { runId: "team-run-1", taskId: null, role: "conductor" } });
+    expect(lightSwitch()).toBeNull();
+  });
+});
+
 describe("Composer", () => {
   it("keeps reviewer permissions and model fixed in the composer", async () => {
     const rig = mount({

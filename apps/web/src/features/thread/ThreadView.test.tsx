@@ -568,6 +568,25 @@ describe("ThreadView", () => {
     expect(document.querySelector(".thread__meta .thread-chip--mono")).toBeNull();
   });
 
+  it("says in its head that the thread is light, and what that leaves out", () => {
+    const meta = () => document.querySelector<HTMLElement>(".thread__meta")!;
+    const shown = () => meta().textContent;
+    mountThread((snap) => ({ ...snap, thread: { ...snap.thread, light: true } }));
+    expect(within(meta()).getByTitle(/^Leaves out your own hooks/).textContent).toBe("Light");
+    cleanup();
+
+    mountThread();
+    expect(shown()).not.toContain("Light");
+    cleanup();
+
+    // A provider without such a mode starts the thread in full, whatever the thread says.
+    mountThread((snap) => ({
+      ...snap,
+      thread: { ...snap.thread, light: true, profileId: "agy" },
+    }));
+    expect(shown()).not.toContain("Light");
+  });
+
   it.each(["{Enter}", "a click on Send"])(
     "never answers a request with the message typed after %s sent the last one",
     async (sendWith) => {

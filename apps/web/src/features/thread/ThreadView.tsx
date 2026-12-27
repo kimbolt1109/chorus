@@ -1,4 +1,4 @@
-import { isReadOnlyTeamRole, type RequestDecision, type Run } from "@chorus/core";
+import { isReadOnlyTeamRole, lightModeOf, type RequestDecision, type Run } from "@chorus/core";
 import {
   useCallback,
   useEffect,
@@ -285,6 +285,7 @@ export function ThreadView({
             provider={fallbackProvider}
             modelLabel={modelDisplayName(fallbackProvider, thread.model.model)}
             mode={thread.mode}
+            light={thread.light ? lightModeOf(thread, fallbackProvider?.capabilities) : undefined}
             branch={thread.worktree?.branch ?? null}
           />
         )}
