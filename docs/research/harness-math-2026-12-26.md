@@ -65,6 +65,20 @@ stated assumptions, and it can design the experiment that would settle the rest 
 - **Forecast of whether a run fits the quota**, **cross-check only on a split**: they need records that do not
   exist yet.
 
+## Where the program differs from the derived rule
+
+The rules above are built (round 4). They needed four changes that the model did not foresee:
+
+- **The reserve is a field of its own** (`usageReserve`) beside the fixed percentage, and only new groups and
+  runs have it. Older clients read the percentage as a number and would refuse the whole run otherwise.
+- **A window of which less than 1% is used is never closed.** The formula can ask for that at the start of a
+  window with many sessions, and a provider that reports nothing yet looks the same.
+- **A limit hit during a turn is waited for to its reset only when the window reads 100%.** At 90% or more it
+  is waited for an hour at most: too many requests within seconds look the same as an empty account.
+- **Only what a provider itself calls an outage holds back the whole account.** An agent whose program keeps
+  stopping is tried six times in about 31 minutes, by its own count, and blocks nobody. The study had treated
+  both as one kind of failure.
+
 ## The experiment that would settle it
 
 Whether a team beats one agent on the owner's own work can be measured:
