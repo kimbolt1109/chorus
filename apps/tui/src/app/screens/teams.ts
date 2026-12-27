@@ -2,6 +2,7 @@ import type { TeamRun, TeamSnapshot, TeamTask } from "@chorus/core";
 
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo } from "./format.js";
+import { openQuestionLines } from "./openQuestions.js";
 import type { Screen, ScreenHost } from "./types.js";
 
 interface TeamData {
@@ -63,7 +64,12 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     return data.runs.find((run) => run.id === selectedRunId) ?? data.runs[0] ?? null;
   }
 
-  function detail(hostRef: ScreenHost, data: TeamData): string[] {
+  function detail(
+    hostRef: ScreenHost,
+    data: TeamData,
+    width: number,
+    height: number,
+  ): readonly string[] {
     const run = runFor(data);
     if (run === null)
       return ["No team runs yet.", "", "Start one in the web workspace: Teams → New team run."];
@@ -84,14 +90,16 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     if (run.feedback.length > 0) {
       lines.push("Feedback sent:", ...run.feedback.map((entry) => `  · ${entry}`));
     }
-    lines.push("", `Tasks${tasks.length === 0 ? "" : ` (${tasks.length})`}:`);
-    if (tasks.length === 0) lines.push("  (the run has not published tasks yet)");
+    const taskLines = [`Tasks${tasks.length === 0 ? "" : ` (${tasks.length})`}:`];
+    if (tasks.length === 0) taskLines.push("  (the run has not published tasks yet)");
     tasks.slice(0, 10).forEach((task, index) => {
-      lines.push(
+      taskLines.push(
         `${String(index + 1).padStart(2)}. ${task.status.padEnd(13)} ${task.planned.title}  ${shortModel(task.assignee ?? undefined)}${checkNote(task)}`,
       );
     });
-    if (tasks.length > 10) lines.push(`… ${tasks.length - 10} more (use the web board)`);
+    if (tasks.length > 10) taskLines.push(`… ${tasks.length - 10} more (use the web board)`);
+    const questions = openQuestionLines(tasks, width, height - lines.length - 1 - taskLines.length);
+    lines.push(...(questions.length === 1 ? questions : ["", ...questions]), ...taskLines);
     if (messages.length > 0) {
       lines.push("", "Recent messages:");
       for (const message of messages.slice(-4)) {
@@ -139,7 +147,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail: (screenHost, data) => detail(screenHost, data),
+    detail: (screenHost, data, _rowId, width, height) => detail(screenHost, data, width, height),
 
     onSelect(_screenHost, _data, runId) {
       if (runId === null || runId === selectedRunId) return;

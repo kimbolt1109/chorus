@@ -25,6 +25,8 @@ export interface FakeHost {
 export function fakeHost(options: {
   readonly answers: Record<string, (params: unknown) => unknown>;
   readonly state?: Partial<AppState>;
+  /** The snapshot each topic kind sends as soon as it is subscribed to. */
+  readonly snapshots?: Readonly<Record<string, unknown>>;
 }): FakeHost {
   const theme = createTheme({ noColor: true });
   let state: AppState = {
@@ -46,7 +48,14 @@ export function fakeHost(options: {
       if (handler === undefined) throw new Error(`no fake for ${method}`);
       return handler(params);
     },
-    subscribe: () => () => {},
+    subscribe: (
+      topic: { kind: string },
+      handlers: { onSnapshot(value: unknown, seq: number): void },
+    ) => {
+      const snapshot = options.snapshots?.[topic.kind];
+      if (snapshot !== undefined) handlers.onSnapshot(snapshot, 1);
+      return () => {};
+    },
   } as unknown as UrielClient;
 
   const host: ScreenHost = {

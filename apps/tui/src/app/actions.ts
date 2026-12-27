@@ -97,7 +97,10 @@ export interface Actions {
   loadDiff(scope: DiffScope): Promise<void>;
   loadOlder(): Promise<void>;
   revertLastTurn(): Promise<void>;
-  updateThread(patch: Record<string, unknown>): Promise<void>;
+  /** Changes the open thread. False when nothing changed; a refusal is shown as a toast. */
+  updateThread(patch: Record<string, unknown>): Promise<boolean>;
+  /** Deletes the open thread and leaves it. False when it is still there, with the reason shown. */
+  deleteThread(): Promise<boolean>;
   attachProvider(): Promise<void>;
   uploadAttachment(path: string): Promise<Attachment | null>;
   attachImage(path: string): Promise<Attachment | null>;
@@ -170,6 +173,8 @@ export function createActions(deps: ActionDeps): Actions {
   let shellUnsub: (() => void) | null = null;
   const outputUnsubs = new Map<string, () => void>();
   let currentThreadId: string | null = null;
+  /** Counts the threads opened, so an answer that comes after a switch is known to be late. */
+  let openings = 0;
   let preferences: { defaultProfileId: string | null; defaultMode: PermissionMode } = {
     defaultProfileId: null,
     defaultMode: "ask",
@@ -273,9 +278,11 @@ export function createActions(deps: ActionDeps): Actions {
 
   async function openThread(threadId: string): Promise<void> {
     if (currentThreadId === threadId && get().thread !== null) return;
+    openings += 1;
     set((previous) => ({
       ...previous,
       thread: null,
+      loadingOlder: false,
       liveOutput: {},
       scrollFromBottom: 0,
       answers: {},
@@ -710,6 +717,7 @@ export function createActions(deps: ActionDeps): Actions {
     if (snapshot === null || !snapshot.hasOlder || get().loadingOlder) return;
     const first = [...snapshot.runs].sort((a, b) => a.ordinal - b.ordinal)[0];
     if (first === undefined) return;
+    const opening = openings;
     set((previous) => ({ ...previous, loadingOlder: true }));
     try {
       const page = (await client.request("threads.history", {
@@ -717,12 +725,14 @@ export function createActions(deps: ActionDeps): Actions {
         beforeOrdinal: first.ordinal,
         maxRuns: 10,
       })) as { runs: ThreadSnapshot["runs"]; items: ThreadSnapshot["items"]; hasOlder: boolean };
-      set((previous) =>
-        previous.thread === null
-          ? previous
-          : { ...previous, thread: mergeOlder(previous.thread, page), loadingOlder: false },
-      );
+      if (opening !== openings) return;
+      set((previous) => ({
+        ...previous,
+        thread: previous.thread === null ? null : mergeOlder(previous.thread, page),
+        loadingOlder: false,
+      }));
     } catch (error) {
+      if (opening !== openings) return;
       set((previous) => ({ ...previous, loadingOlder: false }));
       notify("danger", error instanceof Error ? error.message : String(error));
     }
@@ -740,14 +750,31 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  async function updateThread(patch: Record<string, unknown>): Promise<void> {
+  async function updateThread(patch: Record<string, unknown>): Promise<boolean> {
     const threadId = get().thread?.thread.id;
-    if (threadId === undefined) return;
+    if (threadId === undefined) return false;
     try {
       await client.request("threads.update", { threadId, patch });
+      return true;
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
     }
+  }
+
+  async function deleteThread(): Promise<boolean> {
+    const threadId = get().thread?.thread.id;
+    if (threadId === undefined) return false;
+    try {
+      await client.request("threads.delete", { threadId });
+    } catch (error) {
+      notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
+    }
+    set((previous) =>
+      previous.thread?.thread.id === threadId ? { ...previous, thread: null } : previous,
+    );
+    return true;
   }
 
   async function attachProvider(): Promise<void> {
@@ -763,7 +790,11 @@ export function createActions(deps: ActionDeps): Actions {
       return;
     }
     const attach = deps.attachFn ?? attachTui;
-    await attach(match.command, [], { env: deps.env });
+    try {
+      await attach(match.command, [], { env: deps.env });
+    } catch (error) {
+      notify("danger", error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function uploadAttachment(
@@ -822,6 +853,7 @@ export function createActions(deps: ActionDeps): Actions {
     loadOlder,
     revertLastTurn,
     updateThread,
+    deleteThread,
     attachProvider,
     uploadAttachment,
     attachImage,

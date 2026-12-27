@@ -20,10 +20,27 @@ how the screen is drawn.
   stay in `apps/server`. `apps/tui` keeps importing `@chorus/core` only; it does not import
   `@chorus/server`, which the workspace layering forbids and which would double every adapter.
 - **`uriel` starts its own server when it needs one.** With no `--server` and no `APP_URIEL_URL`, the
-  client spawns `apps/server/dist/index.js` as a child process with `APP_PORT=0` and no shell-stdio
-  mode, reads the `Chorus listening at http://host:port/#token=…` line from its stdout, and connects.
-  `--server`/`--token` attach to a running instance; `--no-start` refuses to spawn. The child is
-  stopped on exit, `SIGINT` and `SIGTERM`, so quitting the terminal never leaves a server behind.
+  client spawns `apps/server/dist/index.js` as a child process on a free loopback port, with a token
+  it made itself, and connects. `--server`/`--token` attach to a running instance; `--no-start`
+  refuses to spawn.
+- **The terminal stops its server the way the desktop shell does** (changed 2026-12-27). It drives
+  the server over stdin and stdout (`APP_SHELL_STDIO=1`), sends `chorus.shutdown` when it quits,
+  waits up to 8 seconds, and only then ends the process tree by force. Killing the server outright,
+  as the first version did, left the agents' commands and MCP servers running. When the terminal
+  itself is killed, its end of stdin closes and the server shuts down in order. On Windows that
+  needs a hidden `cmd.exe` between the two: libuv puts a direct child in a job that dies with its
+  parent, and a detached server has no console, so closing one of its shells opened a visible
+  terminal window. The `cmd.exe` costs about 6 MB while the terminal runs.
+- **Nothing in the current folder is run** (changed 2026-12-27). `uriel` is typed in repositories of
+  any origin. The server is the one beside the client, or the one `APP_SERVER_ENTRY` names; it was
+  once searched for from the current folder upwards. The server runs in its data folder, because
+  Windows looks for programs in the current folder first, and the terminal names every program it
+  starts by its full path for the same reason. That is not enough for a `.cmd` file, because npm's
+  start `node` by its bare name. An attached tool that is one therefore runs with
+  `NoDefaultCurrentDirectoryInExePath=1`, which it hands on: inside it, cmd.exe needs `.\build.cmd`
+  for a script in the project folder. The editor starts in the home folder instead, because a window
+  opened that way would keep the variable. The folder still reaches the server as the project to
+  open.
 - **The renderer stays dependency free.** A frame is an array of rows already fitted to the terminal
   width; the painter writes only the rows that changed since the last frame, using the existing
   `ui/ansi.ts` cursor and erase sequences. The alternative — adding a React or component TUI
@@ -49,7 +66,7 @@ how the screen is drawn.
 
 Built by this decision:
 
-- `apps/tui/src/bootstrap` — server discovery, spawn, launch-line parsing, shutdown.
+- `apps/tui/src/bootstrap` — server discovery, spawn, orderly shutdown.
 - `apps/tui/src/ui` — frame diffing, theme fallback, text input, markdown.
 - `apps/tui/src/app` — state, keymap, actions, loop, folder launch.
 - `apps/tui/src/views` — workbench layout and overlays.
@@ -64,5 +81,7 @@ Given up:
 
 Still open:
 
+- The server's own shutdown has no time limit: a request in flight holds it. When the terminal quits,
+  it ends such a server after 8 seconds; when the terminal is killed, nobody does.
 - Shipping `uriel` in the Windows installer next to the desktop app.
 - A `uriel timer` and `uriel workflow run` command family (ADR 025 already names the first).

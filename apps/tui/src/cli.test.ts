@@ -357,3 +357,102 @@ describe("runCli", () => {
     expect(runDashboard).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the server uriel starts itself", () => {
+  const localConfig = (): TuiConfig => ({ ...baseConfig(), explicitUrl: false, autoStart: true });
+
+  function startedServer(stop: () => Promise<boolean>) {
+    return {
+      serverUrl: "http://127.0.0.1:5555",
+      sessionToken: "own-token",
+      port: 5555,
+      stop,
+      onLost: () => undefined,
+    };
+  }
+
+  function deps(stop: () => Promise<boolean>) {
+    const stderr = captureStream();
+    return {
+      createClient: vi.fn(() => ({}) as UrielClient),
+      probeServer: async () => false,
+      findServerEntryFn: () => "C:\\uriel\\apps\\server\\dist\\index.js",
+      startServerFn: vi.fn(async () => startedServer(stop)),
+      stdout: captureStream().stream,
+      stderr: stderr.stream,
+      readStderr: stderr.read,
+    };
+  }
+
+  it("connects with the server's own address and token and waits until it has stopped", async () => {
+    const order: string[] = [];
+    const cliDeps = deps(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      order.push("stopped");
+      return true;
+    });
+    const code = await runCli([], localConfig(), {
+      ...cliDeps,
+      runWorkbench: async (config) => {
+        order.push(`${config.serverUrl} ${config.sessionToken}`);
+      },
+    });
+    expect(code).toBe(0);
+    expect(order).toEqual(["http://127.0.0.1:5555 own-token", "stopped"]);
+    expect(cliDeps.readStderr()).toBe("");
+  });
+
+  it("says where it looked and what to do when there is no server, instead of an empty screen", async () => {
+    const cliDeps = { ...deps(async () => true), findServerEntryFn: () => null };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toMatch(/server[\\/]dist[\\/]index\.js/);
+    expect(cliDeps.readStderr()).toMatch(/pnpm run build[\s\S]*APP_SERVER_ENTRY[\s\S]*--url/);
+  });
+
+  it("names a wrong APP_SERVER_ENTRY", async () => {
+    const cliDeps = { ...deps(async () => true), findServerEntryFn: () => null };
+    const config = { ...localConfig(), serverEntry: "D:\\gone\\index.js" };
+    await expect(runCli([], config, { ...cliDeps, runWorkbench: async () => {} })).resolves.toBe(1);
+    expect(cliDeps.readStderr()).toBe(
+      "APP_SERVER_ENTRY names a file that does not exist: D:\\gone\\index.js\n",
+    );
+  });
+
+  it("reports a server that would not start, instead of an empty screen", async () => {
+    const cliDeps = {
+      ...deps(async () => true),
+      startServerFn: async () => {
+        throw new Error("port in use");
+      },
+    };
+    const runWorkbench = vi.fn(async () => {});
+    await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+    expect(runWorkbench).not.toHaveBeenCalled();
+    expect(cliDeps.readStderr()).toBe("Could not start the Uriel server: port in use\n");
+  });
+
+  it("stops the server when the screen fails, and still reports the failure", async () => {
+    const stop = vi.fn(async () => true);
+    await expect(
+      runCli([], localConfig(), {
+        ...deps(stop),
+        runWorkbench: async () => {
+          throw new Error("screen failed");
+        },
+      }),
+    ).rejects.toThrow("screen failed");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("says that it is stopping when that takes a moment, and when it did not work", async () => {
+    const cliDeps = deps(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return false;
+    });
+    await runCli([], localConfig(), { ...cliDeps, runWorkbench: async () => {} });
+    expect(cliDeps.readStderr()).toMatch(/Stopping Uriel and its agents/);
+    expect(cliDeps.readStderr()).toMatch(/did not stop/);
+  });
+});

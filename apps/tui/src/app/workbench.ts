@@ -1,16 +1,16 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
 
 import type { PermissionMode } from "@chorus/core";
 
+import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
+import { systemProgram } from "@/bootstrap/systemPrograms.js";
 import type { TuiConfig } from "@/config.js";
-import { attachTui } from "@/terminalAttach.js";
+import type { attachTui } from "@/terminalAttach.js";
 import {
   CURSOR_HIDE,
   CURSOR_SHOW,
@@ -45,8 +45,10 @@ import {
   type TextInput,
 } from "@/ui/textInput.js";
 import { createActions, keyContext, type Actions } from "./actions.js";
+import { editInEditor } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
+import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
   activeToast,
@@ -105,6 +107,8 @@ export interface WorkbenchDeps {
   readonly launchThreadId?: string;
   /** Clipboard reader for Ctrl+V / Alt+V; tests inject a fake. */
   readonly readClipboardFn?: () => Promise<ClipboardContent>;
+  /** Set when this process started the server: tells when that server ended by itself. */
+  readonly onServerLost?: StartedServer["onLost"];
 }
 
 export interface Workbench {
@@ -169,22 +173,14 @@ export function applyEdit(input: TextInput, op: EditOp): TextInput {
   }
 }
 
-/** The editor the owner configured, or the platform's default. */
-export function editorCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
-  const configured = (env.VISUAL ?? env.EDITOR ?? "").trim();
-  if (configured !== "") {
-    const [command, ...args] = configured.split(/\s+/);
-    return { command: command ?? configured, args };
-  }
-  return process.platform === "win32"
-    ? { command: "notepad.exe", args: [] }
-    : { command: "vi", args: [] };
-}
-
 /** Runs the OS handler for a URL. */
-export function openInBrowser(url: string): void {
+export function openInBrowser(
+  url: string,
+  env: NodeJS.ProcessEnv,
+  spawnFn: typeof spawn = spawn,
+): void {
   if (process.platform === "win32") {
-    spawn("cmd", ["/c", "start", "", url], {
+    spawnFn(systemProgram("cmd", env), ["/c", "start", "", url], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -192,7 +188,7 @@ export function openInBrowser(url: string): void {
     return;
   }
   const command = process.platform === "darwin" ? "open" : "xdg-open";
-  spawn(command, [url], { detached: true, stdio: "ignore" }).unref();
+  spawnFn(command, [url], { detached: true, stdio: "ignore" }).unref();
 }
 
 /** The modal a fresh `/new` opens, with the launch project, last provider and mode preselected. */
@@ -251,6 +247,12 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   const unsubscribeConnection = client.onStateChange((connection) => {
     set((previous) => ({ ...previous, connection }));
     if (connection === "open") void startStreams();
+  });
+
+  deps.onServerLost?.((reason) => {
+    client.close();
+    const hasDraft = state.draft.text.trim() !== "" || state.attachments.length > 0;
+    set((previous) => ({ ...previous, toast: null, modal: serverLostNotice(reason, hasDraft) }));
   });
 
   const actions = createActions({
@@ -330,7 +332,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     workspace: () => workspaceFor(state),
     theme: () => theme,
     editText: (title, initial) => editText(title, initial),
-    openUrl: (url) => openInBrowser(url),
+    openUrl: (url) => openInBrowser(url, config.env),
     repaint: () => paintSoon(),
   };
 
@@ -434,28 +436,15 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   async function editText(title: string, initial: string): Promise<string | null> {
     const stdin = deps.stdin ?? process.stdin;
     const stdout = deps.stdout ?? process.stdout;
-    const dir = mkdtempSync(join(tmpdir(), "uriel-edit-"));
-    const file = join(dir, basename(title).replace(/[^\w.-]/g, "_") || "note.md");
-    writeFileSync(file, initial, "utf8");
     suspended = true;
     if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(false);
     stdout.write(leaveAltScreen());
-    const editor = editorCommand(config.env);
     try {
-      await new Promise<void>((resolve) => {
-        const child = spawn(editor.command, [...editor.args, file], {
-          stdio: "inherit",
-          shell: process.platform === "win32",
-        });
-        child.once("exit", () => resolve());
-        child.once("error", () => resolve());
-      });
-      const text = readFileSync(file, "utf8");
-      return text === initial ? null : text;
-    } catch {
+      return await editInEditor(title, initial, config.env);
+    } catch (error) {
+      host.toast("danger", error instanceof Error ? error.message : String(error));
       return null;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
       suspended = false;
       if (stdin.isTTY && stdin.setRawMode) stdin.setRawMode(true);
       previousFrame = null;
@@ -992,10 +981,10 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "settle": {
         const thread = state.thread?.thread;
         if (thread !== undefined) {
-          await actions.updateThread({
-            lifecycle: thread.lifecycle === "settled" ? "active" : "settled",
-          });
-          actions.toast("info", thread.lifecycle === "settled" ? "Reopened." : "Settled.");
+          const reopen = thread.lifecycle === "settled";
+          if (await actions.updateThread({ lifecycle: reopen ? "active" : "settled" })) {
+            actions.toast("info", reopen ? "Reopened." : "Settled.");
+          }
         }
         return;
       }
@@ -1013,8 +1002,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "archiveDo":
-        await actions.updateThread({ archived: true });
-        actions.toast("success", "Archived.");
+        if (await actions.updateThread({ archived: true })) actions.toast("success", "Archived.");
         return;
       case "revert":
         set((previous) => ({
@@ -1046,13 +1034,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "deleteDo":
-        if (state.thread !== null) {
-          await client
-            .request("threads.delete", { threadId: state.thread.thread.id })
-            .catch(() => undefined);
-        }
-        set((previous) => ({ ...previous, thread: null, modal: null }));
-        actions.toast("success", "Deleted.");
+        if (await actions.deleteThread()) actions.toast("success", "Deleted.");
         return;
       case "sidebar":
         set((previous) => ({ ...previous, sidebarHidden: !previous.sidebarHidden }));
@@ -1377,7 +1359,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
 
   /** Ctrl+V / Alt+V: reads the system clipboard (image or text) and feeds it to `handlePaste`. */
   async function pasteFromClipboard(): Promise<void> {
-    const read = deps.readClipboardFn ?? (() => readClipboard());
+    const read = deps.readClipboardFn ?? (() => readClipboard({ env: config.env }));
     const content = await read();
     if (content === null) {
       set((previous) =>

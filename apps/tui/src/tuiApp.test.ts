@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type {
   OpenAiChatResponse,
@@ -7,7 +10,7 @@ import type {
   ThreadSnapshot,
   UsageHistory,
 } from "@chorus/core";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { TopicSubscriptionHandlers, UrielClient } from "@/client/urielClient.js";
 import type { TuiConfig } from "@/config.js";
@@ -404,6 +407,23 @@ describe("createTuiApp GrokBot topology", () => {
     app.stop();
   });
 
+  it("says that its own server stopped, and stops trying to reach it", async () => {
+    const { client } = makeFakeClient();
+    const close = vi.fn();
+    let lose: (reason: string) => void = () => {};
+    const app = createTuiApp({
+      config: makeConfig(),
+      client: { ...client, close },
+      renderWidth: 96,
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    lose("exit code 1\nerror disk full");
+    expect(close).toHaveBeenCalledOnce();
+    expect(stripAnsi(app.render())).toContain("The Uriel server stopped (exit code 1)");
+  });
+
   it("does not ask while the connection is not open", async () => {
     const { client, requests } = makeFakeClient({ topology: () => GROKBOT_ON });
     const app = createTuiApp({
@@ -420,6 +440,14 @@ describe("createTuiApp GrokBot topology", () => {
 });
 
 describe("attachTui", () => {
+  const isWindows = process.platform === "win32";
+  let bin = "";
+  beforeAll(() => {
+    bin = mkdtempSync(join(tmpdir(), "uriel-attach-"));
+    for (const name of ["opencode.cmd", "claude.cmd"]) writeFileSync(join(bin, name), "");
+  });
+  afterAll(() => rmSync(bin, { recursive: true, force: true }));
+
   it("spawns child process with stdio inherit and runs lifecycle hooks", async () => {
     const child = new EventEmitter();
     const spawnFn = vi.fn(() => child as never);
@@ -428,20 +456,45 @@ describe("attachTui", () => {
 
     const task = attachTui("opencode", ["--cwd", "."], {
       spawnFn: spawnFn as never,
-      env: { PATH: "/bin" },
+      env: { PATH: bin },
       beforeSpawn,
       afterExit,
     });
 
     expect(beforeSpawn).toHaveBeenCalledTimes(1);
+    const env = isWindows ? { PATH: bin, NoDefaultCurrentDirectoryInExePath: "1" } : { PATH: bin };
     expect(spawnFn).toHaveBeenCalledWith(
-      "opencode",
+      isWindows ? `"${join(bin, "opencode.cmd")}"` : "opencode",
       ["--cwd", "."],
-      expect.objectContaining({ stdio: "inherit", env: { PATH: "/bin" } }),
+      expect.objectContaining({ stdio: "inherit", env }),
     );
 
     child.emit("exit", 0, null);
     await expect(task).resolves.toEqual({ exitCode: 0, signal: null });
     expect(afterExit).toHaveBeenCalledTimes(1);
   });
+
+  it("leaves Ctrl+C to the attached program while it owns the screen", async () => {
+    const child = new EventEmitter();
+    const before = process.listenerCount("SIGINT");
+    const task = attachTui("claude", [], {
+      env: { PATH: bin },
+      spawnFn: vi.fn(() => child as never) as never,
+    });
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    child.emit("exit", 0, null);
+    await task;
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it.runIf(isWindows)(
+    "says that a tool is not installed instead of trying the current folder",
+    async () => {
+      const spawnFn = vi.fn();
+      await expect(
+        attachTui("codex", [], { env: { PATH: bin }, spawnFn: spawnFn as never }),
+      ).rejects.toThrow("codex was not found on PATH.");
+      expect(spawnFn).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -1,10 +1,11 @@
+import type { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import type { UrielClient } from "@/client/urielClient.js";
 import type { TuiConfig } from "@/config.js";
 import { createTheme } from "@/ui/theme.js";
-import { createWorkbench } from "./workbench.js";
+import { createWorkbench, openInBrowser } from "./workbench.js";
 
 function config(overrides: Partial<TuiConfig> = {}): TuiConfig {
   return {
@@ -80,6 +81,51 @@ describe("workbench loop", () => {
       .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
     expect(text).toContain("disconnected");
     expect(text).toContain("Uriel");
+  });
+
+  it("says that its own server stopped and how to go on, instead of trying a dead address", () => {
+    const { stdin, stdout } = terminal();
+    const client = fakeClient(async () => {});
+    let lose: (reason: string) => void = () => {};
+    const workbench = createWorkbench({
+      client,
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    const text = () => workbench.render({ width: 100, height: 30 }).rows.join("\n");
+    expect(text()).not.toContain("stopped");
+
+    lose("exit code 1\nerror database disk image is malformed");
+    expect(client.close).toHaveBeenCalledOnce();
+    expect(text()).toContain("The Uriel server stopped");
+    expect(text()).toContain("exit code 1");
+    expect(text()).toContain("database disk image is malformed");
+    expect(text()).toContain("uriel --continue");
+    expect(text()).not.toContain("unsent");
+  });
+
+  it("warns that an unsent message goes with the terminal when its server stopped", async () => {
+    const { stdin, stdout } = terminal();
+    let lose: (reason: string) => void = () => {};
+    const workbench = createWorkbench({
+      client: fakeClient(async () => {}),
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    await workbench.handlePaste("half a thought");
+    lose("exit code 1");
+    expect(workbench.render({ width: 100, height: 30 }).rows.join("\n")).toContain("unsent");
+    expect(workbench.state().draft.text).toBe("half a thought");
   });
 
   it("renders the home screen with no thread open", () => {
@@ -470,5 +516,18 @@ describe("workbench loop", () => {
     expect(workbench.state().modal?.kind).toBe("newThread");
     const frame = workbench.render({ width: 110, height: 34 });
     expect(frame.rows.join("\n")).toContain("New thread");
+  });
+});
+
+describe("openInBrowser", () => {
+  it.runIf(process.platform === "win32")("starts Windows' own cmd.exe by its full path", () => {
+    const spawnFn = vi.fn(() => ({ unref: () => undefined }));
+    const env = { SystemRoot: "D:\\Win" };
+    openInBrowser("http://127.0.0.1:9/", env, spawnFn as unknown as typeof spawn);
+    expect(spawnFn).toHaveBeenCalledExactlyOnceWith(
+      "D:\\Win\\System32\\cmd.exe",
+      ["/c", "start", "", "http://127.0.0.1:9/"],
+      expect.objectContaining({ windowsHide: true }),
+    );
   });
 });

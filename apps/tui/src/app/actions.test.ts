@@ -28,9 +28,12 @@ interface Subscription {
   closed: boolean;
 }
 
-function harness() {
+function harness(
+  request: (method: string, params: unknown) => Promise<unknown> = async () => ({}),
+) {
   const subscriptions: Subscription[] = [];
   const client = {
+    request,
     subscribe: (topic: Topic, handlers: TopicSubscriptionHandlers<unknown, unknown>) => {
       const subscription = { topic, handlers, closed: false };
       subscriptions.push(subscription);
@@ -50,7 +53,7 @@ function harness() {
   });
   const open = (kind: Topic["kind"]) =>
     subscriptions.filter((entry) => entry.topic.kind === kind && !entry.closed);
-  return { actions, open, liveOutput: () => state.liveOutput };
+  return { actions, open, liveOutput: () => state.liveOutput, state: () => state };
 }
 
 describe("live output across a re-sent thread snapshot", () => {
@@ -71,5 +74,94 @@ describe("live output across a re-sent thread snapshot", () => {
     outputs[0]?.handlers.onOutput?.("append", " tail");
 
     expect(liveOutput()).toEqual({ th1: "Let me see the plan tail" });
+  });
+});
+
+describe("loading older turns", () => {
+  const turn = (id: string, ordinal: number) =>
+    ({ id, ordinal }) as unknown as ThreadSnapshot["runs"][number];
+  const longThread = (id: string): ThreadSnapshot => ({
+    thread: { id } as ThreadSnapshot["thread"],
+    runs: [turn(`${id}-9`, 9)],
+    items: [],
+    requests: [],
+    hasOlder: true,
+  });
+
+  function historyRig() {
+    const asked: { params: unknown; answer: (page: unknown) => void; fail: (e: Error) => void }[] =
+      [];
+    const rig = harness(
+      (_method, params) =>
+        new Promise((answer, fail) => {
+          asked.push({ params, answer, fail });
+        }),
+    );
+    const show = async (id: string) => {
+      await rig.actions.openThread(id);
+      rig.open("thread")[0]?.handlers.onSnapshot(longThread(id), 1);
+    };
+    const shownTurns = () =>
+      rig
+        .state()
+        .thread?.runs.map((run) => run.id)
+        .sort();
+    return { ...rig, asked, show, shownTurns };
+  }
+
+  it("adds them to the thread they were asked for", async () => {
+    const { actions, asked, show, shownTurns, state } = historyRig();
+    await show("a");
+    const loading = actions.loadOlder();
+    expect(state().loadingOlder).toBe(true);
+    asked[0]?.answer({ runs: [turn("a-8", 8)], items: [], hasOlder: false });
+    await loading;
+    expect(shownTurns()).toEqual(["a-8", "a-9"]);
+    expect(state().loadingOlder).toBe(false);
+  });
+
+  it("drops them when another thread was opened meanwhile, which can load its own at once", async () => {
+    const { actions, asked, show, shownTurns, state } = historyRig();
+    await show("a");
+    const first = actions.loadOlder();
+    await show("b");
+    expect(state().loadingOlder).toBe(false);
+    const second = actions.loadOlder();
+    expect(asked.map((entry) => entry.params)).toMatchObject([
+      { threadId: "a" },
+      { threadId: "b" },
+    ]);
+
+    asked[0]?.answer({ runs: [turn("a-8", 8)], items: [], hasOlder: false });
+    await first;
+    expect(shownTurns()).toEqual(["b-9"]);
+    expect(state().thread?.hasOlder).toBe(true);
+    expect(state().loadingOlder).toBe(true);
+
+    asked[1]?.answer({ runs: [turn("b-8", 8)], items: [], hasOlder: false });
+    await second;
+    expect(shownTurns()).toEqual(["b-8", "b-9"]);
+    expect(state().loadingOlder).toBe(false);
+  });
+
+  it("can be asked for again after the thread was closed while they were loading", async () => {
+    const { actions, asked, show, open, state } = historyRig();
+    await show("a");
+    const loading = actions.loadOlder();
+    open("thread")[0]?.handlers.onEnd?.("removed");
+    asked[0]?.answer({ runs: [turn("a-8", 8)], items: [], hasOlder: false });
+    await loading;
+    expect(state().thread).toBeNull();
+    expect(state().loadingOlder).toBe(false);
+  });
+
+  it("says nothing about a failure in a thread that is no longer open", async () => {
+    const { actions, asked, show, state } = historyRig();
+    await show("a");
+    const loading = actions.loadOlder();
+    await show("b");
+    asked[0]?.fail(new Error("Thread not found"));
+    await loading;
+    expect(state().toast).toBeNull();
   });
 });

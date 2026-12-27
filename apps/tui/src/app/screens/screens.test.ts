@@ -152,6 +152,43 @@ describe("teams screen", () => {
     expect(fake.toasts.at(-1)).toEqual({ kind: "success", text: "Plan approved." });
   });
 
+  it("shows the workers' open questions while the run waits for final approval", async () => {
+    const waiting = { ...run, status: "awaiting_final_approval", summary: "Ledger added." };
+    const task = (id: string, title: string, openQuestions: string[]) => ({
+      id,
+      status: "merged",
+      planned: { title },
+      assignee: null,
+      result: { summary: "done", filesChanged: [], checks: [], openQuestions },
+    });
+    const fake = fakeHost({
+      answers: {},
+      state: {
+        shell: { projects: [project], threads: [], teamRuns: [waiting as never], providers: [] },
+      },
+      snapshots: {
+        team: {
+          run: waiting,
+          tasks: [
+            task("t1", "Store entries", ["May the ledger file drop its BOM? I assumed yes."]),
+            task("t2", "Print totals", []),
+          ],
+          messages: [],
+        },
+      },
+    });
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    screen.view(120, 30);
+    const view = text(screen.view(120, 30));
+    expect(view).toContain("Questions from workers:");
+    expect(view).toContain("Store entries");
+    expect(view.replace(/[│\s]+/g, " ")).toContain(
+      "May the ledger file drop its BOM? I assumed yes.",
+    );
+    expect(view).toContain("Print totals");
+  });
+
   it("opens the conductor thread on Enter and prompts for rejection feedback", async () => {
     const fake = fakeHost({
       answers: { "teams.rejectPlan": () => ({ ok: true }) },
