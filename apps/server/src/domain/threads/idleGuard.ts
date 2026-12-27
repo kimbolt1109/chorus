@@ -35,6 +35,18 @@ export function requireIdle(thread: Thread, work: ChatWork, action: string): voi
   );
 }
 
+/** Refuses to put a chat away while its turn waits for the owner, who would not see it any more. */
+export function requireAnswered(
+  threadId: string,
+  work: { turnWaitsForOwner: (threadId: string) => boolean },
+  action: string,
+): void {
+  if (!work.turnWaitsForOwner(threadId)) return;
+  throw new ConflictError(
+    `This chat waits for your answer. Answer it, or stop the running turn, before ${action}.`,
+  );
+}
+
 function describeAgents(agents: AgentsAtWork): string {
   const { count } = agents;
   const names = namesOf(agents);

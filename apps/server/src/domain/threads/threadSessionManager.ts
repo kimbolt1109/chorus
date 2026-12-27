@@ -390,6 +390,13 @@ export class ThreadSessionManager {
     return hasTurn(runtime) || runtime.backgroundAgents > 0;
   }
 
+  /** A turn runs or waits, and something in it goes on only when the owner answers. */
+  turnWaitsForOwner(threadId: string): boolean {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined || !hasTurn(runtime)) return false;
+    return this.store.listRequests(threadId, { status: "open" }).length > 0;
+  }
+
   /** No turn runs or waits, and an agent of the last one goes on only when the owner answers it. */
   waitsForOwnerOnly(threadId: string): boolean {
     const runtime = this.runtimes.get(threadId);
