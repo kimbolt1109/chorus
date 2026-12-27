@@ -931,7 +931,6 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       actions.toast("danger", "Pick a provider and a model first.");
       return;
     }
-    const text = state.draft.text.trim();
     set((previous) => ({ ...previous, modal: null }));
     await actions.createThread({
       projectId: project?.id ?? null,
@@ -940,9 +939,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       mode: modal.draft.mode,
       worktree: modal.draft.worktree,
       light: modal.draft.light && provider.capabilities.lightThreads !== undefined,
-      firstMessage: text === "" ? null : text,
     });
-    if (text !== "") actions.clearDraft();
   }
 
   /** Switches the open thread between light and the owner's full setup. */

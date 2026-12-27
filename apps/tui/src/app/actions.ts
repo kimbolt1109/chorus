@@ -17,7 +17,6 @@ import {
 
 import type { UrielClient } from "@/client/urielClient.js";
 import { attachTui } from "@/terminalAttach.js";
-import { expandPastes } from "@/ui/paste.js";
 import { deriveConnectorList } from "@/ui/projections.js";
 import { submitDraft } from "@/ui/textInput.js";
 import { keptWorktreeNotice } from "./deleteThread.js";
@@ -31,6 +30,7 @@ import {
   resolveThreadRef,
   type LaunchMode,
 } from "./launch.js";
+import { countImages, createPromptDraft, type OutgoingMessage } from "./promptDraft.js";
 import {
   createAppState,
   latestRun,
@@ -73,6 +73,15 @@ export interface Defaults {
   mode: PermissionMode;
 }
 
+export interface NewThread {
+  readonly projectId: string | null;
+  readonly profileId: string;
+  readonly model: ModelSelection;
+  readonly mode: PermissionMode;
+  readonly worktree: boolean;
+  readonly light?: boolean;
+}
+
 /** The controller the keymap and the loop call: every network effect lives here. */
 export interface Actions {
   start(): Promise<StartOutcome>;
@@ -83,15 +92,8 @@ export interface Actions {
   interrupt(): Promise<void>;
   decide(request: RequestState, decision: RequestDecision): Promise<void>;
   submitQuestionAnswer(): Promise<void>;
-  createThread(options: {
-    projectId: string | null;
-    profileId: string;
-    model: ModelSelection;
-    mode: PermissionMode;
-    worktree: boolean;
-    light?: boolean;
-    firstMessage: string | null;
-  }): Promise<Thread | null>;
+  /** Makes a thread and opens it. What stands in the prompt goes along as its first message. */
+  createThread(options: NewThread): Promise<Thread | null>;
   forkThread(): Promise<void>;
   setMode(mode: PermissionMode): Promise<void>;
   cycleMode(): Promise<void>;
@@ -128,11 +130,6 @@ function hasLiveOutput(item: TurnItem): boolean {
 /** Uploads a local file through the client; separated so tests can inject a fake. */
 async function defaultUpload(client: UrielClient, path: string): Promise<Attachment> {
   return client.uploadAttachment(path);
-}
-
-/** How many images are already attached; image placeholders are numbered positionally. */
-export function countImages(attachments: readonly Attachment[]): number {
-  return attachments.filter((attachment) => attachment.kind === "image").length;
 }
 
 /** Appends a chip token such as `[Image #1]` at the end of the draft with a separating space. */
@@ -190,6 +187,7 @@ export function createActions(deps: ActionDeps): Actions {
 
   const get = deps.getState;
   const set = deps.setState;
+  const prompt = createPromptDraft(get, set);
 
   function notify(kind: "info" | "success" | "danger", text: string): void {
     set((previous) => toast(previous, kind, text, now()));
@@ -488,47 +486,32 @@ export function createActions(deps: ActionDeps): Actions {
       );
       return null;
     }
-    const thread = await createThread({
-      projectId: get().launchProjectId,
-      profileId: starter.profileId,
-      model: starter.model,
-      mode: starter.mode,
-      worktree: false,
-      firstMessage: null,
-    });
+    const thread = await requestThread(
+      { ...starter, projectId: get().launchProjectId, worktree: false },
+      null,
+    );
     return thread?.id ?? null;
   }
 
   async function send(delivery: "queue" | "steer" | "interrupt"): Promise<void> {
-    const state = get();
-    const expanded = expandPastes(state.draft.text, state.pastes);
-    const text = expanded.trim();
-    if (text === "" && state.attachments.length === 0) return;
+    const message = prompt.take();
+    if (message === null) return;
     const threadId = await ensureThread();
-    if (threadId === null) return;
-    const cleared = submitDraft(state.draft);
-    set((previous) => ({
-      ...previous,
-      draft: cleared.input,
-      attachments: [],
-      pastes: [],
-    }));
+    if (threadId === null) {
+      message.putBack();
+      return;
+    }
     try {
       await client.request("threads.send", {
         threadId,
-        text,
-        attachments: [...state.attachments],
+        text: message.text,
+        attachments: message.attachments,
         delivery,
       });
       set((previous) => ({ ...previous, scrollFromBottom: 0 }));
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
-      set((previous) => ({
-        ...previous,
-        draft: { ...previous.draft, text: state.draft.text, cursor: state.draft.text.length },
-        pastes: state.pastes,
-        attachments: state.attachments,
-      }));
+      message.putBack();
     }
   }
 
@@ -593,35 +576,39 @@ export function createActions(deps: ActionDeps): Actions {
     await decide(request, { type: "answers", answers });
   }
 
-  async function createThread(options: {
-    projectId: string | null;
-    profileId: string;
-    model: ModelSelection;
-    mode: PermissionMode;
-    worktree: boolean;
-    light?: boolean;
-    firstMessage: string | null;
-  }): Promise<Thread | null> {
+  /** Makes a thread and opens it. Null when the server refuses, which is shown. */
+  async function requestThread(
+    options: NewThread,
+    message: OutgoingMessage | null,
+  ): Promise<Thread | null> {
+    let thread: Thread;
     try {
-      const thread = (await client.request("threads.create", {
+      thread = await client.request("threads.create", {
         projectId: options.projectId,
         profileId: options.profileId,
         model: options.model,
         mode: options.mode,
         worktree: options.projectId === null || !options.worktree ? null : {},
         ...(options.light === true ? { light: true } : {}),
-        ...(options.firstMessage === null
+        ...(message === null
           ? {}
-          : { message: { text: options.firstMessage, attachments: [] } }),
-      })) as Thread;
-      set((previous) => ({ ...previous, sidebarIndex: 0 }));
-      await openThread(thread.id);
-      notify("success", `Opened ${thread.title || "a new thread"}.`);
-      return thread;
+          : { message: { text: message.text, attachments: message.attachments } }),
+      });
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
       return null;
     }
+    set((previous) => ({ ...previous, sidebarIndex: 0 }));
+    await openThread(thread.id);
+    notify("success", `Opened ${thread.title || "a new thread"}.`);
+    return thread;
+  }
+
+  async function createThread(options: NewThread): Promise<Thread | null> {
+    const message = prompt.take();
+    const thread = await requestThread(options, message);
+    if (thread === null) message?.putBack();
+    return thread;
   }
 
   async function forkThread(): Promise<void> {
