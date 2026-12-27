@@ -11,6 +11,8 @@ import {
   type LocalServer,
   type LocalServerDeps,
 } from "@/bootstrap/localServer.js";
+import { watchJoinedServer } from "@/bootstrap/joinServer.js";
+import type { ServerLostListener } from "@/bootstrap/serverProcess.js";
 import { formatCouncilOutput, formatStatusOutput, formatUsageGuide } from "@/cliFormat.js";
 import {
   createUrielClient,
@@ -340,11 +342,12 @@ export async function runCli(
   }
 
   let started: LocalServer["started"] = null;
+  let joined: LocalServer["joined"] = null;
   const interactive = cmd.kind === "workbench" || cmd.kind === "dashboard";
   if (interactive && effectiveConfig.autoStart && !effectiveConfig.explicitUrl) {
-    const local = await resolveLocalServer(effectiveConfig, deps);
+    const local = await resolveLocalServer(effectiveConfig, deps, stderr);
     effectiveConfig = local.config;
-    started = local.started;
+    ({ started, joined } = local);
     if (local.message !== null) {
       stderr.write(local.message);
       return 1;
@@ -401,7 +404,7 @@ export async function runCli(
     }
   }
 
-  const serverLost = started === null ? {} : { onServerLost: started.onLost };
+  const serverLost = whenServerIsLost(started, joined, client);
   try {
     if (cmd.kind === "dashboard") {
       if (deps.runDashboard !== undefined) {
@@ -432,4 +435,15 @@ export async function runCli(
   } finally {
     if (started !== null) await stopLocalServer(started, stderr);
   }
+}
+
+/** A server that was running before, at an address the owner gave, may come back: nothing to tell. */
+function whenServerIsLost(
+  started: LocalServer["started"],
+  joined: LocalServer["joined"],
+  client: UrielClient,
+): { onServerLost?: (listener: ServerLostListener) => void } {
+  if (started !== null) return { onServerLost: started.onLost };
+  if (joined === null) return {};
+  return { onServerLost: (listener) => watchJoinedServer(client, joined.pid, listener) };
 }

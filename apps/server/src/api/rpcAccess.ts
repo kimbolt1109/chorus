@@ -3,6 +3,7 @@ import {
   type Attachment,
   type MaintenanceDiagnostics,
   type ModelSelection,
+  type PreferencesPatch,
   type RpcMethod,
   type RpcMethods,
 } from "@chorus/core";
@@ -25,9 +26,11 @@ import type { ThreadSendOptions } from "@/domain/threads/threadPorts.js";
  *             somebody has not approved (domain/threads/restrictedTurn.ts).
  * - write:    changes this computer or makes something run on it: needs write access.
  * - self:     a device acting on its own pairing; the handler checks which device.
- * - hostOnly: refused for every paired device, with this message.
+ * - hostOnly: refused for every paired device, with this message. `notJoined` refuses it for a
+ *             terminal that joined too: it could act as the host after its key has ended.
  */
-export type RpcCapability = "view" | "converse" | "write" | "self" | { hostOnly: string };
+export type RpcCapability =
+  "view" | "converse" | "write" | "self" | { hostOnly: string; notJoined?: string };
 
 const browseFolders = { hostOnly: "Only the host session can browse folders" };
 /** Backend changes handle the owner's tokens and rewrite other tools' settings files. */
@@ -105,12 +108,17 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
   "terminals.resize": "write",
   "terminals.close": "write",
 
-  "devices.createPairingCode": { hostOnly: "Only the host session can create pairing codes" },
+  "devices.createPairingCode": {
+    hostOnly: "Only the host session can create pairing codes",
+    notJoined: "A terminal that joined cannot pair a device. Do that in the Uriel it joined.",
+  },
   "devices.list": "view",
   "devices.access": "view",
   "devices.revoke": "self",
   "devices.updatePermissions": {
     hostOnly: "Only the host session can update device permissions",
+    notJoined:
+      "A terminal that joined cannot change what a device may do. Do that in the Uriel it joined.",
   },
 
   "workflows.list": "view",
@@ -198,10 +206,29 @@ export function assertMayCall(
   caller: RpcCallerContext,
   deps: RpcAccessDeps,
 ): void {
-  if (caller.deviceId === null) return;
   const rule = RPC_CAPABILITIES[method];
+  if (caller.joined === true && typeof rule === "object" && rule.notJoined !== undefined) {
+    throw new ConflictError(rule.notJoined);
+  }
+  if (caller.deviceId === null) return;
   if (typeof rule === "object") throw new ConflictError(rule.hostOnly);
   if (rule === "write" && !mayWrite(caller, deps)) throw new ConflictError(WRITE_REFUSAL);
+}
+
+/**
+ * A paired device may change every setting but the one that hands out a key to this computer. A
+ * terminal that joined may only switch it off: its request could be handled after the owner's own.
+ */
+export function assertMayChange(patch: PreferencesPatch, caller: RpcCallerContext): void {
+  if (patch.terminalJoin === undefined) return;
+  if (caller.deviceId !== null) {
+    throw new ConflictError("Only this computer can choose whether a terminal may join");
+  }
+  if (caller.joined === true && patch.terminalJoin) {
+    throw new ConflictError(
+      "A terminal that joined cannot let terminals join. Do that in the Uriel it joined.",
+    );
+  }
 }
 
 /**

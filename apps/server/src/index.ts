@@ -10,6 +10,7 @@ import {
   ConflictError,
   REPLAY_MAX_BYTES,
   REPLAY_MAX_EVENTS,
+  TERMINAL_INVITATION_FILE,
   type PerformanceProfile,
   type Preferences,
 } from "@chorus/core";
@@ -31,6 +32,7 @@ import {
 } from "@/config.js";
 import { AttachmentUses } from "@/domain/attachments/attachmentUses.js";
 import { AuthService } from "@/domain/auth/authService.js";
+import { TerminalJoin } from "@/domain/auth/terminalJoin.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import { WorkflowService } from "@/domain/automation/workflowService.js";
@@ -88,6 +90,7 @@ import {
 } from "@/infrastructure/council/profileGatedTurnRunner.js";
 import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
 import { InstructionFiles } from "@/infrastructure/files/instructionFiles.js";
+import { InvitationFile } from "@/infrastructure/files/invitationFile.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
@@ -95,6 +98,11 @@ import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
 import { McpServerFiles } from "@/infrastructure/mcpHub/mcpServerFiles.js";
 import { createMcpChildStarter } from "@/infrastructure/mcpHub/stdioMcpChild.js";
+import {
+  DataFolderInUseError,
+  lockDataFolder,
+  type DataFolderLock,
+} from "@/infrastructure/persistence/dataFolderLock.js";
 import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { UnreadableRows } from "@/infrastructure/persistence/unreadableRows.js";
@@ -112,7 +120,11 @@ import {
   type ShellNotificationLink,
   type ShellNotificationLinkOptions,
 } from "@/infrastructure/process/shellNotificationLink.js";
-import { attachShellStdio } from "@/infrastructure/process/shellStdio.js";
+import {
+  attachShellStdio,
+  formatShellOutbound,
+  type ShellOutbound,
+} from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createHermesAdapter } from "@/infrastructure/providers/hermes/hermesAdapter.js";
 import { createQwenAdapter } from "@/infrastructure/providers/qwen/qwenAdapter.js";
@@ -384,9 +396,17 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     logger,
   });
 
+  const terminalJoin = new TerminalJoin({
+    store: new InvitationFile(join(config.dataDir, TERMINAL_INVITATION_FILE)),
+    pid: process.pid,
+    port: () => getBoundAddress(httpRef.server)?.port ?? null,
+    newKey: () => randomBytes(32).toString("base64url"),
+    logger,
+  });
   const auth = new AuthService({
     store,
     sessionToken: config.sessionToken,
+    terminalJoin,
     pairingUrls: () =>
       buildPairingUrls({
         publicUrl: config.publicUrl,
@@ -510,6 +530,18 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   let startupRemoteSync: Promise<void> = Promise.resolve();
   let closePromise: Promise<void> | null = null;
 
+  const followTerminalJoin = (preferences: Preferences): boolean =>
+    runGuarded(logger, "terminals cannot join", {}, () => {
+      terminalJoin.follow(preferences.terminalJoin);
+    });
+  /** A setting that cannot be followed is switched off: the owner then sees it and can try again. */
+  const startTerminalJoin = (): void => {
+    if (followTerminalJoin(projects.getPreferences())) return;
+    runGuarded(logger, "the setting for terminals could not be switched off", {}, () => {
+      projects.updatePreferences({ patch: { terminalJoin: false } });
+    });
+  };
+
   const rpcProjects: ProjectServicePort = {
     addProject: (params) => projects.addProject(params),
     updateProject: (params) => projects.updateProject(params),
@@ -533,15 +565,19 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     writeFile: (params, caller) => projects.writeFile(params, caller),
     getPreferences: () => projects.getPreferences(),
     updatePreferences: (params) => {
+      // Not in the queue: a change that has to wait must not keep the key for terminals working.
+      if (params.patch.terminalJoin === false) terminalJoin.follow(false);
       const task = preferencesQueue.then(async () => {
         if (shuttingDown) throw new ConflictError("Server is shutting down");
         const { previous, next } = projects.previewPreferencesUpdate(params);
         const changedRemote = remoteSettingsChanged(previous.remote, next.remote);
+        const changedJoin = previous.terminalJoin !== next.terminalJoin;
         const manager = remoteRef.manager;
         if (changedRemote && manager !== null) {
           await manager.sync(next.remote);
         }
         try {
+          if (changedJoin) terminalJoin.follow(next.terminalJoin);
           const updated = projects.updatePreferences(params);
           if (
             options.startBackgroundWork !== false &&
@@ -552,6 +588,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           if (previous.playbookMode !== updated.playbookMode) playbook.modeChanged();
           return updated;
         } catch (error) {
+          if (changedJoin) followTerminalJoin(previous);
           if (changedRemote && manager !== null) {
             await manager.sync(previous.remote).catch((rollbackError: unknown) => {
               logger.warn("failed to roll back remote listener after preferences error", {
@@ -610,6 +647,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge" | "mcpHub"> = {
     auth,
+    terminalJoin,
     attachments,
     rpc,
     streamHub,
@@ -646,6 +684,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     previewHttp.listen(0, "127.0.0.1");
 
     const initialRemote = projects.getPreferences().remote;
+    startTerminalJoin();
     if (initialRemote.enabled) {
       startupRemoteSync = remoteListener.sync(initialRemote).catch((error: unknown) => {
         logger.warn("failed to start configured remote listener at startup", {
@@ -714,6 +753,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       closePromise = (async () => {
         try {
           runGuarded(logger, "running replies could not be saved", {}, () => threads.saveRunning());
+          terminalJoin.close();
           for (const link of shellLinks) link.close();
           shellLinks.clear();
           await startupRemoteSync.catch(() => undefined);
@@ -854,12 +894,37 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
  */
 const SHUTDOWN_LIMIT_MS = 8_000;
 
-if (isMainEntrypoint(process.argv[1], import.meta.url)) {
+/** Takes the data folder, or says on stderr who has it, sets the exit code and returns null. */
+async function lockOwnDataFolder(config: Config): Promise<DataFolderLock | null> {
+  const tellShell = (message: ShellOutbound): void => {
+    if (config.shellStdio) process.stdout.write(formatShellOutbound(message));
+  };
+  try {
+    return await lockDataFolder(config.dataDir, {
+      onWaiting: () => tellShell({ type: "chorus.waiting" }),
+    });
+  } catch (error) {
+    if (!(error instanceof DataFolderInUseError)) throw error;
+    tellShell({ type: "chorus.inUse", byUriel: error.byUriel });
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+    return null;
+  }
+}
+
+async function runServer(): Promise<void> {
   ignoreProgramsInWorkingFolder();
   const config = loadConfig();
   forgetCompileCacheFolder();
+  // Not in createChorusApp: this belongs to the process, and a test may open two apps on one folder.
+  const lock = await lockOwnDataFolder(config);
+  if (lock === null) return;
+  process.once("exit", () => lock.release());
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");
+  if (lock.problem !== null) {
+    logger.warn("the data folder could not be locked", { error: lock.problem });
+  }
   let exiting = false;
   const handleShutdown = (signal: string, exitCode = 0): void => {
     if (exiting) return;
@@ -917,3 +982,5 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     }
   });
 }
+
+if (isMainEntrypoint(process.argv[1], import.meta.url)) void runServer();

@@ -12,6 +12,7 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
 import { mayWrite } from "./rpcAccess.js";
 import { toWireError } from "./rpcRouter.js";
@@ -148,7 +149,7 @@ function requireAuth(
   auth: AuthServicePort,
 ): RpcCallerContext | null {
   const token = extractAuthToken(req, url);
-  const caller = token === null ? null : auth.authenticateToken(token);
+  const caller = token === null ? null : auth.authenticateToken(token, tokenSource(req));
   if (caller === null) {
     sendJson(res, 401, { error: { code: "unauthorized", message: "Unauthorized" } });
   }

@@ -17,6 +17,7 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
 import { WRITE_REFUSAL } from "./rpcAccess.js";
 import { toWireError } from "./rpcRouter.js";
@@ -118,7 +119,7 @@ export async function handlePreviewRequest(
   }
 
   const token = extractAuthToken(req, url);
-  const caller = token !== null ? deps.auth.authenticateToken(token) : null;
+  const caller = token !== null ? deps.auth.authenticateToken(token, tokenSource(req)) : null;
   const viewer = caller ?? previewCookieHolder(req, deps.auth, sessionId, deps.audience);
 
   if (viewer === null) {

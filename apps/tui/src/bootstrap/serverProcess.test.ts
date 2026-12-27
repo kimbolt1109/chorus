@@ -6,11 +6,29 @@ import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { findServerEntry, parseReadyPort, serverDataDir, startServer } from "./serverProcess.js";
+import {
+  DataFolderInUse,
+  findServerEntry,
+  parseStartReport,
+  serverDataDir,
+  startServer,
+} from "./serverProcess.js";
 
-describe("parseReadyPort", () => {
+describe("parseStartReport", () => {
   it("reads the port the server reports to whoever started it", () => {
-    expect(parseReadyPort('{"type":"chorus.ready","port":41234}')).toBe(41234);
+    expect(parseStartReport('{"type":"chorus.ready","port":41234}')).toEqual({
+      type: "ready",
+      port: 41234,
+    });
+  });
+
+  it("reads that the data folder is in use, and by whom", () => {
+    expect(parseStartReport('{"type":"chorus.waiting"}')).toEqual({ type: "waiting" });
+    expect(parseStartReport('{"type":"chorus.inUse","byUriel":true}')).toEqual({
+      type: "inUse",
+      byUriel: true,
+    });
+    expect(parseStartReport('{"type":"chorus.inUse"}')).toEqual({ type: "inUse", byUriel: false });
   });
 
   it("ignores every other line, notifications for the desktop shell included", () => {
@@ -23,7 +41,7 @@ describe("parseReadyPort", () => {
       '{"type":"chorus.ready","port":"80"}',
       "null",
     ]) {
-      expect(parseReadyPort(line)).toBeNull();
+      expect(parseStartReport(line)).toBeNull();
     }
   });
 });
@@ -274,6 +292,22 @@ describe("startServer", () => {
     await expect(starting).rejects.toThrow(/exited before it was ready \(exit code 1\)[\s\S]*boom/);
     // Its process id is free again and may already belong to another program.
     expect(killTreeFn).not.toHaveBeenCalled();
+  });
+
+  it("says when it waits for the data folder, and who has it when it gives up", async () => {
+    const { child, options } = fakeServer();
+    const onWaiting = vi.fn();
+    const starting = startServer({ ...options, onWaiting });
+    child.stdout.write('{"type":"chorus.waiting"}\n{"type":"chorus.inUse","byUriel":false}\n');
+    child.stderr.write("a warning\nAn older Uriel has it open; close it and try again.\n");
+    await vi.waitFor(() => expect(onWaiting).toHaveBeenCalledOnce());
+    child.emit("exit", 1, null);
+    const error: unknown = await starting.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(DataFolderInUse);
+    expect(error).toMatchObject({
+      message: "An older Uriel has it open; close it and try again.",
+      byUriel: false,
+    });
   });
 
   it("fails and ends the tree when the server is never ready", async () => {

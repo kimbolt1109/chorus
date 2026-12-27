@@ -108,6 +108,28 @@ describe("workbench loop", () => {
     expect(text()).not.toContain("unsent");
   });
 
+  it("says why it lost the Uriel it had joined, and what to do", async () => {
+    const { stdin, stdout } = terminal();
+    let lose: (reason: string, next?: string) => void = () => {};
+    const workbench = createWorkbench({
+      client: fakeClient(async () => {}),
+      config: config(),
+      stdin,
+      stdout,
+      theme: createTheme({ noColor: true }),
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    await workbench.handlePaste("half a thought");
+    lose("The Uriel that this terminal had joined was closed.", "Press Ctrl+C to quit.");
+    const text = workbench.render({ width: 100, height: 30 }).rows.join("\n");
+    expect(text).toContain("The Uriel that this terminal had joined was closed.");
+    expect(text).toContain("Press Ctrl+C to quit.");
+    expect(text).toContain("unsent");
+    expect(text).not.toContain("ended by itself");
+  });
+
   it("warns that an unsent message goes with the terminal when its server stopped", async () => {
     const { stdin, stdout } = terminal();
     let lose: (reason: string) => void = () => {};

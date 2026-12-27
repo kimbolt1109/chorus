@@ -115,7 +115,7 @@ export interface WorkbenchDeps {
   readonly launchThreadId?: string;
   /** Clipboard reader for Ctrl+V / Alt+V; tests inject a fake. */
   readonly readClipboardFn?: () => Promise<ClipboardContent>;
-  /** Set when this process started the server: tells when that server ended by itself. */
+  /** Set when this process started or joined the server: tells when that server is gone. */
   readonly onServerLost?: StartedServer["onLost"];
 }
 
@@ -240,10 +240,14 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     if (connection === "open") void startStreams();
   });
 
-  deps.onServerLost?.((reason) => {
+  deps.onServerLost?.((reason, next) => {
     client.close();
     const hasDraft = state.draft.text.trim() !== "" || state.attachments.length > 0;
-    set((previous) => ({ ...previous, toast: null, modal: serverLostNotice(reason, hasDraft) }));
+    set((previous) => ({
+      ...previous,
+      toast: null,
+      modal: serverLostNotice(reason, hasDraft, next),
+    }));
   });
 
   const actions = createActions({

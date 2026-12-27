@@ -17,7 +17,15 @@ export interface PairedDeviceToken {
 export interface RpcCallerContext {
   deviceId: string | null;
   permissions: DevicePermissions;
+  /**
+   * Set for a terminal that came in with the key from the invitation. It acts as the host, except
+   * where it could go on acting as the host once its key has ended (api/rpcAccess.ts).
+   */
+  joined?: true;
 }
+
+/** Where a token was sent from. The key for terminals is good on this computer only. */
+export type TokenSource = "this-computer" | "network";
 
 /** A request made with the session token or from the host itself; it may always write files. */
 export const HOST_CALLER: RpcCallerContext = {
@@ -27,8 +35,8 @@ export const HOST_CALLER: RpcCallerContext = {
 
 export interface AuthServicePort {
   readonly sessionToken: string;
-  verifyToken(token: string): boolean;
-  authenticateToken(token: string): RpcCallerContext | null;
+  verifyToken(token: string, source?: TokenSource): boolean;
+  authenticateToken(token: string, source?: TokenSource): RpcCallerContext | null;
   /** True for the host (`deviceId === null`) or a paired device that has not been revoked. */
   isDeviceActive(deviceId: string | null): boolean;
   /** The device's permissions right now, read from the store rather than a session snapshot. */

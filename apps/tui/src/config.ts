@@ -1,6 +1,6 @@
 import { ValidationError } from "@chorus/core";
 
-/** Default loopback URL: a port the desktop app does not use, so a stray server never answers. */
+/** Where `pnpm dev` listens, and by default an open Uriel that phones may reach. */
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:4317";
 
 const EXCLUDED_CHILD_ENV = new Set(["APP_SESSION_TOKEN", "ELECTRON_RUN_AS_NODE"]);

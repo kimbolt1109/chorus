@@ -22,6 +22,7 @@ import {
   PayloadTooLargeError,
   readBody,
   sendJson,
+  tokenSource,
 } from "./httpCodec.js";
 import { toWireError } from "./rpcRouter.js";
 
@@ -72,7 +73,7 @@ export async function handleOpenAiGatewayRequest(
   }
 
   const token = extractAuthToken(req, url);
-  if (token === null || !deps.auth.verifyToken(token)) {
+  if (token === null || !deps.auth.verifyToken(token, tokenSource(req))) {
     sendGatewayError(res, 401, "unauthorized", "authentication_error", "Unauthorized");
     return true;
   }

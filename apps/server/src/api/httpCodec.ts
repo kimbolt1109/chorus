@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { AppError } from "@chorus/core";
 
+import type { TokenSource } from "@/domain/auth/authPort.js";
+
 export class PayloadTooLargeError extends Error {
   constructor(readonly maxBytes: number) {
     super(`Request body exceeds maximum size of ${maxBytes} bytes`);
@@ -30,6 +32,15 @@ export function extractAuthToken(req: IncomingMessage, url: URL): string | null 
   const queryToken = url.searchParams.get("token");
   if (queryToken !== null && queryToken.length > 0) return queryToken;
   return null;
+}
+
+/** Where a request comes from. A proxy on this computer hands on requests from anywhere. */
+export function tokenSource(req: IncomingMessage): TokenSource {
+  const peer = req.socket?.remoteAddress ?? "";
+  const isLoopback = peer === "::1" || /^(::ffff:)?127\./.test(peer);
+  const isHandedOn =
+    req.headers["x-forwarded-for"] !== undefined || req.headers.forwarded !== undefined;
+  return isLoopback && !isHandedOn ? "this-computer" : "network";
 }
 
 export function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {

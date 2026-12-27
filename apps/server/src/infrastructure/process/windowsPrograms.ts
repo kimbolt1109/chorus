@@ -4,6 +4,7 @@ const DEFAULT_WINDOWS_DIRECTORY = "C:\\Windows";
 
 const PROGRAM_FILES = {
   cmd: "cmd.exe",
+  icacls: "icacls.exe",
   netstat: "netstat.exe",
   powershell: "WindowsPowerShell\\v1.0\\powershell.exe",
   reg: "reg.exe",

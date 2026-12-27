@@ -1,12 +1,15 @@
 import { ConflictError, RpcMethods, type PermissionMode, type RpcMethod } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { HOST_CALLER } from "@/domain/auth/authPort.js";
+
 import { RPC_CAPABILITIES } from "./rpcAccess.js";
 import { createRpcRouter, type RpcRouterDeps } from "./rpcRouter.js";
 
 const WRITE_REFUSAL = "This paired device does not have filesystem:write permission";
 const WRITER = { deviceId: "device-1", permissions: { filesystemWrite: true } };
 const VIEWER = { deviceId: "device-1", permissions: { filesystemWrite: false } };
+const JOINED = { ...HOST_CALLER, joined: true } as const;
 
 const ALL_METHODS = Object.keys(RpcMethods) as RpcMethod[];
 const methodsWhere = (
@@ -187,6 +190,31 @@ describe("RPC capabilities", () => {
       expect(outcome).not.toBeInstanceOf(ConflictError);
     },
   );
+
+  it("refuses a terminal that joined only what would outlast its key", async () => {
+    const refused: string[] = [];
+    for (const method of ALL_METHODS) {
+      const { router, calls } = recordingRouter();
+      await router.dispatch(method, {}, JOINED).catch((error: unknown) => {
+        if (!(error instanceof ConflictError)) return;
+        refused.push(method);
+        expect(calls).toEqual([]);
+        expect(error.message).toContain("Do that in the Uriel it joined");
+      });
+    }
+    expect(refused).toEqual(["devices.createPairingCode", "devices.updatePermissions"]);
+  });
+
+  it("lets a terminal that joined switch joining off, but not on again", async () => {
+    const { router, calls } = recordingRouter();
+    const change = (terminalJoin: boolean) =>
+      router.dispatch("preferences.update", { patch: { terminalJoin } }, JOINED);
+
+    await expect(change(true)).rejects.toThrow("Do that in the Uriel it joined");
+    expect(calls).toEqual([]);
+    await change(false);
+    expect(calls).toEqual(["projects.updatePreferences"]);
+  });
 
   it("names every write-class area the owner listed", () => {
     const writes = new Set(methodsWhere((rule) => rule === "write"));
