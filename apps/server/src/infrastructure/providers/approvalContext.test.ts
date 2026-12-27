@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { runsOutside } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { approvalContext } from "./approvalContext.js";
@@ -12,6 +13,15 @@ describe("approvalContext", () => {
     expect(folder("apps/../../other")).toBe(resolve("/work/other"));
     for (const own of [SESSION, `${SESSION}/`, ".", "", null, undefined, 7]) {
       expect(folder(own)).toBeUndefined();
+    }
+  });
+
+  it("keeps every space of a folder, so that it is still known as part of the project", () => {
+    for (const name of ["my  ledger", "my\u3000ledger", "my\u00a0ledger"]) {
+      const root = resolve("/work", name);
+      const says = approvalContext({ cwd: "apps", sessionCwd: root });
+      expect(says.cwd).toBe(resolve(root, "apps"));
+      expect(runsOutside(says, root)).toBe(false);
     }
   });
 

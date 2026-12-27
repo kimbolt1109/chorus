@@ -1,7 +1,7 @@
 import { relative, resolve } from "node:path";
 import type { RuntimeRequest } from "@chorus/core";
 
-import { literalLine, proseLine } from "./agentText.js";
+import { folderLine, proseLine } from "./agentText.js";
 
 type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
 
@@ -19,7 +19,7 @@ export function approvalContext(says: {
   const reason = typeof says.reason === "string" ? proseLine(says.reason, REASON_MAX) : "";
   const cwd = otherFolder(says.cwd, says.sessionCwd);
   return {
-    ...(cwd === undefined ? {} : { cwd: literalLine(cwd, FOLDER_MAX) }),
+    ...(cwd === undefined ? {} : { cwd: folderLine(cwd, FOLDER_MAX) }),
     ...(reason === "" ? {} : { reason }),
     ...(says.leavesSandbox === true ? { leavesSandbox: true } : {}),
   };

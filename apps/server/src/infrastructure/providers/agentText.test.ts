@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { literalLine, proseLine } from "./agentText.js";
+import { folderLine, literalLine, proseLine } from "./agentText.js";
 
 describe("proseLine", () => {
   it("joins lines and drops characters that nobody sees", () => {
@@ -11,6 +11,14 @@ describe("proseLine", () => {
     expect(proseLine("abcdef", 6)).toBe("abcdef");
     expect(proseLine("abcdefg", 6)).toBe("abcde…");
     expect(proseLine("ab😀cd", 4)).toBe("ab\ufffd…");
+  });
+});
+
+describe("folderLine", () => {
+  it("keeps each space, and marks what hides or reorders the rest", () => {
+    expect(folderLine("C:\\a  b\u3000c", 80)).toBe("C:\\a  b\u3000c");
+    expect(folderLine("C:\\a\u202eb\n\u2028c\u200b", 80)).toBe("C:\\a\ufffdb\ufffd\ufffdc\ufffd");
+    expect(folderLine("abcdefg", 6)).toBe("abcde…");
   });
 });
 

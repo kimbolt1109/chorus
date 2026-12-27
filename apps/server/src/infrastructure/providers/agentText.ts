@@ -21,6 +21,11 @@ export function literalLine(text: string, max: number): string {
   return cut(line, max);
 }
 
+/** A folder as `literalLine` shows it, but with every space: with one less it is another folder. */
+export function folderLine(path: string, max: number): string {
+  return cut(path.replace(/(?!\p{Zs})[\p{Cc}\p{Cf}\p{Z}]/gu, "\ufffd"), max);
+}
+
 function cut(line: string, max: number): string {
   return line.length > max ? `${wellFormed(line.slice(0, max - 1))}…` : line;
 }

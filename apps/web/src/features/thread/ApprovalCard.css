@@ -109,6 +109,7 @@
 
 .dock__facts code {
   font: var(--text-code);
+  white-space: pre-wrap;
 }
 
 .dock__risks > li {
