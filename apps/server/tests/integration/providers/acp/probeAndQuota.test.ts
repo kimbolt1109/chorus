@@ -236,6 +236,7 @@ describe("readQuota", () => {
           usedPercent: 100,
           resetsAt: "2026-12-08T12:42:46.000Z",
           pool: "gemini",
+          minutes: 10_080,
         },
         {
           id: "3p-weekly",
@@ -243,6 +244,7 @@ describe("readQuota", () => {
           usedPercent: 50,
           resetsAt: "2026-12-10T13:42:53.000Z",
           pool: "3p",
+          minutes: 10_080,
         },
         {
           id: "3p-5h",
@@ -250,6 +252,7 @@ describe("readQuota", () => {
           usedPercent: 0,
           resetsAt: null,
           pool: "3p",
+          minutes: 300,
         },
       ],
     });
