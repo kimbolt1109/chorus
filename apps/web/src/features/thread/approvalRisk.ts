@@ -1,5 +1,6 @@
 import { isUnder, pathFrom, runsOutside, type RuntimeRequest } from "@chorus/core";
 
+import { FOLDER_BEFORE, folderGoneTo, namedFolders } from "./commandFolders";
 import {
   isPlainCommand,
   isPlainInCmd,
@@ -50,7 +51,6 @@ const SHELLS = new Set([
   "python",
   "node",
 ]);
-const FOLDER_CHANGERS = new Set(["cd", "chdir", "pushd", "set-location", "sl", "push-location"]);
 const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 const POWERSHELLS = new Set(["powershell", "pwsh"]);
 /**
@@ -78,6 +78,7 @@ const REASON = {
   writeOutside: "Writes outside this project",
   fileOutside: "Changes files outside this project",
   runsOutside: "Runs outside this project",
+  goesBack: "Goes back to a folder that is not named here",
   leavesSandbox: "Asks to run outside the sandbox",
 } as const;
 
@@ -124,48 +125,61 @@ function contentRisk(request: Approval, workspaceRoot: string | null): ApprovalR
 function commandReasons(command: string, start: Place): string[] {
   const segments = splitCommand(command);
   const reasons = new Set<string>();
+  const foldersBefore: string[] = [];
+  const foldersAround: string[] = [];
   let place = start;
   segments.forEach((segment, index) => {
-    const { program, args } = programOf(segment.tokens);
+    for (const bracket of segment.brackets ?? "") {
+      const folder = bracket === "(" ? undefined : foldersAround.pop();
+      if (bracket === "(") foldersAround.push(place.folder);
+      // Except in PowerShell, brackets are a shell of their own, and its `cd` ends with it.
+      else if (folder !== undefined && place.shell !== "powershell") place = { ...place, folder };
+    }
+    const { program, args, at } = commandIn(segment.tokens, place, reasons);
     const writes = redirectTargets(segment.tokens, place.shell);
     if (writes.some((target) => isOutside(target, place))) reasons.add(REASON.writeOutside);
     if (segment.piped && SHELLS.has(program)) {
       const earlier = segments.slice(0, index).map((entry) => programOf(entry.tokens).program);
       if (earlier.some((name) => DOWNLOADERS.has(name))) reasons.add(REASON.downloadRun);
     }
-    for (const reason of programReasons(program, args, place)) reasons.add(reason);
+    for (const reason of programReasons(program, args, at)) reasons.add(reason);
     const script = shellScript(program, args);
     if (script !== "") {
       const shell = POSIX_SHELLS.has(program) ? "posix" : "powershell";
-      for (const reason of commandReasons(script, { ...place, shell })) reasons.add(reason);
+      for (const reason of commandReasons(script, { ...at, shell })) reasons.add(reason);
     }
-    const next = FOLDER_CHANGERS.has(program) ? folderOperand(args) : undefined;
-    if (next !== undefined) {
-      if (isOutside(next, place)) reasons.add(REASON.runsOutside);
-      place = inFolders(place, [next]);
+    const next = folderGoneTo(program, args);
+    if (next === FOLDER_BEFORE) {
+      const folder = foldersBefore.pop();
+      if (folder === undefined) reasons.add(REASON.goesBack);
+      else place = { ...place, folder };
+    } else if (next !== undefined) {
+      foldersBefore.push(place.folder);
+      place = inFolder(next, place, reasons);
     }
   });
   return [...reasons];
 }
 
-/** The place after going to these folders, one after another. */
-function inFolders(place: Place, folders: readonly string[]): Place {
-  return { ...place, folder: folders.reduce(pathFrom, place.folder) };
+/** The program that a command runs, also behind `env`, and the place that its options name. */
+function commandIn(
+  tokens: string[],
+  place: Place,
+  reasons: Set<string>,
+): { program: string; args: string[]; at: Place } {
+  const { program, args } = programOf(tokens);
+  const { folders, rest } = namedFolders(program, args);
+  const at = folders.reduce((from, folder) => inFolder(folder, from, reasons), place);
+  return program === "env" && rest.length > 0
+    ? commandIn(rest, at, reasons)
+    : { program, args: rest, at };
 }
 
-/** The folder that `cd` and its like go to; `cd -` goes back to one that nobody named here. */
-function folderOperand(args: string[]): string | undefined {
-  return args.find((arg) => !arg.startsWith("-") && !/^\/d$/i.test(arg));
-}
-
-/** The folders that `git -C` names before the subcommand, and what is left of the words. */
-function gitFolders(args: string[]): { folders: string[]; rest: string[] } {
-  const folders: string[] = [];
-  let at = 0;
-  for (; args[at] === "-C" || args[at] === "-c"; at += 2) {
-    if (args[at] === "-C") folders.push(args[at + 1] ?? "");
-  }
-  return { folders, rest: args.slice(at) };
+/** The place after going to a folder, which is a reason of its own when it lies outside. */
+function inFolder(folder: string, place: Place, reasons: Set<string>): Place {
+  if (isOutside(folder, place)) reasons.add(REASON.runsOutside);
+  const isHome = HOME_FOLDER.test(folder);
+  return { ...place, folder: isHome ? folder : pathFrom(place.folder, folder) };
 }
 
 function isReadOnlyLine({ detail, shell }: Approval, root: string | null): boolean {
@@ -206,16 +220,6 @@ function programReasons(program: string, args: string[], place: Place): string[]
   const sub = lower.find((arg) => !arg.startsWith("-"));
   switch (program) {
     case "git": {
-      const { folders, rest } = gitFolders(args);
-      if (folders.length > 0) {
-        const outside = folders.some((folder, index) =>
-          isOutside(folder, inFolders(place, folders.slice(0, index))),
-        );
-        return [
-          ...(outside ? [REASON.runsOutside] : []),
-          ...programReasons(program, rest, inFolders(place, folders)),
-        ];
-      }
       if (sub === "push") return [REASON.push];
       if (sub === "reset" && has("--hard")) return [REASON.discard];
       if (sub === "clean" && lower.some((arg) => /^-\w*f/.test(arg) || arg === "--force")) {
@@ -365,8 +369,8 @@ function isKnownProgram(raw: string): boolean {
 function isOutside(path: string, { root, folder, shell }: Place): boolean {
   if (HOME_FOLDER.test(path)) return true;
   if (root === null) return false;
-  // Git Bash calls the drive C: `/c`.
-  const isGitBash = shell === "posix" && /^[A-Za-z]:/.test(root);
-  const native = isGitBash ? path.replace(/^\/([A-Za-z])(?=\/|$)/, "$1:") : path;
+  // Git Bash calls the drive C: `/c`. A shell without a name can be it.
+  const mayBeGitBash = shell !== "powershell" && /^[A-Za-z]:/.test(root);
+  const native = mayBeGitBash ? path.replace(/^\/([A-Za-z])(?=\/|$)/, "$1:") : path;
   return !isUnder(pathFrom(folder, native), root);
 }

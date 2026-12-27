@@ -4,6 +4,8 @@ export interface Segment {
   piped: boolean;
   /** A word begins with a wildcard, so the name of any file can stand there, also `--option`. */
   startsWithGlob?: true;
+  /** The round brackets between the command before and this one. */
+  brackets?: string;
 }
 
 const NULL_DEVICES = new Set(["/dev/null", "$null"]);
@@ -15,9 +17,10 @@ const REDIRECT_START = /^[\d&*]?>?$/;
 const ODD_CHARACTER = /(?![ \t\r\n])[\p{Z}\p{Cc}\p{Cf}]/u;
 
 /**
- * Splits a line into its commands at `&&`, `||`, `&`, `;`, `|` and newlines outside quotes. A quoted
- * piece and what touches it are one word, as in `"ls"/../evil`. For cmd.exe a single quote and
- * a semicolon are letters like any other, `^` disappears, and the end of a line ends a quote.
+ * Splits a line into its commands at `&&`, `||`, `&`, `;`, `|`, brackets, braces that stand alone
+ * and newlines outside quotes. A quoted piece and what touches it are one word, as in
+ * `"ls"/../evil`. For cmd.exe a single quote, a semicolon and a bracket are letters like any other,
+ * `^` disappears, and the end of a line ends a quote.
  */
 export function splitCommand(command: string, shell?: "cmd"): Segment[] {
   const isCmd = shell === "cmd";
@@ -27,6 +30,7 @@ export function splitCommand(command: string, shell?: "cmd"): Segment[] {
   let quote: string | null = null;
   let piped = false;
   let startsWithGlob = false;
+  let brackets = "";
   const endWord = () => {
     if (word !== null) tokens.push(word);
     word = null;
@@ -38,9 +42,15 @@ export function splitCommand(command: string, shell?: "cmd"): Segment[] {
       piped ||= nextPiped;
       return;
     }
-    segments.push({ tokens, piped, ...(startsWithGlob ? { startsWithGlob } : {}) });
+    segments.push({
+      tokens,
+      piped,
+      ...(startsWithGlob ? { startsWithGlob } : {}),
+      ...(brackets === "" ? {} : { brackets }),
+    });
     tokens = [];
     startsWithGlob = false;
+    brackets = "";
     piped = nextPiped;
   };
   for (let index = 0; index < command.length; index += 1) {
@@ -59,6 +69,11 @@ export function splitCommand(command: string, shell?: "cmd"): Segment[] {
       index += 1;
     } else if ((char === ";" && !isCmd) || isLineEnd) {
       quote = null;
+      endCommand(false);
+    } else if (!isCmd && /[()]/.test(char) && !before.endsWith("\\")) {
+      endCommand(false);
+      brackets += char;
+    } else if (!isCmd && before === "" && /^(?:\}|\{\s)/.test(char + (next ?? " "))) {
       endCommand(false);
     } else if (/\s/.test(char)) {
       endWord();

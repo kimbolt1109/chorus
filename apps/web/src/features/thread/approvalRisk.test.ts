@@ -373,15 +373,46 @@ describe("approvalRisk", () => {
     ["git -c a.b=c -C apps reset --hard", "Discards Git work"],
     ["rm -rf ../ledger-2", "Deletes files outside this project"],
     ["echo x > ../ledger-2/a.txt", "Writes outside this project"],
+    ["cd && npm test", "Runs outside this project"],
+    ["cd - && npm test", "Goes back to a folder that is not named here"],
+    ["popd; npm test", "Goes back to a folder that is not named here"],
+    ["(cd .. && npm test)", "Runs outside this project"],
+    ["& { cd ..; npm test }", "Runs outside this project"],
+    ["(cd apps && npm test) && rm -rf ../dist", "Deletes files outside this project"],
+    ["cd apps && cd - && rm -rf ../dist", "Deletes files outside this project"],
+    ["pushd apps; npm test; popd; rm -rf ../dist", "Deletes files outside this project"],
+    ["echo $(rm -rf ../dist)", "Deletes files outside this project"],
+    ["env -C .. npm test", "Runs outside this project"],
+    ["env -C apps rm -rf ../../dist", "Deletes files outside this project"],
+    ["env CI=1 git push", "Pushes commits to a remote"],
+    ["make -C ../other", "Runs outside this project"],
+    ["npm --prefix ../other run build", "Runs outside this project"],
+    ["npm --prefix apps publish", "Publishes a package or release"],
   ])("follows the folder in %s", (command, reason) => {
     expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "risky", reasons: [reason] });
   });
 
-  it("knows the project by the name Git Bash gives its folder", () => {
-    const risk = (shell: Approval["shell"]) =>
+  it("knows the project by the name Git Bash gives its folder, also when no shell is named", () => {
+    const risk = (shell?: Approval["shell"]) =>
       approvalRisk(approval("cd /c/work/ledger/apps && npm test", "command", shell), ROOT).level;
     expect(risk("posix")).toBe("change");
+    expect(risk()).toBe("change");
     expect(risk("powershell")).toBe("risky");
+    expect(approvalRisk(approval("rm -rf /c/other"), ROOT).level).toBe("risky");
+  });
+
+  it("knows that everything lies outside the project once a line has gone home", () => {
+    expect(approvalRisk(approval("cd && rm -rf Documents"), ROOT).reasons).toEqual([
+      "Runs outside this project",
+      "Deletes files outside this project",
+    ]);
+  });
+
+  it("stays in the folder after the brackets of PowerShell, which are no shell of their own", () => {
+    const risk = (shell?: Approval["shell"]) =>
+      approvalRisk(approval("(cd apps); rm -r ../dist", "command", shell), ROOT).level;
+    expect(risk("powershell")).toBe("change");
+    expect(risk("posix")).toBe("risky");
   });
 
   it.each([
@@ -389,7 +420,12 @@ describe("approvalRisk", () => {
     "cd C:\\work\\ledger; npm test",
     "cd apps && rm -rf ../dist",
     "git -C apps commit -m x",
-    "cd - && npm test",
+    "cd apps && npm test && cd - && rm -rf dist",
+    "(cd apps/web && npm test); rm -rf dist",
+    "env CI=1 npm test",
+    "make -C apps",
+    "npm --prefix apps/web run build",
+    "npm run build -- --prefix ../other",
   ])("leaves %s a project change", (command) => {
     expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "change", reasons: [] });
   });
