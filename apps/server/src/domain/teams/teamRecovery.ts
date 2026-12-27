@@ -8,7 +8,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
-import { asFailed, DONE_TASK_STATUSES } from "./failedRuns.js";
+import { asFailed, causeOf, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
 import { afterRestart } from "./interruptedTasks.js";
 import { lostGitNotice, restoreFolder } from "./taskFolders.js";
@@ -184,7 +184,11 @@ export class TeamRecovery {
   private giveUp(run: TeamRun, error: unknown): void {
     this.deps.logger.error("could not pick a team run up again", { runId: run.id, error });
     this.deps.persistence.updateRun(run.id, (current) =>
-      asFailed(current, `Could not pick this run up again: ${describeError(error)}`),
+      asFailed(
+        current,
+        `Could not pick this run up again: ${describeError(error)}`,
+        causeOf(error),
+      ),
     );
   }
 

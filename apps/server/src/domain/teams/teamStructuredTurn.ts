@@ -10,6 +10,7 @@ import {
   TeamPlanSchema,
   validateTeamPlan,
   type CheckOutput,
+  type Failure,
   type McpServerSpec,
   type Project,
   type TeamBlockTag,
@@ -53,8 +54,11 @@ export interface StructuredTurnOptions<T> {
 
 export type StructuredTurnResult<T> =
   | { ok: true; value: T; finalText: string }
-  /** `unusableReply`: the turns finished, but no usable block came out of them. */
-  | { ok: false; reason: string; unusableReply?: true };
+  /**
+   * `unusableReply`: the turns finished, but no usable block came out of them. `failure`: what
+   * ended a turn that did not finish, when it is known.
+   */
+  | { ok: false; reason: string; unusableReply?: true; failure?: Failure };
 
 const MAX_REPAIR_TURNS = 2;
 
@@ -86,7 +90,9 @@ export async function runStructuredTurn<T>(
     if (outcome.status !== "completed") {
       if (submitted !== null) return { ok: true, value: submitted, finalText };
       const turn = repairs > 0 ? "repair turn" : "turn";
-      return { ok: false, reason: outcome.failure?.message ?? `${turn} ${outcome.status}` };
+      const { failure } = outcome;
+      if (failure !== null) return { ok: false, reason: failure.message, failure };
+      return { ok: false, reason: `${turn} ${outcome.status}` };
     }
 
     const reply = readReply(finalText, options);

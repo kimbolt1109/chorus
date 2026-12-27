@@ -1,4 +1,11 @@
-import type { Failure, TeamRun, TeamTask, TeamTaskStatus } from "@chorus/core";
+import {
+  ProviderError,
+  ValidationError,
+  type Failure,
+  type TeamRun,
+  type TeamTask,
+  type TeamTaskStatus,
+} from "@chorus/core";
 
 /** Statuses in which a task needs nothing more from the run. */
 export const DONE_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
@@ -9,12 +16,25 @@ export const DONE_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
 ]);
 const UNSTARTED_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set(["pending", "cancelled"]);
 
-export function runFailure(message: string): Failure {
-  return { class: "provider_error", message: message.slice(0, 4096), retryable: true };
+/** What stopped a run, without the words for it. */
+export type FailureCause = Omit<Failure, "message">;
+
+/** The plan, the work or the project is at fault, so the same again would end the same way. */
+export const OWN_FAULT: FailureCause = { class: "validation_error", retryable: false };
+/** Nothing is known that speaks against a second try. */
+export const UNKNOWN_CAUSE: FailureCause = { class: "unknown", retryable: true };
+
+export function causeOf(error: unknown): FailureCause {
+  if (error instanceof ProviderError) return error.failure;
+  return error instanceof ValidationError ? OWN_FAULT : UNKNOWN_CAUSE;
 }
 
-export function asFailed(run: TeamRun, reason: string): TeamRun {
-  return { ...run, status: "failed", failure: runFailure(reason), failedWhile: run.status };
+export function runFailure(message: string, cause: FailureCause): Failure {
+  return { ...cause, message: message.slice(0, 4096) };
+}
+
+export function asFailed(run: TeamRun, reason: string, cause: FailureCause): TeamRun {
+  return { ...run, status: "failed", failure: runFailure(reason, cause), failedWhile: run.status };
 }
 
 /**

@@ -161,7 +161,7 @@ async function workAsTeam(context) {
   }
   const open = [...tasks.values()].filter(({ status }) => !CLOSED_TASKS.has(status));
   const openIds = new Set(open.map((item) => item.planned.id));
-  // The run's own failure does not tell: Uriel files a broken plan under the provider as well.
+  // The run's own failure does not tell what ended the tasks of a run in which none was merged.
   const failures = [...threads.values()]
     .filter(({ team: seat }) => seat !== null && (seat.taskId === null || openIds.has(seat.taskId)))
     .map((thread) => thread.lastError);
