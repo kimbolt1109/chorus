@@ -9,8 +9,11 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
-/** The phones and browsers paired with Uriel: whether each may edit files, and revoking one. */
-export function PairedDevices() {
+/**
+ * The phones and browsers paired with Uriel: whether each may edit files, and revoking one.
+ * Reads the list again for each new `pairingCode`, since a phone may have used the last one.
+ */
+export function PairedDevices({ pairingCode }: { pairingCode: string | null }) {
   const { client } = useRpc();
   const connection = useConnectionState();
   const toast = useToast();
@@ -37,7 +40,7 @@ export function PairedDevices() {
 
   useEffect(() => {
     if (connection === "open") void loadDevices();
-  }, [connection, loadDevices]);
+  }, [connection, loadDevices, pairingCode]);
 
   async function handleRevoke(device: Device) {
     setRevokingId(device.id);
@@ -96,7 +99,7 @@ export function PairedDevices() {
               </div>
             </div>
           </div>
-        ) : loading ? (
+        ) : loading && devices.length === 0 ? (
           <div className="pref pref--single">
             <p className="faint">Loading paired devices…</p>
           </div>

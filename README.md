@@ -337,12 +337,22 @@ only those.
 Open **Settings → Phone** on the host and choose **Connect a phone**. Uriel turns on phone access
 and shows a QR code; scan it with the phone's camera, or open the link shown and enter the code.
 Keep the phone on the same Wi-Fi. The first time, Windows asks whether Uriel may use the network:
-tick public networks as well as private ones, then Allow. Away from home, use Tailscale on both
-devices. **Advanced** holds the host, the port and a switch to turn phone access off. The code is
-single-use and expires after ten minutes. Only the host session can create pairing codes or change a device's
-permissions. A paired device can revoke only itself; the host can revoke any device. Revoke a device
-in the same settings section to end its access. A new device starts with **Can edit files** on,
-and then controls Chorus as the host does apart from those limits, so pair only devices you trust.
+tick public networks as well as private ones, then Allow. **Advanced** holds the host, the port and
+a switch to turn phone access off.
+
+The link over Wi-Fi is not encrypted. On a shared or public Wi-Fi, others can read it and take over
+the phone's access, which with **Can edit** is enough to run commands on this computer. There, and
+away from home, use Tailscale on both devices: it encrypts the link. When this computer has a
+Tailscale address, Uriel shows it first and keeps the others one tap away.
+
+Choose **Can edit** (the default) or **View only** before the phone pairs. With **View only** it can
+read everything and message agents in Ask or Plan mode, but it cannot approve, edit files or open a
+terminal. The code is single-use, expires after ten minutes, and stops working when a new one is
+made. A phone that has already paired keeps its access; the **Can edit files** switch of each paired
+device changes it later. Only the host session can create pairing codes or change a device's
+permissions. A paired device can revoke only itself; the host can revoke any device.
+Revoke a device in the same settings section to end its access. A device that can edit controls
+Chorus as the host does apart from those limits, so pair only devices you trust.
 For PWA installation from another device, use an HTTPS origin supported by that browser and set
 `APP_PUBLIC_URL` to the address if Chorus cannot infer it.
 

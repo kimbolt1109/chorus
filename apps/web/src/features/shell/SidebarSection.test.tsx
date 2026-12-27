@@ -6,12 +6,12 @@ import { SidebarSection } from "./SidebarSection";
 
 afterEach(cleanup);
 
-it("renders a closed section with its count and calls onToggle when clicked", async () => {
+it("renders a closed section with its count but without its rows, and calls onToggle when clicked", async () => {
   const onToggle = vi.fn();
   const user = userEvent.setup();
   render(
     <SidebarSection label="Settled" count={2} open={false} controlsId="settled" onToggle={onToggle}>
-      <p>Hidden row</p>
+      <p>Row of a closed section</p>
     </SidebarSection>,
   );
 
@@ -19,7 +19,7 @@ it("renders a closed section with its count and calls onToggle when clicked", as
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(toggle.getAttribute("aria-controls")).toBe("settled");
   expect(toggle.textContent).toContain("2");
-  expect(screen.getByText("Hidden row").closest("[hidden]")).not.toBeNull();
+  expect(screen.queryByText("Row of a closed section")).toBeNull();
 
   await user.click(toggle);
   expect(onToggle).toHaveBeenCalledTimes(1);

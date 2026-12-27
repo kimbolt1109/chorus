@@ -34,7 +34,7 @@ export function SidebarSection({
         </span>
       </button>
       <div id={controlsId} hidden={!open}>
-        {children}
+        {open && children}
       </div>
     </>
   );

@@ -40,7 +40,7 @@ describe("buildPairingUrls and getBridgeBaseUrl", () => {
     expect(urls).toEqual(["https://chorus.tail.ts.net/pair"]);
   });
 
-  it("enumerates non-internal IPv4 network interfaces for wildcard remote listeners", () => {
+  it("lists the network addresses for a wildcard listener, the Tailscale one first", () => {
     const fakeInterfaces = (): NodeJS.Dict<NetworkInterfaceInfo[]> => ({
       lo: [
         {
@@ -91,7 +91,7 @@ describe("buildPairingUrls and getBridgeBaseUrl", () => {
       readNetworkInterfaces: fakeInterfaces,
     });
 
-    expect(urls).toEqual(["http://192.168.1.42:4317/pair", "http://100.64.0.9:4317/pair"]);
+    expect(urls).toEqual(["http://100.64.0.9:4317/pair", "http://192.168.1.42:4317/pair"]);
   });
 
   it("falls back to the primary bound origin when remote access is disabled", async () => {

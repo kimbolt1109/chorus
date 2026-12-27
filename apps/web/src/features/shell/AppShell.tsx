@@ -329,7 +329,7 @@ export function AppShell({
           <span className="spacer" />
           {selectedThread && (
             <span className="topbar__state">
-              <ThreadState thread={selectedThread} now={now} verbose />
+              <ThreadState thread={selectedThread} verbose />
             </span>
           )}
           {needsCount > 0 && route.name !== "home" && (

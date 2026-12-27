@@ -171,7 +171,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "terminals.resize": (params) => deps.terminals.resize(params),
     "terminals.close": (params) => deps.terminals.close(params),
 
-    "devices.createPairingCode": () => deps.auth.createPairingCode(),
+    "devices.createPairingCode": (params) => deps.auth.createPairingCode(params.permissions),
     "devices.list": () => deps.auth.listDevices(),
     "devices.revoke": (params, caller) => {
       if (caller.deviceId !== null && caller.deviceId !== params.deviceId) {

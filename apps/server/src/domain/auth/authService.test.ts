@@ -95,6 +95,34 @@ describe("AuthService", () => {
     expect("tokenHash" in (listed[0] as Record<string, unknown>)).toBe(false);
   });
 
+  it("gives a device the access chosen when its code was created", () => {
+    const auth = makeService();
+    const viewCode = auth.createPairingCode({ filesystemWrite: false });
+    expect(viewCode.permissions).toEqual({ filesystemWrite: false });
+    const viewer = auth.redeemPairingCode(viewCode.code, "Guest phone");
+
+    const editCode = auth.createPairingCode();
+    expect(editCode.permissions).toEqual({ filesystemWrite: true });
+    const editor = auth.redeemPairingCode(editCode.code, "My phone");
+
+    expect(viewer.device.permissions).toEqual({ filesystemWrite: false });
+    expect(auth.authenticateToken(viewer.token)?.permissions).toEqual({ filesystemWrite: false });
+    expect(auth.getDevicePermissions(viewer.device.id)).toEqual({ filesystemWrite: false });
+    expect(auth.getDevicePermissions(editor.device.id)).toEqual({ filesystemWrite: true });
+  });
+
+  it("ends the code before it when a new one is made, so a phone that scanned it gets no more access", () => {
+    const auth = makeService();
+    const editCode = auth.createPairingCode();
+    const viewCode = auth.createPairingCode({ filesystemWrite: false });
+
+    expect(() => auth.redeemPairingCode(editCode.code, "Phone")).toThrow(ValidationError);
+    expect(auth.listDevices()).toEqual([]);
+
+    const { device } = auth.redeemPairingCode(viewCode.code, "Phone");
+    expect(device.permissions).toEqual({ filesystemWrite: false });
+  });
+
   it("rejects invalid, empty-device-name, and expired pairing codes", () => {
     const auth = makeService({ codeTtlMs: 60_000 });
     const { code } = auth.createPairingCode();

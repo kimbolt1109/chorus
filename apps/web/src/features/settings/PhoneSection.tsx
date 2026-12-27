@@ -9,15 +9,10 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { PairedDevices } from "./PairedDevices";
-import { formatCountdown, isLoopbackUrl, pairingLink, phoneUrl } from "./phoneLink";
-import { QrCode } from "./QrCode";
+import { PairingCodeCard, type PairingCode } from "./PairingCodeCard";
+import { PhoneAccessChoice } from "./PhoneAccessChoice";
+import { phoneUrl } from "./phoneLink";
 import { validateIntInRange } from "./settingsModel";
-
-interface PairingCode {
-  code: string;
-  expiresAt: string;
-  urls: string[];
-}
 
 /**
  * Use Uriel from a phone: one button turns phone access on and shows a code to scan, with plain
@@ -44,10 +39,11 @@ export function PhoneSection({
   const [serverError, setServerError] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  const [canEdit, setCanEdit] = useState(true);
   const [code, setCode] = useState<PairingCode | null>(null);
+  const [chosenUrl, setChosenUrl] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     setHostDraft(remote.host);
@@ -58,13 +54,6 @@ export function PhoneSection({
     setPortDraft(String(remote.port));
     setPortError(undefined);
   }, [remote.port]);
-
-  useEffect(() => {
-    if (code === null) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [code]);
 
   async function commitNetwork() {
     const trimmedHost = hostDraft.trim();
@@ -95,11 +84,14 @@ export function PhoneSection({
     return true;
   }
 
-  async function createCode() {
+  async function createCode(mayEdit: boolean) {
     setCreating(true);
     try {
-      const result = await client.call("devices.createPairingCode", {});
+      const result = await client.call("devices.createPairingCode", {
+        permissions: { filesystemWrite: mayEdit },
+      });
       setCode(result);
+      setCanEdit(mayEdit);
     } catch (error) {
       toast({
         kind: "danger",
@@ -119,32 +111,22 @@ export function PhoneSection({
       setConnecting(false);
       if (!turnedOn) return;
     }
-    await createCode();
+    await createCode(canEdit);
   }
 
-  async function copyText(text: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({ kind: "success", title: `${label} copied` });
-    } catch (error) {
-      toast({
-        kind: "danger",
-        title: `Could not copy ${label.toLowerCase()}`,
-        message: error instanceof Error ? error.message : "Copy it manually instead.",
-      });
-    }
-  }
-
-  const url = code === null ? null : phoneUrl(code.urls);
-  const link = code === null || url === null ? null : pairingLink(url, code.code);
-  const countdown = code === null ? null : formatCountdown(code.expiresAt, now);
+  const url =
+    code === null
+      ? null
+      : chosenUrl !== null && code.urls.includes(chosenUrl)
+        ? chosenUrl
+        : phoneUrl(code.urls);
   const networkDirty = hostDraft.trim() !== remote.host || portDraft.trim() !== String(remote.port);
   const busy = connecting || creating || savingRemote;
 
   return (
     <div className="set-stack">
       <div className="pair-offer" role="group" aria-label="Pair a device">
-        {code === null || link === null || url === null ? (
+        {code === null || url === null ? (
           <>
             <div className="pair-offer__main">
               <div>
@@ -157,6 +139,7 @@ export function PhoneSection({
                     : "Turns on phone access over your Wi-Fi and shows a code to scan with your phone's camera."}
                 </div>
               </div>
+              <PhoneAccessChoice canEdit={canEdit} disabled={busy} onChange={setCanEdit} />
             </div>
             <div className="pair-offer__actions">
               <Button
@@ -177,69 +160,15 @@ export function PhoneSection({
             </div>
           </>
         ) : (
-          <div className="phone-pair">
-            <QrCode value={link} label="Pairing link for your phone, as a QR code" />
-            <div className="pair-offer__main">
-              <ol className="phone-steps">
-                <li>Open your phone&apos;s camera and point it at the code.</li>
-                <li>
-                  Or open{" "}
-                  <a className="mono" href={link} target="_blank" rel="noopener noreferrer">
-                    {url}
-                  </a>{" "}
-                  on the phone and enter this code:
-                </li>
-              </ol>
-              <div className="pair-offer__row">
-                <span className="pair-offer__code mono">{code.code}</span>
-                {countdown !== null && countdown !== "" && (
-                  <span className="pair-offer__expiry num">
-                    <Icon name="clock" size="sm" />
-                    <span>{countdown}</span>
-                  </span>
-                )}
-              </div>
-              {isLoopbackUrl(url) && (
-                <div className="notice notice--warning" role="status">
-                  <Icon name="alert-triangle" />
-                  <p>
-                    This address only works on this computer. Set the address Uriel listens on under
-                    Advanced to reach it from a phone.
-                  </p>
-                </div>
-              )}
-              <div className="phone-actions">
-                <Button icon="copy" disabled={busy} onClick={() => void copyText(link, "Link")}>
-                  Copy link
-                </Button>
-                <Button
-                  icon="copy"
-                  disabled={busy}
-                  onClick={() => void copyText(code.code, "Pairing code")}
-                >
-                  Copy code
-                </Button>
-                <Button
-                  variant="ghost"
-                  loading={creating}
-                  loadingLabel="Creating…"
-                  disabled={busy}
-                  onClick={() => void createCode()}
-                >
-                  New pairing code
-                </Button>
-                {remote.enabled && (
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void setPhoneAccess(false)}
-                  >
-                    Turn off phone access
-                  </Button>
-                )}
-              </div>
-            </div>
-          </div>
+          <PairingCodeCard
+            code={code}
+            url={url}
+            busy={busy}
+            creating={creating}
+            onChooseUrl={setChosenUrl}
+            onNewCode={(mayEdit) => void createCode(mayEdit)}
+            onTurnOff={remote.enabled ? () => void setPhoneAccess(false) : undefined}
+          />
         )}
       </div>
 
@@ -266,15 +195,15 @@ export function PhoneSection({
                 then Allow an app through firewall, and allow Node.js on public networks.
               </li>
               <li>
-                Away from home? Install Tailscale on both devices and open the Tailscale address
-                instead.
+                Away from home, or on a shared or public Wi-Fi? Install Tailscale on both devices
+                and use the Tailscale address. Uriel then shows it first.
               </li>
             </ul>
           </div>
         </div>
       </div>
 
-      <PairedDevices />
+      <PairedDevices pairingCode={code?.code ?? null} />
 
       <div>
         <button
