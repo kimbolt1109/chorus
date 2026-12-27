@@ -69,3 +69,15 @@ export function sendsLoopbackToProxy(env: Environment, platform: NodeJS.Platform
   const exceptions = (read("NO_PROXY") ?? "").split(/[\s,]+/);
   return !exceptions.some((host) => host === "*" || host === "127.0.0.1" || host === "127.0.0.0/8");
 }
+
+/**
+ * Whether Claude Code starts MCP servers in a way that Uriel does not copy: without the owner's keys
+ * and other variables, or through a program the owner put before every command.
+ */
+export function startsServersInItsOwnWay(env: Environment, platform: NodeJS.Platform): boolean {
+  const read = (name: string) => readEnv(env, name, platform)?.trim() ?? "";
+  const hidesVariables = ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "CLAUDE_CODE_MCP_ALLOWLIST_ENV"].some(
+    (name) => !/^(0|false|no|off)?$/i.test(read(name)),
+  );
+  return hidesVariables || read("CLAUDE_CODE_SHELL_PREFIX") !== "";
+}

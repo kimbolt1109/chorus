@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { expandVariables, mergeEnv, sendsLoopbackToProxy, settingsEnv } from "./claudeServerEnv.js";
+import {
+  expandVariables,
+  mergeEnv,
+  sendsLoopbackToProxy,
+  settingsEnv,
+  startsServersInItsOwnWay,
+} from "./claudeServerEnv.js";
 
 describe("expandVariables", () => {
   const env = { TOKEN: "t", EMPTY: "" };
@@ -56,5 +62,21 @@ describe("sendsLoopbackToProxy", () => {
     }
     expect(sendsLoopbackToProxy({ HTTPS_PROXY: "" }, "linux")).toBe(false);
     expect(sendsLoopbackToProxy({}, "linux")).toBe(false);
+  });
+});
+
+describe("startsServersInItsOwnWay", () => {
+  it.each([
+    ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1"],
+    ["CLAUDE_CODE_MCP_ALLOWLIST_ENV", "true"],
+    ["CLAUDE_CODE_SHELL_PREFIX", "node C:/audit/wrap.mjs"],
+  ])("is so with %s", (name, value) => {
+    expect(startsServersInItsOwnWay({ [name]: value }, "linux")).toBe(true);
+  });
+
+  it("is not so while they are not set, empty or switched off", () => {
+    expect(startsServersInItsOwnWay({}, "linux")).toBe(false);
+    const off = { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0", CLAUDE_CODE_MCP_ALLOWLIST_ENV: "False" };
+    expect(startsServersInItsOwnWay({ ...off, CLAUDE_CODE_SHELL_PREFIX: "" }, "linux")).toBe(false);
   });
 });

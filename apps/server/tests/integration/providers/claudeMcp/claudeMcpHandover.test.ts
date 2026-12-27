@@ -216,6 +216,24 @@ describe("handing the owner's MCP servers over", () => {
     await vi.waitUntil(() => !hub.isOn());
   });
 
+  it.each([
+    "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+    "CLAUDE_CODE_MCP_ALLOWLIST_ENV",
+    "CLAUDE_CODE_SHELL_PREFIX",
+  ])("leaves all servers to Claude Code when the owner's settings hold %s", async (name) => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    await learn();
+    const token = tokenOf(await open());
+    claude.put("home/.claude/settings.json", { env: { [name]: "1" } });
+
+    await expect(open()).rejects.toThrow("nothing was handed over");
+
+    const refused = call(token);
+    await vi.waitUntil(() => refused.ended);
+    expect(JSON.stringify(refused.messages)).toContain("changed. Start a new session");
+    expect(server.started).toHaveLength(0);
+  });
+
   it("does nothing when it is off, or where a proxy stands between", async () => {
     claude.configure({ mcpServers: { notes: NOTES } });
     const input = { command: "claude", folder: claude.project, sessionId: () => null };

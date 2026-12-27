@@ -23,6 +23,7 @@ import {
   expandVariables,
   mergeEnv,
   sendsLoopbackToProxy,
+  startsServersInItsOwnWay,
 } from "./claudeServerEnv.js";
 import { readServerReport, type ReportedServer } from "./claudeServerReport.js";
 
@@ -103,7 +104,8 @@ export class ClaudeMcpHandover {
     const { env } = input;
     const servers = readOwnedServers({ files, plugins, env, platform: this.platform });
     const processEnv = claudeProcessEnv(files, env, true, this.platform);
-    return servers === null ? null : { files, servers, processEnv };
+    if (servers === null || startsServersInItsOwnWay(processEnv, this.platform)) return null;
+    return { files, servers, processEnv };
   }
 
   private async launch(

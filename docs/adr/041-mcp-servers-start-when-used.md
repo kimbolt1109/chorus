@@ -49,9 +49,16 @@ start. A session is told when a list is no longer the one it was given.
   the first call.
 - Its entry has fields Uriel does not know, or a plugin brings the same server again.
 
-The whole session stays as before when the settings hold lists of allowed or denied servers, when an
-organisation manages them, or when a proxy would catch loopback requests. If Claude Code reports that
-it cannot reach a server through Uriel, Uriel hands nothing over until it is restarted.
+The whole session stays as before when
+
+- the settings hold lists of allowed or denied servers, or an organisation manages them;
+- a proxy would catch loopback requests, and with them the session's token. Claude Code sends them to
+  the proxy for https too;
+- `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` or `CLAUDE_CODE_MCP_ALLOWLIST_ENV` keeps variables from MCP
+  servers, or `CLAUDE_CODE_SHELL_PREFIX` puts a program before them. Uriel does not copy these.
+
+If Claude Code reports that it cannot reach a server through Uriel, Uriel hands nothing over until it
+is restarted.
 
 **Secrets stay in the owner's settings.** Uriel reads the values when a server starts, and neither
 saves, logs nor sends them on. The copy holds a hash of the definition and the names of nothing
