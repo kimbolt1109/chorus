@@ -51,22 +51,29 @@ Status: `[ ]` open, `[x]` merged into the branch with its checks, `[-]` dropped 
 
 ### Wave 1
 
-- [ ] W1 Team safety: merge on top of the owner's own merge, dead runs, restarts that drop work, double
+- [x] W1 Team safety: merge on top of the owner's own merge, dead runs, restarts that drop work, double
       retries, killed checks, resolvers that commit.
-- [ ] W2 Tool events: the full command on approvals, PowerShell as a command, real diffs for ACP edits,
+- [x] W2 Tool events: the full command on approvals, PowerShell as a command, real diffs for ACP edits,
       titles that name the target, failure reasons, marked cuts.
-- [ ] W3 Web thread view: redraw only what changed, no lost turns after a long disconnect, kept drafts,
+- [x] W3 Web thread view: redraw only what changed, no lost turns after a long disconnect, kept drafts,
       approval keys that cannot fire while typing.
-- [ ] W4 Web around the thread: sidebar, council, team, automation and phone pages.
-- [ ] W5 Terminal client: orderly stop, reconnect, truthful messages, starting the right server.
-- [ ] W6 Provider sessions: background approvals, lean Codex agents, project rules for Codex, signs of
+- [x] W4 Web around the thread: sidebar, council, team, automation and phone pages.
+- [x] W5 Terminal client: orderly stop, reconnect, truthful messages, starting the right server.
+- [x] W6 Provider sessions: background approvals, lean Codex agents, project rules for Codex, signs of
       life, private memory notes off for judges and reviewers.
-- [ ] W7 Conversation memory: failed turns, forks, lost sessions, reverts, compaction, Hermes.
-- [ ] W8 Streams and storage: snapshot size limit, council summaries, unreadable rows, quick start.
-- [ ] W9 Automation, backends and usage: pile-ups, crashes, settings that get deleted, prices, scanner.
-- [ ] W10 Councils and learning: lean voices, repaired verdicts, ballots, three voices, trial limits.
-- [ ] W11 Git and files: snapshot index, clean-up, attachments, read-only devices.
-- [ ] W12 Processes: job launcher, terminal leak, start-up, measuring script.
+- [x] W7 Conversation memory: failed turns, forks, lost sessions, reverts, compaction, Hermes.
+- [x] W8 Streams and storage: snapshot size limit, council summaries, unreadable rows, quick start.
+- [x] W9 Automation, backends and usage: pile-ups, crashes, settings that get deleted, prices, scanner.
+- [x] W10 Councils and learning: lean voices, repaired verdicts, ballots, three voices, trial limits.
+- [x] W11 Git and files: snapshot index, clean-up, attachments, read-only devices.
+- [x] W12 Processes: job launcher, terminal leak, start-up, measuring script.
+
+All twelve were built in their own worktrees, reviewed by a second agent, fixed and merged one at a
+time. The merged branch: build and lint clean, 7,264 tests pass (core 1,005, server 4,550, web 1,312,
+terminal 397), plus the Rust suites; three live tests stay skipped because they spend quota. Merging showed four clashes that no package could see alone: kept
+copies of unfinished work were deleted after a merge, a team run could continue without a task whose
+row was unreadable, two rules for settling a crashed turn disagreed, and status commands inherited the
+server's session token.
 
 ### Wave 2
 
@@ -74,10 +81,12 @@ Status: `[ ]` open, `[x]` merged into the branch with its checks, `[-]` dropped 
 - [ ] X2 Team context: owner messages, team tools, failure excerpts, fair diff shares, culprit merges.
 - [ ] X3 Shared, lazily started MCP servers.
 - [ ] X4 Streamed answers without resending the whole text.
-- [ ] X5 Light mode for one chat thread.
 - [ ] X6 Team against one agent: the experiment.
+- [ ] Z1 Server follow-ups: the owner's deny rules for lean team agents, long paths, exit codes.
+- [ ] Z2 Client follow-ups: two ways the terminal lost an edit, delete warnings, Stop while waiting.
 
 ### Wave 3
 
+- [ ] X5 Light mode for one chat thread (after X3 and Z1, which it builds on).
 - [ ] Y1 Quota: wait for the reset, a reserve that depends on time left, longer outages.
 - [ ] Y2 "Remember this": a project fact into the instruction file that every CLI reads.
