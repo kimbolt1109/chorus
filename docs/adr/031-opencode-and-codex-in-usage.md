@@ -59,8 +59,7 @@ files Uriel reads.
   empty home against a loopback stand-in for the API; the older layout is known from Codex's source
   only. Every rollout file is read again once. A fork whose file shows neither sign, or whose file
   Codex has deleted, is still counted with its parent's tokens: too much rather than too little.
-  `scripts/check-usage-totals.mjs` still takes a fork's whole final total, so it reports a
-  difference on a machine that has forks.
+  `scripts/check-usage-totals.mjs` follows the same rule since 2026-12-27.
 - **Free routes cost nothing.** A model whose id ends in `-free` is priced at zero (a custom price
   still wins), so it is not offered "Set a price".
 - `usageSummary.ts` was split into the summary, its assembly and the valuing of a step; the real-data

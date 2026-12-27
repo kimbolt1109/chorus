@@ -499,6 +499,96 @@ describe.skipIf(!existsSync(SERVER_ENTRY))(
       );
 
       it(
+        "counts a forked session's own turns only, in each way Codex writes a fork",
+        async () => {
+          const home = createTempDir("chorus-usage-proof-codex-forks-");
+          const sessions = join(home, ".codex", "sessions", "2026", "12", "01");
+          const at = "2026-12-01T09:00:03.000Z";
+          const line = (type: string, payload: object) =>
+            JSON.stringify({ timestamp: at, type, payload });
+          const forkMeta = (id: string, extra: object = {}) =>
+            line("session_meta", { id, cwd: "C:\\work", forked_from_id: WITH_FILE, ...extra });
+          const count = (total: number[], last: number[] = []) => {
+            const usage = ([input_tokens, cached_input_tokens, output_tokens]: number[]) => ({
+              input_tokens,
+              cached_input_tokens,
+              output_tokens,
+            });
+            const info = { total_token_usage: usage(total), last_token_usage: usage(last) };
+            return line("event_msg", { type: "token_count", info });
+          };
+          const ownSettings = (id: string) =>
+            line("event_msg", { type: "thread_settings_applied", thread_id: id });
+          const answered = line("token_usage_record", {});
+          const refers = { history_base: { thread_id: WITH_FILE } };
+          const forks: Array<[id: string, tokensUsed: number, lines: string[]]> = [
+            // Copies its parent's lines, then uses 200 input (100 cached) and 20 output.
+            [
+              "copied",
+              1270,
+              [
+                forkMeta("copied"),
+                count([600, 300, 30]),
+                count([1000, 600, 50]),
+                ownSettings("copied"),
+                count([1200, 700, 70]),
+              ],
+            ],
+            // Refers to its parent; its first total holds 300 input (200 cached), 30 output of its own.
+            [
+              "refers",
+              1380,
+              [forkMeta("refers", refers), answered, count([1300, 800, 80], [300, 200, 30])],
+            ],
+            // Stopped at the usage limit, which repeats the parent's total and last turn.
+            [
+              "limited",
+              1160,
+              [
+                forkMeta("limited", refers),
+                count([1000, 600, 50], [400, 300, 20]),
+                answered,
+                count([1100, 650, 60], [100, 50, 10]),
+              ],
+            ],
+            // Not used yet.
+            ["unused", 1050, [forkMeta("unused", refers), count([1000, 600, 50], [400, 300, 20])]],
+          ];
+          await writeLines(join(sessions, `rollout-${WITH_FILE}.jsonl`), [
+            codexMeta(WITH_FILE),
+            CODEX_MODEL,
+            count([1000, 600, 50]),
+          ]);
+          for (const [id, , lines] of forks) {
+            await writeLines(join(sessions, `rollout-${id}.jsonl`), lines);
+          }
+          writeState(home, "state_5.sqlite", [
+            [WITH_FILE, 1050],
+            ...forks.map(([id, tokensUsed]): [string, number] => [id, tokensUsed]),
+          ]);
+
+          const result = run(home, "--json");
+
+          expect(result.status, result.stderr).toBe(0);
+          const report = JSON.parse(result.stdout) as Report;
+          expect(
+            report.pairs
+              .filter((pair) => pair.tool === "codex")
+              .map((pair) => [pair.kind, pair.recomputedLow, pair.app]),
+          ).toEqual([
+            ["inputTokens", 400 + 100 + 100 + 50, 650],
+            ["outputTokens", 50 + 20 + 30 + 10, 110],
+            ["cacheReadTokens", 600 + 100 + 200 + 50, 950],
+            ["cacheWriteTokens", 0, 0],
+          ]);
+          // The parent's part covers its share of each fork's `tokens_used`.
+          expect(codexTotalOf(report)).toEqual({ recomputed: 0, app: 0 });
+          expect(report.ok).toBe(true);
+        },
+        TIMEOUT_MS,
+      );
+
+      it(
         "keeps a file's own total when its thread says less, and uses the newest state file",
         async () => {
           const home = createTempDir("chorus-usage-proof-codex-newest-");
