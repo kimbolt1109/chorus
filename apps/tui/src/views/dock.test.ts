@@ -118,7 +118,7 @@ describe("question dock", () => {
   });
 
   it("marks what was chosen, and only the typed words where there can be one answer", () => {
-    const answers = { q1: { picks: ["Postgres"], typed: "" } };
+    const answers = { q1: { picks: ["Postgres"], typed: "", pastes: [] } };
     const shown = (draft: string) =>
       renderQuestionDock(question, options({ answers, draft })).map(stripAnsi).join("\n");
     expect(shown("")).toContain("2) ● Postgres");

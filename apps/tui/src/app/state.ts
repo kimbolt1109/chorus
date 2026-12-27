@@ -131,6 +131,8 @@ export interface PartAnswer {
   readonly picks: readonly string[];
   /** The words in the prompt, kept here while another part is on the screen. */
   readonly typed: string;
+  /** What the paste chips in those words stand for: the prompt counts its chips from one again. */
+  readonly pastes: readonly PasteEntry[];
 }
 
 export interface AppState {

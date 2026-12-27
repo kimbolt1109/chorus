@@ -272,6 +272,43 @@ describe("a question with several parts", () => {
     expect(app.decisions()).toEqual([answers({ env: "staging", branch: "main" })]);
   });
 
+  const LOG = ["a1", "a2", "a3", "a4", "a5"].join("\n");
+  const MORE = LOG.replaceAll("a", "b");
+
+  it("sends the text of a long paste in one part when a message was sent from another", async () => {
+    const app = await openThread();
+    app.question({ id: "log", choices: [] }, { id: "env" });
+    await app.workbench.handlePaste(LOG);
+    await app.press("tab");
+    await app.type("wait a moment");
+    await app.press("return", { ctrl: true });
+    expect(app.sentTexts()).toEqual(["wait a moment"]);
+    await app.type("staging");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ log: LOG, env: "staging" })]);
+  });
+
+  it("sends the long pastes of two parts apart when a refused message came between", async () => {
+    const reply = heldAnswer<object>();
+    const app = await openThread({
+      answer: (method) => (method === "threads.send" ? reply.promise : undefined),
+    });
+    await app.workbench.handlePaste("m\n".repeat(5));
+    void app.tap("return");
+    await app.settle();
+    app.question({ id: "log", choices: [] }, { id: "env" });
+    await app.workbench.handlePaste(LOG);
+    await app.press("tab");
+    reply.refuse("Not connected");
+    await app.settle();
+    await app.press("tab");
+    await app.workbench.handlePaste(MORE);
+    await app.press("tab", { shift: true });
+    expect(app.draft().trim()).toBe("[Pasted text #1 +5 lines]");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ log: LOG, env: MORE })]);
+  });
+
   it("goes to the part that has no answer yet before it is sent", async () => {
     const app = await openThread();
     app.question({ id: "env" }, { id: "branch" });

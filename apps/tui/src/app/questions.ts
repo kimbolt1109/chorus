@@ -1,13 +1,13 @@
 import type { RequestDecision, RequestState, RuntimeRequest } from "@chorus/core";
 
-import { expandPastes, type PasteEntry } from "@/ui/paste.js";
+import { expandPastes } from "@/ui/paste.js";
 import { insertText, isBlank, setText } from "@/ui/textInput.js";
 import type { OutgoingMessage, PromptDraft } from "./promptDraft.js";
 import { openRequest, type AppState, type PartAnswer } from "./state.js";
 
 type QuestionPart = Extract<RuntimeRequest, { kind: "question" }>["questions"][number];
 
-const NOTHING: PartAnswer = { picks: [], typed: "" };
+const NOTHING: PartAnswer = { picks: [], typed: "", pastes: [] };
 
 const NO_ANSWER = "Press a number or type an answer first.";
 const NOT_A_CHOICE = "Press the number of a choice. No other answer is taken here.";
@@ -61,8 +61,7 @@ function namedChoice(part: QuestionPart, typed: string): string | undefined {
 /** The answer of one part as the agent gets it, or why there is none yet. */
 function readAnswer(
   part: QuestionPart,
-  { picks, typed }: PartAnswer,
-  pastes: readonly PasteEntry[],
+  { picks, typed, pastes }: PartAnswer,
 ): { readonly text: string } | { readonly problem: string } {
   const words = expandPastes(typed, pastes).trim();
   const written = namedChoice(part, words) ?? words;
@@ -97,7 +96,8 @@ export function createQuestions(deps: {
     if (part === undefined) return null;
     // The words in the prompt belong to the part on the screen, unless they were there before it.
     const known = state.answers[part.id] ?? NOTHING;
-    const answer = state.isDraftMessage ? known : { ...known, typed: state.draft.text };
+    const { draft, pastes } = state;
+    const answer = state.isDraftMessage ? known : { ...known, typed: draft.text, pastes };
     return {
       state,
       request,
@@ -109,13 +109,12 @@ export function createQuestions(deps: {
   }
 
   function show(at: number, answers: AppState["answers"], part: QuestionPart): void {
+    const { typed, pastes } = answers[part.id] ?? NOTHING;
     set((previous) => ({
       ...previous,
       answers,
       questionIndex: at,
-      draft: previous.isDraftMessage
-        ? previous.draft
-        : setText(previous.draft, answers[part.id]?.typed ?? ""),
+      ...(previous.isDraftMessage ? {} : { draft: setText(previous.draft, typed), pastes }),
     }));
   }
 
@@ -187,8 +186,8 @@ export function createQuestions(deps: {
       if (open === null) return;
       const { state, request, parts, part, answers, answer } = open;
       const read = (candidate: QuestionPart) =>
-        readAnswer(candidate, answers[candidate.id] ?? NOTHING, state.pastes);
-      const given = readAnswer(part, answer, state.pastes);
+        readAnswer(candidate, answers[candidate.id] ?? NOTHING);
+      const given = readAnswer(part, answer);
       if ("problem" in given) {
         deps.notify("info", given.problem);
         return;
