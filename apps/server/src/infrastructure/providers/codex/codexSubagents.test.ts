@@ -144,6 +144,24 @@ describe("CodexSubagents", () => {
     expect(asker("a", AGENT, "later-turn")).toBe(AGENT);
   });
 
+  it.each<[string, (rig: ReturnType<typeof setUp>) => unknown]>([
+    ["its turn ends", ({ ends }) => ends("a")],
+    [
+      "its thread is closed",
+      ({ receive }) => receive("thread/status/changed", { status: { type: "notLoaded" } }),
+    ],
+    ["the session ends", ({ subagents }) => subagents.end()],
+  ])("takes back what an agent asked when %s without a word about it", async (_how, end) => {
+    const rig = setUp(() => list());
+    rig.starts("a", "own-turn");
+    const agent = rig.subagents.askerOf({ threadId: AGENT, turnId: "a" }, "own-turn");
+    const params = { command: "npm test", itemId: "x" };
+    const asked = agent?.receiveRequest("item/commandExecution/requestApproval", params, 0, {});
+    end(rig);
+    await expect(asked).rejects.toMatchObject({ code: -32800 });
+    expect(rig.subagents.holderOf("request")).toBeUndefined();
+  });
+
   it("takes back what an agent asked when it is stopped, and lets it ask no more", async () => {
     let asker: unknown = "not looked for yet";
     const { subagents, starts } = setUp((method) => {

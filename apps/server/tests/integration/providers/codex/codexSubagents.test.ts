@@ -149,6 +149,8 @@ describe("Subagents of a Codex turn", () => {
       event.type === "request.resolved" ? [event.outcome] : [],
     );
     expect(outcomes).toEqual(["answered", "answered", "answered", "cancelled", "cancelled"]);
+    // What a subagent asks while its turn is being stopped is refused, and never shown.
+    expect(seen.filter(({ type }) => type === "request.opened")).toHaveLength(5);
     assertContract(seen, 2);
     await run.assertExit([0]);
   });

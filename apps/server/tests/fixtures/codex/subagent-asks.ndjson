@@ -32,6 +32,8 @@
 {"type":"emit_inbound","frame":{"method":"turn/started","params":{"threadId":"01a2b85c-07f1-7870-912c-569bf4c0df98","turn":{"error":null,"status":"inProgress","id":"child-2","rootTurnId":"turn-2"}}}}
 {"type":"emit_inbound","frame":{"id":5,"method":"item/commandExecution/requestApproval","params":{"threadId":"01a2b85c-07f1-7870-912c-569bf4c0df98","turnId":"child-2","startedAtMs":1796486283936,"itemId":"push","command":"git push","cwd":"C:\\work","commandActions":[],"availableDecisions":["accept","cancel"]}}}
 {"type":"expect_outbound","label":"interrupt","frame":{"id":5,"method":"turn/interrupt","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","turnId":"turn-2"}}}
+{"type":"emit_inbound","frame":{"id":6,"method":"item/commandExecution/requestApproval","params":{"threadId":"01a2b85c-07f1-7870-912c-569bf4c0df98","turnId":"child-2","startedAtMs":1796486283936,"itemId":"meanwhile","command":"git push --force","cwd":"C:\\work","commandActions":[],"availableDecisions":["accept","cancel"]}}}
+{"type":"expect_outbound","label":"a subagent that asks while its turn is being stopped","frame":{"id":6,"error":{"code":-32800,"message":"Codex request has no active turn"}}}
 {"type":"emit_inbound","frame":{"id":5,"result":{}}}
 {"type":"emit_inbound","frame":{"method":"turn/completed","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","turn":{"error":null,"status":"interrupted","id":"turn-2"}}}}
 {"type":"expect_outbound","label":"interrupt the subagent","frame":{"id":6,"method":"turn/interrupt","params":{"threadId":"01a2b85c-07f1-7870-912c-569bf4c0df98","turnId":"child-2"}}}
