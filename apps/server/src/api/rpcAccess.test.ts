@@ -19,6 +19,7 @@ const methodsWhere = (
 interface StubThread {
   mode: PermissionMode;
   team?: { runId: string } | null;
+  light?: boolean;
 }
 
 /** Records every service call, so a refused request can be shown to have reached nothing. */
@@ -267,6 +268,7 @@ describe("agent conversations without write access", () => {
     edits: { mode: "edits" },
     full: { mode: "full" },
     conductor: { mode: "plan", team: { runId: "run-1" } },
+    light: { mode: "ask", light: true },
   };
 
   it.each<[string, RpcMethod, unknown]>([
@@ -280,6 +282,7 @@ describe("agent conversations without write access", () => {
       { ...send("ask"), attachments: attached("/uploads/a1") },
     ],
     ["stopping an ask thread", "threads.interrupt", { threadId: "ask" }],
+    ["stopping a light thread", "threads.interrupt", { threadId: "light" }],
     [
       "declining a request on a full thread",
       "threads.respond",
@@ -306,6 +309,12 @@ describe("agent conversations without write access", () => {
     ["a new full thread", "threads.create", create("full")],
     ["a new git worktree", "threads.create", create("plan", { branch: "feat/x" })],
     ["a new thread without the owner's hooks", "threads.create", { ...create("ask"), light: true }],
+    ["a message to a thread without the owner's hooks", "threads.send", send("light")],
+    [
+      "answering a question in such a thread",
+      "threads.respond",
+      { threadId: "light", requestId: "r1", decision: { type: "answers", answers: {} } },
+    ],
     ["a message to an edits thread", "threads.send", send("edits")],
     ["a message to a full thread", "threads.send", send("full")],
     ["a message to a team agent", "threads.send", send("conductor")],

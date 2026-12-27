@@ -20,6 +20,9 @@ and that session resumes the conversation. Forks keep the choice, and a schedule
 for the threads it starts. A team's threads follow the team's rule. An approval given "for this
 session" ends with the old session.
 
+A paired device without write access can neither start a light thread nor send words into one,
+because the owner's allow rules count there without the hooks that may limit them. It can stop one.
+
 A command or an agent that still runs in the background would end with the old session too. The
 switch waits for it: messages go to the old session until that work is done, and the notice after the
 switch says so. A change to or from full access does not wait, as before.

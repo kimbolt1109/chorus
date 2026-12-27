@@ -16,6 +16,9 @@ import type { Store } from "@/domain/persistence/store.js";
 
 const HIGHEST_RESTRICTED_MODE: PermissionMode = "ask";
 
+/** The owner's hooks may be what stops an agent, while their allow rules count there as well. */
+export const LIGHT_REFUSAL = "drive a light thread, which runs without the owner's hooks";
+
 export function isAskModeOrLower(mode: PermissionMode): boolean {
   return clampPermissionMode(mode, HIGHEST_RESTRICTED_MODE) === mode;
 }
@@ -39,7 +42,7 @@ export function instructionRefusal(
   const thread = store.getThread(threadId);
   // An unknown thread is the service's to report.
   if (thread === null) return null;
-  const refusal = threadRefusal(thread);
+  const refusal = threadRefusal(thread) ?? (thread.light === true ? LIGHT_REFUSAL : null);
   if (refusal !== null) return refusal;
   try {
     return store

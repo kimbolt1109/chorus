@@ -33,10 +33,11 @@ import type { LateWrites } from "./lateWrites.js";
 import { isTeamHelper, startsLean, startsLight } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
-import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
+import { instructionRefusal, LIGHT_REFUSAL, unsentNotice } from "./restrictedTurn.js";
 import { followReopening, reopeningOf, type SessionReopening } from "./sessionReopening.js";
 import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
 import {
+  isPinnedLight,
   keepsPinnedSettings,
   matchSettings,
   pinnedSettingsKey,
@@ -369,11 +370,19 @@ export class ThreadSessionRunner {
 
   /**
    * Ends, unsent, a turn that its sender may no longer ask for: the thread can have changed since
-   * the message was queued. Called right before anything goes to the provider.
+   * the message was queued. Called right before anything goes to the provider; `liveKey` names what
+   * the session that takes it is pinned to.
    */
-  private refuseUnsent(runtime: ThreadRuntime, active: ActiveTurn, pending: PendingRun): boolean {
+  private refuseUnsent(
+    runtime: ThreadRuntime,
+    active: ActiveTurn,
+    pending: PendingRun,
+    liveKey: string | null = null,
+  ): boolean {
     if (pending.withoutWriteAccess !== true) return false;
-    const refusal = instructionRefusal(this.deps.store, runtime.threadId);
+    const isLight = liveKey !== null && isPinnedLight(liveKey);
+    const refusal =
+      instructionRefusal(this.deps.store, runtime.threadId) ?? (isLight ? LIGHT_REFUSAL : null);
     if (refusal === null) return false;
     applyAdapterEvent(this.eventContext(runtime, runtime.sessionProfileId ?? ""), active, {
       type: "item.updated",
@@ -469,7 +478,7 @@ export class ThreadSessionRunner {
       }
       if (!(await this.matchThreadSettings(runtime, session, active))) return false;
       if (this.shouldCancel(runtime, active)) return false;
-      if (this.refuseUnsent(runtime, active, pending)) return false;
+      if (this.refuseUnsent(runtime, active, pending, runtime.sessionPinnedKey)) return false;
       this.watchForSilence(runtime, active);
       try {
         const input = this.inputAtStart(thread.id, pending);
