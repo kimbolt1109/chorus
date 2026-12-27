@@ -1,69 +1,19 @@
-import {
-  TERMINAL_JOIN_LABEL,
-  TERMINAL_JOIN_RISK,
-  type BackendCliOverview,
-  type Device,
-  type Preferences,
-  type ProviderEntry,
-} from "@chorus/core";
+import type { BackendCliOverview, Device, Preferences, ProviderEntry } from "@chorus/core";
 
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
 import { createMaintenance, MAINTENANCE_ROWS } from "./maintenance.js";
 import { mayEdit, PAIRING_FIELDS, pairingNotice } from "./pairing.js";
+import { changePreference, PREF_ITEMS } from "./preferences.js";
 import type { PanelRow } from "@/views/panel.js";
 import type { Screen, ScreenHost } from "./types.js";
+
 interface SettingsData {
   readonly providers: readonly ProviderEntry[];
   readonly backends: readonly BackendCliOverview[];
   readonly preferences: Preferences;
   readonly devices: readonly Device[];
-}
-
-interface PrefItem {
-  readonly key: keyof Preferences;
-  readonly label: string;
-  readonly kind: "toggle" | "cycle";
-  readonly choices?: readonly string[];
-  /** What the owner should know before changing it. */
-  readonly note?: string;
-}
-
-const PREF_ITEMS: readonly PrefItem[] = [
-  {
-    key: "announcements",
-    label: "announcements",
-    kind: "cycle",
-    choices: ["status", "status_and_messages", "everything"],
-  },
-  { key: "leanTeamAgents", label: "lean team agents", kind: "toggle" },
-  { key: "startMcpWhenUsed", label: "MCP servers start when used", kind: "toggle" },
-  { key: "grokBotEnabled", label: "GrokBot", kind: "toggle" },
-  { key: "playbookMode", label: "playbook", kind: "cycle", choices: ["off", "suggest", "auto"] },
-  { key: "boringSidebar", label: "boring sidebar", kind: "toggle" },
-  { key: "workingSection", label: "working section", kind: "toggle" },
-  { key: "theme", label: "theme", kind: "cycle", choices: ["system", "light", "dark"] },
-  { key: "sendKey", label: "send key", kind: "cycle", choices: ["enter", "mod-enter"] },
-  {
-    key: "toolDisplay",
-    label: "tool display",
-    kind: "cycle",
-    choices: ["all", "hide_successful", "hide_all", "zen"],
-  },
-  { key: "diffLayout", label: "diff layout", kind: "cycle", choices: ["unified", "split"] },
-  { key: "diffHideWhitespace", label: "hide whitespace in diffs", kind: "toggle" },
-  { key: "colorblindDiff", label: "colour-blind diff", kind: "toggle" },
-  { key: "keepThreadsWithPr", label: "keep threads with a PR", kind: "toggle" },
-  { key: "terminalJoin", label: TERMINAL_JOIN_LABEL, kind: "toggle", note: TERMINAL_JOIN_RISK },
-];
-
-/** The value a preference change should write when its row is activated. */
-export function nextPreferenceValue(item: PrefItem, current: unknown): string | boolean {
-  if (item.kind === "toggle") return !(current === true);
-  const choices = item.choices ?? [];
-  const index = choices.indexOf(String(current));
-  return choices[(index + 1) % choices.length] ?? String(current);
 }
 
 function backendRows(backends: readonly BackendCliOverview[]): PanelRow[] {
@@ -180,6 +130,27 @@ function detail(data: SettingsData, rowId: string | null): string[] {
     ];
   }
   return [];
+}
+
+/** Gives or takes the right the list shows, unless that was changed elsewhere since. */
+async function toggleFileWrites(host: ScreenHost, shown: Device): Promise<void> {
+  const devices = await host.client.request("devices.list", {});
+  const device = devices.find(({ id }) => id === shown.id);
+  if (device === undefined) {
+    host.toast("info", `${shown.name} is not paired any more.`);
+    return;
+  }
+  const { filesystemWrite: mayWrite } = device.permissions;
+  if (mayWrite !== shown.permissions.filesystemWrite) {
+    const can = mayWrite ? "can" : "cannot";
+    host.toast("info", `${device.name} ${can} edit files now. Press w to change it.`);
+    return;
+  }
+  await host.client.request("devices.updatePermissions", {
+    deviceId: device.id,
+    permissions: { filesystemWrite: !mayWrite },
+  });
+  host.toast("success", `${device.name} can ${mayWrite ? "no longer" : "now"} edit files.`);
 }
 
 export function createSettingsScreen(host: ScreenHost): Screen {
@@ -449,11 +420,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         async run(screenHost, data, rowId) {
           const device = data.devices.find((candidate) => `d:${candidate.id}` === rowId);
           if (device === undefined) return;
-          await screenHost.client.request("devices.updatePermissions", {
-            deviceId: device.id,
-            permissions: { filesystemWrite: !device.permissions.filesystemWrite },
-          });
-          screenHost.toast("success", "Device permission updated.");
+          await toggleFileWrites(screenHost, device);
           return "refresh";
         },
       },
@@ -475,12 +442,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       if (rowId.startsWith("pref:")) {
         const item = PREF_ITEMS.find((candidate) => `pref:${String(candidate.key)}` === rowId);
         if (item === undefined) return false;
-        const current = data.preferences[item.key];
-        const next = nextPreferenceValue(item, current);
-        await screenHost.client.request("preferences.update", {
-          patch: { [item.key]: next },
-        });
-        screenHost.toast("success", `${item.label}: ${String(next)}.`);
+        await changePreference(screenHost, item, data.preferences);
         return "refresh";
       }
       return maintenance.open(rowId);
