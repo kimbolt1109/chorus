@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { shortLine } from "@/infrastructure/providers/shortLine.js";
+
 import type { CodexItems } from "./codexItems.js";
 
 /** How long Codex may take to report the end of a program it was told to end. */
@@ -64,16 +66,11 @@ export class CodexTerminals {
 export function stillRunningNotice(commands: readonly string[]): string {
   const named = commands
     .slice(0, NAMED_COMMANDS)
-    .map((command) => shortened(command))
+    .map((command) => shortLine(command, NAME_LENGTH))
     .join("; ");
   const more = commands.length - NAMED_COMMANDS;
   const list = more > 0 ? `${named} and ${more} more` : named;
   return commands.length === 1
     ? `A stopped command may still be running: ${list}. Check it before you restore files.`
     : `Stopped commands may still be running: ${list}. Check them before you restore files.`;
-}
-
-function shortened(command: string): string {
-  const line = command.replace(/\s+/g, " ").trim();
-  return line.length > NAME_LENGTH ? `${line.slice(0, NAME_LENGTH - 1)}…` : line;
 }

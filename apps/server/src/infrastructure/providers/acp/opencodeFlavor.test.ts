@@ -90,6 +90,15 @@ describe("opencode flavor", () => {
     expect(env.OPENCODE_CONFIG_CONTENT).toBe(JSON.stringify({ model: "a/b" }));
   });
 
+  it.each([
+    ["execute", "Always allow commands like this, with any options, in this repository"],
+    ["edit", "Always allow every file change, in this repository"],
+    ["fetch", "Always allow pages of this site, in this repository"],
+    [undefined, "Always allow requests like this, in this repository"],
+  ])("says what an always for a %s request covers", (kind, label) => {
+    expect(opencodeFlavor.nameLastingGrant?.(kind)).toBe(label);
+  });
+
   describe("refuseMode", () => {
     const readOnly = { level: "read-only", sessionModes: ["plan"], readOnly: true };
     const facts = (version: string | null): AgentFacts => ({ ...NO_FACTS, version });

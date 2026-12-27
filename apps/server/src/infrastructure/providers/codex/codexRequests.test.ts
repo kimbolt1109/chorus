@@ -29,6 +29,76 @@ describe("Codex request mapping", () => {
     expect(mapping.reply({ type: "decline" })).toEqual({ decision: "cancel" });
   });
 
+  const lasting = {
+    command: "npm test",
+    availableDecisions: [
+      "accept",
+      "acceptForSession",
+      { acceptWithExecpolicyAmendment: { execpolicy_amendment: ["npm"] } },
+      {
+        applyNetworkPolicyAmendment: {
+          network_policy_amendment: { host: "example.com", action: "allow" },
+        },
+      },
+      {
+        applyNetworkPolicyAmendment: {
+          network_policy_amendment: { host: "example.com", action: "deny" },
+        },
+      },
+      "cancel",
+    ],
+  };
+
+  it("names what a lasting approval covers, which can be more than the command", () => {
+    const mapping = mapRequest("item/commandExecution/requestApproval", lasting, envelope);
+    expect(mapping?.request).toMatchObject({
+      detail: "npm test",
+      options: [
+        { label: "Allow once" },
+        { label: "Allow for this session" },
+        {
+          label: "Always allow commands that start with `npm`, in every project",
+          kind: "allow_always",
+        },
+        { label: "Always allow access to example.com, in every project", kind: "allow_always" },
+        { label: "Always deny access to example.com, in every project", kind: "reject_always" },
+        { label: "Cancel" },
+      ],
+    });
+  });
+
+  it("shows a pattern as one short line, with the words that hold a space in quotes", () => {
+    const label = (words: string[]): string | undefined => {
+      const decision = { acceptWithExecpolicyAmendment: { execpolicy_amendment: words } };
+      const request = mapRequest(
+        "item/commandExecution/requestApproval",
+        { command: "x", availableDecisions: [decision] },
+        envelope,
+      )?.request;
+      return request?.kind === "approval" ? request.options[0]?.label : undefined;
+    };
+    expect(label(["git", "commit", "-m", "two\nwords\u202e"])).toBe(
+      'Always allow commands that start with `git commit -m "two words"`, in every project',
+    );
+    expect(label(["node", "-e", "x".repeat(300)])?.length).toBeLessThan(160);
+  });
+
+  it("offers no lasting grant in a session whose grants end with it", () => {
+    const mapping = mapRequest("item/commandExecution/requestApproval", lasting, envelope, {
+      sessionGrantsOnly: true,
+    });
+    if (mapping?.request.kind !== "approval") throw new Error("Expected a command approval");
+    expect(mapping.request.options.map(({ id }) => id)).toEqual([
+      "accept",
+      "acceptForSession",
+      "network-policy-4",
+      "cancel",
+    ]);
+    expect(() => mapping.reply({ type: "option", optionId: "exec-policy-2" })).toThrow(
+      "did not offer",
+    );
+  });
+
   it.each([
     [
       "bash -lc 'rg -l TODO src | xargs rm -rf'",

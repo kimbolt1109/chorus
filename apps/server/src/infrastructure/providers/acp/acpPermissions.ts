@@ -45,14 +45,26 @@ export function isInteractionRequest(params: PermissionRequestParams): boolean {
   return params.toolCall.toolCallId.startsWith(INTERACTION_PREFIX);
 }
 
+export interface LastingGrants {
+  /** Offer none: ACP has no way to ask for a grant that ends with the session. */
+  sessionGrantsOnly?: boolean;
+  /** What a lasting grant covers, where the agent's own name for it does not say. */
+  nameLastingGrant?: (kind: string | undefined) => string;
+}
+
 /** The options the agent offered that Chorus can represent; unknown kinds are dropped. */
-export function offeredOptions(params: PermissionRequestParams): RequestOption[] {
+export function offeredOptions(
+  params: PermissionRequestParams,
+  { sessionGrantsOnly, nameLastingGrant }: LastingGrants = {},
+): RequestOption[] {
   const options: RequestOption[] = [];
   for (const option of params.options) {
     if (!OPTION_KINDS.has(option.kind)) continue;
+    const lasts = option.kind === "allow_always";
+    if (lasts && sessionGrantsOnly === true) continue;
     options.push({
       id: option.optionId,
-      label: option.name,
+      label: (lasts ? nameLastingGrant?.(params.toolCall.kind) : undefined) ?? option.name,
       kind: option.kind as RequestOption["kind"],
     });
   }

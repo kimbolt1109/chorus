@@ -105,8 +105,29 @@ export const opencodeFlavor: AcpFlavor = {
   readQuota: () => Promise.resolve(null),
   classifyReply: () => null,
   normalizeToolCall: genericToolFacts,
+  nameLastingGrant,
   systemPromptMeta: () => undefined,
 };
+
+/**
+ * Its request does not name the rule that an "always" saves. Seen on 2.6.6: `git push *` for
+ * `git push`, `*` for a file change and the whole site for a page, each for all folders of the
+ * repository.
+ */
+function nameLastingGrant(kind: string | undefined): string {
+  switch (kind) {
+    case "execute":
+      return "Always allow commands like this, with any options, in this repository";
+    case "edit":
+    case "delete":
+    case "move":
+      return "Always allow every file change, in this repository";
+    case "fetch":
+      return "Always allow pages of this site, in this repository";
+    default:
+      return "Always allow requests like this, in this repository";
+  }
+}
 
 /**
  * `--version`, the model catalog and the credential list are independent, so they run together

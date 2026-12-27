@@ -1,4 +1,10 @@
-import type { AdapterEvent, Effort, SessionStatus, UsageSnapshot } from "@chorus/core";
+import type {
+  AdapterEvent,
+  Effort,
+  OpenSessionOptions,
+  SessionStatus,
+  UsageSnapshot,
+} from "@chorus/core";
 import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
@@ -55,7 +61,7 @@ export class CodexEvents {
   constructor(
     private readonly profileId: string,
     private readonly deps: AdapterDeps,
-    private readonly cwd: string,
+    private readonly session: Pick<OpenSessionOptions, "cwd" | "sessionGrantsOnly">,
   ) {
     this.sessionStatus("starting");
   }
@@ -192,7 +198,7 @@ export class CodexEvents {
     if (params.turnId !== turn.id) throw noActiveTurn();
     this.start(turn);
     try {
-      return await turn.receiveRequest(method, params, nativeId, this.cwd);
+      return await turn.receiveRequest(method, params, nativeId, this.session);
     } catch (error) {
       if (error instanceof JsonRpcError && error.code === -32601) this.notice(error.message, turn);
       else if (error instanceof JsonRpcError && error.code === -32602) this.ignored(method);

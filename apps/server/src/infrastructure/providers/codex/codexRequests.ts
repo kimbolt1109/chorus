@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
+import { shortLine } from "@/infrastructure/providers/shortLine.js";
 import { wrappingShell } from "@/infrastructure/providers/shellCommand.js";
 
 import { commandText, UNNAMED_COMMAND } from "./codexItems.js";
@@ -66,7 +67,19 @@ const permissionProfile = z.object({
 
 type OfferedDecision = { option: RequestOption; value: unknown };
 
-function approvalChoices(values: readonly unknown[], command: boolean): OfferedDecision[] {
+const PATTERN_MAX = 80;
+
+/** Codex keeps both kinds of rule in the owner's own settings, where they count in every folder. */
+function lastingLabel(words: readonly string[]): string {
+  const pattern = words.map((word) => (/^\S+$/.test(word) ? word : `"${word}"`)).join(" ");
+  return `Always allow commands that start with \`${shortLine(pattern, PATTERN_MAX)}\`, in every project`;
+}
+
+function approvalChoices(
+  values: readonly unknown[],
+  command: boolean,
+  sessionGrantsOnly = false,
+): OfferedDecision[] {
   return values.flatMap<OfferedDecision>((value, index) => {
     if (typeof value === "string" && Object.hasOwn(simpleDecisions, value)) {
       return [
@@ -76,18 +89,20 @@ function approvalChoices(values: readonly unknown[], command: boolean): OfferedD
     if (!command) return [];
     const rule =
       networkAmendment.safeParse(value).data?.applyNetworkPolicyAmendment.network_policy_amendment;
-    const allowsCommand = commandAmendment.safeParse(value).success;
-    if (!allowsCommand && rule === undefined) return [];
+    const words =
+      commandAmendment.safeParse(value).data?.acceptWithExecpolicyAmendment.execpolicy_amendment;
     // Compound Codex decisions have no id. Keep the wire value private and return it verbatim.
-    const option: RequestOption =
-      rule === undefined
-        ? { id: `exec-policy-${index}`, label: "Allow this command pattern", kind: "allow_always" }
-        : {
-            id: `network-policy-${index}`,
-            label: `${rule.action === "allow" ? "Allow" : "Deny"} ${rule.host}`,
-            kind: rule.action === "allow" ? "allow_always" : "reject_always",
-          };
-    return [{ option, value }];
+    let option: RequestOption;
+    if (rule !== undefined) {
+      option = {
+        id: `network-policy-${index}`,
+        label: `Always ${rule.action} access to ${shortLine(rule.host, PATTERN_MAX)}, in every project`,
+        kind: rule.action === "allow" ? "allow_always" : "reject_always",
+      };
+    } else if (words !== undefined) {
+      option = { id: `exec-policy-${index}`, label: lastingLabel(words), kind: "allow_always" };
+    } else return [];
+    return sessionGrantsOnly && option.kind === "allow_always" ? [] : [{ option, value }];
   });
 }
 
@@ -103,12 +118,19 @@ function selected(decision: RequestDecision, choices: OfferedDecision[]): unknow
   return choice.value;
 }
 
+/** What the session knows about a request that Codex does not repeat in it. */
+export interface RequestContext {
+  item?: TurnItem;
+  /** The session's folder. */
+  cwd?: string;
+  sessionGrantsOnly?: boolean;
+}
+
 export function mapRequest(
   method: string,
   params: Record<string, unknown>,
   base: { id: string; openedAt: string },
-  item?: TurnItem,
-  cwd?: string,
+  { item, cwd, sessionGrantsOnly }: RequestContext = {},
 ): CodexRequest | undefined {
   if (method === "item/tool/requestUserInput") {
     const { data } = questionList.safeParse(params.questions);
@@ -174,6 +196,7 @@ export function mapRequest(
   const choices = approvalChoices(
     Array.isArray(params.availableDecisions) ? params.availableDecisions : defaults,
     command,
+    sessionGrantsOnly,
   );
   if (choices.length === 0)
     throw new JsonRpcError(-32602, "Codex did not offer a supported approval decision");

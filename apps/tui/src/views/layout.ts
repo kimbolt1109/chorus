@@ -398,7 +398,7 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     ...options.transcript,
     width: contentWidth,
   };
-  const dock =
+  const card =
     request === null
       ? []
       : renderDock(request, {
@@ -412,10 +412,8 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
           optionIndex: state.dockIndex,
           draft: state.draft.text,
           now: options.now,
+          maxRows: Math.max(3, bodyRows - box.length - 2),
         });
-  // The choices are at the foot of the card, so a short screen drops rows from its middle.
-  const dockRoom = Math.max(3, bodyRows - box.length - 2);
-  const card = dock.length > dockRoom ? [...dock.slice(0, dockRoom - 2), ...dock.slice(-2)] : dock;
 
   const viewHeight = Math.max(0, bodyRows - card.length - box.length - (card.length > 0 ? 2 : 1));
   const empty = state.thread.runs.length === 0 && state.thread.items.length === 0;

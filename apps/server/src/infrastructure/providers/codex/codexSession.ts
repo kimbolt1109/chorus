@@ -54,7 +54,7 @@ export class CodexSession implements ProviderSession {
   ) {
     this.model = modelSettings(options.model);
     this.mode = options.mode;
-    this.output = new CodexEvents(profile.id, deps, options.cwd);
+    this.output = new CodexEvents(profile.id, deps, options);
     this.events = this.output.stream;
     this.appServer = new CodexProcess(binary, options.cwd, profile, deps, {
       lean: lean !== undefined,

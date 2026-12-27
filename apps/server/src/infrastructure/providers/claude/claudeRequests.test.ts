@@ -54,6 +54,36 @@ describe("Claude request mapping", () => {
     });
   });
 
+  it.each([
+    ["localSettings", "Always allow Bash(npm test:*) in this project"],
+    ["projectSettings", "Always allow Bash(npm test:*) in this project, for everyone who uses it"],
+    ["userSettings", "Always allow Bash(npm test:*) in every project"],
+    ["session", "Allow Bash(npm test:*) for this session"],
+  ])(
+    "says where a rule in %s counts, and keeps it to a session on demand",
+    (destination, label) => {
+      const rules = [{ toolName: "Bash", ruleContent: "npm test:*" }];
+      const frame = {
+        request_id: "request-1",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "Bash",
+          input: { command: "npm test" },
+          tool_use_id: "tool-1",
+          permission_suggestions: [{ type: "addRules", behavior: "allow", rules, destination }],
+        },
+      };
+      const optionsOf = (sessionGrantsOnly: boolean) => {
+        const emit = vi.fn();
+        const requests = new ClaudeRequests(vi.fn(), emit, () => OPENED_AT, { sessionGrantsOnly });
+        requests.open(frame, true);
+        return emit.mock.calls[0]?.[0].request.options[1];
+      };
+      expect(optionsOf(false)).toMatchObject({ label });
+      expect(optionsOf(true)).toMatchObject({ label: "Allow Bash(npm test:*) for this session" });
+    },
+  );
+
   it("ignores duplicate frames for answered and cancelled request ids", () => {
     const send = vi.fn();
     const emit = vi.fn();
@@ -122,7 +152,8 @@ describe("Claude request mapping", () => {
         {
           id: "allow_always",
           kind: "allow_always",
-          label: "Always allow Bash(x) and add directory D and remove directories E, F",
+          label:
+            "Always allow Bash(x) in this project and add directory D and remove directories E, F",
         },
       ]),
     });

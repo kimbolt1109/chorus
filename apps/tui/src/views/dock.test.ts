@@ -1,4 +1,4 @@
-import type { RequestState } from "@chorus/core";
+import type { RequestState, RuntimeRequest } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
@@ -23,6 +23,8 @@ function options(overrides: Partial<DockOptions> = {}): DockOptions {
     ...overrides,
   };
 }
+
+type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
 
 const approval: RequestState = {
   threadId: "t",
@@ -86,6 +88,42 @@ describe("approval dock", () => {
     expect(text).toContain("esc deny");
     // Every row starts with the left bar that marks the permission block.
     for (const line of lines) expect(stripAnsi(line).startsWith("▌")).toBe(true);
+  });
+
+  const covers =
+    "Always allow commands that start with `npm run deploy:production`, in every project";
+  const lasting: RequestState = {
+    ...approval,
+    request: {
+      ...(approval.request as Approval),
+      options: [
+        { id: "o1", label: "Allow once", kind: "allow_once" },
+        { id: "o2", label: covers, kind: "allow_always" },
+        { id: "o3", label: "Cancel", kind: "reject_once" },
+      ],
+    },
+  };
+  const wordsOf = (lines: string[]) =>
+    lines
+      .map((line) => stripAnsi(line).replace("▌", ""))
+      .join(" ")
+      .replace(/\s+/g, " ");
+
+  it("shows every word of what a lasting approval covers", () => {
+    const lines = renderApprovalDock(lasting, options({ width: 60 }));
+    for (const line of lines) expect(visibleWidth(line)).toBe(60);
+    expect(wordsOf(lines)).toContain(`a ${covers} n Cancel ←→ choose`);
+  });
+
+  it("keeps every choice on a short screen and drops rows of the detail instead", () => {
+    const long = { ...(lasting.request as Approval), detail: "echo one two three\n".repeat(9) };
+    const lines = renderApprovalDock(
+      { ...lasting, request: long },
+      options({ width: 60, maxRows: 9 }),
+    );
+    expect(lines).toHaveLength(9);
+    expect(wordsOf(lines)).toContain("Run the test suite");
+    expect(wordsOf(lines)).toContain(`y Allow once a ${covers} n Cancel ←→ choose`);
   });
 
   it("shows a proposed diff under the detail", () => {

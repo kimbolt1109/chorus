@@ -14,7 +14,7 @@ import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 
 import { codexFailure } from "./codexFailure.js";
 import { CodexItems } from "./codexItems.js";
-import { mapRequest, type CodexRequest } from "./codexRequests.js";
+import { mapRequest, type CodexRequest, type RequestContext } from "./codexRequests.js";
 import { turnTokens } from "./codexUsage.js";
 
 export type RpcId = string | number;
@@ -127,11 +127,12 @@ export class CodexTurn {
     method: string,
     params: Record<string, unknown>,
     nativeId: RpcId,
-    cwd: string,
+    session: Omit<RequestContext, "item">,
   ): Promise<unknown> {
     const id = this.deps.newId();
     const item = typeof params.itemId === "string" ? this.items.get(params.itemId) : undefined;
-    const mapping = mapRequest(method, params, { id, openedAt: this.deps.clock() }, item, cwd);
+    const base = { id, openedAt: this.deps.clock() };
+    const mapping = mapRequest(method, params, base, { ...session, item });
     if (mapping === undefined)
       throw new JsonRpcError(-32601, "Uriel does not handle this Codex server request.");
     return new Promise((resolve, reject) => {

@@ -108,6 +108,8 @@ export interface AcpFlavor {
   readQuota(context: CliContext): Promise<UsageSnapshot | null>;
   classifyReply(reply: ReplyView): ReplyFailure | null;
   normalizeToolCall(record: ToolCallRecord): ToolCallFacts;
+  /** What the agent's "always" covers for a tool of this kind, when its own label does not say. */
+  nameLastingGrant?(kind: string | undefined): string;
   systemPromptMeta(text: string, agent: AgentFacts): Record<string, unknown> | undefined;
 }
 

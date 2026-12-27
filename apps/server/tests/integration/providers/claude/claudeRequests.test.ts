@@ -95,7 +95,7 @@ describe("Claude approvals and questions", () => {
             {
               id: "allow_always",
               kind: "allow_always",
-              label: "Always allow Bash(node --version)",
+              label: "Always allow Bash(node --version) in this project",
             },
           ]),
         });

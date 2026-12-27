@@ -1,6 +1,6 @@
-import type { RequestState, RuntimeRequest } from "@chorus/core";
+import type { RequestOption, RequestState, RuntimeRequest } from "@chorus/core";
 
-import { cleanText, truncateText, wrapText } from "@/ui/ansi.js";
+import { cleanText, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import type { AnsiStyler } from "@/ui/ansi.js";
 import { band, keyHints } from "@/ui/rows.js";
 import type { Glyphs, Palette } from "@/ui/theme.js";
@@ -20,6 +20,8 @@ export interface DockOptions {
   readonly now: number;
   /** The approval option Enter would choose. */
   readonly optionIndex?: number;
+  /** Rows the screen has for the card. The choices stay, so a short screen drops rows above them. */
+  readonly maxRows?: number;
 }
 
 const VERB: Record<string, string> = {
@@ -72,18 +74,43 @@ function block(
   const width = Math.max(20, options.width);
   const bar = styler.fgHex(palette.warn, "▌");
   const row = (text: string): string => `${bar}${pad(` ${text}`, options, width - 1)}`;
-  return [
-    row(`${styler.fgHex(palette.warn, "⚠")} ${styler.bold(cleanText(title))}`),
-    ...body.map((line) => row(`  ${line}`)),
-    row(""),
-    ...footer.map((line) => row(`  ${line}`)),
-  ];
+  const foot = ["", ...footer.map((line) => `  ${line}`)];
+  const head = [
+    `${styler.fgHex(palette.warn, "⚠")} ${styler.bold(cleanText(title))}`,
+    ...body.map((line) => `  ${line}`),
+  ].slice(
+    0,
+    options.maxRows === undefined ? undefined : Math.max(1, options.maxRows - foot.length),
+  );
+  return [...head, ...foot].slice(-(options.maxRows ?? Infinity)).map(row);
 }
 
 function pad(text: string, options: DockOptions, width: number): string {
   return options.styler.noColor
     ? truncateText(text, width).padEnd(width)
     : band(options.styler, options.palette.raised, text, width);
+}
+
+/** The choices side by side, or under each other when that is what it takes to show every word. */
+function choiceRows(
+  choices: readonly RequestOption[],
+  focusedIndex: number,
+  width: number,
+  { styler, palette }: DockOptions,
+): string[] {
+  const chips = choices.map((option, index) => {
+    const label = cleanText(option.label) || VERB[option.kind] || option.kind;
+    const chip = (text: string): string =>
+      index === focusedIndex
+        ? styler.bgHex(palette.accent, styler.bold(styler.fgHex(palette.onAccent, ` ${text} `)))
+        : styler.bgHex(palette.raisedHigh, styler.fgHex(palette.text, ` ${text} `));
+    const key = styler.fgHex(palette.accent, KEY[option.kind] ?? " ");
+    return wrapText(label, width - 4).map((line, row) => `${row === 0 ? key : " "} ${chip(line)}`);
+  });
+  const together = chips.flat().join("  ");
+  return chips.every((rows) => rows.length === 1) && visibleWidth(together) <= width
+    ? [together]
+    : chips.flat();
 }
 
 /** The approval dock: what is asked, the detail, the diff, and one key per option. */
@@ -107,22 +134,13 @@ export function renderApprovalDock(request: RequestState, options: DockOptions):
   }
 
   const focusedIndex = Math.max(0, Math.min(options.optionIndex ?? 0, body.options.length - 1));
-  const actions = body.options
-    .map((option, index) => {
-      const label = ` ${option.label || VERB[option.kind] || option.kind} `;
-      const chip =
-        index === focusedIndex
-          ? styler.bgHex(palette.accent, styler.bold(styler.fgHex(palette.onAccent, label)))
-          : styler.bgHex(palette.raisedHigh, styler.fgHex(palette.text, label));
-      return `${styler.fgHex(palette.accent, KEY[option.kind] ?? " ")} ${chip}`;
-    })
-    .join("  ");
+  const actions = choiceRows(body.options, focusedIndex, inner, options);
   const hints = keyHints(styler, palette.accent, [
     { key: "←→", label: "choose" },
     { key: "enter", label: "confirm" },
     { key: "esc", label: "deny" },
   ]);
-  return block(body.title, lines, [actions, hints], options);
+  return block(body.title, lines, [...actions, hints], options);
 }
 
 /** The question dock: one question at a time, numbered choices, the draft as the answer. */

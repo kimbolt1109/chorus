@@ -108,6 +108,13 @@ export function toolRequest(
   };
 }
 
+/** Where a saved rule counts, by the settings file it goes to. */
+const GRANT_PLACES: Partial<Record<string, string>> = {
+  localSettings: " in this project",
+  projectSettings: " in this project, for everyone who uses it",
+  userSettings: " in every project",
+};
+
 function permissionChangeLabel(suggestion: WireObject): string {
   const { type, destination } = suggestion;
   if (type === "setMode") {
@@ -135,9 +142,10 @@ function permissionChangeLabel(suggestion: WireObject): string {
       rules.length > 0 &&
       rules.length === suggestion.rules.length
     ) {
+      const place = GRANT_PLACES[wireString(destination) ?? ""] ?? "";
       return destination === "session"
         ? "allow " + rules.join(", ") + " for this session"
-        : "always allow " + rules.join(", ");
+        : "always allow " + rules.join(", ") + place;
     }
   }
   if (type === "addDirectories" || type === "removeDirectories") {
@@ -199,7 +207,7 @@ export function toolDecision(pending: ClaudeToolRequest, decision: RequestDecisi
 /** In a folder that is thrown away, "always" means this session and writes no settings file. */
 function forSession(request: WireObject): WireObject {
   const suggestions = wireObjects(request.permission_suggestions).map((suggestion) =>
-    suggestion.destination === "localSettings" || suggestion.destination === "projectSettings"
+    wireString(suggestion.destination) !== undefined
       ? { ...suggestion, destination: "session" }
       : suggestion,
   );

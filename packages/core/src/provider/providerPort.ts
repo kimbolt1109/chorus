@@ -54,7 +54,7 @@ export interface OpenSessionOptions {
   disableMemory?: boolean;
   /**
    * An "always" approval lasts for this session and writes no settings file, because the folder is
-   * thrown away. Adapters that save no approvals ignore it.
+   * thrown away. An adapter whose agent has no such approval offers none that lasts.
    */
   sessionGrantsOnly?: boolean;
 }

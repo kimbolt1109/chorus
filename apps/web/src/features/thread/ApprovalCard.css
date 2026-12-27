@@ -101,6 +101,14 @@
   gap: 8px;
 }
 
+/* What a lasting approval covers is in its label, so a label may take more than one line. */
+.dock__actions .btn {
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .dock__form {
   display: grid;
   gap: 12px;

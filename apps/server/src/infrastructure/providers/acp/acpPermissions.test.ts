@@ -38,6 +38,25 @@ describe("offeredOptions", () => {
       { id: "deny", label: "Deny", kind: "reject_once" },
     ]);
   });
+
+  const always = { optionId: "always", name: "Always allow", kind: "allow_always" };
+
+  it("leaves out what outlasts a session whose folder is thrown away", () => {
+    const options = offeredOptions(params({}, [ALLOW, always, DENY]), { sessionGrantsOnly: true });
+    expect(options.map(({ id }) => id)).toEqual(["allow", "deny"]);
+  });
+
+  it("uses the flavor's words for a lasting grant, and the agent's own without them", () => {
+    const label = (nameLastingGrant?: (kind: string | undefined) => string) =>
+      offeredOptions(params({ kind: "edit" }, [ALLOW, always]), { nameLastingGrant }).map(
+        (option) => option.label,
+      );
+    expect(label((kind) => `Always allow ${kind} here`)).toEqual([
+      "Allow",
+      "Always allow edit here",
+    ]);
+    expect(label()).toEqual(["Allow", "Always allow"]);
+  });
 });
 
 describe("isInteractionRequest", () => {
