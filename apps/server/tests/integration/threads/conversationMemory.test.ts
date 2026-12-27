@@ -183,8 +183,11 @@ describe("what a provider is told of a conversation it did not have", () => {
       });
       await rig.waitFor(() => rig.store.getThread(parent.id)?.status === "waiting", 30_000);
       const fork = await rig.threads.fork({ threadId: parent.id });
-      await say(fork.id, "Which files?");
+      const forkOfFork = await rig.threads.fork({ threadId: fork.id });
+      await say(forkOfFork.id, "Which lines?");
+      expect(sent.at(-1)!.text).toContain("It skips blank lines.");
 
+      await say(fork.id, "Which files?");
       expect(sent.at(-1)!.text).toContain("It skips blank lines.");
     });
 

@@ -98,8 +98,8 @@ export class ThreadSessionManager {
     if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     const runtime = this.getOrCreateRuntime(thread.id);
     if (thread.parent !== null) {
-      // The first turn of a fork is told what the parent has said, and that is read from the store.
-      this.runtimes.get(thread.parent.threadId)?.paragraphBuffer.saveShown();
+      // A fork is told what the threads before it have said, and that is read from the store.
+      for (const { paragraphBuffer } of this.runtimes.values()) paragraphBuffer.saveShown();
     }
 
     if (
