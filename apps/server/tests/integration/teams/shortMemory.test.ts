@@ -4,7 +4,11 @@ import { join } from "node:path";
 import type { TeamTaskStatus } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AGENT_MEMORY_BYTES, MEMORY_RESERVE_BYTES } from "@/domain/teams/memoryCap.js";
+import {
+  AGENT_MEMORY_BYTES,
+  MEMORY_REREAD_MS,
+  MEMORY_RESERVE_BYTES,
+} from "@/domain/teams/memoryCap.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { ALPHA, PASS, result, WAIT_MS } from "./retryRig.js";
@@ -120,5 +124,54 @@ describe("a task with several workers when memory has room for one", () => {
     const folders = harness.createdThreads.flatMap((t) => (t.worktree ? [t.worktree.path] : []));
     expect(folders).toHaveLength(2);
     expect(folders.filter((folder) => existsSync(folder))).toEqual([]);
+  });
+});
+
+describe("a task that waits for memory", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts within half a minute of memory coming back, although nothing else happens", async () => {
+    let room = 0;
+    let letGo = (): void => undefined;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const started: string[] = [];
+    const harness = createTeamHarness({
+      memory: { freeBytes: () => MEMORY_RESERVE_BYTES + room * AGENT_MEMORY_BYTES },
+      script: async (turn) => {
+        const { role, taskId } = turn.thread.team!;
+        if (role === "conductor") {
+          if (turn.prompt.includes("Write the summary")) return "Done.";
+          const tasks = ["one", "two"].map((id) => ({ ...ALPHA, id, area: [`${id}.txt`] }));
+          return fencedBlock("chorus-plan", { summary: "Two", risks: [], tasks });
+        }
+        started.push(taskId!);
+        writeFileSync(join(turn.thread.worktree!.path, `${taskId}.txt`), "done\n");
+        await held;
+        return result();
+      },
+    });
+    const run = await harness.service.create({
+      projectId: harness.project.id,
+      goal: "Ship both",
+      options: defaultTeamOptions({
+        maxParallel: 2,
+        reviewersPerTask: 0,
+        requirePlanApproval: false,
+      }),
+    });
+    await vi.waitFor(() => expect(started).toEqual(["one"]), { timeout: WAIT_MS });
+
+    // The next look at free memory is set by the pass that this wakes.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    harness.service.notifyQuotaUpdated();
+    room = 5;
+    expect(started).toEqual(["one"]);
+    vi.advanceTimersByTime(MEMORY_REREAD_MS);
+    await vi.waitFor(() => expect(started).toEqual(["one", "two"]), { timeout: 20_000 });
+
+    letGo();
+    await harness.waitForRun(run.id, (r) => r.status === "awaiting_final_approval", WAIT_MS);
   });
 });

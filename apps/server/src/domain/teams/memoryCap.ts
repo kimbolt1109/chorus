@@ -49,6 +49,11 @@ export class FreeMemoryTracker {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** Makes the next call read again, however young the reading is. */
+  forget(): void {
+    this.reading = null;
+  }
+
   freeBytes(openAgents: number): number {
     const nowMs = this.now();
     const reading = this.reading;

@@ -270,7 +270,9 @@ export class TeamPipelineRunner {
           completedStages,
         ),
       }));
-      if (!final) {
+      if (final) {
+        await this.deps.pool.restThread(opened.thread.id);
+      } else {
         this.deps.persistence.postSystem(
           run.id,
           `Pipeline stage ${action.stageIndex + 1}/${stages.length} (${stage.title}) finished. The next stage continues in the same worktree.`,

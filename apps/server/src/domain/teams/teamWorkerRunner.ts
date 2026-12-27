@@ -218,6 +218,7 @@ export class TeamWorkerRunner {
   ): Promise<void> {
     const handoff = this.handoffs.open(workerHandoff(task, assignee, opts.title));
     let scope: ChangeScope | null = null;
+    let threadId: string | null = null;
     try {
       const { continued, ...worktree } = await this.deps.pool.createWorkerWorktree(
         run,
@@ -241,6 +242,7 @@ export class TeamWorkerRunner {
         mode: clampPermissionMode("full", project.defaultMode),
         worktree,
       });
+      threadId = opened.thread.id;
       const lessons = this.lessons.forWorker({ run, task, attempt: null });
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
@@ -290,7 +292,6 @@ export class TeamWorkerRunner {
         status: "awaiting_review",
         escalation: null,
       }));
-      await this.deps.pool.restThread(opened.thread.id);
     } catch (error) {
       if (!opts.signal.aborted) {
         this.deps.pool.escalateTask(
@@ -300,6 +301,8 @@ export class TeamWorkerRunner {
         );
       }
     } finally {
+      // It waits for reviewers now, or for the owner when it failed.
+      if (threadId !== null && !opts.signal.aborted) await this.deps.pool.restThread(threadId);
       await completeWithChanges(handoff, this.deps.git, scope);
     }
   }

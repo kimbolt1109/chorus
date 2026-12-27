@@ -64,6 +64,11 @@ export interface TeamRunDriverDeps {
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 
+/** Whether a task is at a point where its next step needs a free session. */
+function waitsForSlot(task: TeamTask): boolean {
+  return ["ready", "awaiting_judge", "awaiting_review", "reviewed"].includes(task.status);
+}
+
 /**
  * Drives one active TeamRun across planning, serialized scheduling (`nextTeamActions`),
  * integration checks + summary, `ask_agent` side turns, and clean cancellation/stop.
@@ -170,6 +175,7 @@ export class TeamRunDriver {
     if (this.stopped) return;
     this.stopped = true;
     this.controller.abort();
+    this.memoryCap.stopLooking();
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
     const run = this.deps.persistence.getRun(this.deps.runId);
@@ -210,6 +216,7 @@ export class TeamRunDriver {
         }),
         { preserveMerged },
       );
+      this.restConductor();
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
       const reason = `Planning failed: ${describeError(error)}`;
@@ -234,6 +241,7 @@ export class TeamRunDriver {
       status: "awaiting_final_approval",
       failure: runFailure(`${why.slice(0, 3000)} ${next}`),
     }));
+    this.restConductor();
   }
 
   private async hasMergedWork(run: TeamRun, project: Project): Promise<boolean> {
@@ -294,6 +302,7 @@ export class TeamRunDriver {
 
   private drainSchedule(): void {
     this.scheduling = true;
+    this.memoryCap.stopLooking();
     try {
       do {
         this.scheduleRequested = false;
@@ -320,6 +329,9 @@ export class TeamRunDriver {
     } finally {
       this.scheduling = false;
     }
+    if (this.loadActiveContext("running") === null) return;
+    const isWorkWaiting = this.deps.persistence.listTasks(this.deps.runId).some(waitsForSlot);
+    this.memoryCap.lookAgainLater(isWorkWaiting, () => this.kickScheduler());
   }
 
   private dispatchActions(
@@ -426,6 +438,7 @@ export class TeamRunDriver {
         status: nextStatus,
         failure: null,
       }));
+      this.restConductor();
       this.learnFromRun();
       if (nextStatus === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
     } catch (error) {
@@ -433,9 +446,19 @@ export class TeamRunDriver {
     }
   }
 
+  /** Its next turn is the summary, or a new plan once the owner has answered: often much later. */
+  private restConductor(): void {
+    const threadId = this.deps.persistence.getRun(this.deps.runId)?.conductorThreadId ?? null;
+    if (threadId === null || this.planningRequested) return;
+    this.trackPhase(this.pool.restThread(threadId));
+  }
+
   private handleAskAgent(request: AskAgentRequest): Promise<string> {
+    const { targetThreadId } = request;
+    let wasAtRest = false;
     const task = (async () => {
       if (this.isAborted()) throw new Error("Team run is no longer active");
+      wasAtRest = !this.deps.threads.listActiveSessions().some(({ id }) => id === targetThreadId);
       return executeAskAgentTurn({
         runId: this.deps.runId,
         request,
@@ -447,12 +470,10 @@ export class TeamRunDriver {
         signal: AbortSignal.any([this.controller.signal, request.signal]),
       });
     })();
-    this.trackPhase(
-      task.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
+    const restAgain = async (): Promise<void> => {
+      if (wasAtRest && !this.isAborted()) await this.pool.restThread(targetThreadId);
+    };
+    this.trackPhase(task.then(restAgain, restAgain));
     return task;
   }
 
@@ -488,6 +509,7 @@ export class TeamRunDriver {
   }
 
   private async cleanupOnTerminal(opts: { removeWorktrees: boolean }): Promise<void> {
+    this.memoryCap.stopLooking();
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
     const run = this.deps.persistence.getRun(this.deps.runId);

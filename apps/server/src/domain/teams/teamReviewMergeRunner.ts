@@ -624,6 +624,7 @@ export class TeamReviewMergeRunner {
         this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${describeError(error)}`);
       }
     } finally {
+      if (!signal.aborted) await this.deps.pool.restThread(threadId);
       await completeWithChanges(handoff, this.deps.git, scope);
     }
   }

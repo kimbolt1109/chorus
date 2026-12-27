@@ -139,6 +139,8 @@ export interface TeamTestHarness {
   createdThreads: Thread[];
   closedThreads: string[];
   restedThreads: string[];
+  /** Titles of the threads that hold a session although no turn of theirs is running. */
+  idleSessions(): string[];
   waitForRun(
     runId: string,
     predicate: (run: TeamRun) => boolean,
@@ -220,6 +222,8 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const createdThreads: Thread[] = [];
   const closedThreads: string[] = [];
   const restedThreads: string[] = [];
+  const liveSessions = new Set<string>();
+  const turnsRunning = new Set<string>();
   const turnCounts = new Map<string, number>();
 
   const buildThreads = (script: TurnScript): ThreadServicePort =>
@@ -259,7 +263,11 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
           disableHooks: turnOpts?.disableHooks === true,
         };
         turns.push(recorded);
-        const reply = await script(recorded);
+        liveSessions.add(threadId);
+        turnsRunning.add(threadId);
+        const reply = await Promise.resolve(script(recorded)).finally(() =>
+          turnsRunning.delete(threadId),
+        );
         if (typeof reply === "string") {
           return {
             runId: `tr-${turns.length}`,
@@ -276,11 +284,14 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       },
       async closeThreadSession(threadId: string): Promise<void> {
         closedThreads.push(threadId);
+        liveSessions.delete(threadId);
       },
       async restThreadSession(threadId: string): Promise<boolean> {
         restedThreads.push(threadId);
-        return true;
+        return liveSessions.delete(threadId);
       },
+      listActiveSessions: () =>
+        [...liveSessions].map((id) => ({ id, label: id, profileId: "claude-main" })),
     }) as unknown as ThreadServicePort;
 
   const defaultCheckRunner: CheckCommandRunner = options.checkRunner ?? {
@@ -400,6 +411,10 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
     createdThreads,
     closedThreads,
     restedThreads,
+    idleSessions: () =>
+      createdThreads
+        .filter(({ id }) => liveSessions.has(id) && !turnsRunning.has(id))
+        .map(({ title }) => title),
     waitForRun,
     waitForTask,
     rebuildService: (nextScript, opts) =>

@@ -1,12 +1,20 @@
 import type { SchedulerInput, TeamRun } from "@chorus/core";
 
-import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
+import {
+  FreeMemoryTracker,
+  MEMORY_REREAD_MS,
+  memoryParallelCap,
+  type MemoryProbe,
+} from "./memoryCap.js";
 
 /** How many agents a run may have open for now, and the notes that tell its owner when that changes. */
 export class RunMemoryCap {
   /** The last cap posted for this run, so each change is announced once. */
   private lastPosted: number | null = null;
   private readonly freeMemory: FreeMemoryTracker | null;
+  /** Whether the last answer was below the run's own limit. */
+  private isShort = false;
+  private timer: NodeJS.Timeout | null = null;
 
   constructor(
     memory: MemoryProbe | undefined,
@@ -30,8 +38,29 @@ export class RunMemoryCap {
       openAgents,
       freeBytes: this.freeMemory.freeBytes(openAgents),
     });
+    this.isShort = cap < maxParallel;
     this.announce(run.id, cap, maxParallel);
     return cap;
+  }
+
+  /**
+   * Has `look` called in a while when work waits and memory is why, because memory that comes free
+   * tells nobody. Replaces an earlier call, so there is never more than one timer.
+   */
+  lookAgainLater(isWorkWaiting: boolean, look: () => void): void {
+    this.stopLooking();
+    if (!isWorkWaiting || !this.isShort) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.freeMemory?.forget();
+      look();
+    }, MEMORY_REREAD_MS);
+    this.timer.unref();
+  }
+
+  stopLooking(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
   }
 
   private announce(runId: string, cap: number, maxParallel: number): void {

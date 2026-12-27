@@ -82,6 +82,16 @@ describe("FreeMemoryTracker", () => {
     expect(reads()).toBe(2);
   });
 
+  it("reads again when it is told to forget its reading", () => {
+    const { tracker, setFree } = trackerWith(MEMORY_RESERVE_BYTES);
+    tracker.freeBytes(1);
+    setFree(MEMORY_RESERVE_BYTES + AGENT_MEMORY_BYTES);
+
+    tracker.forget();
+
+    expect(tracker.freeBytes(1)).toBe(MEMORY_RESERVE_BYTES + AGENT_MEMORY_BYTES);
+  });
+
   it("never reports less than zero", () => {
     const { tracker } = trackerWith(AGENT_MEMORY_BYTES);
 

@@ -1,7 +1,7 @@
 import type { SchedulerInput, TeamRun } from "@chorus/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AGENT_MEMORY_BYTES, MEMORY_RESERVE_BYTES } from "./memoryCap.js";
+import { AGENT_MEMORY_BYTES, MEMORY_REREAD_MS, MEMORY_RESERVE_BYTES } from "./memoryCap.js";
 import { RunMemoryCap } from "./runMemoryCap.js";
 
 const RUN = { id: "run-1", options: { maxParallel: 3 } } as TeamRun;
@@ -40,5 +40,47 @@ describe("RunMemoryCap", () => {
       "Memory is short: running 1 agent at a time instead of 3.",
       "Memory is back: running 3 agents at a time.",
     ]);
+  });
+});
+
+describe("looking at free memory again", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("happens by itself while work waits for memory, with a fresh reading", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let room = 0;
+    const { cap } = capped(() => room);
+    const limits: number[] = [];
+    const drain = (): void => {
+      limits.push(cap.slotLimit(RUN, open(1)));
+      cap.lookAgainLater(true, drain);
+    };
+    drain();
+    vi.advanceTimersByTime(MEMORY_REREAD_MS - 1);
+    expect(limits).toEqual([1]);
+
+    room = 9;
+    vi.advanceTimersByTime(1);
+    expect(limits).toEqual([1, 3]);
+    // Memory is back, so nothing is left to look for.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not happen when nothing waits, and not after the run has stopped", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { cap } = capped(() => 0);
+    const look = vi.fn();
+    cap.slotLimit(RUN, open(1));
+    cap.lookAgainLater(false, look);
+    expect(vi.getTimerCount()).toBe(0);
+
+    cap.lookAgainLater(true, look);
+    cap.lookAgainLater(true, look);
+    expect(vi.getTimerCount()).toBe(1);
+    cap.stopLooking();
+    vi.advanceTimersByTime(10 * MEMORY_REREAD_MS);
+    expect(look).not.toHaveBeenCalled();
   });
 });
