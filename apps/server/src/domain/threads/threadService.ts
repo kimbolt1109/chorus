@@ -573,7 +573,7 @@ export class ThreadService implements ThreadServicePort {
   }
 
   restThreadSession(threadId: string): Promise<boolean> {
-    return this.sessions.restSession(threadId);
+    return this.sessions.restSession(threadId, { endPrograms: true });
   }
 
   restQuietSessions(isEnough: () => boolean, reason: string): Promise<string[]> {

@@ -495,6 +495,27 @@ describe("every turn ends or is shown", () => {
     expect(result.outcome?.status).toBe("completed");
   });
 
+  it("puts a team worker to rest although a program of it still runs", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId, result } = await teamTurn(rig, cli, projectId);
+    cli.emit({ type: "background.updated", pendingCount: 1, agentCount: 0 }, done());
+    await until(() => result.outcome !== null);
+
+    expect(await rig.threads.restQuietSessions(() => false, "memory is short")).toEqual([]);
+    expect(cli.closes).toBe(0);
+    expect(await rig.threads.restThreadSession(threadId)).toBe(true);
+    expect(cli.closes).toBe(1);
+  });
+
+  it("does not put a team worker to rest while one of its agents works", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId } = await teamTurn(rig, cli, projectId);
+    cli.emit({ type: "background.updated", pendingCount: 2, agentCount: 1 }, done());
+    await settle();
+    expect(await rig.threads.restThreadSession(threadId)).toBe(false);
+    expect(cli.closes).toBe(0);
+  });
+
   it("fails a held team turn whose agents say nothing for the command limit", async () => {
     const { rig, cli, projectId } = await setUp();
     const { result } = await teamTurn(rig, cli, projectId);

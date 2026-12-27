@@ -337,11 +337,15 @@ export class ThreadSessionManager {
 
   /**
    * Puts a thread's session to rest when it safely can: the process closes and the next message
-   * resumes it. Says whether it did.
+   * resumes it. Says whether it did. Programs left running keep it open, unless they may end with
+   * it (`endPrograms`); agents always do.
    */
-  async restSession(threadId: string): Promise<boolean> {
+  async restSession(threadId: string, { endPrograms = false } = {}): Promise<boolean> {
     const runtime = this.runtimes.get(threadId);
-    if (runtime === undefined || !canRest(this.restFacts(runtime, threadId))) return false;
+    if (runtime === undefined) return false;
+    const facts = this.restFacts(runtime, threadId);
+    if (endPrograms) facts.backgroundPending = runtime.backgroundAgents;
+    if (!canRest(facts)) return false;
     runtime.isAtRest = true;
     await this.runner.closeSession(runtime);
     return true;
