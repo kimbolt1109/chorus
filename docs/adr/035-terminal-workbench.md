@@ -53,14 +53,14 @@ how the screen is drawn.
   owner sees that nobody can join and can try again. The key works from this computer only, not through
   a proxy, and a paired device cannot change the setting. An orderly end removes the file; switching
   the setting off also ends the key and closes the connections made with it, at once, even when another
-  change of the settings is still waiting. Nothing the key gave may outlast it, so a terminal that
-  joined cannot pair a device, change what a paired one may do, or switch the setting on. After a crash
-  the file stays, but its key opens nothing and the next start removes it. `uriel` asks the server on
-  its usual address first, then the one in the file, and starts its own only when neither takes it.
-  When the Uriel in the file runs but does not answer within 5 seconds, `uriel` says so instead of
-  asking for a setting that is on. A terminal that joined
-  never stops the server. When that server is closed, the terminal says so and what to do, and starts
-  none by itself, because the lock may still be held.
+  change of the settings is still waiting. Nobody may go on acting as the owner after that, so a
+  terminal that joined cannot pair a device, change what a paired one may do, or switch the setting on.
+  What it changed or made in Uriel stays, as it does when the owner does it. After a crash the file
+  stays, but its key opens nothing and the next start removes it. `uriel` asks the server on its usual
+  address first, then the one in the file, and starts its own only when neither takes it. When the
+  Uriel in the file runs but does not answer within 5 seconds, `uriel` says so instead of asking for a
+  setting that is on. A terminal that joined never stops the server. When that server is closed, the
+  terminal says so and what to do, and starts none by itself, because the lock may still be held.
 - **Nothing in the current folder is run** (changed 2026-12-27). `uriel` is typed in repositories of
   any origin. The server is the one beside the client, or the one `APP_SERVER_ENTRY` names; it was
   once searched for from the current folder upwards. The server runs in its data folder, because

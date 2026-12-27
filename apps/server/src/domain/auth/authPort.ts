@@ -19,7 +19,7 @@ export interface RpcCallerContext {
   permissions: DevicePermissions;
   /**
    * Set for a terminal that came in with the key from the invitation. It acts as the host, except
-   * that it gets nothing that would still work once its key has ended (api/rpcAccess.ts).
+   * where it could go on acting as the host once its key has ended (api/rpcAccess.ts).
    */
   joined?: true;
 }

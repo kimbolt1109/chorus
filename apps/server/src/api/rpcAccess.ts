@@ -27,7 +27,7 @@ import type { ThreadSendOptions } from "@/domain/threads/threadPorts.js";
  * - write:    changes this computer or makes something run on it: needs write access.
  * - self:     a device acting on its own pairing; the handler checks which device.
  * - hostOnly: refused for every paired device, with this message. `notJoined` refuses it for a
- *             terminal that joined too: what it gives would still work once its key has ended.
+ *             terminal that joined too: it could act as the host after its key has ended.
  */
 export type RpcCapability =
   "view" | "converse" | "write" | "self" | { hostOnly: string; notJoined?: string };
