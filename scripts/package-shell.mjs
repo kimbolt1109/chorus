@@ -37,6 +37,8 @@ import { fileURLToPath, URL } from "node:url";
 
 import { build } from "esbuild";
 
+import { stageEnvironment, stageFolders } from "./stage-environment.mjs";
+
 const REQUIRED_NODE_MAJOR = 24;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const stageDir = join(root, "apps", "shell", "src-tauri", "resources");
@@ -119,13 +121,18 @@ for (const parts of REQUIRED_FILES) {
   const file = join(stageDir, ...parts);
   if (!existsSync(file)) throw new Error(`The staged folder lacks ${parts.join("/")}.`);
 }
-const env = environmentWithoutNode();
+const home = await mkdtemp(join(tmpdir(), "uriel-stage-home-"));
+try {
+  const env = await environmentWithoutNode(home);
 
-step("Checking that node-pty loads and spawns a terminal in the staged Node");
-verifyNodePty();
+  step("Checking that node-pty loads and spawns a terminal in the staged Node");
+  verifyNodePty(env);
 
-step("Checking that the staged server starts and serves the web UI");
-await verifyServer(env);
+  step("Checking that the staged server starts and serves the web UI");
+  await verifyServer(env);
+} finally {
+  await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+}
 
 const { files, bytes } = await measure(stageDir);
 process.stdout.write(
@@ -186,28 +193,17 @@ async function addNativePrograms() {
   }
 }
 
-/** The environment the installed app must work in: system folders on PATH, and no Node. */
-function environmentWithoutNode() {
-  const system = process.env.SystemRoot ?? "C:\\Windows";
-  const path = [
-    join(system, "System32"),
-    system,
-    join(system, "System32", "Wbem"),
-    join(system, "System32", "WindowsPowerShell", "v1.0"),
-  ];
-  const hit = path.find((dir) => existsSync(join(dir, "node.exe")));
+/** The environment of both checks: an empty home, the system folders on PATH, and no Node. */
+async function environmentWithoutNode(home) {
+  const env = stageEnvironment(process.env, home);
+  const hit = env.PATH.split(";").find((dir) => existsSync(join(dir, "node.exe")));
   if (hit !== undefined) throw new Error(`There is a node.exe in ${hit}; the check needs none.`);
-  // Windows names the variable "Path"; drop every spelling so exactly one PATH is left.
-  const clean = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!["PATH", "ELECTRON_RUN_AS_NODE"].includes(key.toUpperCase())) clean[key] = value;
-  }
-  clean.PATH = path.join(";");
-  return clean;
+  for (const folder of stageFolders(home)) await mkdir(folder, { recursive: true });
+  return env;
 }
 
 /** Spawns a real pseudo-terminal through the staged Node and the staged node-pty. */
-function verifyNodePty() {
+function verifyNodePty(env) {
   const probe = [
     `const pty = require(${JSON.stringify(nodePtyStage)});`,
     "const term = pty.spawn('cmd.exe', ['/d', '/c', 'echo chorus-pty-ok'], {});",
@@ -219,7 +215,7 @@ function verifyNodePty() {
     "});",
   ].join("\n");
   execFileSync(join(stageDir, "node", "node.exe"), ["-e", probe], {
-    env: environmentWithoutNode(),
+    env,
     stdio: "inherit",
     timeout: 30_000,
   });
