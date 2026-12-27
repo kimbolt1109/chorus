@@ -13,6 +13,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { checkOutputOf } from "./checkOutputs.js";
+import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
 import { removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamPersistence } from "./teamPersistence.js";
@@ -36,8 +37,18 @@ export interface CheckRun extends CheckOutput {
   output: string;
   /** The output lost its start. */
   truncated?: boolean;
+  durationMs?: number;
   /** The run as it was, for a reader with another budget. */
   result: CheckRunResult;
+}
+
+interface CheckInput {
+  cwd: string;
+  /** Names the checkpoint the folder is put back to. */
+  scope: string;
+  command: string;
+  /** Begins what the run is told about this check. */
+  label: string;
 }
 
 /** A run of the check that failed, and where its folder came from. */
@@ -85,11 +96,30 @@ export class TeamChecks {
 
   /**
    * Runs the check in `cwd`, then puts its files back so nothing it wrote is ever committed. Null
-   * when it could not run or was cancelled.
+   * when it could not run or was cancelled. With `confirmFailure`, a failure that came quickly is run
+   * once more on the same files, and counts only when it comes back.
    */
   async runIn(
     run: TeamRun,
-    input: { cwd: string; scope: string; command: string; label: string },
+    input: CheckInput & { confirmFailure?: boolean },
+    signal: AbortSignal,
+  ): Promise<CheckRun | null> {
+    const first = await this.runOnce(run, input, signal);
+    if (first === null || input.confirmFailure !== true) return first;
+    if (!deservesSecondRun(first.result, RERUN_WITHIN_MS.review)) return first;
+    const second = await this.runOnce(run, input, signal);
+    if (signal.aborted) return null;
+    if (second === null || second.result.timedOut === true) return first;
+    if (second.passed) {
+      const notice = unsteadyCheckNotice(first.result, input.cwd);
+      this.deps.persistence.postSystem(run.id, `${input.label}: ${notice}`);
+    }
+    return second;
+  }
+
+  private async runOnce(
+    run: TeamRun,
+    input: CheckInput,
     signal: AbortSignal,
   ): Promise<CheckRun | null> {
     const { checkRunner, git, persistence } = this.deps;
@@ -105,7 +135,8 @@ export class TeamChecks {
       if (signal.aborted) return null;
       const { output = result.tail, truncated } = result;
       const check = checkOutputOf(result, STORED_CHECK_CHARS, [input.cwd]);
-      return { ...check, command: input.command, output, truncated, result };
+      const { durationMs } = result;
+      return { ...check, command: input.command, durationMs, output, truncated, result };
     } catch (error) {
       this.logger.warn("could not run the check", { runId: run.id, cwd: input.cwd, error });
       return null;
@@ -186,7 +217,9 @@ export class TeamChecks {
           return null;
         }
         const output = withoutFolders(result.output ?? result.tail, [path]);
-        const check = { ...checkOutputOf(result, STORED_CHECK_CHARS, [path]), command, commit };
+        const kept = checkOutputOf(result, STORED_CHECK_CHARS, [path]);
+        const { durationMs } = result;
+        const check: BaseCheck = { ...kept, command, durationMs, commit };
         const isThis = (other: BaseCheck) => other.commit === commit && other.command === command;
         const taken = persistence.getRun(run.id)?.baseChecks?.some(isThis) === true;
         persistence.updateRun(run.id, (current) => ({

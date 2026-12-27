@@ -485,12 +485,18 @@ export class TeamReviewMergeRunner {
     const cwd = worktree.path;
     const result = await this.deps.checks.runIn(
       run,
-      { cwd, scope: `team/${run.id}/${task.id}`, command, label: `Task "${task.planned.id}"` },
+      {
+        cwd,
+        scope: `team/${run.id}/${task.id}`,
+        command,
+        label: `Task "${task.planned.id}"`,
+        confirmFailure: true,
+      },
       signal,
     );
     if (result === null) return nothing;
-    const { passed, tail, cut, stderrStart, output } = result;
-    const check: TaskCheck = { command, passed, tail, cut, stderrStart, round };
+    const { passed, tail, cut, stderrStart, durationMs, output } = result;
+    const check: TaskCheck = { command, passed, tail, cut, stderrStart, durationMs, round };
     this.keepCheck(run.id, task.id, check);
     const compared = passed
       ? null

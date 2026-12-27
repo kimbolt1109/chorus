@@ -194,10 +194,8 @@ export class TeamIntegration {
     if (command === null) return null;
 
     const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
-    const check = (reuse = false) =>
-      this.checked.run({ runId: run.id, cwd: worktreePath, command, signal }, { reuse });
-    // The last merge was just checked on these files.
-    let result = await check(true);
+    const request = { runId: run.id, cwd: worktreePath, command, signal };
+    let result = await this.checked.runFinal(request);
     if (result.passed || isSignalAborted(signal)) {
       return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
     }
@@ -232,7 +230,7 @@ export class TeamIntegration {
       await held?.secondOpinion();
       if (isSignalAborted(signal)) break;
       // A fixer that did not finish changed nothing, but the failure may not come back.
-      result = await check();
+      result = await this.checked.run(request);
       if (outcome === "unfinished" || result.passed) break;
     }
 

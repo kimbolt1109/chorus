@@ -22,6 +22,7 @@ describe("ShellCheckCommandRunner", () => {
     expect(result.exitCode).toBe(0);
     expect(result.tail).toContain("ok-out");
     expect(result.tail).toContain("ok-err");
+    expect(result.durationMs).toBeGreaterThan(0);
   });
 
   it("reports non-zero exit code as failed", async () => {

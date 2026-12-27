@@ -87,6 +87,8 @@ export const TaskCheckSchema = z.object({
   cut: z.boolean().optional(),
   /** Where stderr begins in `tail`. */
   stderrStart: z.number().int().positive().optional(),
+  /** How long the command ran. */
+  durationMs: z.number().nonnegative().optional(),
 });
 export type TaskCheck = z.infer<typeof TaskCheckSchema>;
 
@@ -97,6 +99,7 @@ export const BaseCheckSchema = TaskCheckSchema.pick({
   tail: true,
   cut: true,
   stderrStart: true,
+  durationMs: true,
 }).extend({ commit: z.string() });
 export type BaseCheck = z.infer<typeof BaseCheckSchema>;
 

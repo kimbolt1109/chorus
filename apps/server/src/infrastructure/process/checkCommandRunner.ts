@@ -67,6 +67,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     }
 
     const effectiveEnv = options.env === undefined ? this.env : { ...this.env, ...options.env };
+    const startedAt = performance.now();
     const shell = resolveShell(this.platform, effectiveEnv, command);
     const proc = spawnCli(
       {
@@ -148,6 +149,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
       output,
       ...(stderrStart > 0 ? { stderrStart } : {}),
       truncated,
+      durationMs: Math.round(performance.now() - startedAt),
       timedOut,
       ...(readError === null ? {} : { error: readError }),
     };

@@ -4,6 +4,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { checkOutputOf } from "./checkOutputs.js";
+import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
 import type { TeamChecks } from "./teamChecks.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
@@ -41,6 +42,8 @@ interface Checked {
   tree: string;
   command: string;
   result: CheckRunResult;
+  /** Its failure was seen twice, by a second run or on the files before a merge: it is no accident. */
+  confirmed: boolean;
 }
 
 interface MergePoint {
@@ -80,8 +83,40 @@ export class IntegrationCheck {
     });
     // A run that was cut short says nothing about the files.
     if (signal?.aborted !== true && result.timedOut !== true) {
-      this.last.set(runId, { tree, command, result });
+      this.last.set(runId, { tree, command, result, confirmed: false });
     }
+    return result;
+  }
+
+  /** The check the end of a run depends on: a failure is only believed when it was seen twice. */
+  async runFinal(request: IntegrationCheckRequest): Promise<CheckRunResult> {
+    return this.confirm(request, await this.run(request, { reuse: true }));
+  }
+
+  /**
+   * Runs a check that just failed once more on the same files. When it passes now, that counts and
+   * the run is told; when it fails again, that is the failure to act on. Never a third time.
+   */
+  private async confirm(
+    request: IntegrationCheckRequest,
+    first: CheckRunResult,
+  ): Promise<CheckRunResult> {
+    const { runId, cwd, signal } = request;
+    const seen = this.last.get(runId);
+    if (seen === undefined || seen.result !== first || seen.confirmed) return first;
+    const isCancelled = (): boolean => signal?.aborted === true;
+    if (isCancelled() || !deservesSecondRun(first, RERUN_WITHIN_MS.merge)) return first;
+    const second = await this.run(request).catch((error: unknown) => {
+      this.deps.logger.warn("could not run a failed check again", { runId, error });
+      return null;
+    });
+    if (isCancelled()) return first;
+    if (second?.passed === true) {
+      this.deps.onNotice?.(runId, `Integration check: ${unsteadyCheckNotice(first, cwd)}`);
+      return second;
+    }
+    const result = second === null || second.timedOut === true ? first : second;
+    this.last.set(runId, { ...seen, result, confirmed: true });
     return result;
   }
 
@@ -126,8 +161,16 @@ export class IntegrationCheck {
     if ((await this.deps.git.snapshot(cwd)) === before.tree) return;
     // Read before the next run replaces it.
     const earlier = this.previous(run.id, before.tree, command);
-    const after = await this.run({ runId: run.id, cwd, command, signal }, { reuse: true });
+    const again = { runId: run.id, cwd, command, signal };
+    let after = await this.run(again, { reuse: true });
     if (signal.aborted || after.passed || after.timedOut === true) return;
+    if (earlier !== null && isSameFailure(earlier, after, cwd)) {
+      const last = this.last.get(run.id);
+      if (last !== undefined) this.last.set(run.id, { ...last, confirmed: true });
+      return;
+    }
+    after = await this.confirm(again, after);
+    if (signal.aborted || after.passed) return;
     const news = await whatIsNew(request, before.commit, earlier, after);
     if (news === null) return;
     const quoted = checkOutputOf(after, QUOTED_CHECK_CHARS, [cwd]);
@@ -136,6 +179,13 @@ export class IntegrationCheck {
       `Task "${request.taskId}": merging it made the check \`${command}\` fail: ${news}. Nothing was reverted. ${outputLabel(quoted)}:\n${quoted.tail}`,
     );
   }
+}
+
+/** Whether two runs in one folder failed for the same reason. */
+function isSameFailure(earlier: CheckRunResult, after: CheckRunResult, cwd: string): boolean {
+  if (earlier.passed) return false;
+  const cut = after.truncated === true || earlier.truncated === true;
+  return failsTheSameWay(after.output ?? after.tail, earlier.output ?? earlier.tail, [cwd], cut);
 }
 
 /** What to say about a failing check after a merge; null when the failure was already there. */
@@ -147,13 +197,11 @@ async function whatIsNew(
 ): Promise<string | null> {
   const { run, project, cwd, command, checks, signal } = request;
   const changed = "it was already failing before this merge, but not this way";
-  const output = after.output ?? after.tail;
   if (earlier !== null) {
     if (earlier.passed) return "it passed before this merge";
-    const cut = after.truncated === true || earlier.truncated === true;
-    const before = earlier.output ?? earlier.tail;
-    return failsTheSameWay(output, before, [cwd], cut) ? null : changed;
+    return isSameFailure(earlier, after, cwd) ? null : changed;
   }
+  const output = after.output ?? after.tail;
   const failed = { command, output, truncated: after.truncated, folder: cwd, commit };
   const compared = await checks.compareWithBase(run, project, failed, signal);
   if (compared === null) return "whether it already failed before this merge could not be told";

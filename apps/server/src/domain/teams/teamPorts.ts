@@ -39,6 +39,8 @@ export interface CheckRunResult {
   stderrStart?: number;
   /** Set when even `output` lost its start, so two runs cannot be matched line by line. */
   truncated?: boolean;
+  /** How long the command ran; absent when that is not known. */
+  durationMs?: number;
   /** Set when the run was stopped for taking too long, so it says nothing about the code. */
   timedOut?: boolean;
   /** Why the command could not be started or its output not be read. */
