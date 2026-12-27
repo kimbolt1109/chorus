@@ -68,6 +68,7 @@ function newHandover(platform = process.platform): ClaudeMcpHandover {
       pluginRuns.push(cwd);
       return answeringCli(pluginList);
     },
+    dataDir: join(claude.root, "data"),
     logger: depsStub().logger,
     platform,
     lookAfterMs: [1, 1, 1],
@@ -99,8 +100,12 @@ const running = (overrides: object = {}) => ({
 });
 
 /** Lets the hub get to know the server, as the first session with it does. */
-async function learn(id = "user:notes", report: object = running()): Promise<void> {
-  const session = await open();
+async function learn(
+  id = "user:notes",
+  report: object = running(),
+  folder = claude.project,
+): Promise<void> {
+  const session = await open(folder);
   session.watch(() => Promise.resolve(report));
   await vi.waitUntil(
     () => records.all.some((known) => known.id === id && known.copy) && server.started[0]?.stops,
@@ -125,6 +130,26 @@ describe("handing the owner's MCP servers over", () => {
     await vi.waitUntil(() => records.all.length === 1);
 
     expect(Object.keys((await open()).entries)).toEqual(["notes"]);
+  });
+
+  it("knows a server in every chat without a project after the first of them", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    const chats = ["one", "two", "three"].map((id) => join(claude.root, "data", "scratch", id));
+    const [one, two, three = ""] = chats;
+    for (const chat of ["one", "two"]) claude.put(`data/scratch/${chat}/file`, "");
+    await learn("user:notes", running(), one);
+    expect(Object.keys((await open(two)).entries)).toEqual(["notes"]);
+
+    // One that became a project is a place of its own, and a worktree has its repository's.
+    claude.put("data/scratch/three/.git/HEAD", "");
+    expect((await open(three)).entries).toEqual({});
+    const worktree = join(claude.root, "data", "worktrees", "side");
+    const gitDir = join(claude.project, ".git", "worktrees", "side");
+    claude.put("data/worktrees/side/.git", `gitdir: ${gitDir}`);
+    claude.put("project/.git/worktrees/side/commondir", "../..\n");
+    expect((await open(worktree)).entries).toEqual({});
+    await learn();
+    expect(Object.keys((await open(worktree)).entries)).toEqual(["notes"]);
   });
 
   it.each([

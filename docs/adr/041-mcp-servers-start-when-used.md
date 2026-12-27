@@ -34,8 +34,8 @@ server once in the background, reads its lists and saves them. Later sessions us
 refreshed at each start, and a session is told when a list is no longer the one it was given.
 
 **A copy counts for one definition in one place.** The definition is the command, the arguments and
-the names of the variables. The place is the session's folder, which all worktrees of a repository
-share; a shared server has none. So a server that offers other tools in another project shows the
+the names of the variables. The place is the session's folder. All worktrees of a repository are one
+place, and so are all chats without a project, which each run in a new folder; a shared server has none. So a server that offers other tools in another project shows the
 right ones, and two branches that define it differently do not undo each other's copy. A copy that no
 session used for a month is removed.
 

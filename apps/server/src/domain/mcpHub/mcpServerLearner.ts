@@ -146,7 +146,10 @@ export class McpServerLearner {
     if (lesson.dropped) return;
     if (server.unsupported !== null) {
       const { unsupported } = server;
-      this.update(server, server.place, () => ({ asks: null, unsupported, copy: null }));
+      // It may be fit in another folder of the same place, so what is known of it stays.
+      this.update(server, server.place, (known) => {
+        return { asks: null, unsupported, copy: known?.copy ?? null };
+      });
       return;
     }
     const known = await this.known(server, target);

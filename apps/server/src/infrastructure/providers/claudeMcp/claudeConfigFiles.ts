@@ -1,6 +1,6 @@
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { readEnv } from "@/infrastructure/process/findExecutable.js";
 
@@ -59,6 +59,21 @@ export async function readClaudeConfigFiles(
     projectSettings: [shared, local],
     mcpFiles,
   };
+}
+
+/**
+ * Uriel gives each chat without a project a new folder inside its data folder. They all count as one
+ * place, or no chat would get what another one showed of a server.
+ */
+export async function withOnePlaceForChats(
+  files: ClaudeConfigFiles,
+  dataDir: string,
+): Promise<ClaudeConfigFiles> {
+  const [kind = "", ...deeper] = relative(dataDir, files.folder).split(sep);
+  if (deeper.length === 0 || kind === ".." || isAbsolute(kind + sep)) return files;
+  const own = foldersUpFrom(files.folder).slice(0, deeper.length);
+  const found = await Promise.all(own.map((folder) => exists(join(folder, ".git"))));
+  return found.includes(true) ? files : { ...files, place: join(dataDir, kind) };
 }
 
 /** The same files without all that belongs to a project: a shared server runs in none. */

@@ -69,6 +69,18 @@ describe("getting to know a server", () => {
     expect(server.started).toHaveLength(0);
   });
 
+  it("keeps what it knows of a server when it is unfit in another folder of the same place", async () => {
+    const { hub, records, know, open } = hubRig();
+    const notes = anOwnedServer();
+    await know(notes);
+    const unfit = { ...notes, unsupported: "Its program is in the project folder." };
+    (await open([unfit], "C:/a")).report([notes.id]);
+    await vi.waitUntil(() => records.all[0]?.unsupported);
+
+    expect(Object.keys((await open([notes], "C:/a")).entries)).toEqual(["notes"]);
+    expect(await hub.list()).toMatchObject([{ mode: "private", directReason: null }]);
+  });
+
   it("learns a server in a folder where it is fit, after one where it was not", async () => {
     const { hub, know, open } = hubRig();
     const notes = anOwnedServer();

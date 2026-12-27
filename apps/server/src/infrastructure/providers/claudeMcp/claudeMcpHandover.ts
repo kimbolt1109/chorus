@@ -16,6 +16,7 @@ import type { Logger } from "@/lib/logger.js";
 import {
   claudeHome,
   readClaudeConfigFiles,
+  withOnePlaceForChats,
   withoutProject,
   type ClaudeConfigFiles,
   type Environment,
@@ -40,6 +41,8 @@ const LOOK_AFTER_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
 export interface ClaudeMcpHandoverDeps {
   hub: McpHubPort;
   spawn(options: SpawnCliOptions): CliProcess;
+  /** Uriel's own data folder. */
+  dataDir: string;
   logger: Logger;
   platform?: NodeJS.Platform;
   lookAfterMs?: readonly number[];
@@ -88,7 +91,8 @@ export class ClaudeMcpHandover {
     try {
       const { folder, env } = input;
       if (await this.policies.exist(env)) return null;
-      const files = await readClaudeConfigFiles(folder, env, this.platform);
+      const found = await readClaudeConfigFiles(folder, env, this.platform);
+      const files = found && (await withOnePlaceForChats(found, this.deps.dataDir));
       const plugins = files === null ? null : await this.pluginsOf(input).read(files);
       if (files === null || plugins === null) return null;
       const read = this.readServers(files, plugins, env);
