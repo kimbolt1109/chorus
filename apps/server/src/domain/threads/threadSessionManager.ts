@@ -21,6 +21,7 @@ import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { EarlyRestFacts } from "./earlyRest.js";
+import type { AgentsAtWork } from "./idleGuard.js";
 import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
 import { LateWrites } from "./lateWrites.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -42,7 +43,7 @@ import { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure, emitThreadEvent, threadStreamKey } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
-import { worksUnattended } from "./unattendedTurns.js";
+import { agentsAtWork, worksUnattended } from "./unattendedTurns.js";
 import { userMessage } from "./userMessages.js";
 
 export type DeliveryMode = "queue" | "steer" | "interrupt";
@@ -374,10 +375,18 @@ export class ThreadSessionManager {
     this.getOrCreateRuntime(threadId).pendingForkNativeSessionId = parentNativeSessionId;
   }
 
+  /** A turn runs or waits, or agents of the last one go on. A command in the background is not work. */
   isBusy(threadId: string): boolean {
     const runtime = this.runtimes.get(threadId);
     if (runtime === undefined) return false;
-    return isRunning(runtime) || runtime.queue.length > 0;
+    return hasTurn(runtime) || runtime.backgroundAgents > 0;
+  }
+
+  /** None while a turn runs or waits, since that is what has to end first. */
+  agentsAtWork(threadId: string): AgentsAtWork {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined || hasTurn(runtime)) return { count: 0, tasks: [] };
+    return agentsAtWork(runtime, this.store);
   }
 
   /** Threads holding a live provider session, so the Maintenance panel can list and stop them. */
@@ -623,6 +632,10 @@ function messageKey(threadId: string, clientMessageId: string): string {
 /** A turn is under way: one that was sent, or one the CLI started by itself. */
 function isRunning(runtime: ThreadRuntime): boolean {
   return (runtime.active !== null && !runtime.active.settled) || runtime.background !== null;
+}
+
+function hasTurn(runtime: ThreadRuntime): boolean {
+  return isRunning(runtime) || runtime.queue.length > 0;
 }
 
 function interruptedOutcome(runId: string): TeamTurnOutcome {

@@ -18,7 +18,8 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { emitThreadUpsert, isActiveThreadStatus } from "./threadRecovery.js";
+import { requireIdle, type ChatWork } from "./idleGuard.js";
+import { emitThreadUpsert } from "./threadRecovery.js";
 
 export interface ThreadWorkspaceDeps {
   store: Store;
@@ -26,7 +27,7 @@ export interface ThreadWorkspaceDeps {
   git: WorkspaceGit;
   /** Parent directory of every thread worktree, `<dataDir>/worktrees`. */
   worktreesDir: string;
-  isSessionBusy: (threadId: string) => boolean;
+  work: ChatWork;
   closeSession: (threadId: string) => Promise<void>;
   onThreadClosed?: (threadId: string) => void;
   clock: () => string;
@@ -62,7 +63,7 @@ export class ThreadWorkspace {
   ): Promise<Thread> {
     const worktree = thread.worktree;
     if (worktree === null) throw new ConflictError("Thread has no worktree to recover");
-    this.requireIdle(thread, "recovering the worktree");
+    requireIdle(thread, this.deps.work, "recovering the worktree");
 
     if (strategy === "detach_to_project") {
       this.deps.onThreadClosed?.(thread.id);
@@ -143,7 +144,7 @@ export class ThreadWorkspace {
 
   /** Rebinds an idle thread to another project, keeping its transcript and its worktree. */
   async move(thread: Thread, params: RpcParams<"threads.move">): Promise<Thread> {
-    this.requireIdle(thread, "moving this thread");
+    requireIdle(thread, this.deps.work, "moving this thread");
     if (thread.archived) throw new ConflictError("Cannot move an archived thread");
     if (thread.team !== null) {
       throw new ConflictError("Cannot move a thread that belongs to a team run");
@@ -369,12 +370,6 @@ export class ThreadWorkspace {
     const project = this.deps.store.getProject(thread.projectId);
     if (project === null) throw new NotFoundError("Project", thread.projectId);
     return project;
-  }
-
-  private requireIdle(thread: Thread, action: string): void {
-    if (isActiveThreadStatus(thread.status) || this.deps.isSessionBusy(thread.id)) {
-      throw new ConflictError(`Stop the running turn before ${action}`);
-    }
   }
 }
 

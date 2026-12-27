@@ -1,0 +1,45 @@
+import { ConflictError, type Thread } from "@chorus/core";
+
+import { oneLine } from "@/lib/oneLine.js";
+
+import { isActiveThreadStatus } from "./threadRecovery.js";
+
+const NAMED = 3;
+const NAME_LIMIT = 60;
+
+/** The agents that go on although no turn of their chat runs any more. */
+export interface AgentsAtWork {
+  count: number;
+  /** What each was asked to do; one whose words are not known is left out. */
+  tasks: string[];
+}
+
+export interface ChatWork {
+  isBusy: (threadId: string) => boolean;
+  agentsAtWork: (threadId: string) => AgentsAtWork;
+}
+
+/** Whether a turn of the chat runs or waits, or agents of it go on. */
+export function isAtWork(thread: Thread, work: ChatWork): boolean {
+  return isActiveThreadStatus(thread.status) || work.isBusy(thread.id);
+}
+
+/** Refuses `action` while the chat is at work, and says what there is to wait for or to stop. */
+export function requireIdle(thread: Thread, work: ChatWork, action: string): void {
+  if (!isAtWork(thread, work)) return;
+  const agents = work.agentsAtWork(thread.id);
+  throw new ConflictError(
+    agents.count === 0
+      ? `Stop the running turn before ${action}`
+      : `${describeAgents(agents)}, before ${action}.`,
+  );
+}
+
+function describeAgents({ count, tasks }: AgentsAtWork): string {
+  const named = tasks.slice(0, NAMED).map((task) => `"${oneLine(task, NAME_LIMIT)}"`);
+  const more = named.length > 0 && count > named.length ? ` and ${count - named.length} more` : "";
+  const names = named.length === 0 ? "" : ` (${named.join(", ")}${more})`;
+  return count === 1
+    ? `An agent of this chat is still at work${names}. Wait for it, or stop it`
+    : `${count} agents of this chat are still at work${names}. Wait for them, or stop them`;
+}

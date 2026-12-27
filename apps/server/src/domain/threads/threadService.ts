@@ -31,6 +31,7 @@ import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
 import { recordFileRestore } from "./fileRestore.js";
+import { requireIdle } from "./idleGuard.js";
 import { forkOf } from "./threadFork.js";
 import type {
   ActiveThreadSession,
@@ -44,7 +45,6 @@ import {
   emitShellEvent,
   emitThreadEvent,
   emitThreadUpsert,
-  isActiveThreadStatus,
   recoverThreadsOnStartup,
 } from "./threadRecovery.js";
 import { ThreadSessionManager } from "./threadSessionManager.js";
@@ -133,7 +133,7 @@ export class ThreadService implements ThreadServicePort {
       unitOfWork: deps.unitOfWork,
       git: deps.git,
       worktreesDir: deps.worktreesDir,
-      isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
+      work: this.sessions,
       closeSession: (threadId) => this.sessions.closeSession(threadId),
       ...(deps.onThreadSettled === undefined ? {} : { onThreadClosed: deps.onThreadSettled }),
       clock: this.clock,
@@ -301,9 +301,7 @@ export class ThreadService implements ThreadServicePort {
       if (this.providers.getEntry(nextProfileId) === null) {
         throw new NotFoundError("Provider profile", nextProfileId);
       }
-      if (isActiveThreadStatus(existing.status) || this.sessions.isBusy(existing.id)) {
-        throw new ConflictError("Cannot switch provider profile while a turn is active");
-      }
+      requireIdle(existing, this.sessions, "changing its account");
     }
 
     const snooze = snoozePatch(patch);
@@ -416,9 +414,7 @@ export class ThreadService implements ThreadServicePort {
 
   async revert(params: RpcParams<"threads.revert">): Promise<{ ok: true }> {
     const thread = this.requireThread(params.threadId);
-    if (isActiveThreadStatus(thread.status) || this.sessions.isBusy(thread.id)) {
-      throw new ConflictError("Cannot revert workspace while the thread is active");
-    }
+    requireIdle(thread, this.sessions, "putting its files back");
 
     const run = this.store.getRun(params.runId);
     if (run === null || run.threadId !== thread.id) {
@@ -641,9 +637,7 @@ export class ThreadService implements ThreadServicePort {
       );
     }
     const scratchDir = requireScratchDir(thread);
-    if (isActiveThreadStatus(thread.status) || this.sessions.isBusy(thread.id)) {
-      throw new ConflictError("Stop the running turn before turning this thread into a project");
-    }
+    requireIdle(thread, this.sessions, "turning this thread into a project");
 
     mkdirSync(scratchDir, { recursive: true });
     if (params.initGit !== false && !(await this.git.isRepository(scratchDir))) {

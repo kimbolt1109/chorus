@@ -1,5 +1,8 @@
 import type { AdapterEvent, ProviderSession, TurnItem } from "@chorus/core";
 
+import type { Store } from "@/domain/persistence/store.js";
+
+import type { AgentsAtWork } from "./idleGuard.js";
 import type { ThreadRuntime } from "./threadSessionRunner.js";
 import { settleOpenItems } from "./threadRecovery.js";
 import {
@@ -34,6 +37,18 @@ export function isSelfStartedTurn(
 /** The CLI is at work without a turn of ours: in one it started by itself, or through its agents. */
 export function worksUnattended(runtime: ThreadRuntime): boolean {
   return runtime.background !== null || (runtime.active === null && runtime.backgroundPending > 0);
+}
+
+/** The agents of an idle chat that are still at work, by what each was asked to do. */
+export function agentsAtWork(
+  runtime: ThreadRuntime,
+  store: Pick<Store, "listItemsOfType">,
+): AgentsAtWork {
+  const tasks = [...new Set(runtime.itemRuns.values())]
+    .flatMap((runId) => store.listItemsOfType(runId, "subagent"))
+    .filter(({ status }) => status === "running")
+    .map(({ name, description }) => description || name);
+  return { count: runtime.backgroundAgents, tasks };
 }
 
 export function releaseTurn(runtime: ThreadRuntime, turn: ActiveTurn): void {
