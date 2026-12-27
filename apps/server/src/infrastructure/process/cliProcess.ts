@@ -12,6 +12,7 @@ import { AsyncQueue } from "@/lib/asyncQueue.js";
 import { getLogger } from "@/lib/logger.js";
 
 import { launcherStart, launcherStartError, LauncherLink } from "./jobLauncher.js";
+import { WholeLines, type LineSplitter } from "./lineSplitter.js";
 import { windowsProgram } from "./windowsPrograms.js";
 
 export interface SpawnCliOptions {
@@ -24,6 +25,8 @@ export interface SpawnCliOptions {
   stderrTailBytes?: number;
   /** Passed to child_process.spawn on win32 so cmd.exe /d /s /c keeps quotes intact. */
   windowsVerbatimArguments?: boolean;
+  /** Replaces the splitter of stdout, which keeps a line whole however long it is. */
+  lineSplitter?: LineSplitter;
 }
 
 export interface CliExit {
@@ -279,8 +282,7 @@ class SpawnedCliProcess implements CliProcess {
   private readonly command: string;
   private readonly stderrLimit: number;
   private stderr: Buffer = Buffer.alloc(0);
-  /** The unfinished line, joined only once its end arrives. */
-  private pendingLine: string[] = [];
+  private readonly splitter: LineSplitter;
   private stdinClosed = false;
   private gotInput = false;
   private drainTimer: NodeJS.Timeout | null = null;
@@ -295,6 +297,7 @@ class SpawnedCliProcess implements CliProcess {
     this.pid = child.pid ?? -1;
     this.command = options.command;
     this.stderrLimit = options.stderrTailBytes ?? DEFAULT_STDERR_TAIL_BYTES;
+    this.splitter = options.lineSplitter ?? new WholeLines();
     this.lines = this.queue;
     this.exited = new Promise<CliExit>((resolve, reject) => {
       this.resolveExit = resolve;
@@ -362,21 +365,12 @@ class SpawnedCliProcess implements CliProcess {
   }
 
   private acceptStdout(chunk: string): void {
-    let start = 0;
-    for (let end = chunk.indexOf("\n"); end >= 0; end = chunk.indexOf("\n", start)) {
-      this.pendingLine.push(chunk.slice(start, end));
-      this.queue.push(withoutCarriageReturn(this.pendingLine.join("")));
-      this.pendingLine = [];
-      start = end + 1;
-    }
-    if (start < chunk.length) this.pendingLine.push(chunk.slice(start));
+    for (const line of this.splitter.add(chunk)) this.queue.push(line);
   }
 
   private finishLines(): void {
     if (this.queue.ended) return;
-    const rest = this.pendingLine.join("");
-    if (rest !== "") this.queue.push(withoutCarriageReturn(rest));
-    this.pendingLine = [];
+    for (const line of this.splitter.end()) this.queue.push(line);
     this.queue.end();
   }
 
@@ -458,8 +452,4 @@ class SpawnedCliProcess implements CliProcess {
       clearTimeout(timer);
     }
   }
-}
-
-function withoutCarriageReturn(line: string): string {
-  return line.endsWith("\r") ? line.slice(0, -1) : line;
 }
