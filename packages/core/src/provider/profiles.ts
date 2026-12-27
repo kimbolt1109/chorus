@@ -48,6 +48,8 @@ export const QuotaWindowSchema = z.object({
   resetsAt: z.string().nullable(),
   /** Pool name when a CLI has several (agy "gemini" / "3p"); null otherwise. */
   pool: z.string().nullable(),
+  /** How long the window is; missing when that is not known. */
+  minutes: z.number().positive().optional().catch(undefined),
 });
 export type QuotaWindow = z.infer<typeof QuotaWindowSchema>;
 

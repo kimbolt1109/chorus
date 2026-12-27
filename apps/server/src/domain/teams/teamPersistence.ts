@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  NEW_USAGE_LIMIT,
   NotFoundError,
   PreferencesSchema,
   TeamOptionsSchema,
@@ -56,7 +57,7 @@ export interface RoutingFacts {
   /** Milliseconds since 1970. */
   now: number;
   /** What the run may use of each account. */
-  options: Pick<TeamOptions, "usageCutoffPercent">;
+  options: Pick<TeamOptions, "usageCutoffPercent" | "usageReserve">;
   activeSessions?: Record<string, number>;
   workerMode?: PermissionMode;
   accounts?: AccountStates;
@@ -87,6 +88,7 @@ export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
     quota,
     activeSessions: { ...activeSessions },
     cutoffPercent: options.usageCutoffPercent,
+    usageReserve: options.usageReserve,
     now,
     limits: accounts?.limits(),
     workerMode,
@@ -414,6 +416,11 @@ export class TeamPersistence {
       for (const [key, value] of Object.entries(partial)) {
         if (value !== undefined) merged[key] = value;
       }
+      // A number that is asked for is used as it is.
+      const { usageCutoffPercent, usageReserve } = partial;
+      if (usageCutoffPercent !== undefined && usageReserve === undefined) {
+        delete merged.usageReserve;
+      }
     }
     const parsed = TeamOptionsSchema.safeParse(merged);
     if (!parsed.success) {
@@ -460,7 +467,7 @@ export function deriveDefaultOptions(entries: readonly ProviderEntry[]): TeamOpt
     requirePlanApproval: true,
     requireFinalApproval: true,
     checkCommand: null,
-    usageCutoffPercent: 90,
+    ...NEW_USAGE_LIMIT,
   };
 }
 

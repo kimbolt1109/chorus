@@ -2,6 +2,7 @@ import {
   agentsWithMode,
   clampPermissionMode,
   pickAssignee,
+  withoutReserve,
   type McpServerSpec,
   type ModelRef,
   type Project,
@@ -88,13 +89,15 @@ function pickHelperModel(
   { providers, accounts }: Pick<IntegrationAgentDeps, "providers" | "accounts">,
   { run, project, prefs }: Pick<IntegrationAgentTurn, "run" | "project" | "prefs">,
 ): ModelRef {
-  const routing = buildRoutingContext({
-    entries: providers.listEntries(),
-    now: Date.now(),
-    options: run.options,
-    workerMode: project.defaultMode,
-    accounts,
-  });
+  const routing = withoutReserve(
+    buildRoutingContext({
+      entries: providers.listEntries(),
+      now: Date.now(),
+      options: run.options,
+      workerMode: project.defaultMode,
+      accounts,
+    }),
+  );
   const able = agentsWithMode([...prefs], routing.workerMode, routing);
   return pickAssignee(able, routing) ?? able[0] ?? prefs[0] ?? run.options.conductor;
 }

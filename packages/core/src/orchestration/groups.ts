@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ModelRefSchema, type ModelRef } from "../provider/models.js";
 import type { ProviderEntry } from "../sync/streams.js";
 import { RoutingTableSchema, type RoutingTable, type TeamOptions } from "../team/teamModel.js";
+import { UsageReserveSchema } from "../team/usageReserve.js";
 
 /** Saved groups of models with seats and policies, shared by Council, Fugu, and Team runs. */
 
@@ -31,6 +32,8 @@ export const GroupPolicySchema = z.object({
   maxReviewRounds: z.number().int().min(1).max(5).default(3),
   passScore: z.number().int().min(0).max(100).default(80),
   usageCutoffPercent: z.number().int().min(1).max(100).default(85),
+  /** Only new groups have it: one that is stored without it keeps to its number. */
+  usageReserve: UsageReserveSchema.optional().catch(undefined),
   requirePlanApproval: z.boolean().default(true),
   requireFinalApproval: z.boolean().default(true),
   reviewIsolation: ReviewIsolationSchema.default("allow_isolated"),
@@ -90,7 +93,7 @@ export function compileGroup(group: Group): TeamOptions {
       requirePlanApproval: group.policy.requirePlanApproval,
       requireFinalApproval: group.policy.requireFinalApproval,
       checkCommand: null,
-      usageCutoffPercent: group.policy.usageCutoffPercent,
+      ...usageLimitOf(group.policy),
     };
   }
 
@@ -126,8 +129,12 @@ export function compileGroup(group: Group): TeamOptions {
     requirePlanApproval: group.policy.requirePlanApproval,
     requireFinalApproval: group.policy.requireFinalApproval,
     checkCommand: null,
-    usageCutoffPercent: group.policy.usageCutoffPercent,
+    ...usageLimitOf(group.policy),
   };
+}
+
+function usageLimitOf({ usageCutoffPercent, usageReserve }: GroupPolicy) {
+  return { usageCutoffPercent, ...(usageReserve === undefined ? {} : { usageReserve }) };
 }
 
 /** Explains in plain words what modes a group can run given currently available providers. */

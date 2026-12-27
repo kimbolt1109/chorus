@@ -47,7 +47,10 @@ export function admitSendBack(
 ): TeamAction | null {
   const worker = task.assignee;
   if (action.type !== "send_back" || !worker) return action;
-  const routing = withoutCutoff(routingFor(task, budget.routing));
+  // The number of a run without the reserve is for what starts, and a fix goes on with work.
+  const isReserved = budget.routing.usageReserve === "auto";
+  const allowed = routingFor(task, budget.routing);
+  const routing = isReserved ? allowed : withoutCutoff(allowed);
   const stop = quotaStop(task, [worker], routing, "the worker's account has no quota");
   // With no reset time to wait for, the turn is tried once: it finds out whether the account is
   // closed.

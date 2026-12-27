@@ -22,10 +22,7 @@ export function reopening(prefs: readonly ModelRef[], ctx: RoutingContext): Reop
   return whenStaffed(prefs, ctx, 1);
 }
 
-/**
- * When `needed` sessions could run at once on the accounts of `prefs`. An account counts with its
- * session limit from the moment one of its preferred models has quota.
- */
+/** When `needed` sessions could run at once on the accounts of `prefs`. */
 export function whenStaffed(
   prefs: readonly ModelRef[],
   ctx: RoutingContext,
@@ -45,19 +42,31 @@ function openingFor(
   ctx: RoutingContext,
   needed: number,
 ): { profileId: string; at: number | null } | null {
-  const accounts = [...new Set(prefs.map(({ profileId }) => profileId))].flatMap((profileId) => {
-    const rooms = prefs.filter((ref) => ref.profileId === profileId).map((ref) => roomOf(ref, ctx));
-    const at = soonest(rooms);
+  const inTurn = sessionTimes(prefs, ctx).toSorted((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  return inTurn[needed - 1] ?? null;
+}
+
+/** How many sessions the accounts of `prefs` have quota and places for, all of them together. */
+export function countPlaces(prefs: readonly ModelRef[], ctx: RoutingContext): number {
+  return sessionTimes(prefs, ctx).filter(({ at }) => at === null).length;
+}
+
+/**
+ * For every session that could run beside the others on an account, up to its session limit: from
+ * when one of its preferred models has the quota for that; `at` is null when it has now. The reserve
+ * may let one session start and not a second.
+ */
+function sessionTimes(
+  prefs: readonly ModelRef[],
+  ctx: RoutingContext,
+): Array<{ profileId: string; at: number | null }> {
+  return [...new Set(prefs.map(({ profileId }) => profileId))].flatMap((profileId) => {
+    const refs = prefs.filter((ref) => ref.profileId === profileId);
     const profile = ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile;
-    if (profile === undefined || at === undefined) return [];
-    return [{ profileId, at, sessions: profile.maxConcurrentSessions }];
+    return Array.from({ length: profile?.maxConcurrentSessions ?? 0 }, (_, beside) =>
+      soonest(refs.map((ref) => roomOf(ref, ctx, beside))),
+    ).flatMap((at) => (at === undefined ? [] : [{ profileId, at }]));
   });
-  let sessions = 0;
-  for (const account of accounts.toSorted((a, b) => (a.at ?? 0) - (b.at ?? 0))) {
-    sessions += account.sessions;
-    if (sessions >= needed) return { profileId: account.profileId, at: account.at };
-  }
-  return null;
 }
 
 /** When the first of an account's models has quota: null for now, undefined when nobody knows. */

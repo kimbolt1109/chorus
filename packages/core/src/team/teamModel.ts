@@ -14,6 +14,7 @@ import {
   TaskResultSchema,
   TeamPlanSchema,
 } from "./teamPlan.js";
+import { UsageReserveSchema } from "./usageReserve.js";
 
 const isoTime = z.string();
 
@@ -68,6 +69,8 @@ export const TeamOptionsSchema = z.object({
   checkCommand: z.string().nullable(),
   /** Skip a profile whose busiest quota window is at or above this percent. */
   usageCutoffPercent: z.number().int().min(1).max(100),
+  /** Missing, the cutoff above holds for everything. With it, only for work that has begun. */
+  usageReserve: UsageReserveSchema.optional().catch(undefined),
   /**
    * Uriel runs the check command on a task before its review, so reviewers see a real result and
    * not the worker's word for it. Missing means yes; it does nothing without a check command.

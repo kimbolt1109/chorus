@@ -55,7 +55,14 @@ export async function startQuotaRun(scripted: QuotaRun) {
   }));
   const setUsed = (profileId: string, usedPercent: number, hours: number | null): void => {
     const resetsAt = hours === null ? null : inHours(hours);
-    const five = { id: "five_hour", label: "5-hour window", usedPercent, resetsAt, pool: null };
+    const five = {
+      id: "five_hour",
+      label: "5-hour window",
+      usedPercent,
+      resetsAt,
+      pool: null,
+      minutes: 300,
+    };
     const readAt = new Date(now()).toISOString();
     const entry = entries.find(({ profile }) => profile.id === profileId)!;
     entry.quota = { profileId, windows: [five], readAt, source: "cli-call" };

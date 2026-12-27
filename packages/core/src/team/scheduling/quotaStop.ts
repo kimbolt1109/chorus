@@ -1,6 +1,6 @@
 import type { ModelRef } from "../../provider/models.js";
 import { isParked, MAX_PARKS, wakeTime } from "../parking.js";
-import { withoutCutoff, type RoutingContext } from "../routing.js";
+import { withoutCutoff, withoutReserve, type RoutingContext } from "../routing.js";
 import type { TeamTask } from "../teamModel.js";
 import { reopening, type Reopening } from "./depletion.js";
 import { areFilesFree, type SessionBudget } from "./sessionBudget.js";
@@ -12,9 +12,18 @@ import type { TeamAction } from "./teamActions.js";
  */
 export type QuotaStop = "go" | "asleep" | TeamAction;
 
-/** The accounts as this task may use them: its owner can let it pass the run's own cutoff. */
+/** Whether somebody has worked on the task, so that it is to be finished rather than begun. */
+function hasBegun(task: TeamTask): boolean {
+  return task.attempts > 0 || (task.status !== "pending" && task.status !== "ready");
+}
+
+/**
+ * The accounts as this task may use them. The reserve is kept from new tasks only, and the owner can
+ * let a task pass the run's cutoff as well.
+ */
 export function routingFor(task: TeamTask, ctx: RoutingContext): RoutingContext {
-  const allowed = task.isPastCutoff === true ? withoutCutoff(ctx) : ctx;
+  const begun = hasBegun(task) ? withoutReserve(ctx) : ctx;
+  const allowed = task.isPastCutoff === true ? withoutCutoff(ctx) : begun;
   const { parked } = task;
   if (parked === undefined || !isParked(task, ctx.now)) return allowed;
   // Right after a restart no quota has been read, and that does not mean that there is some.

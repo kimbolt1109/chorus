@@ -1,4 +1,10 @@
-import type { ModelRef, PermissionMode, ProviderEntry } from "@chorus/core";
+import {
+  NEW_USAGE_LIMIT,
+  type ModelRef,
+  type PermissionMode,
+  type ProviderEntry,
+  type TeamRun,
+} from "@chorus/core";
 import { expect, it } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -16,10 +22,37 @@ function agent(id: string, permissionModes: PermissionMode[]): ProviderEntry {
   return { ...entry, capabilities: { ...entry.capabilities, permissionModes } };
 }
 
+/** Five hours that have only just begun, of which so much is used. */
+function aFiveHourQuota(usedPercent: number): ProviderEntry["quota"] {
+  const now = Date.now();
+  return {
+    profileId: "limited",
+    windows: [
+      {
+        id: "five_hour",
+        label: "5-hour",
+        usedPercent,
+        resetsAt: new Date(now + 299 * 60_000).toISOString(),
+        pool: null,
+        minutes: 300,
+      },
+    ],
+    readAt: new Date(now).toISOString(),
+    source: "cli-call",
+  };
+}
+
 /** Who gets the work when `limited` comes first and has every mode but Full access. */
-async function chosenFor(defaultMode: PermissionMode) {
+async function chosenFor(
+  defaultMode: PermissionMode,
+  {
+    usedPercent = 0,
+    options = {},
+  }: { usedPercent?: number; options?: Partial<TeamRun["options"]> } = {},
+) {
   const opened: CreateTeamThreadOptions[] = [];
-  const entries = [agent("limited", ["plan", "auto"]), agent("able", ["plan", "auto", "full"])];
+  const limited = { ...agent("limited", ["plan", "auto"]), quota: aFiveHourQuota(usedPercent) };
+  const entries = [limited, agent("able", ["plan", "auto", "full"])];
   const { author } = await runIntegrationAgent(
     {
       git: { headCommit: async () => "head" } as unknown as WorkspaceGit,
@@ -34,7 +67,7 @@ async function chosenFor(defaultMode: PermissionMode) {
       } as unknown as ThreadServicePort,
     },
     {
-      run: aTeamRun(),
+      run: aTeamRun({ options: { ...aTeamRun().options, ...options } }),
       project: aProject({ defaultMode }),
       taskId: null,
       role: "resolver",
@@ -56,4 +89,10 @@ it("gives merge work to an agent that has the project's permission mode", async 
     author: LIMITED,
     opened: [{ profileId: "limited", mode: "auto" }],
   });
+});
+
+it("keeps what a new task must leave to the owner free for merge work, up to the number", async () => {
+  const reserve = { options: { ...NEW_USAGE_LIMIT } };
+  expect((await chosenFor("auto", { usedPercent: 85, ...reserve })).author).toEqual(LIMITED);
+  expect((await chosenFor("auto", { usedPercent: 91, ...reserve })).author).toEqual(ABLE);
 });

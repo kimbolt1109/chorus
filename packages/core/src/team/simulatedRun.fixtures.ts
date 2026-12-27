@@ -102,6 +102,7 @@ export class RunSimulation {
     this.options = {
       maxParallel: random.int(1, 6),
       reviewersPerTask: random.int(0, 3),
+      usageReserve: random.chance(0.5) ? "auto" : undefined,
       maxReviewRounds: random.int(1, 4),
       routing: routingTable({
         easy: refs,
@@ -159,6 +160,7 @@ export class RunSimulation {
         this.quota.spendForGood(this.random.pick(this.profiles).id);
       });
     }
+    for (const { id } of this.profiles) if (this.random.chance(0.5)) this.quota.begin(id);
     for (let resets = this.random.int(0, 3); resets > 0; resets -= 1) {
       this.at(this.random.int(1, 60), () => this.quota.spend(this.random.pick(this.profiles).id));
     }
@@ -213,6 +215,7 @@ export class RunSimulation {
         activeSessions: sessions,
         now: this.clock(),
         quota: this.quota.readings(),
+        usageReserve: this.options.usageReserve,
       },
     });
   }
@@ -547,6 +550,7 @@ export class RunSimulation {
     const counts = this.active[role];
     counts[ref.profileId] = (counts[ref.profileId] ?? 0) + 1;
     this.at(from + this.random.int(1, 10), () => {
+      this.quota.use(ref.profileId);
       onEnd(this.quota.cutsOff(ref.profileId));
       counts[ref.profileId] = (counts[ref.profileId] ?? 1) - 1;
     });

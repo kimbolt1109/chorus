@@ -3,6 +3,7 @@ import {
   hasSomethingToLearn,
   NotFoundError,
   profileHeadroom,
+  withoutReserve,
   screenLesson,
   ValidationError,
   type KnownLesson,
@@ -227,7 +228,7 @@ export class RunLearner {
   private chooseModel(run: TeamRun): { ref: ModelRef; problem: string | null } {
     const entries = this.deps.providers.listEntries();
     const now = Date.parse(this.deps.clock());
-    const routing = buildRoutingContext({ entries, now, options: run.options });
+    const routing = withoutReserve(buildRoutingContext({ entries, now, options: run.options }));
     const candidates = [run.options.conductor, ...run.options.routing.reviewers];
     const readOnly = candidates.filter((ref) =>
       entries

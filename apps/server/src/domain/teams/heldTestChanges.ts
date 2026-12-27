@@ -3,6 +3,7 @@ import {
   findWeakenedTests,
   pickReviewers,
   VerdictBlockSchema,
+  withoutReserve,
   type ModelRef,
   type Project,
   type TeamRun,
@@ -98,12 +99,14 @@ async function askSecondOpinion(
   const { run, project, helper, author, cwd, signal } = change;
   const say = (text: string): void => deps.onNotice?.(run.id, text);
   try {
-    const routing = buildRoutingContext({
-      entries: deps.providers.listEntries(),
-      now: Date.now(),
-      options: run.options,
-      accounts: deps.accounts,
-    });
+    const routing = withoutReserve(
+      buildRoutingContext({
+        entries: deps.providers.listEntries(),
+        now: Date.now(),
+        options: run.options,
+        accounts: deps.accounts,
+      }),
+    );
     const [reviewer] = pickReviewers(author, run.options.routing.reviewers, 1, routing);
     if (reviewer === undefined) {
       say("No reviewer from another provider is available for the change to the tests.");

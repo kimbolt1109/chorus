@@ -50,6 +50,7 @@ describe("parseAgyUsage", () => {
           usedPercent: 75,
           resetsAt: "2026-12-08T12:42:46.000Z",
           pool: "gemini",
+          minutes: 10_080,
         },
         {
           id: "3p-5h",
@@ -57,6 +58,7 @@ describe("parseAgyUsage", () => {
           usedPercent: 0,
           resetsAt: null,
           pool: "3p",
+          minutes: 300,
         },
         {
           id: "3p-weekly",

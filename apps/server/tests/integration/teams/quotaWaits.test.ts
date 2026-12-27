@@ -1,7 +1,8 @@
+import { NEW_USAGE_LIMIT } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { REJECT } from "./panelRig.js";
-import { AGY, CLAUDE, CODEX, routedTo, startQuotaRun } from "./quotaRig.js";
+import { AGY, CLAUDE, CODEX, routedTo, startQuotaRun, type QuotaRun } from "./quotaRig.js";
 import { PASS, readIfThere, folderOf, result, WAIT_MS, write } from "./retryRig.js";
 import { cleanupTeamHarnesses, fencedBlock, type RecordedTurn } from "./teamHarness.js";
 
@@ -64,6 +65,30 @@ describe("a task whose accounts have no quota", { timeout: WAIT_MS }, () => {
     run.pass(1.1);
     await run.settle();
     expect(run.task().status).toBe("merged");
+  });
+});
+
+describe("a run that leaves some of each account to its owner", { timeout: WAIT_MS }, () => {
+  const used: QuotaRun["used"] = { "claude-main": [80, 4] };
+
+  it("starts a new task once enough is left for the time to the reset", async () => {
+    const run = await startQuotaRun({ options: { ...NEW_USAGE_LIMIT }, used });
+    const { parked } = await run.waits();
+    expect(parked).toMatchObject({ profileId: "claude-main", canStartAnyway: true });
+    // 95 - 20 * share is 80 when three quarters of the five hours are left.
+    const minutes = (Date.parse(parked!.opensAt) - Date.now()) / 60_000;
+    expect(minutes).toBeGreaterThan(13);
+    expect(minutes).toBeLessThanOrEqual(15);
+    expect(run.turnsOf("worker")).toHaveLength(0);
+    run.pass(0.3);
+    await run.settle();
+    expect(run.task().status).toBe("merged");
+  });
+
+  it("starts it at once with a number of the owner's own", async () => {
+    const run = await startQuotaRun({ options: { usageCutoffPercent: 85 }, used });
+    await run.settle();
+    expect(run.messages().some(({ text }) => text.includes("waits for"))).toBe(false);
   });
 });
 

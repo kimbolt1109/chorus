@@ -1,3 +1,4 @@
+import { DEFAULT_PREFERENCES, type TeamOptions } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { aProject, aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
@@ -107,6 +108,40 @@ describe("deriveDefaultOptions", () => {
     expect(options).not.toBeNull();
     expect(options!.conductor).toEqual({ profileId: "replay", model: "replay-fast" });
     expect(options!.routing.easy).toEqual([{ profileId: "replay", model: "replay-fast" }]);
+  });
+});
+
+describe("the usage limit of a new run", () => {
+  const entries = [aProviderEntry("claude"), aProviderEntry("codex")];
+  function withDefaults(teamDefaults?: TeamOptions) {
+    const rig = createStreamRig();
+    if (teamDefaults !== undefined) {
+      rig.unitOfWork.run((tx) => {
+        tx.setValue("preferences", { ...DEFAULT_PREFERENCES, teamDefaults });
+      });
+    }
+    return new TeamPersistence(rig.store, rig.unitOfWork);
+  }
+
+  it("leaves a reserve when nobody has set anything", () => {
+    expect(withDefaults().resolveTeamOptions(undefined, entries)).toMatchObject({
+      usageCutoffPercent: 90,
+      usageReserve: "auto",
+    });
+  });
+
+  it("is exactly the number that the owner has saved or that the request names", () => {
+    const { usageReserve, ...own } = withDefaults().resolveTeamOptions(undefined, entries);
+    expect(usageReserve).toBe("auto");
+    const saved = withDefaults({ ...own, usageCutoffPercent: 85 });
+    const ofSaved = saved.resolveTeamOptions({ maxParallel: 2 }, entries);
+    expect(ofSaved).toMatchObject({ usageCutoffPercent: 85, maxParallel: 2 });
+    expect(ofSaved.usageReserve).toBeUndefined();
+
+    const named = withDefaults().resolveTeamOptions({ usageCutoffPercent: 90 }, entries);
+    expect(named.usageReserve).toBeUndefined();
+    const both = { usageCutoffPercent: 90, usageReserve: "auto" as const };
+    expect(withDefaults().resolveTeamOptions(both, entries)).toMatchObject(both);
   });
 });
 

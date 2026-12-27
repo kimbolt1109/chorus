@@ -7,6 +7,7 @@ import { accountRoom, type AccountRoom, type LimitHit } from "./accountRoom.js";
 import { isSameModelRef } from "./scheduling/modelRefs.js";
 import type { RoutingTable } from "./teamModel.js";
 import type { PlannedTask } from "./teamPlan.js";
+import type { UsageReserve } from "./usageReserve.js";
 
 /** Everything the routing decisions read; the server builds it from live state before each call. */
 export interface RoutingContext {
@@ -21,6 +22,8 @@ export interface RoutingContext {
   activeSessions: Record<string, number>;
   /** A profile is exhausted when any of its quota windows is at or above this percent. */
   cutoffPercent: number;
+  /** `auto`: new tasks leave some of each account to its owner, by the time left to the reset. */
+  usageReserve?: UsageReserve;
   /** Milliseconds since 1970: a window whose reset has passed is open until it is read again. */
   now: number;
   /** Usage limits that turns ran into, which `quota` may not show yet. */
@@ -44,11 +47,16 @@ function findProfile(profileId: string, ctx: RoutingContext): ProviderProfile | 
 
 /** The same accounts for a run that sets itself no limit: only the provider's own closes them. */
 export function withoutCutoff(ctx: RoutingContext): RoutingContext {
-  return { ...ctx, cutoffPercent: 100 };
+  return { ...withoutReserve(ctx), cutoffPercent: 100 };
+}
+
+/** The same accounts for work that has begun, which only the run's cutoff may hold back. */
+export function withoutReserve(ctx: RoutingContext): RoutingContext {
+  return { ...ctx, usageReserve: undefined };
 }
 
 /** The windows of the account that a turn of the model counts against. */
-function bindingWindows(
+export function bindingWindows(
   { profileId, model }: { profileId: string; model?: string },
   ctx: RoutingContext,
 ): QuotaWindow[] {
@@ -61,10 +69,14 @@ function bindingWindows(
   return info === undefined ? windows : windows.filter((window) => windowBinds(window, info));
 }
 
-/** Whether the account's quota lets one more turn of the model start; null when it is disabled. */
+/**
+ * Whether the account's quota lets one more turn of the model start, beside `sessions` that run on
+ * it; null when it is disabled.
+ */
 export function roomOf(
   { profileId, model }: { profileId: string; model?: string },
   ctx: RoutingContext,
+  sessions = 0,
 ): AccountRoom | null {
   const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
   if (!entry?.profile.enabled) return null;
@@ -73,7 +85,12 @@ export function roomOf(
     .filter((hit) => hit.profileId === profileId)
     .filter((hit) => isAnyModel || hit.model === undefined || hit.model === model)
     .map(({ until }) => until);
-  return accountRoom(bindingWindows({ profileId, model }, ctx), limits, ctx);
+  const reserve = ctx.usageReserve === "auto" ? { reserveBeside: sessions } : {};
+  return accountRoom(bindingWindows({ profileId, model }, ctx), limits, {
+    now: ctx.now,
+    cutoffPercent: ctx.cutoffPercent,
+    ...reserve,
+  });
 }
 
 export function profileHeadroom(
@@ -86,7 +103,10 @@ export function profileHeadroom(
   if (entry === undefined || room === null) return "disabled";
   if (room.state === "closed") return "exhausted";
   if (ctx.unreachable?.includes(profileId)) return "busy";
-  if ((ctx.activeSessions[profileId] ?? 0) >= entry.profile.maxConcurrentSessions) return "busy";
+  const sessions = ctx.activeSessions[profileId] ?? 0;
+  if (sessions >= entry.profile.maxConcurrentSessions) return "busy";
+  // What is left is kept for the sessions that run, so one more waits until they are done.
+  if (roomOf({ profileId, model: modelId }, ctx, sessions)?.state === "closed") return "busy";
   return "available";
 }
 
