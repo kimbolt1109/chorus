@@ -68,10 +68,10 @@ afterEach(() => {
 it.runIf(process.platform === "win32")(
   "starts neither the terminal nor the server with anything of the person who builds it",
   async () => {
-    vi.stubEnv("OWNER_API_KEY", "owner-key");
-    vi.stubEnv("CODEX_HOME", "C:\\Users\\owner\\codex");
+    vi.stubEnv("SOME_API_KEY", "the-packagers-key");
+    vi.stubEnv("CODEX_HOME", "C:\\Users\\the-packager\\codex");
     vi.stubEnv("HOMEDRIVE", "C:");
-    vi.stubEnv("HOMEPATH", "\\Users\\owner");
+    vi.stubEnv("HOMEPATH", "\\Users\\the-packager");
     const started = stagedApp();
 
     await checkStagedApp({
@@ -82,7 +82,7 @@ it.runIf(process.platform === "win32")(
     });
 
     for (const env of started()) {
-      expect(JSON.stringify(env)).not.toMatch(/owner/i);
+      expect(JSON.stringify(env)).not.toMatch(/the-packager/);
       expect(env.USERPROFILE).toContain("uriel-stage-home-");
       expect(env.USERPROFILE).not.toBe(process.env.USERPROFILE);
       expect(existsSync(env.USERPROFILE!)).toBe(false);
