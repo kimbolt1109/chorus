@@ -58,8 +58,9 @@ describe("running a check and putting the files back", () => {
     expect(notes[0]).toContain("commit 0123456789ab");
   });
 
-  it("copies a file that is ignored by now too, before it puts it back", async () => {
+  it("copies files that are ignored by now too, before it puts them back", async () => {
     const repo = createRepo();
+    repo.write("settings.local", "before the check\n");
     const git = createWorkspaceForTests();
     const notes: string[] = [];
     await runAndRestore(git, {
@@ -67,7 +68,8 @@ describe("running a check and putting the files back", () => {
       scope: "team/run/task",
       work: async () => {
         repo.write("notes.txt", "written while the check ran\n");
-        repo.write(".gitignore", "notes.txt\n");
+        repo.write("settings.local", "edited while the check ran\n");
+        repo.write(".gitignore", "notes.txt\nsettings.local\n");
       },
       onReplaced: (note) => void notes.push(note),
       logger: { warn: vi.fn() } as unknown as Logger,
@@ -76,6 +78,8 @@ describe("running a check and putting the files back", () => {
     expect(repo.exists("notes.txt")).toBe(false);
     const copy = /commit (\w+)/.exec(notes[0] ?? "")?.[1] ?? "";
     expect(repo.git("show", `${copy}:notes.txt`)).toBe("written while the check ran");
+    expect(repo.read("settings.local")).toBe("before the check\n");
+    expect(repo.git("show", `${copy}:settings.local`)).toBe("edited while the check ran");
   }, 60_000);
 
   it("removes nothing when the copy cannot be made", async () => {

@@ -32,7 +32,8 @@ export type PullRequestDetailResult = RpcResult<"git.getPullRequest">;
 export interface CheckpointOptions {
   /**
    * The checkpoint that is about to be restored. The copy then also has the files that the restore
-   * deletes although they are ignored by now, which a snapshot leaves out.
+   * deletes or overwrites although they are ignored by now, which a snapshot leaves out. It fails
+   * when one of them is a repository, which no commit can hold.
    */
   beforeRestoring?: string;
 }

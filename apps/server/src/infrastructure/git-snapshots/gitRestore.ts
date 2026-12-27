@@ -8,6 +8,7 @@ import { repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { filesCreatedSince } from "./checkpointIgnore.js";
+import { filesGivingWay } from "./filesGivingWay.js";
 import { checkpointRef } from "./gitRefs.js";
 import { snapshotTree, withTemporaryIndex } from "./gitSnapshots.js";
 import { orderRemovals, planRestore, type RestorePlan } from "./restorePlan.js";
@@ -48,9 +49,9 @@ export async function restoreCheckpoint(
 
 /**
  * `tree`, a snapshot of the working tree, together with the files it leaves out because they are
- * ignored by now, but that restoring the checkpoint deletes all the same.
+ * ignored by now, but that restoring the checkpoint deletes or overwrites all the same.
  */
-export async function withFilesToDelete(
+export async function withFilesAtStake(
   git: ToolRunner,
   cwd: string,
   tree: string,
@@ -59,20 +60,22 @@ export async function withFilesToDelete(
   const targetTree = await checkpointTree(git, cwd, refName);
   const root = await repositoryRoot(git, cwd);
   const plan = await planBetween(git, root, tree, targetTree);
-  if (!plan.ignoreRulesDiffer) return tree;
-  const created = await withTemporaryIndex(async (env) => {
-    await git.run(["read-tree", targetTree], { cwd: root, env });
-    return filesCreatedSince(git, root, env);
-  });
-  const known = new Set(plan.delete);
-  const missing = created.filter((path) => !known.has(path));
-  if (missing.length === 0) return tree;
+  const atStake = new Set(await filesGivingWay(root, plan.lacking));
+  if (plan.ignoreRulesDiffer) {
+    const created = await withTemporaryIndex(async (env) => {
+      await git.run(["read-tree", targetTree], { cwd: root, env });
+      return filesCreatedSince(git, root, env);
+    });
+    for (const path of created) atStake.add(path);
+  }
+  for (const path of plan.delete) atStake.delete(path);
+  if (atStake.size === 0) return tree;
   return withTemporaryIndex(async (env) => {
     await git.run(["read-tree", tree], { cwd: root, env });
     await git.run(["update-index", "--add", "-z", "--stdin"], {
       cwd: root,
       env,
-      input: `${missing.join("\0")}\0`,
+      input: `${[...atStake].join("\0")}\0`,
     });
     return (await git.run(["write-tree"], { cwd: root, env })).stdout.trim();
   });

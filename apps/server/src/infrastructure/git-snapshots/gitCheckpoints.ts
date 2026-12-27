@@ -3,7 +3,7 @@ import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { checkpointRef, CHECKPOINT_REF_PREFIX } from "./gitRefs.js";
-import { withFilesToDelete } from "./gitRestore.js";
+import { withFilesAtStake } from "./gitRestore.js";
 import { snapshotTree } from "./gitSnapshots.js";
 
 const CHECKPOINT_IDENTITY = {
@@ -25,7 +25,7 @@ export async function createCheckpoint(
   const tree =
     beforeRestoring === undefined
       ? found
-      : await withFilesToDelete(git, cwd, found, beforeRestoring);
+      : await withFilesAtStake(git, cwd, found, beforeRestoring);
   const head = await headCommit(git, cwd);
   const parents = head === null ? [] : ["-p", head];
   const commit = await git.run(

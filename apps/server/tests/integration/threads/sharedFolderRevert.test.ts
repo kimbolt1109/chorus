@@ -29,6 +29,7 @@ describe("putting the files of a chat back", () => {
   /** A chat in the project's folder whose first turn has ended. */
   async function setUp() {
     const repo = createRepo();
+    repo.write("settings.local", "before the turn\n");
     const git = createWorkspaceForTests();
     const clis: ScriptedCli[] = [];
     const rig = createThreadTestRig({
@@ -85,7 +86,8 @@ describe("putting the files of a chat back", () => {
     repo.write("README.md", "the owner's own edit\n");
     repo.write("draft.txt", "never committed\n");
     repo.write("secret.txt", "ignored since\n");
-    repo.write(".gitignore", "secret.txt\n");
+    repo.write("settings.local", "ignored since, then edited\n");
+    repo.write(".gitignore", "secret.txt\nsettings.local\n");
   };
 
   it("keeps a copy of all it takes away, and says where it is", async () => {
@@ -99,6 +101,8 @@ describe("putting the files of a chat back", () => {
     expect(repo.git("show", `${commit}:README.md`)).toBe("the owner's own edit");
     expect(repo.git("show", `${commit}:draft.txt`)).toBe("never committed");
     expect(repo.git("show", `${commit}:secret.txt`)).toBe("ignored since");
+    expect(repo.read("settings.local")).toBe("before the turn\n");
+    expect(repo.git("show", `${commit}:settings.local`)).toBe("ignored since, then edited");
     expect(note()).toContain(`git restore --source=${commit} -- <file>`);
     repo.git("restore", `--source=${commit}`, "--", "draft.txt");
     expect(repo.read("draft.txt")).toBe("never committed\n");

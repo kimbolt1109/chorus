@@ -55,6 +55,60 @@ describe("the copy made before a restore", () => {
     expect(repo.git("status", "--porcelain")).toBe("");
   });
 
+  it.each<[string, { was: string; now: string; hide: (repo: TempRepo) => void }]>([
+    [
+      "a file that .gitignore hides by now",
+      { was: "local.cfg", now: "local.cfg", hide: (repo) => repo.write(".gitignore", "local.*\n") },
+    ],
+    [
+      "a file that the repository's own exclude list hides by now",
+      {
+        was: "local.cfg",
+        now: "local.cfg",
+        hide: (repo) => repo.write(".git/info/exclude", "local.*\n"),
+      },
+    ],
+    [
+      "an ignored file in a folder that stands where a file is due",
+      { was: "data", now: "data/deep/x.log", hide: () => undefined },
+    ],
+    [
+      "an ignored file that stands where a folder is due",
+      {
+        was: "data/in.txt",
+        now: "data",
+        hide: (repo) => repo.write(".git/info/exclude", "data\n"),
+      },
+    ],
+  ])("has the newest text of %s, which the restore overwrites", async (_, { was, now, hide }) => {
+    const repo = projectIgnoring("*.log\n");
+    repo.write(was, "before the turn\n");
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    if (was !== now) repo.remove(was.split("/")[0] ?? "");
+    repo.write(now, "hours of work\n");
+    hide(repo);
+
+    const copy = await git.createCheckpoint(repo.dir, "copy", "before a restore", {
+      beforeRestoring: "run-1",
+    });
+    await git.restoreCheckpoint(repo.dir, "run-1");
+
+    expect(repo.read(was)).toBe("before the turn\n");
+    expect(repo.git("show", `${copy}:${now}`)).toBe("hours of work");
+  });
+
+  it("is not made, and so nothing restored, when a repository stands where a file is due", async () => {
+    const repo = projectIgnoring("*.log\n");
+    repo.write("tool", "a file\n");
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    repo.remove("tool");
+    createNestedRepo(repo, "tool");
+
+    await expect(
+      git.createCheckpoint(repo.dir, "copy", "before a restore", { beforeRestoring: "run-1" }),
+    ).rejects.toThrow("The git repository in tool would be deleted with its history");
+  });
+
   it("is not made when there is nothing to restore", async () => {
     const repo = projectIgnoring("*.log\n");
     await expect(
