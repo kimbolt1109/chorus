@@ -68,6 +68,17 @@ describe("Claude tool mapping", () => {
     });
   });
 
+  it.each([
+    ["a command that worked and printed such a line", "Exit code 3", "completed", 0],
+    ["a line further down in a failed command", "Exit code 4\nExit code 9\nerr", "failed", 4],
+    ["a failure without a code", "Timed out.\nExit code 9", "failed", undefined],
+  ] as const)("takes no exit code from the output of %s", (_what, content, status, exitCode) => {
+    const open = openTool({ id: "shell-1", name: "Bash", input: { command: "x" } }, undefined);
+    if (open === undefined) throw new Error("Expected a command item");
+
+    expect(finishTool(open, { content }, "", status)).toMatchObject({ status, exitCode });
+  });
+
   it("projects an edited file's structured patch and interrupted command metadata", () => {
     const edit = openTool(
       { id: "file-1", name: "MultiEdit", input: { file_path: "a.txt" } },
