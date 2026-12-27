@@ -234,6 +234,7 @@ async function open(
     type,
     screen,
     written,
+    stdin,
     ask: (requests: RequestState[]) => sendThread(snap(requests)),
     openThread: () => workbench.actions.openThread("t1"),
   };
@@ -424,6 +425,36 @@ describe("the running screen", () => {
     app.workbench.stop();
     await running;
     expect(app.written.at(-1)).toContain("\u001b[?1049l");
+  });
+
+  it("shows why the server refused what a key asked for, and goes on", async () => {
+    const app = await open({
+      refuse: "git.commentPullRequest",
+      answers: {
+        "git.listPullRequests": {
+          available: true,
+          reason: null,
+          items: [{ number: 7, title: "Add ledger", state: "OPEN", draft: false, author: "kim" }],
+        },
+      },
+    });
+    const running = app.workbench.run();
+    const toast = () => app.workbench.state().toast?.text;
+    await vi.waitFor(() => expect(app.written.join("")).toContain("queue"));
+    const send = async (keys: string): Promise<void> => {
+      for (const key of keys) {
+        app.stdin.push(key);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    await send("/pr\r");
+    await vi.waitFor(() => expect(app.screen()).toContain("#7 Add ledger"));
+    await send("clooks good\r");
+    await vi.waitFor(() => expect(toast()).toBe("The database is locked"));
+    await send("?");
+    await vi.waitFor(() => expect(app.workbench.state().modal?.kind).toBe("help"));
+    app.workbench.stop();
+    await running;
   });
 
   it("writes nothing while idle with motion off", async () => {

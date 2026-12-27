@@ -24,6 +24,8 @@ export interface ScreenHost {
   theme(): Theme;
   /** Edits text in the owner's editor; null when they made no change or the editor failed. */
   editText(title: string, initial: string): Promise<string | null>;
+  /** Puts an edit that could not be saved into a file that stays, and returns its path. */
+  keepEdit(title: string, text: string): string;
   /** Hands a URL to the operating system's browser. */
   openUrl(url: string): void;
   /** Asks the workbench to repaint, for a screen whose data changed without a state change. */

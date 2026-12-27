@@ -45,7 +45,7 @@ import {
 } from "@/ui/textInput.js";
 import { createActions, keyContext, type Actions } from "./actions.js";
 import { deleteThreadQuestion } from "./deleteThread.js";
-import { editInEditor } from "./editor.js";
+import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
 import { serverLostNotice } from "./serverLost.js";
@@ -314,6 +314,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     workspace: () => workspaceFor(state),
     theme: () => theme,
     editText: (title, initial) => editText(title, initial),
+    keepEdit,
     openUrl: (url) => {
       if (!openInBrowser(url, config.env)) {
         host.toast("danger", "That is not a web address, so it was not opened.");
@@ -1637,10 +1638,22 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     const spinner = setInterval(tick, FRAME_MS);
     spinner.unref?.();
 
+    /** Finishes what a key, a click or a paste asked for. A request the server refuses is shown. */
+    const perform = async (work: Promise<unknown>): Promise<void> => {
+      let result: unknown;
+      try {
+        result = await work;
+      } catch (error) {
+        host.toast("danger", error instanceof Error ? error.message : String(error));
+      }
+      if (result === "quit") resolveQuit?.();
+      else paint();
+    };
+
     // Keys are read from a second stream, so mouse reports never reach the key parser.
     const keys = new PassThrough();
     const withoutMouse = createMouseFilter((input) => {
-      void handleMouse(input).then(() => paint());
+      void perform(handleMouse(input));
     });
     const onData = (chunk: Buffer | string): void => {
       if (suspended) return;
@@ -1664,17 +1677,14 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       if (key.name === "paste-end") {
         const buffered = pasteBuffer ?? "";
         pasteBuffer = null;
-        void handlePaste(buffered).then(() => paint());
+        void perform(handlePaste(buffered));
         return;
       }
       if (pasteBuffer !== null) {
         pasteBuffer += key.sequence ?? _text ?? "";
         return;
       }
-      void handleKey(key).then((result) => {
-        if (result === "quit") resolveQuit?.();
-        else paint();
-      });
+      void perform(handleKey(key));
     };
     const onResize = (): void => {
       previousFrame = null;

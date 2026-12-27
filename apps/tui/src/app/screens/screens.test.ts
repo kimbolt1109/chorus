@@ -765,6 +765,67 @@ describe("files screen", () => {
     });
   });
 
+  /** The Files screen with `notes.md` selected; `disk` is the file as the server sees it. */
+  async function openNotes(write: () => unknown) {
+    const disk = { text: "old", truncated: false, binary: false, mtimeMs: 1 };
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "notes.md", kind: "file" }],
+        "files.read": () => ({ ...disk }),
+        "files.write": write,
+      },
+      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+    });
+    const screen = createFilesScreen(fake.host);
+    await screen.enter();
+    await screen.submit?.("search", "notes", undefined);
+    expect(text(screen.view(120, 24))).toContain("old");
+    return { fake, disk, edit: () => screen.key({ kind: "insert", text: "e" }, press("e")) };
+  }
+
+  it("edits the file as it is now, not as it was when it was shown", async () => {
+    const { fake, disk, edit } = await openNotes(() => ({ ok: true, mtimeMs: 3 }));
+    Object.assign(disk, { text: "changed by an agent", mtimeMs: 2 });
+    const editText = vi.fn(async () => "changed by both");
+    fake.host.editText = editText;
+    await edit();
+    expect(editText).toHaveBeenCalledExactlyOnceWith("notes.md", "changed by an agent");
+    expect(fake.calls).toContainEqual({
+      method: "files.write",
+      params: {
+        projectId: "p1",
+        threadId: "t1",
+        path: "notes.md",
+        text: "changed by both",
+        expectedMtimeMs: 2,
+      },
+    });
+  });
+
+  it("keeps the text of a save that was refused, and says where it is", async () => {
+    const { fake, edit } = await openNotes(() => {
+      throw new Error("File changed on disk since it was opened.");
+    });
+    fake.host.editText = async () => "an hour of work";
+    await edit();
+    expect(fake.keptEdits).toEqual([{ title: "notes.md", text: "an hour of work" }]);
+    const notice = fake.modals.at(-1);
+    const rows = notice?.kind === "notice" ? notice.rows.join("\n") : "";
+    expect(rows).toContain("File changed on disk since it was opened.");
+    expect(rows).toContain("C:/temp/kept/notes.md");
+    expect(fake.toasts).toEqual([]);
+  });
+
+  it("opens one editor however often the key is pressed", async () => {
+    const { fake, edit } = await openNotes(() => ({ ok: true, mtimeMs: 3 }));
+    const editText = vi.fn(async () => null);
+    fake.host.editText = editText;
+    await Promise.all([edit(), edit()]);
+    expect(editText).toHaveBeenCalledOnce();
+    await edit();
+    expect(editText).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["was cut by the server", { text: "first part", truncated: true, binary: false }, "too large"],
     ["is binary", { text: "", truncated: false, binary: true }, "binary"],
