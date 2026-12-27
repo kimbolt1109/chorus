@@ -731,6 +731,30 @@ describe("files screen", () => {
       },
     });
   });
+
+  it.each([
+    ["was cut by the server", { text: "first part", truncated: true, binary: false }, "too large"],
+    ["is binary", { text: "", truncated: false, binary: true }, "binary"],
+  ])("does not edit a file that %s", async (_name, content, reason) => {
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "data/big.log", kind: "file" }],
+        "files.read": () => ({ ...content, mtimeMs: 123 }),
+        "files.write": () => ({ ok: true, mtimeMs: 456 }),
+      },
+      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+    });
+    const editText = vi.fn(async () => "first part, edited");
+    fake.host.editText = editText;
+    const screen = createFilesScreen(fake.host);
+    await screen.enter();
+    await screen.submit?.("search", "big", undefined);
+    screen.view(120, 24);
+    await screen.key({ kind: "insert", text: "e" }, press("e"));
+    expect(editText).not.toHaveBeenCalled();
+    expect(fake.calls.map((call) => call.method)).not.toContain("files.write");
+    expect(fake.toasts.at(-1)?.text).toContain(reason);
+  });
 });
 
 describe("pull request screen", () => {

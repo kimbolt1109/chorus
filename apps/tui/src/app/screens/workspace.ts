@@ -141,6 +141,18 @@ export function createFilesScreen(host: ScreenHost): Screen {
             screenHost.toast("info", "That file is still loading.");
             return;
           }
+          if (content.binary) {
+            screenHost.toast("info", `${content.path} is binary and cannot be edited.`);
+            return;
+          }
+          // Only the start of a truncated file is here, so saving it would cut off the rest.
+          if (content.truncated) {
+            screenHost.toast(
+              "danger",
+              `${content.path} is too large to edit in Uriel. Open it in your own editor.`,
+            );
+            return;
+          }
           const edited = await screenHost.editText(content.path, content.text);
           if (edited === null || edited === content.text) return;
           await screenHost.client.request("files.write", {
