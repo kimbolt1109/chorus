@@ -25,6 +25,8 @@ settings, so their permission rules and backend count, as for lean team agents. 
 their plugins, skills and commands. New for light threads:
 
 - A plugin that the project's own settings switch on stays on, also when the owner has it on too.
+  Skills and commands follow the same rule, by name. The project's are looked for where Claude Code
+  finds them: in the thread's folder and those above it, up to the root of the repository.
 - `--strict-mcp-config` is not used. It would drop the project's servers, and copying them into
   Uriel's MCP file would write the values of their entries to disk and start servers the owner
   rejected. Claude Code decides itself which of the project's servers run, in `.mcp.json` and in the

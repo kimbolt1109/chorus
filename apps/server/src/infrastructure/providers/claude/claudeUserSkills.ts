@@ -2,13 +2,17 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import {
+  claudeHome,
+  foldersWithProjectSkills,
+} from "@/infrastructure/providers/claudeMcp/claudeConfigFiles.js";
 
 import { claudeConfigDir } from "./claudeUserSettings.js";
 
 /**
  * The names of the user's own skills and commands, as `skillOverrides` in the settings wants them: a
  * skill goes by the name of its folder, and `commands/git/sync.md` is `git:sync`. Left out are names
- * that the project in `cwd` uses too, because an override would hide its skill as well.
+ * that the project around `cwd` uses too, because an override would hide its skill as well.
  */
 export async function readUserSkills(
   env: AdapterDeps["env"],
@@ -17,8 +21,11 @@ export async function readUserSkills(
 ): Promise<string[]> {
   const configDir = claudeConfigDir(env, platform);
   if (configDir === undefined) return [];
-  const [own, project] = await Promise.all([namesIn(configDir), namesIn(join(cwd, ".claude"))]);
-  const taken = new Set(project);
+  const folders = await foldersWithProjectSkills(cwd, claudeHome(env, platform));
+  const [own = [], ...project] = await Promise.all(
+    [configDir, ...folders.map((folder) => join(folder, ".claude"))].map(namesIn),
+  );
+  const taken = new Set(project.flat());
   return own.filter((name) => !taken.has(name));
 }
 

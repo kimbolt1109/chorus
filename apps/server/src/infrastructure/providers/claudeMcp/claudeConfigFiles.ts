@@ -143,6 +143,24 @@ function foldersUpFrom(folder: string): string[] {
   return folders;
 }
 
+/**
+ * The folders whose `.claude` has the skills and commands of the project a session works on: from its
+ * folder up to the repository, or without one up to the home folder, whose `.claude` is the owner's.
+ * The main repository of a worktree counts too; Claude Code turns to it when the worktree has none.
+ */
+export async function foldersWithProjectSkills(folder: string, home: string): Promise<string[]> {
+  const isHome = (path: string) => relative(home, path) === "";
+  const folders: string[] = [];
+  for (const above of foldersUpFrom(folder)) {
+    if (isHome(above)) break;
+    folders.push(above);
+    if (!(await exists(join(above, ".git")))) continue;
+    const { projectRoot } = await findProject(above);
+    return [...new Set([...folders, projectRoot])].filter((path) => !isHome(path));
+  }
+  return folders;
+}
+
 /** The repository the folder belongs to; for a worktree the main one. Without git the folder. */
 async function findProject(folder: string): Promise<{ projectRoot: string; place: string }> {
   for (const above of foldersUpFrom(folder)) {
