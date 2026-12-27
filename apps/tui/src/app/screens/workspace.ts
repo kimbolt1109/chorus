@@ -226,14 +226,16 @@ interface PrTarget {
 interface PrComment {
   readonly target: PrTarget;
   readonly text: string;
+  /** What the dialog says above the text: why the server refused it, if it did. */
+  readonly label: string;
 }
 
 export function createPullRequestsScreen(host: ScreenHost): Screen {
   let selectedNumber: number | null = null;
   /** What the comment dialog opened with: the selection can move before the server has answered. */
   let commenting: PrComment | null = null;
-  /** A comment that was refused, until it has been posted. */
-  let unposted: PrComment | null = null;
+  /** The comments that were refused, oldest first, until each is sent again. */
+  let refused: readonly PrComment[] = [];
 
   function scope(): { projectId: string | null; threadId?: string } {
     const thread = host.state().thread?.thread;
@@ -246,31 +248,34 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
     return { projectId: host.state().shell.projects[0]?.id ?? null };
   }
 
-  function askForComment(target: PrTarget, label: string): void {
-    const isForUnposted =
-      unposted?.target.projectId === target.projectId && unposted.target.number === target.number;
-    commenting = isForUnposted ? unposted : { target, text: "" };
-    const typed = commenting?.text ?? "";
-    host.prompt(`Comment on pull request #${target.number}`, label, "comment", typed);
+  function askForComment(comment: PrComment): void {
+    commenting = comment;
+    const title = `Comment on pull request #${comment.target.number}`;
+    host.prompt(title, comment.label, "comment", comment.text);
+  }
+
+  function refusedOn({ projectId, number }: PrTarget): PrComment | undefined {
+    return refused.find(({ target }) => target.projectId === projectId && target.number === number);
   }
 
   async function postComment(opened: PrComment, text: string): Promise<void> {
     const { target } = opened;
+    refused = refused.filter((comment) => comment !== opened);
     try {
       await host.client.request("git.commentPullRequest", { ...target, body: text });
     } catch (error) {
-      unposted = { target, text };
       const reason = error instanceof Error ? error.message : String(error);
+      const comment = { target, text, label: `Not posted: ${reason}` };
+      refused = [...refused, comment];
       const { screen, modal } = host.state();
       if (screen === "pullRequests" && modal === null) {
-        askForComment(target, `Not posted: ${reason}`);
+        askForComment(comment);
       } else {
-        const retry = "Press c on it to try again.";
-        host.toast("danger", `The comment on #${target.number} was not posted. ${retry}`);
+        const notPosted = `Comment on #${target.number} not posted, press c on it to try again`;
+        host.toast("danger", `${notPosted}: ${reason}`);
       }
       return;
     }
-    if (unposted === opened) unposted = null;
     host.toast("success", "Comment posted.");
   }
 
@@ -369,7 +374,8 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
         label: "Comment",
         async run() {
           if (selectedNumber === null) return;
-          askForComment({ ...scope(), number: selectedNumber }, "Your comment");
+          const target = { ...scope(), number: selectedNumber };
+          askForComment(refusedOn(target) ?? { target, text: "", label: "Your comment" });
         },
       },
       {

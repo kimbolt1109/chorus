@@ -905,9 +905,12 @@ describe("pull request screen", () => {
   });
 
   describe("when a comment is refused", () => {
-    /** Two pull requests, the first one selected, and a comment on it that the server refuses once. */
-    async function refuseOnce() {
-      const answers = [new Error("GitHub is down")];
+    /**
+     * Two pull requests, the first one selected, and a comment on it that waits for `refuse`. The
+     * server refuses this one and as many after it as there are further reasons.
+     */
+    async function refuseFirst(...furtherReasons: string[]) {
+      const reasons = ["GitHub is down", ...furtherReasons];
       let refuse = (): void => undefined;
       const fake = fakeHost({
         answers: {
@@ -917,10 +920,11 @@ describe("pull request screen", () => {
             items: [{ number: 7 }, { number: 8 }],
           }),
           "git.commentPullRequest": async () => {
-            const error = answers.pop();
-            if (error === undefined) return { ok: true };
-            await new Promise<void>((resolve) => (refuse = resolve));
-            throw error;
+            const isFirst = reasons.length > furtherReasons.length;
+            const reason = reasons.shift();
+            if (reason === undefined) return { ok: true };
+            if (isFirst) await new Promise<void>((resolve) => (refuse = resolve));
+            throw new Error(reason);
           },
         },
         state: {
@@ -943,7 +947,7 @@ describe("pull request screen", () => {
     }
 
     it("asks again with the text, for the pull request it was written for", async () => {
-      const { fake, screen, down, posting, refuse, commented } = await refuseOnce();
+      const { fake, screen, down, posting, refuse, commented } = await refuseFirst();
       await down();
       refuse();
       await posting;
@@ -959,20 +963,23 @@ describe("pull request screen", () => {
     });
 
     it("keeps the text for the next comment there when another dialog is open by then", async () => {
-      const { fake, screen, pressC, down, posting, refuse, commented } = await refuseOnce();
+      const { fake, screen, pressC, down, posting, refuse, commented } = await refuseFirst();
       await down();
       await pressC();
       refuse();
       await posting;
       expect(fake.prompts.map(({ initial }) => initial)).toEqual(["", ""]);
       expect(fake.toasts.at(-1)?.text).toBe(
-        "The comment on #7 was not posted. Press c on it to try again.",
+        "Comment on #7 not posted, press c on it to try again: GitHub is down",
       );
 
       await screen.submit?.("comment", "On the other one");
       await screen.key({ kind: "move", delta: -1 }, press("k"));
       await pressC();
-      expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: GitHub is down",
+        initial: "Looks good",
+      });
       await screen.submit?.("comment", "Looks good");
       expect(commented()).toEqual([7, 8, 7]);
 
@@ -981,13 +988,70 @@ describe("pull request screen", () => {
     });
 
     it("is not lost to a second comment there that was begun before the answer", async () => {
-      const { fake, screen, pressC, posting, refuse } = await refuseOnce();
+      const { fake, screen, pressC, posting, refuse } = await refuseFirst();
       await pressC();
       refuse();
       await posting;
       await screen.submit?.("comment", "One more thing");
       await pressC();
       expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+    });
+
+    it("keeps the refused comments of several pull requests, each with its reason", async () => {
+      const { fake, screen, pressC, down, posting, refuse } = await refuseFirst("It is locked");
+      const escape = () => fake.patch({ modal: null });
+      refuse();
+      await posting;
+      escape();
+      await down();
+      await pressC();
+      escape();
+      await screen.submit?.("comment", "On the other one");
+      escape();
+
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: It is locked",
+        initial: "On the other one",
+      });
+      escape();
+      await screen.key({ kind: "move", delta: -1 }, press("k"));
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: GitHub is down",
+        initial: "Looks good",
+      });
+    });
+
+    it("keeps two refused comments on one pull request, and offers the second after the first", async () => {
+      const { fake, screen, pressC, posting, refuse, commented } = await refuseFirst("Still down");
+      await pressC();
+      refuse();
+      await posting;
+      fake.patch({ modal: null });
+      await screen.submit?.("comment", "One more thing");
+      fake.patch({ modal: null });
+
+      await pressC();
+      expect(fake.prompts.at(-1)?.initial).toBe("Looks good");
+      await screen.submit?.("comment", "Looks good");
+      fake.patch({ modal: null });
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({
+        label: "Not posted: Still down",
+        initial: "One more thing",
+      });
+      expect(commented()).toEqual([7, 7, 7]);
+    });
+
+    it("does not offer a refused comment again while it is being posted", async () => {
+      const { fake, screen, pressC, posting, refuse } = await refuseFirst();
+      refuse();
+      await posting;
+      const again = screen.submit?.("comment", "Looks good");
+      await pressC();
+      expect(fake.prompts.at(-1)).toMatchObject({ label: "Your comment", initial: "" });
+      await again;
     });
   });
 });
