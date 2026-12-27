@@ -26,10 +26,13 @@ function isLoopbackHost(host: string): boolean {
   return host === "localhost" || host.startsWith("127.") || host === "[::1]";
 }
 
-/** Who else could read what goes over this address, or null when there is nothing to say. */
+/** What to know before opening this address on a phone, or null when there is nothing to say. */
 function linkNote(url: string, canEdit: boolean): string | null {
   const address = URL.canParse(url) ? new URL(url) : null;
-  if (address === null || isLoopbackHost(address.hostname)) return null;
+  if (address === null) return null;
+  if (isLoopbackHost(address.hostname)) {
+    return "This address only works on this computer. To reach it from a phone, set the address Uriel listens on in the web app: Settings, Phone, Advanced.";
+  }
   const isPlain = address.protocol === "http:";
   if (looksLikeTailscaleHost(address.hostname)) {
     return `This looks like a Tailscale address. The phone needs Tailscale too.${

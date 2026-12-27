@@ -54,9 +54,40 @@ describe("dialogs", () => {
   });
 
   it("stops help at its last row", () => {
-    const limit = maxModalOffset({ kind: "help", offset: 0 }, 24);
+    const limit = maxModalOffset({ kind: "help", offset: 0 }, options);
     expect(limit).toBeGreaterThan(0);
     expect(draw({ kind: "help", offset: 9_999 })).toEqual(draw({ kind: "help", offset: limit }));
+  });
+
+  it("scrolls a notice that is taller than the screen, and says that there is more", () => {
+    const rows = ["first", "long ".repeat(60).trim(), "last"];
+    const notice = (offset?: number): Modal => ({
+      kind: "notice",
+      title: "Pair a device",
+      rows,
+      ...(offset === undefined ? {} : { offset }),
+    });
+    const size = { width: 40, height: 12 };
+    const top = draw(notice(), size).map(stripAnsi);
+    expect(top).toHaveLength(12);
+    expect(top.join("\n")).toContain("first");
+    expect(top.join("\n")).toMatch(/esc close +↓ \d+ more/);
+
+    const limit = maxModalOffset(notice(), size);
+    const end = draw(notice(limit), size).map(stripAnsi);
+    expect(end).toHaveLength(12);
+    expect(end.join("\n")).toContain("last");
+    expect(end.join("\n")).toContain("esc close");
+    expect(end.join("\n")).not.toContain("more");
+    expect(draw(notice(9_999), size).map(stripAnsi)).toEqual(end);
+  });
+
+  it("keeps a notice that fits as short as its text", () => {
+    const rows = draw({ kind: "notice", title: "Pair a device", rows: ["code 123"] }).map(
+      stripAnsi,
+    );
+    expect(rows).toHaveLength(7);
+    expect(rows.join("\n")).not.toContain("scroll");
   });
 
   it("colours each file of a diff under its own heading", () => {

@@ -574,10 +574,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         return;
       }
       case "help":
+      case "notice":
       case "diff": {
-        const { height } = overlaySize(screenSize.width, screenSize.height);
-        const limit = maxModalOffset(modal, height);
-        const offset = Math.max(0, Math.min(limit, modal.offset + delta));
+        const limit = maxModalOffset(
+          modal,
+          overlaySize(modal, screenSize.width, screenSize.height),
+        );
+        const offset = Math.max(0, Math.min(limit, (modal.offset ?? 0) + delta));
         set((previous) => ({ ...previous, modal: { ...modal, offset } }));
         return;
       }

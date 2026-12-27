@@ -45,6 +45,17 @@ describe("pairingNotice", () => {
     expect(rows.filter((row) => row.startsWith(NOT_ENCRYPTED))).toHaveLength(1);
   });
 
+  it.each(["http://127.0.0.1:4317/pair", "http://localhost:4317/pair", "http://[::1]:4317/pair"])(
+    "says that no phone can open %s, and where to change that",
+    (url) => {
+      const rows = rowsFor([url, LAN]);
+      expect(rows[rows.indexOf(url) + 1]).toBe(
+        "This address only works on this computer. To reach it from a phone, set the address Uriel listens on in the web app: Settings, Phone, Advanced.",
+      );
+      expect(rows[rows.indexOf(LAN) + 1]).toContain(NOT_ENCRYPTED);
+    },
+  );
+
   it.each(["https://uriel.example.test/pair", "http://127.0.0.1:4317/pair", "http://[::1]:4317/"])(
     "does not call %s unencrypted",
     (url) => {

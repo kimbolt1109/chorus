@@ -389,6 +389,52 @@ describe("dialogs", () => {
   });
 });
 
+describe("the pairing notice", () => {
+  const urls = ["http://100.84.12.7:4317/pair", "http://192.168.1.20:4317/pair"];
+
+  async function pair(size: { width: number; height: number }) {
+    const app = await open({
+      answers: {
+        "backends.list": { clis: [] },
+        "devices.list": [],
+        "preferences.get": { remote: { enabled: true, host: "0.0.0.0", port: 4317 } },
+        "devices.createPairingCode": {
+          code: "K7Q-4XM",
+          expiresAt: "2026-12-01T10:15:00.000Z",
+          urls,
+          permissions: { filesystemWrite: true },
+        },
+      },
+    });
+    await app.type("/settings");
+    await app.press("return");
+    await app.type("n");
+    await app.press("return");
+    const shown = () => app.workbench.render(size).rows.map(stripAnsi).join("\n");
+    return { ...app, shown };
+  }
+
+  it("shows all of it at once where the screen has the room", async () => {
+    const { shown } = await pair({ width: 80, height: 24 });
+    expect(shown()).toContain("K7Q-4XM");
+    for (const url of urls) expect(shown()).toContain(url);
+    expect(shown()).toContain("use Tailscale on both");
+    expect(shown()).toContain("esc close");
+    expect(shown()).not.toContain("more");
+  });
+
+  it("can be read to its end in a short terminal", async () => {
+    const { shown, press } = await pair({ width: 100, height: 16 });
+    expect(shown()).toContain("K7Q-4XM");
+    expect(shown()).toMatch(/esc close +↓ \d+ more/);
+    for (let step = 0; step < 30; step++) await press("down");
+    expect(shown()).toMatch(/ devices\. +\n/);
+    expect(shown()).toContain("esc close");
+    await press("up");
+    expect(shown()).toMatch(/↓ 1 more/);
+  });
+});
+
 describe("reading a long conversation", () => {
   it("stops at the oldest line, so the first key back down moves the view", async () => {
     const app = await open({ messages: 60 });
