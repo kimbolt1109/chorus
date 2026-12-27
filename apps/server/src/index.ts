@@ -557,6 +557,8 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     writeFile: (params, caller) => projects.writeFile(params, caller),
     getPreferences: () => projects.getPreferences(),
     updatePreferences: (params) => {
+      // Not in the queue: a change that has to wait must not keep the key for terminals working.
+      if (params.patch.terminalJoin === false) terminalJoin.follow(false);
       const task = preferencesQueue.then(async () => {
         if (shuttingDown) throw new ConflictError("Server is shutting down");
         const { previous, next } = projects.previewPreferencesUpdate(params);

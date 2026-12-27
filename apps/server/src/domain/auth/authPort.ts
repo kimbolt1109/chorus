@@ -17,7 +17,10 @@ export interface PairedDeviceToken {
 export interface RpcCallerContext {
   deviceId: string | null;
   permissions: DevicePermissions;
-  /** Set for a terminal that came in with the key from the invitation; it acts as the host. */
+  /**
+   * Set for a terminal that came in with the key from the invitation. It acts as the host, except
+   * that it gets nothing that would still work once its key has ended (api/rpcAccess.ts).
+   */
   joined?: true;
 }
 

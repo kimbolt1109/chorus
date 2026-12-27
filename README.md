@@ -321,7 +321,8 @@ switch on **Settings → Data and maintenance → Let a terminal on this compute
 then works in the app's own server, shows the same threads, and leaves the app running when it quits.
 The setting is off by default, because the key for it lies in a file in your data folder while Uriel
 runs: any program that runs as you, agents included, could then read the key and act as you in Uriel.
-Switching it off ends the key and disconnects the terminals that joined.
+Switching it off ends the key at once and disconnects the terminals that joined. A terminal that joined
+cannot pair a phone or change what a paired one may do, because that access would outlast the key.
 
 The steps between two messages fold into one line, such as `+ 1 command, 5 edits, 3 reads`. Click it to
 see them and click again to fold them away; a step that is still running stays in view. Inside, long

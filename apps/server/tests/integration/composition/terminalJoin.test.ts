@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import { parseTerminalInvitation, TERMINAL_INVITATION_FILE } from "@chorus/core";
@@ -124,8 +124,61 @@ describe("letting a terminal on this computer join", () => {
     await terminal.ready();
     const path = createTempDir("uriel project ");
     await expect(terminal.call("projects.add", { path })).resolves.toMatchObject({ path });
-    await expect(terminal.call("devices.createPairingCode", {})).resolves.toHaveProperty("code");
     terminal.close();
+  });
+
+  it("gives a terminal that joined no access that would outlast the setting", async () => {
+    await setJoin(true);
+    const { code } = await owner.call("devices.createPairingCode", {
+      permissions: { filesystemWrite: false },
+    });
+    const paired = await fetch(`http://${address}/api/pair`, {
+      method: "POST",
+      body: JSON.stringify({ code, deviceName: "phone" }),
+    });
+    const { device } = (await paired.json()) as { device: { id: string } };
+    const terminal = new RpcSocket(`ws://${address}/ws?token=${invitation()?.key ?? ""}`);
+    await terminal.ready();
+    await expect(terminal.call("devices.createPairingCode", {})).rejects.toThrow(
+      "A terminal that joined cannot pair a device",
+    );
+    await expect(
+      terminal.call("devices.updatePermissions", {
+        deviceId: device.id,
+        permissions: { filesystemWrite: true },
+      }),
+    ).rejects.toThrow("A terminal that joined cannot change what a device may do");
+    await expect(owner.call("devices.list", {})).resolves.toMatchObject([
+      { id: device.id, permissions: { filesystemWrite: false } },
+    ]);
+    terminal.close();
+  });
+
+  it("ends the key at once, even while another change of the settings has to wait", async () => {
+    const free = createServer().listen(0, "127.0.0.1");
+    await once(free, "listening");
+    const { port } = free.address() as AddressInfo;
+    free.close();
+    const setRemote = (enabled: boolean) =>
+      owner.call("preferences.update", { patch: { remote: { enabled, host: "127.0.0.1", port } } });
+    await setRemote(true);
+    // The listener for phones closes only once this request has ended.
+    const unfinished = connect(port, "127.0.0.1");
+    await once(unfinished, "connect");
+    unfinished.write("POST /api/pair HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 9\r\n\r\n{");
+    await setJoin(true);
+    const key = invitation()?.key ?? "";
+    await expect.poll(() => models(key)).toBe(200);
+
+    const changes = [setRemote(false), setJoin(false)];
+    try {
+      await expect.poll(() => models(key), { timeout: 5_000 }).toBe(401);
+      expect(existsSync(invitationPath())).toBe(false);
+    } finally {
+      unfinished.destroy();
+      await Promise.all(changes);
+    }
+    await expect(owner.call("preferences.get", {})).resolves.toMatchObject({ terminalJoin: false });
   });
 
   it("does not let a paired device switch it on", async () => {
