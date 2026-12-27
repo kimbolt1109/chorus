@@ -84,19 +84,21 @@ export interface NewThread {
   readonly light?: boolean;
 }
 
+type Delivery = "queue" | "steer" | "interrupt";
+
 /** The controller the keymap and the loop call: every network effect lives here. */
 export interface Actions {
   start(): Promise<StartOutcome>;
   close(): void;
   openThread(threadId: string): Promise<void>;
   refreshShell(): Promise<void>;
-  send(delivery: "queue" | "steer" | "interrupt"): Promise<void>;
+  send(delivery: Delivery): Promise<void>;
   /** Stops the turn at work, or the agents that go on when there is none. */
   interrupt(): Promise<void>;
   /** Answers a request once. False when this decision was not taken; a refusal is shown. */
   decide(request: RequestState, decision: RequestDecision): Promise<boolean>;
   readonly questions: Questions;
-  /** Makes a thread and opens it. What stands in the prompt goes along as its first message. */
+  /** Makes a thread and opens it. What stands in the prompt is sent to it as its first message. */
   createThread(options: NewThread): Promise<Thread | null>;
   forkThread(): Promise<void>;
   setMode(mode: PermissionMode): Promise<void>;
@@ -506,7 +508,7 @@ export function createActions(deps: ActionDeps): Actions {
       return null;
     }
     const options = { ...starter, projectId: get().launchProjectId, worktree: false };
-    return requestThread(options, null, choice);
+    return requestThread(options, choice);
   }
 
   /** Every message waits for the same promise, so they go out in the order they were sent. */
@@ -529,10 +531,12 @@ export function createActions(deps: ActionDeps): Actions {
     return thread?.id ?? null;
   }
 
-  async function send(delivery: "queue" | "steer" | "interrupt"): Promise<void> {
-    const message = prompt.take();
-    if (message === null) return;
-    const threadId = await targetThread();
+  /** Sends a message under its id. It is back in the prompt when there is no thread or no answer. */
+  async function deliver(
+    message: OutgoingMessage,
+    threadId: string | null,
+    delivery: Delivery,
+  ): Promise<void> {
     if (threadId === null) {
       message.putBack();
       return;
@@ -550,6 +554,11 @@ export function createActions(deps: ActionDeps): Actions {
       notify("danger", error instanceof Error ? error.message : String(error));
       message.putBack();
     }
+  }
+
+  async function send(delivery: Delivery): Promise<void> {
+    const message = prompt.take();
+    if (message !== null) await deliver(message, await targetThread(), delivery);
   }
 
   async function interrupt(): Promise<void> {
@@ -597,11 +606,7 @@ export function createActions(deps: ActionDeps): Actions {
   }
 
   /** Makes a thread and opens it. Null when the server refuses, which is shown. */
-  async function requestThread(
-    options: NewThread,
-    message: OutgoingMessage | null,
-    choice: number,
-  ): Promise<Thread | null> {
+  async function requestThread(options: NewThread, choice: number): Promise<Thread | null> {
     let thread: Thread;
     try {
       thread = await client.request("threads.create", {
@@ -611,9 +616,6 @@ export function createActions(deps: ActionDeps): Actions {
         mode: options.mode,
         worktree: options.projectId === null || !options.worktree ? null : {},
         ...(options.light === true ? { light: true } : {}),
-        ...(message === null
-          ? {}
-          : { message: { text: message.text, attachments: message.attachments } }),
       });
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
@@ -624,10 +626,14 @@ export function createActions(deps: ActionDeps): Actions {
     return thread;
   }
 
+  /**
+   * The message goes on its own, as only `threads.send` takes its id: along with a thread whose
+   * answer is lost, it would be back in the prompt while the server already runs it.
+   */
   async function createThread(options: NewThread): Promise<Thread | null> {
     const message = prompt.take();
-    const thread = await track((choice) => requestThread(options, message, choice));
-    if (thread === null) message?.putBack();
+    const thread = await track((choice) => requestThread(options, choice));
+    if (message !== null) await deliver(message, thread?.id ?? null, "queue");
     return thread;
   }
 

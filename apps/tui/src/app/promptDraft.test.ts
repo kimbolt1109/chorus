@@ -8,6 +8,7 @@ import {
   heldAnswer,
   openWorkbench,
   questionAsked,
+  threadNamed,
   type WorkbenchRig,
 } from "./workbench.fixtures.js";
 
@@ -29,8 +30,13 @@ describe("a message for a new thread from the dialog", () => {
     await app.type("fix this ");
     await app.workbench.handlePaste(TWELVE_LINES);
     await make(app);
-    expect(app.sent("threads.create")).toMatchObject([
-      { message: { text: `fix this ${TWELVE_LINES}`, attachments: [{ name: "notes.txt" }] } },
+    expect(app.sent("threads.send")).toMatchObject([
+      {
+        threadId: "t2",
+        text: `fix this ${TWELVE_LINES}`,
+        attachments: [{ name: "notes.txt" }],
+        delivery: "queue",
+      },
     ]);
     expect(app.workbench.state()).toMatchObject({
       draft: { text: "" },
@@ -43,15 +49,17 @@ describe("a message for a new thread from the dialog", () => {
     const app = await openWorkbench({ answer: () => ({ id: "t2", title: "New" }) });
     await app.workbench.actions.uploadAttachment("notes.txt");
     await make(app);
-    expect(app.sent("threads.create")).toMatchObject([
-      { message: { text: "", attachments: [{ name: "notes.txt" }] } },
+    expect(app.sent("threads.send")).toMatchObject([
+      { threadId: "t2", text: "", attachments: [{ name: "notes.txt" }] },
     ]);
   });
 
   it("is back in the prompt, whole, when the server refuses the thread", async () => {
+    let isFull = true;
     const app = await openWorkbench({
       answer: (method) => {
-        if (method === "threads.create") throw new Error("no free session");
+        if (method === "threads.create" && isFull) throw new Error("no free session");
+        return { id: "t2", title: "New" };
       },
     });
     await app.workbench.actions.uploadAttachment("notes.txt");
@@ -61,9 +69,47 @@ describe("a message for a new thread from the dialog", () => {
     expect(app.toastText()).toBe("no free session");
     expect(app.workbench.state().draft.text.trim()).toBe(`fix this ${CHIP}`);
     expect(app.workbench.state().attachments.map(({ name }) => name)).toEqual(["notes.txt"]);
+    expect(app.sent("threads.send")).toEqual([]);
 
+    isFull = false;
     await make(app);
-    expect(app.sent("threads.create")[1]).toEqual(app.sent("threads.create")[0]);
+    expect(app.sent("threads.send")).toMatchObject([
+      { text: `fix this ${TWELVE_LINES}`, attachments: [{ name: "notes.txt" }] },
+    ]);
+  });
+
+  it("is sent under an id of its own, which it keeps when the answer is lost", async () => {
+    let isLost = true;
+    const app = await openWorkbench({
+      answer: (method) => {
+        if (method === "threads.send" && isLost) throw new Error("The connection was lost");
+        return threadNamed("t2");
+      },
+    });
+    await app.type("one");
+    await make(app);
+    expect(app.toastText()).toBe("The connection was lost");
+    expect(app.workbench.state().draft.text).toBe("one");
+
+    isLost = false;
+    await app.press("return");
+    const [first, second] = app.sent("threads.send");
+    expect(first).toMatchObject({ threadId: "t2", text: "one" });
+    expect(first?.clientMessageId).toBeTypeOf("string");
+    expect(second).toEqual(first);
+    expect(app.sent("threads.create")).toHaveLength(1);
+  });
+
+  it("is not with the server yet when the answer about the thread is lost", async () => {
+    const app = await openWorkbench({
+      answer: (method) => {
+        if (method === "threads.create") throw new Error("The connection was lost");
+      },
+    });
+    await app.type("deploy now");
+    await make(app);
+    expect(app.workbench.state().draft.text).toBe("deploy now");
+    expect(JSON.stringify(app.sent("threads.create"))).not.toContain("deploy");
   });
 
   it("leaves what is typed while the thread is made in the prompt", async () => {
@@ -78,7 +124,7 @@ describe("a message for a new thread from the dialog", () => {
     await app.type("two");
     created.give({ id: "t2", title: "New" });
     await making;
-    expect(app.sent("threads.create")).toMatchObject([{ message: { text: "one" } }]);
+    expect(app.sent("threads.send")).toMatchObject([{ threadId: "t2", text: "one" }]);
     expect(app.workbench.state().draft.text).toBe("two");
   });
 });

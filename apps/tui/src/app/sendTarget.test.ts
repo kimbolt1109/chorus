@@ -63,6 +63,21 @@ describe("messages sent while their thread is being made", () => {
     expect(app.sent("threads.send")).toMatchObject([{ threadId: "t9", text: "two" }]);
   });
 
+  it("come after the message that was in the prompt when the dialog was opened", async () => {
+    const { app, make } = await openHome();
+    await app.type("one");
+    await app.press("n", { ctrl: true });
+    await enter(app);
+    await app.type("two");
+    await enter(app);
+    await make();
+    expect(app.sent("threads.create")).toHaveLength(1);
+    expect(app.sent("threads.send").map(({ threadId, text }) => [threadId, text])).toEqual([
+      ["t9", "one"],
+      ["t9", "two"],
+    ]);
+  });
+
   it("are all back in the prompt when the thread cannot be made", async () => {
     const { app, refuse } = await openHome();
     for (const text of ["one", "two"]) {
