@@ -97,18 +97,20 @@ describe("streamed messages, reasoning and command output", () => {
   }
 
   /** The text a late subscriber and its following chunks add up to. */
-  function follow(itemId: string): { text: () => string; ended: () => boolean } {
+  function follow(itemId: string) {
     let text = "";
+    let received = 0;
     let ended = false;
     liveOutput.subscribe(outputKey(threadId, itemId), {
       write: (mode, chunk) => {
         text = mode === "replace" ? chunk : text + chunk;
+        received += chunk.length;
       },
       end: () => {
         ended = true;
       },
     });
-    return { text: () => text, ended: () => ended };
+    return { text: () => text, received: () => received, ended: () => ended };
   }
 
   function stream(method: string, itemId: string, delta = CHUNK): void {
@@ -127,11 +129,16 @@ describe("streamed messages, reasoning and command output", () => {
     versions.reduce((sum, item) => sum + 2 * ("text" in item ? item.text.length : 0), 0);
 
   it("writes a message of 1,000 deltas in less than 3 times the final text", () => {
+    const sentence = "A sentence of the reply.\n\n";
+    const final = sentence.repeat(DELTAS + 1);
     startMessage();
-    stream("item/agentMessage/delta", "m1", "A sentence of the reply.\n\n");
+    items.update("item/agentMessage/delta", { itemId: "m1", delta: sentence });
+    const first = follow("m1");
+    stream("item/agentMessage/delta", "m1", sentence);
     const late = follow("m1");
-    const final = "A sentence of the reply.\n\n".repeat(DELTAS);
     expect(late.text()).toBe(final);
+    expect(first.text()).toBe(final);
+    expect(first.received()).toBe(final.length);
     endMessage(final);
 
     const versions = saved("m1");
