@@ -3,6 +3,7 @@ import {
   isReadOnlyTeamRole,
   UnsupportedError,
   ValidationError,
+  type AdapterEvent,
   type Failure,
   type McpServerSpec,
   type OpenSessionOptions,
@@ -31,6 +32,7 @@ import { isTeamHelper, startsLean } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
+import { followReopening, type SessionReopening } from "./sessionReopening.js";
 import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
 import {
   matchSettings,
@@ -106,6 +108,10 @@ export interface ThreadRuntime extends ModelInUse {
   lastActivityMs: number;
   /** The owner allowed something for the rest of this session, which ends with its process. */
   hasStandingApproval: boolean;
+  /** The process was closed to rest, and no message has come since. */
+  isAtRest: boolean;
+  /** The session is coming back from rest and its tool has not answered yet. */
+  reopening: SessionReopening | null;
 }
 
 export interface SessionRunnerDeps {
@@ -551,6 +557,17 @@ export class ThreadSessionRunner {
       resume === undefined &&
       (thread.team === null || capabilities.forgetsBetweenTurns === true);
     runtime.pendingForkNativeSessionId = null;
+    // A session the tool had lost is opened twice for one message, which is still one reopening.
+    runtime.reopening =
+      runtime.isAtRest || runtime.reopening?.runId === run.id
+        ? {
+            runId: run.id,
+            tool: adapter.profile.kind,
+            resumed: resume !== undefined,
+            startedMs: runtime.reopening?.startedMs ?? null,
+          }
+        : null;
+    runtime.isAtRest = false;
     active.session = session;
     active.resumed = resume !== undefined;
 
@@ -610,6 +627,7 @@ export class ThreadSessionRunner {
         if (runtime.deleted || runtime.session !== session) break;
         const activityMs = Date.parse(this.deps.clock());
         if (Number.isFinite(activityMs)) runtime.lastActivityMs = activityMs;
+        this.logReopening(runtime, event);
         if (event.type === "background.updated") {
           runtime.backgroundPending = event.pendingCount;
           runtime.backgroundAgents = event.agentCount ?? event.pendingCount;
@@ -710,6 +728,18 @@ export class ThreadSessionRunner {
         this.drainNext(runtime);
       }
     }
+  }
+
+  /** One line per session that came back from rest, once its tool has answered. */
+  private logReopening(runtime: ThreadRuntime, event: AdapterEvent): void {
+    const { reopening, threadId } = runtime;
+    if (reopening === null) return;
+    const queuedAt = this.deps.store.getRun(reopening.runId)?.queuedAt;
+    const sinceSentMs = Date.parse(this.deps.clock()) - Date.parse(queuedAt ?? "");
+    const times = followReopening(reopening, event, sinceSentMs);
+    if (times === null) return;
+    runtime.reopening = null;
+    this.deps.logger.info("a session came back from rest", { threadId, ...times });
   }
 
   /** Runs the turn again after the CLI said the session it resumed does not exist. */

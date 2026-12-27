@@ -318,6 +318,7 @@ export class ThreadSessionManager {
   async restSession(threadId: string): Promise<boolean> {
     const runtime = this.runtimes.get(threadId);
     if (runtime === undefined || !canRest(this.restFacts(runtime, threadId))) return false;
+    runtime.isAtRest = true;
     await this.runner.closeSession(runtime);
     return true;
   }
@@ -440,6 +441,8 @@ export class ThreadSessionManager {
         itemRuns: new Map(),
         lastActivityMs: 0,
         hasStandingApproval: false,
+        isAtRest: false,
+        reopening: null,
       };
       this.runtimes.set(threadId, runtime);
     }
