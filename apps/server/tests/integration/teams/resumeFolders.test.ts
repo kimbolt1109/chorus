@@ -148,7 +148,7 @@ describe("resuming a run whose branch the owner has checked out", () => {
 });
 
 describe("resuming a run whose folder could not be deleted completely", () => {
-  it("goes on in a folder beside what is left, and removes only that one again", async () => {
+  it("goes on in a folder beside what is left, and Finish clears both away", async () => {
     const run = await failedWithMergedWork();
     const { repo } = run.harness;
     // What `git worktree remove --force` leaves of a file that is in use or has too long a path.
@@ -159,9 +159,10 @@ describe("resuming a run whose folder could not be deleted completely", () => {
 
     const [checked] = run.checkedIn;
     expect(checked).not.toBe(run.folder);
+    expect(existsSync(join(run.folder, "node_modules", "tool.lock"))).toBe(true);
     await run.finish();
     expect(repo.read("alpha.txt")).toBe("alpha\n");
     expect(existsSync(checked!)).toBe(false);
-    expect(existsSync(join(run.folder, "node_modules", "tool.lock"))).toBe(true);
+    expect(existsSync(run.folder)).toBe(false);
   });
 });
