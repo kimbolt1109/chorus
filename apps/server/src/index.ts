@@ -110,6 +110,7 @@ import { createTuiBridgeAdapter } from "@/infrastructure/providers/tui/tuiBridge
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
+import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { createNodePtySpawner } from "@/infrastructure/terminals/nodePtySpawner.js";
 import { CompositeTerminalAdapter } from "@/infrastructure/timers/compositeTerminal.js";
 import { resolveOrcaCliPath } from "@/infrastructure/timers/orcaCliPath.js";
@@ -129,6 +130,11 @@ export interface CreateAppOptions {
   config?: Config;
   /** Test seam: replaces the per-kind adapter factory. */
   adapterFactory?: AdapterFactory;
+  /**
+   * Plays every account with the replay provider, trying these scenarios first, so that no agent CLI
+   * can start. For the dry run of `scripts/compare-team.mjs`.
+   */
+  replayScenarios?: ReplayScenario[];
   /** Starts quota polling, initial probes and startup recovery unless set to false (tests). */
   startBackgroundWork?: boolean;
   /** Test seam: shortens the 60-second snooze/auto-settle sweep. */
@@ -217,12 +223,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const providers = new ProviderRegistry({
     store,
     unitOfWork,
-    adapterFactory: createAdapterDepsFactory(
-      config.env,
-      config.dataDir,
-      logger,
-      options.adapterFactory,
-    ),
+    adapterFactory: createAdapterDepsFactory(config.env, config.dataDir, logger, options),
     onQuotaUpdated: () => {
       teamsRef.current?.notifyQuotaUpdated();
       // A limit-reset timer waits for a reset time that a fresh quota reading may now know.
@@ -743,9 +744,9 @@ function createAdapterDepsFactory(
   env: NodeJS.ProcessEnv,
   dataDir: string,
   logger: Logger,
-  override?: AdapterFactory,
+  { adapterFactory, replayScenarios }: Pick<CreateAppOptions, "adapterFactory" | "replayScenarios">,
 ): AdapterFactory {
-  if (override !== undefined) return override;
+  if (adapterFactory !== undefined) return adapterFactory;
   const launcherPath = nativeProgram("uriel-launcher.exe");
   return (profile) => {
     const deps = {
@@ -756,6 +757,10 @@ function createAdapterDepsFactory(
       spawn: (options: SpawnCliOptions) => spawnCli(options, launcherPath),
       logger,
     };
+    if (replayScenarios !== undefined) {
+      const options = { scenarios: replayScenarios, stepDelayMs: 0 };
+      return createReplayAdapter({ ...profile, kind: "replay" }, deps, options);
+    }
     switch (profile.kind) {
       case "claude":
         return createClaudeAdapter(profile, deps);
