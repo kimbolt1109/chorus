@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { ConflictError } from "@chorus/core";
@@ -101,6 +101,21 @@ describe("the integration folder of a run", () => {
     expect(await folder.ensure(run, repo.dir)).toBe(path);
 
     expect(repo.gitIn(path, "rev-parse", "HEAD")).toBe(tip);
+  });
+
+  it("is made again when only its .git is gone, and what was in it stays beside", async () => {
+    const { repo, worktreesDir, folder, run, branchIn, notices } = project();
+    const path = await folder.ensure(run, repo.dir);
+    repoAt(path).write("draft.txt", "not committed\n");
+    rmSync(join(path, ".git"));
+
+    expect(await folder.ensure(run, repo.dir)).toBe(path);
+
+    expect(branchIn(path)).toBe(BRANCH);
+    const runFolder = join(worktreesDir, "team-run-1");
+    const [kept] = readdirSync(runFolder).filter((name) => name !== "integration");
+    expect(repoAt(join(runFolder, kept!)).read("draft.txt")).toBe("not committed\n");
+    expect(notices).toEqual([expect.stringContaining(kept!)]);
   });
 
   it("is made although the owner deleted a folder that had its branch", async () => {

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -101,6 +101,25 @@ describe("restoreFolder", () => {
     const aside = readdirSync(runFolder).filter((name) => name !== "alpha-a1");
     expect(aside).toEqual([expect.stringMatching(/^alpha-a1\.left-/)]);
     expect(existsSync(join(runFolder, aside[0]!, "node_modules", "tool.lock"))).toBe(true);
+  });
+});
+
+describe("restoreFolder, when the folder lost its .git", () => {
+  it("makes the folder again and keeps what was in it beside", async () => {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    const runFolder = createTempDir("task folders ");
+    const path = join(runFolder, "alpha-a1");
+    await git.createWorktree(repo.dir, { path, branch: "b", baseRef: "main" });
+    repoAt(path).write("draft.txt", "not committed\n");
+    rmSync(join(path, ".git"));
+
+    const kept: string[] = [];
+    await restoreFolder(git, repo.dir, { path, branch: "b" }, (where) => kept.push(where));
+
+    expect(repo.gitIn(path, "status", "--porcelain")).toBe("");
+    expect(kept).toHaveLength(1);
+    expect(repoAt(kept[0]!).read("draft.txt")).toBe("not committed\n");
   });
 });
 

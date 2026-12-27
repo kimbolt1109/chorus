@@ -135,8 +135,13 @@ export class TeamRecovery {
     if (DONE_TASK_STATUSES.has(task.status) || task.activeThreadId === null) return;
     const worktree = this.deps.store.getThread(task.activeThreadId)?.worktree ?? null;
     if (worktree === null) return;
+    const onKept = (kept: string) =>
+      this.deps.persistence.postSystem(
+        run.id,
+        `Task "${task.planned.id}": its folder had lost its .git file, so it was made again from the last commit. What was in it is now in ${kept}`,
+      );
     try {
-      await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree));
+      await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree, onKept));
     } catch (error) {
       const { path } = worktree;
       this.deps.logger.warn("could not put a task folder back", { runId: run.id, path, error });

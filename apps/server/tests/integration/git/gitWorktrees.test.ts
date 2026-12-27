@@ -165,6 +165,22 @@ describe("worktrees", () => {
     expect(repo.gitIn(away, "rev-parse", "--abbrev-ref", "HEAD")).toBe("away");
   });
 
+  it("forgets only the worktree it removes, not one on a disk that is not connected", async () => {
+    const repo = createRepo();
+    const parent = createTempDir("chorus worktrees ");
+    const [mine, away] = [join(parent, "mine"), join(parent, "away")];
+    await git.createWorktree(repo.dir, { path: mine, branch: "mine", baseRef: "main" });
+    await git.createWorktree(repo.dir, { path: away, branch: "away", baseRef: "main" });
+    renameSync(away, `${away} for now`);
+
+    await git.removeWorktree(repo.dir, mine);
+    await git.removeWorktree(repo.dir, createTempDir("chorus stranger "));
+
+    renameSync(`${away} for now`, away);
+    expect(repo.gitIn(away, "rev-parse", "--abbrev-ref", "HEAD")).toBe("away");
+    expect((await git.listWorktrees(repo.dir)).map(({ path }) => path)).toEqual([repo.dir, away]);
+  });
+
   it("sets a worktree aside that a closing program still holds open", async () => {
     const repo = createRepo();
     const parent = createTempDir("chorus worktrees ");
@@ -199,7 +215,7 @@ describe("worktrees", () => {
     },
   );
 
-  it("prunes a worktree whose folder was already deleted by hand", async () => {
+  it("forgets a worktree whose folder was already deleted by hand", async () => {
     const repo = createRepo();
     const path = join(createTempDir("chorus worktrees "), "vanished");
     await git.createWorktree(repo.dir, { path, branch: "chorus/task/gone-1", baseRef: "HEAD" });

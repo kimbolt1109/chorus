@@ -140,9 +140,12 @@ export interface WorkspaceGit {
    * ConflictError whose message says why when it has changes or a program keeps it open.
    */
   setAsideCleanWorktree(repoCwd: string, path: string, aside: string): Promise<void>;
-  /** Force, then prune. */
+  /**
+   * Removes a worktree with all that is in it, or only its record when the folder is gone. Refuses a
+   * folder that is there without its `.git` file. Records of other worktrees stay.
+   */
   removeWorktree(repoCwd: string, path: string): Promise<void>;
-  /** A locked worktree is refused by `removeWorktree` and left by prune, until someone unlocks it. */
+  /** A locked worktree is refused by `removeWorktree`, until someone unlocks it. */
   lockWorktree(repoCwd: string, path: string, reason: string): Promise<void>;
   listWorktrees(repoCwd: string): Promise<WorktreeInfo[]>;
   /** Stage everything, commit, return the id; ConflictError when nothing to commit. */

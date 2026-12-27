@@ -116,24 +116,35 @@ async function keepForGood(deps: TaskFolderDeps, projectPath: string, path: stri
 
 /**
  * Puts the folder of a branch back where it was when it is gone, by whoever's hand. What git could
- * not delete of it, such as a file in use, is moved aside.
+ * not delete of it, such as a file in use, is moved aside. So is what was in a folder that lost its
+ * `.git`: no copy may hold that, so `onKept` hears where it is.
  */
 export async function restoreFolder(
   git: WorkspaceGit,
   projectPath: string,
   { path, branch }: { path: string; branch: string },
+  onKept?: (kept: string) => void,
 ): Promise<void> {
   const key = worktreePathKey(path);
   const listed = await git.listWorktrees(projectPath);
   const registered = listed.find((entry) => worktreePathKey(entry.path) === key);
+  if (registered !== undefined && registered.missing !== true) return;
+  const aside = await moveAside(path, registered === undefined ? "left" : "kept");
   if (registered !== undefined) {
-    if (registered.missing !== true) return;
+    if (aside !== null) onKept?.(aside);
     // Git refuses to make a folder it still has on its list.
     await git.removeWorktree(projectPath, path);
   }
-  const left = await readdir(path).catch(() => []);
-  if (left.length > 0) await rename(path, `${path}.left-${randomUUID().slice(0, 8)}`);
   await git.createWorktree(projectPath, { path, branch, baseRef: branch, existingBranch: true });
+}
+
+/** Renames a folder that has something in it; answers with its new path, or null when it has not. */
+export async function moveAside(path: string, why: "left" | "kept"): Promise<string | null> {
+  const left = await readdir(path).catch(() => []);
+  if (left.length === 0) return null;
+  const aside = `${path}.${why}-${randomUUID().slice(0, 8)}`;
+  await rename(path, aside);
+  return aside;
 }
 
 export async function removeWorktreeSafely(

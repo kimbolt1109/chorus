@@ -108,7 +108,10 @@ async function moveWorktree(
   }
 }
 
-/** Removes the worktree even when it has changes, then prunes records of worktrees that no longer exist. */
+/**
+ * Removes the worktree even when it has changes, and forgets only that one: a prune would also forget
+ * the owner's worktrees on a disk that is not connected now.
+ */
 export async function removeWorktree(
   git: ToolRunner,
   repoCwd: string,
@@ -121,7 +124,6 @@ export async function removeWorktree(
   } catch (error) {
     if (!(error instanceof GitError) || !NOT_A_WORKTREE.test(error.stderr)) throw error;
   }
-  await git.run(["worktree", "prune"], { cwd: repoCwd });
 }
 
 export async function lockWorktree(
