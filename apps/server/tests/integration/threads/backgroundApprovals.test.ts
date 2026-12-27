@@ -181,7 +181,7 @@ describe("approvals of Claude's background agents", () => {
   });
 
   it("shows a workflow as an agent at work, though no item of the thread is running", async () => {
-    const { rig, cli, threadId, status, runs, item, ...act } = await setUp();
+    const { rig, cli, threadId, status, runs, ...act } = await setUp();
     cli.endAgent(TASK, AGENT, "completed");
     cli.setBackgroundTasks([{ task_id: "flow-1", task_type: "local_workflow" }]);
     await act.endMainTurn();
