@@ -33,7 +33,10 @@ export function statusAfterTurn(
   return hasOpenRequest(store, threadId) ? "waiting" : STATUS_AFTER[ended];
 }
 
-/** Stores a request and shows the thread as waiting. Without a turn it joins the thread's last run. */
+/**
+ * Stores a request and shows the thread as waiting, in the list again if it was put away: whoever
+ * asks waits until the owner answers. Without a turn it joins the thread's last run.
+ */
 export function openRequest(
   ctx: TurnEventContext,
   active: ActiveTurn | null,
@@ -62,12 +65,10 @@ export function openRequest(
       tx.putRun(waitingRun);
       emitThreadEvent(tx, thread.id, { type: "run.upserted", run: waitingRun });
     }
-    if (thread.status !== "waiting") {
-      const waiting: Thread = { ...thread, status: "waiting", updatedAt: now };
-      putThread(tx, needsWake(thread) ? awakeThread(waiting, now) : waiting);
-    } else if (needsWake(thread)) {
-      putThread(tx, awakeThread(thread, now));
-    }
+    const isHidden = thread.archived || needsWake(thread);
+    if (thread.status === "waiting" && !isHidden) return;
+    const waiting: Thread = { ...thread, status: "waiting", archived: false, updatedAt: now };
+    putThread(tx, isHidden ? awakeThread(waiting, now) : waiting);
   });
 }
 

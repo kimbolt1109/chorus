@@ -22,6 +22,8 @@ export interface ThreadLifecycleSweepDeps {
   preferences: () => Preferences;
   isSessionBusy: (threadId: string) => boolean;
   closeSession: (threadId: string) => Promise<void>;
+  /** Closes the sessions of settled and archived threads whose work has ended since. */
+  closePutAwaySessions: (nowMs: number) => Promise<void>;
   /** Puts sessions quiet for at least `idleMs` to rest; returns the ids it rested. */
   restIdleSessions: (nowMs: number, idleMs: number) => Promise<string[]>;
   /** Rests quiet sessions before their time while the PC is short of memory. */
@@ -75,6 +77,7 @@ export class ThreadLifecycleSweep {
           await this.settle(thread.id, preferences, nowMs);
         }
       }
+      await this.deps.closePutAwaySessions(nowMs);
       const idleMs = IDLE_SESSION_CLOSE_MS[this.deps.preferences().performanceProfile];
       await this.deps.restIdleSessions(nowMs, idleMs);
       await this.deps.restForMemory();

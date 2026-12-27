@@ -152,6 +152,7 @@ export class ThreadService implements ThreadServicePort {
       preferences: () => deps.projects.getPreferences(),
       isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
       closeSession: (threadId) => this.sessions.closeSession(threadId),
+      closePutAwaySessions: (nowMs) => this.sessions.closePutAwaySessions(nowMs),
       restIdleSessions: (nowMs, idleMs) => this.sessions.restIdleSessions(nowMs, idleMs),
       restForMemory: () => this.restQuietSessions(() => !isMemoryShort(), "free memory is low"),
       ...(deps.onThreadSettled === undefined ? {} : { onThreadSettled: deps.onThreadSettled }),
@@ -358,7 +359,7 @@ export class ThreadService implements ThreadServicePort {
 
     if (archiving) {
       this.onThreadClosed?.(updated.id);
-      if (!this.sessions.isBusy(updated.id)) {
+      if (!this.sessions.isBusy(updated.id) || this.sessions.waitsForOwnerOnly(updated.id)) {
         await this.sessions.closeSession(updated.id);
       }
     }

@@ -39,11 +39,12 @@ import type {
   TeamTurnOutcome,
   ThreadSendOptions,
 } from "./threadPorts.js";
+import { isPutAway } from "./threadLifecycle.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure, emitThreadEvent, threadStreamKey } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
-import { agentsAtWork, worksUnattended } from "./unattendedTurns.js";
+import { agentsAtWork, WAKE_GRACE_MS, worksUnattended } from "./unattendedTurns.js";
 import { userMessage } from "./userMessages.js";
 
 export type DeliveryMode = "queue" | "steer" | "interrupt";
@@ -382,6 +383,13 @@ export class ThreadSessionManager {
     return hasTurn(runtime) || runtime.backgroundAgents > 0;
   }
 
+  /** No turn runs or waits, and an agent of the last one goes on only when the owner answers it. */
+  waitsForOwnerOnly(threadId: string): boolean {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined || hasTurn(runtime)) return false;
+    return this.store.listRequests(threadId, { status: "open" }).length > 0;
+  }
+
   chatsAtWork(): string[] {
     return [...this.runtimes.keys()].filter((threadId) => this.isBusy(threadId));
   }
@@ -435,6 +443,17 @@ export class ThreadSessionManager {
       if (await this.restSession(threadId)) rested.push(threadId);
     }
     return rested;
+  }
+
+  /** Ends the sessions of threads that were put away with something at work, once that is done. */
+  async closePutAwaySessions(nowMs: number): Promise<void> {
+    for (const runtime of [...this.runtimes.values()]) {
+      const { hasSession, busy } = this.restFacts(runtime, runtime.threadId);
+      // The CLI may be about to take up what its agents found.
+      if (!hasSession || busy || nowMs - runtime.lastActivityMs < WAKE_GRACE_MS) continue;
+      const thread = this.store.getThread(runtime.threadId);
+      if (thread !== null && isPutAway(thread)) await this.runner.closeSession(runtime);
+    }
   }
 
   /** The open sessions, with everything that decides whether one may rest before its time. */

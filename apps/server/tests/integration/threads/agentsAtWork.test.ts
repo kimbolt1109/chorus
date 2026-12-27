@@ -1,8 +1,9 @@
-import type { RpcParams } from "@chorus/core";
+import type { AdapterEvent, RpcParams, ShellEvent } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createRepo, removeTempDirs } from "@tests/support/gitRepo.js";
 import { SCRIPTED_CLI_CAPABILITIES, ScriptedCli } from "@tests/support/scriptedCli.js";
+import { RecordingSink } from "@tests/support/streams.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
@@ -11,6 +12,18 @@ vi.setConfig({ testTimeout: 60_000 });
 const WAIT_MS = 30_000;
 const DAY_MS = 24 * 3_600_000;
 const DONE = { type: "turn.terminal", status: "completed", sessionReusable: true } as const;
+const ASKS: AdapterEvent = {
+  type: "request.opened",
+  request: {
+    kind: "approval",
+    id: "ask-1",
+    subject: "command",
+    title: "Bash",
+    detail: "rm -rf build",
+    options: [{ id: "allow_once", label: "Allow", kind: "allow_once" }],
+    openedAt: "2026-12-27T00:00:00.000Z",
+  },
+};
 
 type Patch = RpcParams<"threads.update">["patch"];
 
@@ -121,12 +134,70 @@ describe("a chat whose turn has ended while its agents go on", () => {
       expect(agentStatus()).toBe("completed");
     });
 
+    it(`closes the session of one that is ${action} once they are done, whatever a command does`, async () => {
+      const { rig, cli, update, endAgents, wait } = await setUp(["read the parser"], 1);
+      await update(patch);
+      await endAgents();
+      await rig.threads.sweepLifecycle();
+      expect(cli.closes).toBe(0);
+
+      cli.emit({ type: "turn.started", unprompted: true });
+      await rig.waitFor(() => rig.store.listUnfinishedRuns().length === 1, WAIT_MS);
+      wait(DAY_MS);
+      await rig.threads.sweepLifecycle();
+      expect(cli.closes).toBe(0);
+
+      cli.emit(DONE);
+      await rig.waitFor(() => rig.store.listUnfinishedRuns().length === 0, WAIT_MS);
+      wait(DAY_MS);
+      await rig.threads.sweepLifecycle();
+      expect(cli.closes).toBe(1);
+      expect(rig.threads.listActiveSessions()).toEqual([]);
+    });
+
     it(`closes the session when it is ${action} with no more than a command at work`, async () => {
       const { cli, update } = await setUp([], 1);
       await update(patch);
       expect(cli.closes).toBe(1);
     });
   }
+
+  it("comes back into the list when one of them asks the owner something", async () => {
+    const { rig, cli, threadId, update } = await setUp(["read the parser"]);
+    await update({ archived: true });
+    const sink = new RecordingSink();
+    rig.hub.subscribe("shell", null, sink);
+
+    cli.emit(ASKS);
+    await rig.waitFor(() => rig.store.getThread(threadId)?.status === "waiting", WAIT_MS);
+
+    expect(rig.store.getThread(threadId)?.archived).toBe(false);
+    const shown = sink.frames.flatMap((frame) =>
+      frame.kind === "event" ? [frame.event as ShellEvent] : [],
+    );
+    expect(shown).toContainEqual({
+      type: "thread.upserted",
+      thread: expect.objectContaining({ id: threadId, archived: false, status: "waiting" }),
+    });
+    await rig.threads.respond({
+      threadId,
+      requestId: "ask-1",
+      decision: { type: "option", optionId: "allow_once" },
+    });
+    expect(cli.closes).toBe(0);
+  });
+
+  it("ends them when it is archived although one of them asks something", async () => {
+    const { rig, cli, threadId, update, agentStatus } = await setUp(["read the parser"]);
+    cli.emit(ASKS);
+    await rig.waitFor(() => rig.store.getThread(threadId)?.status === "waiting", WAIT_MS);
+
+    await update({ archived: true });
+    expect(cli.closes).toBe(1);
+    expect(agentStatus()).toBe("interrupted");
+    expect(rig.store.getRequest(threadId, "ask-1")?.status).toBe("cancelled");
+    expect(rig.store.getThread(threadId)).toMatchObject({ archived: true, status: "idle" });
+  });
 
   const SWITCH: Patch = { profileId: "codex", model: { model: "gpt" } };
 
