@@ -65,6 +65,11 @@ Later ones only ask the session to go on, if it has the message already.
 **One turn asks for all.** The others on the account start when it gets through. From the 1-minute
 wait on a waiting turn gives its slot back. The owner is told at the first 5-minute wait.
 
+**A turn that fails although the account answers others is no outage.** After an answer to somebody
+else each waiting turn tries once at once. One that fails again waits by itself, by its own count and
+its own eight hours, and holds up nobody. The owner is told once more, about that turn. If everybody
+has left the line, for example because the run was stopped, a turn that begins then tries at once.
+
 ### Leaving some to the owner
 
 `usageReserve: "auto"` stands beside `usageCutoffPercent`. With `share` the part of the window that is

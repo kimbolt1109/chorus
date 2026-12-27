@@ -88,7 +88,8 @@ function setup(answer: (now: number, thread: string) => Failure | null) {
     profileOf: () => "p",
     now: () => clock.now,
     onFirstWait: (thread) => log.push(`${clock.now / SECOND} soon ${thread}`),
-    onLongWait: (thread, wait) => log.push(`long ${thread} until ${wait.nextTryAt / MINUTE}`),
+    onLongWait: (thread, { isAlone, nextTryAt }) =>
+      log.push(`long ${thread}${isAlone ? " alone" : ""} until ${nextTryAt / MINUTE}`),
     onOver: (thread) => log.push(`over ${thread}`),
   });
   const seatOf = (thread: string) => ({
@@ -255,6 +256,61 @@ describe("several turns on one account", () => {
     await expect(other).resolves.toMatchObject({ status: "completed" });
   });
 
+  it("are given up one by one when the account answers all but them", async () => {
+    const rig = setup((_, thread) => (thread === "a" ? OVERLOADED : null));
+    const failing = rig.start("a");
+    let healthy = 0;
+    for (let at = 10 * MINUTE; at <= 12 * HOUR; at += 10 * MINUTE) {
+      await rig.clock.runTo(at);
+      void rig.start(`b${(healthy += 1)}`);
+    }
+    await rig.clock.runTo(13 * HOUR);
+
+    await expect(failing).resolves.toMatchObject({ failure: OVERLOADED });
+    const tries = rig.tries.filter(({ thread }) => thread === "a").map(({ at }) => at);
+    expect(tries.at(-1)).toBeLessThanOrEqual(8 * HOUR);
+    expect(tries.at(-1)).toBeGreaterThan(8 * HOUR - 30 * MINUTE);
+    // The one more is the try at once when the account first answered somebody else.
+    expect(tries.length).toBeLessThanOrEqual(51);
+    expect(rig.log.filter((line) => line.includes("soon a"))).toHaveLength(1);
+    // The first of the others was in line to ask for all; after that nobody else waits.
+    const others = minutes(rig.tries.filter(({ thread }) => thread !== "a")).slice(1);
+    expect(others).toEqual(others.map((_, index) => (index + 2) * 10));
+  });
+
+  it("try once at once when the account answers another, and then wait on by themselves", async () => {
+    const rig = setup((_, thread) => (thread === "a" ? OVERLOADED : null));
+    void rig.start("a");
+    await rig.clock.runTo(5 * SECOND);
+    await rig.start("b");
+    await rig.clock.runTo(2 * MINUTE);
+    expect(rig.outages.isOut("p")).toBe(false);
+    await rig.start("b");
+    await rig.clock.runTo(12 * MINUTE);
+
+    const tries = rig.tries.filter(({ thread }) => thread === "a").map(({ at }) => at / SECOND);
+    expect(tries).toEqual([0, 5, 65, 365, 665]);
+    expect(rig.log).toContain(`long a alone until ${365 / 60}`);
+  });
+
+  it("stop waiting by themselves at once when they are not wanted any more", async () => {
+    const rig = setup((_, thread) => (thread === "a" || thread === "c" ? OVERLOADED : null));
+    const controller = new AbortController();
+    const turns = [rig.start("a", controller.signal), rig.start("c")];
+    await rig.clock.runTo(5 * SECOND);
+    await rig.start("b");
+    await rig.clock.runTo(2 * MINUTE);
+    controller.abort();
+    rig.outages.giveUp(["c"]);
+    await expect(Promise.all(turns)).resolves.toMatchObject([
+      { failure: OVERLOADED },
+      { failure: OVERLOADED },
+    ]);
+    const count = rig.tries.length;
+    await rig.clock.runTo(HOUR);
+    expect(rig.tries).toHaveLength(count);
+  });
+
   it("start their first try only when the account answers again", async () => {
     const rig = setup(outFor(4 * MINUTE));
     void rig.start("a");
@@ -289,6 +345,33 @@ describe("several turns on one account", () => {
     await rig.clock.runTo(7 * MINUTE);
     expect(rig.outages.isOut("p")).toBe(false);
     expect(rig.log.at(-1)).toContain("end p");
+  });
+});
+
+describe("a turn that begins after everybody left the line", () => {
+  const afterAnother = async (answer: (now: number) => Failure | null) => {
+    const rig = setup(answer);
+    const only = rig.start("a");
+    await rig.clock.runTo(150 * MINUTE);
+    rig.outages.giveUp(["a"]);
+    await only;
+    const count = rig.tries.length;
+    void rig.start("b");
+    await rig.clock.runTo(151 * MINUTE);
+    return { ...rig, later: () => minutes(rig.tries.slice(count)) };
+  };
+
+  it("is tried at once, so a new run need not wait for the next try of a stopped one", async () => {
+    const rig = await afterAnother(outFor(150 * MINUTE));
+    expect(rig.later()).toEqual([150]);
+    expect(rig.outages.isOut("p")).toBe(false);
+  });
+
+  it("takes over the waits when the provider is still out", async () => {
+    const rig = await afterAnother(() => OVERLOADED);
+    expect(rig.outages.isOut("p")).toBe(true);
+    await rig.clock.runTo(200 * MINUTE);
+    expect(rig.later()).toEqual([150, 165, 180, 195]);
   });
 });
 

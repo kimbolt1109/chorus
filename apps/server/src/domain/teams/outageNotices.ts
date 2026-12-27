@@ -14,9 +14,12 @@ export interface OutageNoticesDeps {
   persistence: Pick<TeamPersistence, "postSystem" | "updateTask">;
 }
 
-/** Tells the owner of a run once about each outage, and marks the tasks that wait for its end. */
+/**
+ * Tells the owner of a run once about each outage, and once about a turn that fails although the
+ * account answers others. Marks the tasks that wait.
+ */
 export class OutageNotices implements OutageRetryHooks {
-  /** By run and account, the outage its owner was told of. */
+  /** By run and account, or by thread for a turn that waits alone, since when it has failed. */
   private readonly told = new Map<string, number>();
 
   constructor(private readonly deps: OutageNoticesDeps) {}
@@ -39,10 +42,10 @@ export class OutageNotices implements OutageRetryHooks {
     const thread = this.deps.store.getThread(threadId);
     if (thread?.team == null) return;
     const { runId, taskId } = thread.team;
-    const { profileId, since } = wait;
+    const { profileId, since, isAlone } = wait;
     const nextTryAt = new Date(wait.nextTryAt).toISOString();
     if (taskId !== null) this.mark(runId, taskId, { profileId, nextTryAt });
-    const key = `${runId}\n${profileId}`;
+    const key = isAlone ? threadId : `${runId}\n${profileId}`;
     if (this.told.get(key) === since) return;
     this.told.set(key, since);
     const why = failure === null ? "" : ` (${failure.message})`;
@@ -50,9 +53,13 @@ export class OutageNotices implements OutageRetryHooks {
       taskId === null
         ? "You can also stop the run."
         : "You can also retry the task on another account, skip it, or stop the run.";
+    const name = this.nameOf(profileId);
+    const what = isAlone
+      ? `${name} answers others, but not "${thread.title}"${why}. It is`
+      : `${name} is unavailable${why}. "${thread.title}" waits and is`;
     this.deps.persistence.postSystem(
       runId,
-      `${this.nameOf(profileId)} is unavailable${why}. "${thread.title}" waits and is tried again at ${clockTime(nextTryAt)}, then every few minutes for up to 8 hours. ${choices}`,
+      `${what} tried again at ${clockTime(nextTryAt)}, then every few minutes for up to 8 hours. ${choices}`,
     );
   };
 
@@ -61,13 +68,18 @@ export class OutageNotices implements OutageRetryHooks {
     if (thread?.team == null) return;
     const { runId, taskId } = thread.team;
     if (taskId !== null) this.mark(runId, taskId, undefined);
+    const wasAlone = this.told.delete(threadId);
     if (outcome.status !== "completed") return;
     const { profileId } = thread;
-    if (!this.told.delete(`${runId}\n${profileId}`)) return;
-    this.deps.persistence.postSystem(
-      runId,
-      `${this.nameOf(profileId)} answers again, so its work goes on.`,
-    );
+    const wasOut = this.told.delete(`${runId}\n${profileId}`);
+    if (wasAlone) {
+      this.deps.persistence.postSystem(runId, `"${thread.title}" has an answer again and goes on.`);
+    } else if (wasOut) {
+      this.deps.persistence.postSystem(
+        runId,
+        `${this.nameOf(profileId)} answers again, so its work goes on.`,
+      );
+    }
   };
 
   private nameOf(profileId: string): string {

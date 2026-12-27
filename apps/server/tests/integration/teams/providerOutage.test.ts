@@ -1,11 +1,14 @@
-import type { Failure } from "@chorus/core";
+import type { Failure, TeamOptions } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TeamTurnOutcome } from "@/domain/threads/threadPorts.js";
 
+import { routedTo } from "./quotaRig.js";
 import { ALPHA, PASS, result, WAIT_MS, write } from "./retryRig.js";
 import {
+  CLAUDE_REF,
   cleanupTeamHarnesses,
+  CODEX_REF,
   createTeamHarness,
   defaultTeamOptions,
   fencedBlock,
@@ -31,18 +34,22 @@ function out(): TeamTurnOutcome {
 }
 
 /** Waits of a minute and more last until the test lets them end; `isOut` says who does not answer. */
-async function start(tasks: object[], isOut: (turn: RecordedTurn) => boolean, maxParallel = 4) {
+async function start(
+  tasks: object[],
+  isOut: (turn: RecordedTurn) => boolean | Promise<boolean>,
+  options: Partial<TeamOptions> = {},
+) {
   const waits: number[] = [];
   const held: Array<() => void> = [];
-  const script: TurnScript = (turn) => {
+  const script: TurnScript = async (turn) => {
     const role = turn.thread.team?.role;
     if (role === "conductor") {
       if (turn.prompt.includes("Write the summary")) return "Done.";
       return fencedBlock("chorus-plan", { summary: "Plan", risks: [], tasks });
     }
-    if (isOut(turn)) return out();
+    if (await isOut(turn)) return out();
     if (role === "reviewer") return fencedBlock("chorus-verdict", PASS);
-    write(turn, turn.thread.title.includes("Beta") ? "beta.txt" : "alpha.txt");
+    write(turn, `${turn.thread.title.replace(/^.*: /, "").toLowerCase()}.txt`);
     return result();
   };
   const harness = createTeamHarness({
@@ -59,7 +66,12 @@ async function start(tasks: object[], isOut: (turn: RecordedTurn) => boolean, ma
   const run = await harness.service.create({
     projectId: harness.project.id,
     goal: "Ship",
-    options: defaultTeamOptions({ requirePlanApproval: false, maxParallel, reviewersPerTask: 1 }),
+    options: defaultTeamOptions({
+      requirePlanApproval: false,
+      maxParallel: 4,
+      reviewersPerTask: 1,
+      ...options,
+    }),
   });
   const task = (id: string) =>
     harness.rig.store.listTeamTasks(run.id).find(({ planned }) => planned.id === id)!;
@@ -70,6 +82,7 @@ async function start(tasks: object[], isOut: (turn: RecordedTurn) => boolean, ma
     task,
     waits,
     /** Ends the wait everybody is in now. */
+    isWaiting: () => held.length > 0,
     endWait: () => held.splice(0).forEach((end) => end()),
     turnsOf: (title: string) =>
       harness.turns.filter(({ thread }) => thread.title === `Worker: ${title}`),
@@ -124,7 +137,7 @@ describe("a team run whose provider does not answer", () => {
     const run = await start(
       [ALPHA, BETA],
       (turn) => turn.thread.title === "Worker: Alpha" && !isBack,
-      1,
+      { maxParallel: 1 },
     );
     await run.harness.waitForTask(run.run.id, "beta", (t) => t.status === "merged", WAIT_MS);
 
@@ -133,6 +146,53 @@ describe("a team run whose provider does not answer", () => {
     const [first] = run.turnsOf("Beta");
     expect(first?.thread.profileId).not.toBe(alpha.assignee?.profileId);
     expect(run.harness.restedThreads).toContain(alpha.activeThreadId);
+    isBack = true;
+    run.endWait();
+    await run.settle();
+    expect(run.task("alpha").status).toBe("merged");
+  });
+
+  it("does not hold up the account for one turn that fails while others are answered", async () => {
+    const gamma = {
+      ...BETA,
+      id: "gamma",
+      title: "Gamma",
+      area: ["gamma.txt"],
+      dependsOn: ["beta"],
+    };
+    let isBack = false;
+    let failures = 0;
+    const run = await start(
+      [ALPHA, BETA, gamma],
+      async ({ thread: { title } }) => {
+        // Only an answer after the failure shows that the account works.
+        if (title === "Worker: Beta") await until(() => failures > 0);
+        if (title !== "Worker: Alpha" || isBack) return false;
+        failures += 1;
+        return true;
+      },
+      { routing: routedTo([CLAUDE_REF], { reviewers: [CODEX_REF] }) },
+    );
+    // Beta may stand in line behind Alpha until its first try.
+    await until(() => {
+      run.endWait();
+      return run.turnsOf("Beta").length > 0;
+    });
+    await run.harness.waitForTask(run.run.id, "gamma", (t) => t.status === "merged", WAIT_MS);
+    expect(run.turnsOf("Gamma")[0]?.thread.profileId).toBe(run.task("alpha").assignee?.profileId);
+    expect(run.task("alpha").status).toBe("running");
+
+    for (let tries = 0; tries < 5; tries += 1) {
+      const count = run.waits.length;
+      await until(() => run.isWaiting());
+      run.endWait();
+      await until(() => run.waits.length > count);
+    }
+    const told = run.messages().filter((text) => text.includes("tried again at"));
+    expect(told.length).toBeLessThanOrEqual(2);
+    expect(
+      told.filter((text) => text.includes('answers others, but not "Worker: Alpha"')),
+    ).toHaveLength(1);
     isBack = true;
     run.endWait();
     await run.settle();

@@ -33,6 +33,8 @@ export interface OutageWait {
   /** Tells one outage of the account from the next. */
   since: number;
   nextTryAt: number;
+  /** The account answers others, so only this turn waits, for as long as it alone has failed. */
+  isAlone: boolean;
 }
 
 export interface OutageWaiter {
@@ -47,10 +49,19 @@ export interface OutageWaiter {
 /** `stop`: the outage lasted too long, or nobody wants this turn any more. */
 export type OutageAnswer = "try" | "stop";
 
-interface Series {
+/** How long and how often somebody has tried without an answer. */
+interface Count {
   since: number;
   waitedMs: number;
   tries: number;
+}
+
+interface TurnCount extends Count {
+  /** How many turns the account had answered when this one first failed. */
+  answersBefore: number;
+}
+
+interface Series extends Count {
   nextTryAt: number;
   line: Map<OutageWaiter, (answer: OutageAnswer) => void>;
   /** The one that tries now; the rest wait for what comes of it. */
@@ -68,10 +79,14 @@ export interface ProviderOutagesOptions {
 
 /**
  * The accounts whose provider does not answer. All turns that failed on one account wait in one
- * line, and at each try the first of them runs. When it gets through, the others go on too.
+ * line, and at each try the first of them runs. When it gets through, the others go on too. One
+ * that then fails again is no sign of an outage: it waits by itself and holds up nobody.
  */
 export class ProviderOutages {
   private readonly series = new Map<string, Series>();
+  private readonly counts = new WeakMap<OutageWaiter, TurnCount>();
+  private readonly answers = new Map<string, number>();
+  private readonly alone = new Map<OutageWaiter, (answer: OutageAnswer) => void>();
   private readonly sleep: Sleep;
   private readonly now: () => number;
   private readonly random: () => number;
@@ -91,18 +106,23 @@ export class ProviderOutages {
     return [...this.series.keys()].filter((profileId) => this.isOut(profileId));
   }
 
-  /** Puts a failed turn in the account's line; resolves when it is to try, or to stop. */
+  /** Lets a turn wait, mostly in the account's line; resolves when it is to try, or to stop. */
   waitForTry(profileId: string, waiter: OutageWaiter): Promise<OutageAnswer> {
     if (waiter.signal?.aborted === true) return Promise.resolve("stop");
+    const count = this.counts.get(waiter);
+    if (count !== undefined && this.answersOf(profileId) > count.answersBefore) {
+      return this.waitAlone(profileId, waiter, count);
+    }
+    const existing = this.series.get(profileId);
+    const isFirstTry = count === undefined;
+    if (existing?.line.size === 0 && existing.trying === null && isFirstTry) {
+      existing.trying = waiter;
+      return Promise.resolve("try");
+    }
     return new Promise((resolve) => {
-      const onAbort = () => answer("stop");
-      const answer = (given: OutageAnswer) => {
-        waiter.signal?.removeEventListener("abort", onAbort);
-        this.series.get(profileId)?.line.delete(waiter);
-        resolve(given);
-      };
-      waiter.signal?.addEventListener("abort", onAbort, { once: true });
-      const existing = this.series.get(profileId);
+      const answer = answerOnce(waiter, resolve, () =>
+        this.series.get(profileId)?.line.delete(waiter),
+      );
       if (existing !== undefined) {
         existing.line.set(waiter, answer);
         waiter.onWait(waitOf(profileId, existing));
@@ -128,6 +148,8 @@ export class ProviderOutages {
    * the turn was stopped. Says whether the turn may wait for another one.
    */
   tried(profileId: string, waiter: OutageWaiter, came: "answered" | "out" | "unknown"): boolean {
+    if (came === "out") this.countFailure(profileId, waiter);
+    if (came === "answered") this.answers.set(profileId, this.answersOf(profileId) + 1);
     const series = this.series.get(profileId);
     if (series === undefined) return true;
     if (came === "answered") {
@@ -144,26 +166,70 @@ export class ProviderOutages {
     return this.schedule(profileId, series);
   }
 
-  /** Takes these threads out of line: the owner wants their tasks for something else. */
+  /** Lets these threads wait no longer: the owner wants their tasks for something else. */
   giveUp(threadIds: readonly string[]): void {
-    for (const { line } of this.series.values()) {
-      for (const [waiter, answer] of [...line]) {
-        if (threadIds.includes(waiter.threadId)) answer("stop");
-      }
+    const lines = [this.alone, ...[...this.series.values()].map(({ line }) => line)];
+    for (const [waiter, answer] of lines.flatMap((line) => [...line])) {
+      if (threadIds.includes(waiter.threadId)) answer("stop");
     }
   }
 
+  private answersOf(profileId: string): number {
+    return this.answers.get(profileId) ?? 0;
+  }
+
+  private countFailure(profileId: string, waiter: OutageWaiter): void {
+    const count = this.counts.get(waiter);
+    if (count !== undefined) {
+      count.tries += 1;
+      return;
+    }
+    const answersBefore = this.answersOf(profileId);
+    this.counts.set(waiter, { since: this.now(), waitedMs: 0, tries: 0, answersBefore });
+  }
+
+  private waitAlone(
+    profileId: string,
+    waiter: OutageWaiter,
+    count: TurnCount,
+  ): Promise<OutageAnswer> {
+    const wait = this.nextWait(count);
+    if (wait === null) return Promise.resolve("stop");
+    const nextTryAt = this.now() + wait;
+    return new Promise((resolve) => {
+      const timer = new AbortController();
+      const answer = answerOnce(waiter, resolve, () => {
+        this.alone.delete(waiter);
+        timer.abort();
+      });
+      this.alone.set(waiter, answer);
+      waiter.onWait({ ...waitOf(profileId, { ...count, nextTryAt }), isAlone: true });
+      void this.sleep(wait, timer.signal).then(() => answer("try"));
+    });
+  }
+
+  private nextWait(count: Count): number | null {
+    const sinceFirst = Math.max(this.now() - count.since, count.waitedMs);
+    const wait = nextWaitMs(count.tries, sinceFirst, this.random());
+    count.waitedMs += wait ?? 0;
+    return wait;
+  }
+
   private schedule(profileId: string, series: Series): boolean {
-    const sinceFirst = Math.max(this.now() - series.since, series.waitedMs);
-    const wait = nextWaitMs(series.tries, sinceFirst, this.random());
+    const wait = this.nextWait(series);
     if (wait === null) {
       this.end(profileId, series, "stop");
       return false;
     }
-    series.waitedMs += wait;
     series.nextTryAt = this.now() + wait;
     for (const waiter of series.line.keys()) waiter.onWait(waitOf(profileId, series));
-    void this.sleep(wait, series.timer.signal).then(() => this.letOneTry(profileId, series));
+    // A turn that begins now can have tried before the wait was over.
+    series.timer.abort();
+    const timer = new AbortController();
+    series.timer = timer;
+    void this.sleep(wait, timer.signal).then(() => {
+      if (!timer.signal.aborted) this.letOneTry(profileId, series);
+    });
     return true;
   }
 
@@ -187,6 +253,25 @@ export class ProviderOutages {
   }
 }
 
-function waitOf(profileId: string, { tries, since, nextTryAt }: Series): OutageWait {
-  return { profileId, tries, since, nextTryAt };
+function waitOf(
+  profileId: string,
+  { tries, since, nextTryAt }: Count & { nextTryAt: number },
+): OutageWait {
+  return { profileId, tries, since, nextTryAt, isAlone: false };
+}
+
+/** Answers the waiter the first time it is asked to, or with `stop` when its turn is cancelled. */
+function answerOnce(
+  waiter: OutageWaiter,
+  resolve: (answer: OutageAnswer) => void,
+  onAnswer: () => void,
+): (answer: OutageAnswer) => void {
+  const answer = (given: OutageAnswer) => {
+    waiter.signal?.removeEventListener("abort", onAbort);
+    onAnswer();
+    resolve(given);
+  };
+  const onAbort = () => answer("stop");
+  waiter.signal?.addEventListener("abort", onAbort, { once: true });
+  return answer;
 }
