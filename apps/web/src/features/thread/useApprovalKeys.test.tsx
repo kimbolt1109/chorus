@@ -47,3 +47,16 @@ it("does not answer an approval with the rest of an answer to a question that ha
   press("y");
   expect(allowOnce).toHaveBeenCalledTimes(2);
 });
+
+it("answers an approval that follows on an answer sent with Enter", () => {
+  const { rerender } = render(<Dock asking />);
+  const answer = screen.getByLabelText<HTMLInputElement>("Your answer");
+  act(() => answer.focus());
+  fireEvent.input(answer, { target: { value: "docs" } });
+  press("s");
+  press("Enter");
+  rerender(<Dock asking={false} />);
+  vi.advanceTimersByTime(900);
+  press("y");
+  expect(allowOnce).toHaveBeenCalledOnce();
+});
