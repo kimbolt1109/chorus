@@ -1,4 +1,4 @@
-import type { Thread } from "@chorus/core";
+import { lightModeOf, type Thread } from "@chorus/core";
 
 import { padEndVisible, truncateText, visibleWidth } from "@/ui/ansi.js";
 import { renderFlame, renderWordmark, WORDMARK_WIDTH } from "@/ui/flame.js";
@@ -321,6 +321,7 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     mode:
       thread?.mode ??
       choosePermissionMode(launchProvider?.capabilities.permissionModes, launchProject, "ask"),
+    light: thread?.light === true && lightModeOf(thread, provider?.capabilities) !== undefined,
     branch: thread?.worktree?.branch ?? null,
     tokens: thread?.tokens ?? null,
     busy: threadBusy(state),

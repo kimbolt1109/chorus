@@ -89,6 +89,7 @@ export interface Actions {
     model: ModelSelection;
     mode: PermissionMode;
     worktree: boolean;
+    light?: boolean;
     firstMessage: string | null;
   }): Promise<Thread | null>;
   forkThread(): Promise<void>;
@@ -598,6 +599,7 @@ export function createActions(deps: ActionDeps): Actions {
     model: ModelSelection;
     mode: PermissionMode;
     worktree: boolean;
+    light?: boolean;
     firstMessage: string | null;
   }): Promise<Thread | null> {
     try {
@@ -607,6 +609,7 @@ export function createActions(deps: ActionDeps): Actions {
         model: options.model,
         mode: options.mode,
         worktree: options.projectId === null || !options.worktree ? null : {},
+        ...(options.light === true ? { light: true } : {}),
         ...(options.firstMessage === null
           ? {}
           : { message: { text: options.firstMessage, attachments: [] } }),

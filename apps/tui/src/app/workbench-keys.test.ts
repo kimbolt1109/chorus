@@ -1,5 +1,12 @@
 import { PassThrough } from "node:stream";
-import type { Project, ProviderEntry, RequestState, Thread, ThreadSnapshot } from "@chorus/core";
+import type {
+  LightMode,
+  Project,
+  ProviderEntry,
+  RequestState,
+  Thread,
+  ThreadSnapshot,
+} from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { UrielClient } from "@/client/urielClient.js";
@@ -131,6 +138,8 @@ async function open(
     /** What the server answers to a method. */
     answers?: Readonly<Record<string, unknown>>;
     thread?: Partial<Thread>;
+    /** How the provider's threads can be light; by default they cannot. */
+    lightThreads?: LightMode;
   } = {},
 ) {
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
@@ -182,7 +191,15 @@ async function open(
               projects: [project("p1", "C:/work/queue", "queue")],
               threads: [shown],
               teamRuns: [],
-              providers: [claudeEntry],
+              providers: [
+                {
+                  ...claudeEntry,
+                  capabilities: {
+                    ...claudeEntry.capabilities,
+                    lightThreads: options.lightThreads,
+                  },
+                },
+              ],
             },
             0,
           );
@@ -386,6 +403,90 @@ describe("dialogs", () => {
     expect(draft()?.mode).toBe(before);
     await app.press("up");
     expect(draft()?.field).toBe(2);
+  });
+});
+
+describe("light threads", () => {
+  const updates = (calls: { method: string; params: unknown }[]) =>
+    calls.filter((call) => call.method === "threads.update").map((call) => call.params);
+  const flat = (screen: string) => screen.replace(/[\s│]+/g, " ");
+
+  it("turns light on with /light and says what is left out", async () => {
+    const app = await open({ lightThreads: "keepsProject" });
+    await app.openThread();
+    await app.type("/light");
+    await app.press("return");
+    expect(updates(app.calls)).toEqual([{ threadId: "t1", patch: { light: true } }]);
+    expect(app.screen()).toContain("Light from the next message");
+    expect(flat(app.screen())).toContain("your own hooks, plugins, skills and MCP servers");
+  });
+
+  it("turns it off again, and shows a light thread as light", async () => {
+    const app = await open({ lightThreads: "keepsProject", thread: { light: true } });
+    await app.openThread();
+    expect(app.screen()).toContain("ask · light · opus-5");
+    await app.type("/light");
+    await app.press("return");
+    expect(updates(app.calls)).toEqual([{ threadId: "t1", patch: { light: false } }]);
+    expect(app.workbench.state().toast?.text).toBe(
+      "Back to your full setup from the next message.",
+    );
+  });
+
+  it("claims nothing when the server says no", async () => {
+    const app = await open({ lightThreads: "keepsProject", refuse: "threads.update" });
+    await app.openThread();
+    await app.type("/light");
+    await app.press("return");
+    expect(app.workbench.state().toast?.text).toBe("The database is locked");
+    expect(app.workbench.state().modal).toBeNull();
+  });
+
+  it.each([
+    ["the provider has no light mode", {}],
+    [
+      "the thread is a team's",
+      {
+        lightThreads: "keepsProject",
+        thread: { light: true, team: { runId: "r", taskId: null, role: "conductor" } },
+      },
+    ],
+  ] satisfies [string, Parameters<typeof open>[0]][])(
+    "changes nothing when %s, and says so",
+    async (_label, options) => {
+      const app = await open(options);
+      await app.openThread();
+      expect(app.screen()).not.toContain("· light ·");
+      await app.type("/light");
+      await app.press("return");
+      expect(updates(app.calls)).toEqual([]);
+      expect(app.workbench.state().toast?.text).toBe("This thread has no light mode.");
+    },
+  );
+
+  it("can be chosen for a new thread, where its row says what is left out", async () => {
+    const app = await open({ lightThreads: "leavesProjectOut" });
+    await app.press("n", { ctrl: true });
+    await app.press("up");
+    expect(flat(app.screen())).toContain("Light ‹ no ›");
+    expect(flat(app.screen())).toContain("Leaves out hooks, plugins, apps and MCP servers");
+    await app.press("right");
+    await app.press("return");
+    expect(app.calls.find((call) => call.method === "threads.create")?.params).toMatchObject({
+      light: true,
+    });
+  });
+
+  it("is not sent for a provider without it", async () => {
+    const app = await open();
+    await app.press("n", { ctrl: true });
+    await app.press("up");
+    expect(flat(app.screen())).toContain("Light ‹ not with this provider ›");
+    await app.press("right");
+    await app.press("return");
+    const created = app.calls.find((call) => call.method === "threads.create");
+    expect(created).toBeDefined();
+    expect(JSON.stringify(created)).not.toContain("light");
   });
 });
 
