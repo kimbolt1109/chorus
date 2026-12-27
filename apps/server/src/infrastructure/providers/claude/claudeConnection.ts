@@ -148,13 +148,15 @@ export function readInitialization(value: unknown) {
           return effort.success ? [effort.data] : [];
         })
       : [];
+    const resolvedModel = wireString(raw.resolvedModel);
     const info: ModelInfo = {
       id,
       label: wireString(raw.displayName) ?? id,
       efforts,
       quotaPool: null,
+      ...(resolvedModel === undefined ? {} : { resolvedModel }),
     };
-    return [{ info, resolved: wireString(raw.resolvedModel) }];
+    return [info];
   });
   return {
     version: wireString(init?.claude_code_version),

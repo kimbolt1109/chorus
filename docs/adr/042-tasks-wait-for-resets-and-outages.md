@@ -96,7 +96,9 @@ still ahead and `n` the team sessions on the account, a new task starts while
   lost first: the most percent left for each hour to the reset. Other models keep the owner's order.
   A task stays on the account it began on.
 
-**A week for one model family holds back only that family.** Its name is in the id of the window.
+**A week for one model family holds back only that family.** Its name is in the id of the window. An
+entry such as Claude's "default" counts as the model it stands for now. A model whose family nobody
+can tell is held back by the week of every family.
 
 **Who has it.** Only new groups and teams that nobody has set up. A saved group, a saved run and a
 number in a request mean exactly that number, as before, and their accounts are used in the order of
