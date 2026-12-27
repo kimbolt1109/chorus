@@ -303,6 +303,7 @@ export class TeamRunDriver {
           this.deps.providers.listEntries(),
           this.deps.getGlobalActiveSessions(),
           ctx.run.options.usageCutoffPercent,
+          ctx.project.defaultMode,
         );
         const wanted = nextTeamActions({
           run: this.memoryCappedRun(ctx.run),

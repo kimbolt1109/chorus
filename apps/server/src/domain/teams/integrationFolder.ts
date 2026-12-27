@@ -9,6 +9,7 @@ import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { keepCopy } from "./keptCopies.js";
+import { moveAside, removeTaskFolders } from "./taskFolders.js";
 
 /** No task folder has this name or starts with it and a dot: a task's id holds no dot. */
 const NAME = "integration";
@@ -65,12 +66,17 @@ export class IntegrationFolder {
     return this.present(run, listed)?.path ?? null;
   }
 
+  /**
+   * As a task folder is removed: a copy of what was never committed in it is kept first. Also for a
+   * failed run, whose next merge would otherwise take up what somebody left in the folder.
+   */
   async remove(run: TeamRun, projectPath: string): Promise<void> {
-    const { git, logger } = this.deps;
+    const { git, logger, onNotice } = this.deps;
+    const persistence = { postSystem: (id: string, text: string) => onNotice?.(id, text) };
     try {
-      for (const { path } of await git.listWorktrees(projectPath)) {
-        if (this.isOwn(run.id, path)) await git.removeWorktree(projectPath, path);
-      }
+      const listed = await git.listWorktrees(projectPath);
+      const own = listed.filter(({ path }) => this.isOwn(run.id, path)).map(({ path }) => path);
+      await removeTaskFolders({ git, logger, persistence }, run.id, projectPath, own);
     } catch (error) {
       logger.warn("failed to remove integration worktree", { runId: run.id, projectPath, error });
     }
@@ -127,7 +133,10 @@ export class IntegrationFolder {
     }
     const gone = listed.find((entry) => entry.branch === branch || this.isOwn(run.id, entry.path));
     // Git gives out neither the path nor the branch of a folder it still has on its list.
-    if (gone !== undefined) await git.removeWorktree(projectPath, gone.path);
+    if (gone !== undefined) {
+      if (this.isOwn(run.id, gone.path)) await this.keepBeside(run, gone.path);
+      await git.removeWorktree(projectPath, gone.path);
+    }
     const path = await this.freePath(run.id);
     // A resumed run has its branch, with all that was merged, but no folder any more.
     const made = await git.isAncestor(projectPath, baseRef, branch);
@@ -136,6 +145,16 @@ export class IntegrationFolder {
       made ? { path, branch, baseRef: branch, existingBranch: true } : { path, branch, baseRef },
     );
     return path;
+  }
+
+  /** Git refuses to forget a folder that is there without its `.git`, and no copy can be made of it. */
+  private async keepBeside(run: TeamRun, path: string): Promise<void> {
+    const kept = await moveAside(path);
+    if (kept === null) return;
+    this.deps.onNotice?.(
+      run.id,
+      `The integration folder had lost its .git file, so it was made again. What was in it is now in ${kept}`,
+    );
   }
 
   private present(run: TeamRun, listed: readonly WorktreeInfo[]): WorktreeInfo | undefined {

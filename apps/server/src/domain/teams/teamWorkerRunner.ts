@@ -113,7 +113,7 @@ export class TeamWorkerRunner {
     const nextAttempts = task.attempts + 1;
 
     if (isSolo) {
-      const choice = resolveSoloAssignee(run, task, first.assignee, this.routingCtx(run));
+      const choice = resolveSoloAssignee(run, task, first.assignee, this.routingCtx(run, project));
       if (choice.kind === "defer") return;
       if (choice.kind === "escalate") {
         this.deps.pool.escalateTask(run.id, task.id, choice.reason);
@@ -139,7 +139,12 @@ export class TeamWorkerRunner {
       return;
     }
 
-    const resolvedActions = resolveVariantActions(run, task, actions, this.routingCtx(run));
+    const resolvedActions = resolveVariantActions(
+      run,
+      task,
+      actions,
+      this.routingCtx(run, project),
+    );
     if (resolvedActions.kind === "defer") return;
     if (resolvedActions.kind === "escalate") {
       this.deps.pool.escalateTask(run.id, task.id, resolvedActions.reason);
@@ -520,11 +525,12 @@ export class TeamWorkerRunner {
     });
   }
 
-  private routingCtx(run: TeamRun): RoutingContext {
+  private routingCtx(run: TeamRun, project: Project): RoutingContext {
     return buildRoutingContext(
       this.deps.providers.listEntries(),
       this.deps.getGlobalActiveSessions(),
       run.options.usageCutoffPercent,
+      project.defaultMode,
     );
   }
 }

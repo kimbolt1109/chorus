@@ -23,6 +23,7 @@ import type { MemoryProbe } from "./memoryCap.js";
 import { cleanUpMergedRun } from "./mergedRunCleanup.js";
 import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
 import { TaskClaims } from "./taskClaims.js";
+import { clearRunFolder } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
 import { TeamPersistence } from "./teamPersistence.js";
@@ -36,6 +37,7 @@ import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
+import { leftOutNotice } from "./workerAssignment.js";
 
 export interface TeamServiceDeps {
   store: Store;
@@ -180,6 +182,10 @@ export class TeamService implements TeamServicePort {
     };
 
     this.persistence.saveRun(run);
+    const ownList = params.options?.routing ?? this.persistence.ownTeamDefaults()?.routing;
+    const leftOut =
+      ownList && leftOutNotice(ownList, project.defaultMode, this.deps.providers.listEntries());
+    if (leftOut) this.persistence.postSystem(run.id, leftOut);
     this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
     return run;
   }
@@ -389,12 +395,12 @@ export class TeamService implements TeamServicePort {
     this.deps.bridge.revokeAll();
   }
 
-  private cleanupWorktrees(
+  private async cleanupWorktrees(
     run: TeamRun,
     projectPath: string,
     includeIntegration: boolean,
   ): Promise<void> {
-    return cleanupAllRunWorktrees({
+    await cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
       persistence: this.persistence,
@@ -404,6 +410,8 @@ export class TeamService implements TeamServicePort {
       includeIntegration,
       logger: this.logger,
     });
+    const { logger, persistence } = this;
+    await clearRunFolder({ ...this.deps, persistence, logger }, run.id, projectPath);
   }
 
   private assertRunUnlocked(runId: string): void {

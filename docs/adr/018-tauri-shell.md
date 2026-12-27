@@ -59,7 +59,8 @@ Built today:
   `pnpm run package:shell` runs `scripts/package-shell.mjs`, which copies the `node.exe` that runs it (Node 24
   only), the server bundled by esbuild, the web UI and node-pty's JS and native files into
   `apps/shell/src-tauri/resources/`, and `tauri build` maps that folder whole onto the install
-  folder. The shell runs `node/node.exe server/index.js` from there and falls back to `node` on PATH
+  folder. Before that the script starts the staged server once, with an empty home and nothing of the
+  environment of the person who builds it. The shell runs `node/node.exe server/index.js` from there and falls back to `node` on PATH
   when it runs from a checkout. `apps/shell/tests/smoke/installer.mjs` installs it silently with no
   Node on PATH and checks it end to end (parity item 10; measured numbers are in
   `docs/research/tauri-spike.md`).

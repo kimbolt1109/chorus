@@ -1,4 +1,5 @@
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import { DeletedWorktrees } from "@/domain/threads/deletedWorktrees.js";
 import {
   headCommit,
   initRepository,
@@ -16,6 +17,7 @@ import { diffTreeStat, diffTrees } from "@/infrastructure/git-snapshots/gitDiffs
 import { restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
 import { changedOnDisk, snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
+import { getLogger } from "@/lib/logger.js";
 
 import { deleteMergedBranches, listBranches, pushCurrentBranch } from "./gitBranches.js";
 import {
@@ -39,11 +41,18 @@ import {
   setAsideCleanWorktree,
 } from "./gitWorktrees.js";
 
-export type GitWorkspaceDeps = ToolRunnerSetDeps;
+export interface GitWorkspaceDeps extends ToolRunnerSetDeps {
+  /** Holds the worktrees Uriel makes. Without it, what git cannot delete of a worktree stays. */
+  worktreesDir?: string;
+}
 
 export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
   const { git, gh } = createToolRunners(deps);
   const github = createGithubCli({ git, gh });
+  const deleted =
+    deps.worktreesDir === undefined
+      ? undefined
+      : new DeletedWorktrees(deps.worktreesDir, getLogger("git.worktrees"));
 
   return {
     isRepository: (cwd) => isRepository(git, cwd),
@@ -68,7 +77,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
     setAsideCleanWorktree: (repoCwd, path, aside) =>
       setAsideCleanWorktree(git, repoCwd, path, aside),
-    removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
+    removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path, deleted),
     lockWorktree: (repoCwd, path, reason) => lockWorktree(git, repoCwd, path, reason),
     listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),
     commitAll: (cwd, message) => commitAll(git, cwd, message),

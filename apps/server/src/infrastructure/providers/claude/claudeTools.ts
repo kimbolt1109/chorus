@@ -115,6 +115,11 @@ export function openTool(
   }
 }
 
+/** Claude Code writes the code before the output of a command that did not succeed, nowhere else. */
+function writtenExitCode(text: string, status: ItemStatus): string | undefined {
+  return status === "completed" ? undefined : /^Exit code (\d+)\b/.exec(text)?.[1];
+}
+
 export function finishTool(
   item: TurnItem,
   result: WireObject,
@@ -132,7 +137,7 @@ export function finishTool(
     const reportedCode =
       typeof exitCode === "number" && Number.isSafeInteger(exitCode)
         ? exitCode
-        : text.match(/(?:^|\n)Exit code (\d+)\b/)?.[1];
+        : writtenExitCode(text, status);
     return {
       ...item,
       status,

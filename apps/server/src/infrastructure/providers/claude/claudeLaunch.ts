@@ -21,6 +21,8 @@ import type {
 import { findOnPath, npmGlobalRoot } from "@/infrastructure/process/findExecutable.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
+import { settingsOverrides, type KeptSettings } from "./claudeKeptSettings.js";
+
 const STREAM_ARGS = [
   "-p",
   "--input-format",
@@ -36,6 +38,8 @@ const STREAM_ARGS = [
 const NO_USER_SETTINGS = ["--setting-sources", "project,local"];
 const NO_OTHER_MCP = "--strict-mcp-config";
 const LEAN_ARGS = [...NO_USER_SETTINGS, NO_OTHER_MCP];
+/** Windows takes 32,767 characters for the whole command line. */
+const MAX_INLINE_SETTINGS = 1_000;
 
 const PERMISSION_MODES = {
   plan: "plan",
@@ -222,15 +226,18 @@ export function passiveArgs(): string[] {
 export interface LaunchParts {
   prompt?: string;
   mcp?: string;
-  /** Set for a lean session that keeps the user's settings: the plugins those turn on. */
-  userPlugins?: readonly string[];
+  /** Settings that win over the user's and the project's: JSON, or the path of a file with it. */
+  settings?: string;
+  /** Whether a lean session still reads the user's settings. */
+  keepsUser?: boolean;
 }
 
 export function sessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
-  { prompt, mcp, userPlugins }: LaunchParts = {},
+  { prompt, mcp, settings, keepsUser }: LaunchParts = {},
 ): string[] {
+  const overrides = settings ?? settingsOverrides(options.disableHooks === true);
   const args = [...STREAM_ARGS, "--model", options.model.model];
   if (options.model.effort !== undefined) args.push("--effort", options.model.effort);
   args.push("--permission-mode", permissionMode(options.mode));
@@ -240,23 +247,11 @@ export function sessionArgs(
     if (options.resume.fork) args.push("--fork-session");
   }
   args.push("--forward-subagent-text");
-  if (lean) args.push(...(userPlugins === undefined ? LEAN_ARGS : [NO_OTHER_MCP]));
-  const overrides = settingsOverrides(options.disableHooks === true, userPlugins);
+  if (lean) args.push(...(keepsUser === true ? [NO_OTHER_MCP] : LEAN_ARGS));
   if (overrides !== null) args.push("--settings", overrides);
   if (prompt !== undefined) args.push("--append-system-prompt-file", prompt);
   if (mcp !== undefined) args.push("--mcp-config", mcp);
   return args;
-}
-
-/** Command-line settings win over the user's and the project's, so what they turn off stays off. */
-function settingsOverrides(noHooks: boolean, plugins: readonly string[] = []): string | null {
-  if (!noHooks && plugins.length === 0) return null;
-  return JSON.stringify({
-    ...(noHooks ? { disableAllHooks: true } : {}),
-    ...(plugins.length === 0
-      ? {}
-      : { enabledPlugins: Object.fromEntries(plugins.map((name) => [name, false])) }),
-  });
 }
 
 export function mcpConfig(servers: McpServerSpec[]) {
@@ -271,12 +266,15 @@ export async function prepareSessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
   dataDir: string,
-  userPlugins?: readonly string[],
+  kept?: KeptSettings,
 ) {
+  const keepsUser = kept !== undefined;
+  const overrides = settingsOverrides(options.disableHooks === true, kept) ?? undefined;
   const hasPrompt = options.systemPromptAppend !== undefined && options.systemPromptAppend !== "";
   const needsMcp = lean || (options.mcpServers?.length ?? 0) > 0;
   if (!hasPrompt && !needsMcp) {
-    return { args: sessionArgs(options, lean, { userPlugins }), cleanup: async () => {} };
+    const args = sessionArgs(options, lean, { settings: overrides, keepsUser });
+    return { args, cleanup: async () => {} };
   }
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(join(dataDir, "claude-"));
@@ -302,7 +300,11 @@ export async function prepareSessionArgs(
     const mcp = needsMcp
       ? await put("mcp.json", JSON.stringify(mcpConfig(options.mcpServers ?? [])))
       : undefined;
-    return { args: sessionArgs(options, lean, { prompt, mcp, userPlugins }), cleanup };
+    const settings =
+      overrides !== undefined && overrides.length > MAX_INLINE_SETTINGS
+        ? await put("settings.json", overrides)
+        : overrides;
+    return { args: sessionArgs(options, lean, { prompt, mcp, settings, keepsUser }), cleanup };
   } catch (error) {
     await cleanup();
     throw error;

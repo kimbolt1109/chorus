@@ -33,8 +33,8 @@ export interface OpenSessionOptions {
   lean?: boolean;
   /**
    * With `lean`: still read the user's settings, because their permission rules and their model
-   * backend must count, and leave out only their plugins and MCP servers. Their hooks go with
-   * `disableHooks`.
+   * backend must count, and leave out only their plugins, MCP servers, hooks and own skills. An
+   * adapter that cannot tell their hooks from the project's leaves out both.
    */
   keepUserSettings?: boolean;
   /**

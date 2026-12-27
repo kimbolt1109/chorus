@@ -1,5 +1,6 @@
 import type { ProviderCapabilities } from "../provider/capabilities.js";
 import type { ModelInfo, ModelRef } from "../provider/models.js";
+import type { PermissionMode } from "../provider/permissionModes.js";
 import type { ProviderProfile, UsageSnapshot } from "../provider/profiles.js";
 import { isSameModelRef } from "./scheduling/modelRefs.js";
 import type { RoutingTable } from "./teamModel.js";
@@ -18,6 +19,8 @@ export interface RoutingContext {
   activeSessions: Record<string, number>;
   /** A profile is exhausted when any of its quota windows is at or above this percent. */
   cutoffPercent: number;
+  /** The permission mode a session that writes gets in this project; without it none is ruled out. */
+  workerMode?: PermissionMode;
 }
 
 export type Headroom = "available" | "busy" | "exhausted" | "disabled";
@@ -107,6 +110,27 @@ export function supportsPlan(profileId: string, ctx: RoutingContext): boolean {
     ({ profile, capabilities }) =>
       profile.id === profileId && capabilities.permissionModes.includes("plan"),
   );
+}
+
+/** The mode a task's workers start in: the proposals of a debate are written read-only. */
+export function startingMode<Mode extends PermissionMode | undefined>(
+  { topology }: Pick<PlannedTask, "topology">,
+  workerMode: Mode,
+): Mode | "plan" {
+  return topology === "debate" ? "plan" : workerMode;
+}
+
+/** The agents that can start in `mode`. One that is gone stays: its headroom says that it is. */
+export function agentsWithMode(
+  refs: ModelRef[],
+  mode: PermissionMode | undefined,
+  ctx: RoutingContext,
+): ModelRef[] {
+  if (mode === undefined) return refs;
+  return refs.filter(({ profileId }) => {
+    const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
+    return entry === undefined || entry.capabilities.permissionModes.includes(mode);
+  });
 }
 
 /** A real review requires another provider and a CLI that enforces read-only work. */

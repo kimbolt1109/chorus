@@ -5,6 +5,7 @@ import { ConflictError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTempDir, removeTempDirs, repoAt } from "@tests/support/gitRepo.js";
+import { holdOpen } from "@tests/support/holdOpen.js";
 
 import { ALPHA, failed, result, WAIT_MS, write } from "./retryRig.js";
 import {
@@ -22,7 +23,7 @@ afterEach(async () => {
 });
 
 /** A run whose last check failed with nobody to approve it: its task is merged and its folder gone. */
-async function failedWithMergedWork() {
+async function failedWithMergedWork(beforeFailing?: (folder: string) => Promise<void>) {
   let passes = false;
   const checkedIn: string[] = [];
   const harness = createTeamHarness({
@@ -30,6 +31,7 @@ async function failedWithMergedWork() {
     checkRunner: {
       run: async (cwd, command) => {
         checkedIn.push(cwd);
+        if (!passes) await beforeFailing?.(cwd);
         return { command, passed: passes, exitCode: passes ? 0 : 1, tail: "x" };
       },
     },
@@ -148,20 +150,30 @@ describe("resuming a run whose branch the owner has checked out", () => {
 });
 
 describe("resuming a run whose folder could not be deleted completely", () => {
-  it("goes on in a folder beside what is left, and removes only that one again", async () => {
-    const run = await failedWithMergedWork();
-    const { repo } = run.harness;
-    // What `git worktree remove --force` leaves of a file that is in use or has too long a path.
-    repoAt(run.folder).write("node_modules/tool.lock", "in use\n");
+  it.runIf(process.platform === "win32")(
+    "goes on in a folder beside what is left, and Finish clears both away",
+    async () => {
+      let release = async () => {};
+      const run = await failedWithMergedWork(async (folder) => {
+        repoAt(folder).write("node_modules/tool.lock", "in use\n");
+        await release();
+        release = await holdOpen(join(folder, "node_modules"), 200_000);
+      });
+      const { repo } = run.harness;
+      try {
+        await run.resume();
+        expect((await run.ended()).failure).toBeNull();
+        expect(existsSync(join(run.folder, "node_modules"))).toBe(true);
+      } finally {
+        await release();
+      }
 
-    await run.resume();
-    expect((await run.ended()).failure).toBeNull();
-
-    const [checked] = run.checkedIn;
-    expect(checked).not.toBe(run.folder);
-    await run.finish();
-    expect(repo.read("alpha.txt")).toBe("alpha\n");
-    expect(existsSync(checked!)).toBe(false);
-    expect(existsSync(join(run.folder, "node_modules", "tool.lock"))).toBe(true);
-  });
+      const [checked] = run.checkedIn;
+      expect(checked).not.toBe(run.folder);
+      await run.finish();
+      expect(repo.read("alpha.txt")).toBe("alpha\n");
+      expect(existsSync(checked!)).toBe(false);
+      await vi.waitFor(() => expect(existsSync(run.folder)).toBe(false), 20_000);
+    },
+  );
 });

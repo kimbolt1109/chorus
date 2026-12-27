@@ -182,7 +182,7 @@ export async function cleanupTeamHarnesses(): Promise<void> {
 export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarness {
   const repo = createRepo();
   const worktreesDir = createTempDir("chorus team wt ");
-  const git = createWorkspaceForTests();
+  const git = createWorkspaceForTests({ worktreesDir });
   const entries = options.entries ?? [
     makeProviderEntry("claude-main", "claude", { maxConcurrentSessions: 2 }),
     makeProviderEntry("codex-main", "codex", { maxConcurrentSessions: 2 }),

@@ -82,7 +82,8 @@ watch mode. See [.env.example](.env.example) for configuration and the location 
    usual cross-provider review.
 
 The lead needs a tool with Plan mode. Each builder is light, standard or heavy, which decides how
-hard the tasks it gets may be. A review that the run requires must come from a different provider
+hard the tasks it gets may be. A builder whose tool does not have the project's permission mode gets
+no tasks, and the run says so. A review that the run requires must come from a different provider
 with read-only Plan mode; the window warns when no reviewer can check a builder's work, and such a
 task waits for you. The rarely used numbers (tasks at once, reviewers per task, review rounds, pass
 score, usage cutoff, approvals, check command) sit under **More options**. See
@@ -90,9 +91,12 @@ score, usage cutoff, approvals, check command) sit under **More options**. See
 
 **Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
 reviewers, judges, council seats and the playbook's own turns on Claude Code and Codex then start
-without your hooks, plugins and MCP servers, up to 500 MB less each; the Conductor and your own
-threads keep them. Council seats and the playbook's turns still follow the permission rules and the
-backend in your Claude Code settings. Turn the switch off and all of them start with everything.
+without your hooks, plugins and MCP servers (on Claude Code also without your personal skills), up
+to 500 MB less each; the Conductor and your own threads keep them. On Claude Code they still follow
+the permission rules and the backend in your settings, so a rule that asks can stop a worker until
+you answer. Claude Code can only turn off all hooks at once: if your settings have hooks, the
+project's hooks do not run in these sessions either. Turn the switch off and all of them start with
+everything.
 Whatever the switch says, team agents and council members do not use the notes that Claude Code and
 Codex keep for themselves about a repository. See
 [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).

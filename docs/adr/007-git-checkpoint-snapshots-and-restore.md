@@ -89,3 +89,16 @@ the load of a busy machine, a snapshot took 2.3 s; with the index of the last on
   deleted part of it. After eight seconds of trying it is kept and named.
 - Only the record of that worktree is dropped. `git worktree prune` would also drop those of
   worktrees on a disk that is not connected.
+
+## 2026-12-27: what git leaves of a worktree it removed
+
+- `git worktree remove` forgets a worktree also when it could not delete all of it: a junction, or
+  a file or folder that a program has open. When the folder is below Uriel's `worktrees`, what is left
+  is moved to `worktrees/.deleted` at once and deleted afterwards, so Finish and Cancel do not wait
+  for it. With programs open in two folders, Cancel took 36 s while it waited and takes 2.3 s now;
+  the clients give up after 30 s.
+- What a program has open cannot be moved. It stays with a file `.uriel-removed` in it, and goes when
+  the program ends, when the run is finished or cancelled, or when Uriel starts again.
+- Only a folder with that file is deleted unasked. A folder that git does not know for another
+  reason, such as somebody's `git worktree prune`, may hold files that are in no copy. It stays, and
+  the run names it.

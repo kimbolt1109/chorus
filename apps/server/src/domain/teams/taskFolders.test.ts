@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ import {
   repoAt,
 } from "@tests/support/gitRepo.js";
 
-import { keepLeftFiles, removeTaskFolders, restoreFolder } from "./taskFolders.js";
+import { clearRunFolder, keepLeftFiles, removeTaskFolders, restoreFolder } from "./taskFolders.js";
 
 const COPY = "0123456789abcdef0123456789abcdef01234567";
 
@@ -86,21 +86,117 @@ describe("restoreFolder", () => {
     expect(git.createWorktree).not.toHaveBeenCalled();
   });
 
-  it("moves aside what git could not delete of the folder", async () => {
-    const repo = createRepo();
-    const git = createWorkspaceForTests();
-    const runFolder = createTempDir("task folders ");
-    const path = join(runFolder, "alpha-a1");
+  it("moves aside what is left of a folder that was removed, and says nothing", async () => {
+    const { repo, git, runFolder, path, kept, onKept } = lost();
     repo.git("branch", "b");
     repoAt(path).write("node_modules/tool.lock", "in use\n");
+    repoAt(path).write(".uriel-removed", "");
 
-    await restoreFolder(git, repo.dir, { path, branch: "b" });
+    await restoreFolder(git, repo.dir, { path, branch: "b" }, onKept);
 
     expect(repo.gitIn(path, "branch", "--show-current")).toBe("b");
     expect(existsSync(join(path, "node_modules"))).toBe(false);
     const aside = readdirSync(runFolder).filter((name) => name !== "alpha-a1");
     expect(aside).toEqual([expect.stringMatching(/^alpha-a1\.left-/)]);
     expect(existsSync(join(runFolder, aside[0]!, "node_modules", "tool.lock"))).toBe(true);
+    expect(kept).toEqual([]);
+  });
+});
+
+function lost() {
+  const repo = createRepo();
+  const git = createWorkspaceForTests();
+  const runFolder = createTempDir("task folders ");
+  const kept: string[] = [];
+  const onKept = (where: string) => kept.push(where);
+  return { repo, git, runFolder, path: join(runFolder, "alpha-a1"), kept, onKept };
+}
+
+describe("restoreFolder, when the folder lost its .git", () => {
+  it.each([
+    ["git still lists it", false],
+    ["somebody pruned git's list", true],
+  ])("makes the folder again and says where what was in it is (%s)", async (_, isPruned) => {
+    const { repo, git, path, kept, onKept } = lost();
+    await git.createWorktree(repo.dir, { path, branch: "b", baseRef: "main" });
+    repoAt(path).write("draft.txt", "not committed\n");
+    rmSync(join(path, ".git"));
+    if (isPruned) repo.git("worktree", "prune");
+
+    await restoreFolder(git, repo.dir, { path, branch: "b" }, onKept);
+
+    expect(repo.gitIn(path, "status", "--porcelain")).toBe("");
+    expect(kept).toEqual([expect.stringMatching(/alpha-a1\.kept-[0-9a-f]{8}$/)]);
+    expect(repoAt(kept[0]!).read("draft.txt")).toBe("not committed\n");
+  });
+
+  it("makes it again when nothing is in it any more", async () => {
+    const { repo, git, runFolder, path, kept, onKept } = lost();
+    await git.createWorktree(repo.dir, { path, branch: "b", baseRef: "main" });
+    for (const name of readdirSync(path)) rmSync(join(path, name));
+
+    await restoreFolder(git, repo.dir, { path, branch: "b" }, onKept);
+
+    expect(repo.gitIn(path, "status", "--porcelain")).toBe("");
+    expect(readdirSync(runFolder)).toEqual(["alpha-a1"]);
+    expect(kept).toEqual([]);
+  });
+});
+
+describe("clearRunFolder", () => {
+  function rigged() {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    const worktreesDir = createTempDir("worktrees ");
+    const posts: string[] = [];
+    const logger = { warn: vi.fn() } as unknown as Logger;
+    const persistence = { postSystem: (_run: string, text: string) => posts.push(text) };
+    const deps = { git, worktreesDir, logger, persistence };
+    const folder = join(worktreesDir, "team-run");
+    return { repo, git, deps, folder, posts, clear: () => clearRunFolder(deps, "run", repo.dir) };
+  }
+
+  it("deletes what is left of removed folders, and nothing that may hold work", async () => {
+    const { repo, git, folder, clear, posts } = rigged();
+    const inRun = repoAt(folder);
+    for (const name of ["integration", "alpha-a1.left-0ab1c2d3"]) {
+      inRun.write(`${name}/node_modules/tool.lock`, "was in use\n");
+      inRun.write(`${name}/.uriel-removed`, "");
+    }
+    inRun.write("beta-b1.kept-0ab1c2d3/draft.txt", "in no copy\n");
+    inRun.write("cloned-c1/.git", "gitdir: C:/gone/.git/worktrees/cloned-c1\n");
+    inRun.write("notes.txt", "the owner's\n");
+    const listed = { path: join(folder, "delta-d1"), branch: "delta", baseRef: "main" };
+    await git.createWorktree(repo.dir, listed);
+    rmSync(join(listed.path, ".git"));
+
+    await clear();
+
+    expect(readdirSync(folder).sort()).toEqual([
+      "beta-b1.kept-0ab1c2d3",
+      "cloned-c1",
+      "delta-d1",
+      "notes.txt",
+    ]);
+    expect(posts).toEqual([expect.stringContaining(`${join(folder, "cloned-c1")} stays`)]);
+  });
+
+  it("keeps and names a folder with unsaved files that was dropped from git's list", async () => {
+    const { repo, git, deps, folder, clear, posts } = rigged();
+    const path = join(folder, "alpha-a1");
+    await git.createWorktree(repo.dir, { path, branch: "alpha", baseRef: "main" });
+    repoAt(path).write("draft.txt", "not committed\n");
+    rmSync(join(path, ".git"));
+    await removeTaskFolders(deps, "run", repo.dir, [path]);
+    repo.git("worktree", "prune");
+
+    await clear();
+
+    expect(repoAt(path).read("draft.txt")).toBe("not committed\n");
+    expect(posts).toEqual([
+      expect.stringContaining(`${path} was not removed`),
+      expect.stringContaining(`${path} stays`),
+    ]);
   });
 });
 

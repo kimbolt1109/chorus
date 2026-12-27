@@ -11,7 +11,7 @@ import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
 import { afterRestart } from "./interruptedTasks.js";
-import { restoreFolder } from "./taskFolders.js";
+import { lostGitNotice, restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
@@ -135,8 +135,10 @@ export class TeamRecovery {
     if (DONE_TASK_STATUSES.has(task.status) || task.activeThreadId === null) return;
     const worktree = this.deps.store.getThread(task.activeThreadId)?.worktree ?? null;
     if (worktree === null) return;
+    const onKept = (kept: string) =>
+      this.deps.persistence.postSystem(run.id, lostGitNotice(task, kept));
     try {
-      await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree));
+      await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree, onKept));
     } catch (error) {
       const { path } = worktree;
       this.deps.logger.warn("could not put a task folder back", { runId: run.id, path, error });

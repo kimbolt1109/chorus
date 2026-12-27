@@ -81,8 +81,7 @@ async function sampleRun(state) {
     for (const row of descendantsOf(rows, process.pid)) {
       if (typeof row.Name !== "string" || row.Name.toLowerCase() !== "claude.exe") continue;
       const commandLine = typeof row.CommandLine === "string" ? row.CommandLine : "";
-      if (commandLine.includes("--setting-sources project,local"))
-        state.leanPids.add(row.ProcessId);
+      if (commandLine.includes("--strict-mcp-config")) state.leanPids.add(row.ProcessId);
       else state.fullPids.add(row.ProcessId);
     }
   } catch {

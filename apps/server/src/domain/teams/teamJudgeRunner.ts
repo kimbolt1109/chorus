@@ -1,9 +1,9 @@
 import {
+  agentsWithMode,
   buildJudgePrompt,
   eligibleWinners,
   JudgeBlockSchema,
   pickAssignee,
-  profileHeadroom,
   seededOrder,
   workerPreferences,
   type JudgeBlock,
@@ -311,11 +311,10 @@ export class TeamJudgeRunner {
       this.deps.providers.listEntries(),
       this.deps.getGlobalActiveSessions(),
       run.options.usageCutoffPercent,
+      project.defaultMode,
     );
-    const assignee =
-      profileHeadroom(preferred.profileId, routing, preferred.model) === "available"
-        ? preferred
-        : pickAssignee(workerPreferences(run.options.routing, task.planned), routing);
+    const prefs = workerPreferences(run.options.routing, task.planned, preferred);
+    const assignee = pickAssignee(agentsWithMode(prefs, routing.workerMode, routing), routing);
 
     if (assignee === null) {
       this.deps.pool.escalateTask(
