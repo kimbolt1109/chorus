@@ -1,4 +1,10 @@
 import type { ModelRef } from "../provider/models.js";
+import {
+  isLongChange,
+  renderChangedFiles,
+  sizeOfChange,
+  type ChangedFiles,
+} from "./changedFiles.js";
 import { shortenCheck, type CheckOutput } from "./checkExcerpt.js";
 import { renderGoal } from "./goalSection.js";
 import {
@@ -228,6 +234,10 @@ export interface ReviewerPromptInput {
   baseRef: string;
   round: number;
   previousIssues: ReviewIssue[];
+  /** The files of the whole change, from git; omitted when git could not tell. */
+  changed?: ChangedFiles | null;
+  /** What changed since the commit the last round judged; omitted when nothing did. */
+  sinceLastRound?: { commit: string; changed: ChangedFiles } | null;
   checkOutput: CheckOutput | null;
   /** The same check on the commit the task branched from; omitted when it was not taken. */
   baseCheck?: CheckOutput | null;
@@ -263,6 +273,21 @@ function reviewerSteps(baseRef: string, passScore: number): string[] {
   ];
 }
 
+function renderChange(input: ReviewerPromptInput): string | null {
+  const { changed, baseRef } = input;
+  if (changed === null || changed === undefined) return null;
+  const long = isLongChange(changed)
+    ? `\nThe whole diff is long, so read it file by file: \`git diff ${baseRef} -- <path>\`.`
+    : "";
+  return `Files changed, from git (${sizeOfChange(changed)}):\n${safeUserText(renderChangedFiles(changed))}${long}`;
+}
+
+function renderSinceLastRound({ sinceLastRound }: ReviewerPromptInput): string | null {
+  if (sinceLastRound === null || sinceLastRound === undefined) return null;
+  const { commit, changed } = sinceLastRound;
+  return `The last round judged commit ${commit}. \`git diff ${commit}\` shows what changed since (${sizeOfChange(changed)}):\n${safeUserText(renderChangedFiles(changed))}\nRead that first, then judge the whole change: the fix can have broken something else, and the last round can have missed something.`;
+}
+
 function renderPreviousIssues(round: number, previousIssues: ReviewIssue[]): string | null {
   if (round <= 1 || previousIssues.length === 0) return null;
   return `This is review round ${round}. The worker was asked to fix these issues from the earlier round:\n${renderIssues(previousIssues)}\n\nFor each one, say in your summary whether it is fixed. An issue that is still open must appear again in "issues" with its severity.`;
@@ -275,9 +300,11 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
     renderGoal(input.goal, "reviewer"),
     renderTask(input.task),
     `What the worker reports (unverified, check it against the code):\n${renderResult(input.result)}`,
+    renderChange(input),
     input.checkOutput === null ? null : renderCheckOutput(input.checkOutput),
     renderBaseCheck(input),
     renderPreviousIssues(input.round, input.previousIssues),
+    renderSinceLastRound(input),
     `How to review:\n${renderNumbered(reviewerSteps(input.baseRef, input.passScore))}`,
     introduceBlockFormat("chorus-verdict"),
     renderBlockFormat("chorus-verdict", VERDICT_EXAMPLE),

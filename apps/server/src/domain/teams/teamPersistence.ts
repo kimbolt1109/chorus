@@ -293,6 +293,7 @@ export class TeamPersistence {
       attempts: 0,
       restarts,
       reviewedCommit: undefined,
+      changed: undefined,
       freshRetry: undefined,
       unmergeable: undefined,
       reviewGap: undefined,

@@ -174,6 +174,8 @@ export const ReviewVerdictSchema = VerdictBlockSchema.extend({
   threadId: z.string().min(1),
   /** Historical verdicts can have used a fallback on the worker's provider. */
   independent: z.boolean(),
+  /** The commit it judged; absent when none was noted, or when nothing had changed. */
+  commit: z.string().optional(),
   at: z.string(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;

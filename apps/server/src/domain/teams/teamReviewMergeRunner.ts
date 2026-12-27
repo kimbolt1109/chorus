@@ -23,6 +23,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { reviewScope } from "./changeLists.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
 import {
@@ -236,6 +237,16 @@ export class TeamReviewMergeRunner {
       ) {
         return;
       }
+      const deps = { git: this.deps.git, logger: this.logger };
+      const { changed, sinceLastRound } =
+        reviewWorktree === null
+          ? { changed: null, sinceLastRound: null }
+          : await reviewScope(deps, task, reviewWorktree, action.round);
+      const sealed = this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        changed: changed ?? undefined,
+      }));
+      if (signal.aborted) return;
 
       const errors: string[] = [];
       await Promise.all(
@@ -277,6 +288,8 @@ export class TeamReviewMergeRunner {
                 baseRef,
                 round: action.round,
                 previousIssues,
+                changed,
+                sinceLastRound,
                 checkOutput: check,
                 baseCheck: base,
                 alreadyFailing,
@@ -300,6 +313,7 @@ export class TeamReviewMergeRunner {
               reviewer: reviewer.ref,
               threadId: thread.id,
               independent: reviewer.independent,
+              commit: sealed?.reviewedCommit,
               at: this.deps.persistence.clock(),
               ...outcome.value,
             };
