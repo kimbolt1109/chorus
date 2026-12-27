@@ -129,6 +129,10 @@ export async function startQuotaRun(scripted: QuotaRun) {
       service.notifyQuotaUpdated();
     },
     readQuotas: () => service.notifyQuotaUpdated(),
+    /** Time that goes by during a turn. */
+    workFor: (hours: number) => {
+      ahead += hours * HOUR;
+    },
     /** Uriel stops and starts again; nothing is known of the quotas until they are read. */
     restart: async () => {
       await service.shutdown();

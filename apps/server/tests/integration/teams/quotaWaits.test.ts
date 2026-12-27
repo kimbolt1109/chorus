@@ -493,6 +493,31 @@ describe("a pipeline stage that runs into its limit", { timeout: WAIT_MS }, () =
   });
 });
 
+describe("a long task that runs into its limit again and again", { timeout: WAIT_MS }, () => {
+  it("waits each time as long as it works in between", async () => {
+    let turns = 0;
+    const run = await startQuotaRun({
+      worker: (turn, limit) => {
+        turns += 1;
+        write(turn, "alpha.txt", `${turns}\n`);
+        if (turns <= 5) run.workFor(1);
+        return turns <= 5 ? limit(2) : result();
+      },
+    });
+    for (let waits = 1; waits <= 5; waits += 1) {
+      const isWaiting = (task: TeamTask) =>
+        task.parked !== undefined || task.status === "escalated";
+      expect(await run.until((task) => turns === waits && isWaiting(task))).toMatchObject({
+        status: "ready",
+        parkCount: 1,
+      });
+      run.pass(2.1);
+    }
+    await run.settle();
+    expect(turns).toBe(6);
+  });
+});
+
 describe("what the owner can do with a task that waits", { timeout: WAIT_MS }, () => {
   it("has the account used although the run's own cutoff is reached", async () => {
     const run = await startQuotaRun({ used: { "claude-main": [92, 30] } });
