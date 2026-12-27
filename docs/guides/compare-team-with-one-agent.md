@@ -16,7 +16,9 @@ Take 20 or more real tasks that you have already solved in Git. For each one you
 - **hidden check**: a command that fails on the base and passes on the reference, such as the tests you
   wrote with the solution. List its files under `hiddenFiles` and they are taken from the reference.
   Files of your own go into `hidden/<task id>/` in the experiment folder, laid out as in the project.
-- **project check** (optional): the command both sides may run, such as `npm test`.
+- **setup** (optional): run in each side's copy and again before grading, such as `npm ci`.
+- **project check** (optional): the command both sides may run. The agents of a team work in fresh Git
+  worktrees without the setup, so it must install what it needs, as in `npm ci && npm test`.
 
 Write all tasks before the first run. Do not add or drop one because of who solved it. Choose tasks one
 agent solves about half of the time: where both sides always win or always lose, you learn nothing.
@@ -68,7 +70,7 @@ Make a folder outside every project and put this `plan.json` in it:
       "reference": "9be07d3",
       "goal": "fetchWithRetry must not retry a 404. It returns the response at once.",
       "setup": "npm ci",
-      "projectCheck": "npm test",
+      "projectCheck": "npm ci && npm test",
       "hiddenCheck": "npx vitest run src/retry.test.ts",
       "hiddenFiles": ["src/retry.test.ts"]
     }

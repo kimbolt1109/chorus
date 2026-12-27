@@ -88,6 +88,7 @@ beforeEach(() => {
   repo = createRepo();
   for (const task of TASKS) repo.write(`src/${task}.mjs`, "export default () => 0;\n");
   repo.write("probe.mjs", PROBE(evidenceFile()));
+  repo.write("check.mjs", 'import { statSync } from "node:fs";\nstatSync("installed");\n');
   base = repo.commit("base");
   repo.write("src/add.mjs", "export default (a, b) => a + b;\n");
   repo.write("src/subtract.mjs", "export default (a, b) => a - b;\n");
@@ -257,6 +258,17 @@ describe.skipIf(!existsSync(SERVER_ENTRY))("comparing a team with one agent", ()
     expect((await compare("prepare", folder)).output).toContain(
       "add: on the reference commit: The hidden check failed",
     );
+  });
+
+  it("refuses a project check that needs the setup, which a team's worktrees do not have", async () => {
+    writePlan(
+      {},
+      { setup: "node -e \"fs.writeFileSync('installed', '')\"", projectCheck: "node check.mjs" },
+    );
+    const { status, output } = await compare("prepare", folder);
+    expect(status).toBe(1);
+    expect(output).toContain("add: on a fresh checkout of the reference commit");
+    expect(output).toContain("must install what it needs");
   });
 
   it("starts no agent before the owner agrees to what a run costs", async () => {
