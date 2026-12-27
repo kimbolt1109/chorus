@@ -117,6 +117,24 @@ describe("question dock", () => {
     for (const line of lines) expect(visibleWidth(line)).toBe(80);
   });
 
+  it("marks what was chosen, and only the typed words where there can be one answer", () => {
+    const answers = { q1: { picks: ["Postgres"], typed: "" } };
+    const shown = (draft: string) =>
+      renderQuestionDock(question, options({ answers, draft })).map(stripAnsi).join("\n");
+    expect(shown("")).toContain("2) ● Postgres");
+    expect(shown("DuckDB")).toContain("2) ○ Postgres");
+  });
+
+  it("says that a message in the prompt is not the answer, and which keys there are", () => {
+    const text = renderQuestionDock(question, options({ draft: "Also this", isDraftMessage: true }))
+      .map(stripAnsi)
+      .join("\n");
+    expect(text).toContain("Your message is not the answer");
+    expect(text).not.toContain("answer: Also this");
+    expect(text).toContain("[tab] answer first");
+    expect(text).toContain("[enter] send the message");
+  });
+
   it("says next when more questions follow", () => {
     const two: RequestState = {
       ...question,

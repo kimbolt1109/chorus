@@ -34,6 +34,7 @@ import {
   createTextInput,
   deleteForward,
   insertText,
+  isBlank,
   killToLineEnd,
   killToLineStart,
   moveDown,
@@ -228,8 +229,15 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     if (nextRequest !== requestId) {
       requestId = nextRequest;
       requestSeenAt = now();
-      state = { ...state, dockIndex: 0 };
+      state = { ...state, dockIndex: 0, questionIndex: 0, answers: {} };
+      actions.questions.returnMessage();
     }
+    // Words begun before the question could be read are a message, for as long as any are left.
+    const isDraftMessage =
+      requestId !== null &&
+      !isBlank(state.draft) &&
+      (state.isDraftMessage || now() - requestSeenAt < REQUEST_GRACE_MS);
+    if (isDraftMessage !== state.isDraftMessage) state = { ...state, isDraftMessage };
     for (const listener of [...listeners]) listener();
   }
 
@@ -240,6 +248,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
 
   deps.onServerLost?.((reason) => {
     client.close();
+    actions.questions.returnMessage();
     const hasDraft = state.draft.text.trim() !== "" || state.attachments.length > 0;
     set((previous) => ({ ...previous, toast: null, modal: serverLostNotice(reason, hasDraft) }));
   });
@@ -1129,44 +1138,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       return;
     }
 
-    if (typeof action === "object" && action.kind === "digit") {
-      const question = request.request.questions[state.questionIndex];
-      const choice = question?.choices[action.value - 1];
-      if (question === undefined || choice === undefined) return;
-      const existing = state.answers[question.id];
-      const next = question.multiSelect
-        ? [
-            ...(existing === undefined
-              ? []
-              : existing.split(", ").filter((item) => item !== choice)),
-            choice,
-          ].join(", ")
-        : choice;
-      set((previous) => ({
-        ...previous,
-        answers: { ...previous.answers, [question.id]: next },
-        draft: setText(previous.draft, question.multiSelect ? "" : next),
-      }));
-      return;
-    }
-    if (action === "submit") {
-      await actions.submitQuestionAnswer();
-      return;
-    }
-    if (action === "skip") {
+    if (typeof action === "object") actions.questions.pick(action.value);
+    else if (action === "submit") await actions.questions.submit();
+    else if (action === "aside") actions.questions.setMessageAside();
+    else if (action === "next") actions.questions.move(1);
+    else if (action === "prev") actions.questions.move(-1);
+    else if (action === "skip") {
       await actions.decide(request, { type: "decline", note: "Skipped the question" });
-      return;
-    }
-    if (action === "next" || action === "prev") {
-      const count = request.request.questions.length;
-      set((previous) => ({
-        ...previous,
-        questionIndex: Math.max(
-          0,
-          Math.min(count - 1, previous.questionIndex + (action === "next" ? 1 : -1)),
-        ),
-        draft: clearDraft(previous.draft),
-      }));
     }
   }
 

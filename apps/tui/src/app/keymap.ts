@@ -33,6 +33,8 @@ export type DockAction =
   | "decline"
   | "submit"
   | "skip"
+  /** Puts the message in the prompt aside, to answer a question. */
+  | "aside"
   | "next"
   | "prev"
   | { readonly kind: "digit"; readonly value: number };
@@ -88,6 +90,10 @@ export interface KeyContext {
   readonly draftEmpty: boolean;
   /** True while the prompt holds words the owner is writing, so letters must stay letters. */
   readonly typing?: boolean;
+  /** True while those words were there before the question that waits. */
+  readonly isDraftMessage?: boolean;
+  /** How many parts the waiting question has; Tab goes between them. */
+  readonly questionParts?: number;
 }
 
 function name(key: KeyStroke): string {
@@ -197,8 +203,6 @@ function dockKey(key: KeyStroke, kind: "approval" | "question"): Command | null 
     case "return":
     case "enter":
       return { kind: "dock", action: "submit" };
-    case "tab":
-      return { kind: "dock", action: key.shift === true ? "prev" : "next" };
     default:
       break;
   }
@@ -285,6 +289,15 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
     }
   }
 
+  const typing = context.typing === true;
+  const isMessage = typing && context.isDraftMessage === true;
+  const isAnswering = context.dockKind === "question" && context.focus === "composer";
+  if (keyName === "tab" && isAnswering && !context.screen) {
+    if (isMessage) return { kind: "dock", action: "aside" };
+    if ((context.questionParts ?? 1) > 1) {
+      return { kind: "dock", action: key.shift === true ? "prev" : "next" };
+    }
+  }
   if (keyName === "tab") return { kind: "focus", delta: key.shift === true ? -1 : 1 };
   if (keyName === "f1") return { kind: "toggleHelp" };
   // `?` opens help wherever it cannot be typed as text.
@@ -307,9 +320,14 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
 
   // A waiting request owns its keys wherever focus sits: the answer is what the thread needs.
   // Words being typed are the exception: an "a" inside a sentence must never grant a permission.
-  const typing = context.typing === true;
   const typedDigit = typing && context.dockKind === "question" && /^[0-9]$/.test(keyName);
-  if (context.dockKind !== null && !(typing && context.dockKind === "approval") && !typedDigit) {
+  const sendsMessage = isMessage && (keyName === "return" || keyName === "enter");
+  if (
+    context.dockKind !== null &&
+    !(typing && context.dockKind === "approval") &&
+    !typedDigit &&
+    !sendsMessage
+  ) {
     const dock = dockKey(key, context.dockKind);
     if (dock !== null) return dock;
   }

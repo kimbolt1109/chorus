@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+
+import { heldAnswer, openWorkbench, questionAsked, type FakeServer } from "./workbench.fixtures.js";
+
+/** An open thread whose agent asks these parts, read by the owner unless told otherwise. */
+async function openThread(server: FakeServer = {}) {
+  const app = await openWorkbench(server);
+  await app.workbench.actions.openThread("t1");
+  return {
+    ...app,
+    /** Shows the question, and lets the owner read it. */
+    question: (
+      ...parts: Parameters<typeof questionAsked> extends [string, ...infer P] ? P : never
+    ) => {
+      app.ask(questionAsked("q1", ...parts));
+      app.clock.now += 5_000;
+    },
+    draft: () => app.workbench.state().draft.text,
+    decisions: () => app.sent("threads.respond").map(({ decision }) => decision),
+    sentTexts: () => app.sent("threads.send").map(({ text }) => text),
+  };
+}
+
+const answers = (given: Record<string, string>) => ({ type: "answers", answers: given });
+
+describe("a message that was being written when a question came", () => {
+  it("is sent as a message by Enter, and leaves the question open", async () => {
+    const app = await openThread();
+    await app.type("Also fix the footer");
+    app.question({ id: "env" });
+    await app.type(" in 2 places");
+    expect(app.screen()).toContain("Your message is not the answer");
+    await app.press("return");
+    expect(app.decisions()).toEqual([]);
+    expect(app.sentTexts()).toEqual(["Also fix the footer in 2 places"]);
+
+    await app.type("staging");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "staging" })]);
+  });
+
+  it("is still a message when the first word came as the question did", async () => {
+    const app = await openThread();
+    app.ask(questionAsked("q1", { id: "env" }));
+    app.clock.now += 100;
+    await app.type("Also");
+    app.clock.now += 5_000;
+    await app.type(" this");
+    await app.press("return");
+    expect(app.decisions()).toEqual([]);
+    expect(app.sentTexts()).toEqual(["Also this"]);
+  });
+
+  it("waits while the owner answers after Tab, and is back once the question is closed", async () => {
+    const app = await openThread();
+    await app.type("Also fix the footer");
+    await app.workbench.actions.uploadAttachment("notes.txt");
+    app.question({ id: "env" });
+    await app.press("tab");
+    expect(app.draft()).toBe("");
+    expect(app.screen()).toContain("Your message waits");
+    await app.type("staging");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "staging" })]);
+    app.ask();
+    expect(app.draft()).toBe("Also fix the footer");
+    expect(app.workbench.state().attachments).toHaveLength(1);
+    await app.press("return");
+    expect(app.sentTexts()).toEqual(["Also fix the footer"]);
+  });
+
+  it("survives a skipped question and a decided approval", async () => {
+    const app = await openThread();
+    await app.type("Also this");
+    app.question({ id: "env" });
+    await app.press("escape");
+    expect(app.decisions()).toMatchObject([{ type: "decline" }]);
+    expect(app.draft()).toBe("Also this");
+
+    const { request, ...rest } = questionAsked("a1", { id: "x" });
+    app.ask({
+      ...rest,
+      request: {
+        kind: "approval",
+        id: "a1",
+        subject: "command",
+        title: "Run it",
+        detail: "",
+        options: [{ id: "once", label: "Allow", kind: "allow_once" }],
+        openedAt: request.openedAt,
+      },
+    });
+    app.clock.now += 5_000;
+    app.workbench.actions.toast("info", "");
+    await app.press("tab");
+    await app.type("y");
+    expect(app.decisions().at(-1)).toEqual({ type: "option", optionId: "once" });
+    expect(app.draft()).toBe("Also this");
+  });
+});
+
+describe("choosing with the number keys", () => {
+  const several = { id: "env", multiSelect: true, choices: ["prod", "test", "dev"] };
+
+  it("sends every choice that is marked, and a second press takes one away", async () => {
+    const app = await openThread();
+    app.question(several);
+    for (const digit of ["1", "3", "2", "1"]) await app.type(digit);
+    expect(app.draft()).toBe("");
+    expect(app.screen()).toMatch(/1\) ○ prod[\s\S]*2\) ● test[\s\S]*3\) ● dev/);
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "dev, test" })]);
+  });
+
+  it("adds what is typed to the choices", async () => {
+    const app = await openThread();
+    app.question(several);
+    await app.type("1");
+    await app.type("my laptop 2");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "prod, my laptop 2" })]);
+  });
+
+  it("keeps the last choice where only one can be chosen, and typed words replace it", async () => {
+    const app = await openThread();
+    app.question({ id: "env" }, { id: "branch" });
+    await app.type("1");
+    await app.type("2");
+    await app.press("return");
+    await app.type("1");
+    await app.type("main");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "test", branch: "main" })]);
+  });
+
+  it("types a number that is no choice, and takes no other answer where none is allowed", async () => {
+    const app = await openThread();
+    app.question({ id: "count", choices: [] }, { id: "env", allowFreeText: false });
+    await app.type("5");
+    await app.press("return");
+    await app.type("staging");
+    await app.press("return");
+    expect(app.toastText()).toBe("Press the number of a choice. No other answer is taken here.");
+    expect(app.draft()).toBe("staging");
+    expect(app.decisions()).toEqual([]);
+    await app.press("u", { ctrl: true });
+    await app.type("Prod");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ count: "5", env: "prod" })]);
+  });
+});
+
+describe("a question with several parts", () => {
+  it("keeps what is typed for a part when the owner looks at another", async () => {
+    const app = await openThread();
+    app.question({ id: "env" }, { id: "branch" });
+    await app.type("staging");
+    await app.press("tab");
+    expect(app.draft()).toBe("");
+    expect(app.screen()).toContain("Which branch?");
+    await app.type("main");
+    await app.press("tab", { shift: true });
+    expect(app.draft()).toBe("staging");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "staging", branch: "main" })]);
+  });
+
+  it("goes to the part that has no answer yet before it is sent", async () => {
+    const app = await openThread();
+    app.question({ id: "env" }, { id: "branch" });
+    await app.press("tab");
+    await app.type("main");
+    await app.press("return");
+    expect(app.decisions()).toEqual([]);
+    expect(app.screen()).toContain("Which env?");
+    await app.type("2");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "test", branch: "main" })]);
+  });
+});
+
+describe("an answer the server refuses", () => {
+  it("is there again, with what was typed since, and is not sent twice at once", async () => {
+    const reply = heldAnswer<object>();
+    const app = await openThread({
+      answer: (method) => (method === "threads.respond" ? reply.promise : undefined),
+    });
+    app.question({ id: "env", multiSelect: true });
+    await app.type("1");
+    await app.type("staging");
+    const sending = app.tap("return");
+    await app.settle();
+    expect(app.draft()).toBe("");
+    await app.press("return");
+    await app.type("too");
+    reply.refuse("Not connected");
+    await sending;
+    expect(app.decisions()).toHaveLength(1);
+    expect(app.toastText()).toBe("Not connected");
+    expect(app.draft()).toBe("staging\n\ntoo");
+    expect(app.screen()).toContain("1) ● prod");
+  });
+
+  it("does not close the next question with the answer to the one before", async () => {
+    const app = await openThread();
+    app.question({ id: "env" }, { id: "branch" });
+    await app.type("2");
+    await app.press("return");
+    app.ask(questionAsked("q2", { id: "env" }));
+    app.clock.now += 5_000;
+    expect(app.screen()).toContain("Which env?");
+    await app.press("return");
+    expect(app.decisions()).toEqual([]);
+    expect(app.toastText()).toBe("Press a number or type an answer first.");
+  });
+});

@@ -414,6 +414,8 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
           questionIndex: state.questionIndex,
           optionIndex: state.dockIndex,
           draft: state.draft.text,
+          isDraftMessage: state.isDraftMessage,
+          isMessageAside: state.isMessageAside,
           now: options.now,
         });
   // The choices are at the foot of the card, so a short screen drops rows from its middle.

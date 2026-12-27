@@ -18,7 +18,6 @@ import {
 import type { UrielClient } from "@/client/urielClient.js";
 import { attachTui } from "@/terminalAttach.js";
 import { deriveConnectorList } from "@/ui/projections.js";
-import { submitDraft } from "@/ui/textInput.js";
 import { keptWorktreeNotice } from "./deleteThread.js";
 import type { KeyStroke } from "./keymap.js";
 import {
@@ -31,6 +30,7 @@ import {
   type LaunchMode,
 } from "./launch.js";
 import { countImages, createPromptDraft, type OutgoingMessage } from "./promptDraft.js";
+import { createQuestions, type Questions } from "./questions.js";
 import {
   createAppState,
   latestRun,
@@ -90,8 +90,9 @@ export interface Actions {
   refreshShell(): Promise<void>;
   send(delivery: "queue" | "steer" | "interrupt"): Promise<void>;
   interrupt(): Promise<void>;
-  decide(request: RequestState, decision: RequestDecision): Promise<void>;
-  submitQuestionAnswer(): Promise<void>;
+  /** Answers a request once. False when this decision was not taken; a refusal is shown. */
+  decide(request: RequestState, decision: RequestDecision): Promise<boolean>;
+  readonly questions: Questions;
   /** Makes a thread and opens it. What stands in the prompt goes along as its first message. */
   createThread(options: NewThread): Promise<Thread | null>;
   forkThread(): Promise<void>;
@@ -190,6 +191,9 @@ export function createActions(deps: ActionDeps): Actions {
   const get = deps.getState;
   const set = deps.setState;
   const prompt = createPromptDraft(get, set);
+  const questions = createQuestions({ get, set, prompt, decide, notify });
+  /** Requests whose decision is on its way or was taken: a second key must not decide again. */
+  const decided = new Set<string>();
 
   function notify(kind: "info" | "success" | "danger", text: string): void {
     set((previous) => toast(previous, kind, text, now()));
@@ -301,8 +305,6 @@ export function createActions(deps: ActionDeps): Actions {
       loadingOlder: false,
       liveOutput: {},
       scrollFromBottom: 0,
-      answers: {},
-      questionIndex: 0,
     }));
     watchThread(threadId);
   }
@@ -548,54 +550,18 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  async function decide(request: RequestState, decision: RequestDecision): Promise<void> {
-    const threadId = request.threadId;
+  async function decide(request: RequestState, decision: RequestDecision): Promise<boolean> {
+    const requestId = request.request.id;
+    if (decided.has(requestId)) return false;
+    decided.add(requestId);
     try {
-      await client.request("threads.respond", {
-        threadId,
-        requestId: request.request.id,
-        decision,
-      });
-      set((previous) => ({
-        ...previous,
-        answers: {},
-        questionIndex: 0,
-        draft: submitDraft(previous.draft).input,
-      }));
+      await client.request("threads.respond", { threadId: request.threadId, requestId, decision });
+      return true;
     } catch (error) {
+      decided.delete(requestId);
       notify("danger", error instanceof Error ? error.message : String(error));
+      return false;
     }
-  }
-
-  async function submitQuestionAnswer(): Promise<void> {
-    const request = openRequest(get());
-    if (request === null || request.request.kind !== "question") return;
-    const body = request.request;
-    const question = body.questions[get().questionIndex];
-    if (question === undefined) return;
-    const state = get();
-    const typed = state.draft.text.trim();
-    let answer = typed;
-    if (/^\d+$/.test(typed)) {
-      const choice = question.choices[Number(typed) - 1];
-      if (choice !== undefined) answer = choice;
-    }
-    if (answer === "") {
-      notify("info", "Type an answer, or a choice number, before pressing Enter.");
-      return;
-    }
-    const answers = { ...state.answers, [question.id]: answer };
-    const isLast = state.questionIndex >= body.questions.length - 1;
-    if (!isLast) {
-      set((previous) => ({
-        ...previous,
-        answers,
-        questionIndex: previous.questionIndex + 1,
-        draft: { ...previous.draft, text: "", cursor: 0 },
-      }));
-      return;
-    }
-    await decide(request, { type: "answers", answers });
   }
 
   /** Makes a thread and opens it. Null when the server refuses, which is shown. */
@@ -870,7 +836,7 @@ export function createActions(deps: ActionDeps): Actions {
     send,
     interrupt,
     decide,
-    submitQuestionAnswer,
+    questions,
     createThread,
     forkThread,
     setMode,
@@ -916,11 +882,11 @@ export function keyContext(state: AppState): {
   busy: boolean;
   draftEmpty: boolean;
   typing: boolean;
+  isDraftMessage: boolean;
+  questionParts: number;
 } {
   const request = openRequest(state);
   const draft = state.draft.text.trim();
-  // A picked choice is copied into the draft; that is an answer, not a sentence being written.
-  const isAnswer = Object.values(state.answers).includes(draft);
   return {
     modal: state.modal,
     dockKind:
@@ -929,7 +895,9 @@ export function keyContext(state: AppState): {
     screen: state.screen !== "thread",
     busy: state.thread?.thread.status === "running" || state.thread?.thread.status === "starting",
     draftEmpty: draft === "",
-    typing: state.focus === "composer" && draft !== "" && !isAnswer,
+    typing: state.focus === "composer" && draft !== "",
+    isDraftMessage: state.isDraftMessage,
+    questionParts: request?.request.kind === "question" ? request.request.questions.length : 0,
   };
 }
 

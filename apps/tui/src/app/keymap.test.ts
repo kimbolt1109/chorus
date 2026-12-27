@@ -166,6 +166,22 @@ describe("keymap", () => {
     expect(resolveKey({ name: "return" }, writing)).toEqual({ kind: "dock", action: "submit" });
   });
 
+  it("sends a message that was there before the question, or puts it aside with Tab", () => {
+    const writing = context({ dockKind: "question", typing: true, isDraftMessage: true });
+    expect(resolveKey({ name: "return" }, writing)).toEqual({ kind: "send", delivery: "queue" });
+    expect(resolveKey({ name: "tab" }, writing)).toEqual({ kind: "dock", action: "aside" });
+  });
+
+  it("goes between the parts of a question with Tab, and to the conversation when there is one", () => {
+    const parts = (questionParts: number) => context({ dockKind: "question", questionParts });
+    expect(resolveKey({ name: "tab" }, parts(2))).toEqual({ kind: "dock", action: "next" });
+    expect(resolveKey({ name: "tab", shift: true }, parts(2))).toEqual({
+      kind: "dock",
+      action: "prev",
+    });
+    expect(resolveKey({ name: "tab" }, parts(1))).toEqual({ kind: "focus", delta: 1 });
+  });
+
   it("chooses an approval option with the arrows and confirms with Enter", () => {
     const dock = context({ dockKind: "approval", draftEmpty: true });
     expect(resolveKey({ name: "right" }, dock)).toEqual({ kind: "dock", action: "next" });

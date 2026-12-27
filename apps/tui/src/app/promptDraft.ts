@@ -23,6 +23,8 @@ export interface OutgoingMessage {
 export interface PromptDraft {
   /** Takes the message out of the prompt. Null when nothing is written and no file attached. */
   take(): OutgoingMessage | null;
+  /** Takes only the words, for an answer that cannot carry files. */
+  takeText(): OutgoingMessage | null;
 }
 
 /** How many images are already attached; image placeholders are numbered positionally. */
@@ -93,8 +95,8 @@ export function createPromptDraft(
     }));
   }
 
-  function take(): OutgoingMessage | null {
-    const { draft, pastes, attachments } = get();
+  function takeWith(attachments: readonly Attachment[]): OutgoingMessage | null {
+    const { draft, pastes } = get();
     const text = expandPastes(draft.text, pastes).trim();
     if (text === "" && attachments.length === 0) return null;
     const written: Written = { text: draft.text.trim(), pastes, attachments };
@@ -104,10 +106,10 @@ export function createPromptDraft(
       ...previous,
       draft: submitDraft(previous.draft).input,
       pastes: [],
-      attachments: [],
+      attachments: attachments.length === 0 ? previous.attachments : [],
     }));
     return { text, attachments: [...attachments], putBack: () => putBack(order, written) };
   }
 
-  return { take };
+  return { take: () => takeWith(get().attachments), takeText: () => takeWith([]) };
 }
