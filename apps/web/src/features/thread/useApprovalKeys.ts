@@ -59,9 +59,11 @@ function useDecisionKey(key: string, decide: (() => void) | null, isReady: () =>
   const run = () => decide?.();
   const options = { enabled: decide !== null, when: isReady };
   useShortcut(key, run, { ...options, decides: true });
+  const isChord = canUseChordWhileTyping();
   useShortcut("Alt+" + key, run, {
     ...options,
-    global: canUseChordWhileTyping(),
+    global: isChord,
+    decides: !isChord,
     allowInModal: false,
   });
 }
