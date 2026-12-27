@@ -135,6 +135,15 @@ export interface PartAnswer {
   readonly pastes: readonly PasteEntry[];
 }
 
+/** A message as the server is given it. */
+export interface SentMessage {
+  /** Its own: the server takes a message only once under the same id. */
+  readonly id: string;
+  /** With the pasted text in place of its chips. */
+  readonly text: string;
+  readonly attachments: readonly Attachment[];
+}
+
 export interface AppState {
   readonly connection: ConnectionState;
   readonly serverUrl: string;
@@ -154,6 +163,8 @@ export interface AppState {
   readonly attachments: readonly Attachment[];
   /** Long pastes folded into placeholder chips in the draft. */
   readonly pastes: readonly PasteEntry[];
+  /** What was put back in the prompt after it was sent, until the prompt is sent or emptied. */
+  readonly returnedMessages: readonly SentMessage[];
   /** Rows scrolled away from the newest line; 0 follows the tail. */
   readonly scrollFromBottom: number;
   readonly modal: Modal | null;
@@ -210,6 +221,7 @@ export function createAppState(options: {
     draft: createTextInput(),
     attachments: [],
     pastes: [],
+    returnedMessages: [],
     scrollFromBottom: 0,
     modal: null,
     toast: null,

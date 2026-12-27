@@ -541,6 +541,7 @@ export function createActions(deps: ActionDeps): Actions {
         text: message.text,
         attachments: message.attachments,
         delivery,
+        clientMessageId: message.id,
       });
       set((previous) => ({ ...previous, scrollFromBottom: 0 }));
     } catch (error) {

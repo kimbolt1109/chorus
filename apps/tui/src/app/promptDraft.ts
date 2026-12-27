@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import type { Attachment } from "@chorus/core";
 
 import { expandPastes, imagePlaceholder, pastePlaceholder, type PasteEntry } from "@/ui/paste.js";
-import { submitDraft } from "@/ui/textInput.js";
-import type { AppState } from "./state.js";
+import { isBlank, submitDraft } from "@/ui/textInput.js";
+import type { AppState, SentMessage } from "./state.js";
 
 /** What stands in the prompt. The text names folded pastes and images by their chips. */
 interface Written {
@@ -12,9 +14,7 @@ interface Written {
 }
 
 /** A message on its way to the server, gone from the prompt. */
-export interface OutgoingMessage {
-  /** With the pasted text in place of its chips. */
-  readonly text: string;
+export interface OutgoingMessage extends SentMessage {
   readonly attachments: Attachment[];
   /** Puts it back in front of whatever was written since. */
   putBack(): void;
@@ -30,6 +30,22 @@ export interface PromptDraft {
 /** How many images are already attached; image placeholders are numbered positionally. */
 export function countImages(attachments: readonly Attachment[]): number {
   return attachments.filter((attachment) => attachment.kind === "image").length;
+}
+
+function isSame(message: SentMessage, text: string, attachments: readonly Attachment[]): boolean {
+  return (
+    message.text === text &&
+    message.attachments.length === attachments.length &&
+    message.attachments.every(({ id }, index) => id === attachments[index]?.id)
+  );
+}
+
+/** Once a message put back is erased, the same words typed again are another message. */
+export function forgetErased(state: AppState): AppState {
+  const { returnedMessages, draft, attachments } = state;
+  if (returnedMessages.length === 0 || !isBlank(draft)) return state;
+  const left = returnedMessages.filter(({ text }) => text === "" && attachments.length > 0);
+  return left.length === returnedMessages.length ? state : { ...state, returnedMessages: left };
 }
 
 /** Two drafts as one, with the chips of the second numbered on from the first. */
@@ -69,7 +85,8 @@ export function createPromptDraft(
     readonly shown: Written;
   } | null = null;
 
-  function putBack(order: number, written: Written, isMessage: boolean): void {
+  /** `known` are the messages that may stand in the prompt again. None for an answer. */
+  function putBack(order: number, written: Written, known: readonly SentMessage[]): void {
     const { draft, pastes, attachments } = get();
     // While the history is browsed, the sentence being written waits in the stash.
     const isBrowsing = draft.historyIndex !== null;
@@ -93,7 +110,8 @@ export function createPromptDraft(
       pastes: shown.pastes,
       attachments: shown.attachments,
       // A question that came meanwhile must not take a message for its answer.
-      isDraftMessage: previous.isDraftMessage || isMessage,
+      isDraftMessage: previous.isDraftMessage || known.length > 0,
+      returnedMessages: [...previous.returnedMessages, ...known],
     }));
   }
 
@@ -101,9 +119,12 @@ export function createPromptDraft(
     attachments: readonly Attachment[],
     isMessage: boolean,
   ): OutgoingMessage | null {
-    const { draft, pastes } = get();
+    const { draft, pastes, returnedMessages } = get();
     const text = expandPastes(draft.text, pastes).trim();
     if (text === "" && attachments.length === 0) return null;
+    // The server may have a message that was put back already, and must not run it twice.
+    const returned = returnedMessages.find((message) => isSame(message, text, attachments));
+    const id = returned?.id ?? randomUUID();
     const written: Written = { text: draft.text.trim(), pastes, attachments };
     taken += 1;
     const order = taken;
@@ -112,11 +133,15 @@ export function createPromptDraft(
       draft: submitDraft(previous.draft).input,
       pastes: [],
       attachments: attachments.length === 0 ? previous.attachments : [],
+      ...(isMessage ? { returnedMessages: [] } : {}),
     }));
+    const others = returnedMessages.filter((message) => message !== returned);
+    const known = isMessage ? [...others, { id, text, attachments }] : [];
     return {
+      id,
       text,
       attachments: [...attachments],
-      putBack: () => putBack(order, written, isMessage),
+      putBack: () => putBack(order, written, known),
     };
   }
 

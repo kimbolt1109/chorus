@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { heldAnswer, openWorkbench } from "./workbench.fixtures.js";
+import {
+  heldAnswer,
+  openWorkbench,
+  questionAsked,
+  type WorkbenchRig,
+} from "./workbench.fixtures.js";
 
 const TWELVE_LINES = Array.from({ length: 12 }, (_, index) => `row ${index + 1}`).join("\n");
 const CHIP = "[Pasted text #1 +12 lines]";
@@ -74,30 +79,31 @@ describe("a message for a new thread from the dialog", () => {
   });
 });
 
-describe("a message the server refuses", () => {
-  /** An open thread on a server that holds every message until the test answers. */
-  async function openThread() {
-    const answers: ReturnType<typeof heldAnswer<object>>[] = [];
-    const app = await openWorkbench({
-      answer: (method) => {
-        if (method !== "threads.send") return undefined;
-        const held = heldAnswer<object>();
-        answers.push(held);
-        return held.promise;
-      },
-    });
-    await app.workbench.actions.openThread("t1");
-    const enter = async () => {
-      void app.tap("return");
-      await app.settle();
-    };
-    const refuse = async (index: number) => {
-      answers[index]?.refuse("The database is locked");
-      await app.settle();
-    };
-    return { app, enter, refuse };
-  }
+/** An open thread on a server that holds every message until the test answers. */
+async function openThread() {
+  const answers: ReturnType<typeof heldAnswer<object>>[] = [];
+  const app = await openWorkbench({
+    answer: (method) => {
+      if (method !== "threads.send") return undefined;
+      const held = heldAnswer<object>();
+      answers.push(held);
+      return held.promise;
+    },
+  });
+  await app.workbench.actions.openThread("t1");
+  const enter = async () => {
+    void app.tap("return");
+    await app.settle();
+  };
+  const refuse = async (index: number) => {
+    answers[index]?.refuse("The database is locked");
+    await app.settle();
+  };
+  const sentIds = () => app.sent("threads.send").map(({ clientMessageId }) => clientMessageId);
+  return { app, enter, refuse, sentIds };
+}
 
+describe("a message the server refuses", () => {
   it("comes back in front of what was typed since, with the caret where it was", async () => {
     const { app, enter, refuse } = await openThread();
     await app.type("one");
@@ -158,5 +164,126 @@ describe("a message the server refuses", () => {
     expect(app.workbench.state().draft.text).toBe("one");
     await refuse(0);
     expect(app.workbench.state().draft.text).toBe("one\n\ntwo");
+  });
+});
+
+describe("the id a message is sent under", () => {
+  /** Sends the text, and has the server refuse it. */
+  async function refused(...texts: string[]) {
+    const opened = await openThread();
+    for (const text of texts) {
+      await opened.app.type(text);
+      await opened.enter();
+    }
+    for (const index of texts.keys()) await opened.refuse(index);
+    return opened;
+  }
+
+  it("is its own, also when the words are the same", async () => {
+    const { app, enter, sentIds } = await openThread();
+    for (let turn = 0; turn < 2; turn += 1) {
+      await app.type("continue");
+      await enter();
+    }
+    const [first, second] = sentIds();
+    expect(first).toMatch(/^\S{8,100}$/);
+    expect(second).toMatch(/^\S{8,100}$/);
+    expect(second).not.toBe(first);
+  });
+
+  it("stays when the message is sent again as it was", async () => {
+    const { app, enter, refuse, sentIds } = await refused("one");
+    await enter();
+    await refuse(1);
+    await app.type("!");
+    await app.press("backspace");
+    await enter();
+    const [first, second, third] = sentIds();
+    expect(first).toBeTypeOf("string");
+    expect([second, third]).toEqual([first, first]);
+  });
+
+  it("stays with its pastes and files", async () => {
+    const { app, enter, refuse, sentIds } = await openThread();
+    await app.type("look at ");
+    await app.workbench.handlePaste(TWELVE_LINES);
+    await app.workbench.actions.uploadAttachment("shot.png");
+    await enter();
+    await refuse(0);
+    await enter();
+    const [first, second] = app.sent("threads.send");
+    expect(second).toEqual(first);
+    expect(sentIds()[0]).toBeTypeOf("string");
+  });
+
+  it.each([
+    ["words were added", (app: WorkbenchRig) => app.type(" more")],
+    [
+      "a file was added",
+      async (app: WorkbenchRig) => {
+        await app.workbench.actions.uploadAttachment("notes.txt");
+      },
+    ],
+    [
+      "the prompt was emptied and the same words typed again",
+      async (app: WorkbenchRig) => {
+        await app.press("u", { ctrl: true });
+        await app.type("one");
+      },
+    ],
+  ])("is a new one when %s", async (_change, change) => {
+    const { app, enter, sentIds } = await refused("one");
+    await change(app);
+    await enter();
+    const [first, second] = sentIds();
+    expect(second).toBeTypeOf("string");
+    expect(second).not.toBe(first);
+  });
+
+  it("is a new one for a message that joined another one, or words typed since", async () => {
+    const two = await refused("one", "two");
+    await two.enter();
+    expect(two.app.sent("threads.send")[2]?.text).toBe("one\n\ntwo");
+    expect(new Set(two.sentIds()).size).toBe(3);
+
+    const { app, enter, refuse, sentIds } = await openThread();
+    await app.type("one");
+    await enter();
+    await app.type("since");
+    await refuse(0);
+    await enter();
+    expect(new Set(sentIds()).size).toBe(2);
+  });
+
+  it("is that of the one message left of several that were put back", async () => {
+    const { app, enter, sentIds } = await refused("one", "two");
+    while (app.workbench.state().draft.text !== "one") await app.press("backspace");
+    await enter();
+    const [first, , third] = sentIds();
+    expect(third).toBe(first);
+  });
+
+  it("is not used again once a message with it was taken", async () => {
+    const { app, enter, sentIds } = await refused("one");
+    await enter();
+    await app.type("one");
+    await enter();
+    const [first, second, third] = sentIds();
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  it("stays for a message that was put aside to answer a question", async () => {
+    const { app, enter, sentIds } = await refused("one");
+    app.ask(questionAsked("q1", { id: "env" }));
+    app.clock.now += 1_000;
+    await app.press("tab");
+    expect(app.workbench.state().draft.text).toBe("");
+    app.ask();
+    expect(app.workbench.state().draft.text).toBe("one");
+    await enter();
+    const [first, second] = sentIds();
+    expect(first).toBeTypeOf("string");
+    expect(second).toBe(first);
   });
 });
