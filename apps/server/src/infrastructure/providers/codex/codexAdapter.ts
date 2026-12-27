@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
 import { codexFailure, redactText } from "./codexFailure.js";
+import { mayHaveGuardHook } from "./codexFolders.js";
 import { LeanMcpServers } from "./codexLeanServers.js";
 import { codexCapabilities, permissionSettings } from "./codexOptions.js";
 import {
@@ -240,10 +241,11 @@ async function leanStart(
   options: OpenSessionOptions,
   leanServers: LeanMcpServers,
   binary: string,
-): Promise<{ userMcpNames: readonly string[] } | undefined> {
+): Promise<{ userMcpNames: readonly string[]; keepHooks: boolean } | undefined> {
   if (!profile.lean && options.lean !== true) return undefined;
   try {
-    return { userMcpNames: await leanServers.forSession(binary, options.cwd, options.signal) };
+    const userMcpNames = await leanServers.forSession(binary, options.cwd, options.signal);
+    return { userMcpNames, keepHooks: keepsHooks(profile, deps, options) };
   } catch (error) {
     if (profile.lean || options.signal?.aborted) throw error;
     deps.logger.warn(
@@ -252,6 +254,21 @@ async function leanStart(
     );
     return undefined;
   }
+}
+
+/**
+ * The owner's exec rules let a command run outside the sandbox, also in Plan mode, and Codex has no
+ * switch to leave them out. So the hooks that limit those rules stay, except where the owner chose
+ * to go without (a light thread, a lean profile) or the folder is not theirs alone.
+ */
+function keepsHooks(
+  profile: ProviderProfile,
+  deps: AdapterDeps,
+  options: OpenSessionOptions,
+): boolean {
+  if (profile.lean || options.keepUserSettings !== true) return false;
+  if (options.keepProjectServers === true || options.disableHooks === true) return false;
+  return mayHaveGuardHook(deps.env, options.cwd);
 }
 
 async function open(

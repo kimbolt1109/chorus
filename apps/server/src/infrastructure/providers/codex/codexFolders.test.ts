@@ -9,6 +9,7 @@ import {
   codexEnv,
   configurationKey,
   hasOnlyClaudeRules,
+  mayHaveGuardHook,
   projectFolders,
   readEnv,
 } from "./codexFolders.js";
@@ -83,6 +84,26 @@ describe("the folders Codex reads", () => {
     expect(new Set(keys).size).toBe(4);
     put(join(first, ".codex"), "config.toml", "[mcp_servers.one]\n");
     expect(configurationKey(env, first)).not.toBe(keys[0]);
+  });
+
+  it("finds a hook that can stop a tool in every file Codex takes hooks from", () => {
+    const guard = '{"hooks":{"PreToolUse":[{"hooks":[]}]}}';
+    const root = repository();
+    const inner = join(root, "app");
+    const home = createTempDir("chorus-codex-");
+    const env = { CODEX_HOME: home };
+    put(home, "hooks.json", '{"hooks":{"Stop":[{"hooks":[]}]}}');
+    put(home, "config.toml", "[features]\nhooks = true\n");
+    expect(mayHaveGuardHook(env, inner)).toBe(false);
+
+    put(join(root, ".codex"), "hooks.json", guard);
+    expect(mayHaveGuardHook(env, inner)).toBe(true);
+    expect(mayHaveGuardHook(env, repository())).toBe(false);
+    put(home, "config.toml", "[[hooks.PreToolUse]]\n");
+    expect(mayHaveGuardHook(env, repository())).toBe(true);
+    put(home, "config.toml");
+    put(home, "hooks.json", guard);
+    expect(mayHaveGuardHook(env, repository())).toBe(true);
   });
 
   it("writes out a home folder in CODEX_HOME and leaves any other value alone", () => {

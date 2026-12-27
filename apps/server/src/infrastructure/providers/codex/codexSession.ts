@@ -53,7 +53,7 @@ export class CodexSession implements ProviderSession {
     private readonly profile: ProviderProfile,
     private readonly deps: AdapterDeps,
     private readonly options: OpenSessionOptions,
-    lean: { userMcpNames: readonly string[] } | undefined,
+    lean: { userMcpNames: readonly string[]; keepHooks: boolean } | undefined,
     private readonly timeouts: CodexTimeouts,
   ) {
     this.model = modelSettings(options.model);
@@ -63,6 +63,7 @@ export class CodexSession implements ProviderSession {
     this.appServer = new CodexProcess(binary, options.cwd, profile, deps, {
       lean: lean !== undefined,
       userMcpNames: lean?.userMcpNames,
+      keepHooks: lean?.keepHooks,
       requestTimeoutMs: timeouts.requestTimeoutMs,
       handlers: {
         onNotification: (method, params) => this.notify(method, params),

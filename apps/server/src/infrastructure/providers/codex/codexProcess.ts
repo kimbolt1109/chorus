@@ -41,6 +41,8 @@ interface CodexProcessOptions {
   /** Start without the owner's hooks, plugins, apps and MCP servers. */
   lean?: boolean;
   userMcpNames?: readonly string[];
+  /** With `lean`: leave the hooks on, because one of them can stop a tool. */
+  keepHooks?: boolean;
   requestTimeoutMs?: number;
 }
 
@@ -83,10 +85,16 @@ export function canDisableMcpServer(name: string): boolean {
   return /^[A-Za-z0-9_-]+$/.test(name);
 }
 
-export function codexArgs(lean: boolean, userMcpNames: readonly string[] = []): string[] {
+export function codexArgs(
+  lean: boolean,
+  userMcpNames: readonly string[] = [],
+  keepHooks = false,
+): string[] {
   const args = ["app-server", "-c", "notify=[]"];
   if (!lean) return args;
-  for (const feature of LEAN_FEATURES) args.push("--disable", feature);
+  for (const feature of LEAN_FEATURES) {
+    if (feature !== "hooks" || !keepHooks) args.push("--disable", feature);
+  }
   for (const name of userMcpNames) {
     // Codex splits override paths on dots and does not interpret quoted keys.
     if (canDisableMcpServer(name)) args.push("-c", `mcp_servers.${name}.enabled=false`);
@@ -148,12 +156,13 @@ export class CodexProcess {
       handlers,
       lean = profile.lean,
       userMcpNames,
+      keepHooks,
       requestTimeoutMs = REQUEST_TIMEOUT_MS,
     }: CodexProcessOptions = {},
   ) {
     this.child = deps.spawn({
       command: binary,
-      args: codexArgs(lean, userMcpNames),
+      args: codexArgs(lean, userMcpNames, keepHooks),
       cwd,
       env: codexEnv(deps.env),
       stderrTailBytes: STDERR_TAIL_BYTES,

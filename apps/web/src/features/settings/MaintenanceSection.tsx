@@ -157,7 +157,7 @@ export function MaintenanceSection({
       <div className="pref pref--single">
         <Switch
           label="Lean team agents"
-          description="Workers, reviewers, judges and council voices on Claude Code and Codex start without your hooks, plugins and MCP servers, up to 500 MB less each. The lead and your own threads keep them. If one of your hooks can stop a tool, council voices on Claude Code keep your hooks, and team agents on it do not count your allow rules."
+          description="Workers, reviewers, judges and council voices on Claude Code and Codex start without your hooks, plugins and MCP servers, up to 500 MB less each. The lead and your own threads keep them. If one of your hooks can stop a tool, council voices and Codex workers keep your hooks, and team agents on Claude Code do not count your allow rules."
           checked={preferences.leanTeamAgents}
           disabled={busy}
           onChange={(leanTeamAgents) =>

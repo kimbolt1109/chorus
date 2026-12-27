@@ -96,10 +96,10 @@ to 500 MB less each; the Conductor and your own full threads keep them. On Claud
 the permission rules and the backend in your settings, so a rule that asks can stop a worker until
 you answer. Claude Code can only turn off all hooks at once: if your settings have hooks, the
 project's hooks do not run in these sessions either. A hook that can stop a tool (`PreToolUse`) is
-different: with one in your settings or the project's, council seats and the playbook's turns on
-Claude Code keep all hooks, and team agents do not count your allow rules, so they ask or go
-without. Turn the switch off and all of them start with everything, as the seats of a council that a
-paired device without write access starts always do.
+different: with one in your settings or the project's, council seats, the playbook's turns and
+workers on Codex keep all hooks, and team agents on Claude Code do not count your allow rules, so
+they ask or go without. Turn the switch off and all of them start with everything, as the seats of a
+council that a paired device without write access starts always do.
 Whatever the switch says, team agents and council members do not use the notes that Claude Code and
 Codex keep for themselves about a repository. See
 [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).

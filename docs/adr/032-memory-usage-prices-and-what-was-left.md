@@ -81,7 +81,13 @@ source is named each time.
   Tried with Claude Code 2.1.358: an allowed `git tag` asks in a worker and is refused in a
   reviewer. A `PermissionRequest` hook is never asked about an allowed tool, so it does not count
   here. Not covered: a hook that only a plugin brings, because a lean session turns the plugin off
-  without reading it, and Codex, whose lean sessions run no hooks.
+  without reading it.
+
+  Codex cannot leave the owner's rules (`~/.codex/rules`) out, and one that allows a command runs it
+  outside the sandbox, also in Plan mode. So a lean Codex session of a team or a council keeps the
+  hooks when the owner's or the project's `hooks.json` or `config.toml` names a `PreToolUse` hook.
+  Tried with Codex 0.180.0. A reviewer or a judge runs none there either, and the rules still count
+  for it: that is open.
 
   Measured with Claude Code 2.1.358 in an empty home against two loopback stand-ins for the API,
   with a denied file, a file to ask for, one plugin, two MCP servers and a hook in each settings

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 
-import type { OpenSessionOptions } from "@chorus/core";
+import type { OpenSessionOptions, ProviderProfile } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { CliExit, CliProcess } from "@/infrastructure/process/cliProcess.js";
@@ -71,6 +71,16 @@ function repository(...files: string[]): string {
 
 afterEach(removeTempDirs);
 
+const profile: ProviderProfile = {
+  id: "codex-test",
+  kind: "codex",
+  label: "Codex",
+  binaryPath: process.execPath,
+  enabled: true,
+  lean: false,
+  maxConcurrentSessions: 1,
+};
+
 /** Opens a session and says which rule files Codex was told to fall back to. */
 async function open(
   cwd: string,
@@ -80,15 +90,7 @@ async function open(
   const cli = new ScriptedCodex(config);
   const { logger, entries } = recordingLogger();
   const adapter = createCodexAdapter(
-    {
-      id: "codex-test",
-      kind: "codex",
-      label: "Codex",
-      binaryPath: process.execPath,
-      enabled: true,
-      lean: false,
-      maxConcurrentSessions: 1,
-    },
+    profile,
     depsStub({ dataDir: cwd, env: {}, logger, spawn: () => cli }),
   );
   const session = await adapter.open({
@@ -175,4 +177,52 @@ it.each([
   for (const options of [{}, { resume }, { resume: { ...resume, fork: true } }]) {
     expect((await open(cwd, { ...options, ...ask })).sent).toMatchObject(off);
   }
+});
+
+describe("the hooks of a lean session", () => {
+  const LEAN = { lean: true, keepUserSettings: true };
+  const GUARD = "[[hooks.PreToolUse]]\n";
+
+  /** Whether Codex started a session with its hooks on. */
+  async function runsHooks(options: Partial<OpenSessionOptions>, config: string): Promise<boolean> {
+    const home = createTempDir("chorus-codex-");
+    writeFileSync(join(home, "config.toml"), config);
+    const starts: string[][] = [];
+    const adapter = createCodexAdapter(
+      profile,
+      depsStub({
+        env: { CODEX_HOME: home },
+        spawn: ({ args }) => {
+          starts.push(args);
+          return new ScriptedCodex({});
+        },
+      }),
+    );
+    const session = await adapter.open({
+      cwd: repository(),
+      model: { model: "gpt-6.2-sol" },
+      mode: "plan",
+      ...options,
+    });
+    await session.close();
+    const args = starts.at(-1) ?? [];
+    expect(args).toContain("plugins");
+    return !args.includes("hooks");
+  }
+
+  // The owner's exec rules let a command out of the sandbox, and Codex cannot leave them out.
+  it.each([
+    ["a council seat", { ...LEAN, keepGuardHooks: true }],
+    ["a team's worker", LEAN],
+  ])("stay on for %s when one can stop a tool, and only then", async (_who, options) => {
+    expect(await runsHooks(options, GUARD)).toBe(true);
+    expect(await runsHooks(options, "[[hooks.Stop]]\n")).toBe(false);
+  });
+
+  it.each([
+    ["a light thread, as the owner chose", { ...LEAN, keepProjectServers: true }],
+    ["a reviewer, whose folder another agent wrote to", { ...LEAN, disableHooks: true }],
+  ])("are off for %s", async (_who, options) => {
+    expect(await runsHooks(options, GUARD)).toBe(false);
+  });
 });

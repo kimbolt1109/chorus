@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { platform } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
@@ -31,6 +31,10 @@ export function codexEnv(env: Environment): Environment {
   return { ...env, [key]: join(home, codexHome.slice(1)) };
 }
 
+function codexHome(env: Environment): string {
+  return readEnv(codexEnv(env), "CODEX_HOME") ?? join(userHome(env) ?? "", ".codex");
+}
+
 /** The folders Codex reads project files from: the repository's root down to `cwd`, or only `cwd`. */
 export function projectFolders(cwd: string): string[] {
   const folders = [cwd];
@@ -57,12 +61,23 @@ export function hasOnlyClaudeRules(cwd: string): boolean {
  * and it refuses to start when told to turn off a server it does not know (seen on 0.180.0).
  */
 export function configurationKey(env: Environment, cwd: string): string {
-  const home = readEnv(codexEnv(env), "CODEX_HOME") ?? join(userHome(env) ?? "", ".codex");
+  const home = codexHome(env);
   const own = projectFolders(cwd)
     .map((folder) => fileStamp(join(folder, ".codex", "config.toml")))
     .filter((stamp) => stamp !== null);
   const parts = [fileStamp(join(home, "config.toml")), ...(own.length === 0 ? [] : [cwd, ...own])];
   return JSON.stringify(parts);
+}
+
+/**
+ * Whether the owner's or the project's files name a hook that Codex asks before a tool. Yes as well
+ * for one that is off or not trusted: that only leaves hooks on which could have been off.
+ */
+export function mayHaveGuardHook(env: Environment, cwd: string): boolean {
+  const folders = [codexHome(env), ...projectFolders(cwd).map((folder) => join(folder, ".codex"))];
+  return folders
+    .flatMap((folder) => [join(folder, "hooks.json"), join(folder, "config.toml")])
+    .some((path) => existsSync(path) && readFileSync(path, "utf8").includes("PreToolUse"));
 }
 
 function fileStamp(path: string): string | null {
