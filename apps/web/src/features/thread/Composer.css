@@ -243,11 +243,7 @@
   margin: 0;
 }
 
-@media (max-width: 767px) {
-  .composer__bar {
-    gap: 6px;
-  }
-
+@media (max-width: 767px), (max-height: 600px) {
   .composer__attachments {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -255,6 +251,12 @@
 
   .composer__attachments > * {
     flex: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .composer__bar {
+    gap: 6px;
   }
 
   /* One group fewer to wrap is one row fewer. */

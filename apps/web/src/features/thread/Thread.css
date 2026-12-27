@@ -426,7 +426,7 @@
   }
 }
 
-@media (max-width: 767px) and (max-height: 700px) {
+@media (max-width: 767px) and (max-height: 700px), (max-height: 600px) {
   .thread__title {
     -webkit-line-clamp: 1;
   }
@@ -436,5 +436,22 @@
   .thread__requests ~ .composer-wrap .composer__queued,
   .thread__dock > .notice ~ .composer-wrap .composer__notice {
     display: none;
+  }
+}
+
+/* A phone held sideways: the top bar names the thread too, and the typed text may be one line high. */
+@media (max-height: 480px) {
+  .thread__head,
+  .thread .composer__queued,
+  .thread__requests ~ .composer-wrap .composer__notice {
+    display: none;
+  }
+
+  .thread__dock {
+    gap: 6px;
+  }
+
+  .thread .composer__text {
+    min-height: 24px;
   }
 }

@@ -12,11 +12,12 @@ async function measure(page: Page) {
     };
     const text = rect(".composer__text");
     const send = rect(".composer__bar .btn--primary");
+    const above = Math.max(rect(".topbar").bottom, rect(".thread__head").bottom);
     return {
-      textAboveScreen: Math.max(0, rect(".thread__head").bottom - text.top),
+      textAboveScreen: Math.max(0, above - text.top),
       sendBelowScreen: Math.max(0, send.bottom - window.innerHeight),
       sendOutside: Math.max(0, send.right - window.innerWidth, -send.left),
-      typingRoom: text.height,
+      typingRoom: Math.round(text.height),
       requestRoom: rect(".thread__requests").height,
     };
   });
@@ -27,6 +28,11 @@ for (const [width, height] of [
   [360, 740],
   [390, 664],
   [390, 844],
+  // A phone held sideways, also with the browser's own bars.
+  [640, 320],
+  [740, 360],
+  [844, 390],
+  [932, 430],
   [1280, 500],
   [1280, 800],
 ] as const) {
