@@ -62,9 +62,11 @@ export function CouncilSeatFields({
               onAdd={(ref) => onChange({ ...seats, voices: [...seats.voices, ref] })}
             />
           )}
-          {format === "debate" && (
-            <span className="council-field__hint">A debate uses the first two voices.</span>
-          )}
+          <span className="council-field__hint">
+            {format === "debate"
+              ? "A debate uses the first two voices."
+              : "Three voices are enough to choose between options. Add more to collect ideas."}
+          </span>
         </div>
       </div>
 

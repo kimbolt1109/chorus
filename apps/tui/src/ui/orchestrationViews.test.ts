@@ -370,6 +370,10 @@ describe("orchestrationViews", () => {
     const running = { ...council, status: "answering" as const };
     expect(shownAs(running)).toContain("A in round 2");
     expect(shownAs(running)).toContain("Cross-Check Ranking: A > B > C");
+
+    const tied = [critique("A", 1, ["C", "B"]), critique("B", 1, ["C", "A"])];
+    expect(shownAs({ ...council, critiques: tied })).toContain("Cross-Check Ranking: C > A = B");
+    expect(shownAs({ ...council, critiques: [] })).not.toContain("Cross-Check Ranking");
   });
 
   it("says GrokBot is off instead of listing layers when the server reports it off", () => {

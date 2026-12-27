@@ -2,10 +2,11 @@ import {
   DOT_SPRITES,
   parseCouncilDecisionBlock,
   decidedRound,
-  rankCouncilVoices,
+  describeRanking,
   renderDotSpriteBraille,
   renderDotSpriteInline,
   resolveDotSpriteId,
+  scoreCouncilVoices,
   type Council,
   type DotSpriteId,
   type DotSpriteState,
@@ -148,8 +149,8 @@ export function renderCouncilView(state: TuiState, options: ViewRenderOptions = 
       );
     }
 
-    const ranking = rankCouncilVoices(council, shownRound);
-    if (ranking.length > 0) lines.push(`Cross-Check Ranking: ${ranking.join(" > ")}`);
+    const ranking = describeRanking(scoreCouncilVoices(council, shownRound));
+    if (ranking !== null) lines.push(`Cross-Check Ranking: ${ranking}`);
 
     const verdict =
       decided === null

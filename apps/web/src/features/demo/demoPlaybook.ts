@@ -3,6 +3,8 @@ import {
   judgeTrial,
   probabilityBetter,
   tallyTrial,
+  TRIAL_MAX_PER_SIDE,
+  TRIAL_MIN_PER_SIDE,
   type Lesson,
   type LessonAction,
   type LessonStatus,
@@ -83,10 +85,10 @@ function createBook(shell: ShellSnapshot): DemoPlaybook {
       lesson("demo-short", {
         rule: "Keep every summary under three sentences.",
         status: "retired",
-        results: results([11, 20], [12, 20], at(200)),
+        results: results([16, 30], [15, 30], at(200)),
         decision: {
           by: "evidence",
-          reason: "No clear difference: 11 of 20 with it, 12 of 20 without",
+          reason: "No clear difference: 16 of 30 with it, 15 of 30 without",
           at: at(200),
         },
       }),
@@ -135,8 +137,8 @@ export function demoPlaybookCall(
       lessons: book.lessons.map((lesson) => toView(lesson, names)),
       reflections: book.reflections,
       latestRunId: shell.teamRuns[0]?.id ?? null,
-      minPerSide: 6,
-      maxPerSide: 20,
+      minPerSide: TRIAL_MIN_PER_SIDE,
+      maxPerSide: TRIAL_MAX_PER_SIDE,
     } satisfies PlaybookSnapshot;
   }
   if (method === "playbook.decide") {

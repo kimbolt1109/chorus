@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { earlierRoundFixture } from "./council.fixtures";
-import { critiqueView } from "./councilView";
+import { critiqueView, leadingLabel } from "./councilView";
 import { Answers, CrossCheck, Verification } from "./Evidence";
 
 afterEach(cleanup);
@@ -41,5 +41,20 @@ describe("the cross-check and verification of a decided council", () => {
 
     expect(screen.getByText(/passed with 90 of 100/)).toBeTruthy();
     expect(screen.queryByText(/40 of 100/)).toBeNull();
+  });
+
+  it("name the answer that led the chair's round when the verdict named no winner", () => {
+    const council = earlierRoundFixture();
+    const verifications = council.verifications.map((entry) => ({
+      ...entry,
+      block: { ...entry.block, winningLabel: null },
+    }));
+    const [led, ledLater] = [leadingLabel(council, 1), leadingLabel(council, 2)];
+    expect(led).not.toBeNull();
+    expect(ledLater).not.toBe(led);
+
+    render(<Verification council={{ ...council, verifications }} providers={[]} />);
+
+    expect(screen.getByText(`Answer ${led} against the plan's checks`)).toBeTruthy();
   });
 });

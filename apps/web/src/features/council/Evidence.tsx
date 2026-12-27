@@ -140,7 +140,7 @@ export function Verification({
   const checking = council.status === "verifying" && record?.round !== council.round;
   if (verifier === undefined || (record === null && !checking)) return null;
   const shown = checking ? null : record;
-  const leading = leadingLabel(latestCritiques(read));
+  const leading = leadingLabel(council, shown?.round ?? council.round);
   const planned = council.plan?.acceptanceChecks ?? [];
   const checkCount = shown?.block.checks.length ?? planned.length;
   const subject = shown?.block.winningLabel ?? leading ?? null;

@@ -44,12 +44,12 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   assigned in balanced pairs; the attempts of a best-of-N task alternate, so the judge compares the
   same task with and without it. A task passes when every first-round reviewer passes it with a high
   enough score and Uriel's own check did not fail.
-- **Deciding** is arithmetic, not a model: with 6 or more results on each side, keep at 97.5%
-  probability that the pass rate is higher, drop at 10% or below, and drop at 20 on each side without
-  a clear winner. Looking after every task finds false winners, so the rule was computed exactly: a
-  useless lesson is kept less than 9% of the time (a plain 95% rule: about 15%); one that drops the
-  pass rate from 50% to 45% is kept 5% of the time, and from 50% to 35% less than 2%; one that lifts
-  it from 50% to 90% is kept in 89% of trials, and from 50% to 70% in 40%.
+- **Deciding** is arithmetic, not a model: with 6 or more results on each side, keep at 98.5%
+  probability that the pass rate is higher and drop at 30% or below. At 30 on each side the trial
+  ends: keep at 95%, else drop. Looking after every task finds false winners, so the rule was
+  computed exactly: a useless lesson is kept less than 9% of the time; one that drops the pass rate
+  from 50% to 45% is kept 5% of the time, and from 50% to 35% less than 2%; one that lifts it from
+  50% to 90% is kept in 96% of trials, and from 50% to 70% in 49%.
 - **A best-of-N contest gives one result.** One attempt winning means the others lost. Counting every
   attempt kept useless lessons 21% of the time. It is recorded after the winner's first review and
   check, and counts as passed only if the winner passed them, so a judge cannot be won by a better
@@ -83,6 +83,20 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   `apps/server/src/domain/playbook` implements `LessonGuidePort` from the team engine, and an error in
   it is logged and never reaches a run.
 
+## Amended 2026-12-27: where a trial stops
+
+The first rule kept at 97.5%, dropped at 10% and stopped at 20 on each side. It found the lesson that
+lifts the pass rate from 50% to 70% in 40% of trials and the one from 50% to 90% in 89%. The new
+numbers cost nothing in useless lessons kept (8.4% at most, over every base rate from 1% to 99%) and
+find more of both, because a hopeless trial now ends early and a promising one runs on. A useless
+lesson still takes about 31 tasks on average at a 60% pass rate; the longest trials take 60 tasks.
+
+A looser rule (97.5%, 30% and 90% at the end) would gain more if a useless lesson costs only its place
+in the prompt, but it keeps about 13% of them. The 9% limit is a choice, not a result.
+
+Settled lessons keep the decision they were given. A running trial at 30% or below settles at its next
+result.
+
 ## Consequences
 
 - With no lessons, every prompt is byte for byte what it was.
@@ -93,7 +107,7 @@ A second gap made any measurement weak: reviewers were told which checks passed 
   and a suite that cannot run twice at once may fail when several tasks finish together: run fewer
   tasks at once, or turn the check off for the run.
 - A trial needs 12 matching tasks at least, and a lesson with a small effect usually ends as "no clear
-  difference". That is the price of not keeping lessons that only seem to help.
+  difference" or "unlikely to help". That is the price of not keeping lessons that only seem to help.
 - A lesson kept by a trial is not measured again. Retire it by hand when the project outgrows it.
 - "Passed review the first time" trusts the reviewers. A lesson can still win by making work look better
   to them, which is why the check result counts too.

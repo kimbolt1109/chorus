@@ -45,14 +45,9 @@ describe("defaultVerifier", () => {
 });
 
 describe("defaultCouncilSeats", () => {
-  it("seats one voice per ready tool with Plan mode, Claude first, and lets the first voice chair", () => {
+  it("seats three ready tools with Plan mode, Claude first, and lets the first voice chair", () => {
     const seats = defaultCouncilSeats(demoProviders());
-    expect(seats.voices.map((ref) => ref.profileId)).toEqual([
-      "claude",
-      "codex",
-      "agy",
-      "opencode",
-    ]);
+    expect(seats.voices.map((ref) => ref.profileId)).toEqual(["claude", "codex", "agy"]);
     expect(seats.chair?.profileId).toBe("claude");
     expect(seats.verifier?.profileId).toBe("codex");
   });
@@ -84,6 +79,15 @@ describe("seatsFromCouncil and initialCouncilSeats", () => {
 
   it("reads the voices, the chair and the verifier a past council sat", () => {
     expect(seatsFromCouncil(fugu)).toEqual({ voices: [CODEX, AGY], chair: CLAUDE, verifier: AGY });
+  });
+
+  it("keeps every voice of the last council, however many it had", () => {
+    const labels = ["A", "B", "C", "D", "E"];
+    const five = council("five", "2026-12-13T09:00:00Z", [
+      ...labels.map((label) => seat("voice", { ...CLAUDE, model: label }, label)),
+      seat("chair", CLAUDE),
+    ]);
+    expect(initialCouncilSeats([five], demoProviders()).voices).toHaveLength(5);
   });
 
   it("works out a verifier for a council that had none", () => {

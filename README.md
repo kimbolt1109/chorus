@@ -89,11 +89,13 @@ score, usage cutoff, approvals, check command) sit under **More options**. See
 [ADR 033](docs/adr/033-team-and-council-chosen-per-run-and-phone.md).
 
 **Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
-reviewers and judges on Claude Code and Codex then start without your hooks, plugins and MCP
-servers, up to 500 MB less each; the Conductor and your own threads keep them. Turn it off and
-team sessions start with all of them. Whatever the switch says, those agents and council members
-do not use the notes that Claude Code and Codex keep for themselves about a repository.
-See [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
+reviewers, judges, council seats and the playbook's own turns on Claude Code and Codex then start
+without your hooks, plugins and MCP servers, up to 500 MB less each; the Conductor and your own
+threads keep them. Council seats and the playbook's turns still follow the permission rules and the
+backend in your Claude Code settings. Turn the switch off and all of them start with everything.
+Whatever the switch says, team agents and council members do not use the notes that Claude Code and
+Codex keep for themselves about a repository. See
+[ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
 
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's
@@ -200,7 +202,7 @@ planner's prompt. The model itself never changes.
 Open **Playbook** in the rail, or type `/playbook` in the terminal app:
 
 - **Try it** puts a lesson on trial. Half of the matching tasks get it, the other half do not, and
-  Uriel compares how often each half passes review the first time. After 6 to 20 tasks on each side it
+  Uriel compares how often each half passes review the first time. After 6 to 30 tasks on each side it
   keeps the lesson or retires it, and says why in the run's feed.
 - **Use it now** skips the trial. A lesson you write yourself is used at once.
 - **Discard** and **Retire** keep it away from every agent. Uriel remembers it so it is not suggested

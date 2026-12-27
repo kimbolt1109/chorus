@@ -49,7 +49,7 @@ export function aPlaybookSnapshot(): PlaybookSnapshot {
     reflections: [aReflection()],
     latestRunId: "run-1",
     minPerSide: 6,
-    maxPerSide: 20,
+    maxPerSide: 30,
   };
 }
 

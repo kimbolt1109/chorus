@@ -15,7 +15,7 @@ export interface CouncilSeats {
 export const MAX_VOICES = 8;
 
 /** The server seats at most this many voices when it picks them itself. */
-const DEFAULT_VOICE_CAP = 5;
+const DEFAULT_VOICE_CAP = 3;
 
 /** The server's own rule: the first voice on another tool than the chair, else the second voice. */
 export function defaultVerifier(
@@ -27,8 +27,8 @@ export function defaultVerifier(
 }
 
 /**
- * A first council from the ready tools that can answer read-only: one voice per tool, Claude
- * Code first; the first voice chairs, as the server would seat it.
+ * A first council from the ready tools that can answer read-only: one voice on each of three tools,
+ * Claude Code first; the first voice chairs, as the server would seat it.
  */
 export function defaultCouncilSeats(providers: readonly ProviderEntry[]): CouncilSeats {
   const planTools = new Set(planModeToolIds(providers));

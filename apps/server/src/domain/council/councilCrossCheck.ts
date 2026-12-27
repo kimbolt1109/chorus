@@ -49,24 +49,26 @@ export async function runCrossCheckRound(
         { councilId: ctx.councilId, round, seatId: seat.seatId },
       );
 
-      const prompt = buildCrossCheckPrompt({
-        question: council.question,
-        context: council.context,
-        ownLabel: seat.label,
-        ownAnswer: holdsOwnAnswer(ctx.turnRunner, seat) ? null : ownAnswer.rawText,
-        otherAnswers: others.map((answer) => ({
-          label: answer.label,
-          rawText: answer.rawText,
-          position: answer.block.position,
-        })),
-      });
+      const promptFor = (ownIsHeld: boolean): string =>
+        buildCrossCheckPrompt({
+          question: council.question,
+          context: council.context,
+          ownLabel: seat.label,
+          ownAnswer: ownIsHeld ? null : ownAnswer.rawText,
+          otherAnswers: others.map((answer) => ({
+            label: answer.label,
+            rawText: answer.rawText,
+            position: answer.block.position,
+          })),
+        });
 
       const outcome = await runStructuredCouncilTurn({
         turnRunner: ctx.turnRunner,
         councilId: ctx.councilId,
         seat,
         projectId: council.projectId,
-        prompt,
+        prompt: promptFor(holdsOwnAnswer(ctx.turnRunner, seat)),
+        promptWithoutSession: promptFor(false),
         signal: ctx.signal,
         usage: ctx.usage,
         tag: "uriel-critique",

@@ -120,7 +120,7 @@ async function runDebate(
 
   const round2 = startRound + 1;
   ctx.emit({ type: "council.status", status: "answering", round: round2, at: ctx.clock() });
-  const round2Answers = await runVoiceAnswers(ctx, round2, (seat, _index, council) =>
+  const rebuttalPrompt = (seat: CouncilSeat, council: Council, ownIsHeld: boolean): string =>
     buildVoiceAnswerPrompt({
       question: council.question,
       context: buildDebateRebuttalContext(
@@ -131,12 +131,17 @@ async function runDebate(
           round: round2,
           seatId: seat.seatId,
         }),
-        holdsOwnAnswer(ctx.turnRunner, seat),
+        ownIsHeld,
       ),
       format: "debate",
       lens: seat.lens,
       plan: null,
-    }),
+    });
+  const round2Answers = await runVoiceAnswers(
+    ctx,
+    round2,
+    (seat, _index, council) => rebuttalPrompt(seat, council, holdsOwnAnswer(ctx.turnRunner, seat)),
+    (seat, council) => rebuttalPrompt(seat, council, false),
   );
   if (ctx.isCancelled()) return;
   if (round2Answers.length === 0) {
@@ -281,6 +286,7 @@ async function runVoiceAnswers(
   ctx: RoundContext,
   round: number,
   buildPrompt: (seat: CouncilSeat, index: number, council: Council) => string,
+  buildPromptWithoutSession?: (seat: CouncilSeat, council: Council) => string,
 ): Promise<CouncilAnswerRecord[]> {
   const council = ctx.getCouncil();
   const activeVoices = council.seats.filter(
@@ -303,6 +309,7 @@ async function runVoiceAnswers(
         seat,
         projectId: council.projectId,
         prompt: buildPrompt(seat, index, council),
+        promptWithoutSession: buildPromptWithoutSession?.(seat, council),
         signal: ctx.signal,
         usage: ctx.usage,
         tag: "uriel-answer",

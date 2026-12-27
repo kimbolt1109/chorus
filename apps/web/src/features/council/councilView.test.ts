@@ -1,4 +1,4 @@
-import type { Council } from "@chorus/core";
+import { rankCouncilVoices, type Council } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
@@ -137,7 +137,24 @@ describe("answers and cross-check", () => {
     expect(rankSummary("B", critiques)).toBe("Ranked first by 2");
     expect(rankSummary("C", critiques)).toBe("Ranked second by 2");
     expect(rankSummary("Z", critiques)).toBeNull();
-    expect(leadingLabel(critiques)).toBe("B");
+  });
+
+  it("names the leading answer as the server and the terminal rank it, and none on a tie", () => {
+    const [a, b, c] = latestCritiques(council);
+    if (a === undefined || b === undefined || c === undefined) throw new Error("No cross-check");
+    const ranks = (critique: typeof a, ...ranking: string[]) => ({
+      ...critique,
+      block: { ...critique.block, ranking },
+    });
+    const leads = (...critiques: (typeof a)[]) => leadingLabel({ ...council, critiques });
+
+    expect(leadingLabel(council)).toBe("B");
+    expect(leadingLabel(council)).toBe(rankCouncilVoices(council)[0]);
+    // A is first once and second once, C is first on the one ballot it is on.
+    expect(leads(ranks(b, "C", "A"), ranks(c, "A", "B"))).toBe("C");
+    expect(leads(ranks(a, "B", "C"), ranks(b, "A", "C"))).toBeNull();
+    expect(leads()).toBeNull();
+    expect(leadingLabel(council, council.round + 1)).toBeNull();
   });
 
   it("keeps one answer per seat, newest round", () => {

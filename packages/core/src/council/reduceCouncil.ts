@@ -100,6 +100,7 @@ export function applyCouncilEvent(state: Council | null, event: CouncilEvent): C
         question: event.question,
         round: event.round,
         status: state.format === "fugu" ? "decomposing" : "answering",
+        error: null,
         updatedAt: event.at,
       };
   }
@@ -120,25 +121,6 @@ export function reduceCouncil(events: readonly CouncilEvent[]): Council | null {
  */
 export function decidedRound(council: Council): number | null {
   return council.status === "decided" ? (council.decision?.round ?? null) : null;
-}
-
-/** Computes Borda ranking scores across anonymous critiques to find the highest-ranked voice label. */
-export function rankCouncilVoices(council: Council, round = council.round): string[] {
-  const scores = new Map<string, number>();
-  const roundAnswers = council.answers.filter((a) => a.round === round);
-  for (const answer of roundAnswers) {
-    scores.set(answer.label, 0);
-  }
-  const roundCritiques = council.critiques.filter((c) => c.round === round);
-  for (const critique of roundCritiques) {
-    const n = critique.block.ranking.length;
-    critique.block.ranking.forEach((label, idx) => {
-      scores.set(label, (scores.get(label) ?? 0) + (n - idx));
-    });
-  }
-  return [...scores.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([label]) => label);
 }
 
 /**

@@ -15,7 +15,8 @@ import {
   buildVerifierPrompt,
 } from "./councilPrompts.js";
 import { extractGatewayPrompt, resolveGatewayModel } from "./openaiContract.js";
-import { rankCouncilVoices, reduceCouncil } from "./reduceCouncil.js";
+import { reduceCouncil } from "./reduceCouncil.js";
+import { rankCouncilVoices } from "./voiceRanking.js";
 
 describe("council block parsers", () => {
   it("parses uriel-plan and legacy chorus-answer blocks cleanly", () => {

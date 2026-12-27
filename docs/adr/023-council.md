@@ -42,3 +42,29 @@ Still open:
 
 - Saving a council decision as an ADR.
 - Starting a team run from a council decision.
+
+## Amended 2026-12-27: what a council does when something goes wrong
+
+- **Follow-ups.** A question can follow up on any council that has a decision, also when its last
+  round failed or was cancelled. If a seat's provider no longer has the old session, the seat opens a
+  fresh one, once, and gets the earlier questions in its prompt: the newest decision in full, one
+  line for each older one, and "Not answered" for a round that stopped early.
+- **Verdicts.** A verifier's reply that fails the round, in its `passed` field or in plain words,
+  stays failed: asking it to repair the block can no longer turn it into a pass. It is recorded with
+  the score of that first reply, or 0, also when the repair fails, so the loop goes on and such a
+  round cannot win over a better one. A pass with a small mistake in its block is still repaired,
+  also when it recalls that an earlier round failed. When a reply says neither, or both, a fresh
+  session of the same verifier is asked once.
+- **Startup.** A council that was running when the server stopped cannot go on, because its sessions
+  are gone. At startup it becomes failed, "The server stopped during this council", and its waiting
+  seats are marked absent.
+- **Lean seats.** With "lean team agents" on (the default), every seat starts without the owner's
+  hooks, plugins and MCP servers. With four small stand-in MCP servers and two seats at a time, the
+  server and its agents peaked at 289 to 301 MB instead of 517 to 530 MB, and started 0 MCP servers
+  instead of 24. A seat still loads the owner's Claude Code settings, unlike a lean team agent:
+  without them it read files the owner had denied, and skipped the backend set with "Use everywhere".
+- **Ranking.** Voices are ordered by points per ballot, so a lost ballot no longer favours its author.
+  Ties are shown as ties, and there is no ranking for fewer than three answers. The server, the
+  terminal and the web page use the same function (`voiceRanking.ts` in core).
+- **Three voices by default,** not five: 7 turns instead of 11, and models agree with each other too
+  much for the last two to change many choices. Named voices (up to eight) and groups are unchanged.

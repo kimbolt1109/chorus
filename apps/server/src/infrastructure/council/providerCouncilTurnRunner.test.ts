@@ -107,6 +107,7 @@ function runnerFor(
     onProviderSession?: (info: CouncilSessionInfo) => void;
     idleLimits?: () => TurnIdleLimits;
     logger?: Logger;
+    startsLean?: () => boolean;
   } = {},
 ): ProviderCouncilTurnRunner {
   return new ProviderCouncilTurnRunner({
@@ -153,6 +154,31 @@ describe("ProviderCouncilTurnRunner with the replay adapter", () => {
       disableMemory: true,
     });
     expect(spy.opened[0]?.resume).toBeUndefined();
+  });
+
+  it("starts lean and without hooks while the switch is on, resumed sessions included", async () => {
+    const { adapter, spy } = spyOn(
+      createReplayAdapter(PROFILE, depsStub(), { stepDelayMs: 0, scenarios: [ANSWER_SCENARIO] }),
+    );
+    let lean = true;
+    const runner = runnerFor(adapter, { startsLean: () => lean });
+
+    await runner.runTurn(aRequest());
+    await runner.runTurn(aRequest({ threadId: "native-seat-session" }));
+    lean = false;
+    await runner.runTurn(aRequest());
+
+    const asked = ({ lean, disableHooks, keepUserSettings }: OpenSessionOptions) => [
+      lean,
+      disableHooks,
+      keepUserSettings,
+    ];
+    // The owner's settings stay: they hold the permission rules and the backend a seat must follow.
+    expect(spy.opened.map(asked)).toEqual([
+      [true, true, true],
+      [true, true, true],
+      [undefined, undefined, undefined],
+    ]);
   });
 
   it("asks for the directory of the request's project", async () => {

@@ -145,7 +145,7 @@ export async function runChairDecisionPhase(
     at: ctx.clock(),
   });
 
-  const fallbackCandidates = orderedFallbackChairs(ctx.getCouncil(), decisionRound, answerRounds);
+  const fallbackCandidates = orderedFallbackChairs(ctx.getCouncil(), decisionRound);
   for (const candidate of fallbackCandidates) {
     if (ctx.isCancelled()) return;
     const fallbackOutcome = await runStructuredCouncilTurn({
@@ -189,19 +189,13 @@ export async function runChairDecisionPhase(
   });
 }
 
-function orderedFallbackChairs(
-  council: Council,
-  decisionRound: number,
-  answerRounds: readonly number[],
-): CouncilSeat[] {
-  let rankedLabels = rankCouncilVoices(council, decisionRound);
-  if (rankedLabels.length === 0 && answerRounds[0] !== undefined) {
-    rankedLabels = rankCouncilVoices(council, answerRounds[0]);
-  }
+/** Every voice, best ranked first; those that dropped out are tried last. */
+function orderedFallbackChairs(council: Council, decisionRound: number): CouncilSeat[] {
   const voiceByLabel = new Map(
     council.seats.filter((seat) => seat.role === "voice").map((seat) => [seat.label, seat]),
   );
-  const rankedSeats = rankedLabels
+  const labels = new Set([...rankCouncilVoices(council, decisionRound), ...voiceByLabel.keys()]);
+  const rankedSeats = [...labels]
     .map((label) => voiceByLabel.get(label))
     .filter((seat): seat is CouncilSeat => seat !== undefined);
   const healthy = rankedSeats.filter(

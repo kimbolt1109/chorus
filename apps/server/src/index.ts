@@ -281,6 +281,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       providers,
       resolveCwd: (projectId) => (projectId === null ? councilDir : projects.resolveCwd(projectId)),
       idleLimits: () => turnIdleLimits(projects.getPreferences()),
+      startsLean: () => projects.getPreferences().leanTeamAgents,
       onProviderSession: (info) => {
         providerSessions.note({
           threadId: info.councilId,
@@ -626,6 +627,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         "orchestration.discard": () => orchestration.discardActiveHandoffs(),
         "playbook.recover": () => playbook.recoverOnStartup(),
         "teams.recover": () => teams.recoverOnStartup(),
+        "councils.recover": () => councils.recoverOnStartup(),
         "workflows.recover": () => workflows.recoverOnStartup(),
         "workflows.timers": () => workflows.startTimers(),
         "schedules.recover": () => schedules.recoverOnStartup(),
