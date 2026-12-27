@@ -23,6 +23,12 @@ export const RuntimeRequestSchema = z.discriminatedUnion("kind", [
     detail: z.string(),
     /** Which shell reads the command, when the provider says so; they quote differently. */
     shell: z.enum(["posix", "powershell"]).optional(),
+    /** The folder the command runs in, when that is not the session's own. */
+    cwd: z.string().optional(),
+    /** Why the agent asks, in its own words: plain text on one line, not to be trusted. */
+    reason: z.string().optional(),
+    /** The command asks to run without the sandbox that holds the agent's other commands. */
+    leavesSandbox: z.boolean().optional(),
     /** Unified diff when the provider supplies one. */
     diff: z.string().optional(),
     options: z.array(RequestOptionSchema).min(1),

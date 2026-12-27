@@ -6,7 +6,7 @@ export interface Segment {
   startsWithGlob?: true;
 }
 
-const NULL_DEVICES = new Set(["/dev/null", "nul", "$null"]);
+const NULL_DEVICES = new Set(["/dev/null", "$null"]);
 
 /** What may stand directly before a `>` and belong to it: a stream, or the first `>` of `>>`. */
 const REDIRECT_START = /^[\d&*]?>?$/;
@@ -87,8 +87,13 @@ export function splitCommand(command: string, shell?: "cmd"): Segment[] {
   return segments;
 }
 
-/** Paths that redirections write to, ignoring joined streams such as `2>&1` and null devices. */
-export function redirectTargets(tokens: string[]): string[] {
+/**
+ * Paths that redirections write to, ignoring joined streams such as `2>&1` and null devices. To a
+ * POSIX shell `nul` is a file like any other, also on Windows.
+ */
+export function redirectTargets(tokens: string[], shell?: "posix" | "powershell"): string[] {
+  const isNullDevice = (target: string) =>
+    NULL_DEVICES.has(target.toLowerCase()) || (shell !== "posix" && /^nul$/i.test(target));
   const targets: string[] = [];
   tokens.forEach((token, index) => {
     const match = /^[\d&*]?>[>|]?(.*)$/s.exec(token);
@@ -98,7 +103,7 @@ export function redirectTargets(tokens: string[]): string[] {
     // `>& file` writes to the file like `&> file` does.
     const attached = rest.replace(/^&/, "");
     const target = attached !== "" ? attached : tokens[index + 1];
-    if (target === undefined || NULL_DEVICES.has(target.toLowerCase())) return;
+    if (target === undefined || isNullDevice(target)) return;
     targets.push(target);
   });
   return targets;

@@ -1,3 +1,4 @@
+import type { RuntimeRequest } from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import { ClaudeRequests, toolDecision, toolRequest } from "./claudeRequests.js";
@@ -185,6 +186,44 @@ describe("Claude request mapping", () => {
     const request = mapped?.request;
     expect(request?.kind === "approval" ? request.shell : null).toBe(shell);
   });
+
+  // The fields as Claude Code 2.1 sends them, apart from the reasons.
+  it.each([
+    [
+      { dangerouslyDisableSandbox: true },
+      { decision_reason: "Run outside of the sandbox" },
+      { leavesSandbox: true, reason: "Run outside of the sandbox" },
+    ],
+    [
+      { dangerouslyDisableSandbox: false },
+      { decision_reason: "This command requires approval" },
+      {},
+    ],
+    [{}, { blocked_path: "C:/other/b.txt" }, { reason: "It reaches C:/other/b.txt" }],
+    [
+      {},
+      { decision_reason: "Path is outside allowed working directories", blocked_path: "C:/other" },
+      { reason: "Path is outside allowed working directories. It reaches C:/other" },
+    ],
+    [
+      {},
+      { decision_reason: "It would touch C:/other", blocked_path: "C:/other" },
+      { reason: "It would touch C:/other" },
+    ],
+    [{ dangerouslyDisableSandbox: "yes" }, { decision_reason: 7, blocked_path: null }, {}],
+  ])(
+    "says why Claude asks and whether the command leaves its sandbox: %j %j",
+    (input, frame, says) => {
+      const tool = {
+        tool_name: "Bash",
+        tool_use_id: "t",
+        input: { command: "npm install", ...input },
+      };
+      const { cwd, reason, leavesSandbox } = toolRequest({ ...tool, ...frame }, "r", OPENED_AT)
+        ?.request as Extract<RuntimeRequest, { kind: "approval" }>;
+      expect({ cwd, reason, leavesSandbox }).toEqual({ cwd: undefined, ...says });
+    },
+  );
 
   it("asks about a PowerShell command as a command", () => {
     const command = "git push --force origin main";

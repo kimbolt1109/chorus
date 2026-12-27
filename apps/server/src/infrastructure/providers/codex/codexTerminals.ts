@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { shortLine } from "@/infrastructure/providers/shortLine.js";
+import { literalLine } from "@/infrastructure/providers/agentText.js";
 
 import type { CodexItems } from "./codexItems.js";
 
@@ -66,7 +66,7 @@ export class CodexTerminals {
 export function stillRunningNotice(commands: readonly string[]): string {
   const named = commands
     .slice(0, NAMED_COMMANDS)
-    .map((command) => shortLine(command, NAME_LENGTH))
+    .map((command) => literalLine(command, NAME_LENGTH))
     .join("; ");
   const more = commands.length - NAMED_COMMANDS;
   const list = more > 0 ? `${named} and ${more} more` : named;

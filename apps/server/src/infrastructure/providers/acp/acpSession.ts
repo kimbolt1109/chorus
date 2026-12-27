@@ -78,6 +78,7 @@ export class AcpSession implements ProviderSession {
       emit: (event) => this.emit(event),
       newId: init.deps.newId,
       clock: init.deps.clock,
+      cwd: () => this.cwd,
     });
     this.turns = new TurnRunner({
       profileId: init.profile.id,

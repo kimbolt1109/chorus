@@ -103,6 +103,14 @@ describe("redirectTargets", () => {
   });
 });
 
+describe("redirectTargets of a POSIX shell", () => {
+  it("finds a file called nul, which only other shells take for the null device", () => {
+    const targets = (command: string) => redirectTargets(words(command)[0] ?? [], "posix");
+    expect(targets("a > nul")).toEqual(["nul"]);
+    expect(targets("a > /dev/null 2> $null")).toEqual([]);
+  });
+});
+
 describe("isPlainCommand", () => {
   it.each([
     "git log --format='%h (%an)' -5",

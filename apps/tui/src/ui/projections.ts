@@ -1,10 +1,13 @@
 import {
   dotSpriteForProfile,
+  needsDeliberateApproval,
   type DotSpriteId,
   type OrchestrationLayer,
   type ProviderEntry,
   type TeamRun,
 } from "@chorus/core";
+
+import { threadFolder } from "@/app/launch.js";
 
 import { spriteForProfileId, type TuiState } from "./viewState.js";
 
@@ -17,6 +20,8 @@ export type ApprovalItem =
       readonly title: string;
       readonly detail: string;
       readonly sprite: DotSpriteId;
+      /** It leaves the project or the sandbox, so the one key of this screen does not allow it. */
+      readonly isDeliberate: boolean;
       readonly allowOptionId: string | null;
       readonly denyOptionId: string | null;
     }
@@ -119,6 +124,10 @@ export function deriveApprovalItems(state: TuiState): ApprovalItem[] {
           title: reqState.request.title,
           detail: reqState.request.detail || snapshot.thread.title || snapshot.thread.id,
           sprite,
+          isDeliberate: needsDeliberateApproval(
+            reqState.request,
+            threadFolder(state.shell.projects, snapshot.thread),
+          ),
           allowOptionId: allowOpt?.id ?? null,
           denyOptionId: denyOpt?.id ?? null,
         });
@@ -131,6 +140,7 @@ export function deriveApprovalItems(state: TuiState): ApprovalItem[] {
           title: reqState.request.title,
           detail: snapshot.thread.title || snapshot.thread.id,
           sprite,
+          isDeliberate: false,
           allowOptionId: null,
           denyOptionId: null,
         });

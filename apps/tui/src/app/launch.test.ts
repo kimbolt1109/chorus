@@ -10,6 +10,7 @@ import {
   isInsideDirectory,
   mostRecentThread,
   resolveThreadRef,
+  threadFolder,
   resumeThreads,
 } from "./launch.js";
 
@@ -106,6 +107,19 @@ function provider(
     quota: null,
   };
 }
+
+describe("threadFolder", () => {
+  const projects = [{ id: "p1", path: "C:/work/queue" }] as Project[];
+  const own = { projectId: "p1", worktree: null, scratch: false, scratchDir: null };
+
+  it("prefers the thread's own folder to the project's", () => {
+    const worktree = { path: "C:/trees/a", branch: "a", baseRef: "main" };
+    expect(threadFolder(projects, own)).toBe("C:/work/queue");
+    expect(threadFolder(projects, { ...own, worktree })).toBe("C:/trees/a");
+    expect(threadFolder([], { ...own, scratch: true, scratchDir: "C:/tmp/s" })).toBe("C:/tmp/s");
+    expect(threadFolder([], own)).toBeNull();
+  });
+});
 
 describe("directory matching", () => {
   it("normalizes separators, trailing slashes and drive-letter case", () => {

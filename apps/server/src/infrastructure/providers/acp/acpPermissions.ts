@@ -14,6 +14,7 @@ import {
   locationPaths,
   type ToolCallFacts,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
+import { approvalContext } from "@/infrastructure/providers/approvalContext.js";
 import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
 import { valueText } from "@/infrastructure/providers/toolResults.js";
 
@@ -75,7 +76,7 @@ export function buildApproval(
   params: PermissionRequestParams,
   options: RequestOption[],
   facts: ToolCallFacts,
-  ids: { requestId: string; openedAt: string },
+  ids: { requestId: string; openedAt: string; sessionCwd?: string },
 ): ApprovalRequest {
   const record = params.toolCall;
   const diffs = diffEntries(record.content);
@@ -85,6 +86,7 @@ export function buildApproval(
     subject: subjectOf(record, facts),
     title: record.title ?? facts.toolName,
     detail: detailOf(record, facts),
+    ...approvalContext({ cwd: facts.cwd, sessionCwd: ids.sessionCwd }),
     options,
     openedAt: ids.openedAt,
   };

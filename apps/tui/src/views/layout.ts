@@ -8,7 +8,12 @@ import { band, keyHints, splitRow } from "@/ui/rows.js";
 import type { Theme } from "@/ui/theme.js";
 
 import { activeToast, openRequest, threadBusy, type AppState, type Modal } from "@/app/state.js";
-import { chooseDefaultProvider, choosePermissionMode, firstModelFor } from "@/app/launch.js";
+import {
+  chooseDefaultProvider,
+  choosePermissionMode,
+  firstModelFor,
+  threadFolder,
+} from "@/app/launch.js";
 import { renderComposer } from "./composer.js";
 import { renderDock } from "./dock.js";
 import { floatOverlay, renderModal } from "./overlays.js";
@@ -384,8 +389,8 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     return finish(withMenu(rows, boxTop), caretAt(boxTop));
   }
 
-  const project = state.shell.projects.find((candidate) => candidate.id === thread.projectId);
-  const cwd = thread.worktree?.path ?? project?.path;
+  const folder = threadFolder(state.shell.projects, thread);
+  const cwd = folder ?? undefined;
   const transcriptOptions: TranscriptOptions = {
     theme,
     now: options.now,
@@ -412,6 +417,7 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
           optionIndex: state.dockIndex,
           draft: state.draft.text,
           now: options.now,
+          folder,
           maxRows: Math.max(3, bodyRows - box.length - 2),
         });
 

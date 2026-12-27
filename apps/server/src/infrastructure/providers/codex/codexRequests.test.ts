@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import type { TurnItem } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { mapRequest, unsupportedRequest } from "./codexRequests.js";
@@ -27,6 +29,44 @@ describe("Codex request mapping", () => {
       decision: rule,
     });
     expect(mapping.reply({ type: "decline" })).toEqual({ decision: "cancel" });
+  });
+
+  it("says where a command runs, why, and that it leaves the sandbox", () => {
+    const cwd = resolve("/work/ledger");
+    const params = {
+      command: "Remove-Item -Recurse -Force .\\*",
+      cwd: resolve("/owners-other-folder"),
+      reason: "Delete everything in the other folder, outside the sandbox?",
+    };
+    const requestFor = (extra: object) =>
+      mapRequest("item/commandExecution/requestApproval", { ...params, ...extra }, envelope, {
+        cwd,
+      })?.request;
+    expect(requestFor({})).toMatchObject({
+      detail: params.command,
+      cwd: params.cwd,
+      reason: params.reason,
+      leavesSandbox: true,
+    });
+    const plain = requestFor({ cwd, reason: null });
+    for (const field of ["cwd", "reason", "leavesSandbox"]) expect(plain).not.toHaveProperty(field);
+    const network = { networkApprovalContext: { host: "example.com", protocol: "https" } };
+    expect(requestFor(network)).not.toHaveProperty("leavesSandbox");
+  });
+
+  it("gives the reason of a file change beside its files, once", () => {
+    const item = {
+      id: "i",
+      type: "file_change",
+      status: "running",
+      changes: [{ path: "a.txt", kind: "modify" }],
+    } as TurnItem;
+    const requestFor = (context: { item?: TurnItem }) =>
+      mapRequest("item/fileChange/requestApproval", { reason: "Extra access" }, envelope, context)
+        ?.request;
+    expect(requestFor({ item })).toMatchObject({ detail: "a.txt", reason: "Extra access" });
+    expect(requestFor({})).toMatchObject({ detail: "Extra access" });
+    expect(requestFor({})).not.toHaveProperty("reason");
   });
 
   const lasting = {
@@ -78,7 +118,7 @@ describe("Codex request mapping", () => {
       return request?.kind === "approval" ? request.options[0]?.label : undefined;
     };
     expect(label(["git", "commit", "-m", "two\nwords\u202e"])).toBe(
-      'Always allow commands that start with `git commit -m "two words"`, in every project',
+      'Always allow commands that start with `git commit -m "two words�"`, in every project',
     );
     expect(label(["node", "-e", "x".repeat(300)])?.length).toBeLessThan(160);
   });

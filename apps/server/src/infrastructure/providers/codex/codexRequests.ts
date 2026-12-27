@@ -8,7 +8,8 @@ import {
 import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
-import { shortLine } from "@/infrastructure/providers/shortLine.js";
+import { literalLine } from "@/infrastructure/providers/agentText.js";
+import { approvalContext } from "@/infrastructure/providers/approvalContext.js";
 import { wrappingShell } from "@/infrastructure/providers/shellCommand.js";
 
 import { commandText, UNNAMED_COMMAND } from "./codexItems.js";
@@ -72,7 +73,7 @@ const PATTERN_MAX = 80;
 /** Codex keeps both kinds of rule in the owner's own settings, where they count in every folder. */
 function lastingLabel(words: readonly string[]): string {
   const pattern = words.map((word) => (/^\S+$/.test(word) ? word : `"${word}"`)).join(" ");
-  return `Always allow commands that start with \`${shortLine(pattern, PATTERN_MAX)}\`, in every project`;
+  return `Always allow commands that start with \`${literalLine(pattern, PATTERN_MAX)}\`, in every project`;
 }
 
 function approvalChoices(
@@ -96,7 +97,7 @@ function approvalChoices(
     if (rule !== undefined) {
       option = {
         id: `network-policy-${index}`,
-        label: `Always ${rule.action} access to ${shortLine(rule.host, PATTERN_MAX)}, in every project`,
+        label: `Always ${rule.action} access to ${literalLine(rule.host, PATTERN_MAX)}, in every project`,
         kind: rule.action === "allow" ? "allow_always" : "reject_always",
       };
     } else if (words !== undefined) {
@@ -218,6 +219,14 @@ export function mapRequest(
         ? { shell: wrappingShell(params.command) }
         : {}),
       diff: unifiedApprovalDiff(changes, cwd),
+      ...approvalContext({
+        cwd: command ? params.cwd : undefined,
+        sessionCwd: cwd,
+        reason: detail === reason ? undefined : reason,
+        // Codex gives a reason to a command it cannot keep in the sandbox, not to an ordinary one.
+        leavesSandbox:
+          text !== undefined && Boolean(reason) && params.networkApprovalContext == null,
+      }),
       options: choices.map(({ option }) => option),
     },
     reply: (decision) => ({ decision: selected(decision, choices) }),

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { ValidationError, type RequestOption } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
@@ -94,6 +95,19 @@ describe("buildApproval", () => {
     });
     expect(approval.options.map((option) => option.id)).toEqual(["allow", "deny"]);
     expect(approval.diff).toBeUndefined();
+  });
+
+  it("says where a command runs when that is not the session's folder", () => {
+    const session = resolve("/work/ledger");
+    const cwdFor = (rawInput: object) => {
+      const p = params({ kind: "execute", rawInput: { command: "npm test", ...rawInput } });
+      const ids = { ...IDS, sessionCwd: session };
+      return buildApproval(p, offeredOptions(p), genericToolFacts(p.toolCall), ids).cwd;
+    };
+    expect(cwdFor({ cwd: resolve("/other") })).toBe(resolve("/other"));
+    expect(cwdFor({ workdir: resolve("/other") })).toBe(resolve("/other"));
+    expect(cwdFor({ cwd: session })).toBeUndefined();
+    expect(cwdFor({})).toBeUndefined();
   });
 
   it("describes an edit with its files and a unified diff", () => {

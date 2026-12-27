@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
 
 import {
+  needsDeliberateApproval,
   describeLightThread,
   lightModeOf,
   type PermissionMode,
@@ -52,7 +53,7 @@ import { createActions, keyContext, type Actions } from "./actions.js";
 import { deleteThreadQuestion } from "./deleteThread.js";
 import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
-import { resumeThreads, type LaunchMode } from "./launch.js";
+import { resumeThreads, threadFolder, type LaunchMode } from "./launch.js";
 import { createRemember } from "./remember.js";
 import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
@@ -72,6 +73,7 @@ import { runTerminal } from "./terminalSession.js";
 import { createMouseFilter, detectMouse, type MouseInput } from "@/ui/mouse.js";
 import type { Fold } from "@/views/transcript.js";
 import { slashMatches, takesArgument } from "@/views/composer.js";
+import { dockChoices, REFUSAL } from "@/views/dock.js";
 import { FRAME_MS, overlaySize, renderLayout, type LayoutResult } from "@/views/layout.js";
 import {
   adjustDraftField,
@@ -1096,6 +1098,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     const request = openRequest(state);
     if (request === null) return;
     if (request.request.kind === "approval") {
+      const thread = state.thread?.thread;
+      const folder = thread === undefined ? null : threadFolder(state.shell.projects, thread);
+      const isDeliberate = needsDeliberateApproval(request.request, folder);
+      if (isDeliberate && (action === "allow_once" || action === "allow_always")) {
+        actions.toast("info", "This leaves the project or the sandbox. Choose with →, then enter.");
+        return;
+      }
       if (
         action === "allow_once" ||
         action === "allow_always" ||
@@ -1114,7 +1123,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         await actions.decide(request, { type: "decline", note: "Denied from the terminal" });
         return;
       }
-      const { options } = request.request;
+      const options = dockChoices(request.request, folder);
       if (action === "next" || action === "prev") {
         const step = action === "next" ? 1 : -1;
         set((previous) => ({
@@ -1124,7 +1133,8 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         return;
       }
       const chosen = action === "submit" ? options[state.dockIndex] : undefined;
-      if (chosen !== undefined) {
+      if (chosen === REFUSAL) await handleDock("decline");
+      else if (chosen !== undefined) {
         await actions.decide(request, { type: "option", optionId: chosen.id });
       }
       return;

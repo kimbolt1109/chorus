@@ -7,6 +7,8 @@ import {
   type RuntimeRequest,
 } from "@chorus/core";
 
+import { literalLine } from "@/infrastructure/providers/agentText.js";
+import { approvalContext } from "@/infrastructure/providers/approvalContext.js";
 import {
   TEAM_BRIDGE_SERVER,
   TEAM_BRIDGE_TOOLS,
@@ -102,10 +104,27 @@ export function toolRequest(
       title: wireString(frame.display_name) ?? name,
       detail: textPreview(detail ?? input),
       ...(shell ? { shell: name === "PowerShell" ? "powershell" : "posix" } : {}),
+      ...approvalContext({
+        reason: reasonOf(frame),
+        leavesSandbox: shell && input.dangerouslyDisableSandbox === true,
+      }),
       options,
       openedAt,
     },
   };
+}
+
+/** What Claude Code says of nearly every command, so it tells the owner nothing. */
+const NO_REASON = "This command requires approval";
+const PATH_MAX = 200;
+
+function reasonOf(frame: WireObject): string | undefined {
+  const given = wireString(frame.decision_reason);
+  const reason = given === NO_REASON ? undefined : given;
+  const path = wireString(frame.blocked_path);
+  if (path === undefined || reason?.includes(path)) return reason;
+  const reaches = `It reaches ${literalLine(path, PATH_MAX)}`;
+  return reason === undefined ? reaches : `${reason}. ${reaches}`;
 }
 
 /** Where a saved rule counts, by the settings file it goes to. */

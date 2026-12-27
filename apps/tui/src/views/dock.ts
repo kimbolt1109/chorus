@@ -1,4 +1,10 @@
-import type { RequestOption, RequestState, RuntimeRequest } from "@chorus/core";
+import {
+  needsDeliberateApproval,
+  runsOutside,
+  type RequestOption,
+  type RequestState,
+  type RuntimeRequest,
+} from "@chorus/core";
 
 import { cleanText, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import type { AnsiStyler } from "@/ui/ansi.js";
@@ -22,6 +28,27 @@ export interface DockOptions {
   readonly optionIndex?: number;
   /** Rows the screen has for the card. The choices stay, so a short screen drops rows above them. */
   readonly maxRows?: number;
+  /** The folder the conversation works in, or null when it is unknown. */
+  readonly folder?: string | null;
+}
+
+type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
+
+/** A refusal to start on when the agent offers none; it is sent as a plain decline. */
+export const REFUSAL: RequestOption = { id: "uriel:decline", label: "Deny", kind: "reject_once" };
+
+/**
+ * The choices in the order the arrows walk them. A request that leaves the project or the sandbox
+ * starts on a refusal, so that allowing it takes more than one key.
+ */
+export function dockChoices(request: Approval, folder: string | null): readonly RequestOption[] {
+  if (!needsDeliberateApproval(request, folder)) return request.options;
+  const isRefusal = ({ kind }: RequestOption) => kind === "reject_once" || kind === "reject_always";
+  const refusals = request.options.filter(isRefusal);
+  return [
+    ...(refusals.length > 0 ? refusals : [REFUSAL]),
+    ...request.options.filter((option) => !isRefusal(option)),
+  ];
 }
 
 const VERB: Record<string, string> = {
@@ -45,7 +72,7 @@ function waitLabel(openedAt: string, now: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function subjectLabel(subject: Extract<RuntimeRequest, { kind: "approval" }>["subject"]): string {
+function subjectLabel(subject: Approval["subject"]): string {
   switch (subject) {
     case "command":
       return "Run a command";
@@ -96,6 +123,7 @@ function choiceRows(
   choices: readonly RequestOption[],
   focusedIndex: number,
   width: number,
+  allowKeys: boolean,
   { styler, palette }: DockOptions,
 ): string[] {
   const chips = choices.map((option, index) => {
@@ -104,7 +132,8 @@ function choiceRows(
       index === focusedIndex
         ? styler.bgHex(palette.accent, styler.bold(styler.fgHex(palette.onAccent, ` ${text} `)))
         : styler.bgHex(palette.raisedHigh, styler.fgHex(palette.text, ` ${text} `));
-    const key = styler.fgHex(palette.accent, KEY[option.kind] ?? " ");
+    const hasKey = allowKeys || option.kind.startsWith("reject");
+    const key = styler.fgHex(palette.accent, (hasKey && KEY[option.kind]) || " ");
     return wrapText(label, width - 4).map((line, row) => `${row === 0 ? key : " "} ${chip(line)}`);
   });
   const together = chips.flat().join("  ");
@@ -123,6 +152,22 @@ export function renderApprovalDock(request: RequestState, options: DockOptions):
     styler.dim(`${subjectLabel(body.subject)} · waiting ${waitLabel(body.openedAt, options.now)}`),
   ];
 
+  const folder = options.folder ?? null;
+  const isOutside = runsOutside(body, folder);
+  const warnings = [
+    ...(isOutside ? [`Runs in ${body.cwd}, outside this project`] : []),
+    ...(body.leavesSandbox === true ? ["Asks to run outside the sandbox"] : []),
+  ];
+  const facts = [
+    ...(body.cwd !== undefined && !isOutside ? [`Runs in ${body.cwd}`] : []),
+    ...(body.reason ? [`Reason given: ${body.reason}`] : []),
+  ];
+  const rowsOf = (text: string) => wrapText(cleanText(text), inner);
+  lines.push(
+    ...warnings.flatMap(rowsOf).map((line) => styler.fgHex(palette.warn, line)),
+    ...facts.flatMap(rowsOf).map((line) => styler.fgHex(palette.text, line)),
+  );
+
   const detail = cleanText(body.detail).trim();
   if (detail !== "") {
     const wrapped = wrapText(detail, inner);
@@ -133,8 +178,10 @@ export function renderApprovalDock(request: RequestState, options: DockOptions):
     lines.push("", ...diffLines(body.diff, { ...options.transcript, width: inner }, 8));
   }
 
-  const focusedIndex = Math.max(0, Math.min(options.optionIndex ?? 0, body.options.length - 1));
-  const actions = choiceRows(body.options, focusedIndex, inner, options);
+  const choices = dockChoices(body, folder);
+  const focusedIndex = Math.max(0, Math.min(options.optionIndex ?? 0, choices.length - 1));
+  const allowKeys = !needsDeliberateApproval(body, folder);
+  const actions = choiceRows(choices, focusedIndex, inner, allowKeys, options);
   const hints = keyHints(styler, palette.accent, [
     { key: "←→", label: "choose" },
     { key: "enter", label: "confirm" },

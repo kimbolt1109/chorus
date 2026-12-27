@@ -3,6 +3,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 
 import { Icon } from "@/ui/icons/Icon";
 
+import { ApprovalFacts } from "./ApprovalFacts";
 import { approvalRisk, type ApprovalRiskLevel } from "./approvalRisk";
 import { approvalKeyHint, useApprovalKeys } from "./useApprovalKeys";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
@@ -224,6 +225,7 @@ export function RequestCard({
               ))}
             </ul>
           )}
+          <ApprovalFacts request={body} workspaceRoot={workspaceRoot} />
           {body.detail !== "" && !inlineDetail && (
             <pre className="snippet dock__detail">{body.detail}</pre>
           )}

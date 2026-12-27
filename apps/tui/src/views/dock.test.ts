@@ -126,6 +126,33 @@ describe("approval dock", () => {
     expect(wordsOf(lines)).toContain(`y Allow once a ${covers} n Cancel ←→ choose`);
   });
 
+  it("shows where a command runs and why, and starts on the answer that is safe", () => {
+    const outside = {
+      ...(approval.request as Approval),
+      cwd: "C:\\owners-other-folder",
+      reason: "Clean\u001b[31m up?",
+      leavesSandbox: true,
+    };
+    const words = wordsOf(
+      renderApprovalDock({ ...approval, request: outside }, options({ folder: "C:\\work" })),
+    );
+    expect(words).toContain("Runs in C:\\owners-other-folder, outside this project");
+    expect(words).toContain("Asks to run outside the sandbox");
+    expect(words).toContain("Reason given: Clean up?");
+    expect(words).toMatch(/n Reject +Allow once +Always allow/);
+    expect(words).not.toMatch(/\by +Allow|\ba +Always/);
+  });
+
+  it("names a folder of the project without a warning", () => {
+    const inside = { ...(approval.request as Approval), cwd: "C:\\work\\apps" };
+    const words = wordsOf(
+      renderApprovalDock({ ...approval, request: inside }, options({ folder: "C:\\work" })),
+    );
+    expect(words).toContain("Runs in C:\\work\\apps ");
+    expect(words).not.toContain("outside");
+    expect(words).toContain("y Allow once");
+  });
+
   it("shows a proposed diff under the detail", () => {
     const withDiff: RequestState = {
       ...approval,

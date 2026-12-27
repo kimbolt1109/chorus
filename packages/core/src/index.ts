@@ -7,6 +7,7 @@ export * from "./protocol/rpc.js";
 export * from "./protocol/tailscaleAddress.js";
 export * from "./protocol/wire.js";
 export * from "./provider/adapterEvents.js";
+export * from "./provider/approvalPlace.js";
 export * from "./provider/capabilities.js";
 export * from "./provider/lightThreads.js";
 export * from "./provider/modelUse.js";
