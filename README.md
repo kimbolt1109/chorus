@@ -218,6 +218,12 @@ When a project has a check command, Uriel also runs it on each task before the r
 the real result and not the builder's word for it. Turn that off for one run under **More options →
 Check each task before its review**. See [ADR 036](docs/adr/036-playbook-learned-from-team-runs.md).
 
+## Does a team beat one agent?
+
+`scripts/compare-team.mjs` finds out on tasks of your own: a team and its lead model alone get the same
+work, and a check that neither sees decides. A real run uses your quota and asks first.
+See [the guide](docs/guides/compare-team-with-one-agent.md).
+
 ## Timers and the orb
 
 **Timers** sends a message later: to a Uriel thread or team run, a Uriel terminal, an Orca terminal,
