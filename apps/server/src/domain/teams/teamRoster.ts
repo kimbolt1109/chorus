@@ -48,15 +48,16 @@ export class TeamRoster {
   status(threadId: string): string {
     const self = this.store.getThread(threadId);
     const taskId = self?.team?.taskId ?? null;
-    const own = this.tasks().find(({ id }) => id === taskId)?.planned.id;
+    const tasks = this.tasks();
+    const own = tasks.find(({ id }) => id === taskId)?.planned.id;
     const head = `The run is ${this.run()?.status ?? "gone"}. You are "${self?.title ?? threadId}"${own === undefined ? "" : `, on task ${own}`}.`;
-    const lines = this.tasks().map((task) => {
+    const lines = tasks.map((task) => {
       const agent = this.agentOf(task);
       const name = agent === null ? "" : `, "${agent.title}"`;
       return `- ${task.planned.id} (${task.planned.title}): ${task.status}${name}`;
     });
     const withFiles = lines.map((line, at) => {
-      const files = nameFiles(filesOfTask(this.tasks()[at]!), FILES_PER_TASK);
+      const files = nameFiles(filesOfTask(tasks[at]!), FILES_PER_TASK);
       return files === "" ? line : `${line}. Files: ${files}`;
     });
     const full = [head, ...withFiles].join("\n");
