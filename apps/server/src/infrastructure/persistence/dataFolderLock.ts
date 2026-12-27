@@ -19,6 +19,17 @@ export interface DataFolderLock {
   release(): void;
 }
 
+/** Somebody else uses the data folder. The message is for the owner. */
+export class DataFolderInUseError extends ConflictError {
+  constructor(
+    message: string,
+    /** False for an Uriel up to 0.2.11 and for other programs, which take no lock. */
+    readonly byUriel: boolean,
+  ) {
+    super(message);
+  }
+}
+
 export interface DataFolderLockOptions {
   readonly waitMs?: number;
   /** Called once, when another server has the folder and this one starts to wait for it. */
@@ -28,7 +39,7 @@ export interface DataFolderLockOptions {
 /**
  * Takes the data folder for this process: with two servers on one folder, the second would treat the
  * first one's live work as left over from a crash. Waits for a server that is just stopping, and
- * throws a ConflictError in words for the owner when the folder stays in use.
+ * throws a DataFolderInUseError when the folder stays in use.
  */
 export async function lockDataFolder(
   dataDir: string,
@@ -41,7 +52,7 @@ export async function lockDataFolder(
     const attempt = tryLock(dataDir);
     if ("lock" in attempt) return attempt.lock;
     if (Date.now() >= deadline) {
-      if (attempt.refusal !== null) throw new ConflictError(attempt.refusal);
+      if (attempt.refusal !== null) throw attempt.refusal;
       return { problem: attempt.problem, release: () => undefined };
     }
     if (!isWaiting && attempt.refusal !== null) {
@@ -55,7 +66,7 @@ export async function lockDataFolder(
 type Attempt =
   | { readonly lock: DataFolderLock }
   /** `refusal` is null when it is not another program that stands in the way. */
-  | { readonly refusal: string | null; readonly problem: unknown };
+  | { readonly refusal: DataFolderInUseError | null; readonly problem: unknown };
 
 function tryLock(dataDir: string): Attempt {
   const databasePath = join(dataDir, DATABASE_FILE);
@@ -67,7 +78,10 @@ function tryLock(dataDir: string): Attempt {
     held?.close();
     return {
       refusal: isBusy(problem)
-        ? `Uriel is already open and uses ${dataDir}; quit it first, from its tray icon or in its terminal, and try again.`
+        ? new DataFolderInUseError(
+            `Uriel is already open and uses ${dataDir}; quit it first, from its tray icon or in its terminal, and try again.`,
+            true,
+          )
         : null,
       problem,
     };
@@ -75,7 +89,10 @@ function tryLock(dataDir: string): Attempt {
   if (isOpenElsewhere(databasePath)) {
     held.close();
     return {
-      refusal: `An older Uriel, or another program, has ${databasePath} open; close it and try again.`,
+      refusal: new DataFolderInUseError(
+        `An older Uriel, or another program, has ${databasePath} open; close it and try again.`,
+        false,
+      ),
       problem: null,
     };
   }

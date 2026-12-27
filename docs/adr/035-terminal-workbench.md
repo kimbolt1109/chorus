@@ -42,6 +42,19 @@ how the screen is drawn.
   sentence that says what to do. A second server that runs but leaves the recovery steps out was
   rejected: when the first is started again, it would recover the second one's live work. An app of
   0.2.11 that is started second still starts, because only the new server looks.
+- **A terminal joins the open Uriel only when the owner allows it** (added 2026-12-27). `uriel` beside
+  the open app would need the app's session token. That token is never on the disk, because agents run
+  as the same Windows user and could answer their own approvals with it. The setting **Let a terminal
+  on this computer join** (`terminalJoin`) is therefore off and says so. While it is on, the server
+  keeps `terminal-join.json` in its data folder: its port, its process id and a key made for this run.
+  The owner's account alone can open the file (`icacls`, or mode 600), and the server refuses to write
+  a key that it cannot protect. The key works from this computer only, not through a proxy, and a
+  paired device cannot change the setting. An orderly end removes the file; switching the setting off
+  also ends the key and closes the connections made with it. After a crash the file stays, but its key
+  opens nothing and the next start removes it. `uriel` asks the server on its usual address first,
+  then the one in the file, and starts its own only when neither takes it. A terminal that joined
+  never stops the server. When that server is closed, the terminal says so and what to do, and starts
+  none by itself, because the lock may still be held.
 - **Nothing in the current folder is run** (changed 2026-12-27). `uriel` is typed in repositories of
   any origin. The server is the one beside the client, or the one `APP_SERVER_ENTRY` names; it was
   once searched for from the current folder upwards. The server runs in its data folder, because

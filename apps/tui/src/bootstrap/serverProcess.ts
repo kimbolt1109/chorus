@@ -9,6 +9,12 @@ import { fileURLToPath } from "node:url";
 
 import { systemProgram } from "./systemPrograms.js";
 
+/**
+ * Called when the server is gone for good. `next` says what the owner can do; without it, `reason` is
+ * how the server that this terminal had started has ended.
+ */
+export type ServerLostListener = (reason: string, next?: string) => void;
+
 /** A server this process started, and the way to stop it again. */
 export interface StartedServer {
   readonly serverUrl: string;
@@ -20,7 +26,18 @@ export interface StartedServer {
    */
   stop(): Promise<boolean>;
   /** Calls back with the reason when the server ends, or has ended, without having been asked to. */
-  onLost(listener: (reason: string) => void): void;
+  onLost(listener: ServerLostListener): void;
+}
+
+/** Another program uses the data folder, so no second server may run on it. */
+export class DataFolderInUse extends Error {
+  constructor(
+    message: string,
+    /** False for an Uriel up to 0.2.11 or a program that has the database open. */
+    readonly byUriel: boolean,
+  ) {
+    super(message);
+  }
 }
 
 export interface StartServerOptions {
@@ -33,6 +50,8 @@ export interface StartServerOptions {
   readonly spawnFn?: typeof spawn;
   /** Ends a process and everything it started. */
   readonly killTreeFn?: (pid: number) => Promise<void>;
+  /** Called when the data folder is in use and the server waits for it to become free. */
+  readonly onWaiting?: () => void;
   readonly timeoutMs?: number;
   readonly stopGraceMs?: number;
 }
@@ -51,11 +70,17 @@ const LOOPBACK_HOST = "127.0.0.1";
 const FOLDER_VARIABLES = ["APP_DATA_DIR", "APP_WEB_DIR", "APP_HOME_DIR"] as const;
 const SHUTDOWN_LINE = `${JSON.stringify({ type: "chorus.shutdown" })}\n`;
 
+/** What a starting server says on its stdout that matters here. */
+export type StartReport =
+  | { readonly type: "ready"; readonly port: number }
+  | { readonly type: "waiting" }
+  | { readonly type: "inUse"; readonly byUriel: boolean };
+
 /**
- * Reads `chorus.ready`, the line that says which port the server got. Everything else the server
- * says there (`chorus.notify`, `chorus.busy`) is meant for the desktop shell and is dropped.
+ * Reads one line of the server's stdout. Everything else it says there (`chorus.notify`,
+ * `chorus.busy`) is meant for the desktop shell and is dropped.
  */
-export function parseReadyPort(line: string): number | null {
+export function parseStartReport(line: string): StartReport | null {
   let message: unknown;
   try {
     message = JSON.parse(line);
@@ -63,9 +88,11 @@ export function parseReadyPort(line: string): number | null {
     return null;
   }
   if (typeof message !== "object" || message === null) return null;
-  const { type, port } = message as { type?: unknown; port?: unknown };
+  const { type, port, byUriel } = message as Record<string, unknown>;
+  if (type === "chorus.waiting") return { type: "waiting" };
+  if (type === "chorus.inUse") return { type: "inUse", byUriel: byUriel === true };
   if (type !== "chorus.ready" || typeof port !== "number") return null;
-  return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : null;
+  return Number.isInteger(port) && port > 0 && port <= 65_535 ? { type: "ready", port } : null;
 }
 
 export interface FindServerEntryOptions {
@@ -234,13 +261,20 @@ export async function startServer(options: StartServerOptions): Promise<StartedS
       timer = setTimeout(() => {
         reject(new Error(`The Uriel server did not start within ${timeoutMs} ms.${lastWords()}`));
       }, timeoutMs);
+      let inUse: { readonly byUriel: boolean } | null = null;
       createInterface({ input: child.stdout }).on("line", (line) => {
-        const reported = parseReadyPort(line);
-        if (reported !== null) ready(reported);
+        const report = parseStartReport(line);
+        if (report?.type === "ready") ready(report.port);
+        else if (report?.type === "waiting") options.onWaiting?.();
+        else if (report?.type === "inUse") inUse = report;
       });
       child.once("error", reject);
       void exited.then(async (reason) => {
         await delay(STDERR_SETTLE_MS);
+        if (inUse !== null) {
+          const sentence = stderr.trim().split("\n").at(-1) ?? "";
+          reject(new DataFolderInUse(sentence, inUse.byUriel));
+        }
         reject(new Error(`The Uriel server exited before it was ready (${reason}).${lastWords()}`));
       });
     });

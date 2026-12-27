@@ -99,6 +99,7 @@ import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler
 import { McpServerFiles } from "@/infrastructure/mcpHub/mcpServerFiles.js";
 import { createMcpChildStarter } from "@/infrastructure/mcpHub/stdioMcpChild.js";
 import {
+  DataFolderInUseError,
   lockDataFolder,
   type DataFolderLock,
 } from "@/infrastructure/persistence/dataFolderLock.js";
@@ -119,7 +120,11 @@ import {
   type ShellNotificationLink,
   type ShellNotificationLinkOptions,
 } from "@/infrastructure/process/shellNotificationLink.js";
-import { attachShellStdio, formatShellOutbound } from "@/infrastructure/process/shellStdio.js";
+import {
+  attachShellStdio,
+  formatShellOutbound,
+  type ShellOutbound,
+} from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createHermesAdapter } from "@/infrastructure/providers/hermes/hermesAdapter.js";
 import { createQwenAdapter } from "@/infrastructure/providers/qwen/qwenAdapter.js";
@@ -881,15 +886,16 @@ const SHUTDOWN_LIMIT_MS = 8_000;
 
 /** Takes the data folder, or says on stderr who has it, sets the exit code and returns null. */
 async function lockOwnDataFolder(config: Config): Promise<DataFolderLock | null> {
+  const tellShell = (message: ShellOutbound): void => {
+    if (config.shellStdio) process.stdout.write(formatShellOutbound(message));
+  };
   try {
     return await lockDataFolder(config.dataDir, {
-      onWaiting: () => {
-        if (config.shellStdio)
-          process.stdout.write(formatShellOutbound({ type: "chorus.waiting" }));
-      },
+      onWaiting: () => tellShell({ type: "chorus.waiting" }),
     });
   } catch (error) {
-    if (!(error instanceof ConflictError)) throw error;
+    if (!(error instanceof DataFolderInUseError)) throw error;
+    tellShell({ type: "chorus.inUse", byUriel: error.byUriel });
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
     return null;

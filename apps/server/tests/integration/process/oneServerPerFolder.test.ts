@@ -59,6 +59,9 @@ describe("servers that share a data folder", () => {
     expect(losers[0]?.stderr()).toBe(
       `Uriel is already open and uses ${servers.dataDir}; quit it first, from its tray icon or in its terminal, and try again.\n`,
     );
+    expect(losers[0]?.stdout()).toBe(
+      '{"type":"chorus.waiting"}\n{"type":"chorus.inUse","byUriel":true}\n',
+    );
     const client = await winners[0]?.connect();
     await expect(client?.call("preferences.get", {})).resolves.toMatchObject({ theme: "system" });
     client?.close();
@@ -141,5 +144,6 @@ describe("servers that share a data folder", () => {
     expect(server.stderr()).toBe(
       `An older Uriel, or another program, has ${join(servers.dataDir, "chorus.sqlite")} open; close it and try again.\n`,
     );
+    expect(server.stdout()).toContain('{"type":"chorus.inUse","byUriel":false}');
   });
 });

@@ -316,7 +316,12 @@ the terminal client, never one found in the folder you are in; `APP_SERVER_ENTRY
 
 Only one Uriel can use a data folder at a time, so that two of them never treat each other's running
 work as left over from a crash. While the desktop app is open (also when only its tray icon is), or
-`uriel` runs in another terminal, a second one says so and ends.
+`uriel` runs in another terminal, a second one says so and ends. To use `uriel` beside the open app,
+switch on **Settings → Data and maintenance → Let a terminal on this computer join**. The terminal
+then works in the app's own server, shows the same threads, and leaves the app running when it quits.
+The setting is off by default, because the key for it lies in a file in your data folder while Uriel
+runs: any program that runs as you, agents included, could then read the key and act as you in Uriel.
+Switching it off ends the key and disconnects the terminals that joined.
 
 The steps between two messages fold into one line, such as `+ 1 command, 5 edits, 3 reads`. Click it to
 see them and click again to fold them away; a step that is still running stays in view. Inside, long

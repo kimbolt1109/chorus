@@ -39,7 +39,7 @@ export interface TuiAppDeps {
   readonly stdout?: NodeJS.WriteStream;
   readonly attachFn?: typeof attachTui;
   readonly renderWidth?: number;
-  /** Set when this process started the server: tells when that server ended by itself. */
+  /** Set when this process started or joined the server: tells when that server is gone. */
   readonly onServerLost?: StartedServer["onLost"];
 }
 
@@ -118,10 +118,13 @@ export function createTuiApp(deps: TuiAppDeps): TuiApp {
   }
 
   const streamSync = createStreamSync(deps.client, setState);
-  deps.onServerLost?.((reason) => {
+  deps.onServerLost?.((reason, next) => {
     deps.client.close();
     const ending = reason.split("\n")[0] ?? "";
-    const errorMessage = `The Uriel server stopped (${ending}). Press q, then run it again.`;
+    const errorMessage =
+      next === undefined
+        ? `The Uriel server stopped (${ending}). Press q, then run it again.`
+        : `${reason} Press q to quit.`;
     setState((prev) => ({ ...prev, connection: deps.client.state, errorMessage }));
   });
 

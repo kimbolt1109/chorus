@@ -424,6 +424,23 @@ describe("createTuiApp GrokBot topology", () => {
     expect(stripAnsi(app.render())).toContain("The Uriel server stopped (exit code 1)");
   });
 
+  it("says that it lost the Uriel it had joined", () => {
+    const { client } = makeFakeClient();
+    let lose: (reason: string, next?: string) => void = () => {};
+    const app = createTuiApp({
+      config: makeConfig(),
+      client: { ...client, close: vi.fn() },
+      renderWidth: 140,
+      onServerLost: (listener) => {
+        lose = listener;
+      },
+    });
+    lose("The Uriel that this terminal had joined was closed.", "Press Ctrl+C to quit.");
+    expect(stripAnsi(app.render())).toContain(
+      "The Uriel that this terminal had joined was closed. Press q to quit.",
+    );
+  });
+
   it("does not ask while the connection is not open", async () => {
     const { client, requests } = makeFakeClient({ topology: () => GROKBOT_ON });
     const app = createTuiApp({
