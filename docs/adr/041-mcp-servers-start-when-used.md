@@ -35,9 +35,10 @@ refreshed at each start, and a session is told when a list is no longer the one 
 
 **A copy counts for one definition in one place.** The definition is the command, the arguments and
 the names of the variables. The place is the session's folder. All worktrees of a repository are one
-place, and so are all chats without a project, which each run in a new folder; a shared server has none. So a server that offers other tools in another project shows the
-right ones, and two branches that define it differently do not undo each other's copy. A copy that no
-session used for a month is removed.
+place, and so are all chats without a project, which each run in a new folder; a shared server has
+none. So a server that offers other tools in another project shows the right ones, and two branches
+that define it differently do not undo each other's copy. A copy that no session used for a month is
+removed.
 
 **A copy does not stay wrong.** A server can offer other tools while its definition stays the same.
 When the value of a variable changed since the copy was read, the server counts as new again. Uriel
