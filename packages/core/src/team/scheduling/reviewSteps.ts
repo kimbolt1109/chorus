@@ -1,35 +1,10 @@
-import { branchWriters } from "../branchWriters.js";
+import { reviewersStillNeeded } from "../retryContext.js";
 import { decideReview } from "../review.js";
-import {
-  atSessionLimit,
-  isReviewCandidate,
-  pickReviewers,
-  providerIdentityOf,
-  type RoutingContext,
-} from "../routing.js";
-import type { ModelRef } from "../../provider/models.js";
+import { atSessionLimit, isReviewCandidate } from "../routing.js";
 import type { TeamOptions, TeamRun, TeamTask } from "../teamModel.js";
-import { allPrefsDepleted } from "./depletion.js";
+import { pickPanel, reviewerPrefs } from "./reviewPanel.js";
 import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
-import type { SchedulerInput, TeamAction } from "./teamActions.js";
-
-/**
- * The reviewers to choose from: those whose provider wrote none of the branch, such as a failed
- * attempt's or an earlier stage's. Only when none of them can ever serve is the whole list used;
- * the current author is left out of either.
- */
-function reviewerPrefs(
-  worker: ModelRef,
-  task: TeamTask,
-  all: ModelRef[],
-  ctx: RoutingContext,
-): { prefs: ModelRef[]; wrote: (ref: ModelRef) => boolean } {
-  const writers = new Set(branchWriters(task).map((id) => providerIdentityOf(id, ctx)));
-  const wrote = (ref: ModelRef) => writers.has(providerIdentityOf(ref.profileId, ctx));
-  const untouched = all.filter((ref) => !wrote(ref));
-  const able = untouched.filter((ref) => isReviewCandidate(worker, ref, ctx));
-  return { prefs: allPrefsDepleted(able, ctx) ? all : untouched, wrote };
-}
+import type { ReviewSeat, SchedulerInput, TeamAction } from "./teamActions.js";
 
 /** A task whose reviewers have all answered: pass it, send it back, or hand it to the user. */
 export function decideReviewedTask(task: TeamTask, options: TeamOptions): TeamAction {
@@ -73,10 +48,11 @@ export function pickMergeAction(
 }
 
 /**
- * Starts the next review round of a task. A round begins with all of its reviewers together; it
- * waits for slots unless nothing else is running, in which case it starts with as many as fit.
- * A round that waits for slots holds them: new tasks do not start in the same call.
- * A run that wants no reviewers still gets the round, empty: the server's own gates run in it.
+ * Opens the next review round of a task, with whoever of its reviewers can start now; the others
+ * take their seats one by one. A run that could never seat the whole round at once opens it only
+ * when nothing else is running. A round that waits for a slot holds it: no new task starts in the
+ * same call. A run that wants no reviewers still gets the round, empty: the server's own gates run
+ * in it. Those gates are slow and share the machine, so one round opens at a time.
  */
 export function startReviewRound(
   task: TeamTask,
@@ -84,62 +60,59 @@ export function startReviewRound(
   budget: SessionBudget,
 ): TeamAction | null {
   const { reviewersPerTask, routing } = run.options;
-  if (reviewersPerTask === 0) {
-    return { type: "start_reviews", taskId: task.id, round: task.reviewRound + 1, reviewers: [] };
-  }
+  const round = task.reviewRound + 1;
+  const open = (reviewers: ReviewSeat[]) => {
+    budget.isCheckingReview = true;
+    return { type: "start_reviews" as const, taskId: task.id, round, reviewers };
+  };
+  const escalate = (reason: string): TeamAction => ({
+    type: "mark_task",
+    taskId: task.id,
+    status: "escalated",
+    reason,
+  });
+  if (reviewersPerTask === 0) return budget.isCheckingReview ? null : open([]);
 
   const worker = task.assignee;
-  if (!worker) {
-    return {
-      type: "mark_task",
-      taskId: task.id,
-      status: "escalated",
-      reason: "no worker assignment recorded, so reviewers cannot be chosen",
-    };
-  }
+  if (!worker) return escalate("no worker assignment recorded, so reviewers cannot be chosen");
 
   const { prefs, wrote } = reviewerPrefs(worker, task, routing.reviewers, budget.routing);
-  const reviewers = pickReviewers(worker, prefs, reviewersPerTask, budget.routing);
-  if (reviewers.length === 0) {
+  const answered = task.verdicts.filter((verdict) => verdict.round === round).length;
+  const others = reviewersStillNeeded(
+    task,
+    round,
+    prefs.map((ref) => ({ ref })),
+    prefs.length + answered,
+  ).map(({ ref }) => ref);
+  const wanted = Math.max(0, reviewersPerTask - answered);
+  const { ready, waiting } = pickPanel(worker, others, wanted, budget.routing);
+  if (ready.length === 0 && waiting.length === 0 && answered === 0) {
     const candidates = prefs.filter((ref) => isReviewCandidate(worker, ref, budget.routing));
-    if (candidates.length === 0) {
-      return {
-        type: "mark_task",
-        taskId: task.id,
-        status: "escalated",
-        reason: "no read-only reviewer on a different provider",
-      };
-    }
-    return allPrefsDepleted(candidates, budget.routing)
-      ? {
-          type: "mark_task",
-          taskId: task.id,
-          status: "escalated",
-          reason: "no reviewer with quota",
-        }
-      : null;
+    return escalate(
+      candidates.length === 0
+        ? "no read-only reviewer on a different provider"
+        : "no reviewer with quota",
+    );
   }
+  if (budget.isCheckingReview || (ready.length === 0 && waiting.length > 0)) return null;
+  if (ready.length === 0) return open([]);
 
-  const startable =
-    reviewers.length <= budget.freeSlots
-      ? reviewers
-      : isIdle(budget)
-        ? reviewers.slice(0, budget.freeSlots)
-        : [];
-  if (startable.length === 0) {
+  const fitsAtOnce =
+    budget.slotLimit >= reviewersPerTask || ready.length + waiting.length <= budget.freeSlots;
+  if (budget.freeSlots < 1 || !(fitsAtOnce || isIdle(budget))) {
     budget.reviewWaitingForSlots = true;
     return null;
   }
 
+  const reviewers = ready.slice(0, budget.freeSlots);
+  const later = [...ready.slice(reviewers.length), ...waiting];
   reserveSessions(
     budget,
-    startable.map((reviewer) => reviewer.ref),
+    reviewers.map((reviewer) => reviewer.ref),
   );
   return {
-    type: "start_reviews",
-    taskId: task.id,
-    round: task.reviewRound + 1,
-    reviewers: startable,
-    ...(startable.some(({ ref }) => wrote(ref)) ? { sharedAuthorship: true as const } : {}),
+    ...open(reviewers),
+    ...(later.length > 0 ? { waiting: later } : {}),
+    ...(reviewers.some(({ ref }) => wrote(ref)) ? { sharedAuthorship: true as const } : {}),
   };
 }

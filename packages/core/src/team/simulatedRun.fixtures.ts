@@ -2,7 +2,7 @@ import type { ModelRef } from "../provider/models.js";
 import type { ProviderProfile } from "../provider/profiles.js";
 import { nextTeamActions } from "./scheduler.js";
 import { areasOverlap } from "./scheduling/areas.js";
-import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
+import type { ReviewSeat, SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import type { Random } from "./seededRandom.fixtures.js";
 import {
   AGY,
@@ -15,6 +15,7 @@ import {
   routingTable,
   schedulerInput,
   teamTask,
+  usage,
 } from "./team.fixtures.js";
 import type { TeamOptions, TeamTask, TeamTaskStatus } from "./teamModel.js";
 
@@ -35,6 +36,14 @@ const FAMILIES: ReadonlyArray<[string, ProviderProfile["kind"]]> = [
 
 type Role = "workers" | "reviewers" | "judges";
 type StartWorker = Extract<TeamAction, { type: "start_worker" }>;
+
+interface OpenRound {
+  /** When the check that comes before the reviewers is over. */
+  checkedAt: number;
+  reviewing: number;
+  failed: number;
+  asked: Set<string>;
+}
 
 export interface SimulatedRun {
   /** How the run ended: checked as a whole, given up, or left with a task for the owner. */
@@ -63,6 +72,9 @@ export class RunSimulation {
   private readonly events: Array<{ at: number; run: () => void }> = [];
   private readonly holding = new Set<string>();
   private readonly seen = new Set<string>();
+  private readonly rounds = new Map<string, OpenRound>();
+  /** Accounts that have used up their quota. */
+  private readonly spent = new Set<string>();
   /** Agents that still fit in the free memory. */
   private room = 8;
   /** Checks that are running without a session. */
@@ -129,6 +141,11 @@ export class RunSimulation {
 
   /** Free memory and the accounts' use by other runs change on their own for a while. */
   private scheduleWeather(): void {
+    if (this.random.chance(0.25)) {
+      this.at(this.random.int(1, 60), () => {
+        this.spent.add(this.random.pick(this.profiles).id);
+      });
+    }
     for (let at = 0; at < 60; at += this.random.int(1, 8)) {
       this.at(at, () => {
         this.room = this.random.pick([0, 0, 1, 1, 2, 8]);
@@ -179,13 +196,16 @@ export class RunSimulation {
       routing: {
         profiles: this.profiles.map((entry) => ({ profile: entry, capabilities: CAPABILITIES })),
         activeSessions: sessions,
+        quota: Object.fromEntries([...this.spent].map((id) => [id, usage(id, 100)])),
       },
     });
   }
 
   private check(input: SchedulerInput, actions: TeamAction[]): void {
     const starts = actions.flatMap((action) => {
-      if (action.type === "start_reviews") return action.reviewers.map(({ ref }) => ref.model);
+      if (action.type === "start_reviews" || action.type === "seat_reviewers") {
+        return action.reviewers.map(({ ref }) => ref.model);
+      }
       const isLater = action.type === "start_worker" && action.oneAtATime === true;
       if (isLater && (action.variant?.index ?? 0) > 0) return [];
       return ["start_worker", "start_pipeline_stage", "start_judge", "send_back"].includes(
@@ -198,10 +218,6 @@ export class RunSimulation {
     this.assert(this.open() + starts.length <= limit, "more sessions are open than allowed");
 
     for (const action of actions) {
-      if (action.type === "start_reviews") {
-        const models = action.reviewers.map(({ ref }) => `${ref.profileId}/${ref.model}`);
-        this.assert(new Set(models).size === models.length, "a round seats one model twice");
-      }
       if (action.type === "mark_task" && action.status === "escalated") {
         this.assertUnavoidable(input, action);
       }
@@ -249,7 +265,10 @@ export class RunSimulation {
           });
           break;
         case "start_reviews":
-          this.review(action);
+          this.openRound(action);
+          break;
+        case "seat_reviewers":
+          this.seat(action.taskId, action.reviewers, action.waiting);
           break;
         case "send_back":
           this.fix(action.taskId);
@@ -313,31 +332,75 @@ export class RunSimulation {
     });
   }
 
-  private review({ taskId, round, reviewers }: Extract<TeamAction, { type: "start_reviews" }>) {
-    this.mark(taskId, "in_review", { reviewRound: round });
-    const close = () => {
-      const { verdicts } = this.task(taskId);
-      if (verdicts.filter((v) => v.round === round).length < reviewers.length) return;
-      this.mark(taskId, "reviewed");
-    };
-    if (reviewers.length === 0) {
-      this.checks += 1;
-      this.at(this.now + 1, () => {
-        this.checks -= 1;
-        close();
-      });
-    }
+  private openRound(action: Extract<TeamAction, { type: "start_reviews" }>): void {
+    const { taskId, round } = action;
+    this.assert(this.active.checkingReview !== true, "two rounds are being checked at once");
+    this.active.checkingReview = true;
+    const checkedAt = this.now + this.random.int(0, 6);
+    this.rounds.set(taskId, { checkedAt, reviewing: 0, failed: 0, asked: new Set() });
+    this.mark(taskId, "in_review", { reviewRound: round, reviewPanel: { round, seats: [] } });
+    this.checks += 1;
+    this.at(checkedAt, () => {
+      this.checks -= 1;
+      this.active.checkingReview = false;
+      this.closeRound(taskId);
+    });
+    this.seat(taskId, action.reviewers, action.waiting ?? []);
+  }
+
+  private seat(taskId: string, reviewers: ReviewSeat[], waiting: ReviewSeat[]): void {
+    const round = this.round(taskId);
+    const { reviewRound, reviewPanel } = this.task(taskId);
+    const seats = [
+      ...(reviewPanel?.seats ?? []).filter((seat) => seat.seated),
+      ...reviewers.map((seat) => ({ ...seat, seated: true })),
+      ...waiting.map((seat) => ({ ...seat, seated: false })),
+    ];
+    this.change(taskId, (task) => ({ ...task, reviewPanel: { round: reviewRound, seats } }));
     for (const { ref } of reviewers) {
-      this.session("reviewers", ref, () => {
-        const passed = this.random.chance(0.7);
-        const verdict = reviewVerdict(taskId, round, {
-          reviewer: ref,
-          ...(passed ? {} : { decision: "fail", score: 10 }),
-        });
-        this.change(taskId, (task) => ({ ...task, verdicts: [...task.verdicts, verdict] }));
-        close();
-      });
+      const model = `${ref.profileId}/${ref.model}`;
+      this.assert(!round.asked.has(model), `${taskId} is reviewed twice by ${model} in one round`);
+      round.asked.add(model);
+      round.reviewing += 1;
+      const from = Math.max(this.now, round.checkedAt);
+      this.session(
+        "reviewers",
+        ref,
+        () => {
+          round.reviewing -= 1;
+          if (this.random.chance(0.04)) round.failed += 1;
+          else this.answer(taskId, reviewRound, ref);
+          this.closeRound(taskId);
+        },
+        from,
+      );
     }
+    this.closeRound(taskId);
+  }
+
+  private answer(taskId: string, round: number, reviewer: ModelRef): void {
+    const passed = this.random.chance(0.7);
+    const verdict = reviewVerdict(taskId, round, {
+      reviewer,
+      ...(passed ? {} : { decision: "fail", score: 10 }),
+    });
+    this.change(taskId, (task) => ({ ...task, verdicts: [...task.verdicts, verdict] }));
+  }
+
+  private closeRound(taskId: string): void {
+    const round = this.rounds.get(taskId);
+    const { reviewPanel, verdicts, reviewRound } = this.task(taskId);
+    if (round === undefined || round.reviewing > 0 || this.now < round.checkedAt) return;
+    if (reviewPanel?.seats.some((seat) => !seat.seated) === true) return;
+    this.rounds.delete(taskId);
+    const rejected = verdicts.some((v) => v.round === reviewRound && v.decision === "fail");
+    this.mark(taskId, round.failed > 0 && !rejected ? "escalated" : "reviewed");
+  }
+
+  private round(taskId: string): OpenRound {
+    const round = this.rounds.get(taskId);
+    if (round === undefined) throw new Error(`no round of ${taskId} is open`);
+    return round;
   }
 
   private fix(taskId: string): void {
@@ -370,10 +433,10 @@ export class RunSimulation {
     this.holding.add(taskId);
   }
 
-  private session(role: Role, ref: ModelRef, onEnd: () => void): void {
+  private session(role: Role, ref: ModelRef, onEnd: () => void, from = this.now): void {
     const counts = this.active[role];
     counts[ref.profileId] = (counts[ref.profileId] ?? 0) + 1;
-    this.at(this.now + this.random.int(1, 10), () => {
+    this.at(from + this.random.int(1, 10), () => {
       onEnd();
       counts[ref.profileId] = (counts[ref.profileId] ?? 1) - 1;
     });
@@ -406,7 +469,9 @@ export class RunSimulation {
   }
 
   private isWaiting(): boolean {
-    return this.tasks.some((task) => WAITING.includes(task.status));
+    return this.tasks.some(
+      (task) => WAITING.includes(task.status) || this.rounds.get(task.id)?.reviewing === 0,
+    );
   }
 
   private assert(holds: boolean, rule: string): void {

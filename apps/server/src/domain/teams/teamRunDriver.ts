@@ -25,6 +25,7 @@ import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js"
 import { NOOP_LESSON_GUIDE } from "./teamLessons.js";
 import type { CheckCommandRunner, HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { TeamReviewMergeRunner } from "./teamReviewMergeRunner.js";
+import { TeamReviewRounds } from "./teamReviewRounds.js";
 import { describeError, TeamSessionPool } from "./teamSessionPool.js";
 import {
   executeAskAgentTurn,
@@ -66,6 +67,9 @@ type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 
 /** Whether a task is at a point where its next step needs a free session. */
 function waitsForSlot(task: TeamTask): boolean {
+  if (task.status === "in_review") {
+    return task.reviewPanel?.seats.some(({ seated }) => !seated) === true;
+  }
   return ["ready", "awaiting_judge", "awaiting_review", "reviewed"].includes(task.status);
 }
 
@@ -76,6 +80,7 @@ function waitsForSlot(task: TeamTask): boolean {
 export class TeamRunDriver {
   private readonly pool: TeamSessionPool;
   private readonly workers: TeamWorkerRunner;
+  private readonly reviews: TeamReviewRounds;
   private readonly reviewMerge: TeamReviewMergeRunner;
   private readonly logger: Logger;
   private readonly lessons: LessonGuidePort;
@@ -102,12 +107,9 @@ export class TeamRunDriver {
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool, checks });
-    this.reviewMerge = new TeamReviewMergeRunner({
-      ...deps,
-      pool: this.pool,
-      logger: this.logger,
-      checks,
-    });
+    const shared = { ...deps, pool: this.pool, logger: this.logger, checks };
+    this.reviews = new TeamReviewRounds(shared);
+    this.reviewMerge = new TeamReviewMergeRunner(shared);
     this.unregisterAsk = deps.bridge.registerRunAskHandler(deps.runId, (req) =>
       this.handleAskAgent(req),
     );
@@ -370,7 +372,10 @@ export class TeamRunDriver {
         }
       } else if (action.type === "start_reviews") {
         const task = byId.get(action.taskId);
-        if (task) this.reviewMerge.dispatchReviews(run, project, task, action, signal, onSettled);
+        if (task) this.reviews.open(run, project, task, action, signal, onSettled);
+      } else if (action.type === "seat_reviewers") {
+        const task = byId.get(action.taskId);
+        if (task) this.reviews.seat(task, action);
       } else if (action.type === "send_back") {
         const task = byId.get(action.taskId);
         if (task) this.reviewMerge.dispatchSendBack(run, task, action.issues, signal, onSettled);

@@ -6,10 +6,11 @@ import {
   pickMergeAction,
   startReviewRound,
 } from "./scheduling/reviewSteps.js";
+import { seatWaitingReviewers } from "./scheduling/reviewPanel.js";
 import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import { resolvePendingTask, startJudge, startReadyTasks } from "./scheduling/workSteps.js";
 
-export type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
+export type { ReviewSeat, SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 
 /** While any task is in one of these, the run is not done and has no completion action. */
 const UNFINISHED_STATUSES: readonly TeamTaskStatus[] = [
@@ -70,6 +71,7 @@ export function nextTeamActions(input: SchedulerInput): TeamAction[] {
     add(admitSendBack(task, decideReviewedTask(task, run.options), budget));
   }
   add(pickMergeAction(tasks, input.active));
+  for (const task of withStatus("in_review")) add(seatWaitingReviewers(task, run, budget));
   for (const task of withStatus("awaiting_review")) add(startReviewRound(task, run, budget));
   for (const task of withStatus("awaiting_judge")) add(startJudge(task, run, budget));
   for (const task of withStatus("pending")) add(resolvePendingTask(task, tasksByPlannedId));

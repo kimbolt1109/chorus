@@ -2,7 +2,7 @@
 
 Date: 2026-12-06
 Status: accepted
-Amended 2026-12-27 (see "Limits that pass")
+Amended 2026-12-27 (see "Limits that pass" and "Reviewers that join late")
 
 ## Context
 
@@ -34,6 +34,8 @@ a task asks for more workers than the team can ever field.
   - A pending task that depends on an id the plan does not contain is escalated with
     "dependency <id> missing".
   - A review round that has to wait for slots holds them: no new task starts in that call.
+    Since the amendment only a round that can never have all its reviewers at once waits like
+    this; every other round opens with the first free slot.
 - Area matching is case-insensitive and ignores repeated slashes and `.` segments, because
   the first target is Windows. This only ever adds conflicts, which costs parallelism, not
   correctness.
@@ -63,3 +65,24 @@ debate task was escalated for a shortage that ends by itself.
 - `schedulerRuns.test.ts` plays whole runs with seeded random plans, limits, busy accounts and
   memory. It fails on more sessions than allowed, on a run that stops with work left, and on a
   task given up although it could start with every slot and account free.
+
+## Reviewers that join late
+
+A round used to wait until every reviewer could start at once, so finished work lay idle while
+slots stood empty, and a slot came free only when the last reviewer had answered.
+
+- With `slotLimit >= reviewersPerTask` a round opens as soon as one slot is free. Its panel is
+  chosen then and kept on the task as `reviewPanel`: those that can start take a seat, the others
+  wait. `seat_reviewers` seats them later, after merges and before new rounds and new tasks.
+- A reviewer who waits only because its account is busy does not hold back new tasks. One that
+  can no longer review is replaced by somebody who is not on the panel yet, or its seat is dropped
+  and the run says "only k of n reviewers".
+- With fewer slots than reviewers a round still waits for a run with nothing else open. All its
+  reviewers then take their turns one after another; it used to go on with as many as fitted.
+- The look for changes, the check and the reviewed commit belong to the round and happen once,
+  when it opens. Reviewers wait for them. One round of a run opens at a time, because two checks
+  side by side slow each other down and can both fail for it. Work that waits only for that does
+  not hold back new tasks.
+- The test "waits for the whole round when work is open and fewer slots are free than reviewers"
+  described the old rule. It is now "opens a round with one free slot, and the other reviewer
+  waits for its own".

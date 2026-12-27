@@ -91,6 +91,7 @@ export class TeamSessionPool {
       reviewers: { ...this.active.reviewers },
       judges: { ...this.active.judges },
       merging: this.active.merging,
+      checkingReview: this.active.checkingReview === true,
     };
   }
 

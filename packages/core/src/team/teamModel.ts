@@ -132,6 +132,13 @@ export const TeamTaskStatusSchema = z.enum([
 ]);
 export type TeamTaskStatus = z.infer<typeof TeamTaskStatusSchema>;
 
+/** The reviewers of the round under way. One without a seat yet waits for a slot or its account. */
+export const ReviewPanelSchema = z.object({
+  round: z.number().int().positive(),
+  seats: z.array(z.object({ ref: ModelRefSchema, independent: z.boolean(), seated: z.boolean() })),
+});
+export type ReviewPanel = z.infer<typeof ReviewPanelSchema>;
+
 export const TeamTaskSchema = z.object({
   /** Decides the order the judge read the candidates in. */
   judgeSeed: z.string().optional(),
@@ -173,6 +180,8 @@ export const TeamTaskSchema = z.object({
   unmergeable: z.boolean().optional(),
   /** The last round lost a reviewer and nothing else, so a retry asks only for the missing ones. */
   reviewGap: z.boolean().optional(),
+  /** Present while a round is under way. */
+  reviewPanel: ReviewPanelSchema.optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

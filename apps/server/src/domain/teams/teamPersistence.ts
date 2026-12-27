@@ -27,6 +27,7 @@ export interface ActiveRoleCounts {
   reviewers: Record<string, number>;
   judges: Record<string, number>;
   merging: boolean;
+  checkingReview?: boolean;
 }
 
 const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([

@@ -20,6 +20,8 @@ const AREA_HOLDING_STATUSES: readonly TeamTaskStatus[] = [
  * planned, so a single call can never hand out more sessions than there are slots or capacity.
  */
 export interface SessionBudget {
+  /** Sessions that may be open at once for now. */
+  slotLimit: number;
   freeSlots: number;
   routing: RoutingContext;
   /** Areas held by tasks in flight, including tasks started earlier in this call. */
@@ -28,6 +30,8 @@ export interface SessionBudget {
   sessionsInFlight: number;
   /** Set when a review round is waiting for slots; new work must not take them meanwhile. */
   reviewWaitingForSlots: boolean;
+  /** Set while one round is being checked; the next one opens after it. */
+  isCheckingReview: boolean;
 }
 
 function sumSessions(counts: Record<string, number>): number {
@@ -40,14 +44,17 @@ export function createSessionBudget(input: SchedulerInput, tasks: TeamTask[]): S
     sumSessions(input.active.reviewers) +
     sumSessions(input.active.judges);
   const { maxParallel } = input.run.options;
+  const slotLimit = Math.min(maxParallel, input.slotLimit ?? maxParallel);
   return {
-    freeSlots: Math.max(0, Math.min(maxParallel, input.slotLimit ?? maxParallel) - open),
+    slotLimit,
+    freeSlots: Math.max(0, slotLimit - open),
     routing: input.routing,
     heldAreas: tasks
       .filter((task) => AREA_HOLDING_STATUSES.includes(task.status))
       .map((task) => task.planned.area),
     sessionsInFlight: open,
     reviewWaitingForSlots: false,
+    isCheckingReview: input.active.checkingReview === true,
   };
 }
 

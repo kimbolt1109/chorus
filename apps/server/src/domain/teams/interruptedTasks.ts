@@ -57,6 +57,7 @@ function reviewAgain(task: TeamTask, reviewStands: boolean): TeamTask {
   return {
     ...task,
     status: "awaiting_review",
+    reviewPanel: undefined,
     reviewRound: priorRound,
     verdicts: reviewStands
       ? task.verdicts

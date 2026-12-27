@@ -3,6 +3,11 @@ import type { RoutingContext } from "../routing.js";
 import type { TeamRun, TeamTask, TeamTaskStatus } from "../teamModel.js";
 import type { ReviewIssue } from "../teamPlan.js";
 
+export interface ReviewSeat {
+  ref: ModelRef;
+  independent: boolean;
+}
+
 /** One decision of the scheduler; the server executes it and records the resulting facts. */
 export type TeamAction =
   | { type: "mark_task"; taskId: string; status: TeamTaskStatus; reason?: string }
@@ -27,8 +32,19 @@ export type TeamAction =
       type: "start_reviews";
       taskId: string;
       round: number;
-      reviewers: Array<{ ref: ModelRef; independent: boolean }>;
+      /** Those who start now. */
+      reviewers: ReviewSeat[];
+      /** The rest of the round's reviewers, who start when a slot or their account is free. */
+      waiting?: ReviewSeat[];
       /** No other provider was left, so a reviewer's own provider wrote part of the branch. */
+      sharedAuthorship?: true;
+    }
+  | {
+      /** More reviewers for the open round. `waiting` replaces whoever waited until now. */
+      type: "seat_reviewers";
+      taskId: string;
+      reviewers: ReviewSeat[];
+      waiting: ReviewSeat[];
       sharedAuthorship?: true;
     }
   | { type: "send_back"; taskId: string; issues: ReviewIssue[] }
@@ -50,6 +66,8 @@ export interface SchedulerInput {
     reviewers: Record<string, number>;
     judges: Record<string, number>;
     merging: boolean;
+    /** A round that has just opened is being checked, before its reviewers begin. */
+    checkingReview?: boolean;
   };
   routing: RoutingContext;
 }
