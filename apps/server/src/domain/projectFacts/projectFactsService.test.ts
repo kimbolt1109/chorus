@@ -40,6 +40,8 @@ beforeEach(() => {
         if (now === undefined ? before !== null : before === null || !now.equals(before)) {
           return false;
         }
+        // On a real disk too, a moment lies between this last look and the file being replaced.
+        await Promise.resolve();
         writes += 1;
         disk.set(name, Buffer.from(after));
         return true;
@@ -185,6 +187,7 @@ describe("applying a proposal", () => {
     const results = await Promise.all([apply(ADD, one.revision), apply(second, two.revision)]);
     expect(results.map((result) => result.status)).toEqual(["written", "changed"]);
     expect(writes).toBe(1);
+    expect(textOf("CLAUDE.md")).toContain("- The dev port is 4173. (2026-12-27)");
   });
 
   it("goes on after a change that failed", async () => {

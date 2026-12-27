@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -15,9 +16,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ConflictError } from "@chorus/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InstructionFiles } from "./instructionFiles.js";
+
+/** Runs once, right after the next look at whether a path is a plain file. */
+let afterLook: (() => void) | null = null;
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    lstat: async (path: string) => {
+      const info = await real.lstat(path);
+      const happen = afterLook;
+      afterLook = null;
+      happen?.();
+      return info;
+    },
+  };
+});
 
 let base: string;
 let folder: string;
@@ -100,6 +117,23 @@ describe("reading an instruction file", () => {
     });
   });
 
+  it("refuses a file that a swapped project folder leads out to while it is read", async (test) => {
+    const outside = join(base, "outside");
+    mkdirSync(outside);
+    for (const place of [folder, outside]) writeFileSync(join(place, "CLAUDE.md"), "# Rules\n");
+    let isSwapped = false;
+    afterLook = () => {
+      renameSync(folder, join(base, "moved"));
+      isSwapped = canLink(outside, folder, "junction");
+    };
+    const file = await files.read(folder, "CLAUDE.md");
+    if (!isSwapped) test.skip();
+    expect(file).toMatchObject({
+      state: "refused",
+      reason: expect.stringContaining("link") as string,
+    });
+  });
+
   it("says that a project folder is gone", async () => {
     await expect(files.read(join(base, "gone"), "CLAUDE.md")).rejects.toThrow(/was not found/);
   });
@@ -117,6 +151,14 @@ describe("replacing an instruction file", () => {
     expect(readFileSync(path, "utf8")).toBe("two\n");
     expect(statSync(path).mode).toBe(mode);
     expect(readdirSync(folder)).toEqual(["CLAUDE.md"]);
+  });
+
+  it("puts a whole new file in place of the old one instead of writing into it", async () => {
+    const path = join(folder, "CLAUDE.md");
+    writeFileSync(path, "one\n");
+    const old = statSync(path, { bigint: true }).ino;
+    await files.replace(folder, "CLAUDE.md", { before: bytes("one\n"), after: bytes("two\n") });
+    expect(statSync(path, { bigint: true }).ino).not.toBe(old);
   });
 
   it("makes a file that did not exist", async () => {
