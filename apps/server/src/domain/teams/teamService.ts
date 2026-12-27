@@ -43,7 +43,7 @@ import type {
 import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { noteUsageLimits, UsageLimits } from "./usageLimits.js";
-import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
+import { cleanupAllRunWorktrees } from "./runFolders.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
 import { leftOutNotice } from "./workerAssignment.js";
 

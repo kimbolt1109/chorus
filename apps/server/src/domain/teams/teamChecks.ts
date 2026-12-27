@@ -18,7 +18,7 @@ import { runAndRestore } from "./checkRestore.js";
 import { removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
-import { BASELINE_PREFIX } from "./teamSessionPool.js";
+import { BASELINE_PREFIX } from "./runFolders.js";
 
 /** Kept on tasks and put in prompts. */
 const STORED_CHECK_CHARS = 4_000;

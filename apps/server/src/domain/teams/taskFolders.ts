@@ -49,7 +49,7 @@ export async function keepLeftFiles(
  * Removes task folders of a run, after keeping a copy of what was never committed in them. A folder
  * that cannot be copied stays, as does one with a repository of its own in it, which no copy holds,
  * and a locked one, which is being kept on purpose. With `unsaved: "keep"` a folder with such files
- * is left as it is instead.
+ * is left as it is instead. One that git never finished making holds nobody's work.
  */
 export async function removeTaskFolders(
   deps: TaskFolderDeps,
@@ -64,7 +64,11 @@ export async function removeTaskFolders(
     const listed = await deps.git.listWorktrees(projectPath);
     const found = listed.filter((e) => e.locked !== true && wanted.has(worktreePathKey(e.path)));
     await Promise.all(
-      found.map(({ path }) => removeTaskFolder(deps, { runId, projectPath, path, unsaved })),
+      found.map(({ path, halfMade }) =>
+        halfMade
+          ? removeWorktreeSafely(deps.git, projectPath, path, deps.logger)
+          : removeTaskFolder(deps, { runId, projectPath, path, unsaved }),
+      ),
     );
   } catch (error) {
     deps.logger.warn("could not list the task folders to remove", { runId, projectPath, error });

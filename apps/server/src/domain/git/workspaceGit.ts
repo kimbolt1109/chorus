@@ -36,6 +36,11 @@ export interface WorktreeInfo {
   head: string;
   /** Set for a worktree someone locked, which `removeWorktree` refuses. */
   locked?: true;
+  /**
+   * Set, and not `locked`, for one that git was stopped in the middle of making, as by a power cut.
+   * Files are missing in it, and nobody has worked there.
+   */
+  halfMade?: true;
   /** Set for a worktree whose folder is gone; it stays registered until it is removed. */
   missing?: true;
 }

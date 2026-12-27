@@ -134,7 +134,7 @@ export class IntegrationFolder {
     const gone = listed.find((entry) => entry.branch === branch || this.isOwn(run.id, entry.path));
     // Git gives out neither the path nor the branch of a folder it still has on its list.
     if (gone !== undefined) {
-      if (this.isOwn(run.id, gone.path)) await this.keepBeside(run, gone.path);
+      if (this.isOwn(run.id, gone.path) && !gone.halfMade) await this.keepBeside(run, gone.path);
       await git.removeWorktree(projectPath, gone.path);
     }
     const path = await this.freePath(run.id);
@@ -158,7 +158,9 @@ export class IntegrationFolder {
   }
 
   private present(run: TeamRun, listed: readonly WorktreeInfo[]): WorktreeInfo | undefined {
-    const own = listed.filter((entry) => entry.missing !== true && this.isOwn(run.id, entry.path));
+    const own = listed.filter(
+      ({ path, missing, halfMade }) => !missing && !halfMade && this.isOwn(run.id, path),
+    );
     return own.find((entry) => entry.branch === run.integrationBranch) ?? own[0];
   }
 

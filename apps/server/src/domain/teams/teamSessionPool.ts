@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 
 import {
   ConflictError,
@@ -25,13 +25,11 @@ import { AgentSeats, type SeatRole } from "./agentSeats.js";
 import { runLoadsEnvFile } from "./agentSettings.js";
 import { continueKeptBranch } from "./keptBranch.js";
 import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
-import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
+import { cleanupAllRunWorktrees } from "./runFolders.js";
+import { cleanupThreadWorktrees, removeTaskFolders } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
-
-/** Starts the name of the folder a base check runs in, inside the run's worktree folder. */
-export const BASELINE_PREFIX = "baseline-";
 
 export interface TeamSessionPoolDeps {
   runId: string;
@@ -356,65 +354,6 @@ export class TeamSessionPool {
   }
 }
 
-export async function cleanupAllRunWorktrees(input: {
-  store: Store;
-  git: WorkspaceGit;
-  persistence: Pick<TeamPersistence, "postSystem">;
-  integration: TeamIntegration;
-  run: TeamRun;
-  projectPath: string;
-  includeIntegration: boolean;
-  /** What happens to a folder with files in no commit; a copy is the default. */
-  unsaved?: "copy" | "keep";
-  logger: Logger;
-}): Promise<void> {
-  const isIntegration = (path: string) => input.integration.isIntegrationFolder(input.run.id, path);
-  const workerPaths = new Set<string>();
-  for (const thread of input.store.listThreads({
-    projectId: input.run.projectId,
-    includeArchived: true,
-  })) {
-    if (thread.team?.runId !== input.run.id || thread.worktree === null) continue;
-    if (isIntegration(thread.worktree.path)) continue;
-    workerPaths.add(thread.worktree.path);
-  }
-  for (const task of input.store.listTeamTasks(input.run.id)) {
-    const wt = task.pipeline?.worktreePath;
-    if (wt == null || isIntegration(wt)) continue;
-    workerPaths.add(wt);
-  }
-  await removeTaskFolders(input, input.run.id, input.projectPath, workerPaths, input.unsaved);
-  await removeBaselineWorktrees(input);
-  if (input.includeIntegration) {
-    await input.integration.removeIntegrationWorktree(input.run, input.projectPath);
-  }
-}
-
-/** A base check's folder outlives it when the server dies or something still holds the folder. */
-async function removeBaselineWorktrees(input: {
-  git: WorkspaceGit;
-  integration: TeamIntegration;
-  run: TeamRun;
-  projectPath: string;
-  logger: Logger;
-}): Promise<void> {
-  const runFolder = comparePathKey(dirname(input.integration.integrationPath(input.run.id)));
-  try {
-    const left = (await input.git.listWorktrees(input.projectPath)).filter(
-      (worktree) =>
-        comparePathKey(dirname(worktree.path)) === runFolder &&
-        basename(worktree.path).startsWith(BASELINE_PREFIX),
-    );
-    await Promise.all(
-      left.map((worktree) =>
-        removeWorktreeSafely(input.git, input.projectPath, worktree.path, input.logger),
-      ),
-    );
-  } catch (error) {
-    input.logger.warn("could not look for base check folders", { runId: input.run.id, error });
-  }
-}
-
 export async function commitIfDirty(
   git: WorkspaceGit,
   cwd: string,
@@ -430,9 +369,4 @@ export async function commitIfDirty(
 
 export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function comparePathKey(filePath: string): string {
-  const normalized = resolve(filePath).replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }

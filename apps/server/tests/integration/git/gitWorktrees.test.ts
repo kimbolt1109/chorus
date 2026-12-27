@@ -6,15 +6,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DeletedWorktrees } from "@/domain/threads/deletedWorktrees.js";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
+import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { createToolRunners } from "@/infrastructure/git-core/gitTools.js";
+import { createWorktree } from "@/infrastructure/git/gitWorktrees.js";
 
 import {
   createBareRemote,
   createRepo,
   createTempDir,
   createWorkspaceForTests,
+  gitPathForTests,
+  hermeticEnv,
   removeTempDirs,
   repoAt,
 } from "@tests/support/gitRepo.js";
+import { leaveHalfMade } from "@tests/support/halfMade.js";
 import { holdOpen } from "@tests/support/holdOpen.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -338,6 +344,33 @@ describe("worktrees", () => {
 
     await expect(removal).rejects.toBeInstanceOf(GitError);
     expect(repoAt(path).read("draft.txt")).toBe("not committed\n");
+  });
+
+  it("clears away what git left when it was stopped in the middle of making a worktree", async () => {
+    const repo = createRepo();
+    const path = join(createTempDir("chorus worktrees "), "half");
+    const { git: runner } = createToolRunners({ env: hermeticEnv(), gitPath: gitPathForTests() });
+    const stopped: ToolRunner = {
+      ...runner,
+      run: async (args, options) => {
+        const done = await runner.run(args, options);
+        if (args[1] !== "add") return done;
+        leaveHalfMade(path, "README.md");
+        throw new GitError("git worktree timed out after 120000 ms", {});
+      },
+    };
+
+    const making = createWorktree(stopped, repo.dir, { path, branch: "half", baseRef: "main" });
+
+    await expect(making).rejects.toThrow("timed out");
+    expect(existsSync(path)).toBe(false);
+    await git.createWorktree(repo.dir, {
+      path,
+      branch: "half",
+      baseRef: "half",
+      existingBranch: true,
+    });
+    expect(repoAt(path).exists("README.md")).toBe(true);
   });
 
   it("does not fail when asked to remove a path that is not a worktree", async () => {

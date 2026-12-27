@@ -44,25 +44,23 @@ export async function createWorktree(
   if (branch.code !== 0) {
     throw new ValidationError(`"${options.branch}" is not a valid branch name`);
   }
-  if (options.existingBranch === true) {
-    await git.run(["worktree", "add", "--", resolve(repoCwd, options.path), options.branch], {
-      cwd: repoCwd,
-    });
-    return;
+  const path = resolve(repoCwd, options.path);
+  const args =
+    options.existingBranch === true
+      ? ["--", path, options.branch]
+      : ["-b", options.branch, "--no-track", "--", path, options.baseRef];
+  try {
+    await git.run(["worktree", "add", ...args], { cwd: repoCwd });
+  } catch (error) {
+    await clearHalfMade(git, repoCwd, path).catch(() => undefined);
+    throw error;
   }
-  await git.run(
-    [
-      "worktree",
-      "add",
-      "-b",
-      options.branch,
-      "--no-track",
-      "--",
-      resolve(repoCwd, options.path),
-      options.baseRef,
-    ],
-    { cwd: repoCwd },
-  );
+}
+
+/** Git clears away what it could not make, unless it was stopped itself, as when it took too long. */
+async function clearHalfMade(git: ToolRunner, repoCwd: string, path: string): Promise<void> {
+  const left = await findWorktree(git, repoCwd, path);
+  if (left?.halfMade === true) await removeWorktree(git, repoCwd, path);
 }
 
 /**
@@ -125,15 +123,19 @@ export async function removeWorktree(
 ): Promise<void> {
   const target = resolve(repoCwd, path);
   const own = deleted?.owns(target) === true ? deleted : undefined;
-  const aside = own === undefined ? null : await takeFiles(git, repoCwd, target, own.freePath());
+  const entry = await findWorktree(git, repoCwd, target);
+  const isFree = entry !== undefined && entry.locked !== true;
+  const aside = own !== undefined && isFree ? await takeFiles(target, own.freePath()) : null;
+  // Once more for one that git still has locked, because it never finished making it.
+  const force = entry?.halfMade === true ? ["--force", "--force"] : ["--force"];
   try {
-    await git.run(["worktree", "remove", "--force", "--", target], { cwd: repoCwd });
+    await git.run(["worktree", "remove", ...force, "--", target], { cwd: repoCwd });
   } catch (error) {
     if (aside !== null) await rename(aside, target);
     if (!(error instanceof GitError)) throw error;
     if (NOT_A_WORKTREE.test(error.stderr)) return;
     // Git forgets a worktree also when it could not delete all of it, but not when it refused to.
-    if (own === undefined || (await isListed(git, repoCwd, target))) throw error;
+    if (own === undefined || (await findWorktree(git, repoCwd, target)) !== undefined) throw error;
   }
   if (aside !== null) void own?.deleteFiles(aside);
   await own?.takeRemains(target);
@@ -145,16 +147,8 @@ export async function removeWorktree(
  * worktree of the repository could be made. Null when they stay: a program has one open, or git
  * would refuse to remove the folder.
  */
-async function takeFiles(
-  git: ToolRunner,
-  repoCwd: string,
-  path: string,
-  aside: string,
-): Promise<string | null> {
-  const key = worktreePathKey(path);
-  const listed = await listWorktrees(git, repoCwd);
-  const entry = listed.find((worktree) => worktreePathKey(worktree.path) === key);
-  if (entry === undefined || entry.locked === true || !(await isRecorded(path))) return null;
+async function takeFiles(path: string, aside: string): Promise<string | null> {
+  if (!(await isRecorded(path))) return null;
   await mkdir(dirname(aside), { recursive: true });
   return rename(path, aside).then(
     () => aside,
@@ -162,9 +156,13 @@ async function takeFiles(
   );
 }
 
-async function isListed(git: ToolRunner, repoCwd: string, path: string): Promise<boolean> {
+async function findWorktree(
+  git: ToolRunner,
+  repoCwd: string,
+  path: string,
+): Promise<WorktreeInfo | undefined> {
   const key = worktreePathKey(path);
-  return (await listWorktrees(git, repoCwd)).some((entry) => worktreePathKey(entry.path) === key);
+  return (await listWorktrees(git, repoCwd)).find((entry) => worktreePathKey(entry.path) === key);
 }
 
 export async function lockWorktree(

@@ -11,6 +11,7 @@ import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, causeOf, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
 import { afterRestart, countRestart } from "./interruptedTasks.js";
+import { removeHalfMadeFolders } from "./runFolders.js";
 import { lostGitNotice, restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type KeptOnRetry, type TeamPersistence } from "./teamPersistence.js";
@@ -117,6 +118,7 @@ export class TeamRecovery {
     prepare?: (project: Project) => Promise<void>,
   ): Promise<void> {
     const project = this.deps.store.getProject(run.projectId);
+    if (project !== null) await removeHalfMadeFolders(this.deps, run, project.path);
     if (project !== null) await prepare?.(project);
     if (project !== null) await this.undoChecks(run, project);
     if (this.isClosed()) return;
