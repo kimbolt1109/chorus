@@ -53,3 +53,38 @@
   color: var(--red);
   font: var(--text-caption);
 }
+
+.fact-list {
+  display: grid;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact-list__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.fact-list__item + .fact-list__item {
+  border-top: 1px solid var(--line);
+}
+
+.fact-list__words {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+.fact-list__old {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning);
+  font: var(--text-caption);
+}
