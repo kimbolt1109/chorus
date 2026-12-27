@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { Store } from "@/domain/persistence/store.js";
+import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 
 const ROOM = 1_000_000;
@@ -40,4 +41,17 @@ export function onSmallDisk<T>(open: () => T): Disk & { opened: T } {
   };
   // SQLite never goes below the pages that are there.
   return { opened, fill: limitTo(1), makeRoom: limitTo(ROOM) };
+}
+
+/** Small writes still fit into the pages a full disk leaves, until those are used up. */
+export async function useUpLastPages(write: (text: string) => Promise<unknown>): Promise<void> {
+  for (let count = 0; count < 1_000; count += 1) {
+    const error = await write(`chat ${count}`).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    if (error instanceof StoreRefusedError) return;
+    if (error !== null) throw error;
+  }
+  throw new Error("the disk never got full");
 }

@@ -122,6 +122,22 @@ describe("a chat on a full disk", () => {
     expect(rig.store.getThread(thread.id)).toMatchObject({ status: "idle", queuedCount: 0 });
   });
 
+  it("can put the files back to where a turn began that was started on a full disk", async () => {
+    const { rig, disk, cli, thread, send, until, statusOf } = await setUp();
+    vi.spyOn(rig.git, "isRepository").mockResolvedValue(true);
+    vi.spyOn(rig.git, "createCheckpoint").mockImplementationOnce(async () => {
+      disk.fill();
+      return "0123456789abcdef";
+    });
+    const runId = await send(LONG);
+    await until(() => cli.sent.length === 1);
+    disk.makeRoom();
+    cli.emit(done);
+    await until(() => statusOf(runId) === "completed");
+
+    expect(rig.store.getRun(runId)?.checkpointRef).toBe(`${thread.id}/${runId}`);
+  });
+
   it("answers a team at once, though the end of its agent's turn cannot be saved yet", async () => {
     const { rig, disk, cli, projectId, until, statusOf } = await setUp();
     const worker = rig.threads.createTeamThread({

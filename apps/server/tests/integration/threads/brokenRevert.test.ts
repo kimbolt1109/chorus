@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { createStepClock } from "@tests/support/backends.js";
 import { createRepo, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
 import { SCRIPTED_CLI_CAPABILITIES, ScriptedCli } from "@tests/support/scriptedCli.js";
-import { openStoreOnSmallDisk } from "@tests/support/smallDisk.js";
+import { openStoreOnSmallDisk, useUpLastPages } from "@tests/support/smallDisk.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
@@ -13,19 +12,6 @@ vi.setConfig({ testTimeout: 60_000 });
 
 const WAIT_MS = 30_000;
 const DONE = { type: "turn.terminal", status: "completed", sessionReusable: true } as const;
-
-/** Small writes still fit into the pages a full disk leaves, until those are used up. */
-async function useUpLastPages(write: (text: string) => Promise<unknown>): Promise<void> {
-  for (let count = 0; count < 1_000; count += 1) {
-    const error = await write(`chat ${count}`).then(
-      () => null,
-      (thrown: unknown) => thrown,
-    );
-    if (error instanceof StoreRefusedError) return;
-    if (error !== null) throw error;
-  }
-  throw new Error("the disk never got full");
-}
 
 describe("putting the files back when that meets a fault", () => {
   const rigs: ThreadTestRig[] = [];
