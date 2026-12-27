@@ -5,9 +5,12 @@
 
 import { namesAFailure, tellsOfAPass, withoutColours } from "./checkLines.js";
 
-/** A longer line is cut; only this much of it is looked at too. */
+/** A longer line is cut after this much, unless there is room for its end; the rest is not looked at. */
 const LINE_CHARS = 400;
+/** A line longer than this that names a failure is a report of its own, as from `eslint -f json`. */
+const REPORT_CHARS = 2_000;
 const CUT_MARK = "...";
+const SHORTENED_CHARS = LINE_CHARS + CUT_MARK.length;
 /** What "(n lines left out)" and its line break take at most; each separate piece may need one. */
 const NOTE_COST = 28;
 const END_SHARE = 0.75;
@@ -83,13 +86,20 @@ function linesOf(text: string): string[] {
     .map((line) => line.trimEnd());
 }
 
-/** Which lines to show. */
-function choose(lines: readonly string[], split: number, budget: number): Uint8Array {
+interface Choice {
+  /** 1 for each line to show. */
+  kept: Uint8Array;
+  /** How much of the end of a line that is cut there is room for. */
+  ends: Map<number, number>;
+}
+
+function choose(lines: readonly string[], split: number, budget: number): Choice {
   const count = lines.length;
   const isOldNote = lines.map((line) => LEFT_OUT.test(line));
   const streams = split < count ? [lines.slice(0, split), lines.slice(split)] : [lines];
   const isSkipped = streams.flatMap(passedLines).map((passed, i) => passed || isOldNote[i]!);
   const kept = new Uint8Array(count);
+  const ends = new Map<number, number>();
   let left = budget - NOTE_COST;
 
   const price = (i: number): number => {
@@ -106,6 +116,23 @@ function choose(lines: readonly string[], split: number, budget: number): Uint8A
     left -= cost;
     return true;
   };
+  /** Shows more of the end of a line that is cut, until `reserve` is all that is left. */
+  const widen = (i: number, reserve: number): void => {
+    const shown = ends.get(i) ?? 0;
+    const missing = lines[i]!.length - SHORTENED_CHARS - shown;
+    const more = Math.min(missing, left - reserve);
+    if (more <= 0) return;
+    ends.set(i, shown + more);
+    left -= more;
+  };
+  /** The lines above `to`, the last one first, until `reserve` is all that is left. */
+  const takeEnd = (from: number, to: number, reserve: number): void => {
+    for (let i = to - 1; i >= from; i -= 1) {
+      if (isSkipped[i]) continue;
+      if (!add(i, reserve)) return;
+      if (isReport(lines[i]!)) widen(i, reserve);
+    }
+  };
   /** Upwards from `last`, until `reserve` is all that is left. */
   const extendEnd = (last: number, reserve: number): void => {
     for (let i = last; i >= 0; i -= 1) {
@@ -115,23 +142,18 @@ function choose(lines: readonly string[], split: number, budget: number): Uint8A
 
   const end = budget * END_SHARE;
   if (split === count) {
-    extendEnd(count - 1, left - end);
+    takeEnd(0, count, left - end);
   } else {
     const worth = (from: number, to: number): number => {
       let sum = 0;
-      for (let i = from; i < to; i += 1) if (!isSkipped[i]) sum += costOf(lines[i]!);
+      for (let i = from; i < to; i += 1) {
+        if (!isSkipped[i]) sum += isReport(lines[i]!) ? lines[i]!.length + 1 : costOf(lines[i]!);
+      }
       return sum;
     };
     const stdoutShare = Math.min(worth(0, split), Math.max(end / 2, end - worth(split, count)));
-    for (const [from, to, share] of [
-      [split, count, end - stdoutShare],
-      [0, split, stdoutShare],
-    ] as const) {
-      const reserve = left - share;
-      for (let i = to - 1; i >= from; i -= 1) {
-        if (!isSkipped[i] && !add(i, reserve)) break;
-      }
-    }
+    takeEnd(split, count, left - (end - stdoutShare));
+    takeEnd(0, split, left - stdoutShare);
   }
 
   for (const i of failuresIn(lines, isSkipped, kept)) {
@@ -142,6 +164,10 @@ function choose(lines: readonly string[], split: number, budget: number): Uint8A
     }
   }
 
+  for (let i = count - 1; i >= 0 && left >= MIN_LEFT; i -= 1) {
+    if (kept[i] === 1) widen(i, 0);
+  }
+
   const growEnds = (): void => {
     if (split < count) extendEnd(split - 1, left / 2);
     extendEnd(count - 1, 0);
@@ -149,11 +175,15 @@ function choose(lines: readonly string[], split: number, budget: number): Uint8A
   growEnds();
   isOldNote.forEach((isNote, i) => (isSkipped[i] = isNote));
   growEnds();
-  return kept;
+  return { kept, ends };
 }
 
 function costOf(line: string): number {
-  return Math.min(line.length, LINE_CHARS + CUT_MARK.length) + 1;
+  return Math.min(line.length, SHORTENED_CHARS) + 1;
+}
+
+function isReport(line: string): boolean {
+  return line.length > REPORT_CHARS && namesAFailure(line.slice(0, LINE_CHARS).trim());
 }
 
 function passedLines(stream: readonly string[]): boolean[] {
@@ -196,7 +226,7 @@ function shapeOf(line: string): string {
     .trim();
 }
 
-function print(lines: readonly string[], kept: Uint8Array, split: number): CheckExcerpt {
+function print(lines: readonly string[], { kept, ends }: Choice, split: number): CheckExcerpt {
   const printed: string[] = [];
   let length = 0;
   let stderrStart: number | undefined;
@@ -216,7 +246,7 @@ function print(lines: readonly string[], kept: Uint8Array, split: number): Check
     }
     closeGap();
     if (i >= split && length > 0) stderrStart ??= length;
-    say(shortLine(line));
+    say(shortLine(line, ends.get(i) ?? 0));
   });
   closeGap();
   return {
@@ -226,8 +256,11 @@ function print(lines: readonly string[], kept: Uint8Array, split: number): Check
   };
 }
 
-function shortLine(line: string): string {
-  if (line.length <= LINE_CHARS + CUT_MARK.length) return line;
+/** The start of a line that is too long, and as much of its end as there is room for. */
+function shortLine(line: string, endChars: number): string {
+  if (line.length <= SHORTENED_CHARS + endChars) return line;
   // Never half of a character that takes two places.
-  return line.slice(0, LINE_CHARS).replace(/[\uD800-\uDBFF]$/, "") + CUT_MARK;
+  const start = line.slice(0, LINE_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+  const end = line.slice(line.length - endChars).replace(/^[\uDC00-\uDFFF]/, "");
+  return start + CUT_MARK + end;
 }

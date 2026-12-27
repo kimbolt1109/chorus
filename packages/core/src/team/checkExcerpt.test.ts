@@ -165,10 +165,56 @@ describe("checkExcerpt on what real tools print", () => {
     expect(text.startsWith("error: first\n")).toBe(true);
   });
 
-  it("cuts a very long line, never in the middle of a character", () => {
-    const long = `${"e".repeat(399)}\u{1F600}${"z".repeat(50_000)}`;
-    const { text } = checkExcerpt(`${long}\nend`, 1_000);
-    expect(text).toBe(`${"e".repeat(399)}...\nend`);
+  it("shows both ends of a very long line, never half of a character", () => {
+    const long = `${"e".repeat(399)}\u{1F600}${"z".repeat(50_000)}${"\u{1F600}".repeat(400)}`;
+    for (const budget of [1_000, 1_001]) {
+      const { text } = checkExcerpt(`${long}\nend`, budget);
+      expect(text).toMatch(/^e{399}\.\.\.(?:\u{1F600})+\nend$/u);
+      expect(text.length).toBeGreaterThan(budget - 40);
+      expect(text.length).toBeLessThanOrEqual(budget);
+    }
+  });
+
+  describe("a report on one line", () => {
+    /** What `eslint -f json` prints: every fourth file has an error. */
+    const report = (files: number) =>
+      JSON.stringify(
+        rows(files, (i) => `src/file${i}.ts`).map((filePath, i) => ({
+          filePath,
+          messages: i % 4 === 3 ? [{ ruleId: "no-undef", message: `'unused${i}' is wrong` }] : [],
+          errorCount: i % 4 === 3 ? 1 : 0,
+        })),
+      );
+    const failuresShown = (text: string) => new Set(text.match(/'unused\d+' is wrong/g)).size;
+    const before = rows(300, (i) => `building module ${i}\n`).join("");
+    const cases = [40, 60, 1_000].flatMap((files) =>
+      ["", before].flatMap((start) =>
+        ["", "\n ELIFECYCLE  Command failed with exit code 1."].map(
+          (end) => `${start}${report(files)}${end}`,
+        ),
+      ),
+    );
+
+    it("shows as many failures as the plain end of the output did", () => {
+      for (const output of cases) {
+        const { text } = checkExcerpt(output, BUDGET);
+        expect(text.length).toBeLessThanOrEqual(BUDGET);
+        expect(text.length).toBeGreaterThan(Math.min(output.length - 1, BUDGET * 0.9));
+        const plain = failuresShown(output.slice(-BUDGET));
+        expect(plain).toBeGreaterThan(5);
+        expect(failuresShown(text)).toBeGreaterThanOrEqual(plain);
+      }
+    });
+
+    it("does so beside a talkative stderr too, and in a second, smaller cut", () => {
+      const stdout = `${report(1_000)}\n`;
+      const stderr = rows(200, (i) => `(node:12) DeprecationWarning: option ${i} goes`).join("\n");
+      const first = checkExcerpt(stdout + stderr, BUDGET, stdout.length);
+      expect(failuresShown(first.text)).toBeGreaterThan(3);
+      const second = checkExcerpt(checkExcerpt(report(1_000), BUDGET).text, 1_500);
+      expect(failuresShown(second.text)).toBeGreaterThan(3);
+      expect(second.text.length).toBeLessThanOrEqual(1_500);
+    });
   });
 });
 
