@@ -136,7 +136,7 @@ async function handleMcpPost(
     }
     case "server/discover":
     case "tools/list": {
-      sendJson(res, 200, jsonRpcResult(id, { tools: teamBridge.listTools() }));
+      sendJson(res, 200, jsonRpcResult(id, { tools: teamBridge.listTools(token) }));
       return;
     }
     case "ping": {

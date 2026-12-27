@@ -73,17 +73,31 @@ describe("TeamBridge", () => {
     expect(bridge.isValidToken(tokenB)).toBe(false);
   });
 
-  it("exposes all 5 Chorus team MCP tools", () => {
+  it("offers submit_result only to workers, who alone owe a task result", async () => {
     const rig = seedRunWithThreads();
     const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
+    const worker = bridge.mintToken(BINDING_A);
+    const reviewer = bridge.mintToken({ ...BINDING_B, role: "reviewer", label: "Reviewer R1" });
+    const names = (token: string) => bridge.listTools(token).map((tool) => tool.name);
 
-    expect(bridge.listTools().map((tool) => tool.name)).toEqual([
+    expect(names(worker)).toEqual([
       "team_post",
       "team_inbox",
       "ask_agent",
       "report_status",
       "submit_result",
     ]);
+    expect(names(reviewer)).toEqual(names(worker).filter((name) => name !== "submit_result"));
+
+    const result = { summary: "Fine", filesChanged: [], checks: [], openQuestions: [] };
+    const refused = await bridge.handleToolCall(reviewer, "submit_result", result);
+    expect(refused).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining("chorus-verdict") }],
+    });
+    expect(bridge.getSubmittedResult(reviewer)).toBeNull();
+    const stored = await bridge.handleToolCall(worker, "submit_result", result);
+    expect(stored.content[0]?.text).toContain("chorus-result block");
   });
 
   it("handles team_post, report_status, and team_inbox filtering with stream events", async () => {

@@ -212,15 +212,19 @@ describe("handleTeamMcpRequest", () => {
     expect(JSON.parse(discover.body)).toEqual({
       jsonrpc: "2.0",
       id: 2,
-      result: { tools: bridge.listTools() },
+      result: { tools: bridge.listTools("agent-tok-1") },
     });
 
     const listed = await post({ jsonrpc: "2.0", id: 3, method: "tools/list" });
     expect(JSON.parse(listed.body)).toEqual({
       jsonrpc: "2.0",
       id: 3,
-      result: { tools: bridge.listTools() },
+      result: { tools: bridge.listTools("agent-tok-1") },
     });
+
+    expect(vi.mocked(bridge.listTools).mock.calls.map(([token]) => token)).toEqual(
+      Array.from({ length: 4 }, () => "agent-tok-1"),
+    );
 
     const called = await post({
       jsonrpc: "2.0",

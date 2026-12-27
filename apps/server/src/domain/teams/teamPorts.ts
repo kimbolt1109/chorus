@@ -22,7 +22,8 @@ export interface TeamBridgeCallResult {
 /** Loopback HTTP MCP bridge (ADR 009) consumed by api/teamMcpRoute.ts. */
 export interface TeamBridgePort {
   isValidToken(token: string): boolean;
-  listTools(): TeamToolDescriptor[];
+  /** The tools of the agent that holds this token. */
+  listTools(token: string): TeamToolDescriptor[];
   handleToolCall(token: string, toolName: string, args: unknown): Promise<TeamBridgeCallResult>;
 }
 

@@ -40,3 +40,9 @@ The team bridge is one HTTP MCP endpoint served by the Chorus server process:
 - The API server owns an extra route and must apply the loopback rule before any auth.
 - Agent tokens appear in CLI argv and config of child processes on this machine; they grant
   only that agent's team tools and die with the session.
+
+## Later changes
+
+- 2026-12-27: `submit_result` is offered to workers only. A `chorus-result` block at the end of the
+  reply wins over an earlier submission; the submission counts when the reply has no block, or none
+  that could be repaired.

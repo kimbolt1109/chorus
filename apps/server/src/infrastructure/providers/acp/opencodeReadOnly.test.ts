@@ -103,7 +103,15 @@ describe("readOnlyConfigContent", () => {
     it("matches the tools and the server name the real bridge exposes", () => {
       const rig = createStreamRig();
       const bridge = new TeamBridge({ store: rig.store, unitOfWork: rig.unitOfWork });
-      expect(bridge.listTools().map((tool) => tool.name)).toEqual([...TEAM_BRIDGE_TOOLS]);
+      // A worker is offered every tool; the other roles have a part of them.
+      const worker = bridge.mintToken({
+        runId: "run-1",
+        taskId: "task-1",
+        threadId: "thread-w",
+        role: "worker",
+        label: "Worker",
+      });
+      expect(bridge.listTools(worker).map((tool) => tool.name)).toEqual([...TEAM_BRIDGE_TOOLS]);
 
       const pool = new TeamSessionPool({
         bridge,

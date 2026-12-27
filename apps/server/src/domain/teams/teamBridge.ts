@@ -75,6 +75,15 @@ const ReportStatusArgsSchema = z.object({
   message: z.string().min(1).max(MAX_MESSAGE_CHARS),
 });
 
+/** What each other role ends its turn with. */
+const OWED: Record<Exclude<TeamRole, "worker">, string> = {
+  conductor: "End your reply with the chorus-plan block, or with the text you were asked for.",
+  reviewer: "End your reply with a chorus-verdict block.",
+  judge: "End your reply with a chorus-judge block.",
+  resolver: "Finish the merge and say in your reply what you did.",
+  fixer: "Fix the files and say in your reply what you did.",
+};
+
 const TOOL_DESCRIPTORS: readonly TeamToolDescriptor[] = [
   {
     name: "team_post",
@@ -131,7 +140,7 @@ const TOOL_DESCRIPTORS: readonly TeamToolDescriptor[] = [
   {
     name: "submit_result",
     description:
-      "Submit this agent's final structured task result directly to Chorus without needing a chorus-result block.",
+      "Store the result of your task. A chorus-result block at the end of your reply replaces it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -215,8 +224,11 @@ export class TeamBridge implements TeamBridgePort {
     return this.sessions.has(token);
   }
 
-  listTools(): TeamToolDescriptor[] {
-    return TOOL_DESCRIPTORS.map((tool) => ({ ...tool }));
+  listTools(token: string): TeamToolDescriptor[] {
+    const role = this.sessions.get(token)?.binding.role;
+    return TOOL_DESCRIPTORS.filter(({ name }) => name !== "submit_result" || role === "worker").map(
+      (tool) => ({ ...tool }),
+    );
   }
 
   async handleToolCall(
@@ -345,12 +357,16 @@ export class TeamBridge implements TeamBridgePort {
   }
 
   private handleSubmitResult(session: AgentSession, args: unknown): TeamBridgeCallResult {
+    const { role } = session.binding;
+    if (role !== "worker") {
+      return errorResult(`Not stored: only a worker submits a task result. ${OWED[role]}`);
+    }
     const parsed = TaskResultSchema.safeParse(args);
     if (!parsed.success) return validationError("submit_result", parsed.error);
     session.submittedResult = parsed.data;
     const notice = truncateMessage(`Submitted result: ${parsed.data.summary}`);
     this.appendMessage(session.binding, "all", notice);
-    return okResult(JSON.stringify({ ok: true }));
+    return okResult("Stored. A chorus-result block at the end of your reply replaces it.");
   }
 
   private appendMessage(binding: TeamAgentBinding, to: string, text: string): TeamMessage {

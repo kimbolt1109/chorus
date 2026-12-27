@@ -3,6 +3,7 @@ import {
   buildRepairPrompt,
   buildSummaryPrompt,
   clampPermissionMode,
+  extractFencedBlock,
   parseTeamBlock,
   TeamPlanSchema,
   validateTeamPlan,
@@ -47,7 +48,9 @@ export interface StructuredTurnOptions<T> {
   /** Optional hook to clear a previously submitted MCP value before running a repair turn. */
   clearBridgeResult?: () => void;
   /** Optional extra semantic validation beyond Zod (e.g. DAG check, valid judge label). */
-  validate?: (value: T) => { ok: true } | { ok: false; reason: string };
+  validate?: (
+    value: T,
+  ) => { ok: true } | { ok: false; reason: string; problems?: readonly string[] };
 }
 
 export type StructuredTurnResult<T> =
@@ -55,54 +58,60 @@ export type StructuredTurnResult<T> =
   /** `unusableReply`: the turns finished, but no usable block came out of them. */
   | { ok: false; reason: string; unusableReply?: true };
 
+const MAX_REPAIR_TURNS = 2;
+
 /**
- * Runs one structured turn and performs at most one repair turn when the agent's reply misses or
- * breaks the expected fenced block (or fails extra validation).
+ * Runs one structured turn, with a repair turn when the agent's reply misses or breaks the expected
+ * fenced block (or fails extra validation). A repair that got further, by leaving fewer problems or
+ * only other ones, is followed by one more.
  */
 export async function runStructuredTurn<T>(
   options: StructuredTurnOptions<T>,
 ): Promise<StructuredTurnResult<T>> {
-  if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
-  const turnOptions = { mcpServers: options.mcpServers, signal: options.signal };
-  const first = await options.threads.runTeamTurn(
-    options.threadId,
-    { text: options.prompt, attachments: [] },
-    turnOptions,
-  );
-  if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
-  if (first.status !== "completed") {
-    return {
-      ok: false,
-      reason: first.failure?.message ?? `turn ${first.status}`,
-    };
-  }
+  const { signal } = options;
+  let text = options.prompt;
+  let submitted: T | null = null;
+  let before: readonly string[] | null = null;
+  for (let repairs = 0; ; repairs += 1) {
+    if (isAbortedSignal(signal)) return { ok: false, reason: "aborted" };
+    const outcome = await options.threads.runTeamTurn(
+      options.threadId,
+      { text, attachments: [] },
+      {
+        mcpServers: options.mcpServers,
+        signal,
+        ...(repairs > 0 ? { withoutOwnerMessages: true } : {}),
+      },
+    );
+    if (isAbortedSignal(signal)) return { ok: false, reason: "aborted" };
+    const { finalText } = outcome;
+    if (outcome.status !== "completed") {
+      if (submitted !== null) return { ok: true, value: submitted, finalText };
+      const turn = repairs > 0 ? "repair turn" : "turn";
+      return { ok: false, reason: outcome.failure?.message ?? `${turn} ${outcome.status}` };
+    }
 
-  const parsedFirst = extractAndValidate(first.finalText, options);
-  if (parsedFirst.ok) return { ok: true, value: parsedFirst.value, finalText: first.finalText };
-  // Clear any invalid MCP-submitted result from the first turn so it cannot shadow the repair turn.
-  options.clearBridgeResult?.();
-
-  const repair = await options.threads.runTeamTurn(
-    options.threadId,
-    { text: buildRepairPrompt(options.tag, parsedFirst.reason), attachments: [] },
-    { ...turnOptions, withoutOwnerMessages: true },
-  );
-  if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
-  if (repair.status !== "completed") {
-    return {
-      ok: false,
-      reason: repair.failure?.message ?? `repair turn ${repair.status}`,
-    };
+    const reply = readReply(finalText, options);
+    if (reply.ok) return { ok: true, value: reply.value, finalText };
+    submitted = reply.submitted ?? submitted;
+    const problems = reply.problems ?? [reply.reason];
+    const mayTryAgain = before === null || isProgress(before, problems);
+    if (repairs === MAX_REPAIR_TURNS || !mayTryAgain) {
+      if (submitted !== null) return { ok: true, value: submitted, finalText };
+      return { ok: false, reason: reply.reason, unusableReply: true };
+    }
+    before = problems;
+    // What was submitted before must not stand in for the answer to the repair turn.
+    options.clearBridgeResult?.();
+    text = buildRepairPrompt(options.tag, reply.reason);
   }
-
-  const parsedRepair = extractAndValidate(repair.finalText, options);
-  if (parsedRepair.ok) {
-    return { ok: true, value: parsedRepair.value, finalText: repair.finalText };
-  }
-  return { ok: false, reason: parsedRepair.reason, unusableReply: true };
 }
 
-/** Runs the conductor planning turn (with at most one repair turn) and returns the parsed plan. */
+function isProgress(before: readonly string[], after: readonly string[]): boolean {
+  return after.length < before.length || !after.some((problem) => before.includes(problem));
+}
+
+/** Runs the conductor planning turn (with its repair turns) and returns the parsed plan. */
 export function runConductorPlanningTurn(input: {
   run: TeamRun;
   project: Project;
@@ -345,17 +354,26 @@ function isAbortedSignal(signal?: AbortSignal): boolean {
   return signal?.aborted === true;
 }
 
-function extractAndValidate<T>(
+/** `submitted`: a usable value sent with the tool ahead of a block that cannot be used. */
+type ReplyReading<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: string; problems?: readonly string[]; submitted?: T };
+
+/** The final block is the agent's last word; what it submitted before counts when there is none. */
+function readReply<T>(
   finalText: string,
   options: Pick<StructuredTurnOptions<T>, "tag" | "schema" | "acceptBridgeResult" | "validate">,
-): { ok: true; value: T } | { ok: false; reason: string } {
-  const bridged = options.acceptBridgeResult?.() ?? null;
-  if (bridged !== null) {
-    const check = options.validate?.(bridged) ?? { ok: true as const };
-    return check.ok ? { ok: true, value: bridged } : check;
-  }
+): ReplyReading<T> {
+  const validated = (value: T): ReplyReading<T> => {
+    const check = options.validate?.(value) ?? { ok: true as const };
+    return check.ok ? { ok: true, value } : check;
+  };
+  const submission = options.acceptBridgeResult?.() ?? null;
+  const submitted = submission === null ? null : validated(submission);
+  if (submitted !== null && extractFencedBlock(finalText, options.tag) === null) return submitted;
+
   const parsed = parseTeamBlock(finalText, options.tag, options.schema);
-  if (!parsed.ok) return parsed;
-  const check = options.validate?.(parsed.value) ?? { ok: true as const };
-  return check.ok ? { ok: true, value: parsed.value } : check;
+  const reply = parsed.ok ? validated(parsed.value) : parsed;
+  if (reply.ok || submitted?.ok !== true) return reply;
+  return { ...reply, submitted: submitted.value };
 }
