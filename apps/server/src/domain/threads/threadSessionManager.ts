@@ -400,7 +400,8 @@ export class ThreadSessionManager {
       canResume:
         runtime.session?.capabilities.supportsResume === true &&
         thread !== null &&
-        thread.nativeSessionId !== null,
+        // A session that still has to be told the conversation loses nothing when it closes.
+        (thread.nativeSessionId !== null || runtime.sessionNeedsHistory),
     };
   }
 

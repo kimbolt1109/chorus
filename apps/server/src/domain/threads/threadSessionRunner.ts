@@ -134,6 +134,8 @@ export interface SessionRunnerDeps {
   providerSessions?: ProviderSessionLedgerPort;
 }
 
+type SessionUpdated = Extract<AdapterEvent, { type: "session.updated" }>;
+
 /** Resume the CLI's session, start a blank one, or start one that is told the conversation. */
 type SessionStart = "resume" | "blank" | "replay";
 
@@ -596,7 +598,7 @@ export class ThreadSessionRunner {
     const nativeId = session.nativeSessionId();
     if (nativeId !== null) {
       noteProviderSession(this.eventContext(runtime, thread.profileId), nativeId);
-      if (nativeId !== thread.nativeSessionId) {
+      if (nativeId !== thread.nativeSessionId && !awaitsHistory(runtime, session)) {
         this.keepSessionId(thread.id, nativeId);
       }
     }
@@ -637,8 +639,13 @@ export class ThreadSessionRunner {
       const first = firstMessageOf(run.id, run.input);
       persistFlushedItem(writes, thread.id, run.id, first);
     }
+    const wasUntold = awaitsHistory(runtime, session);
     await session.startTurn({ ...payload, text: wellFormed(`${lead}${payload.text}`) });
-    if (runtime.session === session) runtime.sessionNeedsHistory = forgetsBetweenTurns === true;
+    if (runtime.session === session) {
+      runtime.sessionNeedsHistory = forgetsBetweenTurns === true;
+      const nativeId = session.nativeSessionId();
+      if (wasUntold && nativeId !== null) this.keepSessionId(thread.id, nativeId);
+    }
     if (note !== null) markNoteTold(writes, thread.id, note);
   }
 
@@ -674,7 +681,8 @@ export class ThreadSessionRunner {
           followAgents(runtime, active, event, accept);
         }
         if (event.type === "item.updated" && keepWithItsRun(runtime, active, event.item)) continue;
-        const terminal = applyAdapterEvent(ctx, active, event);
+        const isUntold = event.type === "session.updated" && awaitsHistory(runtime, session);
+        const terminal = applyAdapterEvent(ctx, active, isUntold ? withoutId(ctx, event) : event);
         if (terminal !== null && active !== null) {
           if (active.resumed === true && terminal.failure?.code === LOST_SESSION_CODE) {
             // The CLI did no work, so this turn can start over on a new session.
@@ -889,6 +897,19 @@ export class ThreadSessionRunner {
         : { providerSessions: this.deps.providerSessions }),
     };
   }
+}
+
+/**
+ * Whether a session has yet to be told what was said before it. Its id stays out of the thread until
+ * then: a session that is resumed counts as knowing everything.
+ */
+function awaitsHistory(runtime: ThreadRuntime, { capabilities }: ProviderSession): boolean {
+  return runtime.sessionNeedsHistory && capabilities.forgetsBetweenTurns !== true;
+}
+
+function withoutId(ctx: TurnEventContext, event: SessionUpdated): SessionUpdated {
+  if (event.nativeSessionId !== undefined) noteProviderSession(ctx, event.nativeSessionId);
+  return { ...event, nativeSessionId: undefined };
 }
 
 function isLostSession(error: unknown): boolean {
