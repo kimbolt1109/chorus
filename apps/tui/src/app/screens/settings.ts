@@ -6,6 +6,7 @@ import type {
   ProviderEntry,
 } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { grouped, timeAgo } from "./format.js";
 import { mayEdit, PAIRING_FIELDS, pairingNotice } from "./pairing.js";
@@ -208,6 +209,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
 
 export function createSettingsScreen(host: ScreenHost): Screen {
   let selectedId: string | null = null;
+  const dialogs = createDialogs(host);
 
   async function load(): Promise<SettingsData> {
     const [backends, preferences, devices] = await Promise.all([
@@ -360,21 +362,41 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         key: "x",
         label: "Remove the provider or backend",
         async run(screenHost, data) {
-          if (selectedId?.startsWith("backend:")) {
-            await screenHost.client.request("backends.remove", { id: selectedId.slice(8) });
-            screenHost.toast("success", "Backend removed.");
-            return "refresh";
-          }
-          if (selectedId?.startsWith("p:")) {
-            await screenHost.client.request("providers.removeProfile", {
-              profileId: selectedId.slice(2),
+          const backend = data.backends
+            .flatMap((cli) => cli.backends)
+            .find(({ id }) => selectedId === `backend:${id}`);
+          if (backend !== undefined) {
+            dialogs.confirm({
+              title: "Remove this backend?",
+              body: `${backend.name}\n\nUriel forgets its address, its model and its token.`,
+              label: "Remove",
+              command: "remove",
+              run: async () => {
+                await screenHost.client.request("backends.remove", { id: backend.id });
+                screenHost.toast("success", "Backend removed.");
+                await screen.reload();
+              },
             });
-            screenHost.toast("success", "Provider removed.");
-            return "refresh";
+            return;
           }
-          screenHost.toast("info", "Select a provider or a backend first.");
-          void data;
-          return;
+          const profile = data.providers.find(
+            (candidate) => selectedId === `p:${candidate.profile.id}`,
+          )?.profile;
+          if (profile === undefined) {
+            screenHost.toast("info", "Select a provider or a backend first.");
+            return;
+          }
+          dialogs.confirm({
+            title: "Remove this provider?",
+            body: `${profile.label}\n\nUriel stops using this profile. Existing threads stay in your history.`,
+            label: "Remove",
+            command: "remove",
+            run: async () => {
+              await screenHost.client.request("providers.removeProfile", { profileId: profile.id });
+              screenHost.toast("success", "Provider removed.");
+              await screen.reload();
+            },
+          });
         },
       },
       {
@@ -428,9 +450,18 @@ export function createSettingsScreen(host: ScreenHost): Screen {
           if (selectedId?.startsWith("d:")) {
             const device = data.devices.find((candidate) => `d:${candidate.id}` === selectedId);
             if (device === undefined) return;
-            await screenHost.client.request("devices.revoke", { deviceId: device.id });
-            screenHost.toast("success", `${device.name} revoked.`);
-            return "refresh";
+            dialogs.confirm({
+              title: "Revoke this device?",
+              body: `${device.name}\n\nIt loses access immediately and needs a new pairing code to connect again.`,
+              label: "Revoke",
+              command: "revoke",
+              run: async () => {
+                await screenHost.client.request("devices.revoke", { deviceId: device.id });
+                screenHost.toast("success", `${device.name} revoked.`);
+                await screen.reload();
+              },
+            });
+            return;
           }
           screenHost.toast("info", "Select a backend or a device first.");
           return;
@@ -550,6 +581,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       void load;
     },
     async submit(command, _value, values) {
+      if (await dialogs.submit(command)) return;
       if (command !== "pair") return;
       const code = await host.client.request("devices.createPairingCode", {
         permissions: { filesystemWrite: mayEdit(values ?? {}) },

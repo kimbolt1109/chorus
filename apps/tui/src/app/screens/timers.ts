@@ -1,5 +1,6 @@
 import type { Timer, TimerTarget } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo, timeUntil } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -44,6 +45,7 @@ function detail(data: TimerData, timerId: string | null): string[] {
 
 export function createTimersScreen(host: ScreenHost): Screen {
   let selectedId: string | null = null;
+  const dialogs = createDialogs(host);
 
   async function load(): Promise<TimerData> {
     const [list, targets] = await Promise.all([
@@ -137,9 +139,17 @@ export function createTimersScreen(host: ScreenHost): Screen {
         async run(screenHost, data) {
           const timer = data.timers.find((candidate) => candidate.id === selectedId);
           if (timer === undefined) return;
-          await screenHost.client.request("timers.cancel", { id: timer.id });
-          screenHost.toast("success", "Timer cancelled.");
-          return "refresh";
+          dialogs.confirm({
+            title: "Cancel this timer?",
+            body: `${timer.message}\n\nThe message is not sent.`,
+            label: "Cancel the timer",
+            command: "cancel",
+            run: async () => {
+              await screenHost.client.request("timers.cancel", { id: timer.id });
+              screenHost.toast("success", "Timer cancelled.");
+              await screen.reload();
+            },
+          });
         },
       },
       {
@@ -171,13 +181,16 @@ export function createTimersScreen(host: ScreenHost): Screen {
         key: "x",
         label: "Cancel all timers",
         async run(screenHost) {
-          screenHost.openModal({
-            kind: "confirm",
+          dialogs.confirm({
             title: "Cancel every scheduled timer?",
             body: "Timers already sent stay in the history.",
             label: "Cancel all",
             command: "cancelAll",
-            argument: null,
+            run: async () => {
+              const { cancelled } = await screenHost.client.request("timers.cancelAll", {});
+              screenHost.toast("success", `${cancelled} timer(s) cancelled.`);
+              await screen.reload();
+            },
           });
         },
       },
@@ -188,10 +201,7 @@ export function createTimersScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (command === "cancelAll") {
-        const result = await host.client.request("timers.cancelAll", {});
-        host.toast("success", `${result.cancelled} timer(s) cancelled.`);
-      }
+      if (await dialogs.submit(command)) return;
       if (command === "create") {
         const message = values?.message?.trim() ?? value.trim();
         const minutes = Number(values?.minutes ?? "30");

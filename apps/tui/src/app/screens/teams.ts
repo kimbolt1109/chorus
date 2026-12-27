@@ -6,6 +6,7 @@ import {
   type TeamTask,
 } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo } from "./format.js";
 import { openQuestionLines } from "./openQuestions.js";
@@ -31,6 +32,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
   let selectedRunId: string | null = null;
   let snapshot: TeamSnapshot | null = null;
   let unsubscribe: (() => void) | null = null;
+  const dialogs = createDialogs(host);
 
   function subscribe(runId: string): void {
     unsubscribe?.();
@@ -252,9 +254,17 @@ export function createTeamsScreen(host: ScreenHost): Screen {
         async run(screenHost, data) {
           const run = runFor(data);
           if (run === null) return;
-          await screenHost.client.request("teams.cancel", { runId: run.id });
-          screenHost.toast("success", "Run cancelled.");
-          return "refresh";
+          dialogs.confirm({
+            title: "Cancel this team run?",
+            body: `${run.goal}\n\nActive workers and pending tasks are stopped. A cancelled run cannot be resumed.`,
+            label: "Cancel the run",
+            command: "cancel",
+            run: async () => {
+              await screenHost.client.request("teams.cancel", { runId: run.id });
+              screenHost.toast("success", "Run cancelled.");
+              await screen.reload();
+            },
+          });
         },
       },
     ],
@@ -276,6 +286,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
+      if (await dialogs.submit(command)) return;
       const data: TeamData = { runs: host.state().shell.teamRuns };
       const run = runFor(data);
       if (run === null) {

@@ -328,6 +328,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       }
     },
     repaint: () => paintSoon(),
+    now,
   };
 
   const remember = createRemember(host, now);

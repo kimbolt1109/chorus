@@ -2,6 +2,7 @@ import type { LessonAction, LessonView, PlaybookMode, PlaybookSnapshot } from "@
 
 import { detailLines, type PanelRow } from "@/views/panel.js";
 import { timeAgo } from "./format.js";
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import type { Screen, ScreenHost } from "./types.js";
 
@@ -180,6 +181,7 @@ function currentProjectId(host: ScreenHost): string | null {
 /** What Uriel learned: lessons that wait, are on trial, in use or retired, and the runs behind them. */
 export function createPlaybookScreen(host: ScreenHost): Screen {
   let editing: LessonView | null = null;
+  const dialogs = createDialogs(host);
 
   /** Runs one request and turns a refusal, such as "three are on trial", into a toast. */
   async function attempt(work: () => Promise<string>): Promise<"refresh"> {
@@ -204,10 +206,23 @@ export function createPlaybookScreen(host: ScreenHost): Screen {
         host.toast("info", "Retire the lesson first, then delete it.");
         return;
       }
-      return attempt(async () => {
-        await host.client.request("playbook.decide", { lessonId: view.lesson.id, action });
-        return done;
+      const apply = () =>
+        attempt(async () => {
+          await host.client.request("playbook.decide", { lessonId: view.lesson.id, action });
+          return done;
+        });
+      if (action !== "delete") return apply();
+      dialogs.confirm({
+        title: "Delete this lesson?",
+        body: `${view.lesson.rule}\n\nWhat its trial showed is deleted too. This cannot be undone.`,
+        label: "Delete",
+        command: "delete",
+        run: async () => {
+          await apply();
+          await screen.reload();
+        },
       });
+      return;
     },
   });
 
@@ -364,7 +379,8 @@ export function createPlaybookScreen(host: ScreenHost): Screen {
   const screen = createListScreen(host, spec);
   return {
     ...screen,
-    async submit(_command, value, values) {
+    async submit(command, value, values) {
+      if (await dialogs.submit(command)) return;
       const rule = (values?.rule ?? value).trim();
       if (rule === "") {
         host.toast("danger", "A lesson needs one instruction.");

@@ -1,5 +1,6 @@
 import type { AutomationSnapshot, ScheduleDelivery, ScheduledTask } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo, timeUntil } from "./format.js";
 import type { AutomationStore } from "./automationStore.js";
@@ -43,6 +44,8 @@ function detail(
 }
 
 export function createSchedulesScreen(host: ScreenHost, store: AutomationStore): Screen {
+  const dialogs = createDialogs(host);
+
   const spec: ListScreenSpec<ScheduleData> = {
     id: "schedules",
     title: "Scheduled tasks",
@@ -108,9 +111,18 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
         key: "x",
         label: "Delete",
         async run(screenHost, data, taskId) {
-          if (taskId === null || data.snapshot === null) return;
-          await screenHost.client.request("schedules.delete", { taskId });
-          screenHost.toast("success", "Deleted.");
+          const task = data.snapshot?.schedules.find((candidate) => candidate.id === taskId);
+          if (task === undefined) return;
+          dialogs.confirm({
+            title: "Delete this scheduled task?",
+            body: `${task.name}\n\nIts delivery log is removed too. New runs stop immediately.`,
+            label: "Delete",
+            command: "delete",
+            run: async () => {
+              await screenHost.client.request("schedules.delete", { taskId: task.id });
+              screenHost.toast("success", "Deleted.");
+            },
+          });
         },
       },
       {
@@ -160,6 +172,7 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
       await screen.enter();
     },
     async submit(command, _value, values) {
+      if (await dialogs.submit(command)) return;
       if (!command.startsWith("create:")) return;
       const [, projectId, profileId, modelId] = command.split(":");
       if (projectId === undefined || profileId === undefined || modelId === undefined) return;
@@ -180,13 +193,6 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
         },
       });
       host.toast("success", "Schedule created.");
-    },
-    async key(command, key) {
-      const handled = await screen.key(command, key);
-      return handled;
-    },
-    leave() {
-      screen.leave();
     },
   };
 }

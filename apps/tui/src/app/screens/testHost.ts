@@ -14,6 +14,8 @@ export interface FakeHost {
   readonly openedThreads: string[];
   readonly openedUrls: string[];
   readonly keptEdits: Array<{ title: string; text: string }>;
+  /** Moves a second on each time a screen looks at it, as if the owner had read what is shown. */
+  readonly clock: { now: number; step: number };
   state(): AppState;
   patch(partial: Partial<AppState>): void;
   closeScreen(): void;
@@ -42,6 +44,7 @@ export function fakeHost(options: {
   const openedThreads: string[] = [];
   const openedUrls: string[] = [];
   const keptEdits: FakeHost["keptEdits"] = [];
+  const clock = { now: 0, step: 1_000 };
 
   const client = {
     request: async (method: string, params: unknown) => {
@@ -116,6 +119,7 @@ export function fakeHost(options: {
       openedUrls.push(url);
     },
     repaint: () => {},
+    now: () => (clock.now += clock.step),
   };
 
   return {
@@ -128,6 +132,7 @@ export function fakeHost(options: {
     openedThreads,
     openedUrls,
     keptEdits,
+    clock,
     state: () => state,
     patch: (partial) => {
       state = { ...state, ...partial };

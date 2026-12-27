@@ -43,6 +43,11 @@ export interface ListScreenSpec<T> {
   ): Promise<boolean | "refresh">;
 }
 
+export interface ListScreen extends Screen {
+  /** Loads the list again, unless the owner has left the section. */
+  reload(): Promise<void>;
+}
+
 /** True when the key press is a plain printable character equal to `target`. */
 function isChar(key: KeyStroke, target: string): boolean {
   if (key.ctrl === true || key.meta === true) return false;
@@ -54,12 +59,13 @@ function isChar(key: KeyStroke, target: string): boolean {
  * `Enter` and single-letter actions, `r` to reload and `Esc` to go back. Every orchestration screen
  * is one of these.
  */
-export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): Screen {
+export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): ListScreen {
   let data: T | null = null;
   let loading = true;
   let error: string | null = null;
   let index = 0;
   let selectedId: string | null = null;
+  let isOpen = false;
 
   function sections(): readonly PanelSection[] {
     if (data === null) return [];
@@ -99,10 +105,16 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
     help: spec.help,
 
     async enter() {
+      isOpen = true;
       await refresh();
     },
 
+    async reload() {
+      if (isOpen) await refresh();
+    },
+
     leave() {
+      isOpen = false;
       data = null;
     },
 

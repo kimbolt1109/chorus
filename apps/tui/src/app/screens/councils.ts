@@ -1,5 +1,6 @@
 import type { Council, CouncilSummary, RpcResult } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -66,6 +67,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
   let selectedId: string | null = null;
   let pages = 1;
   const opened = new Map<string, OpenedCouncil>();
+  const dialogs = createDialogs(host);
 
   async function open(councilId: string): Promise<void> {
     try {
@@ -192,9 +194,17 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
         async run(screenHost, data) {
           const council = data.councils.find((candidate) => candidate.id === selectedId);
           if (council === undefined) return;
-          await screenHost.client.request("councils.cancel", { councilId: council.id });
-          screenHost.toast("success", "Council cancelled.");
-          return "refresh";
+          dialogs.confirm({
+            title: "Cancel this council?",
+            body: `${council.question}\n\nIts seats stop, and it comes to no decision.`,
+            label: "Cancel the council",
+            command: "cancel",
+            run: async () => {
+              await screenHost.client.request("councils.cancel", { councilId: council.id });
+              screenHost.toast("success", "Council cancelled.");
+              await screen.reload();
+            },
+          });
         },
       },
     ],
@@ -204,6 +214,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
+      if (await dialogs.submit(command)) return;
       if (command === "start") {
         const question = values?.question?.trim() ?? value.trim();
         if (question === "") {

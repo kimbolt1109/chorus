@@ -148,6 +148,10 @@ function modalAction(key: KeyStroke, modal: Modal): Command {
     const edit = EDIT_KEYS[keyName];
     if (edit !== undefined && key.ctrl !== true) return { kind: "edit", op: edit };
   } else {
+    // Enter confirms, so letters after the question are a sentence that must not end in a yes.
+    if (modal.kind === "confirm" && printable(key) !== null) {
+      return { kind: "modal", action: "cancel" };
+    }
     if (keyName === "home") return { kind: "modal", action: "top" };
     if (keyName === "end") return { kind: "modal", action: "bottom" };
     if (key.sequence === " ") return { kind: "modal", action: "toggle" };
