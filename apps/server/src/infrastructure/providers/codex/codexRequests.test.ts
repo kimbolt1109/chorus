@@ -52,6 +52,17 @@ describe("Codex request mapping", () => {
   });
 
   it.each([
+    [{ command: "/bin/bash -lc 'rg \"a|b\" src'" }, "posix"],
+    [{ command: "powershell.exe -Command 'git status'" }, "powershell"],
+    [{ command: "git status" }, undefined],
+    [{ command: null, commandActions: [{ type: "read", command: "cat a" }] }, undefined],
+  ])("names the shell only when the command says it: %j", (params, shell) => {
+    const mapping = mapRequest("item/commandExecution/requestApproval", params, envelope);
+    const request = mapping?.request;
+    expect(request?.kind === "approval" ? request.shell : null).toBe(shell);
+  });
+
+  it.each([
     [
       { command: null, commandActions: [{ type: "read", command: "cat a" }], reason: "Look" },
       "cat a",

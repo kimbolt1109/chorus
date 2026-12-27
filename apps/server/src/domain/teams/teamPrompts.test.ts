@@ -73,16 +73,23 @@ describe("teamPrompts and teamStructuredTurn", () => {
   const goal = "Add search.\nNever touch the billing folder.";
   const count = (text: string, part: string): number => text.split(part).length - 1;
 
-  it("gives the conflict resolver the run's goal, whole and once", () => {
-    const prompt = buildResolverPrompt({
-      goal,
-      task: { id: "a", title: "Search", brief: "Add the search route" } as PlannedTask,
-      taskBranch: "chorus/task/a",
-      integrationBranch: "chorus/team/x",
-      conflicts: ["src/app.ts"],
-    });
+  const conflict = {
+    goal,
+    task: { id: "a", title: "Search", brief: "Add the search route" } as PlannedTask,
+    taskBranch: "chorus/task/a",
+    integrationBranch: "chorus/team/x",
+    conflicts: ["src/app.ts"],
+  };
 
-    expect(count(prompt, goal)).toBe(1);
+  it("gives the conflict resolver the run's goal, whole and once", () => {
+    expect(count(buildResolverPrompt(conflict), goal)).toBe(1);
+  });
+
+  it("tells the resolver and the fixer that Uriel commits their work", () => {
+    expect(buildResolverPrompt(conflict)).toContain("Uriel commits once conflicts are resolved.");
+    const fixer = buildFixerPrompt({ ...failing, tasks: [] });
+    expect(fixer).toContain("for Uriel to commit.");
+    expect(`${buildResolverPrompt(conflict)}${fixer}`).not.toContain("Chorus");
   });
 
   it("gives the stand-in for a busy teammate the run's goal, whole and once", () => {

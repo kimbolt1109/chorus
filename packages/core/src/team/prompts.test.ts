@@ -52,6 +52,12 @@ describe("buildConductorPrompt", () => {
     expect(parseTeamBlock(prompt, "chorus-plan", TEAM_BLOCK_SCHEMAS["chorus-plan"]).ok).toBe(true);
   });
 
+  it("says that Uriel picks the models", () => {
+    const prompt = buildConductorPrompt(input);
+    expect(prompt).toContain("Uriel picks a model for each task");
+    expect(prompt).not.toContain("Chorus");
+  });
+
   it("says no check command is configured when there is none", () => {
     const prompt = buildConductorPrompt({ ...input, checkCommand: null });
     expect(prompt).toContain("No check command is configured");
@@ -249,6 +255,23 @@ describe("buildWorkerPrompt", () => {
     expect(parseTeamBlock(prompt, "chorus-result", TEAM_BLOCK_SCHEMAS["chorus-result"]).ok).toBe(
       true,
     );
+  });
+
+  it("says that Uriel commits the work, alone and as a stage", () => {
+    const stage = { id: "one", title: "One", brief: "Do it", acceptance: ["Done"] };
+    const pipelineStage = {
+      index: 0,
+      total: 1,
+      stage: { ...stage, kind: "implement" as const, difficulty: "easy" as const },
+      previousStages: [],
+    };
+    for (const prompt of [
+      buildWorkerPrompt(input),
+      buildWorkerPrompt({ ...input, pipelineStage }),
+    ]) {
+      expect(prompt).toContain("Uriel commits");
+      expect(prompt).not.toContain("Chorus");
+    }
   });
 
   it("fences untrusted text from a previous stage defensively", () => {

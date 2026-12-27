@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   readDraftText,
+  removeFromDraft,
   restoreDraft,
   updateDraftFiles,
   useDraftFiles,
@@ -86,5 +87,20 @@ describe("thread drafts", () => {
 
     expect(readDraftText("a")).toBe("the unsent message\n\na later thought");
     expect(renderHook(() => useDraftFiles("a")).result.current.attachments).toEqual([NOTES]);
+  });
+
+  it.each([
+    ["nothing else", "run the checks", ""],
+    ["a text behind it", "run the checks\n\nand the linter", "and the linter"],
+    ["a text in front of it", "Tidy up first. run the checks", "Tidy up first."],
+    ["a comma behind it", "run the checks, then stop", ", then stop"],
+    ["a changed text", "run the unit checks", "run the unit checks"],
+    ["a longer word at its end", "run the checksums", "run the checksums"],
+    ["nothing at all", "", ""],
+  ])("takes out only the text that has gone: a draft with %s", (_name, draft, left) => {
+    writeDraftText("a", draft);
+    removeFromDraft("a", "run the checks");
+
+    expect(readDraftText("a")).toBe(left);
   });
 });

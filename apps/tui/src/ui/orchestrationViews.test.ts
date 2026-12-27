@@ -555,6 +555,7 @@ describe("orchestrationViews", () => {
     );
     expect(usageOut).toContain("125k");
     expect(usageOut).toContain("$4.50");
+    expect(usageOut).toContain("Through Uriel: ");
     expect(usageOut).toContain("5h window");
     expect(usageOut).toContain("42%");
   });

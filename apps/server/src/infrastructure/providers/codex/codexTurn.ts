@@ -131,7 +131,7 @@ export class CodexTurn {
     const item = typeof params.itemId === "string" ? this.items.get(params.itemId) : undefined;
     const mapping = mapRequest(method, params, { id, openedAt: this.deps.clock() }, item, cwd);
     if (mapping === undefined)
-      throw new JsonRpcError(-32601, "Chorus does not handle this Codex server request.");
+      throw new JsonRpcError(-32601, "Uriel does not handle this Codex server request.");
     return new Promise((resolve, reject) => {
       this.requests.set(id, { nativeId, mapping, resolve, reject });
       this.emit({ type: "request.opened", request: mapping.request });

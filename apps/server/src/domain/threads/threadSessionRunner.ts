@@ -443,7 +443,8 @@ export class ThreadSessionRunner {
       if (this.refuseUnsent(runtime, active, pending)) return false;
       this.watchForSilence(runtime, active);
       try {
-        await this.sendToSession(runtime, session, thread, run, pending.input);
+        const input = this.inputAtStart(thread.id, pending);
+        await this.sendToSession(runtime, session, thread, { ...run, input }, input);
         return true;
       } catch (error) {
         if (!(error instanceof ConflictError)) throw error;
@@ -452,6 +453,13 @@ export class ThreadSessionRunner {
         if (runtime.background === null) throw error;
       }
     }
+  }
+
+  private inputAtStart(threadId: string, { runId, input, teamOptions }: PendingRun): TurnInput {
+    if (teamOptions?.textAtStart === undefined) return input;
+    const latest = { ...input, text: teamOptions.textAtStart() };
+    this.deps.queueStore.recordInput(threadId, runId, latest);
+    return latest;
   }
 
   /** False when the CLI refused the thread's model or mode; that ended the turn, unsent. */

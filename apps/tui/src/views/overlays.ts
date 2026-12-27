@@ -408,7 +408,13 @@ export function renderPrompt(
   modal: Extract<Modal, { kind: "prompt" }>,
   options: OverlayOptions,
 ): string[] {
-  const body = [options.theme.styler.dim(modal.label), "", dialogSearch(modal.value, "", options)];
+  const room = Math.max(1, bodyRoom(options) - 2);
+  const label = wrapText(cleanText(modal.label), innerWidth(options)).slice(0, room);
+  const body = [
+    ...label.map((row) => options.theme.styler.dim(row)),
+    "",
+    dialogSearch(modal.value, "", options),
+  ];
   return dialog(modal.title, body, options, [
     { key: "enter", label: "confirm" },
     { key: "esc", label: "cancel" },

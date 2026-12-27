@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
+import { wrappingShell } from "@/infrastructure/providers/shellCommand.js";
 
 import { commandText, UNNAMED_COMMAND } from "./codexItems.js";
 import { unifiedApprovalDiff } from "./codexPatch.js";
@@ -190,6 +191,9 @@ export function mapRequest(
       subject: !command ? "file_change" : text === undefined ? "other" : "command",
       title: command ? "Run command" : "Apply file changes",
       detail,
+      ...(command && typeof params.command === "string"
+        ? { shell: wrappingShell(params.command) }
+        : {}),
       diff: unifiedApprovalDiff(changes, cwd),
       options: choices.map(({ option }) => option),
     },

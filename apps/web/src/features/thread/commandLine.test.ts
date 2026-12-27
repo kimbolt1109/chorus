@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { isPlainCommand, redirectTargets, splitCommand } from "./commandLine";
+import {
+  isPlainCommand,
+  isPlainInCmd,
+  isPlainInPowerShell,
+  redirectTargets,
+  splitCommand,
+} from "./commandLine";
 
 const words = (command: string) => splitCommand(command).map((segment) => segment.tokens);
 
@@ -39,25 +45,62 @@ describe("splitCommand", () => {
     expect(words(`a>b "c">>d 2>e`)).toEqual([["a", ">b", "c", ">>d", "2>e"]]);
   });
 
+  it.each([
+    ["a 'b & c'", [["a", "'b"], ["c'"]]],
+    ["a 'b' | c", [["a", "'b'"], ["c"]]],
+    ['a "b & c" d', [["a", "b & c", "d"]]],
+    ['a "b\nc" d', [["a", "b"], ["c d"]]],
+    ["a;b", [["a;b"]]],
+    ["a ^-^-b ^& c", [["a", "--b", "&", "c"]]],
+  ])("reads %j as cmd.exe does", (command, expected) => {
+    expect(splitCommand(command, "cmd").map(({ tokens }) => tokens)).toEqual(expected);
+  });
+
+  it("notes in which command a word begins with a wildcard outside quotes", () => {
+    const marks = splitCommand("a *.ts | b '*.ts' c*d | e ?x | f ''[ab]").map(
+      ({ startsWithGlob }) => startsWithGlob === true,
+    );
+    expect(marks).toEqual([true, false, true, true]);
+  });
+
   it("has no commands for an empty line", () => {
     expect(splitCommand(" ; \n & ")).toEqual([]);
   });
 });
 
 describe("redirectTargets", () => {
-  it.each(["a >f", "a > f", "a>>f", "a 2>f", "a &>f", "a &> f", "a >& f", "a >&f", "a *>f"])(
-    "finds the file that %j writes",
-    (command) => {
-      expect(redirectTargets(words(command)[0] ?? [])).toEqual(["f"]);
-    },
-  );
+  it.each([
+    "a >f",
+    "a > f",
+    "a>>f",
+    "a 2>f",
+    "a &>f",
+    "a &> f",
+    "a >& f",
+    "a >&f",
+    "a *>f",
+    "a >|f",
+    "a 2>| f",
+  ])("finds the file that %j writes", (command) => {
+    expect(redirectTargets(words(command)[0] ?? [])).toEqual(["f"]);
+  });
 
-  it.each(["a 2>&1", "a >&2", "a 2>&-", "a >/dev/null", "a &> NUL", "a 2>$null", "a <f"])(
-    "finds none in %j",
-    (command) => {
-      expect(redirectTargets(words(command)[0] ?? [])).toEqual([]);
-    },
-  );
+  it("does not take a file whose name begins with a digit for a stream", () => {
+    expect(redirectTargets(words("a >&1f 2>&1")[0] ?? [])).toEqual(["1f"]);
+  });
+
+  it.each([
+    "a 2>&1",
+    "a >&2",
+    "a 2>&-",
+    "a 3>&1-",
+    "a >/dev/null",
+    "a &> NUL",
+    "a 2>$null",
+    "a <f",
+  ])("finds none in %j", (command) => {
+    expect(redirectTargets(words(command)[0] ?? [])).toEqual([]);
+  });
 });
 
 describe("isPlainCommand", () => {
@@ -90,7 +133,73 @@ describe("isPlainCommand", () => {
     "dir <# a #>",
     "cat <<EOF",
     "echo \u201ca",
+    "a $'\\x2d-b'",
+    "a\u0085b",
+    "a\u00a0b",
+    "a 'b\u3000c'",
+    "a\vb",
+    "a\u0000b",
+    "a \u202eb",
   ])("rejects %j", (command) => {
     expect(isPlainCommand(command)).toBe(false);
+  });
+
+  it("is not confused by a dollar sign at the end of a quoted piece", () => {
+    expect(isPlainCommand("rg 'a$' 'b$' \"c$\"")).toBe(true);
+  });
+});
+
+describe("isPlainInCmd", () => {
+  it.each([
+    'git log --format="%h:%an %s"',
+    "cd %TEMP%",
+    "date +%H:%M",
+    '"C:/Program Files/Git/cmd/git.exe" status',
+  ])("accepts %j", (command) => {
+    expect(isPlainInCmd(command)).toBe(true);
+  });
+
+  it.each([
+    '"dir" x "& evil & rem "',
+    '"C:/Program Files/x & evil/git.exe" status',
+    "dir %cmdcmdline%",
+    "dir %PATH:~0,1%",
+    "dir %ProgramFiles(x86):x=y%",
+    'a "b"" --c "d"',
+    'a ""--b',
+  ])("rejects %j", (command) => {
+    expect(isPlainInCmd(command)).toBe(false);
+  });
+
+  it("accepts an empty word", () => {
+    expect(isPlainInCmd('rg "" src')).toBe(true);
+  });
+});
+
+describe("isPlainInPowerShell", () => {
+  it.each([
+    "a 'b c' \"d\" --e='f g'",
+    "a 'b','c' | d \"e\";f 'g'>h",
+    'a "it\'s" \'say "b"\'',
+    'a "" b',
+    "a b[1] '[c]' d.e/'f g'",
+  ])("accepts %j", (command) => {
+    expect(isPlainInPowerShell(command)).toBe(true);
+  });
+
+  it.each([
+    "a 'b'--c",
+    'a "b"--c',
+    "a ''--b",
+    "a b'c'd",
+    'a "b"" --c ""d"',
+    "a 'b'' --c '",
+    "a --% 'b",
+    "a .'--b'",
+    "a -b.'--c'",
+    "a ]--b",
+    "a b,]--c",
+  ])("rejects %j", (command) => {
+    expect(isPlainInPowerShell(command)).toBe(false);
   });
 });

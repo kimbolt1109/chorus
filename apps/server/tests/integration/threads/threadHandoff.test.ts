@@ -96,6 +96,7 @@ describe("handing a long thread to a fresh session", () => {
       ),
     );
 
+    expect(text.startsWith("Messages from this Uriel thread are")).toBe(true);
     expect(carried[0]).toEqual({ role: "user", text: FIRST });
     expect(carried.at(-1)!.text).toMatch(/^done 40 /);
     expect(sizeOf(carried)).toBeLessThanOrEqual(BUDGET);

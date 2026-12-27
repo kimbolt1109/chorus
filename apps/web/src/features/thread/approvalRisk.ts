@@ -1,6 +1,14 @@
 import type { RuntimeRequest } from "@chorus/core";
 
-import { isPlainCommand, redirectTargets, splitCommand } from "./commandLine";
+import {
+  isPlainCommand,
+  isPlainInCmd,
+  isPlainInPowerShell,
+  redirectTargets,
+  splitCommand,
+  type Segment,
+} from "./commandLine";
+import { isReadOnlyProgram } from "./readOnlyPrograms";
 import { relativeToRoot } from "./workspacePaths";
 
 /**
@@ -18,63 +26,8 @@ export interface ApprovalRisk {
 
 type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
 
-const READ_ONLY = new Set([
-  "ls",
-  "dir",
-  "pwd",
-  "cat",
-  "type",
-  "head",
-  "tail",
-  "less",
-  "more",
-  "wc",
-  "grep",
-  "rg",
-  "ag",
-  "tree",
-  "which",
-  "where",
-  "whoami",
-  "date",
-  "stat",
-  "file",
-  "du",
-  "df",
-  "echo",
-  "printf",
-  "sort",
-  "uniq",
-  "get-childitem",
-  "gci",
-  "get-content",
-  "gc",
-  "select-string",
-  "sls",
-  "get-location",
-  "test-path",
-  "get-item",
-  "measure-object",
-]);
-const READ_ONLY_GIT = new Set([
-  "status",
-  "diff",
-  "log",
-  "show",
-  "rev-parse",
-  "ls-files",
-  "blame",
-  "grep",
-  "describe",
-  "shortlog",
-]);
-/** Options that make a reading command start a program. Git and sort accept shortened names. */
-const PROGRAM_OPTION = new Map([
-  ["git", /^(?:-\w*O|--op)/],
-  ["sort", /^--co/],
-  ["rg", /^--(?:pre|hostname-bin)(?:=|$)/],
-  ["ag", /^--pager/],
-]);
+/** What a wildcard may stand for: a file can have the name of an option. */
+const ANY_FILE_NAME = "--*";
 const DELETERS = new Set(["rm", "rmdir", "rd", "del", "erase", "unlink", "remove-item", "ri"]);
 const WRITERS = new Set(["tee", "out-file", "set-content", "add-content"]);
 const MOVERS = new Set(["cp", "mv", "copy", "move", "copy-item", "move-item"]);
@@ -142,11 +95,9 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
 
   const segments = splitCommand(request.detail);
   const reasons = new Set<string>();
-  let readOnly = isPlainCommand(request.detail);
   segments.forEach((segment, index) => {
-    const { program, args, isKnown } = programOf(segment.tokens);
+    const { program, args } = programOf(segment.tokens);
     const writes = redirectTargets(segment.tokens);
-    if (writes.length > 0) readOnly = false;
     if (writes.some((target) => isOutside(target, workspaceRoot))) reasons.add(REASON.writeOutside);
     if (segment.piped && SHELLS.has(program)) {
       const earlier = segments.slice(0, index).map((entry) => programOf(entry.tokens).program);
@@ -158,11 +109,28 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
       const inner = approvalRisk({ ...request, detail: script }, workspaceRoot);
       for (const reason of inner.reasons) reasons.add(reason);
     }
-    if (!isKnown || !isReadOnly(program, args)) readOnly = false;
   });
 
   if (reasons.size > 0) return { level: "risky", reasons: [...reasons] };
-  return { level: readOnly ? "read" : "change", reasons: [] };
+  return { level: isReadOnlyLine(request, workspaceRoot) ? "read" : "change", reasons: [] };
+}
+
+function isReadOnlyLine({ detail, shell }: Approval, root: string | null): boolean {
+  const readsOnly = ({ tokens, startsWithGlob }: Segment): boolean => {
+    const { program, args, isKnown } = programOf(tokens);
+    return (
+      isKnown &&
+      redirectTargets(tokens).length === 0 &&
+      isReadOnlyProgram(program, startsWithGlob ? [...args, ANY_FILE_NAME] : args, root, shell)
+    );
+  };
+  if (!isPlainCommand(detail) || !splitCommand(detail).every(readsOnly)) return false;
+  if (shell === "posix") return true;
+  if (!isPlainInPowerShell(detail)) return false;
+  // Without a word from the provider the line may go to cmd.exe, which reads it in its own way.
+  return (
+    shell === "powershell" || (isPlainInCmd(detail) && splitCommand(detail, "cmd").every(readsOnly))
+  );
 }
 
 /** The script handed to a shell on its command line, as in `bash -lc "..."`; empty without one. */
@@ -285,18 +253,6 @@ function programReasons(program: string, args: string[], root: string | null): s
     return destination !== undefined && isOutside(destination, root) ? [REASON.writeOutside] : [];
   }
   return [];
-}
-
-function isReadOnly(program: string, args: string[]): boolean {
-  if (args.some((arg) => PROGRAM_OPTION.get(program)?.test(arg))) return false;
-  if (program === "git") {
-    const sub = args.find((arg) => !arg.startsWith("-"));
-    return sub !== undefined && READ_ONLY_GIT.has(sub.toLowerCase());
-  }
-  if (program === "find") {
-    return !args.some((arg) => /^-(delete|exec|execdir|ok|okdir|fprint)/.test(arg));
-  }
-  return READ_ONLY.has(program);
 }
 
 /** curl short flags are case-sensitive: -F posts a form and -T uploads, -f and -t do not. */

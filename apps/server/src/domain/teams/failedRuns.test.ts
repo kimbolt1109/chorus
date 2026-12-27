@@ -1,22 +1,54 @@
-import type { TeamRun, TeamTask, TeamTaskStatus } from "@chorus/core";
+import {
+  ProviderError,
+  ValidationError,
+  type Failure,
+  type TeamRun,
+  type TeamTask,
+  type TeamTaskStatus,
+} from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { aTeamRun, aTeamTask } from "@tests/support/entities.js";
 
-import { asFailed, needsNewPlan } from "./failedRuns.js";
+import { asFailed, causeOf, needsNewPlan, OWN_FAULT, UNKNOWN_CAUSE } from "./failedRuns.js";
 
 const PLAN = { summary: "One", risks: [], tasks: [aTeamTask().planned] };
 const tasks = (...statuses: TeamTaskStatus[]): TeamTask[] =>
   statuses.map((status, index) => aTeamTask({ id: `task-${index}`, status }));
 const failedIn = (status: TeamRun["status"], plan: TeamRun["plan"] = PLAN): TeamRun =>
-  asFailed(aTeamRun({ status, plan }), "boom");
+  asFailed(aTeamRun({ status, plan }), "boom", UNKNOWN_CAUSE);
 
 describe("asFailed", () => {
   it("notes the reason, cut to what is stored, and what the run was doing", () => {
-    const run = asFailed(aTeamRun({ status: "integrating" }), "x".repeat(5000));
+    const run = asFailed(aTeamRun({ status: "integrating" }), "x".repeat(5000), OWN_FAULT);
 
     expect(run).toMatchObject({ status: "failed", failedWhile: "integrating" });
-    expect(run.failure?.message).toHaveLength(4096);
+    expect(run.failure).toEqual({ ...OWN_FAULT, message: "x".repeat(4096) });
+  });
+
+  it("keeps what is known about the cause, in the run's own words", () => {
+    const limit: Failure = {
+      class: "usage_limit",
+      message: "limit",
+      code: "rate_limit",
+      retryable: false,
+      resetsAt: "2026-12-28T18:00:00.000Z",
+    };
+    const run = asFailed(aTeamRun(), "Planning failed", causeOf(new ProviderError(limit)));
+
+    expect(run.failure).toEqual({ ...limit, message: "Planning failed" });
+  });
+});
+
+describe("causeOf", () => {
+  it("blames a provider only when the error came from one", () => {
+    expect(causeOf(new ValidationError("no such branch"))).toMatchObject({
+      class: "validation_error",
+      retryable: false,
+    });
+    for (const error of [new Error("git timed out"), "gone", undefined]) {
+      expect(causeOf(error)).toMatchObject({ class: "unknown", retryable: true });
+    }
   });
 });
 

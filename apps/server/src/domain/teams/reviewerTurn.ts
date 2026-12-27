@@ -57,7 +57,8 @@ export async function askReviewer(
   );
   let threadId: string | null = null;
   try {
-    await assertSafeToOpen(deps.git, worktree, pool.readsProjectEnvFile(profileId));
+    const readsEnvFile = pool.readsProjectEnvFile(profileId);
+    await assertSafeToOpen(deps.git, worktree, readsEnvFile, "the review was stopped");
     const thread = threads.createTeamThread({
       projectId: project.id,
       profileId,

@@ -68,6 +68,7 @@ describe("running a check and putting the files back", () => {
 describe("undoing a check that was cut off", () => {
   afterEach(removeTempDirs);
 
+  // Real git commands, one after the other, which take longer than usual on a busy machine.
   it("is needed only while the check's checkpoint is there", async () => {
     const repo = createRepo();
     const git = createWorkspaceForTests();
@@ -80,7 +81,7 @@ describe("undoing a check that was cut off", () => {
     await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), logger });
 
     expect(await isCutOff()).toBe(false);
-  });
+  }, 60_000);
 
   it("copies what the check left, puts the files back and drops the checkpoint", async () => {
     const { undo, steps, notes, git } = setUp(["coverage.out"]);

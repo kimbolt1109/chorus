@@ -38,6 +38,8 @@ function setUp(threadIds: readonly string[] = ["th-a"]) {
   for (const id of threadIds) putThread(id);
 
   const prompts: string[] = [];
+  /** What each turn would be sent if it started now. */
+  const promptsAtStart: Array<(() => string) | undefined> = [];
   const steered: string[] = [];
   const running: Array<(ended: TeamTurnOutcome) => void> = [];
   const steer = vi.fn(async (_threadId: string, input: TurnInput) => {
@@ -45,8 +47,9 @@ function setUp(threadIds: readonly string[] = ["th-a"]) {
     return true;
   });
   const threads = {
-    runTeamTurn: (_threadId: string, input: TurnInput) => {
+    runTeamTurn: (_threadId: string, input: TurnInput, options?: TeamTurnOptions) => {
       prompts.push(input.text);
+      promptsAtStart.push(options?.textAtStart);
       return new Promise<TeamTurnOutcome>((resolve) => running.push(resolve));
     },
     steerTeamTurn: steer,
@@ -70,7 +73,7 @@ function setUp(threadIds: readonly string[] = ["th-a"]) {
     rig.store.listTeamMessages(RUN, { limit: 50 }).find((message) => message.text === text)
       ?.deliveredTo;
   const post = (text: string, to = "all") => owner.post(RUN, to, text);
-  return { rig, owner, post, start, prompts, steered, steer, givenTo, putThread };
+  return { rig, owner, post, start, prompts, promptsAtStart, steered, steer, givenTo, putThread };
 }
 
 /** Lets everything that waits for nothing but promises happen. */
@@ -165,6 +168,47 @@ describe("a turn that answers one narrow question", () => {
     await settled();
     expect(steered).toEqual([expect.stringMatching(/Too early[\s\S]*Now/)]);
     await endTurn();
+  });
+});
+
+describe("a turn that had to wait for another one of its agent", () => {
+  it("starts with everything said until then, in one piece, and gives it again when it fails", async () => {
+    const { post, start, prompts, promptsAtStart, givenTo } = setUp();
+    const endQuestion = start({ withoutOwnerMessages: true });
+    post("First");
+    const endTurn = start();
+    expect(prompts[1]).toContain("First");
+    post("Second");
+    await settled();
+    expect(givenTo("Second")).toEqual([]);
+
+    await endQuestion();
+    const prompt = promptsAtStart[1]!();
+    expect(prompt).toMatch(/^Do it\.[\s\S]*First[\s\S]*Second/);
+    expect(prompt.split("From the owner of this project")).toHaveLength(2);
+    expect(promptsAtStart[1]!()).toBe(prompt);
+    expect([givenTo("First"), givenTo("Second")]).toEqual([["th-a"], ["th-a"]]);
+
+    await endTurn("failed");
+    expect([givenTo("First"), givenTo("Second")]).toEqual([[], []]);
+  });
+
+  it("does not repeat what its agent was told in the turn before", async () => {
+    const { post, start, steered, promptsAtStart, putThread } = setUp();
+    // The owner's own turn in the agent's thread, which the team's waits for.
+    putThread("th-a", "running");
+    const endTurn = start();
+    post("No emojis");
+    await settled();
+    expect(steered).toEqual([expect.stringContaining("No emojis")]);
+    expect(promptsAtStart[0]!()).toBe("Do it.");
+    await endTurn();
+  });
+
+  it("is not asked for its words again when it answers one narrow question", async () => {
+    const { start, promptsAtStart } = setUp();
+    await start({ withoutOwnerMessages: true })();
+    expect(promptsAtStart).toEqual([undefined]);
   });
 });
 

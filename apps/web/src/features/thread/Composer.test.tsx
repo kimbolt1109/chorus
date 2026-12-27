@@ -20,6 +20,7 @@ import { ToastProvider } from "@/ui/overlays/ToastProvider";
 import { Composer } from "./Composer";
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   sessionStorage.clear();
   localStorage.clear();
@@ -331,6 +332,18 @@ describe("Composer", () => {
     expect(message().value).toBe("yes, and then");
   });
 
+  it("keeps what is typed while Send later waits for its answer", async () => {
+    const rig = mount();
+    await type("run the nightly checks");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    await userEvent.click(message());
+    await userEvent.keyboard(" and one more thing");
+    await act(async () => rig.respondLast(makeTimer({ id: "later" })));
+
+    expect(message().value).toBe("and one more thing");
+  });
+
   it.each([
     ["Escape", () => userEvent.keyboard("{Escape}")],
     ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
@@ -512,11 +525,18 @@ describe("Composer", () => {
 
   it("opens @ mention popover, searches project files, and inserts selected file", async () => {
     const rig = mount();
-    await type("check @ws");
-
-    await waitFor(() => {
-      expect(rig.requests("files.search")).toHaveLength(1);
-    });
+    await type("check ");
+    // The search starts once the typing rests, which a slow PC would do between two real keys.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (const value of ["check @", "check @w", "check @ws"]) {
+      fireEvent.change(message(), { target: { value } });
+    }
+    expect(rig.requests("files.search")).toHaveLength(0);
+    act(() => vi.runOnlyPendingTimers());
+    vi.useRealTimers();
+    expect(rig.requests("files.search").map(({ params }) => params)).toEqual([
+      expect.objectContaining({ query: "ws" }),
+    ]);
     rig.respondLast([{ path: "apps/server/src/api/wsSession.ts", kind: "file" }]);
 
     const option = await screen.findByRole("option", { name: /wsSession\.ts/ });

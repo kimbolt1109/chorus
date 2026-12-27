@@ -21,6 +21,8 @@ export const RuntimeRequestSchema = z.discriminatedUnion("kind", [
     title: z.string(),
     /** Command text, file path list, or tool input preview. */
     detail: z.string(),
+    /** Which shell reads the command, when the provider says so; they quote differently. */
+    shell: z.enum(["posix", "powershell"]).optional(),
     /** Unified diff when the provider supplies one. */
     diff: z.string().optional(),
     options: z.array(RequestOptionSchema).min(1),

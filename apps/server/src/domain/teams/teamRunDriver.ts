@@ -16,7 +16,15 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
-import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
+import {
+  asFailed,
+  causeOf,
+  DONE_TASK_STATUSES,
+  OWN_FAULT,
+  runFailure,
+  UNKNOWN_CAUSE,
+  type FailureCause,
+} from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { countAgents, RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
@@ -231,7 +239,8 @@ export class TeamRunDriver {
       if (this.isAborted()) return;
       if (!outcome.ok) {
         const reason = `Conductor failed to produce a valid plan: ${outcome.reason}`;
-        await this.planningFailed(ctx.run, ctx.project, reason);
+        const cause = outcome.unusableReply ? OWN_FAULT : (outcome.failure ?? UNKNOWN_CAUSE);
+        await this.planningFailed(ctx.run, ctx.project, reason, cause);
         return;
       }
       const nextStatus = ctx.run.options.requirePlanApproval ? "awaiting_plan_approval" : "running";
@@ -250,17 +259,23 @@ export class TeamRunDriver {
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
       const reason = `Planning failed: ${describeError(error)}`;
-      if (!this.isAborted()) await this.planningFailed(ctx.run, ctx.project, reason);
+      if (this.isAborted()) return;
+      await this.planningFailed(ctx.run, ctx.project, reason, causeOf(error));
     }
   }
 
   /** Work that is merged can still be finished, so only a run with none of it fails. */
-  private async planningFailed(run: TeamRun, project: Project, reason: string): Promise<void> {
+  private async planningFailed(
+    run: TeamRun,
+    project: Project,
+    reason: string,
+    cause: FailureCause,
+  ): Promise<void> {
     const { runId, persistence } = this.deps;
     const hasMergedWork = await this.hasMergedWork(run, project);
     if (this.isAborted()) return;
     if (!hasMergedWork) {
-      this.failRun(reason);
+      this.failRun(reason, cause);
       return;
     }
     const why = /[.!?]$/.test(reason) ? reason : `${reason}.`;
@@ -269,7 +284,7 @@ export class TeamRunDriver {
     persistence.updateRun(runId, (current) => ({
       ...current,
       status: "awaiting_final_approval",
-      failure: runFailure(`${why.slice(0, 3000)} ${next}`),
+      failure: runFailure(`${why.slice(0, 3000)} ${next}`, cause),
     }));
     this.restConductor();
   }
@@ -291,7 +306,7 @@ export class TeamRunDriver {
       this.deps.persistence.listTasks(run.id).every((task) => DONE_TASK_STATUSES.has(task.status));
     if (!isStillOver) return;
     if (hasMergedWork) this.integrate(run.id);
-    else this.failRun(reason);
+    else this.failRun(reason, UNKNOWN_CAUSE);
   }
 
   private integrate(runId: string): void {
@@ -321,7 +336,8 @@ export class TeamRunDriver {
       this.prepared = true;
     } catch (error) {
       if (!this.isAborted()) {
-        this.failRun(`Could not prepare integration worktree: ${describeError(error)}`);
+        const reason = `Could not prepare integration worktree: ${describeError(error)}`;
+        this.failRun(reason, causeOf(error));
       }
       return;
     } finally {
@@ -504,7 +520,8 @@ export class TeamRunDriver {
 
       if (checkOutput !== null && !checkOutput.passed) {
         if (!ctx.run.options.requireFinalApproval) {
-          this.failRun(`Integration check "${checkOutput.command}" failed after fixer attempts`);
+          const reason = `Integration check "${checkOutput.command}" failed after fixer attempts`;
+          this.failRun(reason, OWN_FAULT);
           return;
         }
         this.deps.persistence.postSystem(
@@ -541,7 +558,8 @@ export class TeamRunDriver {
       this.learnFromRun();
       if (nextStatus === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
     } catch (error) {
-      if (!this.isAborted()) this.failRun(`Integration failed: ${describeError(error)}`);
+      const reason = `Integration failed: ${describeError(error)}`;
+      if (!this.isAborted()) this.failRun(reason, causeOf(error));
     }
   }
 
@@ -582,7 +600,7 @@ export class TeamRunDriver {
     if (run === null || run.status !== expected) return null;
     const project = this.deps.store.getProject(run.projectId);
     if (project === null) {
-      this.failRun(`Project "${run.projectId}" no longer exists`);
+      this.failRun(`Project "${run.projectId}" no longer exists`, OWN_FAULT);
       return null;
     }
     return { run, project };
@@ -595,10 +613,10 @@ export class TeamRunDriver {
     });
   }
 
-  private failRun(reason: string): void {
+  private failRun(reason: string, cause: FailureCause): void {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
-    this.deps.persistence.updateRun(this.deps.runId, (current) => asFailed(current, reason));
+    this.deps.persistence.updateRun(this.deps.runId, (current) => asFailed(current, reason, cause));
     this.learnFromRun();
     this.trackPhase(
       this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {

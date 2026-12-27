@@ -3,18 +3,22 @@ import { describe, expect, it } from "vitest";
 
 import { approvalRisk } from "./approvalRisk";
 
+type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
+
 const ROOT = "C:\\work\\ledger";
 
 function approval(
   detail: string,
-  subject: "command" | "file_change" | "tool" | "plan_exit" | "other" = "command",
-): Extract<RuntimeRequest, { kind: "approval" }> {
+  subject: Approval["subject"] = "command",
+  shell?: Approval["shell"],
+): Approval {
   return {
     kind: "approval",
     id: "r",
     subject,
     title: "t",
     detail,
+    shell,
     options: [{ id: "y", label: "", kind: "allow_once" }],
     openedAt: "2026-12-08T00:00:00.000Z",
   };
@@ -88,8 +92,28 @@ describe("approvalRisk", () => {
     "git grep -nO./evil TODO",
     "git grep --open-files-in-pager=./evil TODO",
     "rg --pre ./evil TODO",
+    "rg \\-\\-pre ./evil TODO",
+    "rg $'\\x2d-pre' ./evil TODO",
+    "rg TODO$IFS--pre$IFS./evil",
+    'echo --pre=./evil && rg "$_" TODO',
+    "echo '--pre=./evil' -OutVariable v ; rg @v TODO",
+    "rg '\"' ' --pre=./evil '",
+    "rg TODO */evil",
+    "git --git-dir=./x status",
+    "git --exec-path=./x status",
+    "git -c core.fsmonitor=./evil status",
+    "git --config-env=core.fsmonitor=X status",
+    "git -C ./x status",
+    "printf -v PATH . ; ls",
+    "less \\+!./evil notes.txt",
+    "cat\u00a0/../evil",
+    "cat\u3000/../evil",
+    "git log -1 HEAD\u0085--output=notes.txt",
   ])("finds a program of the project anywhere in the line: %s", (command) => {
-    expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "change", reasons: [] });
+    for (const shell of [undefined, "posix", "powershell"] as const) {
+      const request = approval(command, "command", shell);
+      expect(approvalRisk(request, ROOT)).toEqual({ level: "change", reasons: [] });
+    }
   });
 
   it.each([
@@ -97,22 +121,113 @@ describe("approvalRisk", () => {
     "ls missing &>/dev/null",
     "git diff HEAD@{1} && git log @{u}..",
     "find . \\( -name '*.ts' -o -name '*.tsx' \\)",
-    "rg 'a & b|(c) {d}' src",
     'git log --format="%h (%an) #%s"',
     "git log --oneline --pretty=short",
     "sort --check --reverse names.txt",
     "cat ${FILE}",
-    "& 'C:\\Program Files\\Git\\cmd\\git.exe' status",
+    'rg -n "a|b" src',
+    'grep -rn "a & b" src | head -20',
+    "git log --oneline -20",
+    'git -C "C:/work/ledger" log -5',
+    "find src -name '*.ts' -mtime -7 | wc -l",
+    "Get-Content notes.txt -TotalCount 40",
   ])("still rates %s as read-only", (command) => {
     expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "read", reasons: [] });
   });
 
-  it.each(["ls &> notes.txt", "ls >& notes.txt", "ls >&notes.txt", 'echo "x">notes.txt'])(
-    "sees that %s writes a file",
-    (command) => {
-      expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "change", reasons: [] });
-    },
-  );
+  // To cmd.exe the single quote is a letter, so what follows it starts a program or is an option.
+  it.each([
+    "dir 'a & .\\evil & rem '",
+    "rg 'a | .\\evil' src",
+    "rg 'a|b' src",
+    "echo 'a > notes.txt'",
+    "rg 'a\n.\\evil' src",
+    'rg "a\n.\\evil" src',
+    "rg 'x --pre .\\evil x' src",
+    'rg \'"\' "a & .\\evil"',
+    "git status; git log",
+  ])("takes %j for a change unless a shell is named that reads the quotes", (command) => {
+    const levels = [undefined, "posix", "powershell"] as const;
+    expect(
+      levels.map((shell) => approvalRisk(approval(command, "command", shell), ROOT).level),
+    ).toEqual(["change", "read", "read"]);
+  });
+
+  // Outside bash the line falls apart into other words, and one of them is an option or a program.
+  it.each([
+    "git grep -e 'needle'--open-files-in-pager=./evil",
+    'git log -1 "HEAD"--output=notes.txt',
+    "rg a' b'\\ ' --pre=./evil ' src",
+    'git grep -e needle -e " "" --open-files-in-pager=./evil ""a.txt"',
+    'git log -1 "--grep=x"" --output=notes.txt "HEAD',
+    "git grep -e 'a','--open-files-in-pager=./evil' , TODO",
+    "rg .'--pre=./evil' src",
+    "rg ]--pre=./evil src",
+    "echo --% 'a | ./evil | echo --% '",
+    "dir --% 'a | ./evil | echo --% '",
+    "sort notes.txt '@options.txt'",
+    "sort notes.txt @options.txt",
+    "find . '{-name,-delete}'",
+    "find . -name '*'",
+    'find "\'" -name "\' -delete \'"',
+  ])("takes %j for a change unless bash reads it", (command) => {
+    const levels = [undefined, "posix", "powershell"] as const;
+    expect(
+      levels.map((shell) => approvalRisk(approval(command, "command", shell), ROOT).level),
+    ).toEqual(["change", "read", "change"]);
+  });
+
+  it.each([
+    "Get-Content 'a.txt','b.txt'",
+    "Get-ChildItem -Include '*.ts', '*.tsx' -Recurse",
+    'rg "" src',
+    "rg \"it's, or not\" -g '*.ts' src",
+    "git log --format=\"%h, %an\" --grep='fix(web)'",
+    "sort -t, -k2,2nr names.csv",
+    "find . -iname '*foo*' -not -name '*.test.ts'",
+    'grep -rn "@chorus/core" src',
+    'git log --grep="don\'t"',
+  ])("rates %s as read-only in any shell", (command) => {
+    for (const shell of [undefined, "posix", "powershell"] as const) {
+      expect(approvalRisk(approval(command, "command", shell), ROOT).level).toBe("read");
+    }
+  });
+
+  it.each([
+    "rg TODO;ls --pre .\\evil",
+    "rg ^-^-pre .\\evil TODO",
+    'dir "%CMDCMDLINE:~-1% & .\\evil & rem %CMDCMDLINE:~-1%"',
+    "rg %SystemDrive:C:=-%-pre .\\evil TODO",
+  ])("knows what cmd.exe makes of %s", (command) => {
+    expect(approvalRisk(approval(command), ROOT).level).toBe("change");
+  });
+
+  it("knows the call operator of PowerShell where it is spoken", () => {
+    const command = "& 'C:\\Program Files\\Git\\cmd\\git.exe' status";
+    expect(approvalRisk(approval(command, "command", "powershell"), ROOT).level).toBe("read");
+    expect(approvalRisk(approval(command), ROOT).level).toBe("change");
+  });
+
+  it.each([
+    "ls &> notes.txt",
+    "ls >& notes.txt",
+    "ls >&notes.txt",
+    'echo "x">notes.txt',
+    "sort -o out.txt in.txt",
+    "git diff --output=../x",
+    "uniq in.txt out.txt",
+    "uniq access*",
+    "uniq '\"' out.txt",
+    "echo x >| file",
+    "cat notes.txt>|sort",
+    "echo x >&1file",
+    "C:/Windows/System32/sort.exe in.txt //O out.txt",
+  ])("sees that %s writes a file", (command) => {
+    expect(approvalRisk(approval(command, "command", "posix"), ROOT)).toEqual({
+      level: "change",
+      reasons: [],
+    });
+  });
 
   it("still names what a program somewhere else does by its name", () => {
     expect(approvalRisk(approval("./git push"), ROOT)).toEqual({
