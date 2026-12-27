@@ -575,6 +575,11 @@ export class ThreadService implements ThreadServicePort {
     this.leftovers.resume();
   }
 
+  /** Saves what running turns have written so far, for a shutdown that may be cut short. */
+  saveRunning(): void {
+    this.sessions.saveRunning();
+  }
+
   shutdown(): Promise<void> {
     this.lifecycle.stopTimers();
     return this.sessions.shutdown();

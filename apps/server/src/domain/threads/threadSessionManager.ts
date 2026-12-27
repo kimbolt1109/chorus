@@ -368,6 +368,11 @@ export class ThreadSessionManager {
     runtime.paragraphBuffer.clear();
   }
 
+  /** Saves the newest text of every running reply, thought and command; they go on afterwards. */
+  saveRunning(): void {
+    for (const { paragraphBuffer } of this.runtimes.values()) paragraphBuffer.flushAll();
+  }
+
   shutdown(): Promise<void> {
     if (this.shutdownTask !== null) return this.shutdownTask;
     this.shuttingDown = true;

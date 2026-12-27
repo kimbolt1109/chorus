@@ -676,6 +676,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       shuttingDown = true;
       closePromise = (async () => {
         try {
+          runGuarded(logger, "running replies could not be saved", {}, () => threads.saveRunning());
           for (const link of shellLinks) link.close();
           shellLinks.clear();
           await startupRemoteSync.catch(() => undefined);
