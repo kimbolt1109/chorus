@@ -155,6 +155,23 @@ describe("transcript cards", () => {
     expect(plain(renderTurnItem(done, options({ liveOutput }))).join("\n")).not.toContain("fourth");
   });
 
+  it("draws a reply that is still being written from its live text", () => {
+    const item: TurnItem = {
+      status: "running",
+      id: "m1",
+      type: "assistant_message",
+      text: "The plan",
+      streaming: true,
+    };
+    const draw = (shown: TurnItem, live: string): string =>
+      plain(renderTurnItem(shown, options({ liveOutput: { m1: live } }))).join("\n");
+
+    expect(draw(item, "The plan has two steps")).toContain("The plan has two steps");
+    expect(draw({ ...item, text: "The plan has two steps" }, "The plan")).toContain("two steps");
+    const done = { ...item, status: "completed" as const, streaming: false, text: "One step." };
+    expect(draw(done, "The plan has two steps")).toContain("One step.");
+  });
+
   it("never exceeds the requested width", () => {
     const item: TurnItem = {
       ...base,

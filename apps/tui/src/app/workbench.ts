@@ -669,7 +669,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   }
 
   function findModal(query: TextInput): Modal {
-    const hits = findInTranscript(state.thread, query.text);
+    const hits = findInTranscript(state.thread, query.text, state.liveOutput);
     return {
       kind: "find",
       query,

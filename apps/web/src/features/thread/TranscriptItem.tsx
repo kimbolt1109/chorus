@@ -11,6 +11,7 @@ import { CutNote } from "./CutNote";
 import { DiffStat, EditedFiles } from "./EditedFiles";
 import { formatBytes } from "./composerMenus";
 import { renderMarkdown } from "./markdown";
+import { MessageRow } from "./MessageRow";
 import { ReasoningRow } from "./ReasoningRow";
 import { RequestCard } from "./RequestCard";
 import { childrenOf } from "./transcript";
@@ -162,16 +163,7 @@ export const TranscriptItem = memo(function TranscriptItem({
       );
 
     case "assistant_message":
-      return (
-        <section className="turn turn--agent" aria-label="Assistant">
-          <div className="turn__body">
-            <div className="prose">
-              {renderProse(item.text)}
-              {item.streaming && <span className="caret" aria-label="Writing" />}
-            </div>
-          </div>
-        </section>
-      );
+      return <MessageRow item={item} threadId={threadId} />;
 
     case "reasoning":
       return <ReasoningRow item={item} threadId={threadId} />;

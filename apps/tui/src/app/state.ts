@@ -341,8 +341,8 @@ export function withThreadEvent(state: AppState, event: ThreadEvent): AppState {
 }
 
 /**
- * A finished command shows its stored preview and a finished thought its stored text, so their
- * live output can be let go.
+ * A finished command shows its stored preview, a finished thought or reply its stored text, so
+ * their live output can be let go.
  */
 function stillNeeded(
   liveOutput: AppState["liveOutput"],
@@ -355,7 +355,7 @@ function stillNeeded(
 }
 
 function isStoredInFull(item: TurnItem): boolean {
-  if (item.type === "reasoning") return !item.streaming;
+  if (item.type === "reasoning" || item.type === "assistant_message") return !item.streaming;
   if (item.type !== "command") return false;
   return item.status !== "running" && item.status !== "pending" && Boolean(item.outputPreview);
 }
