@@ -1,5 +1,6 @@
 import type { Run, Thread, TurnInput } from "@chorus/core";
 
+import type { RestoreResult } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import { quotedLength } from "@/lib/commandLine.js";
@@ -15,7 +16,8 @@ const CLI_COMMAND = /^\/[a-z][\w:-]*(\s|$)/i;
 
 /**
  * Says in the thread that its files were put back to where `run` began and that `copy` is the commit
- * with the files as they were, and owes the provider a note.
+ * with the files as they were, and owes the provider a note. `links` is what the restore did about
+ * links to folders.
  */
 export function recordFileRestore(
   {
@@ -26,6 +28,7 @@ export function recordFileRestore(
   run: Run,
   last: Run,
   copy: string,
+  links: RestoreResult,
 ): void {
   unitOfWork.run((tx) => {
     const thread = tx.getThread(run.threadId);
@@ -42,7 +45,7 @@ export function recordFileRestore(
     tx.putThread(updated);
     emitThreadUpsert(tx, updated);
   });
-  const notice = fileRestoreNotice(newId(), run.ordinal, copy);
+  const notice = fileRestoreNotice(newId(), run.ordinal, copy, links);
   persistFlushedItem(unitOfWork, run.threadId, last.id, notice);
 }
 

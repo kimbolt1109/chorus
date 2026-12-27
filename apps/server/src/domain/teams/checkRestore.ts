@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import { tellOfLinks } from "@/domain/git/restoreLinks.js";
+import type { RestoreResult, WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { ignoredAgentSettings } from "./agentSettings.js";
@@ -82,14 +83,19 @@ async function putBack(
 ): Promise<void> {
   const before = beforeCheck(scope);
   const changed = await pathsChangedSince(git, cwd, before);
+  let copy: string | null = null;
   if (changed.length > 0) {
     const name = `${scope}/replaced-${randomUUID().slice(0, 8)}`;
-    const copy = await git.createCheckpoint(cwd, name, "changed while the check ran", {
+    copy = await git.createCheckpoint(cwd, name, "changed while the check ran", {
       beforeRestoring: before,
     });
-    onReplaced(replacedNote(changed, copy));
   }
-  await git.restoreCheckpoint(cwd, before);
+  let links: RestoreResult = { left: [], unlinked: [] };
+  try {
+    links = await git.restoreCheckpoint(cwd, before);
+  } finally {
+    if (copy !== null) onReplaced(replacedNote(changed, copy, links));
+  }
   try {
     if (settings !== "unknown") {
       const now = await ignoredAgentSettings(git, cwd, tree ?? (await git.snapshot(cwd)));
@@ -104,6 +110,13 @@ async function putBack(
   }
 }
 
-function replacedNote(files: readonly string[], commit: string): string {
-  return `files changed while the check ran (${nameFiles(files)}) and were put back. A copy is in commit ${commit.slice(0, 12)}`;
+function replacedNote(changed: readonly string[], commit: string, links: RestoreResult): string {
+  const left = new Set(links.left);
+  const back = changed.filter((path) => !left.has(path));
+  const copy = `A copy is in commit ${commit.slice(0, 12)}`;
+  const start = "files changed while the check ran";
+  if (back.length === 0) return [`${start}.`, ...tellOfLinks(links), copy].join(" ");
+  return [`${start} (${nameFiles(back)}) and were put back.`, ...tellOfLinks(links), copy].join(
+    " ",
+  );
 }

@@ -38,6 +38,19 @@ export interface CheckpointOptions {
   beforeRestoring?: string;
 }
 
+export interface RemovedLink {
+  path: string;
+  /** Where it led. Nothing was changed there. */
+  target: string;
+}
+
+/** What a restore did about links to folders. */
+export interface RestoreResult {
+  /** Files that stay as they were, because they lie behind a link, or such a link itself. */
+  left: string[];
+  unlinked: RemovedLink[];
+}
+
 export interface WorktreeInfo {
   path: string;
   /** Null for a detached or bare worktree. */
@@ -130,8 +143,12 @@ export interface WorkspaceGit {
    * ignored are untouched even when the run edited .gitignore, and a file the run created and then
    * ignored is still removed. Directories that are their own repository are never deleted or
    * written into. Files are written back before the leftovers are deleted.
+   *
+   * What lies behind a link to a folder, such as an NTFS junction, is somebody else's: it is neither
+   * written nor deleted. A link made since the checkpoint is taken away itself; one that may be as
+   * old stays. The result names both.
    */
-  restoreCheckpoint(cwd: string, refName: string): Promise<void>;
+  restoreCheckpoint(cwd: string, refName: string): Promise<RestoreResult>;
   /**
    * Deletes these files, named from the root of the working tree, and the folders that leaves empty.
    * What lies behind a link stays, because it is somebody else's. Tries all of them before it throws.

@@ -1,5 +1,8 @@
 import type { TurnItem } from "@chorus/core";
 
+import { tellOfLinks } from "@/domain/git/restoreLinks.js";
+import type { RestoreResult } from "@/domain/git/workspaceGit.js";
+
 import { namesOf, type AgentsAtWork } from "./idleGuard.js";
 
 type NoticeItem = Extract<TurnItem, { type: "notice" }>;
@@ -39,12 +42,18 @@ function counted(count: number, noun: "agent" | "command"): string {
 }
 
 /** `copy` is the commit with the files as they were just before. */
-export function fileRestoreNotice(id: string, ordinal: number, copy: string): NoticeItem {
+export function fileRestoreNotice(
+  id: string,
+  ordinal: number,
+  copy: string,
+  links: RestoreResult,
+): NoticeItem {
   const commit = copy.slice(0, 12);
+  const told = tellOfLinks(links).map((sentence) => ` ${sentence}`);
   return {
     ...warning(
       id,
-      `Files were put back to their state before turn ${ordinal}. Commits were not undone. A copy of the files as they were is in commit ${commit}. To get one of them back, run: git restore --source=${commit} -- <file>`,
+      `Files were put back to their state before turn ${ordinal}. Commits were not undone.${told.join("")} A copy of the files as they were is in commit ${commit}. To get one of them back, run: git restore --source=${commit} -- <file>`,
     ),
     level: "info",
   };

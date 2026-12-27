@@ -57,8 +57,8 @@ export async function revertWorkspace(
       `the files before they were put back to turn ${run.ordinal}`,
       { beforeRestoring: checkpoint },
     );
-    await deps.git.restoreCheckpoint(cwd, checkpoint);
-    recordFileRestore(deps, run, last, copy);
+    const links = await deps.git.restoreCheckpoint(cwd, checkpoint);
+    recordFileRestore(deps, run, last, copy, links);
   });
 }
 

@@ -1,12 +1,20 @@
-import { lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
+import { isLink } from "./folderLinks.js";
+
 const IGNORE_FILE = ".gitignore";
 const REPOSITORY_MARKER = ".git";
 const WHOLE_TREE = ":/";
+
+export interface CreatedSince {
+  files: string[];
+  /** Folders among them that are links. What is behind one was not looked at. */
+  links: string[];
+}
 
 /**
  * Files in the working tree that the checkpoint does not have and whose ignore rules would not have
@@ -22,7 +30,7 @@ export async function filesCreatedSince(
   git: ToolRunner,
   root: string,
   env: Record<string, string>,
-): Promise<string[]> {
+): Promise<CreatedSince> {
   const listed = await git.run(
     [
       "ls-files",
@@ -37,18 +45,22 @@ export async function filesCreatedSince(
     { cwd: root, env },
   );
   let pending = listed.stdout.split("\0").filter((entry) => entry !== "");
-  if (pending.length === 0) return [];
+  const created: CreatedSince = { files: [], links: [] };
+  if (pending.length === 0) return created;
   return withCheckpointRules(git, root, env, async (ignoredAmong) => {
-    const created: string[] = [];
     while (pending.length > 0) {
       const ignored = await ignoredAmong(pending);
       const folders: string[] = [];
       for (const entry of pending) {
         if (ignored.has(entry)) continue;
-        (entry.endsWith("/") ? folders : created).push(entry);
+        (entry.endsWith("/") ? folders : created.files).push(entry);
       }
       pending = [];
-      for (const folder of folders) pending.push(...(await entriesIn(root, folder)));
+      for (const folder of folders) {
+        const name = folder.slice(0, -1);
+        if (await isLink(join(root, name))) created.links.push(name);
+        else pending.push(...(await entriesIn(root, folder)));
+      }
     }
     return created;
   });
@@ -59,7 +71,18 @@ async function entriesIn(root: string, folder: string): Promise<string[]> {
   const dir = join(root, folder);
   if ((await lstat(join(dir, REPOSITORY_MARKER)).catch(() => null)) !== null) return [];
   const children = await readdir(dir, { withFileTypes: true });
-  return children.map((child) => `${folder}${child.name}${child.isDirectory() ? "/" : ""}`);
+  const names = children.map(async (child) => {
+    const isFolder =
+      child.isDirectory() || (child.isSymbolicLink() && (await isJunction(join(dir, child.name))));
+    return `${folder}${child.name}${isFolder ? "/" : ""}`;
+  });
+  return Promise.all(names);
+}
+
+/** Whether git takes the link for a folder. Node cannot tell a junction from a symbolic link to one. */
+async function isJunction(link: string): Promise<boolean> {
+  if (process.platform !== "win32") return false;
+  return (await stat(link).catch(() => null))?.isFile() !== true;
 }
 
 type IgnoredAmong = (paths: readonly string[]) => Promise<Set<string>>;

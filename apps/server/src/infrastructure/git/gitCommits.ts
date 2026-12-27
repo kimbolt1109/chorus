@@ -6,11 +6,13 @@ import { ConflictError, ValidationError } from "@chorus/core";
 import type { CommitSummary, MergeResult, UnfinishedOperation } from "@/domain/git/workspaceGit.js";
 
 import { GitError } from "@/infrastructure/git-core/gitError.js";
-import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
+import { headCommit, repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { parseStatus } from "@/infrastructure/git-parsing/statusParser.js";
+import { FolderLinks, removeLinks } from "@/infrastructure/git-snapshots/folderLinks.js";
 import { CHECKPOINT_REF_PREFIX } from "@/infrastructure/git-snapshots/gitRefs.js";
 import { stageWorkingTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
+import { filesListed } from "@/infrastructure/git-snapshots/restorePlan.js";
 
 /** `\x1f` cannot appear in a subject or an author name, so it separates the log fields. */
 const LOG_FIELDS = "%H%x1f%h%x1f%s%x1f%an%x1f%aI";
@@ -264,11 +266,33 @@ export async function resetWorktreeClean(
   cwd: string,
   to?: { branch: string; commit: string },
 ): Promise<void> {
+  await takeAwayLinks(git, cwd, to?.commit ?? "HEAD");
   if (to !== undefined) await moveBack(git, cwd, to);
   else if ((await headCommit(git, cwd)) !== null) {
     await git.run(["reset", "--hard", "HEAD"], { cwd });
   }
   await git.run(["clean", "-fd"], { cwd });
+}
+
+/**
+ * Takes away the junctions that stand where a file or folder of the index or of `commit` is due. Git
+ * takes one for a plain folder: it would reset and clean the files behind it, which are not ours.
+ */
+async function takeAwayLinks(git: ToolRunner, cwd: string, commit: string): Promise<void> {
+  if (commit.startsWith("-")) return;
+  const root = await repositoryRoot(git, cwd);
+  const listed = await Promise.all([
+    git.run(["ls-files", "--stage", "-z"], { cwd: root }),
+    git.run(["ls-tree", "-r", "-z", commit], { cwd: root, okCodes: "any" }),
+  ]);
+  const links = new FolderLinks(root);
+  const found = new Set<string>();
+  for (const path of new Set(listed.flatMap(({ stdout }) => filesListed(stdout)))) {
+    const link = await links.above(path);
+    if (link !== null) found.add(link);
+    else for (const inside of await links.at(path)) found.add(inside);
+  }
+  await removeLinks(root, found);
 }
 
 /** The branch named is the one reset, even when the folder was left on another; gone, it is made. */

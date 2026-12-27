@@ -13,7 +13,7 @@ function fakeGit() {
     snapshot: async () => state.tree,
     createCheckpoint: async () => "checkpoint",
     changedOnDisk: async () => [],
-    restoreCheckpoint: async () => undefined,
+    restoreCheckpoint: async () => ({ left: [], unlinked: [] }),
     deleteCheckpoints: async () => [],
     diff: async () => ({ baseRef: null, files: [] }),
   } as unknown as WorkspaceGit;

@@ -3,47 +3,74 @@ import { dirname, join } from "node:path";
 
 import { NotFoundError } from "@chorus/core";
 
+import type { RestoreResult } from "@/domain/git/workspaceGit.js";
+
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { filesCreatedSince } from "./checkpointIgnore.js";
+import { checkpointTakenAt } from "./checkpointTime.js";
 import { filesGivingWay } from "./filesGivingWay.js";
+import { FolderLinks, removeLinks } from "./folderLinks.js";
 import { checkpointRef } from "./gitRefs.js";
 import { snapshotTree, withTemporaryIndex } from "./gitSnapshots.js";
-import { orderRemovals, planRestore, type RestorePlan } from "./restorePlan.js";
+import { restoreAroundLinks } from "./restoreAroundLinks.js";
+import { filesListed, orderRemovals, planRestore, type RestorePlan } from "./restorePlan.js";
 
 /**
  * Puts the working tree back to the checkpoint. Everything that can fail is checked before the
  * first change; files are then written before the leftovers are deleted, so a failure part way
- * leaves the checkpoint's files in place rather than a half-reverted tree.
+ * leaves the checkpoint's files in place rather than a half-reverted tree. Nothing is written or
+ * deleted behind a link, wherever it leads.
  */
 export async function restoreCheckpoint(
   git: ToolRunner,
   cwd: string,
   refName: string,
-): Promise<void> {
+): Promise<RestoreResult> {
   const targetTree = await checkpointTree(git, cwd, refName);
   const root = await repositoryRoot(git, cwd);
   const currentTree = await snapshotTree(git, root);
-  if (currentTree === targetTree) return;
+  if (currentTree === targetTree) return { left: [], unlinked: [] };
 
   const plan = await planBetween(git, root, currentTree, targetTree);
-  await withTemporaryIndex(async (env) => {
+  return withTemporaryIndex(async (env) => {
     await git.run(["read-tree", targetTree], { cwd: root, env });
-    const created = plan.ignoreRulesDiffer ? await filesCreatedSince(git, root, env) : plan.delete;
-    const { beforeWrite, afterWrite } = orderRemovals([...created, ...plan.retype], plan.write);
+    const created = plan.ignoreRulesDiffer
+      ? await filesCreatedSince(git, root, env)
+      : { files: plan.delete, links: [] };
+    const { write, remove, unlink, left } = await restoreAroundLinks(
+      root,
+      {
+        write: plan.write,
+        lacking: plan.lacking,
+        remove: [...created.files, ...plan.retype],
+        links: created.links,
+      },
+      {
+        files: async () => {
+          const listed = await git.run(["ls-files", "--stage", "-z"], { cwd: root, env });
+          return filesListed(listed.stdout);
+        },
+        takenAtMs: () => checkpointTakenAt(git, root, refName),
+      },
+    );
+    const { beforeWrite, afterWrite } = orderRemovals(remove, write);
     await assertRemovable(root, [...beforeWrite, ...afterWrite]);
 
+    const unlinked = await removeLinks(root, unlink);
     throwIfAny(await removeFiles(root, beforeWrite));
-    if (plan.write.length > 0) {
+    if (write.length > 0) {
       await git.run(["checkout-index", "-f", "-z", "--stdin"], {
         cwd: root,
         env,
-        input: `${plan.write.join("\0")}\0`,
+        input: `${write.join("\0")}\0`,
       });
     }
     throwIfAny(await removeFiles(root, afterWrite));
+    for (const { path } of unlinked) await removeEmptyParents(root, dirname(join(root, path)));
+    return { left, unlinked };
   });
 }
 
@@ -66,7 +93,10 @@ export async function withFilesAtStake(
       await git.run(["read-tree", targetTree], { cwd: root, env });
       return filesCreatedSince(git, root, env);
     });
-    for (const path of created) atStake.add(path);
+    const links = new FolderLinks(root);
+    for (const path of created.files) {
+      if ((await links.above(path)) === null) atStake.add(path);
+    }
   }
   for (const path of plan.delete) atStake.delete(path);
   if (atStake.size === 0) return tree;
@@ -114,20 +144,13 @@ export async function deleteFiles(
   paths: readonly string[],
 ): Promise<void> {
   const root = await repositoryRoot(git, cwd);
+  const links = new FolderLinks(root);
   const own: string[] = [];
-  for (const path of paths) if (!(await isBehindLink(root, path))) own.push(path);
+  for (const path of paths) if ((await links.above(path)) === null) own.push(path);
   const [first, ...others] = await removeFiles(root, own);
   if (first === undefined) return;
   const failed = [first, ...others].map(({ path }) => path).join(", ");
   throw new GitError(`Could not delete ${failed}`, { cause: first.error });
-}
-
-async function isBehindLink(root: string, path: string): Promise<boolean> {
-  for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
-    const info = await lstat(join(root, folder)).catch(() => null);
-    if (info?.isSymbolicLink() === true) return true;
-  }
-  return false;
 }
 
 interface RemovalFailure {

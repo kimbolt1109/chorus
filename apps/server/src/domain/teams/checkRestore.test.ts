@@ -1,11 +1,16 @@
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 import {
   createRepo,
+  createTempDir,
   createWorkspaceForTests,
   removeTempDirs,
+  repoAt,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
 
@@ -21,7 +26,10 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       return "0123456789abcdef";
     }),
     diff: vi.fn(async () => ({ files: changed.map((path) => ({ path })) })),
-    restoreCheckpoint: vi.fn(async () => void steps.push("restore")),
+    restoreCheckpoint: vi.fn(async () => {
+      steps.push("restore");
+      return { left: [], unlinked: [] };
+    }),
     deleteCheckpoints: vi.fn(async () => []),
     isAncestor: vi.fn(async (_cwd: string, commit: string) => {
       return headAtCheck && !commit.endsWith("/check-settings");
@@ -90,6 +98,48 @@ describe("running a check and putting the files back", () => {
     expect(repo.read("settings.local")).toBe("before the check\n");
     expect(repo.git("show", `${copy}:settings.local`)).toBe("edited while the check ran");
   }, 60_000);
+
+  it.runIf(process.platform === "win32")(
+    "never changes what lies behind a link, and says so",
+    async () => {
+      const repo = createRepo();
+      const [older, newer] = [repoAt(createTempDir()), repoAt(createTempDir())];
+      for (const owners of [older, newer]) owners.write("mine.txt", "the owner's\n");
+      symlinkSync(older.dir, join(repo.dir, "older"), "junction");
+      const git = createWorkspaceForTests();
+      const notes: string[] = [];
+      const check = (work: () => void) =>
+        runAndRestore(git, {
+          cwd: repo.dir,
+          scope: "team/run/task",
+          work: async () => work(),
+          onReplaced: (note) => void notes.push(note),
+          logger: { warn: vi.fn() } as unknown as Logger,
+        });
+
+      await check(() => {
+        symlinkSync(newer.dir, join(repo.dir, "newer"), "junction");
+        repo.write("older/result.txt", "by the check\n");
+        repo.write("coverage.out", "1\n");
+      });
+      await check(() => repo.write("older/more.txt", "by the check\n"));
+
+      expect(newer.read("mine.txt")).toBe("the owner's\n");
+      expect(older.read("mine.txt")).toBe("the owner's\n");
+      expect(older.read("result.txt")).toBe("by the check\n");
+      expect(repo.exists("newer")).toBe(false);
+      expect(repo.exists("coverage.out")).toBe(false);
+      expect(notes).toEqual([
+        expect.stringMatching(
+          /^files changed while the check ran \(coverage\.out, newer\/mine\.txt\) and were put back\. Links made since then were taken away, but nothing was changed where they led: newer \(to .+\)\. Left as they are now, because they lie behind a link to another folder: older\/result\.txt\. A copy is in commit \w{12}$/,
+        ),
+        expect.stringMatching(
+          /^files changed while the check ran\. Left as they are now, because they lie behind a link to another folder: older\/more\.txt\. A copy is in commit \w{12}$/,
+        ),
+      ]);
+    },
+    60_000,
+  );
 
   it("removes nothing when the copy cannot be made", async () => {
     const { run, steps, logger } = setUp(["a.log"], true);
