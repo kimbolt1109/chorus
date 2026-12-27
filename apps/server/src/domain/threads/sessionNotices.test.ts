@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { endedWorkNotice, fileRestoreNotice, unstoppedTurnNotice } from "./sessionNotices.js";
+import {
+  brokenRestoreNotice,
+  endedWorkNotice,
+  fileRestoreNotice,
+  unstoppedTurnNotice,
+} from "./sessionNotices.js";
 
 describe("what a chat says of its session", () => {
   it("names the agents that a new session ended, and counts the commands", () => {
@@ -16,6 +21,14 @@ describe("what a chat says of its session", () => {
     expect(level).toBe("info");
     expect(text).toContain("before turn 4");
     expect(text).toContain("git restore --source=0123456789ab -- <file>");
+  });
+
+  it("says why putting the files back broke off, and still where the copy is", () => {
+    const { level, text } = brokenRestoreNotice("id", 4, "0123456789abcdef", "No space left. ");
+    expect(level).toBe("warning");
+    expect(text).toBe(
+      "Putting the files back to their state before turn 4 broke off: No space left. Some files may have changed. Commits were not undone. A copy of the files as they were is in commit 0123456789ab. To get one of them back, run: git restore --source=0123456789ab -- <file>",
+    );
   });
 
   it("repeats why a turn did not stop, with one full stop", () => {

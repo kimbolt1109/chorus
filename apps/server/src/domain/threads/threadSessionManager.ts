@@ -15,7 +15,7 @@ import type { Store, StreamKey } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { itemStreams, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { StoreWrites, UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
@@ -512,6 +512,11 @@ export class ThreadSessionManager {
     }
     runtime.paragraphBuffer.clear();
     this.lateWrites.forget(threadId);
+  }
+
+  /** For what has happened to a chat already: a write that is refused now is made later. */
+  writesOf(threadId: string): StoreWrites {
+    return this.lateWrites.of(threadId);
   }
 
   /** What the owner has to know about a thread that cannot be saved for now. */

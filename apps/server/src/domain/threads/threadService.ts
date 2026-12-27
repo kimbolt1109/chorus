@@ -422,7 +422,7 @@ export class ThreadService implements ThreadServicePort {
     await revertWorkspace(
       {
         store: this.store,
-        unitOfWork: this.unitOfWork,
+        unitOfWork: this.sessions.writesOf(thread.id),
         projects: this.projects,
         git: this.git,
         restores: this.restores,

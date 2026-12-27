@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError, type Thread } from "@chorus/core";
+import { AppError, ConflictError, NotFoundError, type Thread } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
@@ -8,12 +8,14 @@ import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import { recordFileRestore } from "./fileRestore.js";
 import type { FolderRestores } from "./folderRestores.js";
 import { requireIdle, type ChatWork } from "./idleGuard.js";
+import { withoutStop } from "./sessionNotices.js";
 
 const CHECKPOINT_PREFIX = "refs/chorus/checkpoints/";
 const ACTION = "putting the files back";
 
 export interface WorkspaceRevertDeps {
   store: Store;
+  /** Must not refuse a write: what it is given is about files that have changed already. */
   unitOfWork: StoreWrites;
   projects: Pick<ProjectServicePort, "resolveCwd">;
   git: Pick<WorkspaceGit, "createCheckpoint" | "restoreCheckpoint">;
@@ -57,7 +59,17 @@ export async function revertWorkspace(
       `the files before they were put back to turn ${run.ordinal}`,
       { beforeRestoring: checkpoint },
     );
-    await deps.git.restoreCheckpoint(cwd, checkpoint);
+    try {
+      await deps.git.restoreCheckpoint(cwd, checkpoint);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      recordFileRestore(deps, run, last, copy, why);
+      throw new AppError(
+        error instanceof AppError ? error.code : "internal",
+        `${withoutStop(why)}. Some files may have changed. A copy of them as they were is in commit ${copy.slice(0, 12)}.`,
+        { cause: error },
+      );
+    }
     recordFileRestore(deps, run, last, copy);
   });
 }
