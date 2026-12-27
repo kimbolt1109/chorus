@@ -19,6 +19,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
+import { guardTaskFolders } from "./folderGuard.js";
 import { turnStartsOn } from "./helperTurns.js";
 import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
@@ -101,7 +102,8 @@ export class TeamService implements TeamServicePort {
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
     // Each try reads the owner's messages again: what the one before was told may be lost.
-    const told = this.ownerMessages.tellBeforeTurns(given.threads);
+    const guarded = guardTaskFolders(given.threads, given);
+    const told = this.ownerMessages.tellBeforeTurns(guarded);
     const once = retryTransientTurns(told, {
       sleep: given.sleep,
       onRetry: (threadId, failure) => {

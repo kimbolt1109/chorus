@@ -94,6 +94,9 @@ slots stood empty, and a slot came free only when the last reviewer had answered
 - The look for changed agent settings is the exception: it is taken again right before each reviewer
   opens, because another agent can have the worker write in the folder while a seat waits. When it
   finds some, the round ends the way it does at its opening, and no fix is sent into that folder.
+  `guardTaskFolders` takes the same look before every turn of a team agent, whoever starts it: a
+  worker woken by a teammate's question, a stage of a pipeline, another account that goes on with
+  kept work, a try after an outage. The task then stops for the owner.
 - The test "waits for the whole round when work is open and fewer slots are free than reviewers"
   described the old rule. It is now "opens a round with one free slot, and the other reviewer
   waits for its own".

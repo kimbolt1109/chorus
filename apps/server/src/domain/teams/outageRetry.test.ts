@@ -391,6 +391,19 @@ describe("a try that breaks", () => {
   });
 });
 
+describe("a try that is refused after long waits", () => {
+  it("is over like any other, so nothing still says that it waits", async () => {
+    const rig = setup((now) => {
+      if (now > 2 * MINUTE) throw new Error("settings changed");
+      return OVERLOADED;
+    });
+    const refused = expect(rig.start("a")).rejects.toThrow("settings changed");
+    await rig.clock.runTo(HOUR);
+    await refused;
+    expect(rig.log).toContain("over a");
+  });
+});
+
 describe("a turn somebody waits for", () => {
   it("is left alone: its asker is told of the failure soon", async () => {
     const rig = setup(() => OVERLOADED);

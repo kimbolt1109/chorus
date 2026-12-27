@@ -13,8 +13,8 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { assertSafeToOpen, FolderRefusedError } from "./folderGuard.js";
 import { putDownForQuota } from "./quotaStops.js";
-import { assertSafeToOpen, FolderRefusedError } from "./reviewRoundOpening.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
 import {
@@ -223,22 +223,15 @@ export class TeamReviewMergeRunner {
       }));
     } catch (error) {
       if (signal.aborted) return;
-      if (error instanceof FolderRefusedError) this.refuseFolder(run, task, error.message);
-      else {
+      if (error instanceof FolderRefusedError) {
+        this.deps.pool.refuseFolder(run.id, task, error.message);
+      } else {
         this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${describeError(error)}`);
       }
     } finally {
       if (!signal.aborted) await this.deps.pool.restThread(threadId);
       await completeWithChanges(handoff, this.deps.git, scope);
     }
-  }
-
-  /** Agent settings changed in the folder: no agent opens there again, on a retry neither. */
-  private refuseFolder(run: TeamRun, task: TeamTask, reason: string): void {
-    const { persistence, pool } = this.deps;
-    persistence.updateTask(run.id, task.id, (current) => ({ ...current, freshRetry: true }));
-    persistence.postSystem(run.id, `Task "${task.planned.id}": ${reason}`);
-    pool.escalateTask(run.id, task.id, reason);
   }
 
   /**

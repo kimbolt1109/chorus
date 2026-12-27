@@ -342,6 +342,18 @@ export class TeamSessionPool {
       escalationCode: code,
     }));
   }
+
+  /** Agent settings changed in the task's folder: no agent opens there again, on a retry neither. */
+  refuseFolder(runId: string, task: TeamTask, reason: string): void {
+    const { persistence } = this.deps;
+    persistence.updateTask(runId, task.id, (current) => ({
+      ...current,
+      freshRetry: true,
+      reviewPanel: undefined,
+    }));
+    persistence.postSystem(runId, `Task "${task.planned.id}": ${reason}`);
+    this.escalateTask(runId, task.id, reason);
+  }
 }
 
 export async function cleanupAllRunWorktrees(input: {

@@ -23,7 +23,7 @@ export interface OutageRetryHooks {
   /** A turn waits long, once for each try that is still to come. */
   onLongWait?: (threadId: string, wait: OutageWait, failure: Failure | null) => void;
   /** A turn that waited long is over, with an answer or without. */
-  onOver?: (threadId: string, outcome: TeamTurnOutcome) => void;
+  onOver?: (threadId: string, outcome: Pick<TeamTurnOutcome, "status">) => void;
 }
 
 /**
@@ -64,20 +64,28 @@ export function waitOutOutages(
       if (isTold) hooks.onOver?.(threadId, outcome);
       return outcome;
     };
+    const runTurn = async (message: typeof input): Promise<TeamTurnOutcome> => {
+      try {
+        return await threads.runTeamTurn(threadId, message, options);
+      } catch (error) {
+        if (isTold) hooks.onOver?.(threadId, { status: "failed" });
+        throw error;
+      }
+    };
 
     for (;;) {
       if (last !== null || outages.isOut(profileId)) {
         const answer = await outages.waitForTry(profileId, waiter);
         if (answer === "stop") {
           place.takeNow();
-          return over(last ?? (await threads.runTeamTurn(threadId, input, options)));
+          return over(last ?? (await runTurn(input)));
         }
         await place.take(signal);
       }
       const isShort = tries > 1 && isHeld;
       const message = isShort ? { text: TRY_AGAIN, attachments: [] } : input;
       try {
-        last = await threads.runTeamTurn(threadId, message, options);
+        last = await runTurn(message);
       } catch (error) {
         outages.tried(profileId, waiter, "unknown");
         throw error;

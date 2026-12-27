@@ -18,6 +18,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { FolderRefusedError } from "./folderGuard.js";
 import { GO_ON, putDownForQuota } from "./quotaStops.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
@@ -307,7 +308,10 @@ export class TeamWorkerRunner {
         escalation: null,
       }));
     } catch (error) {
-      if (!opts.signal.aborted) {
+      if (opts.signal.aborted) return;
+      if (error instanceof FolderRefusedError) {
+        this.deps.pool.refuseFolder(run.id, task, error.message);
+      } else {
         this.deps.pool.escalateTask(
           run.id,
           task.id,

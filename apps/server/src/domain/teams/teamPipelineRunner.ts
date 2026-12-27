@@ -24,6 +24,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { FolderRefusedError } from "./folderGuard.js";
 import { lastWordsOf } from "./lastWords.js";
 import { GO_ON, OUT_OF_QUOTA, putDownForQuota } from "./quotaStops.js";
 import { StageFolder, type StageWorktree } from "./stageFolder.js";
@@ -337,7 +338,10 @@ export class TeamPipelineRunner {
         await this.deps.pool.closeThread(openedThreadId);
         openedThreadId = null;
       }
-      if (!signal.aborted) {
+      if (signal.aborted) return;
+      if (error instanceof FolderRefusedError) {
+        this.deps.pool.refuseFolder(run.id, task, error.message);
+      } else {
         this.deps.pool.escalateTask(
           run.id,
           task.id,
