@@ -112,11 +112,56 @@ function workersForNow(planned: PlannedTask, wanted: number, budget: SessionBudg
   return Math.max(minimumWorkers(planned), budget.freeSlots);
 }
 
+/** Whether a pipeline task has finished a stage: its folder already holds work on its files. */
+function isUnderWay(task: TeamTask): boolean {
+  return (task.pipeline?.completedStages.length ?? 0) > 0;
+}
+
 /**
- * Starts ready tasks in plan order while slots remain. A task whose area overlaps work in flight
- * is skipped. A task that needs more slots than are free stops the pass so it is not starved, but
- * later tasks are still checked for escalation, which needs no slot. A multi-worker task that the
- * preferences can never fully staff starts with as many workers as they can field, at least two.
+ * The next stage of a pipeline task, "wait" when no slot is free, or null when its accounts are
+ * busy. A task that has finished a stage keeps its files while it waits.
+ */
+function nextStageAction(
+  task: TeamTask,
+  run: TeamRun,
+  budget: SessionBudget,
+  isHeld: boolean,
+): TeamAction | "wait" | null {
+  const { planned } = task;
+  const stages = planned.stages ?? [];
+  const stageIndex = task.pipeline?.completedStages.length ?? 0;
+  const escalate = (reason: string): TeamAction => ({
+    type: "mark_task",
+    taskId: task.id,
+    status: "escalated",
+    reason,
+  });
+  if (stages.length === 0) return escalate("pipeline task has no stages");
+  const stage = stages[stageIndex];
+  if (stage === undefined) {
+    budget.heldAreas.push(planned.area);
+    return { type: "mark_task", taskId: task.id, status: "awaiting_review" };
+  }
+  const prefs = workerPreferences(run.options.routing, stage, task.assignee);
+  if (allPrefsDepleted(prefs, budget.routing)) {
+    return escalate(`no provider with quota for ${stage.difficulty} pipeline stage ${stage.id}`);
+  }
+  if (isUnderWay(task)) budget.heldAreas.push(planned.area);
+  if (isHeld || budget.freeSlots < 1) return "wait";
+  const previous = task.pipeline?.completedStages.at(-1)?.assignee.profileId;
+  const assignee = pickAssignee(prefs, budget.routing, previous === undefined ? [] : [previous]);
+  if (assignee === null) return null;
+  reserveSessions(budget, [assignee]);
+  if (!isUnderWay(task)) budget.heldAreas.push(planned.area);
+  return { type: "start_pipeline_stage", taskId: task.id, stageIndex, stageId: stage.id, assignee };
+}
+
+/**
+ * Starts ready tasks in plan order while slots remain, those between two stages first. A task whose
+ * area overlaps work in flight is skipped. A task that needs more slots than are free stops the
+ * pass so it is not starved, but later tasks are still checked for escalation, which needs no slot.
+ * A multi-worker task that the preferences can never fully staff starts with as many workers as
+ * they can field, at least two.
  */
 export function startReadyTasks(
   readyTasks: TeamTask[],
@@ -125,57 +170,15 @@ export function startReadyTasks(
 ): TeamAction[] {
   const actions: TeamAction[] = [];
   let stopped = budget.reviewWaitingForSlots;
-  for (const task of readyTasks) {
+  const inTurn = [...readyTasks.filter(isUnderWay), ...readyTasks.filter((t) => !isUnderWay(t))];
+  for (const task of inTurn) {
     const { planned } = task;
     if (budget.heldAreas.some((held) => areasOverlap(planned.area, held))) continue;
 
     if (planned.topology === "pipeline") {
-      const stages = planned.stages ?? [];
-      const stageIndex = task.pipeline?.completedStages.length ?? 0;
-      if (stages.length === 0) {
-        actions.push({
-          type: "mark_task",
-          taskId: task.id,
-          status: "escalated",
-          reason: "pipeline task has no stages",
-        });
-        continue;
-      }
-      if (stageIndex >= stages.length) {
-        actions.push({ type: "mark_task", taskId: task.id, status: "awaiting_review" });
-        continue;
-      }
-      const stage = stages[stageIndex]!;
-      const stagePrefs = workerPreferences(run.options.routing, stage, task.assignee);
-      if (allPrefsDepleted(stagePrefs, budget.routing)) {
-        actions.push({
-          type: "mark_task",
-          taskId: task.id,
-          status: "escalated",
-          reason: `no provider with quota for ${stage.difficulty} pipeline stage ${stage.id}`,
-        });
-        continue;
-      }
-      if (stopped || budget.freeSlots < 1) {
-        stopped = true;
-        continue;
-      }
-      const prevProfile = task.pipeline?.completedStages.at(-1)?.assignee.profileId;
-      const assignee = pickAssignee(
-        stagePrefs,
-        budget.routing,
-        prevProfile === undefined ? [] : [prevProfile],
-      );
-      if (assignee === null) continue;
-      reserveSessions(budget, [assignee]);
-      budget.heldAreas.push(planned.area);
-      actions.push({
-        type: "start_pipeline_stage",
-        taskId: task.id,
-        stageIndex,
-        stageId: stage.id,
-        assignee,
-      });
+      const action = nextStageAction(task, run, budget, stopped);
+      if (action === "wait") stopped = true;
+      else if (action !== null) actions.push(action);
       continue;
     }
 

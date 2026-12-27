@@ -301,8 +301,6 @@ export class RunSimulation {
         { stageId, title: stageId, threadId: "thread-1", assignee, result, completedAt: "" },
       ];
       const isLast = completedStages.length === this.task(taskId).planned.stages?.length;
-      // Between two stages a task is ready again and gives its files up, as in a real run.
-      if (!isLast) this.holding.delete(taskId);
       this.mark(taskId, isLast ? "awaiting_review" : "ready", {
         assignee,
         pipeline: {

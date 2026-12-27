@@ -22,7 +22,8 @@ each stage to a model of its own difficulty.
   duplicate stage ids.
 - The scheduler runs one stage at a time on one worker slot. Stage 0 may use the assignee the
   user set at the plan gate; later stages prefer a provider other than the immediately preceding
-  stage when the routing table offers one.
+  stage when the routing table offers one. Between two stages the task is `ready` again but keeps
+  its area, so no other task starts on the same files before the pipeline is merged.
 - Stages share the task worktree and branch. Every stage commits before the next starts, and its
   summary and changed files are passed into the next stage's prompt. The final stage keeps the
   task's active thread so review send-backs target it, and the merged result is the stage

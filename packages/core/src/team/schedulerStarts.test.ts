@@ -110,6 +110,58 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
       },
     );
 
+    describe("between two stages of a pipeline", () => {
+      const stage = { title: "s", brief: "s", kind: "implement", difficulty: "medium" } as const;
+      const record = {
+        stageId: "s1",
+        title: "s1",
+        threadId: "thread-1",
+        assignee: SOL,
+        result: { summary: "", filesChanged: [], checks: [], openQuestions: [] },
+        completedAt: "2026-12-06T00:00:00.000Z",
+      };
+      const underWay = (id: string) =>
+        teamTask(id, "ready", {
+          planned: {
+            topology: "pipeline",
+            area: ["src/a"],
+            stages: ["s1", "s2"].map((stageId) => ({ ...stage, id: stageId })),
+          },
+          pipeline: {
+            currentStageIndex: 1,
+            completedStages: [record],
+            worktreePath: "w",
+            baseRef: "r",
+          },
+        });
+      const fresh = teamTask("early", "ready", { planned: { area: ["src/a"] } });
+
+      it("keeps the files for the next stage, also from a task that is earlier in the plan", () => {
+        const actions = nextTeamActions(schedulerInput([fresh, underWay("late")]));
+        expect(actions).toEqual([
+          expect.objectContaining({ type: "start_pipeline_stage", taskId: "late" }),
+        ]);
+      });
+
+      it("keeps the files while the next stage waits for a slot or an account", () => {
+        const noSlot = { options: { maxParallel: 1 }, active: { judges: { [CLAUDE]: 1 } } };
+        const busy = {
+          options: { maxParallel: 8 },
+          active: { judges: { [CODEX]: 2, [CLAUDE]: 2 } },
+        };
+        const cheap = { ...fresh, planned: { ...fresh.planned, difficulty: "easy" as const } };
+        expect(nextTeamActions(schedulerInput([cheap, underWay("late")], noSlot))).toEqual([]);
+        expect(nextTeamActions(schedulerInput([cheap, underWay("late")], busy))).toEqual([]);
+      });
+
+      it("lets the first of two pipelines on the same files go on, not neither", () => {
+        const actions = nextTeamActions(schedulerInput([underWay("one"), underWay("two")]));
+        expect(actions).toEqual([
+          expect.objectContaining({ type: "start_pipeline_stage", taskId: "one" }),
+        ]);
+      });
+    });
+
     it("matches areas by path prefix in either direction after normalising", () => {
       const holder = teamTask("holder", "running", { planned: { area: ["src\\core\\"] } });
       const input = schedulerInput([holder, ready("a", { area: ["./src"] })]);
