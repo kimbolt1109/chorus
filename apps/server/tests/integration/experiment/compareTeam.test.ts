@@ -37,7 +37,7 @@ appendFileSync(${JSON.stringify(evidence)}, JSON.stringify({
   folder: process.cwd(),
   commits: git("rev-list", "--all").split("\\n").length,
   remotes: git("remote"),
-  hasHiddenFile: existsSync("hidden/add.mjs"),
+  hasHiddenFile: existsSync("hidden-add.mjs"),
   env: Object.values(process.env).join("\\n"),
 }) + "\\n");
 `;
@@ -99,8 +99,8 @@ beforeEach(() => {
     ["double", 8],
   ] as const) {
     repo.write(
-      `hidden/${task}.mjs`,
-      `import run from "../src/${task}.mjs";\nprocess.exit(run(4, 2) === ${wanted} ? 0 : 1);\n`,
+      `hidden-${task}.mjs`,
+      `import run from "./src/${task}.mjs";\nprocess.exit(run(4, 2) === ${wanted} ? 0 : 1);\n`,
     );
   }
   reference = repo.commit("solve all");
@@ -118,8 +118,8 @@ function writePlan(overrides: object = {}, taskOverrides: object = {}, ids = ["a
     reference,
     goal: `Make src/${id}.mjs do what its name says.`,
     projectCheck: `node --check src/${id}.mjs`,
-    hiddenCheck: `node hidden/${id}.mjs`,
-    hiddenFiles: [`hidden/${id}.mjs`],
+    hiddenCheck: `node hidden-${id}.mjs`,
+    hiddenFiles: [`hidden-${id}.mjs`],
     ...taskOverrides,
   }));
   const plan = {
@@ -254,7 +254,7 @@ describe.skipIf(!existsSync(SERVER_ENTRY))("comparing a team with one agent", ()
     expect(output).toContain("add: its hidden check already passes on the base commit");
     expect(existsSync(join(folder, "lock.json"))).toBe(false);
 
-    writePlan({}, { hiddenCheck: "node hidden/missing.mjs" });
+    writePlan({}, { hiddenCheck: "node hidden-missing.mjs" });
     expect((await compare("prepare", folder)).output).toContain(
       "add: on the reference commit: The hidden check failed",
     );
