@@ -119,6 +119,27 @@ describe("the check before a review", () => {
     expect(reviews[0]!.prompt).toContain("this failure is new");
   });
 
+  it("does not show reviewers a failure that is gone when the check runs again", async () => {
+    let calls = 0;
+    const { harness, reviews, task } = await runOnce({
+      run: async (_cwd, command) => {
+        calls += 1;
+        return calls === 1
+          ? { command, passed: false, exitCode: 1, tail: "1 failed: port taken", durationMs: 900 }
+          : { command, passed: true, exitCode: 0, tail: "all passed", durationMs: 900 };
+      },
+    });
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]!.prompt).toContain("Check command `pnpm test` passed");
+    expect(task.checks?.map(({ passed }) => passed)).toEqual([true]);
+    // Twice before the review, then once on the merged work.
+    expect(calls).toBe(3);
+    const messages = harness.rig.store.listTeamMessages(task.runId, { limit: 100 });
+    expect(messages.filter(({ text }) => text.includes("failed once, then passed"))).toHaveLength(
+      1,
+    );
+  });
+
   it("does not blame a reviewer for files the check left behind", async () => {
     const { violations } = await runOnce({
       run: async (cwd, command) => {

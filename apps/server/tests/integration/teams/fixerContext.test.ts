@@ -86,3 +86,29 @@ describe("what an integration fixer is told", () => {
     expect(rig.prompts[1]).not.toMatch(/change is committed/);
   });
 });
+
+describe("a final check that fails", () => {
+  const tail = "FAIL: port taken";
+
+  it("starts no fixer when the failure is gone in a second run", async () => {
+    const check = (_cwd: string, run: number) => ({ passed: run > 1, durationMs: 900, tail });
+    const rig = await fixerRig({ fixer: () => undefined, check });
+    expect(await rig.repair()).toMatchObject({ passed: true });
+    expect(rig.prompts).toEqual([]);
+    expect(rig.checksRun()).toBe(2);
+    expect(rig.notices).toEqual([expect.stringContaining("failed once, then passed")]);
+  });
+
+  it("is seen twice before a fixer starts", async () => {
+    const runsBefore: number[] = [];
+    const rig = await fixerRig({
+      fixer: (folder) => {
+        runsBefore.push(rig.checksRun());
+        folder.put("fix.txt", "fixed\n");
+      },
+      check: (cwd) => ({ passed: existsSync(join(cwd, "fix.txt")), durationMs: 900, tail }),
+    });
+    expect(await rig.repair()).toMatchObject({ passed: true });
+    expect(runsBefore).toEqual([2]);
+  });
+});

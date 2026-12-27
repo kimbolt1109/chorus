@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { PlannedTask, TeamTask } from "@chorus/core";
+import type { PipelineStage, PlannedTask, TeamTask } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
@@ -91,6 +91,27 @@ describe("what a worker is told of the work before it", () => {
     expect(c).toContain("SUMMARY-b\n  Files changed: b-extra.txt, b.txt\n");
     expect(c).toContain(`${OTHERS}:\n- a (Title of a): a-extra.txt, a.txt\n`);
     expect(c).not.toContain("SUMMARY-a");
+  });
+
+  it("is in the prompt of every stage of a pipeline too", async () => {
+    const stage = (id: string): PipelineStage => ({
+      id,
+      title: id,
+      brief: `Do ${id}`,
+      kind: "implement",
+      difficulty: "easy",
+    });
+    const stages = [stage("draft"), stage("polish")];
+    const piped = { ...planned("c", ["b"]), topology: "pipeline" as const, stages };
+    const { waitFor, promptsOf } = await runOf([planned("a"), planned("b", ["a"]), piped]);
+    await waitFor("c", "merged");
+
+    const prompts = promptsOf("c");
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("SUMMARY-b\n  Files changed: b-extra.txt, b.txt\n");
+      expect(prompt).toContain(`${OTHERS}:\n- a (Title of a): a-extra.txt, a.txt\n`);
+    }
   });
 
   it("leaves out a task that was skipped, or merged after the folder was made", async () => {
