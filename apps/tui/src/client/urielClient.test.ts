@@ -1,4 +1,4 @@
-import type { OpenAiChatResponse } from "@chorus/core";
+import { describeNoAnswer, requestLimitMs, type OpenAiChatResponse } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -86,6 +86,36 @@ describe("createUrielClient WebSocket RPC and subscriptions", () => {
     socket.emitMessage({ t: "res", id: sentFrame.id, ok: true, result: { ok: true } });
     await expect(reqPromise).resolves.toEqual({ ok: true });
     client.close();
+  });
+
+  it("waits for a slow commit, and then says that it may still be running", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeSocket();
+      const client = createUrielClient({
+        serverUrl: "http://127.0.0.1:4317",
+        sessionToken: "ok",
+        createWebSocket: () => socket,
+      });
+      const connected = client.connect();
+      socket.emitOpen();
+      await connected;
+
+      const outcomes: string[] = [];
+      const note = (name: string) => (error: UrielRpcError) => {
+        outcomes.push(`${name}, ${error.code}: ${error.message}`);
+      };
+      client.request("git.commit", { projectId: "p1" }).catch(note("commit"));
+      client.request("threads.interrupt", { threadId: "t1" }).catch(note("stop"));
+      const limitMs = requestLimitMs("git.commit");
+      await vi.advanceTimersByTimeAsync(limitMs - 1_000);
+      expect(outcomes).toEqual(["stop, timeout: " + describeNoAnswer(30_000)]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(outcomes.at(-1)).toBe("commit, timeout: " + describeNoAnswer(limitMs));
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects RPC requests on server err frame and unauthorized close", async () => {

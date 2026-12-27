@@ -28,7 +28,8 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { SendLaterButton } from "@/features/timers/SendLaterButton";
-import { platformModifier } from "@/lib/keyboard";
+import { isSendKey } from "@/lib/keyboard";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
 import { Pill } from "@/ui/controls/Pill";
@@ -38,9 +39,9 @@ import { useToast } from "@/ui/overlays/useToast";
 import { AttachmentChips, releasePreviews, useComposerAttachments } from "./ComposerAttachments";
 import { canStop } from "./canStop";
 import {
-  clearComposerReferences,
   formatReferencesForMessage,
   removeComposerReference,
+  removeSentReferences,
   useComposerReferences,
 } from "./composerDraftBus";
 import { ComposerReferences } from "./ComposerReferences";
@@ -63,11 +64,13 @@ import {
   nextMode,
 } from "./permissionModes";
 import {
+  messageIdFor,
   removeFromDraft,
   restoreDraft,
   updateDraftFiles,
   useDraftText,
   writeDraftText,
+  type DraftFiles,
 } from "./threadDrafts";
 import { Voice } from "./Voice";
 import "./Composer.css";
@@ -82,6 +85,17 @@ interface Notice {
   text: string;
   /** It is about the next message, so it goes when that one is sent. */
   untilSent?: boolean;
+}
+
+function sendLaterRemarks(comments: number, { attachments, uploading }: DraftFiles): string[] {
+  const remarks: string[] = [];
+  if (comments > 0) {
+    remarks.push(`Goes with ${comments} review ${comments === 1 ? "comment" : "comments"}.`);
+  }
+  if (attachments.length > 0 || uploading > 0) {
+    remarks.push("Attached files are not sent later. They stay in the message box.");
+  }
+  return remarks;
 }
 
 export function Composer({
@@ -380,8 +394,10 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const message = { text, attachments: draftFiles.attachments };
+    const { attachments } = draftFiles;
     const body = formatReferencesForMessage(references, text);
+    const id = messageIdFor(thread.id, body, attachments);
+    const message = { text, attachments, id, body };
     setSending(true);
     // The box is free for the next message at once and keeps the focus: anywhere else, its first
     // letters would answer an open approval.
@@ -396,21 +412,18 @@ export function Composer({
       await client.call("threads.send", {
         threadId: thread.id,
         text: body,
-        attachments: message.attachments.map((item) => item.attachment),
+        attachments: attachments.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
+        clientMessageId: id,
       });
-      clearComposerReferences(thread.id);
-      releasePreviews(message.attachments);
+      removeSentReferences(thread.id, references);
+      releasePreviews(attachments);
       // One that came while this message was on its way is about the message after it.
       setNotice((shown) => (shown === notice && shown?.untilSent === true ? null : shown));
       onSent?.();
     } catch (error) {
       restoreDraft(thread.id, message);
-      toast({
-        kind: "danger",
-        title: "Message not sent",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Message not sent", error));
     } finally {
       setSending(false);
     }
@@ -518,17 +531,7 @@ export function Composer({
       }
     }
 
-    const modPressed = platformModifier() === "Meta" ? event.metaKey : event.ctrlKey;
-    const isSendTrigger =
-      sendKey === "mod-enter"
-        ? event.key === "Enter" && modPressed
-        : event.key === "Enter" &&
-          !event.shiftKey &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey;
-
-    if (isSendTrigger) {
+    if (isSendKey(event, sendKey)) {
       event.preventDefault();
       void send();
     } else if (event.key === "Escape" && stoppable) {
@@ -558,20 +561,6 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
-      {popoverOpen && (
-        <ComposerPopover
-          id={popoverId}
-          label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
-          entries={popoverEntries}
-          activeIndex={clampedActive}
-          loading={trigger?.kind === "mention" && searchingFiles}
-          emptyText={
-            trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
-          }
-          onHover={setActiveOption}
-        />
-      )}
-
       {notice !== null && (
         <div className="notice composer__notice" role="status">
           <Icon name="info" />
@@ -590,6 +579,19 @@ export function Composer({
       )}
 
       <div className={"composer" + (busy ? " composer--busy" : "")}>
+        {popoverOpen && (
+          <ComposerPopover
+            id={popoverId}
+            label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
+            entries={popoverEntries}
+            activeIndex={clampedActive}
+            loading={trigger?.kind === "mention" && searchingFiles}
+            emptyText={
+              trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
+            }
+            onHover={setActiveOption}
+          />
+        )}
         <AttachmentChips attachments={draftFiles.attachments} onRemove={draftFiles.remove} />
         <ComposerReferences
           references={references}
@@ -712,11 +714,16 @@ export function Composer({
           />
           <SendLaterButton
             threadId={thread.id}
-            text={text}
-            disabled={sending || text.trim() === ""}
+            text={formatReferencesForMessage(references, text)}
+            preview={text}
+            remarks={sendLaterRemarks(references.length, draftFiles)}
+            disabled={sending || (text.trim() === "" && references.length === 0)}
             returnFocus={() => innerRef.current?.focus()}
-            // The `text` of the render in which Schedule was pressed, so what was scheduled.
-            onScheduled={() => removeFromDraft(thread.id, text)}
+            // Both are of the render in which Schedule was pressed, so what was scheduled.
+            onScheduled={() => {
+              removeFromDraft(thread.id, text);
+              removeSentReferences(thread.id, references);
+            }}
           />
 
           <div className="composer__end">

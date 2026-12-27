@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { navigate, parseRoute } from "@/features/routing/routes";
 import { useRpc } from "@/features/sync/useRpc";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { Dialog } from "@/ui/overlays/Dialog";
@@ -35,11 +36,7 @@ export function ThreadDeleteDialog({ thread, close }: { thread: Thread; close():
             },
       );
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not delete thread",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not delete thread", error));
     } finally {
       setBusy(false);
     }

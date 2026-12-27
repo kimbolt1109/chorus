@@ -22,6 +22,7 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { useThread } from "@/features/sync/useThread";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
 import { EmptyState } from "@/ui/display/EmptyState";
@@ -239,11 +240,7 @@ export function ThreadView({
       });
       setRevertTarget(null);
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not revert workspace",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not revert workspace", error));
     } finally {
       setReverting(false);
     }

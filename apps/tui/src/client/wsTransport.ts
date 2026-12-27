@@ -1,5 +1,7 @@
 import {
+  describeNoAnswer,
   HEARTBEAT_INTERVAL_MS,
+  requestLimitMs,
   RpcMethods,
   ServerFrameSchema,
   type ClientFrame,
@@ -43,6 +45,7 @@ export interface WsTransportOptions {
   readonly wsUrl: string;
   readonly createWebSocket?: (url: string) => WebSocketLike;
   readonly heartbeatIntervalMs?: number;
+  /** Replaces the limit each method has of its own. */
   readonly requestTimeoutMs?: number;
   /** Tries again after a connection that had opened is lost, until it is back. */
   readonly autoReconnect?: boolean;
@@ -76,7 +79,6 @@ interface ActiveSubscription {
 }
 
 const WS_OPEN = 1;
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 15_000;
 
@@ -96,7 +98,6 @@ function parseServerFrame(rawData: unknown): ServerFrame | null {
 export function createWsTransport(options: WsTransportOptions): WsTransport {
   const createSocket = options.createWebSocket ?? ((url: string) => new WebSocket(url));
   const heartbeatMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
-  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const autoReconnect = options.autoReconnect ?? false;
   const reconnectDelayMs = options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
 
@@ -340,10 +341,11 @@ export function createWsTransport(options: WsTransportOptions): WsTransport {
 
     return new Promise<TResult>((resolveReq, rejectReq) => {
       const id = nextId++;
+      const limitMs = options.requestTimeoutMs ?? requestLimitMs(method);
       const timer = setTimeout(() => {
         pending.delete(id);
-        rejectReq(new UrielRpcError("timeout", `${method} timed out`));
-      }, requestTimeoutMs);
+        rejectReq(new UrielRpcError("timeout", describeNoAnswer(limitMs)));
+      }, limitMs);
       timer.unref?.();
 
       pending.set(id, {

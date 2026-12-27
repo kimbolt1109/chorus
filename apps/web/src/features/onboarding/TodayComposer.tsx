@@ -16,7 +16,7 @@ import { useRpc } from "@/features/sync/useRpc";
 import { initialTeamSetup } from "@/features/team-setup/teamSetupDefaults";
 import { teamSetupBlocker, teamSummary } from "@/features/team-setup/teamSetupReadiness";
 import { modelDisplayName } from "@/features/thread/composerMenus";
-import { platformModifier } from "@/lib/keyboard";
+import { isSendKey, platformModifier } from "@/lib/keyboard";
 import { ariaKeyShortcuts } from "@/lib/keybindings";
 
 import {
@@ -169,13 +169,7 @@ export function TodayComposer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing || event.key !== "Enter") return;
-    const modPressed = platformModifier() === "Meta" ? event.metaKey : event.ctrlKey;
-    const sends =
-      sendKey === "mod-enter"
-        ? modPressed
-        : !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
-    if (!sends) return;
+    if (event.nativeEvent.isComposing || !isSendKey(event, sendKey)) return;
     event.preventDefault();
     void send();
   }

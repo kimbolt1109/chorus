@@ -2,17 +2,21 @@ import { useEffect, useEffectEvent } from "react";
 
 import { platformModifier } from "@/lib/keyboard";
 
+import { isLostKey, isTextField, noteViewChange, watchTyping } from "./lostTyping";
+
 interface Shortcut {
   combo: string;
   global: boolean;
   allowInModal: boolean | undefined;
   blockWhileBusy: boolean;
   allowInEmptyInput: boolean;
+  decides: boolean;
   when(): boolean;
   run(): void;
 }
 
 const registry = new Set<Shortcut>();
+let stopListening: (() => void) | undefined;
 const codeKeys = new Map<string, string>([
   ...Array.from({ length: 26 }, (_, index): [string, string] => {
     const letter = String.fromCharCode(65 + index);
@@ -74,15 +78,13 @@ function isEmptyTextControl(target: EventTarget | null): boolean {
 function dispatchShortcut(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.repeat) return;
   const target = event.target;
-  const editing =
-    target instanceof Element &&
-    target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])") !==
-      null;
+  const editing = isTextField(target);
   const modal =
     (target instanceof Element && target.closest("dialog[open]")) ||
     document.querySelector("dialog[open]");
   const shortcut = [...registry].reverse().find((entry) => {
     if (!matches(event, entry.combo)) return false;
+    if (entry.decides && isLostKey()) return false;
     const allowedInModal = entry.allowInModal ?? entry.global;
     if (modal !== null && !allowedInModal) return false;
     if (!entry.global && editing && !(entry.allowInEmptyInput && isEmptyTextControl(target))) {
@@ -96,6 +98,15 @@ function dispatchShortcut(event: KeyboardEvent) {
   shortcut.run();
 }
 
+function listen(): () => void {
+  const stopWatching = watchTyping();
+  window.addEventListener("keydown", dispatchShortcut);
+  return () => {
+    stopWatching();
+    window.removeEventListener("keydown", dispatchShortcut);
+  };
+}
+
 export function useShortcut(
   combo: string,
   handler: () => void,
@@ -104,6 +115,7 @@ export function useShortcut(
     allowInModal,
     blockWhileBusy = false,
     allowInEmptyInput = false,
+    decides = false,
     enabled = true,
     when,
   }: {
@@ -111,6 +123,8 @@ export function useShortcut(
     allowInModal?: boolean;
     blockWhileBusy?: boolean;
     allowInEmptyInput?: boolean;
+    /** It merges, approves or deletes, so it never takes a key meant for a field that has gone. */
+    decides?: boolean;
     enabled?: boolean;
     when?: () => boolean;
   } = {},
@@ -125,14 +139,18 @@ export function useShortcut(
       allowInModal,
       blockWhileBusy,
       allowInEmptyInput,
+      decides,
       when: () => checkWhen(),
       run: () => run(),
     };
-    if (registry.size === 0) window.addEventListener("keydown", dispatchShortcut);
+    if (decides) noteViewChange();
+    stopListening ??= listen();
     registry.add(shortcut);
     return () => {
       registry.delete(shortcut);
-      if (registry.size === 0) window.removeEventListener("keydown", dispatchShortcut);
+      if (registry.size > 0) return;
+      stopListening?.();
+      stopListening = undefined;
     };
-  }, [combo, global, allowInModal, blockWhileBusy, allowInEmptyInput, enabled]);
+  }, [combo, global, allowInModal, blockWhileBusy, allowInEmptyInput, decides, enabled]);
 }

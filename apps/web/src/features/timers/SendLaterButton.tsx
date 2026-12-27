@@ -22,14 +22,20 @@ const FIRST_TIME = "09:00";
 export function SendLaterButton({
   threadId,
   text,
+  preview = text,
+  remarks = [],
   disabled,
   placement = "above",
   returnFocus,
   onScheduled,
 }: {
   threadId: string;
-  /** What the composer holds right now. */
+  /** What will be sent. */
   text: string;
+  /** The part of it the owner knows as their message. */
+  preview?: string;
+  /** What else goes along or stays behind, one line each. */
+  remarks?: readonly string[];
   disabled?: boolean;
   /** Which side of the button the popover opens on. */
   placement?: "above" | "below";
@@ -63,7 +69,7 @@ export function SendLaterButton({
     targets: [threadTargetHandle(threadId)],
   };
   const draft = buildDraft(values);
-  const hint = triggerHint(values, now);
+  const hint = draft.ok || text.trim() === "" ? triggerHint(values, now) : draft.reason;
 
   function close() {
     setOpen(false);
@@ -139,8 +145,15 @@ export function SendLaterButton({
           {text.trim() === "" ? (
             <p className="tm-field__hint">Write a message first, then pick when it goes.</p>
           ) : (
-            <p className="tm-sub sendlater__preview">&quot;{shortMessage(text, 60)}&quot;</p>
+            preview.trim() !== "" && (
+              <p className="tm-sub sendlater__preview">&quot;{shortMessage(preview, 60)}&quot;</p>
+            )
           )}
+          {remarks.map((remark) => (
+            <p className="tm-field__hint" key={remark}>
+              {remark}
+            </p>
+          ))}
           <div className="tm-seg tm-seg--fill" role="group" aria-label="When">
             <button
               type="button"

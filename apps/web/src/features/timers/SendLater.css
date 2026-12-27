@@ -50,3 +50,22 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* Above the button there is no room for it in a low window, so it goes to the window's corner. */
+@media (max-width: 767px), (max-height: 600px) {
+  .sendlater__pop {
+    position: fixed;
+    inset: auto 12px 12px auto;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+}
+
+/* On a phone the button is far from the right edge, so it is a sheet at the bottom. */
+@media (max-width: 767px) {
+  .sendlater__pop {
+    left: 12px;
+    width: auto;
+    max-width: none;
+  }
+}

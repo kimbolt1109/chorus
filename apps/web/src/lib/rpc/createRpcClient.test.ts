@@ -1,4 +1,4 @@
-import { HEARTBEAT_INTERVAL_MS } from "@chorus/core";
+import { describeNoAnswer, HEARTBEAT_INTERVAL_MS, requestLimitMs } from "@chorus/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { RpcError, type RpcClient } from "./createRpcClient";
@@ -81,6 +81,23 @@ it("rejects err frames as typed RPC errors", async () => {
   });
   await expect(pending).rejects.toBeInstanceOf(RpcError);
   await expect(pending).rejects.toMatchObject({ code: "not_found", message: "Thread missing" });
+});
+
+it("gives a commit the time its hooks may take, and then says that it may still be running", async () => {
+  const { client, socket } = setup();
+  socket().open();
+  const pending = client.call("git.commit", { projectId: "p1" });
+  let outcome = "waiting";
+  pending.catch((error: RpcError) => (outcome = `${error.code}: ${error.message}`));
+  // The server answers the pings in between, so the connection counts as alive.
+  const limitMs = requestLimitMs("git.commit");
+  for (let waited = 5_000; waited < limitMs; waited += 5_000) {
+    await vi.advanceTimersByTimeAsync(5_000);
+    socket().receive({ t: "pong" });
+  }
+  expect(outcome).toBe("waiting");
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(outcome).toBe("timeout: " + describeNoAnswer(limitMs));
 });
 
 it("rejects a request after thirty seconds and discards late responses", async () => {

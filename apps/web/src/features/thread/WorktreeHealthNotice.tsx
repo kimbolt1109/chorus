@@ -2,6 +2,7 @@ import type { RpcResult } from "@chorus/core";
 import { useEffect, useState } from "react";
 
 import { useRpc } from "@/features/sync/useRpc";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
@@ -64,11 +65,7 @@ export function WorktreeHealthNotice({
             : "Thread switched to the project checkout",
       });
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not recover the worktree",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not recover the worktree", error));
     } finally {
       setRecovering(false);
     }

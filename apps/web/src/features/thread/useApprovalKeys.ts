@@ -33,8 +33,8 @@ export function approvalKeyHint(
 
 /**
  * Answers the approval on screen from the keyboard. The bare letters act only while no text field
- * has focus, so the first letter of a message can never be a decision; the Alt chords also work
- * from the composer. A decision that is null has no key.
+ * has focus, nor while the owner goes on typing into one that has just gone, so a letter of a
+ * message can never be a decision; the Alt chords also work from the composer. A decision that is null has no key.
  */
 export function useApprovalKeys(
   active: boolean,
@@ -58,10 +58,12 @@ export function useApprovalKeys(
 function useDecisionKey(key: string, decide: (() => void) | null, isReady: () => boolean): void {
   const run = () => decide?.();
   const options = { enabled: decide !== null, when: isReady };
-  useShortcut(key, run, options);
+  useShortcut(key, run, { ...options, decides: true });
+  const isChord = canUseChordWhileTyping();
   useShortcut("Alt+" + key, run, {
     ...options,
-    global: canUseChordWhileTyping(),
+    global: isChord,
+    decides: !isChord,
     allowInModal: false,
   });
 }

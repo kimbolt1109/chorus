@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  messageIdFor,
   readDraftText,
   removeFromDraft,
   restoreDraft,
@@ -83,10 +84,57 @@ describe("thread drafts", () => {
 
   it("puts an unsent message back in front of anything written since", () => {
     writeDraftText("a", "a later thought");
-    restoreDraft("a", { text: "the unsent message", attachments: [NOTES] });
+    restoreDraft("a", {
+      text: "the unsent message",
+      attachments: [NOTES],
+      id: "id-1",
+      body: "the unsent message",
+    });
 
     expect(readDraftText("a")).toBe("the unsent message\n\na later thought");
     expect(renderHook(() => useDraftFiles("a")).result.current.attachments).toEqual([NOTES]);
+  });
+
+  describe("the id of a message that was put back", () => {
+    const putBack = () =>
+      restoreDraft("a", {
+        text: "deploy it",
+        attachments: [NOTES],
+        id: "id-1",
+        body: "a comment, deploy it",
+      });
+
+    it("is kept for the same message, also after the page was loaded again", async () => {
+      putBack();
+      expect(messageIdFor("a", "a comment, deploy it", [NOTES])).toBe("id-1");
+      expect(messageIdFor("b", "a comment, deploy it", [NOTES])).not.toBe("id-1");
+
+      vi.resetModules();
+      const reloaded = await import("./threadDrafts");
+      expect(reloaded.messageIdFor("a", "a comment, deploy it", [NOTES])).toBe("id-1");
+    });
+
+    it("is another one for another text or other files", () => {
+      putBack();
+      expect(messageIdFor("a", "deploy it", [NOTES])).not.toBe("id-1");
+      expect(messageIdFor("a", "a comment, deploy it", [])).not.toBe("id-1");
+    });
+
+    it("goes when the owner writes in the box, even the same words", () => {
+      putBack();
+      writeDraftText("a", "");
+      writeDraftText("a", "deploy it");
+      expect(messageIdFor("a", "a comment, deploy it", [NOTES])).not.toBe("id-1");
+    });
+
+    it("is new for every other message, without the browser's help on a plain-http page", () => {
+      vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+        throw new TypeError("crypto.randomUUID is not a function");
+      });
+      const ids = [messageIdFor("a", "go on", []), messageIdFor("a", "go on", [])];
+      expect(new Set(ids).size).toBe(2);
+      for (const id of ids) expect(id).toMatch(/^[0-9a-f]{32}$/);
+    });
   });
 
   it.each([

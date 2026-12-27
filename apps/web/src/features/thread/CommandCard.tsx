@@ -25,10 +25,13 @@ function formatElapsed(seconds: number): string {
 export function CommandCard({
   item,
   threadId,
+  turnOver = false,
   onStop,
 }: {
   item: CommandItem;
   threadId?: string;
+  /** Its turn has ended, so Stop ends the programs left in the background and no turn. */
+  turnOver?: boolean;
   onStop?(): void;
 }) {
   const workspaceRoot = useWorkspaceRoot();
@@ -141,7 +144,7 @@ export function CommandCard({
         <div className="tool__body">
           {running && onStop && (
             <Button variant="ghost" className="btn--chip cmdcard__stop" onClick={onStop}>
-              Stop command
+              {turnOver ? "Stop background work" : "Stop the turn"}
             </Button>
           )}
           {start > 0 ? (

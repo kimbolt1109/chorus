@@ -71,10 +71,9 @@ export function removeComposerReference(threadId: string, id: string): void {
   publish();
 }
 
-/** Clears every chip for a thread, after a successful send or on a thread switch. */
-export function clearComposerReferences(threadId: string): void {
-  if (!references.delete(threadId)) return;
-  publish();
+/** Removes the chips that went out with a message; one added since belongs to the next. */
+export function removeSentReferences(threadId: string, sent: readonly ComposerReference[]): void {
+  for (const { id } of sent) removeComposerReference(threadId, id);
 }
 
 /** A short chip label: the anchored location, never the note text. */

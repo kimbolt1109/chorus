@@ -593,10 +593,10 @@ describe("ThreadView", () => {
       }));
 
     withServer(true);
-    expect(screen.queryByRole("button", { name: "Stop command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Stop (background work|the turn)$/ })).toBeNull();
     cleanup();
     withServer(false);
-    expect(screen.getByRole("button", { name: "Stop command" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop background work" })).toBeTruthy();
   });
 
   it("names the running turn when Stop is pressed in the composer", async () => {

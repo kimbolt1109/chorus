@@ -113,6 +113,7 @@ export const TranscriptItem = memo(function TranscriptItem({
   toolDisplay = "all",
   requestsById,
   onOpenPanel,
+  turnOver,
   onStop,
 }: {
   item: TurnItem;
@@ -125,6 +126,7 @@ export const TranscriptItem = memo(function TranscriptItem({
   toolDisplay?: ToolDisplayMode;
   requestsById?: ReadonlyMap<string, RequestState>;
   onOpenPanel?(tab?: PanelTab): void;
+  turnOver?: boolean;
   onStop?(): void;
 }) {
   switch (item.type) {
@@ -209,7 +211,7 @@ export const TranscriptItem = memo(function TranscriptItem({
       );
 
     case "command":
-      return <CommandCard item={item} threadId={threadId} onStop={onStop} />;
+      return <CommandCard item={item} threadId={threadId} turnOver={turnOver} onStop={onStop} />;
 
     case "file_change": {
       const failure = item.failure ? <pre className="snippet">{item.failure}</pre> : null;
@@ -294,6 +296,7 @@ export const TranscriptItem = memo(function TranscriptItem({
                 toolDisplay={toolDisplay}
                 requestsById={requestsById}
                 onOpenPanel={onOpenPanel}
+                turnOver={turnOver}
                 onStop={onStop}
               />
             ))}

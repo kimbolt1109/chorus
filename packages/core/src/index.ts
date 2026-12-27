@@ -3,6 +3,7 @@ export * from "./errors.js";
 export * from "./mcp/mcpServers.js";
 export * from "./preferences.js";
 export * from "./protocol/folders.js";
+export * from "./protocol/requestLimits.js";
 export * from "./protocol/rpc.js";
 export * from "./protocol/tailscaleAddress.js";
 export * from "./protocol/terminalInvitation.js";

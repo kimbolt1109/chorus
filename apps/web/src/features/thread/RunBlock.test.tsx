@@ -417,6 +417,55 @@ describe("RunBlock work log", () => {
     mount([assistant("a1", "Hello")], "all", { ...RUN, status: "running", endedAt: null });
     expect(screen.getByRole("status", { name: "Agent is working" })).toBeTruthy();
   });
+
+  it("says that a waiting message is queued, not that the agent works on it", () => {
+    mount([], "all", { ...RUN, status: "queued", startedAt: null, endedAt: null });
+    expect(screen.queryByRole("status", { name: "Agent is working" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Queued");
+    expect(screen.getByRole("region", { name: "Queued turn" })).toBeTruthy();
+  });
+
+  it("says that a message was not sent when the thread was stopped before its turn", () => {
+    mount([], "all", { ...RUN, status: "interrupted", startedAt: null });
+    expect(screen.getByText("do the thing")).toBeTruthy();
+    expect(screen.getByText("Not sent: the thread was stopped first.")).toBeTruthy();
+  });
+
+  it("does not call a message unsent when its turn had begun, or when something else ended it", () => {
+    mount([], "all", { ...RUN, status: "interrupted" });
+    expect(screen.queryByText(/Not sent/)).toBeNull();
+    cleanup();
+    const failure = { class: "unknown", message: "Uriel restarted", retryable: true } as const;
+    mount([], "all", { ...RUN, status: "interrupted", startedAt: null, failure });
+    expect(screen.queryByText(/the thread was stopped first/)).toBeNull();
+    expect(screen.getByText("Uriel restarted")).toBeTruthy();
+  });
+
+  it("names the button on a running command after what it stops: the whole turn", async () => {
+    const onStop = vi.fn();
+    const command: TurnItem = {
+      id: "cmd-live",
+      type: "command",
+      status: "running",
+      command: "pnpm test",
+      outputTruncated: false,
+    };
+    const run: Run = { ...RUN, status: "running", endedAt: null };
+    render(
+      <RunBlock
+        group={group([command], run, [])}
+        threadId="t1"
+        providers={undefined}
+        fallbackProvider={undefined}
+        busy
+        onRevert={vi.fn()}
+        onStop={onStop}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Stop command" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Stop the turn" }));
+    expect(onStop).toHaveBeenCalledOnce();
+  });
 });
 
 describe("Stop on a command that outlived its turn", () => {
@@ -445,19 +494,24 @@ describe("Stop on a command that outlived its turn", () => {
     return onStop;
   }
 
-  it("is offered while no turn runs", async () => {
+  it("is offered while no turn runs, named after what it stops then", async () => {
     const onStop = mountWhile(false);
-    await userEvent.click(screen.getByRole("button", { name: "Stop command" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop background work" }));
     expect(onStop).toHaveBeenCalledOnce();
   });
 
   it("is not offered while a later turn runs, because it would stop that turn", () => {
     mountWhile(true);
-    expect(screen.queryByRole("button", { name: "Stop command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
   });
 
   it("is offered in the turn that runs", () => {
     mountWhile(true, { ...RUN, status: "running", endedAt: null });
-    expect(screen.getByRole("button", { name: "Stop command" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop the turn" })).toBeTruthy();
+  });
+
+  it("stops the turn while that turn waits for an answer", () => {
+    mountWhile(false, { ...RUN, status: "waiting", endedAt: null });
+    expect(screen.getByRole("button", { name: "Stop the turn" })).toBeTruthy();
   });
 });

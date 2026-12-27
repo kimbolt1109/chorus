@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { isOwnKeyEvent } from "@/lib/keyboard";
 import type { RpcClient } from "@/lib/rpc/createRpcClient";
+import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { Input } from "@/ui/controls/Input";
 import { Kbd } from "@/ui/controls/Kbd";
@@ -108,11 +109,10 @@ export function GitActionsBar({
         message: result.message,
       });
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Commit failed",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Commit failed", error));
+      // A hook may have changed files, and a commit without an answer may be there by now.
+      setLocalRefresh((n) => n + 1);
+      onMutated?.();
     } finally {
       setCommitting(false);
     }
@@ -133,11 +133,8 @@ export function GitActionsBar({
         message: status?.branch ?? undefined,
       });
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Push failed",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Push failed", error));
+      setLocalRefresh((n) => n + 1);
     } finally {
       setPushing(false);
     }
@@ -171,11 +168,8 @@ export function GitActionsBar({
         ),
       });
     } catch (error) {
-      toast({
-        kind: "danger",
-        title: "Could not open pull request",
-        message: error instanceof Error ? error.message : "Try again.",
-      });
+      toast(describeFailure("Could not open pull request", error));
+      setLocalRefresh((n) => n + 1);
     } finally {
       setOpeningPr(false);
     }

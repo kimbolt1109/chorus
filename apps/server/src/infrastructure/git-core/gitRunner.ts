@@ -15,7 +15,8 @@ export type ToolName = "git" | "gh";
 type Environment = Record<string, string | undefined>;
 
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS = 120_000;
+/** How long one command may run when its caller names no limit of its own. */
+export const DEFAULT_TIMEOUT_MS = 120_000;
 const KILL_GRACE_MS = 5_000;
 const MAX_BUFFER_CODE = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
 /** Repository-location variables a hook or wrapper may have set; they would redirect every call. */
