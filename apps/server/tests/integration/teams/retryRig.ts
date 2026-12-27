@@ -67,7 +67,7 @@ export function readIfThere(folder: string, file: string): string | null {
 }
 
 export interface Scripted {
-  worker: (turn: RecordedTurn, call: number) => Reply;
+  worker: (turn: RecordedTurn, call: number) => Reply | Promise<Reply>;
   reviewer?: (turn: RecordedTurn) => Reply;
   plan?: object;
   entries?: ProviderEntry[];

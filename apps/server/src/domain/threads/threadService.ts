@@ -550,6 +550,10 @@ export class ThreadService implements ThreadServicePort {
     return this.sessions.runTeamTurn(thread, input, options);
   }
 
+  steerTeamTurn(threadId: string, input: TurnInput): Promise<boolean> {
+    return this.sessions.steerRunning(threadId, input);
+  }
+
   closeThreadSession(threadId: string): Promise<void> {
     return this.sessions.closeSession(threadId);
   }

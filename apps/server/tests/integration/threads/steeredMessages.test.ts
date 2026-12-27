@@ -143,6 +143,18 @@ describe("a message sent into a running turn", () => {
     expect(rig.store.getRun(runId)!.input).toEqual({ text: "fix the parser", attachments: [] });
   });
 
+  it("joins the turn of a team agent too, and never starts one", async () => {
+    const { rig, threadId, runId, finish, said } = await hold();
+    const input = { text: "NOT src/old, use src/new", attachments: [] };
+    expect(await rig.threads.steerTeamTurn(threadId, input)).toBe(true);
+    await finish();
+    expect(said()).toContain("user: NOT src/old, use src/new");
+
+    expect(await rig.threads.steerTeamTurn(threadId, input)).toBe(false);
+    expect(await rig.threads.steerTeamTurn("no such thread", input)).toBe(false);
+    expect(rig.store.listRuns(threadId, { limit: 10 }).map(({ id }) => id)).toEqual([runId]);
+  });
+
   it("comes after what the agent had begun to say, also when that is not stored yet", async () => {
     const { rig, send, finish, said } = await hold({
       adapterFactory: (_profile, replay) => midSentence(replay),

@@ -29,6 +29,9 @@ export interface ActiveRoleCounts {
   merging: boolean;
 }
 
+/** How far back in a run a message to deliver or to change is looked for. */
+export const MESSAGES_SEARCHED = 1_000;
+
 const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "merged",
   "failed",
@@ -106,7 +109,13 @@ export class TeamPersistence {
     });
   }
 
-  postMessage(runId: string, from: TeamMessage["from"], to: string, text: string): TeamMessage {
+  postMessage(
+    runId: string,
+    from: TeamMessage["from"],
+    to: string,
+    text: string,
+    given: Pick<TeamMessage, "deliveredTo"> = {},
+  ): TeamMessage {
     const trimmed = text.trim();
     const safeText = trimmed === "" ? "(empty)" : trimmed.slice(0, 20_000);
     const message: TeamMessage = {
@@ -116,6 +125,7 @@ export class TeamPersistence {
       to,
       text: safeText,
       at: this.clock(),
+      ...given,
     };
     const event: TeamEvent = { type: "message.added", message };
     this.unitOfWork.run((tx) => {
@@ -123,6 +133,23 @@ export class TeamPersistence {
       tx.appendEvent(`team:${runId}`, event);
     });
     return message;
+  }
+
+  /** Changes the messages with these ids, of those the run still lists. */
+  updateMessages(
+    runId: string,
+    ids: readonly string[],
+    mutate: (message: TeamMessage) => TeamMessage,
+  ): void {
+    this.unitOfWork.run((tx) => {
+      for (const message of tx.listTeamMessages(runId, { limit: MESSAGES_SEARCHED })) {
+        if (!ids.includes(message.id)) continue;
+        const next = mutate(message);
+        tx.putTeamMessage(next);
+        const event: TeamEvent = { type: "message.added", message: next };
+        tx.appendEvent(`team:${runId}`, event);
+      }
+    });
   }
 
   postSystem(runId: string, text: string, to = "all"): TeamMessage {

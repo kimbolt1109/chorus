@@ -85,7 +85,7 @@ export async function runStructuredTurn<T>(
   const repair = await options.threads.runTeamTurn(
     options.threadId,
     { text: buildRepairPrompt(options.tag, parsedFirst.reason), attachments: [] },
-    turnOptions,
+    { ...turnOptions, withoutOwnerMessages: true },
   );
   if (isAbortedSignal(options.signal)) return { ok: false, reason: "aborted" };
   if (repair.status !== "completed") {
@@ -255,7 +255,7 @@ export async function executeAskAgentTurn(input: {
   const outcome = await input.threads.runTeamTurn(
     target.id,
     { text: buildAskAgentPrompt(input.request.fromLabel, input.request.question), attachments: [] },
-    { mcpServers: targetMcp.mcpServers, signal: input.signal },
+    { mcpServers: targetMcp.mcpServers, signal: input.signal, withoutOwnerMessages: true },
   );
   if (outcome.status !== "completed") {
     throw new Error(outcome.failure?.message ?? `target agent turn ${outcome.status}`);
@@ -330,7 +330,7 @@ async function runReadOnlySideTurn(
         attachments: [],
       },
       // It starts in a folder another agent writes to, so no hooks run.
-      { signal: input.signal, disableHooks: true },
+      { signal: input.signal, disableHooks: true, withoutOwnerMessages: true },
     );
     if (outcome.status !== "completed") {
       throw new Error(outcome.failure?.message ?? `side-turn agent ${outcome.status}`);

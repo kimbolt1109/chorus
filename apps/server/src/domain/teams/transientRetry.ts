@@ -2,6 +2,8 @@ import type { Failure } from "@chorus/core";
 
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
+import { overrideTeamTurns } from "./teamTurnOverride.js";
+
 /** The wait before a failed turn is tried again, for an overloaded or unreachable provider. */
 export const RETRY_BACKOFF_MS = 10_000;
 
@@ -79,13 +81,7 @@ export function retryTransientTurns(
     if (cancelled()) return first;
     return threads.runTeamTurn(threadId, input, turnOptions);
   };
-  return new Proxy(threads, {
-    get(target, property) {
-      if (property === "runTeamTurn") return runTeamTurn;
-      const value: unknown = Reflect.get(target, property, target);
-      return typeof value === "function" ? (value.bind(target) as unknown) : value;
-    },
-  });
+  return overrideTeamTurns(threads, runTeamTurn);
 }
 
 /** The failure worth a second try: marked retryable, and not a limit that outlasts the backoff. */

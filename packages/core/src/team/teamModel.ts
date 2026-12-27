@@ -189,6 +189,11 @@ export const TeamMessageSchema = z.object({
   to: z.string().min(1),
   text: z.string().min(1).max(20_000),
   at: isoTime,
+  /**
+   * Set, empty at first, on what the owner tells the agents: the threads it has been given to.
+   * Absent on everything else, what the owner says to a gate included.
+   */
+  deliveredTo: z.array(z.string()).optional(),
 });
 export type TeamMessage = z.infer<typeof TeamMessageSchema>;
 

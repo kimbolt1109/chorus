@@ -503,6 +503,10 @@
   overflow-wrap: break-word;
 }
 
+.fm__delivery {
+  font-size: var(--fs-1);
+}
+
 .feed-compose {
   flex: none;
   padding: var(--sp-4) var(--sp-5) var(--sp-5);

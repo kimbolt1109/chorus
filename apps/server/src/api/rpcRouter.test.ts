@@ -125,6 +125,7 @@ function createStubDeps(): RpcRouterDeps {
     })),
     closeThreadSession: vi.fn(async () => undefined),
     restThreadSession: vi.fn(async () => false),
+    steerTeamTurn: vi.fn(async () => false),
     listActiveSessions: vi.fn(() => []),
     recoverOnStartup: vi.fn(),
     shutdown: vi.fn(async () => undefined),
