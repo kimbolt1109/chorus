@@ -109,9 +109,20 @@ switch says so.
 Six reviewers followed whole situations through the merged code, and a second agent checked each finding: 32
 faults and about 20 smaller ones, nearly all older than round 4.
 
-- [ ] V1 One server per data folder; a terminal may join the open app if its owner allows it.
-- [ ] V2 Team runs: refused work that comes back, work on another branch that is lost, repeated attempts.
-- [ ] V3 Approvals that name the folder, the reason and what "always" grants; Stop ends Codex commands.
-- [ ] V4 A full disk no longer hangs a chat or ends the server; a revert keeps a copy and respects other chats.
-- [ ] V5 Terminal: messages, answers and keys that acted on the wrong thing.
-- [ ] V6 Web: drafts at the final gate, slow commits and pushes, honest texts.
+- [x] V1 One server per data folder; a terminal may join the open app if its owner allows it.
+- [x] V2 Team runs: refused work that comes back, work on another branch that is lost, repeated attempts.
+- [x] V3 Approvals that name the folder, the reason and what "always" grants; Stop ends Codex commands.
+- [x] V4 A full disk no longer hangs a chat or ends the server; a revert keeps a copy and respects other chats.
+- [x] V5 Terminal: messages, answers and keys that acted on the wrong thing.
+- [x] V6 Web: drafts at the final gate, slow commits and pushes, honest texts.
+
+Built, reviewed, fixed and merged the same way. Build and lint clean, 9,811 tests pass (core 1,370, server
+5,838, web 1,878, terminal 725); four stay skipped. After the merge one label had to change: the button on a
+running command says "Stop the turn" while its turn runs and "Stop background work" after it.
+
+### Wave 5: leftovers and a last look
+
+- [ ] L1 Folders: settings that the project's own git hook writes, and files behind links in a restore.
+- [ ] L2 Terminal: message ids, Stop for helpers of an idle chat, dialogs that open late.
+- [ ] L3 Server: a phone request that blocks the settings, questions of Codex helpers.
+- [ ] S1 to S3 Three reviewers of the merged code: one chat, a team run, starting and upgrading.
