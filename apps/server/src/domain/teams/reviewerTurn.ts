@@ -93,6 +93,7 @@ export async function askReviewer(
       schema: VerdictBlockSchema,
       mcpServers: mcp.mcpServers,
       signal,
+      seat: pool.seats.of("reviewers", profileId),
     });
     if (!outcome.ok) throw new Error(outcome.reason);
     request.onVerdict({

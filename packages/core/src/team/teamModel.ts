@@ -152,6 +152,9 @@ export const ReviewPanelSchema = z.object({
 });
 export type ReviewPanel = z.infer<typeof ReviewPanelSchema>;
 
+/** The account whose provider does not answer, and when it is tried again. */
+export const ProviderOutageSchema = z.object({ profileId: z.string(), nextTryAt: isoTime });
+
 export const TeamTaskSchema = z.object({
   /** Decides the order the judge read the candidates in. */
   judgeSeed: z.string().optional(),
@@ -197,6 +200,8 @@ export const TeamTaskSchema = z.object({
   reviewGap: z.boolean().optional(),
   /** Present while a round is under way. */
   reviewPanel: ReviewPanelSchema.optional(),
+  /** Present while an agent of the task waits for a provider that does not answer. */
+  outage: ProviderOutageSchema.optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

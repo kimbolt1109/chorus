@@ -21,6 +21,8 @@ export interface RoutingContext {
   cutoffPercent: number;
   /** The permission mode a session that writes gets in this project; without it none is ruled out. */
   workerMode?: PermissionMode;
+  /** Accounts whose provider does not answer. Nothing new starts on them until it does. */
+  unreachable?: readonly string[];
 }
 
 export type Headroom = "available" | "busy" | "exhausted" | "disabled";
@@ -52,6 +54,7 @@ export function profileHeadroom(
   ) {
     return "exhausted";
   }
+  if (ctx.unreachable?.includes(profileId)) return "busy";
   if ((ctx.activeSessions[profileId] ?? 0) >= entry.profile.maxConcurrentSessions) return "busy";
   return "available";
 }

@@ -17,12 +17,16 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
-import { RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
+import { countAgents, RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
 import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
 import type { TeamIntegration } from "./teamIntegration.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import {
+  buildRoutingContext,
+  type AccountStates,
+  type TeamPersistence,
+} from "./teamPersistence.js";
 import { NOOP_LESSON_GUIDE } from "./teamLessons.js";
 import type { CheckCommandRunner, HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { TeamReviewMergeRunner } from "./teamReviewMergeRunner.js";
@@ -50,6 +54,7 @@ export interface TeamRunDriverDeps {
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
+  accounts?: AccountStates;
   /** An agent of this run is done, so another run may be waiting for its account. */
   onSessionFreed?: () => void;
   onTerminal?: (runId: string) => void;
@@ -99,7 +104,15 @@ export class TeamRunDriver {
     this.memoryCap = new RunMemoryCap(deps.memory, (runId, text) => {
       deps.persistence.postSystem(runId, text);
     });
-    this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
+    this.pool = new TeamSessionPool({
+      ...deps,
+      logger: this.logger,
+      hasRoom: (profileId) => this.hasRoom(profileId),
+      onSeatLeft: () => {
+        this.kickScheduler();
+        deps.onSessionFreed?.();
+      },
+    });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool, checks });
     const shared = { ...deps, pool: this.pool, logger: this.logger, checks };
@@ -306,6 +319,7 @@ export class TeamRunDriver {
         this.scheduleRequested = false;
         const ctx = this.loadActiveContext("running");
         if (ctx === null) break;
+        this.pool.seats.seatReturning();
         const input = this.schedulerInput(ctx);
         const wanted = this.memoryCap.nextActions(input, hasLookedForRoom);
         const actions = this.deps.claims.withoutClaimed(ctx.run.id, wanted);
@@ -317,7 +331,9 @@ export class TeamRunDriver {
     }
     const ctx = this.loadActiveContext("running");
     if (ctx === null) return;
-    const isWorkWaiting = this.deps.persistence.listTasks(this.deps.runId).some(waitsForSlot);
+    const isWorkWaiting =
+      this.pool.seats.isAnyoneWaiting ||
+      this.deps.persistence.listTasks(this.deps.runId).some(waitsForSlot);
     this.memoryCap.lookAgainLater(isWorkWaiting, () => this.kickScheduler());
     if (isWorkWaiting) this.trackPhase(this.makeRoom(ctx));
   }
@@ -327,13 +343,27 @@ export class TeamRunDriver {
       run,
       tasks: this.deps.persistence.listTasks(run.id),
       active: this.pool.snapshotActive(),
-      routing: buildRoutingContext(
-        this.deps.providers.listEntries(),
-        this.deps.getGlobalActiveSessions(),
-        run.options.usageCutoffPercent,
-        project.defaultMode,
-      ),
+      routing: buildRoutingContext({
+        entries: this.deps.providers.listEntries(),
+        options: run.options,
+        activeSessions: this.deps.getGlobalActiveSessions(),
+        workerMode: project.defaultMode,
+        accounts: this.deps.accounts,
+      }),
     };
+  }
+
+  /** Whether one more agent of this run may open a session on the account now. */
+  private hasRoom(profileId: string): boolean {
+    const run = this.deps.persistence.getRun(this.deps.runId);
+    const entry = this.deps.providers.getEntry(profileId);
+    if (run === null || entry === null) return true;
+    const open = this.deps.getGlobalActiveSessions()[profileId] ?? 0;
+    const active = this.pool.snapshotActive();
+    return (
+      open < entry.profile.maxConcurrentSessions &&
+      countAgents(active) < this.memoryCap.slotLimit(run, active)
+    );
   }
 
   /** Rests chats and agents that have been quiet for a while, so that waiting work can start. */

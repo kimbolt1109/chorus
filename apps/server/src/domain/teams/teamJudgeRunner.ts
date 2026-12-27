@@ -21,7 +21,11 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { gatherEvidence, NO_EVIDENCE, type JudgeEvidence } from "./candidateEvidence.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { readOnlyHandoff } from "./teamHandoffs.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import {
+  buildRoutingContext,
+  type AccountStates,
+  type TeamPersistence,
+} from "./teamPersistence.js";
 import type { HandoffRecorderPort, HandoffTicket } from "./teamPorts.js";
 import { describeError, type TeamSessionPool } from "./teamSessionPool.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
@@ -65,6 +69,7 @@ export interface TeamJudgeRunnerDeps {
   pool: TeamSessionPool;
   variants: Map<string, VariantTracker>;
   getGlobalActiveSessions: () => Record<string, number>;
+  accounts?: AccountStates;
   runImplementer: (
     run: TeamRun,
     project: Project,
@@ -194,6 +199,7 @@ export class TeamJudgeRunner {
         schema: JudgeBlockSchema,
         mcpServers: opened.mcpServers,
         signal,
+        seat: this.deps.pool.seats.of("judges", judge.profileId),
         validate: (candidate) => validateJudgeBlock(candidate, eligible, mode),
       });
 
@@ -307,12 +313,13 @@ export class TeamJudgeRunner {
     synthesis: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const routing = buildRoutingContext(
-      this.deps.providers.listEntries(),
-      this.deps.getGlobalActiveSessions(),
-      run.options.usageCutoffPercent,
-      project.defaultMode,
-    );
+    const routing = buildRoutingContext({
+      entries: this.deps.providers.listEntries(),
+      options: run.options,
+      activeSessions: this.deps.getGlobalActiveSessions(),
+      workerMode: project.defaultMode,
+      accounts: this.deps.accounts,
+    });
     const prefs = workerPreferences(run.options.routing, task.planned, preferred);
     const assignee = pickAssignee(agentsWithMode(prefs, routing.workerMode, routing), routing);
 

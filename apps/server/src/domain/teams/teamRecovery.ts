@@ -145,10 +145,16 @@ export class TeamRecovery {
     }
   }
 
-  private async recoverTask(run: TeamRun, task: TeamTask): Promise<void> {
+  private async recoverTask(run: TeamRun, stored: TeamTask): Promise<void> {
     const { persistence } = this.deps;
-    const { reviewersPerTask, usageCutoffPercent } = run.options;
-    const routing = buildRoutingContext(this.deps.providers.listEntries(), {}, usageCutoffPercent);
+    // Whoever waited for a provider is gone; the next agent finds out whether it answers.
+    const task = { ...stored, outage: undefined };
+    if (stored.outage !== undefined) persistence.updateTask(run.id, task.id, () => task);
+    const { reviewersPerTask } = run.options;
+    const routing = buildRoutingContext({
+      entries: this.deps.providers.listEntries(),
+      options: run.options,
+    });
     const next = afterRestart(task, {
       reviewersPerTask,
       routing,

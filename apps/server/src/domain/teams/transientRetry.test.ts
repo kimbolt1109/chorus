@@ -12,7 +12,8 @@ import {
 } from "./transientRetry.js";
 
 const NOW = Date.parse("2026-01-01T00:00:00.000Z");
-const OVERLOADED: Failure = { class: "provider_error", message: "overloaded", retryable: true };
+const STALLED: Failure = { class: "provider_error", message: "no sign of life", retryable: true };
+const OVERLOADED: Failure = { ...STALLED, message: "overloaded", outage: true };
 
 function outcome(failure: Failure | null): TeamTurnOutcome {
   const status = failure === null ? "completed" : "failed";
@@ -72,7 +73,7 @@ describe("tryTwice", () => {
 
 describe("retryTransientTurns", () => {
   it("tries a retryable failure once more after the backoff", async () => {
-    const turn = setup(outcome(OVERLOADED), outcome(null));
+    const turn = setup(outcome(STALLED), outcome(null));
 
     await expect(turn.run()).resolves.toMatchObject({ status: "completed" });
 
@@ -81,17 +82,31 @@ describe("retryTransientTurns", () => {
   });
 
   it("returns the second failure rather than trying a third time", async () => {
-    const turn = setup(outcome(OVERLOADED), outcome(OVERLOADED), outcome(null));
+    const turn = setup(outcome(STALLED), outcome(STALLED), outcome(null));
 
     await expect(turn.run()).resolves.toMatchObject({ status: "failed" });
 
     expect(turn.runTeamTurn).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves a provider that does not answer to the longer wait, unless somebody waits", async () => {
+    const lost: Failure = { class: "transport_error", message: "no answer", retryable: true };
+    for (const failure of [OVERLOADED, lost]) {
+      const turn = setup(outcome(failure), outcome(null));
+      await expect(turn.run()).resolves.toMatchObject({ failure });
+      expect(turn.slept).toEqual([]);
+
+      const asked = setup(outcome(failure), outcome(null));
+      const input = { text: "go", attachments: [] };
+      const answer = asked.threads.runTeamTurn("t1", input, { isAwaited: true });
+      await expect(answer).resolves.toMatchObject({ status: "completed" });
+    }
+  });
+
   it("leaves alone a failure that is not retryable, and a turn that did not fail", async () => {
-    const refused = setup(outcome({ ...OVERLOADED, retryable: false }));
+    const refused = setup(outcome({ ...STALLED, retryable: false }));
     const done = setup(outcome(null));
-    const stopped = setup({ ...outcome(OVERLOADED), status: "interrupted" });
+    const stopped = setup({ ...outcome(STALLED), status: "interrupted" });
 
     await refused.run();
     await done.run();
@@ -105,7 +120,7 @@ describe("retryTransientTurns", () => {
 
   it("does not try again once the run is cancelled", async () => {
     const controller = new AbortController();
-    const turn = setup(outcome(OVERLOADED), outcome(null));
+    const turn = setup(outcome(STALLED), outcome(null));
     controller.abort();
 
     await turn.run(controller.signal);

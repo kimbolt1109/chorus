@@ -252,6 +252,12 @@ describe("progress, reviews and server preconditions", () => {
       canRetry: false,
       canSkip: false,
     });
+    const outage = { profileId: "claude", nextTryAt: "2026-12-27T05:05:00.000Z" };
+    expect(taskActionState(running, aTask("running", { outage }))).toMatchObject({
+      canAssign: true,
+      canRetry: true,
+      canSkip: true,
+    });
     expect(taskActionState(running, aTask("skipped"))).toMatchObject({
       canAssign: false,
       canRetry: false,

@@ -13,6 +13,7 @@ import {
   type ColumnId,
 } from "./board";
 import { TaskDag } from "./TaskDag";
+import { taskWait } from "./taskWaits";
 
 export type TaskViewMode = "status" | "agent" | "graph";
 
@@ -198,6 +199,7 @@ export function TaskCard({
   const review = latestReview(task);
   const provider = providers.find((entry) => entry.profile.id === task.assignee?.profileId);
   const needsUser = task.status === "escalated" || task.status === "failed";
+  const wait = taskWait(task, providers, Date.now());
   const blockers = review.issues.filter((issue) => issue.severity === "blocker").length;
   const topologyLabel =
     task.planned.topology === "best_of_n"
@@ -276,6 +278,7 @@ export function TaskCard({
       )}
 
       {task.escalation && <span className="task__escalation">{task.escalation}</span>}
+      {wait !== null && <span className="task__wait">{wait}</span>}
     </button>
   );
 }

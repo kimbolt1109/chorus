@@ -226,7 +226,7 @@ export class RunLearner {
   /** The run's own lead model, or a reviewer when the lead cannot run a read-only turn. */
   private chooseModel(run: TeamRun): { ref: ModelRef; problem: string | null } {
     const entries = this.deps.providers.listEntries();
-    const routing = buildRoutingContext(entries, {}, run.options.usageCutoffPercent);
+    const routing = buildRoutingContext({ entries, options: run.options });
     const candidates = [run.options.conductor, ...run.options.routing.reviewers];
     const readOnly = candidates.filter((ref) =>
       entries

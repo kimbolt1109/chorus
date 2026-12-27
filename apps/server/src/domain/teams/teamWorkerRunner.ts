@@ -29,7 +29,11 @@ import {
   type ImplementerRequest,
   type VariantTracker,
 } from "./teamJudgeRunner.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import {
+  buildRoutingContext,
+  type AccountStates,
+  type TeamPersistence,
+} from "./teamPersistence.js";
 import { TeamPipelineRunner } from "./teamPipelineRunner.js";
 import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort, WorkerLessons } from "./teamPorts.js";
@@ -48,6 +52,7 @@ export interface TeamWorkerRunnerDeps {
   /** Uriel's own runs of the check command, on the attempts a judge will compare. */
   checks: TeamChecks;
   getGlobalActiveSessions: () => Record<string, number>;
+  accounts?: AccountStates;
   /** Records each dispatch as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
   /** The playbook; omitted means workers get no lessons. */
@@ -87,6 +92,7 @@ export class TeamWorkerRunner {
       pool: deps.pool,
       variants: this.variants,
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
+      accounts: deps.accounts,
       runImplementer: (run, project, task, assignee, opts) =>
         this.runImplementer(run, project, task, assignee, opts),
       handoffs: this.handoffs,
@@ -99,6 +105,7 @@ export class TeamWorkerRunner {
       bridge: deps.bridge,
       pool: deps.pool,
       getGlobalActiveSessions: deps.getGlobalActiveSessions,
+      accounts: deps.accounts,
       handoffs: this.handoffs,
       lessons: this.lessons,
     });
@@ -340,17 +347,19 @@ export class TeamWorkerRunner {
       schema: TaskResultSchema,
       mcpServers: opened.mcpServers,
       signal,
+      seat: this.deps.pool.seats.of("workers", opened.thread.profileId),
       acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(opened.token),
       clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(opened.token),
     });
   }
 
   private routingCtx(run: TeamRun, project: Project): RoutingContext {
-    return buildRoutingContext(
-      this.deps.providers.listEntries(),
-      this.deps.getGlobalActiveSessions(),
-      run.options.usageCutoffPercent,
-      project.defaultMode,
-    );
+    return buildRoutingContext({
+      entries: this.deps.providers.listEntries(),
+      options: run.options,
+      activeSessions: this.deps.getGlobalActiveSessions(),
+      workerMode: project.defaultMode,
+      accounts: this.deps.accounts,
+    });
   }
 }

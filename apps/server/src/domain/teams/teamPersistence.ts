@@ -41,12 +41,23 @@ const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "cancelled",
 ]);
 
-export function buildRoutingContext(
-  entries: readonly ProviderEntry[],
-  activeSessions: Record<string, number>,
-  cutoffPercent: number,
-  workerMode?: PermissionMode,
-): RoutingContext {
+export interface RoutingFacts {
+  entries: readonly ProviderEntry[];
+  /** What the run may use of each account. */
+  options: Pick<TeamOptions, "usageCutoffPercent">;
+  activeSessions?: Record<string, number>;
+  workerMode?: PermissionMode;
+  accounts?: AccountStates;
+}
+
+/** What turns have shown of the accounts, beyond the quota they report. */
+export interface AccountStates {
+  /** Accounts whose provider does not answer. */
+  unreachable: () => readonly string[];
+}
+
+export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
+  const { entries, options, activeSessions = {}, workerMode, accounts } = facts;
   const quota: RoutingContext["quota"] = {};
   const profiles: RoutingContext["profiles"] = [];
   for (const entry of entries) {
@@ -57,7 +68,14 @@ export function buildRoutingContext(
     });
     quota[entry.profile.id] = entry.quota;
   }
-  return { profiles, quota, activeSessions: { ...activeSessions }, cutoffPercent, workerMode };
+  return {
+    profiles,
+    quota,
+    activeSessions: { ...activeSessions },
+    cutoffPercent: options.usageCutoffPercent,
+    workerMode,
+    unreachable: accounts?.unreachable(),
+  };
 }
 
 /** Transactional persistence and stream emission helpers for team runs, tasks and messages. */

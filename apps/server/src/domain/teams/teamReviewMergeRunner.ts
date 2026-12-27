@@ -180,6 +180,9 @@ export class TeamReviewMergeRunner {
         schema: TaskResultSchema,
         mcpServers: mcp.mcpServers,
         signal,
+        ...(task.assignee === null
+          ? {}
+          : { seat: this.deps.pool.seats.of("workers", task.assignee.profileId) }),
         acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(mcp.token),
         clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(mcp.token),
       });

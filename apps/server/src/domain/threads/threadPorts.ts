@@ -22,7 +22,20 @@ export interface CreateTeamThreadOptions {
   parentThreadId?: string | null;
 }
 
+/** The place of a running agent among those its run may have at once. */
+export interface TurnSeat {
+  leave: () => void;
+  /** Whether there is a place for it now. */
+  isFree: () => boolean;
+  /** Resolves when it has a place again, and at once when the signal aborts. */
+  take: (signal?: AbortSignal) => Promise<void>;
+}
+
 export interface TeamTurnOptions {
+  /** Given up while the turn waits long for a provider that does not answer. */
+  seat?: TurnSeat;
+  /** Somebody waits for this answer, so a provider that does not answer is not waited for. */
+  isAwaited?: boolean;
   systemPromptAppend?: string;
   mcpServers?: McpServerSpec[];
   signal?: AbortSignal;

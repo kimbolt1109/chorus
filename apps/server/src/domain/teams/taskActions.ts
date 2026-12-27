@@ -32,6 +32,8 @@ export interface TaskActionsDeps {
   /** The run's driver when it has one; the task's threads are then closed through it. */
   driverOf: (runId: string) => TeamRunDriver | undefined;
   startRunning: (runId: string) => void;
+  /** Has these threads stop waiting for a provider that does not answer. */
+  stopWaiting: (threadIds: readonly string[]) => void;
   /** Throws while the run is being finished or cancelled. */
   assertRunUnlocked: (runId: string) => void;
   logger: Logger;
@@ -55,6 +57,9 @@ const IN_FLIGHT_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
   "merging",
 ]);
 
+/** How long an agent may take to put its task down: it saves what is in the folder first. */
+const PUT_DOWN_MS = 10_000;
+
 /** What the owner can do to one task of a run: give it to someone, try it again, or skip it. */
 export class TaskActions {
   constructor(private readonly deps: TaskActionsDeps) {}
@@ -66,7 +71,7 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
-    const task = persistence.requireTask(run.id, params.taskId);
+    const task = await this.withoutOutage(run.id, params.taskId);
     if (params.assignee !== null) {
       const provider = providers.getEntry(params.assignee.profileId);
       if (provider === null) throw new NotFoundError("Provider profile", params.assignee.profileId);
@@ -99,7 +104,7 @@ export class TaskActions {
     this.deps.assertRunUnlocked(params.runId);
     const run = this.deps.persistence.requireRun(params.runId);
     if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
-    const task = this.deps.persistence.requireTask(run.id, params.taskId);
+    const task = await this.withoutOutage(run.id, params.taskId);
     if (task.status !== "escalated" && task.status !== "failed") {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
@@ -113,7 +118,7 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
-    const task = this.deps.persistence.requireTask(run.id, params.taskId);
+    const task = await this.withoutOutage(run.id, params.taskId);
     if (
       task.status === "merged" ||
       task.status === "cancelled" ||
@@ -134,6 +139,31 @@ export class TaskActions {
       await this.teardown(run, task);
     });
     return { ok: true };
+  }
+
+  /**
+   * The task, taken from an agent that only waits for its provider to answer: the owner wants
+   * something else done with it. It is then as any task whose agent failed.
+   */
+  private async withoutOutage(runId: string, taskId: string): Promise<TeamTask> {
+    const { persistence, stopWaiting } = this.deps;
+    const task = persistence.requireTask(runId, taskId);
+    if (task.outage === undefined || !IN_FLIGHT_TASK_STATUSES.has(task.status)) return task;
+    const threads = this.deps.store
+      .listThreads({ projectId: persistence.requireRun(runId).projectId, includeArchived: true })
+      .filter(({ team }) => team?.runId === runId && team.taskId === taskId);
+    stopWaiting(threads.map(({ id }) => id));
+    const until = Date.now() + PUT_DOWN_MS;
+    for (;;) {
+      const now = persistence.requireTask(runId, taskId);
+      if (!IN_FLIGHT_TASK_STATUSES.has(now.status)) return now;
+      if (Date.now() > until) {
+        throw new ConflictError(
+          `Another agent still works on task "${now.planned.id}". Try again when it is done`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
   }
 
   private async change(run: TeamRun, task: TeamTask, change: () => Promise<void>): Promise<void> {

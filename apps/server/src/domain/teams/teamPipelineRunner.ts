@@ -33,7 +33,11 @@ import {
   workerHandoff,
   type ChangeScope,
 } from "./teamHandoffs.js";
-import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
+import {
+  buildRoutingContext,
+  type AccountStates,
+  type TeamPersistence,
+} from "./teamPersistence.js";
 import { NOOP_LESSON_GUIDE, scoreUnusableReply, withExposure } from "./teamLessons.js";
 import type { HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
@@ -47,6 +51,7 @@ export interface TeamPipelineRunnerDeps {
   bridge: TeamBridge;
   pool: TeamSessionPool;
   getGlobalActiveSessions: () => Record<string, number>;
+  accounts?: AccountStates;
   /** Records each stage as a GrokBot handoff; omitted means nothing is recorded. */
   handoffs?: HandoffRecorderPort;
   /** The playbook; omitted means stages get no lessons. */
@@ -219,6 +224,7 @@ export class TeamPipelineRunner {
         schema: TaskResultSchema,
         mcpServers: opened.mcpServers,
         signal,
+        seat: this.deps.pool.seats.of("workers", assignee.profileId),
         acceptBridgeResult: () => this.deps.bridge.getSubmittedResult(opened.token),
         clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(opened.token),
       });
@@ -391,12 +397,13 @@ export class TeamPipelineRunner {
   }
 
   private routingCtx(run: TeamRun, project: Project): RoutingContext {
-    return buildRoutingContext(
-      this.deps.providers.listEntries(),
-      this.deps.getGlobalActiveSessions(),
-      run.options.usageCutoffPercent,
-      project.defaultMode,
-    );
+    return buildRoutingContext({
+      entries: this.deps.providers.listEntries(),
+      options: run.options,
+      activeSessions: this.deps.getGlobalActiveSessions(),
+      workerMode: project.defaultMode,
+      accounts: this.deps.accounts,
+    });
   }
 }
 

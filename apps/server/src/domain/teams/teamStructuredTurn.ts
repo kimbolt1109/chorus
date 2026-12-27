@@ -23,7 +23,7 @@ import type { z } from "zod";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
-import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import type { ThreadServicePort, TurnSeat } from "@/domain/threads/threadPorts.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
 import type { AskAgentRequest } from "./teamBridge.js";
@@ -41,6 +41,10 @@ export interface StructuredTurnOptions<T> {
   schema: z.ZodType<T>;
   mcpServers?: McpServerSpec[];
   signal?: AbortSignal;
+  /** The agent's place, which it gives up while its provider does not answer for long. */
+  seat?: TurnSeat;
+  /** Somebody waits for the answer, so a provider that does not answer is not waited for. */
+  isAwaited?: boolean;
   /** Optional hook to accept a value submitted directly via MCP (e.g. `submit_result`). */
   acceptBridgeResult?: () => T | null;
   /** Optional hook to clear a previously submitted MCP value before running a repair turn. */
@@ -78,6 +82,8 @@ export async function runStructuredTurn<T>(
       {
         mcpServers: options.mcpServers,
         signal,
+        seat: options.seat,
+        isAwaited: options.isAwaited,
         ...(repairs > 0 ? { withoutOwnerMessages: true } : {}),
       },
     );
@@ -230,7 +236,8 @@ export async function generateConductorSummary(input: {
       }),
       attachments: [],
     },
-    { mcpServers: mcp.mcpServers, signal: input.signal },
+    // A plain summary is at hand, and the owner waits for the result.
+    { mcpServers: mcp.mcpServers, signal: input.signal, isAwaited: true },
   );
   const summary =
     outcome.status === "completed" && outcome.finalText.trim() !== ""
@@ -276,7 +283,12 @@ export async function executeAskAgentTurn(input: {
   const outcome = await input.threads.runTeamTurn(
     target.id,
     { text: buildAskAgentPrompt(input.request.fromLabel, input.request.question), attachments: [] },
-    { mcpServers: targetMcp.mcpServers, signal: input.signal, withoutOwnerMessages: true },
+    {
+      mcpServers: targetMcp.mcpServers,
+      signal: input.signal,
+      isAwaited: true,
+      withoutOwnerMessages: true,
+    },
   );
   if (outcome.status !== "completed") {
     throw new Error(outcome.failure?.message ?? `target agent turn ${outcome.status}`);
@@ -351,7 +363,12 @@ async function runReadOnlySideTurn(
         attachments: [],
       },
       // It starts in a folder another agent writes to, so no hooks run.
-      { signal: input.signal, disableHooks: true, withoutOwnerMessages: true },
+      {
+        signal: input.signal,
+        isAwaited: true,
+        disableHooks: true,
+        withoutOwnerMessages: true,
+      },
     );
     if (outcome.status !== "completed") {
       throw new Error(outcome.failure?.message ?? `side-turn agent ${outcome.status}`);

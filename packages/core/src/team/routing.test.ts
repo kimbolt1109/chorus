@@ -57,6 +57,13 @@ describe("profileHeadroom", () => {
     expect(profileHeadroom(CLAUDE, ctx)).toBe("busy");
   });
 
+  it("returns busy while the provider does not answer, so that new work goes elsewhere", () => {
+    const ctx = routingContext({ unreachable: [CLAUDE] });
+    expect(profileHeadroom(CLAUDE, ctx)).toBe("busy");
+    expect(pickAssignee([OPUS, SOL], ctx)).toEqual(SOL);
+    expect(pickAssignee([OPUS], ctx)).toBeNull();
+  });
+
   it("returns available while open sessions are below the maximum", () => {
     const ctx = routingContext({ activeSessions: { [CLAUDE]: 1 } });
     expect(profileHeadroom(CLAUDE, ctx)).toBe("available");

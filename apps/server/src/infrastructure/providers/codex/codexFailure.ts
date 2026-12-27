@@ -58,6 +58,9 @@ const OUTAGE_CODES: ReadonlySet<string> = new Set([
   "responseTooManyFailedAttempts",
 ]);
 
+/** What Codex 0.180 says when the connection is refused or cut; it names no kind for that. */
+const LOST_CONNECTION = /^stream disconnected before completion\b/;
+
 /** A kind of error is a plain name, or an object with the name as its only key. */
 function readErrorInfo(info: unknown): { code?: string; httpStatus?: number } {
   if (typeof info === "string") return CODE.test(info) ? { code: info } : {};
@@ -105,7 +108,8 @@ export function codexFailure(error: unknown, quotaReset?: string): Failure {
     return { class: "permission_error", message, code, retryable: false };
   }
   const refused = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500;
-  const outage = OUTAGE_CODES.has(code ?? "") && !refused;
+  const lost = code === "other" && LOST_CONNECTION.test(message);
+  const outage = lost || (OUTAGE_CODES.has(code ?? "") && !refused);
   return {
     class: "provider_error",
     message,

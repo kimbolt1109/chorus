@@ -63,7 +63,8 @@ function isAborted(signal: AbortSignal | undefined): boolean {
 
 /**
  * The same thread service, except that a team turn which fails with a retryable provider error is
- * run once more after a backoff. A cancelled run is left alone.
+ * run once more after a backoff. A cancelled run is left alone, and so is a provider that does not
+ * answer: `waitOutOutages` tries for longer, unless somebody waits for the turn.
  */
 export function retryTransientTurns(
   threads: ThreadServicePort,
@@ -76,12 +77,20 @@ export function retryTransientTurns(
     const cancelled = () => signal?.aborted === true;
     const failure = passingFailure(first, now());
     if (failure === null || cancelled()) return first;
+    if (turnOptions?.isAwaited !== true && isOutage(first, now())) return first;
     onRetry?.(threadId, failure);
     await sleep(RETRY_BACKOFF_MS, signal);
     if (cancelled()) return first;
     return threads.runTeamTurn(threadId, input, turnOptions);
   };
   return overrideTeamTurns(threads, runTeamTurn);
+}
+
+/** Whether the provider did not answer, which may take hours and is no fault of the turn. */
+export function isOutage({ status, failure }: TeamTurnOutcome, now: number): boolean {
+  if (status !== "failed" || failure === null || !failure.retryable) return false;
+  if (failure.outage !== true && failure.class !== "transport_error") return false;
+  return failure.resetsAt === undefined || !(Date.parse(failure.resetsAt) > now + RETRY_BACKOFF_MS);
 }
 
 /** The failure worth a second try: marked retryable, and not a limit that outlasts the backoff. */
