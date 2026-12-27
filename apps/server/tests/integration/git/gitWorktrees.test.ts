@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync, readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -16,24 +14,13 @@ import {
   removeTempDirs,
   repoAt,
 } from "@tests/support/gitRepo.js";
+import { holdOpen } from "@tests/support/holdOpen.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
 const git = createWorkspaceForTests();
 
 afterEach(removeTempDirs);
-
-/** A program whose folder is `cwd`, which Windows then refuses to move. Returns what ends it early. */
-async function holdOpen(cwd: string, ms: number): Promise<() => Promise<void>> {
-  const script = `console.log(1); setTimeout(() => process.exit(), ${ms})`;
-  const holder = spawn(process.execPath, ["-e", script], { cwd });
-  await once(holder.stdout, "data");
-  return async () => {
-    const exited = once(holder, "exit");
-    holder.kill();
-    await exited;
-  };
-}
 
 describe("worktrees", () => {
   it("creates a worktree on a new branch from the base ref, in a path with a space", async () => {
