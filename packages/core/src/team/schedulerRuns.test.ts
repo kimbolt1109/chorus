@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createRandom } from "./seededRandom.fixtures.js";
 import { RunSimulation, type SimulatedRun } from "./simulatedRun.fixtures.js";
 
-const RUNS = 600;
+const RUNS = 1_500;
 
 function playAll(): SimulatedRun[] {
   return Array.from({ length: RUNS }, (_, index) => {
@@ -35,6 +35,7 @@ describe("whole team runs under changing memory, busy accounts and quota that ru
         "send_back",
         "park_task",
         "hand_over",
+        "restart",
       ]) {
         expect(seen).toContain(type);
       }

@@ -6,6 +6,7 @@ import { areasOverlap } from "./scheduling/areas.js";
 import type { ReviewSeat, SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import type { Random } from "./seededRandom.fixtures.js";
 import { SimulatedQuota } from "./simulatedQuota.fixtures.js";
+import { afterRestart, losesItsWork } from "./simulatedRestart.fixtures.js";
 import {
   AGY,
   CAPABILITIES,
@@ -48,6 +49,8 @@ interface OpenRound {
   checkedAt: number;
   reviewing: number;
   failed: number;
+  /** Reviewers that ran into a limit and have no replacement at work yet. */
+  cutOff: number;
   asked: Set<string>;
 }
 
@@ -81,6 +84,12 @@ export class RunSimulation {
   private readonly holding = new Set<string>();
   private readonly seen = new Set<string>();
   private readonly rounds = new Map<string, OpenRound>();
+  /** Tasks that somebody has worked on, with that work still there. */
+  private readonly begun = new Set<string>();
+  /** When a task was given to whichever other account is open. */
+  private readonly handedOverAt = new Map<string, number>();
+  /** Goes up when Uriel starts again: what was running before is gone. */
+  private life = 0;
   private readonly quota: SimulatedQuota;
   /** Agents that still fit in the free memory. */
   private room = 8;
@@ -109,7 +118,8 @@ export class RunSimulation {
         medium: refs,
         hard: refs,
         hardest: refs,
-        reviewers: refs,
+        // With one model for each account, a round can depend on a certain one of them.
+        reviewers: random.chance(0.5) ? refs : refs.filter(({ model }) => model === "m1"),
         judges: refs,
       }),
     };
@@ -160,7 +170,8 @@ export class RunSimulation {
         this.quota.spendForGood(this.random.pick(this.profiles).id);
       });
     }
-    for (const { id } of this.profiles) if (this.random.chance(0.5)) this.quota.begin(id);
+    if (this.random.chance(0.3)) this.at(this.random.int(5, 90), () => this.restart());
+    for (const { id } of this.profiles) if (this.random.chance(0.7)) this.quota.begin(id);
     for (let resets = this.random.int(0, 3); resets > 0; resets -= 1) {
       this.at(this.random.int(1, 60), () => this.quota.spend(this.random.pick(this.profiles).id));
     }
@@ -177,6 +188,29 @@ export class RunSimulation {
           this.elsewhere[id] = (this.elsewhere[id] ?? 1) - 1;
         });
       });
+    }
+  }
+
+  /** Once in a run, so that no task is cut off for ever. */
+  private restart(): void {
+    if (this.life > 0) return;
+    this.seen.add("restart");
+    this.life += 1;
+    const { workers, reviewers, judges } = this.active;
+    for (const counts of [workers, reviewers, judges, this.kept]) {
+      for (const id of Object.keys(counts)) counts[id] = 0;
+    }
+    this.active.merging = false;
+    this.active.checkingReview = false;
+    this.rounds.clear();
+    this.checks = 0;
+    this.quota.forgetReadings();
+    for (const task of [...this.tasks]) {
+      if (losesItsWork(task)) this.begun.delete(task.id);
+      const next = afterRestart(task);
+      const isUnderWay = (next.pipeline?.completedStages.length ?? 0) > 0;
+      if (next.status === "ready" && !isUnderWay) this.holding.delete(task.id);
+      this.change(task.id, () => next);
     }
   }
 
@@ -240,7 +274,8 @@ export class RunSimulation {
       if (action.type === "mark_task" && action.status === "escalated") {
         this.assertUnavoidable(input, action);
       }
-      const broken = this.quota.brokenRule(input, action);
+      const hasBegun = "taskId" in action && this.begun.has(action.taskId);
+      const broken = this.quota.brokenRule(input, action, hasBegun);
       this.assert(broken === null, broken ?? "");
     }
   }
@@ -278,8 +313,16 @@ export class RunSimulation {
           break;
         case "hand_over":
           this.holding.delete(action.taskId);
+          this.handedOverAt.set(action.taskId, this.now);
           this.mark(action.taskId, "ready", {
-            priorAttempt: { reason: "no quota", issues: [], keepsReview: true },
+            attempts: 0,
+            priorAttempt: {
+              reason: "no quota",
+              issues: [],
+              keepsReview: true,
+              branch: "team/kept",
+              baseRef: "r",
+            },
           });
           break;
         case "start_worker":
@@ -321,6 +364,8 @@ export class RunSimulation {
     const { taskId, profileId, canStartAnyway } = action;
     this.holding.delete(taskId);
     this.assert(action.until > this.clock(), `${taskId} waits for a time that has passed`);
+    const isRefused = this.handedOverAt.get(taskId) === this.now;
+    this.assert(!isRefused, `${taskId} is handed over although nobody else may start it`);
     const [until, opensAt] = [action.until, action.opensAt].map((at) => new Date(at).toISOString());
     this.change(taskId, (task) => ({
       ...task,
@@ -328,6 +373,8 @@ export class RunSimulation {
       parkCount: (task.parkCount ?? 0) + 1,
     }));
     this.at((action.until - NOW) / MINUTE_MS, () => undefined);
+    // Waits are long, so Uriel is often stopped in the middle of one.
+    if (this.random.chance(0.4)) this.at(this.now + this.random.int(1, 30), () => this.restart());
   }
 
   /** A task that waited goes on, and holds its files again. */
@@ -337,6 +384,7 @@ export class RunSimulation {
 
   private startWorkers(taskId: string, group: StartWorker[]): void {
     this.hold(taskId);
+    this.begun.add(taskId);
     const isFix = this.task(taskId).priorAttempt?.keepsReview === true;
     const attempts = this.task(taskId).attempts + 1;
     this.mark(taskId, "running", {
@@ -380,6 +428,7 @@ export class RunSimulation {
 
   private startStage(taskId: string, stageId: string, assignee: ModelRef): void {
     if (!this.holding.has(taskId)) this.hold(taskId);
+    this.begun.add(taskId);
     const { pipeline, attempts } = this.task(taskId);
     this.mark(taskId, "running", { attempts: attempts + 1 });
     this.session("workers", assignee, (isCut) => {
@@ -396,6 +445,7 @@ export class RunSimulation {
       const isLast = completedStages.length === this.task(taskId).planned.stages?.length;
       this.mark(taskId, isLast ? "awaiting_review" : "ready", {
         assignee,
+        attempts: 0,
         pipeline: {
           currentStageIndex: completedStages.length,
           worktreePath: "w",
@@ -412,10 +462,15 @@ export class RunSimulation {
     this.active.checkingReview = true;
     this.resume(taskId);
     const checkedAt = this.now + this.random.int(0, 6);
-    this.rounds.set(taskId, { checkedAt, reviewing: 0, failed: 0, asked: new Set() });
+    // After a restart some may have answered this round already.
+    const answered = this.task(taskId).verdicts.filter((verdict) => verdict.round === round);
+    const asked = new Set(
+      answered.map(({ reviewer }) => `${reviewer.profileId}/${reviewer.model}`),
+    );
+    this.rounds.set(taskId, { checkedAt, reviewing: 0, failed: 0, cutOff: 0, asked });
     this.mark(taskId, "in_review", { reviewRound: round, reviewPanel: { round, seats: [] } });
     this.checks += 1;
-    this.at(checkedAt, () => {
+    this.work(checkedAt, () => {
       this.checks -= 1;
       this.active.checkingReview = false;
       this.closeRound(taskId);
@@ -425,13 +480,20 @@ export class RunSimulation {
 
   private seat(taskId: string, reviewers: ReviewSeat[], waiting: ReviewSeat[]): void {
     const round = this.round(taskId);
+    if (reviewers.length > 0) this.resume(taskId);
     const { reviewRound, reviewPanel } = this.task(taskId);
+    const owed = round.cutOff > reviewers.length ? { isOwed: true } : {};
+    round.cutOff = Math.max(0, round.cutOff - reviewers.length);
     const seats = [
       ...(reviewPanel?.seats ?? []).filter((seat) => seat.seated),
       ...reviewers.map((seat) => ({ ...seat, seated: true })),
-      ...waiting.map((seat) => ({ ...seat, seated: false })),
+      ...waiting.map((seat) => ({ ...seat, seated: false, ...owed })),
     ];
-    this.change(taskId, (task) => ({ ...task, reviewPanel: { round: reviewRound, seats } }));
+    this.change(taskId, (task) => ({
+      ...task,
+      reviewPanel: { round: reviewRound, seats },
+      parked: reviewers.length > 0 ? undefined : task.parked,
+    }));
     for (const { ref } of reviewers) {
       const model = `${ref.profileId}/${ref.model}`;
       this.assert(!round.asked.has(model), `${taskId} is reviewed twice by ${model} in one round`);
@@ -456,13 +518,15 @@ export class RunSimulation {
 
   /** The reviewer ran into its limit, so its seat waits for quota or for somebody else. */
   private unseat(taskId: string, ref: ModelRef): void {
-    this.round(taskId).asked.delete(`${ref.profileId}/${ref.model}`);
+    const round = this.round(taskId);
+    round.asked.delete(`${ref.profileId}/${ref.model}`);
+    round.cutOff += 1;
     this.change(taskId, (task) => ({
       ...task,
       reviewPanel: {
         round: task.reviewRound,
         seats: (task.reviewPanel?.seats ?? []).map((seat) =>
-          seat.ref === ref ? { ...seat, seated: false } : seat,
+          seat.ref === ref ? { ...seat, seated: false, isOwed: true } : seat,
         ),
       },
     }));
@@ -511,10 +575,10 @@ export class RunSimulation {
     this.assert(!this.active.merging, "two merges at once");
     this.active.merging = true;
     this.mark(taskId, "merging");
-    this.at(this.now + 1, () => {
+    this.work(this.now + 1, () => {
       this.mark(taskId, "merged");
       this.holding.delete(taskId);
-      this.at(this.now + this.random.int(0, 6), () => {
+      this.work(this.now + this.random.int(0, 6), () => {
         this.active.merging = false;
       });
     });
@@ -549,7 +613,7 @@ export class RunSimulation {
     this.assert(this.sessionsOn(ref.profileId) < limit, `${ref.profileId} has a session too many`);
     const counts = this.active[role];
     counts[ref.profileId] = (counts[ref.profileId] ?? 0) + 1;
-    this.at(from + this.random.int(1, 10), () => {
+    this.work(from + this.random.int(1, 10), () => {
       this.quota.use(ref.profileId);
       onEnd(this.quota.cutsOff(ref.profileId));
       counts[ref.profileId] = (counts[ref.profileId] ?? 1) - 1;
@@ -581,6 +645,14 @@ export class RunSimulation {
 
   private at(at: number, run: () => void): void {
     this.events.push({ at, run });
+  }
+
+  /** Something that only this start of Uriel does. */
+  private work(at: number, run: () => void): void {
+    const { life } = this;
+    this.at(at, () => {
+      if (this.life === life) run();
+    });
   }
 
   private open(): number {

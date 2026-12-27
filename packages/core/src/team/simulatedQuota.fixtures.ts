@@ -1,9 +1,8 @@
 import type { ModelRef } from "../provider/models.js";
 import type { UsageSnapshot } from "../provider/profiles.js";
 import { MAX_PARKS } from "./parking.js";
-import { roomOf, withoutCutoff } from "./routing.js";
+import { roomOf, withoutCutoff, withoutReserve } from "./routing.js";
 import { nextTeamActions } from "./scheduler.js";
-import { routingFor } from "./scheduling/quotaStop.js";
 import type { ReviewSeat, SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import type { Random } from "./seededRandom.fixtures.js";
 import { usageUntil } from "./team.fixtures.js";
@@ -17,6 +16,7 @@ export class SimulatedQuota {
   private readonly windows = new Map<string, { used: number; resetsAt: number }>();
   /** With the minute an account opens again, or null when nobody knows. */
   private readonly spent = new Map<string, number | null>();
+  private isUnread = false;
 
   constructor(
     private readonly random: Random,
@@ -48,18 +48,30 @@ export class SimulatedQuota {
     this.spent.set(profileId, opensAt);
     this.at(opensAt, () => {
       this.spent.delete(profileId);
-      if (this.random.chance(0.3)) this.spend(profileId);
+      if (this.random.chance(0.4)) this.spend(profileId);
     });
   }
 
   /** Whether a session of the account is cut off now, by a limit whose end is known. */
   cutsOff(profileId: string): boolean {
-    if (!this.random.chance(0.05)) return false;
+    if (!this.random.chance(0.12)) return false;
     this.spend(profileId);
     return this.spent.get(profileId) !== null;
   }
 
+  /** Uriel has just started and asks each account in a minute. */
+  forgetReadings(): void {
+    this.isUnread = true;
+    this.at(this.minute() + 1, () => {
+      this.isUnread = false;
+    });
+  }
+
   readings(): Record<string, UsageSnapshot> {
+    return this.isUnread ? {} : this.actual();
+  }
+
+  private actual(): Record<string, UsageSnapshot> {
     const profileIds = new Set([...this.spent.keys(), ...this.windows.keys()]);
     return Object.fromEntries(
       [...profileIds].map((id) => {
@@ -80,17 +92,29 @@ export class SimulatedQuota {
     );
   }
 
-  /** The rule that a decision breaks, or null. */
-  brokenRule(input: SchedulerInput, action: TeamAction): string | null {
+  /**
+   * The rule that a decision breaks, or null. `hasBegun` is what the simulation has seen, whatever
+   * the scheduler makes of the task.
+   */
+  brokenRule(input: SchedulerInput, action: TeamAction, hasBegun: boolean): string | null {
     const subject = input.tasks.find((task) => "taskId" in action && task.id === action.taskId);
+    // A task that waits does not take an account that nobody has asked yet for an open one.
+    const isWaiting = Date.parse(subject?.parked?.opensAt ?? "") > input.routing.now;
+    const known = isWaiting ? { ...input.routing, quota: this.actual() } : input.routing;
+    const ownRouting = hasBegun ? withoutReserve(known) : known;
     const closed = openedBy(input, action).find((ref) => {
       // A fix of a run with a number of its own is held back by the provider only.
       const isFree = action.type === "send_back" && input.routing.usageReserve !== "auto";
-      const routing = isFree ? withoutCutoff(input.routing) : routingFor(subject!, input.routing);
+      const routing = isFree ? withoutCutoff(known) : ownRouting;
       const room = roomOf(ref, routing, input.routing.activeSessions[ref.profileId]);
       return room?.state === "closed" && room.opensAt !== null;
     });
     if (closed) return `${action.type} starts on ${closed.profileId}, which has no quota`;
+    if (action.type === "park_task" && hasBegun) {
+      const { profileId, taskId } = action;
+      const isHeld = roomOf({ profileId }, ownRouting)?.state === "closed";
+      return isHeld ? null : `${taskId} waits for the reserve although its work has begun`;
+    }
     if (action.type !== "mark_task" || action.code !== "no_quota") return null;
     const task = input.tasks.find(({ id }) => id === action.taskId)!;
     if ((task.parkCount ?? 0) >= MAX_PARKS) return null;
