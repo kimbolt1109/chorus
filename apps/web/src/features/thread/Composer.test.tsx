@@ -1,4 +1,10 @@
-import { DEFAULT_PREFERENCES, type ClientFrame, type Preferences, type Thread } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  type ClientFrame,
+  type PermissionMode,
+  type Preferences,
+  type Thread,
+} from "@chorus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +13,7 @@ import { createDemoData } from "@/features/demo/demoData";
 import type { PanelTab } from "@/features/panel/Panel";
 import { RpcProvider } from "@/features/sync/RpcProvider";
 import { PreferencesContext } from "@/features/sync/usePreferences";
+import { makeTimer } from "@/features/timers/timers.fixtures";
 import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
@@ -33,9 +40,15 @@ function mount(
   options?: {
     preferences?: Partial<Preferences>;
     onOpenPanel?: (tab?: PanelTab) => void;
+    /** What every provider supports, in place of the demo's own. */
+    permissionModes?: PermissionMode[];
   },
 ) {
   const fixture = rpcFixture();
+  const { shell } = createDemoData();
+  for (const { capabilities } of shell.providers) {
+    capabilities.permissionModes = options?.permissionModes ?? capabilities.permissionModes;
+  }
   const preferences: Preferences = { ...DEFAULT_PREFERENCES, ...options?.preferences };
   render(
     <RpcProvider client={fixture.client}>
@@ -57,7 +70,7 @@ function mount(
   act(() => {
     fixture.socket().open();
     const sub = fixture.frame("sub").id;
-    fixture.socket().receive({ t: "snap", sub, seq: 1, data: createDemoData().shell });
+    fixture.socket().receive({ t: "snap", sub, seq: 1, data: shell });
     fixture.socket().receive({ t: "sync", sub, seq: 1 });
   });
   const requests = (method: string): Request[] =>
@@ -305,6 +318,34 @@ describe("Composer", () => {
     expect(later.disabled).toBe(false);
   });
 
+  it("puts the focus back into the box once a message is scheduled", async () => {
+    const rig = mount();
+    await type("run the nightly checks");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    expect(rig.requests("timers.create")).toHaveLength(1);
+    await act(async () => rig.respondLast(makeTimer({ id: "later" })));
+
+    expect(document.activeElement).toBe(message());
+    await userEvent.keyboard("yes, and then");
+    expect(message().value).toBe("yes, and then");
+  });
+
+  it.each([
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+    ["the clock", () => userEvent.click(screen.getByRole("button", { name: "Send later" }))],
+  ])("goes back to the box when Send later is closed with %s", async (_name, close) => {
+    mount();
+    await type("run the nightly checks");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Delay"));
+    await close();
+    expect(screen.queryByRole("dialog", { name: "Send later" })).toBeNull();
+    expect(document.activeElement).toBe(message());
+    expect(message().value).toBe("run the nightly checks");
+  });
+
   it("keeps a new line on Shift+Enter without sending", async () => {
     const rig = mount();
     await type("line one");
@@ -370,6 +411,19 @@ describe("Composer", () => {
     expect(screen.getByText("42k / 200k")).toBeTruthy();
   });
 
+  it("shows Stop while an agent in the background waits for an answer, and still sends", async () => {
+    const rig = mount({ ...idleThread(), status: "waiting" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop the waiting agent" }));
+    expect(rig.requests("threads.interrupt")).toHaveLength(1);
+    rig.respondLast({ ok: true });
+
+    await type("what next{Escape}");
+    expect(rig.requests("threads.interrupt")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
+    expect(screen.queryByLabelText("Delivery mode")).toBeNull();
+  });
+
   it("cycles the permission mode with Shift+Tab and awaits threads.update BEFORE threads.send (B2)", async () => {
     const thread = idleThread();
     const rig = mount(thread);
@@ -404,6 +458,31 @@ describe("Composer", () => {
       .filter((frame): frame is Request => frame.t === "req")
       .map((req) => req.method);
     expect(reqMethods.indexOf("threads.update")).toBeLessThan(reqMethods.indexOf("threads.send"));
+  });
+
+  it("leads out of a mode the provider does not support when it has only one", async () => {
+    const thread: Thread = { ...idleThread(), mode: "ask" };
+    const rig = mount(thread, { permissionModes: ["full"] });
+    const control = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: /^Permission mode/ });
+    expect(control().title).toBe(
+      "This provider does not support this mode. Press Shift+Tab to change to Full access.",
+    );
+
+    await userEvent.click(message());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: thread.id,
+      patch: { mode: "full" },
+    });
+    expect(control().textContent).toContain("Full access");
+    expect(control().disabled).toBe(true);
+    cleanup();
+
+    const clicked = mount(thread, { permissionModes: ["full"] });
+    await userEvent.click(control());
+    expect(clicked.requests("threads.update")).toHaveLength(1);
   });
 
   it("rolls back permission mode and aborts send if threads.update fails", async () => {

@@ -1,11 +1,10 @@
-import type { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import type { UrielClient } from "@/client/urielClient.js";
 import type { TuiConfig } from "@/config.js";
 import { createTheme } from "@/ui/theme.js";
-import { createWorkbench, openInBrowser } from "./workbench.js";
+import { createWorkbench } from "./workbench.js";
 
 function config(overrides: Partial<TuiConfig> = {}): TuiConfig {
   return {
@@ -516,18 +515,5 @@ describe("workbench loop", () => {
     expect(workbench.state().modal?.kind).toBe("newThread");
     const frame = workbench.render({ width: 110, height: 34 });
     expect(frame.rows.join("\n")).toContain("New thread");
-  });
-});
-
-describe("openInBrowser", () => {
-  it.runIf(process.platform === "win32")("starts Windows' own cmd.exe by its full path", () => {
-    const spawnFn = vi.fn(() => ({ unref: () => undefined }));
-    const env = { SystemRoot: "D:\\Win" };
-    openInBrowser("http://127.0.0.1:9/", env, spawnFn as unknown as typeof spawn);
-    expect(spawnFn).toHaveBeenCalledExactlyOnceWith(
-      "D:\\Win\\System32\\cmd.exe",
-      ["/c", "start", "", "http://127.0.0.1:9/"],
-      expect.objectContaining({ windowsHide: true }),
-    );
   });
 });

@@ -128,10 +128,13 @@ async function open(
     attachFn?: typeof attachTui;
     /** The method the server answers with an error. */
     refuse?: string;
+    /** What the server answers to a method. */
+    answers?: Readonly<Record<string, unknown>>;
+    thread?: Partial<Thread>;
   } = {},
 ) {
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
-  const shown = thread({ id: "t1", projectId: "p1", title: "Queue work" });
+  const shown = thread({ id: "t1", projectId: "p1", title: "Queue work", ...options.thread });
   const calls: { method: string; params: unknown }[] = [];
   let sendThread: (snap: ThreadSnapshot) => void = () => {};
   const snap = (requests: RequestState[]): ThreadSnapshot => ({
@@ -165,6 +168,7 @@ async function open(
     request: vi.fn(async (method: string, params: unknown) => {
       calls.push({ method, params });
       if (method === options.refuse) throw new Error("The database is locked");
+      if (options.answers?.[method] !== undefined) return options.answers[method];
       return method === "preferences.get" ? { defaultProfileId: null, defaultMode: "ask" } : {};
     }),
     subscribe: vi.fn(
@@ -230,6 +234,7 @@ async function open(
     type,
     screen,
     written,
+    stdin,
     ask: (requests: RequestState[]) => sendThread(snap(requests)),
     openThread: () => workbench.actions.openThread("t1"),
   };
@@ -290,6 +295,46 @@ describe("attaching another tool", () => {
   });
 });
 
+describe("opening a pull request", () => {
+  it("says so when its address is not one for a browser", async () => {
+    const pullRequest = {
+      number: 7,
+      title: "Add ledger",
+      state: "OPEN",
+      draft: false,
+      url: "file:///C:/Windows/System32/calc.exe",
+      author: "kim",
+      headRefName: "feat/ledger",
+      baseRefName: "main",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    };
+    const app = await open({
+      answers: {
+        "git.listPullRequests": { available: true, reason: null, items: [pullRequest] },
+        "git.getPullRequest": {
+          ...pullRequest,
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
+          mergeable: null,
+          checks: [],
+          comments: [],
+        },
+      },
+    });
+    await app.openThread();
+    await app.type("/pr");
+    await app.press("return");
+    expect(app.screen()).toContain("#7 Add ledger");
+    await app.press("return");
+    await app.type("o");
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "That is not a web address, so it was not opened.",
+    });
+  });
+});
+
 describe("slash menu", () => {
   it("moves with the arrows and completes with Tab", async () => {
     const app = await open();
@@ -344,6 +389,52 @@ describe("dialogs", () => {
   });
 });
 
+describe("the pairing notice", () => {
+  const urls = ["http://100.84.12.7:4317/pair", "http://192.168.1.20:4317/pair"];
+
+  async function pair(size: { width: number; height: number }) {
+    const app = await open({
+      answers: {
+        "backends.list": { clis: [] },
+        "devices.list": [],
+        "preferences.get": { remote: { enabled: true, host: "0.0.0.0", port: 4317 } },
+        "devices.createPairingCode": {
+          code: "K7Q-4XM",
+          expiresAt: "2026-12-01T10:15:00.000Z",
+          urls,
+          permissions: { filesystemWrite: true },
+        },
+      },
+    });
+    await app.type("/settings");
+    await app.press("return");
+    await app.type("n");
+    await app.press("return");
+    const shown = () => app.workbench.render(size).rows.map(stripAnsi).join("\n");
+    return { ...app, shown };
+  }
+
+  it("shows all of it at once where the screen has the room", async () => {
+    const { shown } = await pair({ width: 80, height: 24 });
+    expect(shown()).toContain("K7Q-4XM");
+    for (const url of urls) expect(shown()).toContain(url);
+    expect(shown()).toContain("use Tailscale on both");
+    expect(shown()).toContain("esc close");
+    expect(shown()).not.toContain("more");
+  });
+
+  it("can be read to its end in a short terminal", async () => {
+    const { shown, press } = await pair({ width: 100, height: 16 });
+    expect(shown()).toContain("K7Q-4XM");
+    expect(shown()).toMatch(/esc close +↓ \d+ more/);
+    for (let step = 0; step < 30; step++) await press("down");
+    expect(shown()).toMatch(/ devices\. +\n/);
+    expect(shown()).toContain("esc close");
+    await press("up");
+    expect(shown()).toMatch(/↓ 1 more/);
+  });
+});
+
 describe("reading a long conversation", () => {
   it("stops at the oldest line, so the first key back down moves the view", async () => {
     const app = await open({ messages: 60 });
@@ -380,6 +471,36 @@ describe("the running screen", () => {
     app.workbench.stop();
     await running;
     expect(app.written.at(-1)).toContain("\u001b[?1049l");
+  });
+
+  it("shows why the server refused what a key asked for, and goes on", async () => {
+    const app = await open({
+      refuse: "git.commentPullRequest",
+      answers: {
+        "git.listPullRequests": {
+          available: true,
+          reason: null,
+          items: [{ number: 7, title: "Add ledger", state: "OPEN", draft: false, author: "kim" }],
+        },
+      },
+    });
+    const running = app.workbench.run();
+    const toast = () => app.workbench.state().toast?.text;
+    await vi.waitFor(() => expect(app.written.join("")).toContain("queue"));
+    const send = async (keys: string): Promise<void> => {
+      for (const key of keys) {
+        app.stdin.push(key);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    await send("/pr\r");
+    await vi.waitFor(() => expect(app.screen()).toContain("#7 Add ledger"));
+    await send("clooks good\r");
+    await vi.waitFor(() => expect(toast()).toBe("The database is locked"));
+    await send("?");
+    await vi.waitFor(() => expect(app.workbench.state().modal?.kind).toBe("help"));
+    app.workbench.stop();
+    await running;
   });
 
   it("writes nothing while idle with motion off", async () => {
@@ -604,5 +725,46 @@ describe("settling, archiving and deleting", () => {
       text: "The database is locked",
     });
     expect(app.workbench.state().thread?.thread.id).toBe("t1");
+  });
+
+  const worktree = { path: "D:\\data\\worktrees\\t-1", branch: "chorus/fix", baseRef: "main" };
+  async function askToDelete(change: Partial<Thread>, answer: unknown = { ok: true }) {
+    const app = await open({ thread: change, answers: { "threads.delete": answer } });
+    await app.openThread();
+    await app.type("/delete");
+    await app.press("return");
+    return app;
+  }
+
+  it("says before deleting that the worktree and its ignored files go too", async () => {
+    const app = await askToDelete({ worktree });
+    const asked = app.screen().replace(/[\s│]+/g, " ");
+    expect(asked).toContain("Its worktree is deleted too, with the ignored files in it");
+    expect(asked).toContain('The branch "chorus/fix" stays.');
+    expect(asked).toContain("The worktree is kept if it has uncommitted changes");
+    expect(asked).toContain(worktree.path);
+    expect(app.calls.map((call) => call.method)).not.toContain("threads.delete");
+  });
+
+  it.each([
+    ["has none", {}],
+    ["shares the one of its team", { worktree, team: { runId: "r", taskId: "t", role: "worker" } }],
+  ] satisfies [string, Partial<Thread>][])(
+    "names no worktree when the thread %s",
+    async (_label, change) => {
+      const app = await askToDelete(change);
+      expect(app.screen()).toContain("This cannot be undone.");
+      expect(app.screen()).not.toContain("orktree is");
+    },
+  );
+
+  it("names a worktree that was kept, and why", async () => {
+    const keptWorktree = { path: worktree.path, reason: "It has changes that are not committed." };
+    const app = await askToDelete({ worktree }, { ok: true, keptWorktree });
+    await app.press("return");
+    expect(app.workbench.state().thread).toBeNull();
+    expect(app.screen()).toContain("Thread deleted, but its worktree was kept");
+    expect(app.screen()).toContain(keptWorktree.reason);
+    expect(app.screen()).toContain(worktree.path);
   });
 });

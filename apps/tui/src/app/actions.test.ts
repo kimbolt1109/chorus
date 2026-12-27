@@ -2,7 +2,7 @@ import type { ThreadSnapshot, Topic, TurnItem } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import type { TopicSubscriptionHandlers, UrielClient } from "@/client/urielClient.js";
-import { createActions } from "./actions.js";
+import { createActions, nextPermissionMode } from "./actions.js";
 import { createAppState, type AppState } from "./state.js";
 
 const thought: TurnItem = {
@@ -55,6 +55,20 @@ function harness(
     subscriptions.filter((entry) => entry.topic.kind === kind && !entry.closed);
   return { actions, open, liveOutput: () => state.liveOutput, state: () => state };
 }
+
+describe("nextPermissionMode", () => {
+  it("goes through the modes the provider supports and wraps", () => {
+    expect(nextPermissionMode("plan", ["plan", "ask"])).toBe("ask");
+    expect(nextPermissionMode("ask", ["plan", "ask"])).toBe("plan");
+    expect(nextPermissionMode("ask", undefined)).toBe("edits");
+  });
+
+  it("leads from an unsupported mode to a supported one, also when there is only one", () => {
+    expect(nextPermissionMode("ask", ["full"])).toBe("full");
+    expect(nextPermissionMode("full", ["full"])).toBe("full");
+    expect(nextPermissionMode("ask", [])).toBe("ask");
+  });
+});
 
 describe("live output across a re-sent thread snapshot", () => {
   it("subscribes again, so a running thought is replaced whole and not left as its tail", async () => {

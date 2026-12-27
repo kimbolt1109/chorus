@@ -12,6 +12,7 @@ import { shimmerText } from "@/ui/gradient.js";
 import { renderMarkdown } from "@/ui/markdown.js";
 import { band, fadingRule, splitRow } from "@/ui/rows.js";
 import { spinnerGlyph, type Theme } from "@/ui/theme.js";
+import { itemsByRun, withOwnMessage } from "./ownMessage.js";
 import { groupHeading, groupWork, isLive, type WorkGroup } from "./workGroups.js";
 
 export interface TranscriptOptions {
@@ -692,12 +693,7 @@ export function layoutTranscript(
   snapshot: ThreadSnapshot,
   options: TranscriptOptions,
 ): TranscriptLayout {
-  const byRun = new Map<string, ThreadItem[]>();
-  for (const entry of snapshot.items) {
-    const list = byRun.get(entry.runId);
-    if (list === undefined) byRun.set(entry.runId, [entry]);
-    else list.push(entry);
-  }
+  const byRun = itemsByRun(snapshot.items);
   const { styler } = options.theme;
   const lines: string[] = [];
   const itemRows = new Map<string, number>();
@@ -757,7 +753,7 @@ export function layoutTranscript(
     lines.push("");
   }
   for (const run of runs) {
-    const items = byRun.get(run.id) ?? [];
+    const items = withOwnMessage(run, byRun.get(run.id) ?? []);
     if (items.length === 0 && run.status === "queued") continue;
     drawItems(items);
     lines.push("", renderRunSummary(run, options), "", "");

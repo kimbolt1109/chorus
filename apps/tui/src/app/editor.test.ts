@@ -1,10 +1,10 @@
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { editInEditor, editorCommand } from "./editor.js";
+import { editInEditor, editorCommand, keepEdit } from "./editor.js";
 
 describe("editorCommand", () => {
   const command = (value: string) => editorCommand({ VISUAL: value });
@@ -49,7 +49,8 @@ describe("editInEditor", () => {
     const files: string[] = [];
     const spawnFn = vi.fn((_command: string, args: string[]) => {
       const child = new EventEmitter();
-      const file = args.at(-1) ?? "";
+      // On Windows the shell takes the quotes off.
+      const file = (args.at(-1) ?? "").replace(/^"(.*)"$/, "$1");
       files.push(file);
       queueMicrotask(() => {
         edit(file);
@@ -94,5 +95,17 @@ describe("editInEditor", () => {
     await expect(
       editInEditor("a.md", "x", { EDITOR: "/opt/ed" }, spawnFn as unknown as typeof spawn),
     ).rejects.toThrow("Could not start /opt/ed: spawn ENOENT");
+  });
+});
+
+describe("keepEdit", () => {
+  it("writes the text to a file of its own each time", () => {
+    const kept = [keepEdit("src/a b.ts", "first"), keepEdit("src/a b.ts", "second")];
+    try {
+      expect(kept.map((file) => basename(file))).toEqual(["a_b.ts", "a_b.ts"]);
+      expect(kept.map((file) => readFileSync(file, "utf8"))).toEqual(["first", "second"]);
+    } finally {
+      for (const file of kept) rmSync(dirname(file), { recursive: true, force: true });
+    }
   });
 });

@@ -10,6 +10,7 @@ const PROGRAMS = {
   cmd: "cmd.exe",
   powershell: "WindowsPowerShell\\v1.0\\powershell.exe",
   taskkill: "taskkill.exe",
+  rundll32: "rundll32.exe",
 } as const;
 
 /** Windows ignores the case of variable names; a copy of the environment does not. */

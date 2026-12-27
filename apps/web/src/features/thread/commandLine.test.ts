@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+
+import { isPlainCommand, redirectTargets, splitCommand } from "./commandLine";
+
+const words = (command: string) => splitCommand(command).map((segment) => segment.tokens);
+
+describe("splitCommand", () => {
+  it.each(["a 1 && b", "a 1 || b", "a 1 & b", "a 1; b", "a 1\nb", "a 1\r\nb", "a 1\rb", "a 1&b"])(
+    "sees two commands in %j",
+    (command) => {
+      expect(splitCommand(command)).toEqual([
+        { tokens: ["a", "1"], piped: false },
+        { tokens: ["b"], piped: false },
+      ]);
+    },
+  );
+
+  it.each(["a | b", "a|b", "a |& b", "a |\n b", "a | & b"])("sees the pipe in %j", (command) => {
+    expect(splitCommand(command)).toEqual([
+      { tokens: ["a"], piped: false },
+      { tokens: ["b"], piped: true },
+    ]);
+  });
+
+  it("splits nothing inside quotes and keeps what touches them in one word", () => {
+    expect(words(`a "b & c" 'd; e|f' "" g"h i"'j'/k`)).toEqual([
+      ["a", "b & c", "d; e|f", "", "gh ij/k"],
+    ]);
+  });
+
+  it("does not take the & of a redirection for a separator", () => {
+    expect(words("a 2>&1 &>b &>>c >&d <&3 & e")).toEqual([
+      ["a", "2>&1", "&>b", "&>>c", ">&d", "<&3"],
+      ["e"],
+    ]);
+  });
+
+  it("starts a new word at a redirection", () => {
+    expect(words(`a>b "c">>d 2>e`)).toEqual([["a", ">b", "c", ">>d", "2>e"]]);
+  });
+
+  it("has no commands for an empty line", () => {
+    expect(splitCommand(" ; \n & ")).toEqual([]);
+  });
+});
+
+describe("redirectTargets", () => {
+  it.each(["a >f", "a > f", "a>>f", "a 2>f", "a &>f", "a &> f", "a >& f", "a >&f", "a *>f"])(
+    "finds the file that %j writes",
+    (command) => {
+      expect(redirectTargets(words(command)[0] ?? [])).toEqual(["f"]);
+    },
+  );
+
+  it.each(["a 2>&1", "a >&2", "a 2>&-", "a >/dev/null", "a &> NUL", "a 2>$null", "a <f"])(
+    "finds none in %j",
+    (command) => {
+      expect(redirectTargets(words(command)[0] ?? [])).toEqual([]);
+    },
+  );
+});
+
+describe("isPlainCommand", () => {
+  it.each([
+    "git log --format='%h (%an)' -5",
+    "ls ${DIR} 2>&1 | head",
+    "git show HEAD@{12} stash@{0} @{upstream}",
+    "find . \\( -name a \\)",
+    "cat C:\\work\\a#b.txt",
+  ])("accepts %j", (command) => {
+    expect(isPlainCommand(command)).toBe(true);
+  });
+
+  it.each([
+    "ls $(a)",
+    'ls "$(a)"',
+    "ls `a`",
+    "cat <(a)",
+    "a >(b)",
+    "gc (a)",
+    "gc {a}",
+    "gc @{b=a}",
+    "echo \\( a )",
+    'echo \\" ; a',
+    "echo $'\\'' ; a ; '",
+    'dir ^" & a ^"',
+    "echo it's & a",
+    "ls # a",
+    "ls;# a",
+    "dir <# a #>",
+    "cat <<EOF",
+    "echo \u201ca",
+  ])("rejects %j", (command) => {
+    expect(isPlainCommand(command)).toBe(false);
+  });
+});

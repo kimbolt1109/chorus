@@ -74,7 +74,13 @@ export type Modal =
       readonly command: string;
       readonly argument: string | null;
     }
-  | { readonly kind: "notice"; readonly title: string; readonly rows: readonly string[] }
+  | {
+      readonly kind: "notice";
+      readonly title: string;
+      readonly rows: readonly string[];
+      /** Rows scrolled past, in a notice that is taller than the screen. */
+      readonly offset?: number;
+    }
   | {
       readonly kind: "diff";
       readonly title: string;

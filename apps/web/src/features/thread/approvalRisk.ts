@@ -1,5 +1,6 @@
 import type { RuntimeRequest } from "@chorus/core";
 
+import { isPlainCommand, redirectTargets, splitCommand } from "./commandLine";
 import { relativeToRoot } from "./workspacePaths";
 
 /**
@@ -16,11 +17,6 @@ export interface ApprovalRisk {
 }
 
 type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
-
-interface Segment {
-  tokens: string[];
-  piped: boolean;
-}
 
 const READ_ONLY = new Set([
   "ls",
@@ -72,6 +68,13 @@ const READ_ONLY_GIT = new Set([
   "describe",
   "shortlog",
 ]);
+/** Options that make a reading command start a program. Git and sort accept shortened names. */
+const PROGRAM_OPTION = new Map([
+  ["git", /^(?:-\w*O|--op)/],
+  ["sort", /^--co/],
+  ["rg", /^--(?:pre|hostname-bin)(?:=|$)/],
+  ["ag", /^--pager/],
+]);
 const DELETERS = new Set(["rm", "rmdir", "rd", "del", "erase", "unlink", "remove-item", "ri"]);
 const WRITERS = new Set(["tee", "out-file", "set-content", "add-content"]);
 const MOVERS = new Set(["cp", "mv", "copy", "move", "copy-item", "move-item"]);
@@ -97,7 +100,16 @@ const SHELLS = new Set([
 ]);
 const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 const POWERSHELLS = new Set(["powershell", "pwsh"]);
-const NULL_DEVICES = new Set(["/dev/null", "nul", "$null"]);
+/**
+ * Programs in folders only an administrator can write to. The name of a program anywhere else says
+ * nothing: an agent can write its own `ls` into the project.
+ */
+const SYSTEM_PROGRAM =
+  /^c:\/(?:windows\/(?:system32|syswow64|sysnative)\/[^/]+|program files(?: \(x86\))?\/.+)$/i;
+const POSIX_SYSTEM_PROGRAM = /^\/(?:usr\/)?s?bin\/[^/\\]+$/;
+const HOME_FOLDER = /^(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|%USERPROFILE%)(?:[\\/]|$)/i;
+/** A folder held in a variable. Without a value, what is left of the path starts at the root. */
+const VARIABLE_FOLDER = /^(?!\$\{?PWD\b)(?:\$\{?(?:env:)?\w+\}?|%\w+%)[\\/]/i;
 
 const REASON = {
   push: "Pushes commits to a remote",
@@ -130,10 +142,9 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
 
   const segments = splitCommand(request.detail);
   const reasons = new Set<string>();
-  // Command substitution can hide anything, so it never counts as read-only.
-  let readOnly = !/\$\(|`/.test(request.detail);
+  let readOnly = isPlainCommand(request.detail);
   segments.forEach((segment, index) => {
-    const { program, args } = programOf(segment.tokens);
+    const { program, args, isKnown } = programOf(segment.tokens);
     const writes = redirectTargets(segment.tokens);
     if (writes.length > 0) readOnly = false;
     if (writes.some((target) => isOutside(target, workspaceRoot))) reasons.add(REASON.writeOutside);
@@ -147,7 +158,7 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
       const inner = approvalRisk({ ...request, detail: script }, workspaceRoot);
       for (const reason of inner.reasons) reasons.add(reason);
     }
-    if (!isReadOnly(program, args)) readOnly = false;
+    if (!isKnown || !isReadOnly(program, args)) readOnly = false;
   });
 
   if (reasons.size > 0) return { level: "risky", reasons: [...reasons] };
@@ -254,7 +265,12 @@ function programReasons(program: string, args: string[], root: string | null): s
   if (DELETERS.has(program)) {
     const targets = args.filter((arg) => !arg.startsWith("-") && !/^\/[a-z]$/i.test(arg));
     const outside = targets.some(
-      (target) => target === "/" || target === "*" || target === "/*" || isOutside(target, root),
+      (target) =>
+        target === "/" ||
+        target === "*" ||
+        target === "/*" ||
+        VARIABLE_FOLDER.test(target) ||
+        isOutside(target, root),
     );
     if (outside) return [REASON.deleteOutside];
     return targets.some((target) => /(^|[\\/])\.git[\\/]?$/.test(target)) ? [REASON.discard] : [];
@@ -272,6 +288,7 @@ function programReasons(program: string, args: string[], root: string | null): s
 }
 
 function isReadOnly(program: string, args: string[]): boolean {
+  if (args.some((arg) => PROGRAM_OPTION.get(program)?.test(arg))) return false;
   if (program === "git") {
     const sub = args.find((arg) => !arg.startsWith("-"));
     return sub !== undefined && READ_ONLY_GIT.has(sub.toLowerCase());
@@ -300,71 +317,32 @@ function methodSends(lowerArgs: string[]): boolean {
   });
 }
 
-/** Paths that `>`/`>>` redirections write to, ignoring stream merges and null devices. */
-function redirectTargets(tokens: string[]): string[] {
-  const targets: string[] = [];
-  tokens.forEach((token, index) => {
-    const match = /^\d?>>?(.*)$/.exec(token);
-    if (match === null) return;
-    const target = match[1] !== "" ? match[1] : tokens[index + 1];
-    if (target === undefined || target.startsWith("&")) return;
-    if (NULL_DEVICES.has(target.toLowerCase())) return;
-    targets.push(target);
-  });
-  return targets;
-}
-
-function programOf(tokens: string[]): { program: string; args: string[] } {
+/**
+ * The program by its bare name, and whether that name can be trusted to be the real one. A variable
+ * set in front of it, such as PATH or GIT_EXTERNAL_DIFF, can put another program in its place.
+ */
+function programOf(tokens: string[]): { program: string; args: string[]; isKnown: boolean } {
   const start = tokens.findIndex((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-  if (start === -1) return { program: "", args: [] };
+  if (start === -1) return { program: "", args: [], isKnown: false };
   const raw = tokens[start] ?? "";
   const base = raw.split(/[\\/]/).at(-1) ?? raw;
   return {
     program: base.toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, ""),
     args: tokens.slice(start + 1),
+    isKnown: start === 0 && isKnownProgram(raw),
   };
 }
 
-/** Splits on `&&`, `||`, `;`, `|` and newlines outside quotes, then into whitespace tokens. */
-function splitCommand(command: string): Segment[] {
-  const segments: Segment[] = [];
-  let current = "";
-  let quote: string | null = null;
-  let piped = false;
-  const flush = (nextPiped: boolean) => {
-    const tokens = [...current.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
-      (match) => match[1] ?? match[2] ?? match[3] ?? "",
-    );
-    if (tokens.length > 0) segments.push({ tokens, piped });
-    current = "";
-    piped = nextPiped;
-  };
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index] ?? "";
-    const next = command[index + 1];
-    if (quote !== null) {
-      if (char === quote) quote = null;
-      current += char;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      current += char;
-    } else if ((char === "&" || char === "|") && next === char) {
-      flush(false);
-      index += 1;
-    } else if (char === "|") {
-      flush(true);
-    } else if (char === ";" || char === "\n") {
-      flush(false);
-    } else {
-      current += char;
-    }
-  }
-  flush(false);
-  return segments;
+/** True for a bare name, which the shell looks up, and for the path of an installed program. */
+function isKnownProgram(raw: string): boolean {
+  const path = raw.replace(/\\/g, "/");
+  if (!path.includes("/")) return true;
+  if (path.split("/").includes("..")) return false;
+  return POSIX_SYSTEM_PROGRAM.test(raw) || SYSTEM_PROGRAM.test(path);
 }
 
 function isOutside(path: string, root: string | null): boolean {
-  if (path === "~" || path.startsWith("~/") || path.startsWith("~\\")) return true;
+  if (HOME_FOLDER.test(path)) return true;
   if (root === null) return false;
   const absolute = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("/") || path.startsWith("\\\\");
   return absolute && relativeToRoot(path, root) === path;

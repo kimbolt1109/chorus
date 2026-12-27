@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
@@ -7,8 +6,8 @@ import type { PermissionMode } from "@chorus/core";
 
 import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
+import { openInBrowser } from "@/bootstrap/browser.js";
 import { readClipboard, type ClipboardContent } from "@/bootstrap/clipboard.js";
-import { systemProgram } from "@/bootstrap/systemPrograms.js";
 import type { TuiConfig } from "@/config.js";
 import type { attachTui } from "@/terminalAttach.js";
 import {
@@ -45,7 +44,8 @@ import {
   type TextInput,
 } from "@/ui/textInput.js";
 import { createActions, keyContext, type Actions } from "./actions.js";
-import { editInEditor } from "./editor.js";
+import { deleteThreadQuestion } from "./deleteThread.js";
+import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
 import { serverLostNotice } from "./serverLost.js";
@@ -171,24 +171,6 @@ export function applyEdit(input: TextInput, op: EditOp): TextInput {
     case "clear":
       return clearDraft(input);
   }
-}
-
-/** Runs the OS handler for a URL. */
-export function openInBrowser(
-  url: string,
-  env: NodeJS.ProcessEnv,
-  spawnFn: typeof spawn = spawn,
-): void {
-  if (process.platform === "win32") {
-    spawnFn(systemProgram("cmd", env), ["/c", "start", "", url], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-    }).unref();
-    return;
-  }
-  const command = process.platform === "darwin" ? "open" : "xdg-open";
-  spawnFn(command, [url], { detached: true, stdio: "ignore" }).unref();
 }
 
 /** The modal a fresh `/new` opens, with the launch project, last provider and mode preselected. */
@@ -332,7 +314,12 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     workspace: () => workspaceFor(state),
     theme: () => theme,
     editText: (title, initial) => editText(title, initial),
-    openUrl: (url) => openInBrowser(url, config.env),
+    keepEdit,
+    openUrl: (url) => {
+      if (!openInBrowser(url, config.env)) {
+        host.toast("danger", "That is not a web address, so it was not opened.");
+      }
+    },
     repaint: () => paintSoon(),
   };
 
@@ -587,10 +574,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         return;
       }
       case "help":
+      case "notice":
       case "diff": {
-        const { height } = overlaySize(screenSize.width, screenSize.height);
-        const limit = maxModalOffset(modal, height);
-        const offset = Math.max(0, Math.min(limit, modal.offset + delta));
+        const limit = maxModalOffset(
+          modal,
+          overlaySize(modal, screenSize.width, screenSize.height),
+        );
+        const offset = Math.max(0, Math.min(limit, (modal.offset ?? 0) + delta));
         set((previous) => ({ ...previous, modal: { ...modal, offset } }));
         return;
       }
@@ -1020,19 +1010,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "revertDo":
         await actions.revertLastTurn();
         return;
-      case "delete":
-        set((previous) => ({
-          ...previous,
-          modal: {
-            kind: "confirm",
-            title: "Delete this thread?",
-            body: "The thread and its transcript are removed. This cannot be undone.",
-            label: "Delete",
-            command: "deleteDo",
-            argument: null,
-          },
-        }));
+      case "delete": {
+        const thread = state.thread?.thread;
+        if (thread !== undefined) {
+          set((previous) => ({ ...previous, modal: deleteThreadQuestion(thread) }));
+        }
         return;
+      }
       case "deleteDo":
         if (await actions.deleteThread()) actions.toast("success", "Deleted.");
         return;
@@ -1657,10 +1641,22 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     const spinner = setInterval(tick, FRAME_MS);
     spinner.unref?.();
 
+    /** Finishes what a key, a click or a paste asked for. A request the server refuses is shown. */
+    const perform = async (work: Promise<unknown>): Promise<void> => {
+      let result: unknown;
+      try {
+        result = await work;
+      } catch (error) {
+        host.toast("danger", error instanceof Error ? error.message : String(error));
+      }
+      if (result === "quit") resolveQuit?.();
+      else paint();
+    };
+
     // Keys are read from a second stream, so mouse reports never reach the key parser.
     const keys = new PassThrough();
     const withoutMouse = createMouseFilter((input) => {
-      void handleMouse(input).then(() => paint());
+      void perform(handleMouse(input));
     });
     const onData = (chunk: Buffer | string): void => {
       if (suspended) return;
@@ -1684,17 +1680,14 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       if (key.name === "paste-end") {
         const buffered = pasteBuffer ?? "";
         pasteBuffer = null;
-        void handlePaste(buffered).then(() => paint());
+        void perform(handlePaste(buffered));
         return;
       }
       if (pasteBuffer !== null) {
         pasteBuffer += key.sequence ?? _text ?? "";
         return;
       }
-      void handleKey(key).then((result) => {
-        if (result === "quit") resolveQuit?.();
-        else paint();
-      });
+      void perform(handleKey(key));
     };
     const onResize = (): void => {
       previousFrame = null;

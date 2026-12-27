@@ -13,6 +13,7 @@ export interface FakeHost {
   readonly modals: Modal[];
   readonly openedThreads: string[];
   readonly openedUrls: string[];
+  readonly keptEdits: Array<{ title: string; text: string }>;
   state(): AppState;
   patch(partial: Partial<AppState>): void;
   closeScreen(): void;
@@ -40,6 +41,7 @@ export function fakeHost(options: {
   const modals: Modal[] = [];
   const openedThreads: string[] = [];
   const openedUrls: string[] = [];
+  const keptEdits: FakeHost["keptEdits"] = [];
 
   const client = {
     request: async (method: string, params: unknown) => {
@@ -106,6 +108,10 @@ export function fakeHost(options: {
     workspace: () => "C:/work/project",
     theme: () => theme,
     editText: async () => null,
+    keepEdit: (title, text) => {
+      keptEdits.push({ title, text });
+      return `C:/temp/kept/${title}`;
+    },
     openUrl: (url) => {
       openedUrls.push(url);
     },
@@ -121,6 +127,7 @@ export function fakeHost(options: {
     modals,
     openedThreads,
     openedUrls,
+    keptEdits,
     state: () => state,
     patch: (partial) => {
       state = { ...state, ...partial };

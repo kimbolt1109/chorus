@@ -23,6 +23,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
   let selectedPath: string | null = null;
   const cache = new Map<string, FileContent>();
   const pending = new Set<string>();
+  let editing = false;
 
   function scope() {
     const thread = host.state().thread?.thread;
@@ -46,6 +47,46 @@ export function createFilesScreen(host: ScreenHost): Screen {
         pending.delete(path);
         host.repaint();
       });
+  }
+
+  /** Edits a file as it is on disk now: the text on screen can be older than an agent's change. */
+  async function editFile(path: string): Promise<"refresh" | void> {
+    const target = { ...scope(), path };
+    const content = await host.client.request("files.read", target);
+    cache.set(path, { path, ...content });
+    if (content.binary) {
+      host.toast("info", `${path} is binary and cannot be edited.`);
+      return;
+    }
+    // Only the start of a truncated file is here, so saving it would cut off the rest.
+    if (content.truncated) {
+      host.toast("danger", `${path} is too large to edit in Uriel. Open it in your own editor.`);
+      return;
+    }
+    const edited = await host.editText(path, content.text);
+    if (edited === null || edited === content.text) return;
+    cache.delete(path);
+    try {
+      await host.client.request("files.write", {
+        ...target,
+        text: edited,
+        ...(content.mtimeMs === undefined ? {} : { expectedMtimeMs: content.mtimeMs }),
+      });
+      host.toast("success", `Saved ${path}.`);
+    } catch (error) {
+      const kept = host.keepEdit(path, edited);
+      host.openModal({
+        kind: "notice",
+        title: "Not saved",
+        rows: [
+          `${path} was not saved. ${error instanceof Error ? error.message : String(error)}`,
+          "",
+          "Your text is in this file:",
+          kept,
+        ],
+      });
+    }
+    return "refresh";
   }
 
   const spec: ListScreenSpec<FilesData> = {
@@ -136,22 +177,14 @@ export function createFilesScreen(host: ScreenHost): Screen {
             screenHost.toast("info", "Select a text file first.");
             return;
           }
-          const content = cache.get(selectedPath);
-          if (content === undefined) {
-            screenHost.toast("info", "That file is still loading.");
-            return;
+          // Reading the file takes a moment, and a second press must not open a second editor.
+          if (editing) return;
+          editing = true;
+          try {
+            return await editFile(selectedPath);
+          } finally {
+            editing = false;
           }
-          const edited = await screenHost.editText(content.path, content.text);
-          if (edited === null || edited === content.text) return;
-          await screenHost.client.request("files.write", {
-            ...scope(),
-            path: content.path,
-            text: edited,
-            ...(content.mtimeMs === undefined ? {} : { expectedMtimeMs: content.mtimeMs }),
-          });
-          cache.delete(content.path);
-          screenHost.toast("success", `Saved ${content.path}.`);
-          return "refresh";
         },
       },
     ],

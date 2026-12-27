@@ -7,7 +7,7 @@ import { gradientText } from "@/ui/gradient.js";
 import { band, keyHints, splitRow } from "@/ui/rows.js";
 import type { Theme } from "@/ui/theme.js";
 
-import { activeToast, openRequest, threadBusy, type AppState } from "@/app/state.js";
+import { activeToast, openRequest, threadBusy, type AppState, type Modal } from "@/app/state.js";
 import { chooseDefaultProvider, choosePermissionMode, firstModelFor } from "@/app/launch.js";
 import { renderComposer } from "./composer.js";
 import { renderDock } from "./dock.js";
@@ -189,14 +189,19 @@ function viewport(lines: readonly string[], height: number, scrollFromBottom: nu
   return slice;
 }
 
-/** Where the modal sits: a fixed share of the screen so long lists scroll inside it. */
+/**
+ * Where the modal sits: a fixed share of the screen so long lists scroll inside it. A notice may
+ * take every row, because all of it is there to be read.
+ */
 export function overlaySize(
+  modal: Modal,
   screenWidth: number,
   screenHeight: number,
 ): { width: number; height: number } {
+  const share = Math.min(screenHeight, Math.max(8, Math.min(26, screenHeight - 4)));
   return {
     width: Math.min(screenWidth, Math.max(34, Math.min(84, screenWidth - 6))),
-    height: Math.min(screenHeight, Math.max(8, Math.min(26, screenHeight - 4))),
+    height: modal.kind === "notice" ? screenHeight : share,
   };
 }
 
@@ -242,8 +247,14 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     );
     rows.push(footerRow(state, { ...options, width }, thread));
 
-    const size = overlaySize(width, height);
-    const overlay = renderModal(state, { ...size, theme, now: options.now });
+    const overlay =
+      state.modal === null
+        ? null
+        : renderModal(state, {
+            ...overlaySize(state.modal, width, height),
+            theme,
+            now: options.now,
+          });
     if (overlay !== null) rows = floatOverlay(overlay, rows, width, theme);
 
     const toast = toastRow(state, options, width);

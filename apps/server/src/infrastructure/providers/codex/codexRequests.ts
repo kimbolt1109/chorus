@@ -178,14 +178,16 @@ export function mapRequest(
     throw new JsonRpcError(-32602, "Codex did not offer a supported approval decision");
   const changes = item?.type === "file_change" ? item.changes : [];
   const reason = typeof params.reason === "string" ? params.reason : undefined;
+  const text = command ? commandText(params.command, params.commandActions) : undefined;
   const detail = command
-    ? (commandText(params.command, params.commandActions) ?? (reason || UNNAMED_COMMAND))
+    ? (text ?? (reason || UNNAMED_COMMAND))
     : changes.map(({ path }) => path).join("\n") || reason || "Apply the requested changes";
   return {
     request: {
       ...base,
       kind: "approval",
-      subject: command ? "command" : "file_change",
+      // Clients read a "command" detail as a command line, which a reason in plain words is not.
+      subject: !command ? "file_change" : text === undefined ? "other" : "command",
       title: command ? "Run command" : "Apply file changes",
       detail,
       diff: unifiedApprovalDiff(changes, cwd),

@@ -24,12 +24,14 @@ const INSET = 3;
 /** Edge, title and the blank row under it, then the blank row, the hints and the edge at the foot. */
 const DIALOG_CHROME = 6;
 
-function innerWidth(options: OverlayOptions): number {
+type DialogSize = Pick<OverlayOptions, "width" | "height">;
+
+function innerWidth(options: DialogSize): number {
   return Math.max(14, options.width - INSET * 2);
 }
 
 /** Body rows a dialog can show without growing past its height. */
-function bodyRoom(options: OverlayOptions): number {
+function bodyRoom(options: DialogSize): number {
   return Math.max(1, options.height - DIALOG_CHROME);
 }
 
@@ -343,8 +345,9 @@ const HELP_ROWS: readonly string[] = [
 const DIFF_FILE_ROW = /^(\w+) (.+?) {2}\+(\d+) -(\d+)$/;
 
 /** Furthest a scrolling dialog may go before its last row would leave the bottom. */
-export function maxModalOffset(modal: Modal, height: number): number {
-  const room = Math.max(1, height - DIALOG_CHROME);
+export function maxModalOffset(modal: Modal, size: DialogSize): number {
+  const room = bodyRoom(size);
+  if (modal.kind === "notice") return Math.max(0, noticeRows(modal, size).length - room);
   if (modal.kind === "help") return Math.max(0, HELP_ROWS.length - room);
   if (modal.kind === "diff") {
     // Every file heading after the first also gets a blank row above it.
@@ -359,7 +362,7 @@ export function renderHelp(
   options: OverlayOptions,
 ): string[] {
   const { styler, palette } = options.theme;
-  const offset = Math.min(modal.offset, maxModalOffset(modal, options.height));
+  const offset = Math.min(modal.offset, maxModalOffset(modal, options));
   const body = HELP_ROWS.slice(offset, offset + bodyRoom(options)).map((row) => {
     if (!row.startsWith("  ")) return styler.bold(styler.fgHex(palette.accent, row));
     const command = /^ {2}(\/\S+)(\s+)(.*)$/.exec(row);
@@ -382,12 +385,22 @@ export function renderConfirm(
   ]);
 }
 
+function noticeRows(modal: Extract<Modal, { kind: "notice" }>, size: DialogSize): string[] {
+  return modal.rows.flatMap((row) => wrapText(row, innerWidth(size)));
+}
+
 export function renderNotice(
   modal: Extract<Modal, { kind: "notice" }>,
   options: OverlayOptions,
 ): string[] {
-  const body = modal.rows.flatMap((row) => wrapText(row, innerWidth(options)));
-  return dialog(modal.title, body, options, [{ key: "esc", label: "close" }]);
+  const limit = maxModalOffset(modal, options);
+  const offset = Math.min(modal.offset ?? 0, limit);
+  const body = noticeRows(modal, options).slice(offset, offset + bodyRoom(options));
+  const below = limit - offset;
+  return dialog(modal.title, body, options, [
+    ...(limit > 0 ? [{ key: "↑↓", label: "scroll" }] : []),
+    { key: "esc", label: below > 0 ? `close   ↓ ${below} more` : "close" },
+  ]);
 }
 
 /** A single-line text prompt. */
