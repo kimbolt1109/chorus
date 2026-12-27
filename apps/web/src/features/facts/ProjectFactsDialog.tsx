@@ -23,9 +23,9 @@ export function ProjectFactsDialog({
   onDismiss(): void;
 }) {
   const { client } = useRpc();
-  const mayWrite = useWriteAccess();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [removing, setRemoving] = useState<ProjectFact | null>(null);
+  const mayWrite = useWriteAccess(true, removing);
   /** How many removals were written: after each the list is read again. */
   const [written, setWritten] = useState(0);
 

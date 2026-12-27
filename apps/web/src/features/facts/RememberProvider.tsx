@@ -14,8 +14,8 @@ export function RememberProvider({
   projectId: string | null;
   children: ReactNode;
 }) {
-  const mayWrite = useWriteAccess(projectId !== null);
   const [words, setWords] = useState<string | null>(null);
+  const mayWrite = useWriteAccess(projectId !== null, words);
   return (
     <RememberContext.Provider value={projectId !== null && mayWrite ? setWords : null}>
       {children}

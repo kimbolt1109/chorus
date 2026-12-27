@@ -211,6 +211,19 @@ describe("the offer to remember a message", () => {
     expect(offers()[0]!.closest("section")?.textContent).toContain("Not 5173, use 4173");
   });
 
+  it("is gone after the owner has taken write access from the device meanwhile", async () => {
+    const { user, answer, ready } = mount();
+    await ready();
+    await user.click(offers()[0]!);
+    await answer("projectFacts.propose", {
+      error: "This paired device does not have filesystem:write permission",
+    });
+    await answer("devices.access", { result: { filesystemWrite: false } });
+    expect(screen.getByRole("alert").textContent).toContain("does not have filesystem:write");
+    await user.click(screen.getByRole("button", { name: /^Cancel/ }));
+    expect(offers()).toHaveLength(0);
+  });
+
   it("is not made on a device that may only read, nor outside a project", async () => {
     const { ready } = mount({ may: false });
     await ready();
