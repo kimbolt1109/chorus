@@ -1,5 +1,7 @@
 import type { ThreadSnapshot } from "@chorus/core";
 
+import { transcriptItems } from "@/views/ownMessage.js";
+
 /** One matching line of a thread, with the item it came from. */
 export interface FindHit {
   readonly label: string;
@@ -45,7 +47,7 @@ export function findInTranscript(
   const term = query.trim().toLowerCase();
   if (snapshot === null || term === "") return [];
   const hits: FindHit[] = [];
-  for (const entry of [...snapshot.items].reverse()) {
+  for (const entry of transcriptItems(snapshot).reverse()) {
     for (const block of textOf(entry.item as never)) {
       for (const line of block.split("\n")) {
         if (line.toLowerCase().includes(term)) {
