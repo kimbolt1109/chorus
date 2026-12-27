@@ -62,6 +62,10 @@ debate task was escalated for a shortage that ends by itself.
   open. With nothing open, waiting would free no slot, so it starts with the slots there are.
 - When even two workers do not fit, both start actions carry `oneAtATime`. The server makes both
   folders first, from the same commit, then runs the workers one after another in a single slot.
+- A start that short memory makes smaller, one by one or with fewer attempts, waits until quiet
+  sessions were asked to make room (ADR 032). `slotShortage.ts` finds it by asking the scheduler a
+  second time as if there were no `slotLimit`; the driver uses the same answer to see whether
+  memory is what holds work back, also beside a free slot.
 - `schedulerRuns.test.ts` plays whole runs with seeded random plans, limits, busy accounts and
   memory. It fails on more sessions than allowed, on a run that stops with work left, and on a
   task given up although it could start with every slot and account free.

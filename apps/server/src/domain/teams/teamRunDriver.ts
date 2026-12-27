@@ -1,6 +1,7 @@
 import {
-  nextTeamActions,
+  sessionsWanted,
   type Project,
+  type SchedulerInput,
   type TeamAction,
   type TeamRun,
   type TeamRunStatus,
@@ -16,7 +17,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
-import { RunMemoryCap } from "./runMemoryCap.js";
+import { RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
 import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
@@ -66,14 +67,6 @@ export interface TeamRunDriverDeps {
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
-
-/** Whether a task is at a point where its next step needs a free session. */
-function waitsForSlot(task: TeamTask): boolean {
-  if (task.status === "in_review") {
-    return task.reviewPanel?.seats.some(({ seated }) => !seated) === true;
-  }
-  return ["ready", "awaiting_judge", "awaiting_review", "reviewed"].includes(task.status);
-}
 
 /**
  * Drives one active TeamRun across planning, serialized scheduling (`nextTeamActions`),
@@ -165,13 +158,14 @@ export class TeamRunDriver {
     );
   }
 
-  kickScheduler(): void {
+  /** `hasLookedForRoom`: quiet sessions were asked to make room for what was held back for that. */
+  kickScheduler(hasLookedForRoom = false): void {
     if (this.isAborted() || this.preparing || !this.prepared) return;
     if (this.scheduling) {
       this.scheduleRequested = true;
       return;
     }
-    this.drainSchedule();
+    this.drainSchedule(hasLookedForRoom);
   }
 
   /** Stops the driver cleanly without mutating persisted run/task status (used on shutdown). */
@@ -304,7 +298,7 @@ export class TeamRunDriver {
     this.kickScheduler();
   }
 
-  private drainSchedule(): void {
+  private drainSchedule(hasLookedForRoom: boolean): void {
     this.scheduling = true;
     this.memoryCap.stopLooking();
     try {
@@ -312,23 +306,11 @@ export class TeamRunDriver {
         this.scheduleRequested = false;
         const ctx = this.loadActiveContext("running");
         if (ctx === null) break;
-        const tasks = this.deps.persistence.listTasks(ctx.run.id);
-        const routing = buildRoutingContext(
-          this.deps.providers.listEntries(),
-          this.deps.getGlobalActiveSessions(),
-          ctx.run.options.usageCutoffPercent,
-        );
-        const active = this.pool.snapshotActive();
-        const wanted = nextTeamActions({
-          run: ctx.run,
-          tasks,
-          slotLimit: this.memoryCap.slotLimit(ctx.run, active),
-          active,
-          routing,
-        });
+        const input = this.schedulerInput(ctx.run);
+        const wanted = this.memoryCap.nextActions(input, hasLookedForRoom);
         const actions = this.deps.claims.withoutClaimed(ctx.run.id, wanted);
         if (actions.length === 0) break;
-        this.dispatchActions(ctx.run, ctx.project, tasks, actions);
+        this.dispatchActions(ctx.run, ctx.project, input.tasks, actions);
       } while (this.scheduleRequested && !this.isAborted());
     } finally {
       this.scheduling = false;
@@ -340,15 +322,35 @@ export class TeamRunDriver {
     if (isWorkWaiting) this.trackPhase(this.makeRoom(ctx.run));
   }
 
+  private schedulerInput(run: TeamRun): SchedulerInput {
+    return {
+      run,
+      tasks: this.deps.persistence.listTasks(run.id),
+      active: this.pool.snapshotActive(),
+      routing: buildRoutingContext(
+        this.deps.providers.listEntries(),
+        this.deps.getGlobalActiveSessions(),
+        run.options.usageCutoffPercent,
+      ),
+    };
+  }
+
   /** Rests chats and agents that have been quiet for a while, so that waiting work can start. */
   private async makeRoom(run: TeamRun): Promise<void> {
     const reason = "a team run waits for free memory";
-    const rested = await this.memoryCap.makeRoom(
-      run,
-      () => this.pool.snapshotActive(),
-      (hasRoom) => this.deps.threads.restQuietSessions(() => this.isAborted() || hasRoom(), reason),
-    );
-    if (rested) this.kickScheduler();
+    const shouldLook = await this.memoryCap
+      .makeRoom(
+        run,
+        () => this.pool.snapshotActive(),
+        () => sessionsWanted(this.schedulerInput(run)),
+        (hasRoom) =>
+          this.deps.threads.restQuietSessions(() => this.isAborted() || hasRoom(), reason),
+      )
+      .catch((error: unknown) => {
+        this.logger.warn("could not put quiet sessions to rest", { runId: run.id, error });
+        return this.memoryCap.isHoldingBack;
+      });
+    if (shouldLook) this.kickScheduler(true);
   }
 
   private dispatchActions(

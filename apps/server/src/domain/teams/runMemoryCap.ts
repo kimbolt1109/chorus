@@ -1,4 +1,11 @@
-import type { SchedulerInput, TeamRun } from "@chorus/core";
+import {
+  crampedTasks,
+  nextTeamActions,
+  type SchedulerInput,
+  type TeamAction,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 
 import {
   FreeMemoryTracker,
@@ -6,6 +13,14 @@ import {
   memoryParallelCap,
   type MemoryProbe,
 } from "./memoryCap.js";
+
+/** Whether a task is at a point where its next step needs a free session. */
+export function waitsForSlot(task: TeamTask): boolean {
+  if (task.status === "in_review") {
+    return task.reviewPanel?.seats.some(({ seated }) => !seated) === true;
+  }
+  return ["ready", "awaiting_judge", "awaiting_review", "reviewed"].includes(task.status);
+}
 
 /** How many agents a run may have open for now, and the notes that tell its owner when that changes. */
 export class RunMemoryCap {
@@ -15,6 +30,8 @@ export class RunMemoryCap {
   /** Whether the last answer was below the run's own limit. */
   private isShort = false;
   private isMakingRoom = false;
+  /** Whether the last `nextActions` left out a start that is to wait for `makeRoom`. */
+  isHoldingBack = false;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -38,13 +55,29 @@ export class RunMemoryCap {
   }
 
   /**
-   * Has `rest` put quiet sessions to rest when memory is what keeps the next agent from starting,
-   * until the run has room for all its agents. Says whether any was. `rest` asks its argument
-   * between two sessions, which reads free memory again and counts what came free.
+   * The scheduler's next actions within what memory allows. Attempts that would run one by one, or
+   * fewer of them, only because memory is short are left out until `makeRoom` has had its turn,
+   * which `hasLookedForRoom` says.
+   */
+  nextActions(unlimited: SchedulerInput, hasLookedForRoom: boolean): TeamAction[] {
+    const slotLimit = this.slotLimit(unlimited.run, unlimited.active);
+    const input = { ...unlimited, slotLimit };
+    const actions = nextTeamActions(input);
+    const cramped = hasLookedForRoom ? new Set<string>() : crampedTasks(input, actions);
+    this.isHoldingBack = cramped.size > 0;
+    return actions.filter((action) => !("taskId" in action) || !cramped.has(action.taskId));
+  }
+
+  /**
+   * Has `rest` put quiet sessions to rest when memory is what keeps `wanted` more agents from
+   * starting, until the run has room for all its agents. `rest` asks its argument between two
+   * sessions, which reads free memory again and counts what came free. Says whether the scheduler
+   * should look again: a session was put to rest, or a start was held back for this.
    */
   async makeRoom(
     run: TeamRun,
     active: () => SchedulerInput["active"],
+    wanted: () => number,
     rest: (hasRoom: () => boolean) => Promise<string[]>,
   ): Promise<boolean> {
     const { memory, freeMemory } = this;
@@ -52,7 +85,7 @@ export class RunMemoryCap {
     const { maxParallel } = run.options;
     const openAgents = countAgents(active());
     const cap = this.capNow(freeMemory, maxParallel, openAgents);
-    if (cap === maxParallel || openAgents < cap) return false;
+    if (cap === maxParallel || openAgents + wanted() <= cap) return this.isHoldingBack;
 
     this.isMakingRoom = true;
     let before = memory.freeBytes();
@@ -63,7 +96,7 @@ export class RunMemoryCap {
         before = now;
         return this.capNow(freeMemory, maxParallel, countAgents(active())) === maxParallel;
       });
-      return rested.length > 0;
+      return rested.length > 0 || this.isHoldingBack;
     } finally {
       this.isMakingRoom = false;
     }

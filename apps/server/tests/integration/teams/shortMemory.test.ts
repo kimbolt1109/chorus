@@ -9,6 +9,7 @@ import {
   MEMORY_REREAD_MS,
   MEMORY_RESERVE_BYTES,
 } from "@/domain/teams/memoryCap.js";
+import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { ALPHA, PASS, result, WAIT_MS } from "./retryRig.js";
@@ -31,11 +32,13 @@ afterEach(async () => {
 async function startOnShortMemory(
   planned: object,
   onWorker: (turn: RecordedTurn, seen: string[]) => void | Promise<void> = () => undefined,
+  restQuietSessions?: ThreadServicePort["restQuietSessions"],
 ) {
   let open = 0;
   const seen = { mostOpen: 0, workers: [] as string[], statuses: new Set<TeamTaskStatus>() };
   const harness = createTeamHarness({
     memory: { freeBytes: () => MEMORY_RESERVE_BYTES + 2 * AGENT_MEMORY_BYTES - 1 },
+    restQuietSessions,
     script: async (turn) => {
       const role = turn.thread.team?.role;
       if (role === "conductor") {
@@ -109,6 +112,19 @@ describe("a task with several workers when memory has room for one", () => {
     expect(seen.workers.slice(0, 2)).toEqual(["Proposal A", "Proposal B"]);
     expect(seen.mostOpen).toBe(1);
     expect(seen.statuses).not.toContain("escalated");
+  });
+
+  it("runs them all the same when putting quiet chats to rest fails", async () => {
+    const rest = vi.fn(() => Promise.reject(new Error("the CLI does not answer")));
+    const { seen, settle } = await startOnShortMemory(
+      { topology: "best_of_n", n: 2 },
+      undefined,
+      rest,
+    );
+    await settle();
+    expect(rest).toHaveBeenCalled();
+    expect(seen.workers).toEqual(["Attempt A", "Attempt B"]);
+    expect(seen.mostOpen).toBe(1);
   });
 
   it("starts no further attempt once the run is cancelled, and leaves no folder behind", async () => {

@@ -87,7 +87,7 @@ describe("looking at free memory again", () => {
 
 describe("making room for waiting work", () => {
   /** A PC with `room` for that many more agents, and chats that each hold an agent's worth. */
-  function crowded(room: number, chats: number) {
+  function crowded(room: number, chats: number, wanted = 1) {
     const state = { room, chats, open: 1, asked: 0 };
     const { cap } = capped(() => state.room);
     const rest = async (hasRoom: () => boolean): Promise<string[]> => {
@@ -100,7 +100,14 @@ describe("making room for waiting work", () => {
       }
       return rested;
     };
-    return { state, cap, make: () => cap.makeRoom(RUN, () => open(state.open), rest) };
+    const make = () =>
+      cap.makeRoom(
+        RUN,
+        () => open(state.open),
+        () => wanted,
+        rest,
+      );
+    return { state, cap, make };
   }
 
   it("rests sessions until the run has room for all its agents, and no more", async () => {
@@ -121,6 +128,20 @@ describe("making room for waiting work", () => {
     expect(cap.slotLimit(RUN, open(1))).toBe(2);
   });
 
+  it("rests sessions beside a free slot when the waiting task needs two", async () => {
+    const { state, cap, make } = crowded(1, 5, 2);
+    expect(cap.slotLimit(RUN, open(1))).toBe(2);
+    expect(await make()).toBe(true);
+    expect(state.chats).toBe(4);
+    expect(cap.slotLimit(RUN, open(1))).toBe(3);
+  });
+
+  it("asks for nothing when nothing waits for memory", async () => {
+    const { state, make } = crowded(0, 5, 0);
+    expect(await make()).toBe(false);
+    expect(state.asked).toBe(0);
+  });
+
   it("asks for nothing while a slot is free, or when memory is not short", async () => {
     const free = crowded(1, 5);
     expect(await free.make()).toBe(false);
@@ -139,8 +160,15 @@ describe("making room for waiting work", () => {
     const { cap } = capped(() => 0);
     let done = (): void => undefined;
     const rest = vi.fn(() => new Promise<string[]>((resolve) => (done = () => resolve(["a"]))));
-    const first = cap.makeRoom(RUN, () => open(1), rest);
-    expect(await cap.makeRoom(RUN, () => open(1), rest)).toBe(false);
+    const make = () =>
+      cap.makeRoom(
+        RUN,
+        () => open(1),
+        () => 1,
+        rest,
+      );
+    const first = make();
+    expect(await make()).toBe(false);
     done();
     expect(await first).toBe(true);
     expect(rest).toHaveBeenCalledTimes(1);
