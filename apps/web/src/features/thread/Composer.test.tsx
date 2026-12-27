@@ -370,6 +370,19 @@ describe("Composer", () => {
     expect(screen.getByText("42k / 200k")).toBeTruthy();
   });
 
+  it("shows Stop while an agent in the background waits for an answer, and still sends", async () => {
+    const rig = mount({ ...idleThread(), status: "waiting" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop the waiting agent" }));
+    expect(rig.requests("threads.interrupt")).toHaveLength(1);
+    rig.respondLast({ ok: true });
+
+    await type("what next{Escape}");
+    expect(rig.requests("threads.interrupt")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
+    expect(screen.queryByLabelText("Delivery mode")).toBeNull();
+  });
+
   it("cycles the permission mode with Shift+Tab and awaits threads.update BEFORE threads.send (B2)", async () => {
     const thread = idleThread();
     const rig = mount(thread);

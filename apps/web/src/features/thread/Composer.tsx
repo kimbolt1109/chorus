@@ -32,6 +32,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { AttachmentChips, releasePreviews, useComposerAttachments } from "./ComposerAttachments";
+import { canStop } from "./canStop";
 import {
   clearComposerReferences,
   formatReferencesForMessage,
@@ -114,6 +115,7 @@ export function Composer({
   const reviewSettingsLocked = isReadOnlyTeamRole(thread.team?.role);
   const cycleEnabled = !reviewSettingsLocked && canCycleModes(capabilities);
   const busy = thread.status === "running" || thread.status === "starting";
+  const stoppable = canStop(thread.status);
   const empty =
     text.trim() === "" && draftFiles.attachments.length === 0 && references.length === 0;
   const modelOptions = useMemo(() => buildModelOptions(shell?.providers), [shell?.providers]);
@@ -470,7 +472,7 @@ export function Composer({
     if (isSendTrigger) {
       event.preventDefault();
       void send();
-    } else if (event.key === "Escape" && busy) {
+    } else if (event.key === "Escape" && stoppable) {
       event.preventDefault();
       void stop();
     } else if (event.key === "Tab" && event.shiftKey && cycleEnabled) {
@@ -485,6 +487,7 @@ export function Composer({
       ? `${modeHint(mode)} Press Shift+Tab to change.`
       : `${modeHint(mode)} Only one permission mode is supported by this provider.`;
   const canSwitchModel = !reviewSettingsLocked && modelOptions.length > 1;
+  const stopLabel = busy ? "Stop the running turn" : "Stop the waiting agent";
   const sendShortcut = sendKey === "mod-enter" ? "Mod+Enter" : "Enter";
 
   return (
@@ -649,28 +652,28 @@ export function Composer({
             )}
 
             {busy && (
-              <>
-                <select
-                  className="composer__delivery"
-                  aria-label="Delivery mode"
-                  value={delivery}
-                  onChange={(event) => setDelivery(event.target.value as DeliveryMode)}
-                >
-                  <option value="queue">Queue</option>
-                  {capabilities?.supportsSteer && <option value="steer">Steer</option>}
-                  <option value="interrupt">Interrupt</option>
-                </select>
-                <Button
-                  variant="danger"
-                  className="btn--mini"
-                  aria-label="Stop the running turn"
-                  aria-keyshortcuts="Escape"
-                  title="Stop the running turn (Esc)"
-                  onClick={() => void stop()}
-                >
-                  Stop
-                </Button>
-              </>
+              <select
+                className="composer__delivery"
+                aria-label="Delivery mode"
+                value={delivery}
+                onChange={(event) => setDelivery(event.target.value as DeliveryMode)}
+              >
+                <option value="queue">Queue</option>
+                {capabilities?.supportsSteer && <option value="steer">Steer</option>}
+                <option value="interrupt">Interrupt</option>
+              </select>
+            )}
+            {stoppable && (
+              <Button
+                variant="danger"
+                className="btn--mini"
+                aria-label={stopLabel}
+                aria-keyshortcuts="Escape"
+                title={`${stopLabel} (Esc)`}
+                onClick={() => void stop()}
+              >
+                Stop
+              </Button>
             )}
 
             <Button

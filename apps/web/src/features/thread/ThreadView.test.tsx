@@ -489,6 +489,21 @@ describe("ThreadView", () => {
     expect(idle.requests("threads.interrupt")).toHaveLength(0);
   });
 
+  it("stops an agent that waits in the background with the thread.stop chord", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    const waiting = mountThread(
+      (snap) => ({
+        ...snap,
+        thread: { ...snap.thread, status: "waiting" },
+        runs: snap.runs.map((run) => ({ ...run, status: "completed" as const })),
+      }),
+      undefined,
+      { keybindings: { "thread.stop": "Mod+Shift+S" } },
+    );
+    fireEvent.keyDown(document.body, { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(waiting.requests("threads.interrupt")).toHaveLength(1));
+  });
+
   it("renders each user message once in the demo thread, whose runs already carry user_message items", () => {
     const rig = mountThread();
     const regions = screen.getAllByRole("region", { name: "You" });

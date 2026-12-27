@@ -22,6 +22,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { Dialog } from "@/ui/overlays/Dialog";
 import { useToast } from "@/ui/overlays/useToast";
 
+import { canStop } from "./canStop";
 import { Composer } from "./Composer";
 import { modelDisplayName } from "./composerMenus";
 import { RequestCard } from "./RequestCard";
@@ -81,6 +82,7 @@ export function ThreadView({
   const project = shell?.projects.find((entry) => entry.id === thread?.projectId);
   const workspaceRoot = thread === null ? null : threadWorkspaceRoot(thread, project?.path ?? null);
   const busy = thread?.status === "running" || thread?.status === "starting";
+  const stoppable = canStop(thread?.status);
 
   // Preserve scroll offset when older history runs are prepended.
   useLayoutEffect(() => {
@@ -150,9 +152,9 @@ export function ThreadView({
   useCommandShortcut(
     "thread.stop",
     () => {
-      if (busy) void interrupt();
+      if (stoppable) void interrupt();
     },
-    { global: true, allowInModal: false, enabled: busy },
+    { global: true, allowInModal: false, enabled: stoppable },
   );
 
   function onScroll() {
