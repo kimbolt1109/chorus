@@ -130,6 +130,8 @@ export class TeamReviewRounds {
     const seats = this.seatsOf(round).length;
     if (seats < seatsBefore) this.sayFewerReviewers(round, seats);
     this.closeWhenDone(round);
+    // Giving up the last open seat can end the round, and then no reviewer is left to say so.
+    if (round.isOver) round.onSettled();
   }
 
   /** `waiting` replaces those who have waited until now. */

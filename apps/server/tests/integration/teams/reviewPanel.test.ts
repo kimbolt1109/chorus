@@ -9,7 +9,9 @@ import { removeTempDirs } from "@tests/support/gitRepo.js";
 import { Gate, profilesOf, REJECT, startPanelRun } from "./panelRig.js";
 import { agents, WAIT_MS } from "./retryRig.js";
 import {
+  CLAUDE_REF,
   cleanupTeamHarnesses,
+  CODEX_REF,
   defaultTeamOptions,
   makeProviderEntry,
   type RecordedTurn,
@@ -150,6 +152,37 @@ describe("a review round that opens before every reviewer has a slot", () => {
     await rig.harness.waitForTask(rig.run.id, "one", (t) => t.status === "escalated", WAIT_MS);
     expect(fixes).toBe(0);
     expect(rig.task("one").escalation).toContain("Agent settings changed in the task folder");
+  });
+
+  it("goes on by itself when a waiting seat is given up after the other reviewer answered", async () => {
+    const entries = [
+      makeProviderEntry("claude-main", "claude", { maxConcurrentSessions: 1 }),
+      makeProviderEntry("codex-main", "codex", { maxConcurrentSessions: 1 }),
+      makeProviderEntry("agy-main", "acp"),
+    ];
+    const { routing } = defaultTeamOptions();
+    const rig = await startPanelRun({
+      tasks: ["one", "two"],
+      options: { maxParallel: 4, routing: { ...routing, easy: [CLAUDE_REF, CODEX_REF] } },
+      entries,
+      onWorker: async (turn) => {
+        if (turn.thread.team!.taskId === "two") await gate.pass("two");
+      },
+      onReviewer: () => undefined,
+    });
+    // The other reviewer's only account works on the second task for as long as this lasts.
+    await rig.harness.waitForTask(rig.run.id, "one", (t) => t.verdicts.length === 1, WAIT_MS);
+    // By then the reviewer who answered has left the round.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(rig.task("one").reviewPanel?.seats.filter(({ seated }) => !seated)).toHaveLength(1);
+    expect(gate.isWaiting("two")).toBe(true);
+
+    entries[1]!.profile.enabled = false;
+    rig.harness.service.notifyQuotaUpdated();
+    await rig.harness.waitForTask(rig.run.id, "one", (t) => t.status === "merged", 30_000);
+    expect(rig.messages()).toContain("only 1 of 2 reviewers could be staffed for round 1");
+    gate.release("two");
+    await rig.settle();
   });
 
   it("goes on with fewer, and says so, when a waiting reviewer is switched off", async () => {
