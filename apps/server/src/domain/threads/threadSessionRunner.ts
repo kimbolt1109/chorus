@@ -152,7 +152,14 @@ export class ThreadSessionRunner {
         return;
       }
       const onAbort = (): void => {
-        void this.interruptActive(runtime);
+        this.interruptActive(runtime).catch((error: unknown) => {
+          this.deps.logger.warn("a cancelled turn did not stop, so its session is closed", {
+            threadId: runtime.threadId,
+            runId: active.runId,
+            error,
+          });
+          this.endAndClose(runtime, active, "interrupted", null);
+        });
       };
       signal.addEventListener("abort", onAbort, { once: true });
       active.cleanupAbort = () => signal.removeEventListener("abort", onAbort);

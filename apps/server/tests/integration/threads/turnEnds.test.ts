@@ -1,4 +1,10 @@
-import type { AdapterEvent, ProviderAdapter, TokenUsage, TurnItem } from "@chorus/core";
+import type {
+  AdapterEvent,
+  ProviderAdapter,
+  ProviderSession,
+  TokenUsage,
+  TurnItem,
+} from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WAKE_GRACE_MS } from "@/domain/threads/unattendedTurns.js";
@@ -52,7 +58,7 @@ describe("every turn ends or is shown", () => {
     removeTempDirs();
   });
 
-  async function setUp() {
+  async function setUp(changes: Partial<ProviderSession> = {}) {
     const cli = new ScriptedCli();
     const rig = createThreadTestRig({
       adapterFactory: (profile, fallback): ProviderAdapter =>
@@ -63,7 +69,7 @@ describe("every turn ends or is shown", () => {
               capabilities: () => SCRIPTED_CLI_CAPABILITIES,
               probe: async () => fallback.probe(),
               readQuota: async () => null,
-              open: async () => cli.session(),
+              open: async () => ({ ...cli.session(), ...changes }),
             },
     });
     rigs.push(rig);
@@ -349,5 +355,27 @@ describe("every turn ends or is shown", () => {
 
     expect(result.outcome?.status).toBe("interrupted");
     expect(cli.closes).toBe(1);
+  });
+
+  it("ends a cancelled team turn and its session when the CLI does not answer the interrupt", async () => {
+    const { rig, cli, projectId } = await setUp({
+      interrupt: async () => {
+        throw new Error("The CLI did not answer the interrupt request in time");
+      },
+    });
+    const { result, abort } = await teamTurn(rig, cli, projectId);
+
+    abort.abort();
+    await until(() => result.outcome !== null);
+    await settle();
+
+    expect(result.outcome?.status).toBe("interrupted");
+    expect(cli.closes).toBe(1);
+    expect(rig.logs).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        message: "a cancelled turn did not stop, so its session is closed",
+      }),
+    );
   });
 });
