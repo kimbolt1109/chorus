@@ -1,4 +1,5 @@
 import {
+  ConflictError,
   mergeIssues,
   type BaseCheck,
   type Project,
@@ -47,8 +48,6 @@ export interface RoundMaterial extends RoundCheck {
   worktree: ReviewWorktree | null;
   baseRef: string;
   previousIssues: ReviewIssue[];
-  /** Whether the folder's env files were looked at too, for reviewers whose CLI loads them. */
-  isEnvFileChecked: boolean;
 }
 
 export type RoundOpening =
@@ -95,11 +94,9 @@ export async function openReviewRound(
   const checked = await runCheck(deps, run, project, task, worktree, round, signal);
   if (signal.aborted) return null;
   if (worktree !== null && request.hasReviewers) {
-    const edited = await changedAgentSettings(deps.git, worktree.path, worktree.baseRef, {
-      envFile: request.readsEnvFile,
-    });
-    if (edited.length > 0) {
-      const reason = `${settingsChangedReason(edited)}, so no reviewer was opened. Read those files, then merge branch ${worktree.branch} yourself, or retry the task to start it over`;
+    const changed = await changedSettings(deps.git, worktree, request.readsEnvFile);
+    if (changed !== null) {
+      const reason = `${changed}, so no reviewer was opened. ${afterRefusal(worktree)}`;
       return { kind: "refused", reason, freshRetry: true };
     }
     await noteReviewedCommit(deps, run.id, task.id, worktree.path);
@@ -112,9 +109,39 @@ export async function openReviewRound(
       worktree,
       baseRef: worktree?.baseRef ?? run.baseRef ?? "HEAD",
       previousIssues: mergeIssues(task.verdicts.filter((v) => v.round === round - 1)),
-      isEnvFileChecked: request.readsEnvFile,
     },
   };
+}
+
+/** The folder's agent settings changed after its round had opened. */
+export class FolderRefusedError extends ConflictError {}
+
+/**
+ * Looks again right before a reviewer opens: it can be minutes since the round did, and another
+ * agent of the run can have had the worker write in the folder since.
+ */
+export async function assertSafeToOpen(
+  git: WorkspaceGit,
+  worktree: ReviewWorktree | null,
+  readsEnvFile: boolean,
+): Promise<void> {
+  if (worktree === null) return;
+  const changed = await changedSettings(git, worktree, readsEnvFile);
+  if (changed === null) return;
+  throw new FolderRefusedError(`${changed}, so the review was stopped. ${afterRefusal(worktree)}`);
+}
+
+async function changedSettings(
+  git: WorkspaceGit,
+  { path, baseRef }: ReviewWorktree,
+  envFile: boolean,
+): Promise<string | null> {
+  const edited = await changedAgentSettings(git, path, baseRef, { envFile });
+  return edited.length === 0 ? null : settingsChangedReason(edited);
+}
+
+function afterRefusal({ branch }: ReviewWorktree): string {
+  return `Read those files, then merge branch ${branch} yourself, or retry the task to start it over`;
 }
 
 function reviewWorktreeOf(

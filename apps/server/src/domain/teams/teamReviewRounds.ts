@@ -15,7 +15,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { askReviewer } from "./reviewerTurn.js";
-import { openReviewRound, type RoundMaterial } from "./reviewRoundOpening.js";
+import { FolderRefusedError, openReviewRound, type RoundMaterial } from "./reviewRoundOpening.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { NOOP_HANDOFF_RECORDER } from "./teamHandoffs.js";
 import { NOOP_LESSON_GUIDE, scoreFirstReview } from "./teamLessons.js";
@@ -54,6 +54,8 @@ interface OpenRound {
   isOver: boolean;
   reviewing: number;
   errors: string[];
+  /** Why no reviewer may open in the task's folder any more. */
+  refusal: string | null;
 }
 
 /**
@@ -99,6 +101,7 @@ export class TeamReviewRounds {
       isOver: false,
       reviewing: 0,
       errors: [],
+      refusal: null,
     };
     this.rounds.set(task.id, round);
     const panel = [...action.reviewers, ...(action.waiting ?? [])];
@@ -201,7 +204,9 @@ export class TeamReviewRounds {
         onClosed,
       });
     } catch (error) {
-      if (!signal.aborted) round.errors.push(`${reviewer.ref.profileId}: ${describeError(error)}`);
+      if (signal.aborted) return;
+      if (error instanceof FolderRefusedError) round.refusal = error.message;
+      else round.errors.push(`${reviewer.ref.profileId}: ${describeError(error)}`);
     }
   }
 
@@ -211,7 +216,7 @@ export class TeamReviewRounds {
     panel: readonly ReviewSeat[],
   ): Promise<RoundMaterial | null> {
     const { run, project, task, number, signal } = round;
-    const { pool, persistence } = this.deps;
+    const { pool } = this.deps;
     try {
       const opening = await openReviewRound(
         { ...this.deps, logger: this.logger },
@@ -231,11 +236,8 @@ export class TeamReviewRounds {
         this.failUnchanged(round);
         return null;
       }
-      if (opening.freshRetry) {
-        persistence.updateTask(run.id, task.id, (current) => ({ ...current, freshRetry: true }));
-        this.say(round, opening.reason);
-      }
-      this.giveUp(round, opening.reason);
+      if (opening.freshRetry) this.refuse(round, opening.reason);
+      else this.giveUp(round, opening.reason);
     } catch (error) {
       if (!signal.aborted) this.failRound(round, error);
     }
@@ -244,12 +246,18 @@ export class TeamReviewRounds {
 
   private closeWhenDone(round: OpenRound): void {
     if (round.isOver || round.isOpening || round.reviewing > 0 || round.signal.aborted) return;
-    if (this.seatsOf(round).some((seat) => !seat.seated)) return;
+    if (this.isAwaitingReviewer(round)) return;
     try {
-      this.conclude(round);
+      if (round.refusal === null) this.conclude(round);
+      else this.refuse(round, round.refusal);
     } catch (error) {
       this.failRound(round, error);
     }
+  }
+
+  /** Whether somebody still has to take a seat before the round can close. */
+  private isAwaitingReviewer(round: OpenRound): boolean {
+    return round.refusal === null && this.seatsOf(round).some((seat) => !seat.seated);
   }
 
   private conclude(round: OpenRound): void {
@@ -324,6 +332,17 @@ export class TeamReviewRounds {
     const reason = `Review round ${number} failed: ${describeError(error)}`;
     const facts = { runId: run.id, taskId: task.id, round: number, error };
     this.logger.warn("review round threw unexpectedly", facts);
+    this.say(round, reason);
+    this.giveUp(round, reason);
+  }
+
+  /** Agent settings changed in the folder: no agent opens there again, a fixing worker included. */
+  private refuse(round: OpenRound, reason: string): void {
+    const { run, task } = round;
+    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      freshRetry: true,
+    }));
     this.say(round, reason);
     this.giveUp(round, reason);
   }

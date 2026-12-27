@@ -83,6 +83,9 @@ slots stood empty, and a slot came free only when the last reviewer had answered
   when it opens. Reviewers wait for them. One round of a run opens at a time, because two checks
   side by side slow each other down and can both fail for it. Work that waits only for that does
   not hold back new tasks.
+- The look for changed agent settings is the exception: it is taken again right before each reviewer
+  opens, because another agent can have the worker write in the folder while a seat waits. When it
+  finds some, the round ends the way it does at its opening, and no fix is sent into that folder.
 - The test "waits for the whole round when work is open and fewer slots are free than reviewers"
   described the old rule. It is now "opens a round with one free slot, and the other reviewer
   waits for its own".

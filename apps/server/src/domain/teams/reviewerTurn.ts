@@ -11,8 +11,7 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
-import type { RoundMaterial } from "./reviewRoundOpening.js";
+import { assertSafeToOpen, type RoundMaterial } from "./reviewRoundOpening.js";
 import { pathsChangedSince, readOnlyHandoff } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort } from "./teamPorts.js";
@@ -55,7 +54,7 @@ export async function askReviewer(
   );
   let threadId: string | null = null;
   try {
-    await assertSafeToOpen(deps, profileId, material);
+    await assertSafeToOpen(deps.git, worktree, pool.readsProjectEnvFile(profileId));
     const thread = threads.createTeamThread({
       projectId: project.id,
       profileId,
@@ -115,17 +114,4 @@ export async function askReviewer(
       return dirty.filter((path) => !material.leftovers.has(path));
     });
   }
-}
-
-/** A reviewer who joined late can be one whose CLI loads env files, which the others' do not. */
-async function assertSafeToOpen(
-  { git, pool }: ReviewerTurnDeps,
-  profileId: string,
-  { worktree, isEnvFileChecked }: RoundMaterial,
-): Promise<void> {
-  if (worktree === null || isEnvFileChecked || !pool.readsProjectEnvFile(profileId)) return;
-  const edited = await changedAgentSettings(git, worktree.path, worktree.baseRef, {
-    envFile: true,
-  });
-  if (edited.length > 0) throw new Error(settingsChangedReason(edited));
 }
