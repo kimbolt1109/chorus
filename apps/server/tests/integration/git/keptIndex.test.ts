@@ -12,6 +12,7 @@ import { basename, dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { createToolRunners } from "@/infrastructure/git-core/gitTools.js";
@@ -320,6 +321,26 @@ describe("the index kept between snapshots", () => {
     }
     expect(keptFiles(join(repo.dir, ".git"))).toHaveLength(1);
   });
+
+  it.each(["add", "write-tree"])(
+    "gives the right tree although git may not store an object in %s, as when another git does so",
+    async (command) => {
+      const repo = createRepo();
+      repo.write("new.txt", "new\n");
+      const stderr = `error: unable to write file ${repo.dir}/.git/objects/06/d8: Permission denied`;
+      let refusals = 2;
+      const busy: ToolRunner = {
+        ...git,
+        run: async (args, options) => {
+          if (args[0] !== command || refusals === 0) return git.run(args, options);
+          refusals -= 1;
+          throw new GitError(`git ${command} failed`, { stderr, exitCode: 128 });
+        },
+      };
+      expect(await snapshotTree(busy, repo.dir)).toBe(await treeReadInFull(repo.dir));
+      expect(refusals).toBe(0);
+    },
+  );
 
   it.each([
     ["empty", Buffer.alloc(0)],
