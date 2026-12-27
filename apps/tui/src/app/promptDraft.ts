@@ -133,7 +133,6 @@ export function createPromptDraft(
       draft: submitDraft(previous.draft).input,
       pastes: [],
       attachments: attachments.length === 0 ? previous.attachments : [],
-      ...(isMessage ? { returnedMessages: [] } : {}),
     }));
     const others = returnedMessages.filter((message) => message !== returned);
     const known = isMessage ? [...others, { id, text, attachments }] : [];

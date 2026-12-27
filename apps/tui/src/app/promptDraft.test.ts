@@ -1,5 +1,9 @@
+import type { Attachment } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { createTextInput } from "@/ui/textInput.js";
+import { createPromptDraft } from "./promptDraft.js";
+import { createAppState } from "./state.js";
 import {
   heldAnswer,
   openWorkbench,
@@ -256,11 +260,46 @@ describe("the id a message is sent under", () => {
   });
 
   it("is that of the one message left of several that were put back", async () => {
-    const { app, enter, sentIds } = await refused("one", "two");
+    const { app, enter, refuse, sentIds } = await refused("one", "two");
+    await enter();
+    await refuse(2);
     while (app.workbench.state().draft.text !== "one") await app.press("backspace");
     await enter();
-    const [first, , third] = sentIds();
-    expect(third).toBe(first);
+    const ids = sentIds();
+    expect(new Set(ids).size).toBe(3);
+    expect(ids[3]).toBe(ids[0]);
+  });
+
+  it("stays for a message that is only a file", async () => {
+    const { app, enter, refuse, sentIds } = await openThread();
+    await app.workbench.actions.uploadAttachment("notes.txt");
+    await enter();
+    await refuse(0);
+    await enter();
+    const [first, second] = sentIds();
+    expect(first).toBeTypeOf("string");
+    expect(second).toBe(first);
+  });
+
+  it("is a new one with another file in place of the one it had", () => {
+    const file = (id: string): Attachment => ({
+      id,
+      kind: "file",
+      name: "notes.txt",
+      mime: "text/plain",
+      path: "notes.txt",
+      bytes: 1,
+    });
+    let state = createAppState({ serverUrl: "" });
+    const prompt = createPromptDraft(
+      () => state,
+      (update) => (state = update(state)),
+    );
+    state = { ...state, draft: createTextInput("look"), attachments: [file("a")] };
+    const first = prompt.take();
+    first?.putBack();
+    state = { ...state, attachments: [file("b")] };
+    expect(prompt.take()?.id).not.toBe(first?.id);
   });
 
   it("is not used again once a message with it was taken", async () => {

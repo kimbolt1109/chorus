@@ -198,10 +198,10 @@ describe("a file that cannot be read", () => {
     expect(reads()).toBe(2);
   });
 
-  it("is asked for once when it is the first one found", async () => {
+  it("is asked for once when it is the first one found, until it is selected again", async () => {
     const fake = fakeHost({
       answers: {
-        "files.search": () => [{ path: "b.md", kind: "file" }],
+        "files.search": () => ["b.md", "c.md"].map((path) => ({ path, kind: "file" })),
         "files.read": () => {
           throw new Error("Access to b.md is denied");
         },
@@ -213,7 +213,12 @@ describe("a file that cannot be read", () => {
       expect(screen.view(120, 24).map(stripAnsi).join("\n")).toContain("Access to b.md is denied");
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    expect(fake.calls.filter(({ method }) => method === "files.read")).toHaveLength(1);
+    const reads = () =>
+      fake.calls.filter(({ params }) => (params as { path?: string }).path === "b.md").length;
+    expect(reads()).toBe(1);
+    await screen.key({ kind: "move", delta: 1 }, press("j"));
+    await screen.key({ kind: "move", delta: -1 }, press("k"));
+    expect(reads()).toBe(2);
   });
 });
 
