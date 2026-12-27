@@ -236,11 +236,11 @@ export class TaskActions {
 
   /** Takes a task from the account that was cut off while it worked on it. */
   private async takeWork(run: TeamRun, task: TeamTask): Promise<void> {
-    if (task.planned.topology === "solo") {
+    if (task.planned.topology === "solo" || task.approach !== undefined) {
       await this.saveForAnother(run, task);
       return;
     }
-    // The next stage goes on in the same folder, and what a debate decided is on the task.
+    // The next stage goes on in the same folder.
     this.deps.persistence.updateTask(run.id, task.id, (current) => ({
       ...current,
       cutOffThreadId: undefined,
@@ -252,7 +252,11 @@ export class TaskActions {
       run,
       { ...task, escalation: OUT_OF_QUOTA },
       {
-        kept: { restarts: task.restarts, cutOffRound: task.cutOffRound },
+        kept: {
+          restarts: task.restarts,
+          cutOffRound: task.cutOffRound,
+          approach: task.approach,
+        },
         keepsReview: task.reviewRound > 0,
         still: () => this.assertUnchanged(run, task),
       },
@@ -279,7 +283,10 @@ export class TaskActions {
         reviewGap: undefined,
       }));
     } else {
-      await this.startOver(run, task, { note, still: () => this.assertUnchanged(run, task) });
+      // One that lacked only quota is not debated again, and what its implementer left is kept.
+      const lackedQuota = task.escalationCode === "no_quota" || task.cutOffThreadId !== undefined;
+      const kept = lackedQuota ? { approach: task.approach } : {};
+      await this.startOver(run, task, { note, kept, still: () => this.assertUnchanged(run, task) });
     }
     if (note !== "") {
       const user = { role: "user" as const, label: "User", threadId: null };
