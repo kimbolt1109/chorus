@@ -63,6 +63,7 @@ import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
   activeToast,
+  agentsAtWork,
   createAppState,
   latestRun,
   openRequest,
@@ -1563,7 +1564,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         set((previous) => ({ ...previous, scrollFromBottom: 0 }));
         return "continue";
       case "interrupt":
-        if (threadBusy(state)) await actions.interrupt();
+        if (threadBusy(state) || agentsAtWork(state) > 0) await actions.interrupt();
         return "continue";
       case "cycleMode":
         await actions.cycleMode();

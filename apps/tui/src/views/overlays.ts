@@ -303,7 +303,7 @@ const HELP_ROWS: readonly string[] = [
   "  ctrl+g   sections                ctrl+f   find in thread",
   "  ctrl+n   new thread              ctrl+p   model picker",
   "  ctrl+o   open a session          ctrl+t   cycle permission mode",
-  "  ctrl+s   stop the running turn   ?        this help",
+  "  ctrl+s   stop the turn or agents ?        this help",
   "  ctrl+c   exit                    /exit    leave the workbench",
   "  esc      back out of a section",
   "",

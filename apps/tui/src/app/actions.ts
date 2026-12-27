@@ -34,6 +34,7 @@ import {
 import { countImages, createPromptDraft, type OutgoingMessage } from "./promptDraft.js";
 import { createQuestions, type Questions } from "./questions.js";
 import {
+  agentsAtWork,
   createAppState,
   openRequest,
   selectedThread,
@@ -90,6 +91,7 @@ export interface Actions {
   openThread(threadId: string): Promise<void>;
   refreshShell(): Promise<void>;
   send(delivery: "queue" | "steer" | "interrupt"): Promise<void>;
+  /** Stops the turn at work, or the agents that go on when there is none. */
   interrupt(): Promise<void>;
   /** Answers a request once. False when this decision was not taken; a refusal is shown. */
   decide(request: RequestState, decision: RequestDecision): Promise<boolean>;
@@ -554,9 +556,12 @@ export function createActions(deps: ActionDeps): Actions {
     const shown = get().thread;
     if (shown === null) return;
     const threadId = shown.thread.id;
+    const runId = runAtWork(shown.runs)?.id;
+    const agents = runId === undefined ? agentsAtWork(get()) : 0;
     try {
-      await client.request("threads.interrupt", { threadId, runId: runAtWork(shown.runs)?.id });
-      notify("info", "Stopped the running turn.");
+      await client.request("threads.interrupt", { threadId, runId });
+      const agent = agents === 1 ? "agent that was" : `${agents} agents`;
+      notify("info", agents === 0 ? "Stopped the running turn." : `Stopped the ${agent} at work.`);
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
     }

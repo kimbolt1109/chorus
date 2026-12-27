@@ -358,6 +358,19 @@ export function threadBusy(state: AppState): boolean {
   return thread.status === "running" || thread.status === "starting" || thread.status === "waiting";
 }
 
+/**
+ * How many agents of the open thread work in the background. They can go on after their turn, and
+ * only Stop ends them then. A server that does not count them leaves it to their cards.
+ */
+export function agentsAtWork(state: AppState): number {
+  if (state.thread === null) return 0;
+  const { thread, items } = state.thread;
+  return (
+    thread.agentsAtWork ??
+    items.filter(({ item }) => item.type === "subagent" && item.status === "running").length
+  );
+}
+
 export function withShell(state: AppState, shell: ShellSnapshot): AppState {
   return { ...state, shell };
 }

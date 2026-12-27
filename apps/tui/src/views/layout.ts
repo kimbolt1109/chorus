@@ -7,7 +7,14 @@ import { gradientText } from "@/ui/gradient.js";
 import { band, keyHints, splitRow } from "@/ui/rows.js";
 import type { Theme } from "@/ui/theme.js";
 
-import { activeToast, openRequest, threadBusy, type AppState, type Modal } from "@/app/state.js";
+import {
+  activeToast,
+  agentsAtWork,
+  openRequest,
+  threadBusy,
+  type AppState,
+  type Modal,
+} from "@/app/state.js";
 import {
   chooseDefaultProvider,
   choosePermissionMode,
@@ -169,6 +176,15 @@ function toastRow(state: AppState, options: LayoutOptions, width: number): strin
         : ["·", palette.accent];
   const text = ` ${styler.fgHex(colour, mark)} ${truncateText(toast.text, Math.max(8, Math.min(70, width - 8)))} `;
   return `${styler.fgHex(colour, "▌")}${band(styler, palette.raisedHigh, text, visibleWidth(text))}`;
+}
+
+/** What goes on although no turn runs, and the key that ends it. */
+function agentsHint(state: AppState): string | null {
+  const count = agentsAtWork(state);
+  if (count === 0 || threadBusy(state)) return null;
+  return count === 1
+    ? "1 agent is still at work. Ctrl+S stops it."
+    : `${count} agents are still at work. Ctrl+S stops them.`;
 }
 
 function threadIntro(thread: Thread, options: LayoutOptions): string[] {
@@ -335,6 +351,7 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     busy: threadBusy(state),
     attention: request !== null,
     phase: theme.motion ? state.frame : 0,
+    hint: agentsHint(state),
     slashIndex: state.slashIndex,
     maxMenuRows: Math.max(3, Math.min(9, height - 9)),
     maxDraftRows: Math.max(1, Math.min(8, height - 14)),
