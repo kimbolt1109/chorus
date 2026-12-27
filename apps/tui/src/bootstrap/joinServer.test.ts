@@ -1,4 +1,7 @@
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -60,11 +63,8 @@ describe("joinOpenUriel", () => {
 
   afterEach(() => rmSync(join(dataDir, ".."), { recursive: true, force: true }));
 
-  function invite(pid: number): void {
-    writeFileSync(
-      join(dataDir, TERMINAL_INVITATION_FILE),
-      JSON.stringify({ port: 5123, pid, key }),
-    );
+  function invite(pid: number, port = 5123): void {
+    writeFileSync(join(dataDir, TERMINAL_INVITATION_FILE), JSON.stringify({ port, pid, key }));
   }
 
   it("uses the address and the key that the open Uriel wrote down", async () => {
@@ -75,7 +75,25 @@ describe("joinOpenUriel", () => {
       sessionToken: key,
       pid: process.pid,
     });
-    expect(ask).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:5123", key);
+    expect(ask).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:5123", key, expect.any(Number));
+  });
+
+  it("waits longer for an Uriel that runs than for an address where nobody may be", async () => {
+    const slow = createServer((_request, response) => {
+      setTimeout(() => response.end("{}"), 1_000);
+    }).listen(0, "127.0.0.1");
+    await once(slow, "listening");
+    const { port } = slow.address() as AddressInfo;
+    try {
+      invite(process.pid, port);
+      await expect(joinOpenUriel({ APP_DATA_DIR: dataDir })).resolves.toMatchObject({
+        serverUrl: `http://127.0.0.1:${port}`,
+      });
+      await expect(askServer(`http://127.0.0.1:${port}`, key)).resolves.toBe("silent");
+    } finally {
+      slow.closeAllConnections();
+      slow.close();
+    }
   });
 
   it("joins nobody without an invitation, or with one that a crash left behind", async () => {
@@ -86,9 +104,11 @@ describe("joinOpenUriel", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it.each(["refuses", "silent"] as const)("does not join a server that %s", async (answer) => {
+  it("does not join a server that refuses the key, and tells when it does not answer", async () => {
     invite(process.pid);
-    await expect(joinOpenUriel({ APP_DATA_DIR: dataDir }, async () => answer)).resolves.toBeNull();
+    const env = { APP_DATA_DIR: dataDir };
+    await expect(joinOpenUriel(env, async () => "refuses")).resolves.toBeNull();
+    await expect(joinOpenUriel(env, async () => "silent")).resolves.toBe("silent");
   });
 });
 

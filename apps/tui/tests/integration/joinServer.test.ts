@@ -148,7 +148,12 @@ describe("a terminal beside an open Uriel", () => {
   it("says the same when the server on its usual port wants a token it does not have", async () => {
     const terminal = startTerminal(open.serverUrl);
     await expect(terminal.exit).resolves.toBe(1);
-    expect(terminal.stderr()).toBe(ALREADY_OPEN);
+    expect(terminal.stderr()).toBe(
+      ALREADY_OPEN.replace(
+        "\n",
+        " An older Uriel does not have this setting and has to be closed.\n",
+      ),
+    );
   });
 
   it("is sent away at once when the owner switches the setting off", async () => {

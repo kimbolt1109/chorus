@@ -513,7 +513,32 @@ describe("the server uriel starts itself", () => {
     await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
     expect(runWorkbench).not.toHaveBeenCalled();
     expect(cliDeps.startServerFn).not.toHaveBeenCalled();
-    expect(cliDeps.readStderr()).toBe(ALREADY_OPEN);
+    expect(cliDeps.readStderr()).toBe(
+      ALREADY_OPEN.replace(
+        "\n",
+        " An older Uriel does not have this setting and has to be closed.\n",
+      ),
+    );
+  });
+
+  it("does not ask for a setting that is on when the open Uriel does not answer", async () => {
+    invite();
+    for (const onUsualPort of ["silent", "refuses"] as const) {
+      const cliDeps = {
+        ...deps(async () => true),
+        askServerFn: async (url: string) =>
+          url === "http://127.0.0.1:5123" ? "silent" : onUsualPort,
+        startServerFn: async () => {
+          throw new DataFolderInUse("Uriel is already open", true);
+        },
+      };
+      const runWorkbench = vi.fn(async () => {});
+      await expect(runCli([], localConfig(), { ...cliDeps, runWorkbench })).resolves.toBe(1);
+      expect(runWorkbench).not.toHaveBeenCalled();
+      expect(cliDeps.readStderr()).toBe(
+        "Uriel is already open, but it does not answer. Try again in a moment, or close it first.\n",
+      );
+    }
   });
 
   it("stops the server when the screen fails, and still reports the failure", async () => {

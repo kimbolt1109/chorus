@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 
@@ -204,5 +204,17 @@ describe("letting a terminal on this computer join", () => {
     mkdirSync(invitationPath());
     await expect(setJoin(true)).rejects.toThrow(/a key that only you can read/);
     await expect(owner.call("preferences.get", {})).resolves.toMatchObject({ terminalJoin: false });
+  });
+
+  it("shows the setting as off when the key cannot be written at the start", async () => {
+    await setJoin(true);
+    owner.close();
+    await app.close();
+    mkdirSync(invitationPath());
+    await start();
+    await expect(owner.call("preferences.get", {})).resolves.toMatchObject({ terminalJoin: false });
+    rmSync(invitationPath(), { recursive: true });
+    await setJoin(true);
+    expect(await models(invitation()?.key ?? "")).toBe(200);
   });
 });

@@ -526,9 +526,15 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   let startupRemoteSync: Promise<void> = Promise.resolve();
   let closePromise: Promise<void> | null = null;
 
-  const followTerminalJoin = (preferences: Preferences): void => {
+  const followTerminalJoin = (preferences: Preferences): boolean =>
     runGuarded(logger, "terminals cannot join", {}, () => {
       terminalJoin.follow(preferences.terminalJoin);
+    });
+  /** A setting that cannot be followed is switched off: the owner then sees it and can try again. */
+  const startTerminalJoin = (): void => {
+    if (followTerminalJoin(projects.getPreferences())) return;
+    runGuarded(logger, "the setting for terminals could not be switched off", {}, () => {
+      projects.updatePreferences({ patch: { terminalJoin: false } });
     });
   };
 
@@ -676,7 +682,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     previewHttp.listen(0, "127.0.0.1");
 
     const initialRemote = projects.getPreferences().remote;
-    followTerminalJoin(projects.getPreferences());
+    startTerminalJoin();
     if (initialRemote.enabled) {
       startupRemoteSync = remoteListener.sync(initialRemote).catch((error: unknown) => {
         logger.warn("failed to start configured remote listener at startup", {

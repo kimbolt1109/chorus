@@ -38,7 +38,11 @@ const STOP_NOTICE_MS = 400;
 
 const WAITING =
   "Uriel's data folder is in use. Waiting a few seconds in case the other Uriel is closing…\n";
-const ALREADY_OPEN = `Uriel is already open. Close it, or switch on "${TERMINAL_JOIN_LABEL}" in its settings, and try again.\n`;
+const ALREADY_OPEN = `Uriel is already open. Close it, or switch on "${TERMINAL_JOIN_LABEL}" in its settings, and try again.`;
+/** Added when the server may be one up to 0.2.11: such a server holds no lock and lets nobody join. */
+const MAYBE_OLDER = " An older Uriel does not have this setting and has to be closed.";
+const DOES_NOT_ANSWER =
+  "Uriel is already open, but it does not answer. Try again in a moment, or close it first.";
 
 /**
  * Picks the server the workbench talks to: one that takes our token on the configured URL, the one of
@@ -55,8 +59,11 @@ export async function resolveLocalServer(
   const answer = await ask(config.serverUrl, config.sessionToken);
   if (answer === "accepts") return { ...none, message: null };
   const open = await joinOpenUriel(config.env, ask);
-  if (open !== null) return useJoined(config, open);
-  if (answer === "refuses") return { ...none, message: ALREADY_OPEN };
+  if (open !== null && open !== "silent") return useJoined(config, open);
+  if (answer === "refuses") {
+    const reason = open === "silent" ? DOES_NOT_ANSWER : ALREADY_OPEN + MAYBE_OLDER;
+    return { ...none, message: `${reason}\n` };
+  }
 
   const findEntry = deps.findServerEntryFn ?? findServerEntry;
   const entry = findEntry({ env: config.env });
@@ -82,7 +89,8 @@ export async function resolveLocalServer(
     if (!error.byUriel) return { ...none, message: `${error.message}\n` };
     // It may have been starting too, and have written its invitation only now.
     const late = await joinOpenUriel(config.env, ask);
-    return late === null ? { ...none, message: ALREADY_OPEN } : useJoined(config, late);
+    if (late !== null && late !== "silent") return useJoined(config, late);
+    return { ...none, message: `${late === "silent" ? DOES_NOT_ANSWER : ALREADY_OPEN}\n` };
   }
 }
 

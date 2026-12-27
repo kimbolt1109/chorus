@@ -14,7 +14,11 @@ import { serverDataDir, type ServerLostListener } from "./serverProcess.js";
 
 /** Whether an Uriel is at an address, and whether it takes the token. */
 export type ServerAnswer = "accepts" | "refuses" | "silent";
-export type AskServer = (serverUrl: string, token: string | null) => Promise<ServerAnswer>;
+export type AskServer = (
+  serverUrl: string,
+  token: string | null,
+  healthTimeoutMs?: number,
+) => Promise<ServerAnswer>;
 
 /** A server that belongs to another Uriel. This terminal uses it and never stops it. */
 export interface JoinedServer {
@@ -25,14 +29,20 @@ export interface JoinedServer {
 
 /** Nothing may be listening there, and then `uriel` should not take long to find out. */
 const HEALTH_TIMEOUT_MS = 600;
+/** An Uriel that is open can take this long to answer on a busy PC. */
+const OPEN_HEALTH_TIMEOUT_MS = 5_000;
 const TOKEN_TIMEOUT_MS = 5_000;
 const ALIVE_CHECK_MS = 500;
 
-export const askServer: AskServer = async (serverUrl, token) => {
+export const askServer: AskServer = async (
+  serverUrl,
+  token,
+  healthTimeoutMs = HEALTH_TIMEOUT_MS,
+) => {
   const base = serverUrl.replace(/\/+$/, "");
   try {
     const health = await fetch(`${base}/api/health`, {
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(healthTimeoutMs),
     });
     if (!health.ok) return "silent";
     const models = await fetch(`${base}/v1/models`, {
@@ -55,17 +65,23 @@ function readInvitation(env: NodeJS.ProcessEnv): TerminalInvitation | null {
   }
 }
 
-/** The Uriel that has the data folder, when its owner lets terminals join and it answers. */
+/**
+ * The Uriel that has the data folder, when its owner lets terminals join. "silent" when it should be
+ * running but does not answer, null when there is none or it does not take the key.
+ */
 export async function joinOpenUriel(
   env: NodeJS.ProcessEnv,
   ask: AskServer = askServer,
-): Promise<JoinedServer | null> {
+): Promise<JoinedServer | "silent" | null> {
   const invitation = readInvitation(env);
   // A server that crashed leaves its file behind, and something else may have its port by now.
   if (invitation === null || !isAlive(invitation.pid)) return null;
   const serverUrl = `http://127.0.0.1:${invitation.port}`;
-  if ((await ask(serverUrl, invitation.key)) !== "accepts") return null;
-  return { serverUrl, sessionToken: invitation.key, pid: invitation.pid };
+  const answer = await ask(serverUrl, invitation.key, OPEN_HEALTH_TIMEOUT_MS);
+  if (answer === "accepts") {
+    return { serverUrl, sessionToken: invitation.key, pid: invitation.pid };
+  }
+  return answer === "silent" ? "silent" : null;
 }
 
 /**
