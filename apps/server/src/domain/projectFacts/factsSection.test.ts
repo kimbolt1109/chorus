@@ -212,6 +212,18 @@ describe("whether a file already says something", () => {
     expect(hasLine(text, "The dev port is 4173.")).toBe(true);
   });
 
+  it("takes a date in the words for a part of them, and not for the day of the fact", () => {
+    const text = "## Project facts\n- The certificate expires (2027-03-01) (2026-12-27)\n";
+    expect(hasLine(text, "The certificate expires (2027-03-01)")).toBe(true);
+    expect(hasLine(text, "The certificate expires (2028-03-01)")).toBe(false);
+    expect(
+      hasLine("The certificate expires (2027-03-01)", "The certificate expires (2028-03-01)"),
+    ).toBe(false);
+    expect(readFacts(text)).toMatchObject([
+      { text: "The certificate expires (2027-03-01)", addedOn: "2026-12-27" },
+    ]);
+  });
+
   it("takes a fact with another number for a new one", () => {
     expect(hasLine("- The dev port is 4173.\n", "The dev port is 5173.")).toBe(false);
     expect(hasLine("- The dev port is 4173 on Linux.\n", "The dev port is 4173.")).toBe(false);

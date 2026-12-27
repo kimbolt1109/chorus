@@ -13,8 +13,14 @@ describe("screenFact", () => {
     );
   });
 
-  it("drops what the line adds itself: a list marker and a date", () => {
+  it("drops what the line adds itself from a copied fact: the list marker and the date", () => {
     expect(screen("- The dev port is 4173. (2026-01-02)")).toBe("The dev port is 4173.");
+  });
+
+  it("keeps a date that the owner wrote at the end of their own sentence", () => {
+    expect(screen("The staging certificate expires (2027-03-01)")).toBe(
+      "The staging certificate expires (2027-03-01)",
+    );
   });
 
   it("drops characters that nobody can see and keeps the ones that writing needs", () => {

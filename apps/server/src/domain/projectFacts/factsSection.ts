@@ -109,17 +109,21 @@ export function visibleText(text: string): string {
 export function hasLine(text: string, fact: string): boolean {
   const layout = readLayout(text);
   const wanted = comparable(fact);
-  if (wanted === null) return false;
+  const says = (line: string): boolean => {
+    if (line.length > LONG_LINE) return false;
+    const words = line.replace(/^[\s\uFEFF]*(?:[-*+]\s+)?/, "").trim();
+    // A date at the end is the day of the fact or a part of its words.
+    return [words, DATED.exec(words)?.[1] ?? words].some((one) => comparable(one) === wanted);
+  };
   return (
-    layout.lines.some((line, at) => !layout.hidden.has(at) && comparable(line.text) === wanted) ||
-    entriesOf(layout).some((entry) => comparable(wordsOf(entry)) === wanted)
+    layout.lines.some((line, at) => !layout.hidden.has(at) && says(line.text)) ||
+    entriesOf(layout).some((entry) => says(wordsOf(entry)))
   );
 }
 
-function comparable(text: string): string | null {
-  if (text.length > LONG_LINE) return null;
-  const words = text.replace(/^[\s\uFEFF]*(?:[-*+]\s+)?/, "").trim();
-  return (DATED.exec(words)?.[1] ?? words)
+function comparable(words: string): string {
+  return words
+    .trim()
     .replace(/\s+/g, " ")
     .replace(/[.!;]+$/, "")
     .toLowerCase();

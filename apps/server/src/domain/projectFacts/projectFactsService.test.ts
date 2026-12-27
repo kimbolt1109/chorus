@@ -72,6 +72,16 @@ describe("proposing a fact", () => {
     expect(textOf("CLAUDE.md")).toBe("# Rules\n\nUse pnpm.\n");
   });
 
+  it("puts the day behind a date that belongs to the sentence", async () => {
+    put("CLAUDE.md", "## Project facts\n\n- The certificate expires (2027-03-01) (2026-12-01)\n");
+    const text = "The certificate expires (2028-03-01)";
+    await expect(propose({ type: "add", text })).resolves.toMatchObject({
+      lines: expect.arrayContaining([
+        { kind: "added", text: "- The certificate expires (2028-03-01) (2026-12-27)" },
+      ]) as unknown[],
+    });
+  });
+
   it("offers to make AGENTS.md in a project without instructions", async () => {
     await expect(propose(ADD)).resolves.toMatchObject({
       file: "AGENTS.md",

@@ -8,7 +8,8 @@ const UNSEEN =
 /** No writing needs this many joiners in a row; hidden text is made of them. */
 const JOINER_RUN = /(?:\p{Join_Control}|\uFE0E|\uFE0F){3,}/gu;
 const OWN_MARKER = /^(?:[-*+] )+/;
-const OWN_DATE = / ?\(\d{4}-\d{2}-\d{2}\)$/;
+/** A date without the marker of a copied fact belongs to the sentence, as in "expires (2027-03-01)". */
+const COPIED_DATE = /^([-*+] .*\S) ?\(\d{4}-\d{2}-\d{2}\)$/;
 /** An address on this computer; the character after it must not make it another one. */
 const LOOPBACK = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?![\w.:@-]*[\w@])/gi;
 const CODE_SPAN = /`[^`]*`/g;
@@ -42,8 +43,8 @@ export function screenFact(
     .replace(UNSEEN, "")
     .replace(JOINER_RUN, "")
     .trim()
-    .replace(OWN_MARKER, "")
-    .replace(OWN_DATE, "");
+    .replace(COPIED_DATE, "$1")
+    .replace(OWN_MARKER, "");
   if (fact.length > LESSON_RULE_MAX) {
     throw new ValidationError(
       `A fact has at most ${LESSON_RULE_MAX} characters, and this has ${fact.length}. Keep only what agents need.`,
