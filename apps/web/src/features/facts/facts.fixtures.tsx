@@ -46,7 +46,20 @@ export function mountFacts(ui: ReactNode) {
 
   const sent = (method: string): number =>
     fixture.frames.filter((frame) => frame.t === "req" && frame.method === method).length;
-  return { user: userEvent.setup(), answer, sent };
+  /** Loses the connection; the client makes a new one by itself after a moment. */
+  const drop = (): void => {
+    act(() => fixture.socket().close(1006));
+  };
+  const reconnect = async (): Promise<void> => {
+    await waitFor(
+      () => {
+        act(() => fixture.socket().open());
+        if (fixture.client.state !== "open") throw new Error("Still offline");
+      },
+      { timeout: 5_000 },
+    );
+  };
+  return { user: userEvent.setup(), answer, sent, drop, reconnect };
 }
 
 export const buttonNamed = (name: string): HTMLButtonElement =>

@@ -26,6 +26,8 @@ export function ProjectFactsDialog({
   const mayWrite = useWriteAccess();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [removing, setRemoving] = useState<ProjectFact | null>(null);
+  /** How many removals were written: after each the list is read again. */
+  const [written, setWritten] = useState(0);
 
   useEffect(() => {
     if (removing !== null) return;
@@ -43,7 +45,7 @@ export function ProjectFactsDialog({
     return () => {
       isCurrent = false;
     };
-  }, [client, project.id, removing]);
+  }, [client, project.id, removing, written]);
 
   if (removing !== null) {
     return (
@@ -54,6 +56,7 @@ export function ProjectFactsDialog({
           setLoaded(null);
           setRemoving(null);
         }}
+        onWritten={() => setWritten((count) => count + 1)}
       />
     );
   }

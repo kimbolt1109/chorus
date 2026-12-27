@@ -128,6 +128,62 @@ describe("the offer to remember a message", () => {
     ).toMatchObject({ revision: "newer" });
   });
 
+  it("can be confirmed again after a write that failed, with a change worked out anew", async () => {
+    const { user, answer, sent, ready } = mount();
+    await ready();
+    await user.click(offers()[0]!);
+    await answer("projectFacts.propose", { result: factProposal("The dev port is 4173.") });
+    await user.click(buttonNamed("Add to CLAUDE.md"));
+    await answer("projectFacts.apply", { error: "CLAUDE.md may be open in another program." });
+    expect(screen.getByRole("alert").textContent).toContain("open in another program");
+    expect(buttonNamed("Add to CLAUDE.md").disabled).toBe(true);
+
+    await answer("projectFacts.propose", {
+      result: factProposal("The dev port is 4173.", { revision: "fresh" }),
+    });
+    expect(screen.getByRole("alert").textContent).toContain("open in another program");
+    await waitFor(() => expect(buttonNamed("Add to CLAUDE.md").disabled).toBe(false), {
+      timeout: 3_000,
+    });
+    const asked = sent("projectFacts.propose");
+    await user.click(buttonNamed("Add to CLAUDE.md"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(sent("projectFacts.propose")).toBe(asked);
+    expect(
+      await answer("projectFacts.apply", { result: { status: "written", file: "CLAUDE.md" } }),
+    ).toMatchObject({ revision: "fresh" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks again when the connection is back, and says if the lost write went through", async () => {
+    const { user, answer, ready, drop, reconnect } = mount();
+    await ready();
+    await user.click(offers()[0]!);
+    await answer("projectFacts.propose", { result: factProposal("The dev port is 4173.") });
+    await user.click(buttonNamed("Add to CLAUDE.md"));
+    drop();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/connection/i));
+    await reconnect();
+    await answer("projectFacts.propose", { error: "CLAUDE.md already says this." });
+    expect(screen.getByRole("alert").textContent).toBe("CLAUDE.md already says this.");
+  });
+
+  it("does not close the next dialog when an earlier write is answered late", async () => {
+    const { user, answer, ready } = mount({
+      items: [said("steered", "Not 5173, use 4173", { fromOwner: true } as Partial<TurnItem>)],
+    });
+    await ready();
+    await user.click(offers()[0]!);
+    await answer("projectFacts.propose", { result: factProposal("The dev port is 4173.") });
+    await user.click(buttonNamed("Add to CLAUDE.md"));
+    await user.click(screen.getByRole("button", { name: /^Cancel/ }));
+    await user.click(offers()[1]!);
+    await answer("projectFacts.apply", { result: { status: "written", file: "CLAUDE.md" } });
+    expect(screen.getByText("Added to CLAUDE.md")).toBeTruthy();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Not 5173, use 4173");
+  });
+
   it("says so when confirming makes a new file, and what the file needs", async () => {
     const { user, answer, ready } = mount();
     await ready();

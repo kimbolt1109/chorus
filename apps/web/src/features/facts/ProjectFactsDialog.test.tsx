@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createDemoData } from "@/features/demo/demoData";
@@ -84,6 +84,36 @@ describe("the facts of a project", () => {
     expect(await answer("projectFacts.propose", { result: shown })).toMatchObject({
       change: { type: "remove", file: "CLAUDE.md", source: UNDATED.source },
     });
+  });
+
+  it("can be confirmed again after a removal that failed", async () => {
+    const { user, answer } = await openFacts();
+    await answer("projectFacts.list", { result: { facts: [OLD] } });
+    await user.click(buttonNamed("Remove: The dev port is 4173."));
+    const shown = factProposal("", { lines: [{ kind: "removed", text: OLD.source }] });
+    await answer("projectFacts.propose", { result: shown });
+    await user.click(buttonNamed("Remove from CLAUDE.md"));
+    await answer("projectFacts.apply", { error: "CLAUDE.md may be open in another program." });
+    await answer("projectFacts.propose", { result: shown });
+    await waitFor(() => expect(buttonNamed("Remove from CLAUDE.md").disabled).toBe(false), {
+      timeout: 3_000,
+    });
+  });
+
+  it("reads the file again when a removal that was cancelled too late is written", async () => {
+    const { user, answer } = await openFacts();
+    await answer("projectFacts.list", { result: { facts: [OLD, UNDATED] } });
+    await user.click(buttonNamed("Remove: The dev port is 4173."));
+    const shown = factProposal("", { lines: [{ kind: "removed", text: OLD.source }] });
+    await answer("projectFacts.propose", { result: shown });
+    await user.click(buttonNamed("Remove from CLAUDE.md"));
+    await user.click(screen.getByRole("button", { name: /^Cancel/ }));
+    await answer("projectFacts.list", { result: { facts: [OLD, UNDATED] } });
+    await answer("projectFacts.apply", { result: { status: "written", file: "CLAUDE.md" } });
+    expect(screen.getByText("Removed from CLAUDE.md")).toBeTruthy();
+    expect(screen.getByText("Use pnpm.")).toBeTruthy();
+    await answer("projectFacts.list", { result: { facts: [UNDATED] } });
+    expect(screen.queryByText("The dev port is 4173.")).toBeNull();
   });
 
   it("offers no removal on a device that may only read", async () => {

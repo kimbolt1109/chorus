@@ -1,5 +1,5 @@
 import type { ProjectFactChange, ProjectFactProposal } from "@chorus/core";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/ui/controls/Button";
 import { Kbd } from "@/ui/controls/Kbd";
@@ -16,18 +16,36 @@ export function FactChangeDialog({
   projectId,
   start,
   onDone,
+  onWritten,
 }: {
   projectId: string;
   start: ProjectFactChange;
   onDone(): void;
+  /** The file has changed. This can come after the owner has closed the dialog. */
+  onWritten?(): void;
 }) {
   const toast = useToast();
   const textId = useId();
   const [change, setChange] = useState(start);
-  const { proposal, lastProposal, problem, hasFileChanged, canConfirm, isWriting, confirm } =
-    useFactChange(projectId, change);
+  const {
+    proposal,
+    lastProposal,
+    isAsking,
+    problem,
+    hasFileChanged,
+    canConfirm,
+    isWriting,
+    confirm,
+  } = useFactChange(projectId, change);
   const isAdding = change.type === "add";
-  const shown = proposal ?? (problem === null ? lastProposal : null);
+  const shown = proposal ?? (isAsking ? lastProposal : null);
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
 
   async function write() {
     const file = await confirm();
@@ -37,7 +55,8 @@ export function FactChangeDialog({
       title: isAdding ? `Added to ${file}` : `Removed from ${file}`,
       message: "New agent sessions read the file. A worktree gets the change after you commit it.",
     });
-    onDone();
+    onWritten?.();
+    if (isOpen.current) onDone();
   }
 
   return (
