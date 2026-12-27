@@ -44,6 +44,7 @@ import {
   type TextInput,
 } from "@/ui/textInput.js";
 import { createActions, keyContext, type Actions } from "./actions.js";
+import { deleteThreadQuestion } from "./deleteThread.js";
 import { editInEditor } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
@@ -1005,19 +1006,13 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "revertDo":
         await actions.revertLastTurn();
         return;
-      case "delete":
-        set((previous) => ({
-          ...previous,
-          modal: {
-            kind: "confirm",
-            title: "Delete this thread?",
-            body: "The thread and its transcript are removed. This cannot be undone.",
-            label: "Delete",
-            command: "deleteDo",
-            argument: null,
-          },
-        }));
+      case "delete": {
+        const thread = state.thread?.thread;
+        if (thread !== undefined) {
+          set((previous) => ({ ...previous, modal: deleteThreadQuestion(thread) }));
+        }
         return;
+      }
       case "deleteDo":
         if (await actions.deleteThread()) actions.toast("success", "Deleted.");
         return;

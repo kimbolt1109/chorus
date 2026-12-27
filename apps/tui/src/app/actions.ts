@@ -20,6 +20,7 @@ import { attachTui } from "@/terminalAttach.js";
 import { expandPastes } from "@/ui/paste.js";
 import { deriveConnectorList } from "@/ui/projections.js";
 import { submitDraft } from "@/ui/textInput.js";
+import { keptWorktreeNotice } from "./deleteThread.js";
 import type { KeyStroke } from "./keymap.js";
 import {
   chooseDefaultProvider,
@@ -99,7 +100,10 @@ export interface Actions {
   revertLastTurn(): Promise<void>;
   /** Changes the open thread. False when nothing changed; a refusal is shown as a toast. */
   updateThread(patch: Record<string, unknown>): Promise<boolean>;
-  /** Deletes the open thread and leaves it. False when it is still there, with the reason shown. */
+  /**
+   * Deletes the open thread and leaves it, and names a worktree that had to stay. False when the
+   * thread is still there, with the reason shown.
+   */
   deleteThread(): Promise<boolean>;
   attachProvider(): Promise<void>;
   uploadAttachment(path: string): Promise<Attachment | null>;
@@ -766,15 +770,17 @@ export function createActions(deps: ActionDeps): Actions {
     const threadId = get().thread?.thread.id;
     if (threadId === undefined) return false;
     try {
-      await client.request("threads.delete", { threadId });
+      const { keptWorktree } = await client.request("threads.delete", { threadId });
+      set((previous) => ({
+        ...previous,
+        ...(previous.thread?.thread.id === threadId ? { thread: null } : {}),
+        ...(keptWorktree === undefined ? {} : { modal: keptWorktreeNotice(keptWorktree) }),
+      }));
+      return true;
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
       return false;
     }
-    set((previous) =>
-      previous.thread?.thread.id === threadId ? { ...previous, thread: null } : previous,
-    );
-    return true;
   }
 
   async function attachProvider(): Promise<void> {

@@ -128,10 +128,13 @@ async function open(
     attachFn?: typeof attachTui;
     /** The method the server answers with an error. */
     refuse?: string;
+    /** What the server answers to a method. */
+    answers?: Readonly<Record<string, unknown>>;
+    thread?: Partial<Thread>;
   } = {},
 ) {
   const clock = { now: Date.parse("2026-12-01T10:05:00.000Z") };
-  const shown = thread({ id: "t1", projectId: "p1", title: "Queue work" });
+  const shown = thread({ id: "t1", projectId: "p1", title: "Queue work", ...options.thread });
   const calls: { method: string; params: unknown }[] = [];
   let sendThread: (snap: ThreadSnapshot) => void = () => {};
   const snap = (requests: RequestState[]): ThreadSnapshot => ({
@@ -165,6 +168,7 @@ async function open(
     request: vi.fn(async (method: string, params: unknown) => {
       calls.push({ method, params });
       if (method === options.refuse) throw new Error("The database is locked");
+      if (options.answers?.[method] !== undefined) return options.answers[method];
       return method === "preferences.get" ? { defaultProfileId: null, defaultMode: "ask" } : {};
     }),
     subscribe: vi.fn(
@@ -604,5 +608,46 @@ describe("settling, archiving and deleting", () => {
       text: "The database is locked",
     });
     expect(app.workbench.state().thread?.thread.id).toBe("t1");
+  });
+
+  const worktree = { path: "D:\\data\\worktrees\\t-1", branch: "chorus/fix", baseRef: "main" };
+  async function askToDelete(change: Partial<Thread>, answer: unknown = { ok: true }) {
+    const app = await open({ thread: change, answers: { "threads.delete": answer } });
+    await app.openThread();
+    await app.type("/delete");
+    await app.press("return");
+    return app;
+  }
+
+  it("says before deleting that the worktree and its ignored files go too", async () => {
+    const app = await askToDelete({ worktree });
+    const asked = app.screen().replace(/[\s│]+/g, " ");
+    expect(asked).toContain("Its worktree is deleted too, with the ignored files in it");
+    expect(asked).toContain('The branch "chorus/fix" stays.');
+    expect(asked).toContain("The worktree is kept if it has uncommitted changes");
+    expect(asked).toContain(worktree.path);
+    expect(app.calls.map((call) => call.method)).not.toContain("threads.delete");
+  });
+
+  it.each([
+    ["has none", {}],
+    ["shares the one of its team", { worktree, team: { runId: "r", taskId: "t", role: "worker" } }],
+  ] satisfies [string, Partial<Thread>][])(
+    "names no worktree when the thread %s",
+    async (_label, change) => {
+      const app = await askToDelete(change);
+      expect(app.screen()).toContain("This cannot be undone.");
+      expect(app.screen()).not.toContain("orktree is");
+    },
+  );
+
+  it("names a worktree that was kept, and why", async () => {
+    const keptWorktree = { path: worktree.path, reason: "It has changes that are not committed." };
+    const app = await askToDelete({ worktree }, { ok: true, keptWorktree });
+    await app.press("return");
+    expect(app.workbench.state().thread).toBeNull();
+    expect(app.screen()).toContain("Thread deleted, but its worktree was kept");
+    expect(app.screen()).toContain(keptWorktree.reason);
+    expect(app.screen()).toContain(worktree.path);
   });
 });
