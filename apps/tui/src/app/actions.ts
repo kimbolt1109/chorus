@@ -576,10 +576,22 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  /**
-   * Makes a thread and opens it, unless the owner has chosen another since `choice`. Null when the
-   * server refuses, which is shown.
-   */
+  /** Opens a thread the owner asked for, unless they have chosen another since `choice`. */
+  async function arrive(
+    thread: Thread,
+    choice: number,
+    { made, opened = made }: { readonly made: string; readonly opened?: string },
+  ): Promise<void> {
+    if (choice !== choices) {
+      notify("success", `${made} Ctrl+O lists the threads.`);
+      return;
+    }
+    set((previous) => ({ ...previous, sidebarIndex: 0 }));
+    await openThread(thread.id);
+    notify("success", opened);
+  }
+
+  /** Makes a thread and opens it. Null when the server refuses, which is shown. */
   async function requestThread(
     options: NewThread,
     message: OutgoingMessage | null,
@@ -603,13 +615,7 @@ export function createActions(deps: ActionDeps): Actions {
       return null;
     }
     const name = thread.title || "a new thread";
-    if (choice !== choices) {
-      notify("success", `Started ${name}. Ctrl+O lists the threads.`);
-      return thread;
-    }
-    set((previous) => ({ ...previous, sidebarIndex: 0 }));
-    await openThread(thread.id);
-    notify("success", `Opened ${name}.`);
+    await arrive(thread, choice, { made: `Started ${name}.`, opened: `Opened ${name}.` });
     return thread;
   }
 
@@ -623,13 +629,16 @@ export function createActions(deps: ActionDeps): Actions {
   async function forkThread(): Promise<void> {
     const threadId = get().thread?.thread.id;
     if (threadId === undefined) return;
-    try {
-      const thread = (await client.request("threads.fork", { threadId })) as Thread;
-      await openThread(thread.id);
-      notify("success", `Forked into ${thread.title || "a new thread"}.`);
-    } catch (error) {
-      notify("danger", error instanceof Error ? error.message : String(error));
-    }
+    await track(async (choice) => {
+      try {
+        const thread = await client.request("threads.fork", { threadId });
+        await arrive(thread, choice, { made: `Forked into ${thread.title || "a new thread"}.` });
+        return thread;
+      } catch (error) {
+        notify("danger", error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    });
   }
 
   async function setMode(mode: PermissionMode): Promise<void> {
