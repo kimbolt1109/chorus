@@ -132,7 +132,8 @@ export function createQuestions(deps: {
     const written = get().isDraftMessage ? null : prompt.takeText();
     if (await deps.decide(request, decision)) return;
     answered.delete(id);
-    written?.putBack();
+    // Another question can be open by now, and must not get these words. They are in the history.
+    if (openRequest(get())?.request.id === id) written?.putBack();
   }
 
   function returnMessage(): void {

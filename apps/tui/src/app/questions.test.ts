@@ -547,6 +547,25 @@ describe("an answer the server refuses", () => {
     expect(app.screen()).toContain("1) ● prod");
   });
 
+  it("does not become the answer to the next question", async () => {
+    const reply = heldAnswer<object>();
+    const app = await openThread({
+      answer: (method) => (method === "threads.respond" ? reply.promise : undefined),
+    });
+    app.question({ id: "env" });
+    await app.type("staging");
+    void app.tap("return");
+    await app.settle();
+    app.ask(questionAsked("q2", { id: "branch" }));
+    app.clock.now += 5_000;
+    reply.refuse("Already answered");
+    await app.settle();
+    expect(app.toastText()).toBe("Already answered");
+    expect(app.draft()).toBe("");
+    await app.press("up");
+    expect(app.draft()).toBe("staging");
+  });
+
   it("does not close the next question with the answer to the one before", async () => {
     const app = await openThread();
     app.question({ id: "env" }, { id: "branch" });
