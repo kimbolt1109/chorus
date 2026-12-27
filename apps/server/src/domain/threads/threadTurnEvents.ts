@@ -436,11 +436,8 @@ function handleTokensUpdated(
     if (thread === null) return;
     if (active !== null && !active.settled) {
       const run = tx.getRun(active.runId);
-      if (run !== null) {
-        const updatedRun: Run = { ...run, tokens };
-        tx.putRun(updatedRun);
-        emitThreadEvent(tx, thread.id, { type: "run.upserted", run: updatedRun });
-      }
+      // Without an event, which would hold the turn's whole input once more for each count.
+      if (run !== null) tx.putRun({ ...run, tokens });
     }
     persistThreadUpdate(tx, { ...thread, tokens, updatedAt: now });
   });

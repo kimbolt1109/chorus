@@ -298,4 +298,27 @@ describe("streamed messages, reasoning and command output", () => {
 
     expect(live.text()).toBe("rewritten\n");
   });
+
+  it("does not store the words of a turn again with every token count", () => {
+    const asked = "a pasted log line\n".repeat(10_000);
+    const run = store.getRun(active.runId)!;
+    store.transaction((tx) => tx.putRun({ ...run, input: { text: asked, attachments: [] } }));
+
+    for (let count = 1; count <= 100; count += 1) {
+      const tokens = { inputTokens: count, outputTokens: 1 };
+      applyAdapterEvent(context, active, { type: "tokens.updated", tokens });
+    }
+
+    const { events } = store.readEvents(`thread:${threadId}`, 0, {
+      maxEvents: 100_000,
+      maxBytes: Number.MAX_SAFE_INTEGER,
+    });
+    expect(JSON.stringify(events).length).toBeLessThan(asked.length);
+    // Kept with the run all the same, for a server that is killed, and shown with the thread.
+    expect(store.getRun(active.runId)?.tokens?.inputTokens).toBe(100);
+    expect(events.at(-1)?.payload).toMatchObject({
+      type: "thread.upserted",
+      thread: { tokens: { inputTokens: 100 } },
+    });
+  });
 });
