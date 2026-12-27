@@ -24,6 +24,7 @@ import {
 } from "../orchestration/layers.js";
 import { BackendRpc } from "../backends/backendContract.js";
 import { CouncilRpc } from "../council/councilRpc.js";
+import { ProjectFactsRpc } from "../facts/projectFactsRpc.js";
 import { McpServersRpc } from "../mcp/mcpServers.js";
 import { PlaybookRpc } from "../playbook/playbookRpc.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
@@ -581,6 +582,7 @@ export const RpcMethods = {
   ...methodsFrom(TimerRpc),
   ...methodsFrom(CouncilRpc),
   ...methodsFrom(PlaybookRpc),
+  ...methodsFrom(ProjectFactsRpc),
   ...methodsFrom(McpServersRpc),
   "orchestration.topology": method(Empty, OrchestrationTopologySnapshotSchema),
   "orchestration.scorecard": method(
@@ -673,6 +675,8 @@ export const RpcMethods = {
     }),
   ),
   "devices.list": method(Empty, z.array(DeviceSchema)),
+  /** What the caller itself may do, so that a client does not offer what would be refused. */
+  "devices.access": method(Empty, DevicePermissionsSchema),
   "devices.revoke": method(z.object({ deviceId: id }), Ok),
   "devices.updatePermissions": method(
     z.object({ deviceId: id, permissions: DevicePermissionsSchema }),

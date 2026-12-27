@@ -304,11 +304,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 110 methods defined in RpcMethods", async () => {
+  it("covers all 114 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(110);
+    expect(methods).toHaveLength(114);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });
@@ -777,6 +777,25 @@ describe("createRpcRouter", () => {
       code: "internal",
       message: "Internal server error",
     });
+  });
+});
+
+describe("createRpcRouter project fact methods", () => {
+  it("validates and passes each call to the project facts", async () => {
+    const deps = createStubDeps();
+    const router = createRpcRouter(deps);
+    const change = { type: "add", text: "The dev port is 4173." };
+    await router.dispatch("projectFacts.list", { projectId: "project-1" });
+    expect(deps.projectFacts.list).toHaveBeenCalledWith({ projectId: "project-1" });
+    await router.dispatch("projectFacts.propose", { projectId: "project-1", change });
+    expect(deps.projectFacts.propose).toHaveBeenCalledWith({ projectId: "project-1", change });
+    const confirmed = { projectId: "project-1", change, revision: "revision-1" };
+    await router.dispatch("projectFacts.apply", confirmed);
+    expect(deps.projectFacts.apply).toHaveBeenCalledWith(confirmed);
+    await expect(
+      router.dispatch("projectFacts.apply", { projectId: "project-1", change }),
+    ).rejects.toThrow();
+    expect(deps.projectFacts.apply).toHaveBeenCalledTimes(1);
   });
 });
 

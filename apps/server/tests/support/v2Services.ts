@@ -6,6 +6,7 @@ import {
   emptyUsageAmounts,
   type BackendCliOverview,
   type BackendView,
+  type ProjectFactProposal,
   type Timer,
   type UsageSummary,
   type UsageSummaryRange,
@@ -100,10 +101,21 @@ export function aBackendServiceStub(): BackendServicePort {
   };
 }
 
-/** Fakes for the router's usage summary, backends, timers and councils services. */
+function aFactProposal(): ProjectFactProposal {
+  return {
+    file: "CLAUDE.md",
+    fileExists: true,
+    lines: [{ kind: "added", text: "- The dev port is 4173. (2026-12-27)" }],
+    firstLine: 3,
+    note: null,
+    revision: "revision-1",
+  };
+}
+
+/** Fakes for the router's newer services, such as usage summary, timers, councils and playbook. */
 export function aV2RpcStubs(): Pick<
   RpcRouterDeps,
-  "usageSummary" | "backends" | "timers" | "councils" | "playbook"
+  "usageSummary" | "backends" | "timers" | "councils" | "playbook" | "projectFacts"
 > {
   return {
     usageSummary: {
@@ -136,6 +148,11 @@ export function aV2RpcStubs(): Pick<
       save: vi.fn(() => aLesson({ status: "in_use", origin: "user" })),
       decide: vi.fn(() => ({ ok: true as const })),
       reflect: vi.fn(() => aReflection({ status: "running" })),
+    },
+    projectFacts: {
+      list: vi.fn(async () => ({ file: null, facts: [] })),
+      propose: vi.fn(async () => aFactProposal()),
+      apply: vi.fn(async () => ({ status: "written" as const, file: "CLAUDE.md" })),
     },
   };
 }

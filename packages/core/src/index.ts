@@ -66,6 +66,7 @@ export * from "./playbook/lessonApproval.js";
 export * from "./playbook/lessonScreen.js";
 export * from "./playbook/reflectPrompt.js";
 export * from "./playbook/playbookRpc.js";
+export * from "./facts/projectFactsRpc.js";
 export * from "./experiment/pairedDecision.js";
 export * from "./experiment/experimentPlan.js";
 export * from "./experiment/experimentCost.js";

@@ -46,6 +46,7 @@ import { McpHub } from "@/domain/mcpHub/mcpHub.js";
 import type { McpHubPort } from "@/domain/mcpHub/mcpHubPorts.js";
 import { PlaybookService } from "@/domain/playbook/playbookService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
+import { ProjectFactsService } from "@/domain/projectFacts/projectFactsService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import { ProjectService } from "@/domain/projects/projectService.js";
 import type { AdapterFactory } from "@/domain/providers/providerPorts.js";
@@ -86,6 +87,7 @@ import {
   ProfileGatedTurnRunner,
 } from "@/infrastructure/council/profileGatedTurnRunner.js";
 import { ProviderCouncilTurnRunner } from "@/infrastructure/council/providerCouncilTurnRunner.js";
+import { InstructionFiles } from "@/infrastructure/files/instructionFiles.js";
 import { createWorkspaceFiles } from "@/infrastructure/files/workspaceFiles.js";
 import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
@@ -591,6 +593,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     councils,
     folders,
     playbook,
+    projectFacts: new ProjectFactsService({ projects: store, files: new InstructionFiles() }),
     mcpServers: mcpHub,
     threadLookup: store,
     uploads: attachments,
