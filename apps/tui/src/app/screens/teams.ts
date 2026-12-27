@@ -1,10 +1,13 @@
 import {
   applyTeamEvent,
+  isParked,
   TeamEventSchema,
   type TeamRun,
   type TeamSnapshot,
   type TeamTask,
 } from "@chorus/core";
+
+import { taskWait } from "@/ui/taskWait.js";
 
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
@@ -25,6 +28,17 @@ function checkNote(task: TeamTask): string {
   const check = task.checks?.at(-1);
   if (check === undefined) return "";
   return check.passed ? " · check passed" : " · check FAILED";
+}
+
+/** What a task waits for as an own line, or none when it waits no more. */
+function waitLines(host: ScreenHost, task: TeamTask): readonly string[] {
+  const { providers } = host.state().shell;
+  const now = host.now();
+  const labelOf = (id: string) =>
+    providers.find(({ profile }) => profile.id === id)?.profile.label ?? id;
+  const isOver = task.parked !== undefined && !isParked(task, now);
+  const wait = isOver && task.outage === undefined ? null : taskWait(task, labelOf, now);
+  return wait === null ? [] : [`    ${wait}`];
 }
 
 /**
@@ -98,6 +112,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     tasks.slice(0, 10).forEach((task, index) => {
       taskLines.push(
         `${String(index + 1).padStart(2)}. ${task.status.padEnd(13)} ${task.planned.title}  ${shortModel(task.assignee ?? undefined)}${checkNote(task)}`,
+        ...waitLines(hostRef, task),
       );
     });
     if (tasks.length > 10) taskLines.push(`… ${tasks.length - 10} more (use the web board)`);

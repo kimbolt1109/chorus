@@ -10,7 +10,6 @@ import {
   type Council,
   type DotSpriteId,
   type DotSpriteState,
-  type TeamTask,
 } from "@chorus/core";
 
 import {
@@ -23,6 +22,7 @@ import {
   type AnsiStyler,
 } from "./ansi.js";
 import { deriveConnectorList, deriveTeamLayers, isGrokBotOff } from "./projections.js";
+import { taskWait } from "./taskWait.js";
 import {
   formatTokensCompact,
   formatUsdCompact,
@@ -261,7 +261,8 @@ export function renderTeamView(state: TuiState, options: ViewRenderOptions = {})
         task.status === "escalated" ? "needs_you" : "idle",
         styler,
       );
-      const esc = task.escalation ? ` · Needs you: ${task.escalation}` : waitNote(task);
+      const note = task.escalation ? `Needs you: ${task.escalation}` : taskWait(task);
+      const esc = note === null ? "" : ` · ${note}`;
       taskLines.push(
         truncateText(`${cursor} ${sprite} [${task.status}] ${task.planned.title}${esc}`, width - 6),
       );
@@ -272,22 +273,6 @@ export function renderTeamView(state: TuiState, options: ViewRenderOptions = {})
     drawBox(layerLines, { title: "Team / GrokBot 4-Layer Orchestration", width, noColor }),
     drawBox(taskLines, { title: `Tasks (${tasks.length})`, width, noColor }),
   ].join("\n");
-}
-
-/** What a task waits for that nobody has to do anything about. */
-function waitNote({ outage, parked }: TeamTask): string {
-  if (outage !== undefined) {
-    return ` · ${outage.profileId} does not answer, next try ${localTime(outage.nextTryAt)}`;
-  }
-  if (parked === undefined) return "";
-  return ` · Waits for ${parked.profileId}, opens ${localTime(parked.opensAt)}`;
-}
-
-function localTime(iso: string): string {
-  const at = new Date(iso);
-  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  if (at.toDateString() === new Date().toDateString()) return `at ${time}`;
-  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}`;
 }
 
 /** Renders connected TUI bridges with dot sprites and the `[Enter] Attach TUI` action. */

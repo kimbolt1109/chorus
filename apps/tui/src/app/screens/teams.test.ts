@@ -1,7 +1,7 @@
 import type { TeamEvent } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { openWorkbench } from "@/app/workbench.fixtures.js";
+import { CLAUDE, openWorkbench } from "@/app/workbench.fixtures.js";
 import { stripAnsi } from "@/ui/ansi.js";
 
 import { createTeamsScreen } from "./teams.js";
@@ -162,5 +162,43 @@ describe("the tasks of the selected run", () => {
     await app.press("return");
     expect(app.workbench.state().screen).toBe("thread");
     expect(app.following("team")).toBe(0);
+  });
+});
+
+describe("a task that waits", () => {
+  const NOW = new Date(2026, 11, 27, 14, 0).getTime();
+  const at = (hours: number) => new Date(2026, 11, 27, hours, 30).toISOString();
+
+  async function shown(wait: object) {
+    const task = { id: "a", status: "ready", planned: { title: "Store entries" }, ...wait };
+    const fake = fakeHost({
+      answers: {},
+      state: {
+        shell: { projects: [], threads: [], teamRuns: [RUN as never], providers: [CLAUDE] },
+      },
+      snapshots: { team: { run: RUN, tasks: [task], messages: [] } },
+    });
+    fake.clock.now = NOW;
+    const screen = createTeamsScreen(fake.host);
+    await screen.enter();
+    return screen.view(140, 40).map(stripAnsi).join("\n");
+  }
+
+  const parkedUntil = (iso: string) => ({
+    parked: { profileId: "claude", until: iso, opensAt: iso, canStartAnyway: false },
+  });
+
+  it("says for which account, and when that opens", async () => {
+    expect(await shown(parkedUntil(at(16)))).toContain("Waits for Claude Code, opens at 16:30");
+  });
+
+  it("says no more about a wait that is over", async () => {
+    expect(await shown(parkedUntil(at(13)))).not.toContain("Waits for");
+  });
+
+  it("says which provider does not answer, and when it is tried again", async () => {
+    expect(await shown({ outage: { profileId: "claude", nextTryAt: at(14) } })).toContain(
+      "Claude Code does not answer, next try at 14:30",
+    );
   });
 });
