@@ -70,6 +70,9 @@ describe("a folder in which an agent changed the agent settings", () => {
     expect(wokenFor).toBe(0);
     expect(answer!.isError).toBe(true);
     expect(answer!.content[0]?.text).toMatch(REFUSED);
+    // What the owner can do about it is not for an agent to do.
+    expect(answer!.content[0]?.text).toMatch(/so it cannot be asked$/);
+    expect(answer!.content[0]?.text).not.toMatch(/merge branch|retry the task/);
   });
 
   it("is not one for the next stage of a pipeline, which starts over on a retry", async () => {

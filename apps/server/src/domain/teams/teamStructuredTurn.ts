@@ -27,6 +27,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import type { ThreadServicePort, TurnSeat } from "@/domain/threads/threadPorts.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { FolderRefusedError } from "./folderGuard.js";
 import type { AskAgentRequest } from "./teamBridge.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import { buildAskAgentPrompt, buildRosterSummary, fallbackSummary } from "./teamPrompts.js";
@@ -293,20 +294,30 @@ export async function executeAskAgentTurn(input: {
     role: target.team.role,
     label: target.title,
   });
-  const outcome = await input.threads.runTeamTurn(
-    target.id,
-    { text: buildAskAgentPrompt(input.request.fromLabel, input.request.question), attachments: [] },
-    {
-      mcpServers: targetMcp.mcpServers,
-      signal: input.signal,
-      isAwaited: true,
-      withoutOwnerMessages: true,
-    },
-  );
+  const question = buildAskAgentPrompt(input.request.fromLabel, input.request.question);
+  const outcome = await input.threads
+    .runTeamTurn(
+      target.id,
+      { text: question, attachments: [] },
+      {
+        mcpServers: targetMcp.mcpServers,
+        signal: input.signal,
+        isAwaited: true,
+        withoutOwnerMessages: true,
+      },
+    )
+    .catch((error: unknown) => {
+      throw error instanceof FolderRefusedError ? cannotBeAsked(error.files) : error;
+    });
   if (outcome.status !== "completed") {
     throw new Error(outcome.failure?.message ?? `target agent turn ${outcome.status}`);
   }
   return outcome.finalText.trim();
+}
+
+/** For the agent that asked; what the owner can do about such a folder is not for it to do. */
+function cannotBeAsked(edited: readonly string[]): Error {
+  return new Error(`${settingsChangedReason(edited)}, so it cannot be asked`);
 }
 
 /** Who answers a side question: the target's CLI, or the asker's when the target's cannot be held read-only. */
@@ -350,7 +361,7 @@ async function runReadOnlySideTurn(
     const edited = await changedAgentSettings(input.git, path, baseRef, {
       envFile: input.pool.readsProjectEnvFile(seat.profileId),
     });
-    if (edited.length > 0) throw new Error(settingsChangedReason(edited));
+    if (edited.length > 0) throw cannotBeAsked(edited);
   }
   const helper = input.threads.createTeamThread({
     projectId: target.projectId,
