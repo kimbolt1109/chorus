@@ -20,7 +20,7 @@ export function writing<T>(work: () => T): T {
   }
 }
 
-function refusalReason(error: unknown): RefusalReason | undefined {
+export function refusalReason(error: unknown): RefusalReason | undefined {
   if (!(error instanceof Error) || !("errcode" in error)) return undefined;
   const { errcode } = error;
   // The higher bits only add detail to the primary code.

@@ -8,7 +8,7 @@ import { createStepClock } from "@tests/support/backends.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
 import { openStoreOnSmallDisk } from "@tests/support/smallDisk.js";
 
-import { writing } from "./refusedWrites.js";
+import { refusalReason, writing } from "./refusedWrites.js";
 
 const thrownBy = (work: () => unknown): unknown => {
   try {
@@ -18,6 +18,16 @@ const thrownBy = (work: () => unknown): unknown => {
   }
   return undefined;
 };
+
+describe("refusalReason", () => {
+  it("reads the primary code of an SQLite error and knows no other error", () => {
+    const sqliteError = (errcode: number) => Object.assign(new Error("refused"), { errcode });
+    expect(refusalReason(sqliteError(13))).toBe("full");
+    expect(refusalReason(sqliteError(5 | (2 << 8)))).toBe("locked");
+    expect(refusalReason(sqliteError(1))).toBeUndefined();
+    expect(refusalReason(new Error("disk is full"))).toBeUndefined();
+  });
+});
 
 describe("writing", () => {
   afterEach(removeTempDirs);

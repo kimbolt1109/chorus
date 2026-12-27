@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { applyMigrations, MIGRATIONS, readSchemaVersion } from "./migrations.js";
+import { applyMigrations, ensureIndexes, MIGRATIONS, readSchemaVersion } from "./migrations.js";
 
 describe("applyMigrations", () => {
   let db: DatabaseSync;
@@ -44,6 +44,14 @@ describe("applyMigrations", () => {
     expect(() => applyMigrations(db, ["CREATE TABLE a (id INTEGER)"])).toThrow(
       /newer than this build supports/,
     );
+  });
+});
+
+describe("ensureIndexes", () => {
+  it("passes on every failure but a full disk", () => {
+    const db = new DatabaseSync(":memory:");
+    expect(() => ensureIndexes(db)).toThrow(/no such table/);
+    db.close();
   });
 });
 

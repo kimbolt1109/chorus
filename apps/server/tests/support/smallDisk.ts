@@ -21,6 +21,22 @@ export function openStoreOnSmallDisk(clock: () => string): SmallDisk {
   return { store: opened, ...disk };
 }
 
+/** Runs `open` while the disk is full already: no database it opens can grow by a page. */
+export function onFullDisk<T>(open: () => T): T {
+  const { exec } = DatabaseSync.prototype;
+  const limited = new WeakSet<DatabaseSync>();
+  DatabaseSync.prototype.exec = function (this: DatabaseSync, sql: string) {
+    if (!limited.has(this)) this.prepare("PRAGMA max_page_count = 1").get();
+    limited.add(this);
+    exec.call(this, sql);
+  };
+  try {
+    return open();
+  } finally {
+    DatabaseSync.prototype.exec = exec;
+  }
+}
+
 /** Whatever `open` opens keeps its databases on a disk that a test can fill. */
 export function onSmallDisk<T>(open: () => T): Disk & { opened: T } {
   const { exec } = DatabaseSync.prototype;
