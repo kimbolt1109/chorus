@@ -58,7 +58,13 @@ import {
   modeTone,
   nextMode,
 } from "./permissionModes";
-import { restoreDraft, updateDraftFiles, useDraftText, writeDraftText } from "./threadDrafts";
+import {
+  removeFromDraft,
+  restoreDraft,
+  updateDraftFiles,
+  useDraftText,
+  writeDraftText,
+} from "./threadDrafts";
 import { Voice } from "./Voice";
 import "./Composer.css";
 
@@ -641,7 +647,8 @@ export function Composer({
             text={text}
             disabled={sending || text.trim() === ""}
             returnFocus={() => innerRef.current?.focus()}
-            onScheduled={() => setText("")}
+            // The `text` of the render in which Schedule was pressed, so what was scheduled.
+            onScheduled={() => removeFromDraft(thread.id, text)}
           />
 
           <div className="composer__end">

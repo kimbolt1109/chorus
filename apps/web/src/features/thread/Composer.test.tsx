@@ -331,6 +331,18 @@ describe("Composer", () => {
     expect(message().value).toBe("yes, and then");
   });
 
+  it("keeps what is typed while Send later waits for its answer", async () => {
+    const rig = mount();
+    await type("run the nightly checks");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    await userEvent.click(message());
+    await userEvent.keyboard(" and one more thing");
+    await act(async () => rig.respondLast(makeTimer({ id: "later" })));
+
+    expect(message().value).toBe("and one more thing");
+  });
+
   it.each([
     ["Escape", () => userEvent.keyboard("{Escape}")],
     ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],

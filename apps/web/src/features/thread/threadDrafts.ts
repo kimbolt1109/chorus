@@ -80,6 +80,27 @@ export function restoreDraft(
   }));
 }
 
+const WORD = /[\p{L}\p{N}_]/u;
+
+/** Whether two texts next to each other are two texts, and not the halves of one word. */
+function isSeam(before: string, after: string): boolean {
+  return !WORD.test(before.slice(-1)) || !WORD.test(after.slice(0, 1));
+}
+
+/**
+ * Takes out a text that has gone its own way, and keeps what was written before or after it since.
+ * A draft in which that text was changed stays whole: twice is better than lost.
+ */
+export function removeFromDraft(threadId: string, sent: string): void {
+  const draft = readDraftText(threadId);
+  const after = draft.slice(sent.length);
+  const before = draft.slice(0, -sent.length);
+  if (draft.startsWith(sent) && isSeam(sent, after)) writeDraftText(threadId, after.trimStart());
+  else if (draft.endsWith(sent) && isSeam(before, sent)) {
+    writeDraftText(threadId, before.trimEnd());
+  }
+}
+
 export function useDraftText(threadId: string): string {
   return useSyncExternalStore(subscribe, () => readDraftText(threadId));
 }
