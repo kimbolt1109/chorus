@@ -2,7 +2,8 @@
 
 Date: 2026-12-11
 Status: accepted. Amended 2026-12-26 (one-hour cache writes; see the price rule below) and
-2026-12-27 (lean team agents follow the owner's settings).
+2026-12-27 (lean team agents follow the owner's settings; quiet threads rest early while memory is
+short).
 
 ## Context
 
@@ -21,6 +22,13 @@ source is named each time.
   1,033 MB in 19 processes to 159 MB in 3, and the next turn's cache read was identical rested
   and not rested (40,826 tokens), so resting costs no cache reads
   (`docs/research/agent-memory-2026-12-11.md`, "Resting a thread").
+- **While memory is short, quiet threads rest early (2026-12-27).** The longest quiet goes first,
+  and free memory is read again after each. A team run asks for this when work waits and memory is
+  why; the 60-second sweep does it while less than the 1,500 MB reserve is free. A thread has to
+  be quiet for two minutes and rests early at most once in ten. One with an open question, work in
+  the background, or an approval given for the rest of its session is left alone, because a
+  resumed session would ask for that approval again. The server does not know about an unsent
+  draft; the draft stays in the composer, and sending it reopens the session (`earlyRest.ts`).
 - **A team worker rests while its work is reviewed.** The worker's thread and bridge token stay,
   so a send-back reopens the same thread with resume; only the process goes away.
 - **Quota is read when it can have changed.** A read starts a CLI process, so the poll reads a

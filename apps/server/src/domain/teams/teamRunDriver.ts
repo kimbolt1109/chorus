@@ -1,6 +1,7 @@
 import {
-  nextTeamActions,
+  sessionsWanted,
   type Project,
+  type SchedulerInput,
   type TeamAction,
   type TeamRun,
   type TeamRunStatus,
@@ -15,7 +16,8 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
-import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
+import type { MemoryProbe } from "./memoryCap.js";
+import { RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
 import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
@@ -24,6 +26,7 @@ import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js"
 import { NOOP_LESSON_GUIDE } from "./teamLessons.js";
 import type { CheckCommandRunner, HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
 import { TeamReviewMergeRunner } from "./teamReviewMergeRunner.js";
+import { TeamReviewRounds } from "./teamReviewRounds.js";
 import { describeError, TeamSessionPool } from "./teamSessionPool.js";
 import {
   executeAskAgentTurn,
@@ -47,6 +50,8 @@ export interface TeamRunDriverDeps {
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
+  /** An agent of this run is done, so another run may be waiting for its account. */
+  onSessionFreed?: () => void;
   onTerminal?: (runId: string) => void;
   /** Free-memory source for the parallel cap; without one there is no cap. */
   memory?: MemoryProbe;
@@ -70,6 +75,7 @@ type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 export class TeamRunDriver {
   private readonly pool: TeamSessionPool;
   private readonly workers: TeamWorkerRunner;
+  private readonly reviews: TeamReviewRounds;
   private readonly reviewMerge: TeamReviewMergeRunner;
   private readonly logger: Logger;
   private readonly lessons: LessonGuidePort;
@@ -85,23 +91,20 @@ export class TeamRunDriver {
   private scheduling = false;
   private scheduleRequested = false;
   private integrating = false;
-  /** The last memory cap posted for this run, so each change is announced once. */
-  private lastPostedMemoryCap: number | null = null;
-  private readonly freeMemory: FreeMemoryTracker | null;
+  private readonly memoryCap: RunMemoryCap;
 
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
     this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
-    this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
+    this.memoryCap = new RunMemoryCap(deps.memory, (runId, text) => {
+      deps.persistence.postSystem(runId, text);
+    });
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool, checks });
-    this.reviewMerge = new TeamReviewMergeRunner({
-      ...deps,
-      pool: this.pool,
-      logger: this.logger,
-      checks,
-    });
+    const shared = { ...deps, pool: this.pool, logger: this.logger, checks };
+    this.reviews = new TeamReviewRounds(shared);
+    this.reviewMerge = new TeamReviewMergeRunner(shared);
     this.unregisterAsk = deps.bridge.registerRunAskHandler(deps.runId, (req) =>
       this.handleAskAgent(req),
     );
@@ -155,13 +158,14 @@ export class TeamRunDriver {
     );
   }
 
-  kickScheduler(): void {
+  /** `hasLookedForRoom`: quiet sessions were asked to make room for what was held back for that. */
+  kickScheduler(hasLookedForRoom = false): void {
     if (this.isAborted() || this.preparing || !this.prepared) return;
     if (this.scheduling) {
       this.scheduleRequested = true;
       return;
     }
-    this.drainSchedule();
+    this.drainSchedule(hasLookedForRoom);
   }
 
   /** Stops the driver cleanly without mutating persisted run/task status (used on shutdown). */
@@ -169,6 +173,7 @@ export class TeamRunDriver {
     if (this.stopped) return;
     this.stopped = true;
     this.controller.abort();
+    this.memoryCap.stopLooking();
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
     const run = this.deps.persistence.getRun(this.deps.runId);
@@ -209,6 +214,7 @@ export class TeamRunDriver {
         }),
         { preserveMerged },
       );
+      this.restConductor();
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
       const reason = `Planning failed: ${describeError(error)}`;
@@ -233,6 +239,7 @@ export class TeamRunDriver {
       status: "awaiting_final_approval",
       failure: runFailure(`${why.slice(0, 3000)} ${next}`),
     }));
+    this.restConductor();
   }
 
   private async hasMergedWork(run: TeamRun, project: Project): Promise<boolean> {
@@ -291,71 +298,61 @@ export class TeamRunDriver {
     this.kickScheduler();
   }
 
-  private drainSchedule(): void {
+  private drainSchedule(hasLookedForRoom: boolean): void {
     this.scheduling = true;
+    this.memoryCap.stopLooking();
     try {
       do {
         this.scheduleRequested = false;
         const ctx = this.loadActiveContext("running");
         if (ctx === null) break;
-        const tasks = this.deps.persistence.listTasks(ctx.run.id);
-        const routing = buildRoutingContext(
-          this.deps.providers.listEntries(),
-          this.deps.getGlobalActiveSessions(),
-          ctx.run.options.usageCutoffPercent,
-          ctx.project.defaultMode,
-        );
-        const wanted = nextTeamActions({
-          run: this.memoryCappedRun(ctx.run),
-          tasks,
-          active: this.pool.snapshotActive(),
-          routing,
-        });
+        const input = this.schedulerInput(ctx);
+        const wanted = this.memoryCap.nextActions(input, hasLookedForRoom);
         const actions = this.deps.claims.withoutClaimed(ctx.run.id, wanted);
         if (actions.length === 0) break;
-        this.dispatchActions(ctx.run, ctx.project, tasks, actions);
+        this.dispatchActions(ctx.run, ctx.project, input.tasks, actions);
       } while (this.scheduleRequested && !this.isAborted());
     } finally {
       this.scheduling = false;
     }
+    const ctx = this.loadActiveContext("running");
+    if (ctx === null) return;
+    const isWorkWaiting = this.deps.persistence.listTasks(this.deps.runId).some(waitsForSlot);
+    this.memoryCap.lookAgainLater(isWorkWaiting, () => this.kickScheduler());
+    if (isWorkWaiting) this.trackPhase(this.makeRoom(ctx));
   }
 
-  /**
-   * The run with its parallel limit reduced while free memory is short. The cap counts the
-   * agents already open, is never below one, and each change is posted to the run once.
-   */
-  private memoryCappedRun(run: TeamRun): TeamRun {
-    if (this.freeMemory === null) return run;
-    const active = this.pool.snapshotActive();
-    const openAgents =
-      Object.values(active.workers).reduce((sum, count) => sum + count, 0) +
-      Object.values(active.reviewers).reduce((sum, count) => sum + count, 0) +
-      Object.values(active.judges).reduce((sum, count) => sum + count, 0);
-    const maxParallel = run.options.maxParallel;
-    const cap = memoryParallelCap({
-      maxParallel,
-      openAgents,
-      freeBytes: this.freeMemory.freeBytes(openAgents),
-    });
-    if (cap < maxParallel && cap !== this.lastPostedMemoryCap) {
-      this.lastPostedMemoryCap = cap;
-      this.deps.persistence.postSystem(
-        run.id,
-        `Memory is short: running ${cap} agent${cap === 1 ? "" : "s"} at a time instead of ${maxParallel}.`,
-      );
-    } else if (
-      cap === maxParallel &&
-      this.lastPostedMemoryCap !== null &&
-      this.lastPostedMemoryCap < maxParallel
-    ) {
-      this.lastPostedMemoryCap = maxParallel;
-      this.deps.persistence.postSystem(
-        run.id,
-        `Memory is back: running ${maxParallel} agents at a time.`,
-      );
-    }
-    if (cap === maxParallel) return run;
-    return { ...run, options: { ...run.options, maxParallel: cap } };
+  private schedulerInput({ run, project }: { run: TeamRun; project: Project }): SchedulerInput {
+    return {
+      run,
+      tasks: this.deps.persistence.listTasks(run.id),
+      active: this.pool.snapshotActive(),
+      routing: buildRoutingContext(
+        this.deps.providers.listEntries(),
+        this.deps.getGlobalActiveSessions(),
+        run.options.usageCutoffPercent,
+        project.defaultMode,
+      ),
+    };
+  }
+
+  /** Rests chats and agents that have been quiet for a while, so that waiting work can start. */
+  private async makeRoom(ctx: { run: TeamRun; project: Project }): Promise<void> {
+    const { run } = ctx;
+    const reason = "a team run waits for free memory";
+    const shouldLook = await this.memoryCap
+      .makeRoom(
+        run,
+        () => this.pool.snapshotActive(),
+        () => sessionsWanted(this.schedulerInput(ctx)),
+        (hasRoom) =>
+          this.deps.threads.restQuietSessions(() => this.isAborted() || hasRoom(), reason),
+      )
+      .catch((error: unknown) => {
+        this.logger.warn("could not put quiet sessions to rest", { runId: run.id, error });
+        return this.memoryCap.isHoldingBack;
+      });
+    if (shouldLook) this.kickScheduler(true);
   }
 
   private dispatchActions(
@@ -366,7 +363,10 @@ export class TeamRunDriver {
   ): void {
     const byId = new Map(tasks.map((task) => [task.id, task]));
     const workerGroups = new Map<string, StartWorkerAction[]>();
-    const onSettled = () => this.kickScheduler();
+    const onSettled = () => {
+      this.kickScheduler();
+      this.deps.onSessionFreed?.();
+    };
     const signal = this.controller.signal;
 
     for (const action of actions) {
@@ -394,7 +394,10 @@ export class TeamRunDriver {
         }
       } else if (action.type === "start_reviews") {
         const task = byId.get(action.taskId);
-        if (task) this.reviewMerge.dispatchReviews(run, project, task, action, signal, onSettled);
+        if (task) this.reviews.open(run, project, task, action, signal, onSettled);
+      } else if (action.type === "seat_reviewers") {
+        const task = byId.get(action.taskId);
+        if (task) this.reviews.seat(task, action);
       } else if (action.type === "send_back") {
         const task = byId.get(action.taskId);
         if (task) this.reviewMerge.dispatchSendBack(run, task, action.issues, signal, onSettled);
@@ -462,6 +465,7 @@ export class TeamRunDriver {
         status: nextStatus,
         failure: null,
       }));
+      this.restConductor();
       this.learnFromRun();
       if (nextStatus === "completed") await this.cleanupOnTerminal({ removeWorktrees: false });
     } catch (error) {
@@ -469,9 +473,19 @@ export class TeamRunDriver {
     }
   }
 
+  /** Its next turn is the summary, or a new plan once the owner has answered: often much later. */
+  private restConductor(): void {
+    const threadId = this.deps.persistence.getRun(this.deps.runId)?.conductorThreadId ?? null;
+    if (threadId === null || this.planningRequested) return;
+    this.trackPhase(this.pool.restThread(threadId));
+  }
+
   private handleAskAgent(request: AskAgentRequest): Promise<string> {
+    const { targetThreadId } = request;
+    let wasAtRest = false;
     const task = (async () => {
       if (this.isAborted()) throw new Error("Team run is no longer active");
+      wasAtRest = !this.deps.threads.listActiveSessions().some(({ id }) => id === targetThreadId);
       return executeAskAgentTurn({
         runId: this.deps.runId,
         request,
@@ -483,12 +497,10 @@ export class TeamRunDriver {
         signal: AbortSignal.any([this.controller.signal, request.signal]),
       });
     })();
-    this.trackPhase(
-      task.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
+    const restAgain = async (): Promise<void> => {
+      if (wasAtRest && !this.isAborted()) await this.pool.restThread(targetThreadId);
+    };
+    this.trackPhase(task.then(restAgain, restAgain));
     return task;
   }
 
@@ -524,6 +536,7 @@ export class TeamRunDriver {
   }
 
   private async cleanupOnTerminal(opts: { removeWorktrees: boolean }): Promise<void> {
+    this.memoryCap.stopLooking();
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
     const run = this.deps.persistence.getRun(this.deps.runId);

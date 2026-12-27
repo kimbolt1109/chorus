@@ -65,7 +65,8 @@ export function unsentNotice(runId: string, refusal: string): TurnItem {
   };
 }
 
-function isStandingGrant({ request, decision }: RequestState): boolean {
+/** Whether the owner's answer allowed something for more than this once. */
+export function isStandingGrant({ request, decision }: RequestState): boolean {
   if (request.kind !== "approval" || decision?.type !== "option") return false;
   return request.options.some(
     (option) => option.id === decision.optionId && option.kind === "allow_always",

@@ -36,9 +36,14 @@ export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   logger?: Logger;
 }
 
-export type MergeTaskOutcome =
-  /** `held`: why the owner must approve this merge, which a helper made by weakening tests. */
-  { ok: true; commit: string; held?: string } | { ok: false; reason: string; conflicts: string[] };
+export interface MergedTask {
+  ok: true;
+  commit: string;
+  /** Why the owner must approve this merge, which a helper made by weakening tests. */
+  held?: string;
+}
+
+export type MergeTaskOutcome = MergedTask | { ok: false; reason: string; conflicts: string[] };
 
 type FinishAction = "merge" | "pull_request" | "keep_branch";
 
@@ -163,15 +168,23 @@ export class TeamIntegration {
     });
   }
 
-  /** Merges a task, then says so if the merge broke the check. Nothing is reverted. */
+  /**
+   * Merges a task, then says so if the merge broke the check. Nothing is reverted. `onMerged` runs
+   * between the two, so that nobody waits for the check who only needs the merged files.
+   */
   async mergeAndCheck(
     run: TeamRun,
     project: Project,
     task: TeamTask,
     checks: Pick<TeamChecks, "compareWithBase">,
     signal: AbortSignal,
+    onMerged?: (merged: MergedTask) => Promise<void>,
   ): Promise<MergeTaskOutcome> {
-    const merge = () => this.mergeTaskBranch(run, project, task, signal);
+    const merge = async () => {
+      const outcome = await this.mergeTaskBranch(run, project, task, signal);
+      if (outcome.ok && !signal.aborted) await onMerged?.(outcome);
+      return outcome;
+    };
     const command = integrationCommand(run, project);
     if (command === null || task.branch === null || run.integrationBranch === null) return merge();
     // Before the merge's starting point is noted.

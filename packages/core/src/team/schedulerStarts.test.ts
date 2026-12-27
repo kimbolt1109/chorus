@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PermissionMode } from "../provider/permissionModes.js";
 import { nextTeamActions } from "./scheduler.js";
-import type { TeamAction } from "./scheduling/teamActions.js";
+import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import {
   AGY,
   CAPABILITIES,
@@ -89,6 +89,8 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
       "awaiting_review",
       "in_review",
       "reviewed",
+      "passed",
+      "merging",
     ];
 
     it.each(blockers)("skips a task whose area overlaps a task that is %s", (status) => {
@@ -100,7 +102,7 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
       expect(workerStarts(nextTeamActions(input))).toEqual([]);
     });
 
-    it.each<TeamTaskStatus>(["passed", "merging", "merged", "failed", "escalated", "pending"])(
+    it.each<TeamTaskStatus>(["merged", "failed", "escalated", "pending"])(
       "does not treat a %s task as holding its area",
       (status) => {
         const other = teamTask("other", status, { planned: { area: ["src/core"] } });
@@ -108,6 +110,58 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
         expect(workerStarts(nextTeamActions(input))).toHaveLength(1);
       },
     );
+
+    describe("between two stages of a pipeline", () => {
+      const stage = { title: "s", brief: "s", kind: "implement", difficulty: "medium" } as const;
+      const record = {
+        stageId: "s1",
+        title: "s1",
+        threadId: "thread-1",
+        assignee: SOL,
+        result: { summary: "", filesChanged: [], checks: [], openQuestions: [] },
+        completedAt: "2026-12-06T00:00:00.000Z",
+      };
+      const underWay = (id: string) =>
+        teamTask(id, "ready", {
+          planned: {
+            topology: "pipeline",
+            area: ["src/a"],
+            stages: ["s1", "s2"].map((stageId) => ({ ...stage, id: stageId })),
+          },
+          pipeline: {
+            currentStageIndex: 1,
+            completedStages: [record],
+            worktreePath: "w",
+            baseRef: "r",
+          },
+        });
+      const fresh = teamTask("early", "ready", { planned: { area: ["src/a"] } });
+
+      it("keeps the files for the next stage, also from a task that is earlier in the plan", () => {
+        const actions = nextTeamActions(schedulerInput([fresh, underWay("late")]));
+        expect(actions).toEqual([
+          expect.objectContaining({ type: "start_pipeline_stage", taskId: "late" }),
+        ]);
+      });
+
+      it("keeps the files while the next stage waits for a slot or an account", () => {
+        const noSlot = { options: { maxParallel: 1 }, active: { judges: { [CLAUDE]: 1 } } };
+        const busy = {
+          options: { maxParallel: 8 },
+          active: { judges: { [CODEX]: 2, [CLAUDE]: 2 } },
+        };
+        const cheap = { ...fresh, planned: { ...fresh.planned, difficulty: "easy" as const } };
+        expect(nextTeamActions(schedulerInput([cheap, underWay("late")], noSlot))).toEqual([]);
+        expect(nextTeamActions(schedulerInput([cheap, underWay("late")], busy))).toEqual([]);
+      });
+
+      it("lets the first of two pipelines on the same files go on, not neither", () => {
+        const actions = nextTeamActions(schedulerInput([underWay("one"), underWay("two")]));
+        expect(actions).toEqual([
+          expect.objectContaining({ type: "start_pipeline_stage", taskId: "one" }),
+        ]);
+      });
+    });
 
     it("matches areas by path prefix in either direction after normalising", () => {
       const holder = teamTask("holder", "running", { planned: { area: ["src\\core\\"] } });
@@ -337,6 +391,55 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
         "big",
         "small",
       ]);
+    });
+  });
+
+  describe("when memory allows fewer sessions than the run's limit", () => {
+    const attempts = (n: number) =>
+      teamTask("a", "ready", { planned: { topology: "best_of_n", n } });
+    const debate = teamTask("a", "ready", { planned: { topology: "debate" } });
+    const short = (slotLimit: number, active: Partial<SchedulerInput["active"]> = {}) => ({
+      options: { maxParallel: 3 },
+      slotLimit,
+      active,
+    });
+
+    it.each([
+      ["best_of_n", attempts(3), "attempt"],
+      ["debate", debate, "proposal"],
+    ] as const)("runs a %s one worker after another on a single slot", (_, task, mode) => {
+      const later = teamTask("b", "ready", { planned: { area: ["src/b"] } });
+      expect(nextTeamActions(schedulerInput([task, later], short(1)))).toEqual([
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: SOL,
+          variant: { index: 0, of: 2, mode },
+          oneAtATime: true,
+        },
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: OPUS,
+          variant: { index: 1, of: 2, mode },
+          oneAtATime: true,
+        },
+      ]);
+    });
+
+    it("waits for the open session before it starts a multi-worker task on a single slot", () => {
+      const later = teamTask("b", "ready", { planned: { area: ["src/b"] } });
+      const input = schedulerInput([debate, later], short(2, { workers: { [AGY]: 1 } }));
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("starts as many attempts at once as memory allows when nothing is open", () => {
+      const actions = nextTeamActions(schedulerInput([attempts(3)], short(2)));
+      expect(actions.map((action) => action.type === "start_worker" && action.variant)).toEqual([
+        { index: 0, of: 2, mode: "attempt" },
+        { index: 1, of: 2, mode: "attempt" },
+      ]);
+      expect(actions.some((action) => "oneAtATime" in action)).toBe(false);
     });
   });
 

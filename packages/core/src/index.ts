@@ -22,6 +22,7 @@ export * from "./team/retryContext.js";
 export * from "./team/review.js";
 export * from "./team/routing.js";
 export * from "./team/scheduler.js";
+export * from "./team/slotShortage.js";
 export * from "./team/teamModel.js";
 export * from "./team/teamPlan.js";
 export * from "./team/testWeakening.js";

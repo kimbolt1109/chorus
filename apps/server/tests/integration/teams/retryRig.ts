@@ -67,9 +67,11 @@ export function readIfThere(folder: string, file: string): string | null {
 }
 
 export interface Scripted {
-  worker: (turn: RecordedTurn, call: number) => Reply;
+  worker: (turn: RecordedTurn, call: number) => Reply | Promise<Reply>;
   reviewer?: (turn: RecordedTurn) => Reply;
   plan?: object;
+  /** Told of every planning turn before it is answered. */
+  onPlanning?: (turn: RecordedTurn) => void;
   entries?: ProviderEntry[];
   options?: Partial<TeamOptions>;
   /** Runs on the harness before the team run starts. */
@@ -85,6 +87,7 @@ export async function startRun(scripted: Scripted) {
       const role = turn.thread.team?.role;
       if (role === "conductor") {
         if (turn.prompt.includes("Write the summary")) return "Done.";
+        scripted.onPlanning?.(turn);
         const plan = scripted.plan ?? ALPHA;
         return fencedBlock("chorus-plan", { summary: "One", risks: [], tasks: [plan] });
       }

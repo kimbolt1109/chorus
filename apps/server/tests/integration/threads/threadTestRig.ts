@@ -33,6 +33,7 @@ export interface ThreadTestRigOptions {
   git?: WorkspaceGit;
   /** Overrides the step clock, so a test can move time forward between phases. */
   clock?: () => string;
+  isMemoryShort?: () => boolean;
 }
 
 export interface ThreadTestRig {
@@ -123,6 +124,7 @@ export function createThreadTestRig(options: ThreadTestRigOptions = {}): ThreadT
     clock,
     newId,
     logger,
+    ...(options.isMemoryShort === undefined ? {} : { isMemoryShort: options.isMemoryShort }),
   });
 
   const waitFor = async (check: () => boolean, timeoutMs = 5000): Promise<void> => {

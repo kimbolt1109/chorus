@@ -49,6 +49,7 @@ export interface TeamSessionPoolDeps {
  */
 export class TeamSessionPool {
   readonly active: ActiveRoleCounts = { workers: {}, reviewers: {}, judges: {}, merging: false };
+  private readonly reserved: Record<string, number> = {};
   private readonly threadTokens = new Map<string, string>();
   private readonly inFlight = new Set<Promise<void>>();
   private readonly logger: Logger;
@@ -75,9 +76,11 @@ export class TeamSessionPool {
     return this.deps.providers.getEntry(profileId)?.capabilities.readsProjectEnvFile === true;
   }
 
+  /** Sessions this run has on each account, with those reserved for later. */
   activeSessionsByProfile(): Record<string, number> {
+    const { workers, reviewers, judges } = this.active;
     const total: Record<string, number> = {};
-    for (const bucket of [this.active.workers, this.active.reviewers, this.active.judges]) {
+    for (const bucket of [workers, reviewers, judges, this.reserved]) {
       for (const [profileId, count] of Object.entries(bucket)) {
         if (count > 0) total[profileId] = (total[profileId] ?? 0) + count;
       }
@@ -91,6 +94,7 @@ export class TeamSessionPool {
       reviewers: { ...this.active.reviewers },
       judges: { ...this.active.judges },
       merging: this.active.merging,
+      checkingReview: this.active.checkingReview === true,
     };
   }
 
@@ -102,6 +106,19 @@ export class TeamSessionPool {
     const next = (this.active[role][profileId] ?? 0) - 1;
     if (next <= 0) delete this.active[role][profileId];
     else this.active[role][profileId] = next;
+  }
+
+  /**
+   * Keeps a session of the account for an agent that starts later. It takes none of the run's
+   * slots until then. Returns what gives it up again.
+   */
+  reserve(profileId: string): () => void {
+    this.reserved[profileId] = (this.reserved[profileId] ?? 0) + 1;
+    let isHeld = true;
+    return () => {
+      if (isHeld) this.reserved[profileId] = (this.reserved[profileId] ?? 1) - 1;
+      isHeld = false;
+    };
   }
 
   mcpForThread(binding: {

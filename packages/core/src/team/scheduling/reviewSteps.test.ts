@@ -150,16 +150,16 @@ describe("startReviewRound", () => {
 
   it("returns null and reserves nothing when the round has to wait for slots", () => {
     const { input, task, budget } = budgetFor(undefined, {
-      options: { maxParallel: 2 },
+      options: { maxParallel: 1 },
       active: { workers: { [CLAUDE]: 1 } },
     });
     expect(startReviewRound(task, input.run, budget)).toBeNull();
-    expect(budget.freeSlots).toBe(1);
+    expect(budget.freeSlots).toBe(0);
   });
 
   it("marks the budget as holding slots when the round has to wait for them", () => {
     const { input, task, budget } = budgetFor(undefined, {
-      options: { maxParallel: 2 },
+      options: { maxParallel: 1 },
       active: { workers: { [CLAUDE]: 1 } },
     });
     startReviewRound(task, input.run, budget);

@@ -120,6 +120,13 @@ describe("a task whose review was cut off", () => {
       verdicts: [task.verdicts[0]],
     });
   });
+
+  it("chooses its reviewers again, because nobody holds a seat any more", () => {
+    const ref = { profileId: "codex-main", model: "gpt-5" };
+    const reviewPanel = { round: 2, seats: [{ ref, independent: true, seated: true }] };
+    const after = afterRestart({ ...task, reviewPanel }, context());
+    expect(after).toMatchObject({ status: "awaiting_review", reviewPanel: undefined });
+  });
 });
 
 describe("a task whose worker was cut off", () => {

@@ -6,10 +6,11 @@ import {
   pickMergeAction,
   startReviewRound,
 } from "./scheduling/reviewSteps.js";
+import { seatWaitingReviewers } from "./scheduling/reviewPanel.js";
 import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import { resolvePendingTask, startJudge, startReadyTasks } from "./scheduling/workSteps.js";
 
-export type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
+export type { ReviewSeat, SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 
 /** While any task is in one of these, the run is not done and has no completion action. */
 const UNFINISHED_STATUSES: readonly TeamTaskStatus[] = [
@@ -38,8 +39,9 @@ function inPlanOrder(run: TeamRun, tasks: TeamTask[]): TeamTask[] {
     .map((entry) => entry.task);
 }
 
-function completionActions(tasks: TeamTask[]): TeamAction[] {
-  if (tasks.length === 0) return [];
+function completionActions(tasks: TeamTask[], active: SchedulerInput["active"]): TeamAction[] {
+  // The last merge may be in while its check still runs, in the folder the final check needs.
+  if (tasks.length === 0 || active.merging) return [];
   if (tasks.some((task) => UNFINISHED_STATUSES.includes(task.status))) return [];
   if (tasks.some((task) => task.status === "escalated")) return [];
   if (tasks.some((task) => task.status === "merged")) return [{ type: "start_integration" }];
@@ -69,10 +71,11 @@ export function nextTeamActions(input: SchedulerInput): TeamAction[] {
     add(admitSendBack(task, decideReviewedTask(task, run.options), budget));
   }
   add(pickMergeAction(tasks, input.active));
+  for (const task of withStatus("in_review")) add(seatWaitingReviewers(task, run, budget));
   for (const task of withStatus("awaiting_review")) add(startReviewRound(task, run, budget));
   for (const task of withStatus("awaiting_judge")) add(startJudge(task, run, budget));
   for (const task of withStatus("pending")) add(resolvePendingTask(task, tasksByPlannedId));
   actions.push(...startReadyTasks(withStatus("ready"), run, budget));
-  actions.push(...completionActions(tasks));
+  actions.push(...completionActions(tasks, input.active));
   return actions;
 }
