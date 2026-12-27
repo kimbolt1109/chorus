@@ -102,6 +102,7 @@ A run stops by itself in these cases, besides Ctrl+C:
 - An account reaches the group's usage cutoff. A pair with a finished team is still completed.
 - An account's used quota cannot be read. If a tool never reports it, set `usageCutoffPercent` to 100
   before the first pair; then nothing is held back.
+- The setup of a task fails before a side has started.
 - A quota is used up, or an error of a provider or the network comes back after a pause of 15 minutes.
   Such an error makes the pair run again, twice at most. The third one counts as not solved for the
   side it hits, so start again only when the trouble is over.

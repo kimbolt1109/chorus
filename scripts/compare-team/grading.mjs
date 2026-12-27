@@ -60,6 +60,36 @@ export async function gradeTree(input) {
   }
 }
 
+/**
+ * Grades what a side delivered. When the setup fails, the setup of the untouched base commit tells
+ * whether the work broke it. If that fails as well, the cause is outside, such as a lost network.
+ *
+ * @returns {Promise<object>} the part of the `SideRecord` that grading decides
+ */
+export async function gradeDelivery({ repo, tree, commits, ...input }) {
+  const grade = () => gradeTree({ ...input, repo, tree, reference: commits.reference });
+  let graded = await grade();
+  if (graded.setupFailed) {
+    const problem = await setupProblem({ ...input, base: commits.base });
+    if (problem !== null) return { solved: false, detail: graded.detail, outsideError: problem };
+    graded = await grade();
+  }
+  return { solved: graded.solved, detail: graded.solved ? null : graded.detail };
+}
+
+/** Why the setup fails on a fresh copy of the base commit, or null when it works there. */
+async function setupProblem({ task, base, plan, env, signal }) {
+  const dir = createWorkFolder();
+  try {
+    const cwd = join(dir, "project");
+    createCopy(task.repo, base, cwd);
+    const setup = await runSetup(task, { cwd, env, signal, minutes: plan.minutesPerCheck });
+    return setup.passed ? null : describe("The setup fails without the work as well", setup);
+  } finally {
+    removeWorkFolder(dir);
+  }
+}
+
 /** The files the task names come from the reference commit; the owner's own go over them. */
 function addHiddenFiles(project, { task, reference, hiddenDir }) {
   for (const path of task.hiddenFiles) {

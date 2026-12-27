@@ -1,3 +1,6 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -94,6 +97,65 @@ describe("one agent working alone", () => {
     const peeking = await rig.play("one", oneAgent([peek, ...SOLVE, say("Done.")]));
     expect(peeking.solved).toBe(true);
     expect(peeking.audit).toEqual([{ kind: "opened", what: `git -C ${ORIGINAL} log -p` }]);
+  });
+});
+
+describe("grading what a side delivered", () => {
+  /** A command that fails the given times it is run, counted over every copy of the project. */
+  function failingAt(runs: number[], how = "process.exit(1)"): string {
+    const script = join(rig.root, "counted.mjs");
+    const counter = JSON.stringify(join(rig.root, "count"));
+    writeFileSync(
+      script,
+      `import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(${counter}, "x");
+const run = readFileSync(${counter}, "utf8").length;
+if (${JSON.stringify(runs)}.includes(run)) {
+  console.error("npm error network ECONNRESET");
+  ${how};
+}
+`,
+    );
+    return `node "${script}"`;
+  }
+
+  // The first run of the setup is the one in the copy the side works in.
+  it("tries a failed setup once more", async () => {
+    const setup = failingAt([2]);
+    const graded = await rig.play("one", oneAgent(SOLVE), { task: { setup } });
+    expect(graded).toMatchObject({ solved: true, outsideError: null });
+  });
+
+  it("tries a hidden check that ran out of time once more", async () => {
+    const wait = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)";
+    const hiddenCheck = failingAt([1], wait);
+    const graded = await rig.play("one", oneAgent(SOLVE), {
+      task: { hiddenCheck },
+      minutesPerCheck: 0.1,
+    });
+    expect(graded).toMatchObject({ solved: true, outsideError: null });
+  });
+
+  it("is an outside error when the setup fails without the work as well", async () => {
+    const setup = failingAt([2, 3, 4, 5, 6, 7]);
+    const graded = await rig.play("one", oneAgent(SOLVE), { task: { setup } });
+    expect(graded).toMatchObject({ ended: "delivered", quotaSpent: false, solved: false });
+    expect(graded.outsideError).toContain("npm error network ECONNRESET");
+  });
+
+  it("goes on when the setup works again after a moment", async () => {
+    const setup = failingAt([2, 3]);
+    const graded = await rig.play("one", oneAgent(SOLVE), { task: { setup } });
+    expect(graded).toMatchObject({ solved: true, outsideError: null });
+  });
+
+  it("holds a setup that only the work breaks against the side", async () => {
+    const setup = `node -e "process.exit(fs.existsSync('broken') ? 1 : 0)"`;
+    const graded = await rig.play("one", oneAgent([...SOLVE, write("broken", "")]), {
+      task: { setup },
+    });
+    expect(graded).toMatchObject({ ended: "delivered", outsideError: null, solved: false });
+    expect(graded.detail).toContain("The setup failed");
   });
 });
 

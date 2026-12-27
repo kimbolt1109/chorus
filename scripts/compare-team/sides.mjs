@@ -4,7 +4,13 @@ import { prepareAccounts } from "./accounts.mjs";
 import { core } from "./core.mjs";
 import { CompareError, StoppedError } from "./errors.mjs";
 import { createCopy, foldIntoFirstCommit, treeOf, treeOfCheckout } from "./git-trees.mjs";
-import { createWorkFolder, gradeTree, removeWorkFolder, runSetup, describe } from "./grading.mjs";
+import {
+  createWorkFolder,
+  gradeDelivery,
+  removeWorkFolder,
+  runSetup,
+  describe,
+} from "./grading.mjs";
 import { runShellCommand } from "./shell-command.mjs";
 import { itemsOfThread, startUriel } from "./uriel-app.mjs";
 
@@ -54,17 +60,17 @@ export async function runSide(run, side, task) {
     }
     const { tree, ...record } = work;
     if (tree === null) return { ...record, solved: false };
-    const { solved, detail } = await gradeTree({
+    const graded = await gradeDelivery({
       repo: copy,
       tree,
       task,
-      reference: run.commits[task.id].reference,
+      commits: run.commits[task.id],
       hiddenDir: run.experiment.hiddenDir(task.id),
       plan,
       env,
       signal,
     });
-    return { ...record, solved, detail: solved ? null : detail };
+    return { ...record, ...graded };
   } finally {
     removeWorkFolder(dir);
   }
