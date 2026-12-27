@@ -16,7 +16,7 @@ import { pathsChangedSince, readOnlyHandoff } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort } from "./teamPorts.js";
 import type { TeamSessionPool } from "./teamSessionPool.js";
-import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface ReviewerTurnDeps {
   persistence: TeamPersistence;
@@ -38,6 +38,9 @@ export interface ReviewerTurnRequest {
   /** Called as soon as the reviewer's session is closed, before its folder is looked at. */
   onClosed: () => void;
 }
+
+/** The reviewer's account ran out of quota, which says nothing about the work it was to judge. */
+export class ReviewerOutOfQuotaError extends Error {}
 
 /** Opens one read-only reviewer on the finished work; throws when it gives no verdict. */
 export async function askReviewer(
@@ -95,7 +98,10 @@ export async function askReviewer(
       signal,
       seat: pool.seats.of("reviewers", profileId),
     });
-    if (!outcome.ok) throw new Error(outcome.reason);
+    if (!outcome.ok) {
+      const { reason } = outcome;
+      throw isOutOfQuota(outcome) ? new ReviewerOutOfQuotaError(reason) : new Error(reason);
+    }
     request.onVerdict({
       id: persistence.idGenerator(),
       taskId: task.id,

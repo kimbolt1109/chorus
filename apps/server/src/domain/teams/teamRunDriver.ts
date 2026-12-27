@@ -1,4 +1,6 @@
 import {
+  ConflictError,
+  isParked,
   sessionsWanted,
   type Project,
   type SchedulerInput,
@@ -18,6 +20,7 @@ import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { countAgents, RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
+import { QuotaWaits } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
@@ -55,6 +58,8 @@ export interface TeamRunDriverDeps {
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
   accounts?: AccountStates;
+  /** Saves what a task's worker left and readies the task for another account's worker. */
+  handOver: (run: TeamRun, task: TeamTask) => Promise<void>;
   /** An agent of this run is done, so another run may be waiting for its account. */
   onSessionFreed?: () => void;
   onTerminal?: (runId: string) => void;
@@ -97,6 +102,7 @@ export class TeamRunDriver {
   private scheduleRequested = false;
   private integrating = false;
   private readonly memoryCap: RunMemoryCap;
+  private readonly quotaWaits: QuotaWaits;
 
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
@@ -104,6 +110,7 @@ export class TeamRunDriver {
     this.memoryCap = new RunMemoryCap(deps.memory, (runId, text) => {
       deps.persistence.postSystem(runId, text);
     });
+    this.quotaWaits = new QuotaWaits({ ...deps, onWake: () => this.kickScheduler() });
     this.pool = new TeamSessionPool({
       ...deps,
       logger: this.logger,
@@ -114,7 +121,12 @@ export class TeamRunDriver {
       },
     });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
-    this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool, checks });
+    this.workers = new TeamWorkerRunner({
+      ...deps,
+      pool: this.pool,
+      checks,
+      handOver: (run, task) => this.handOver(run, task),
+    });
     const shared = { ...deps, pool: this.pool, logger: this.logger, checks };
     this.reviews = new TeamReviewRounds(shared);
     this.reviewMerge = new TeamReviewMergeRunner(shared);
@@ -129,6 +141,11 @@ export class TeamRunDriver {
 
   clearTaskVariant(taskId: string): void {
     this.workers.clearVariant(taskId);
+  }
+
+  /** Ends the review of a task that only waits for reviewers; false when one of them is at work. */
+  leaveReview(taskId: string): boolean {
+    return this.reviews.leave(taskId);
   }
 
   async closeTaskThreads(threadIds: readonly string[]): Promise<void> {
@@ -187,6 +204,7 @@ export class TeamRunDriver {
     this.stopped = true;
     this.controller.abort();
     this.memoryCap.stopLooking();
+    this.quotaWaits.stop();
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
     const run = this.deps.persistence.getRun(this.deps.runId);
@@ -331,9 +349,13 @@ export class TeamRunDriver {
     }
     const ctx = this.loadActiveContext("running");
     if (ctx === null) return;
+    this.quotaWaits.wakeLater();
+    const { persistence } = this.deps;
     const isWorkWaiting =
       this.pool.seats.isAnyoneWaiting ||
-      this.deps.persistence.listTasks(this.deps.runId).some(waitsForSlot);
+      persistence
+        .listTasks(this.deps.runId)
+        .some((task) => waitsForSlot(task) && !isParked(task, persistence.now()));
     this.memoryCap.lookAgainLater(isWorkWaiting, () => this.kickScheduler());
     if (isWorkWaiting) this.trackPhase(this.makeRoom(ctx));
   }
@@ -345,6 +367,7 @@ export class TeamRunDriver {
       active: this.pool.snapshotActive(),
       routing: buildRoutingContext({
         entries: this.deps.providers.listEntries(),
+        now: this.deps.persistence.now(),
         options: run.options,
         activeSessions: this.deps.getGlobalActiveSessions(),
         workerMode: project.defaultMode,
@@ -412,8 +435,15 @@ export class TeamRunDriver {
             action.status === "escalated" || action.status === "skipped"
               ? (action.reason ?? current.escalation)
               : null,
+          escalationCode: action.code,
         }));
         this.scheduleRequested = true;
+      } else if (action.type === "park_task") {
+        this.quotaWaits.park(action);
+        this.scheduleRequested = true;
+      } else if (action.type === "hand_over") {
+        const task = byId.get(action.taskId);
+        if (task) this.handOver(run, task);
       } else if (action.type === "start_judge") {
         const task = byId.get(action.taskId);
         if (task) this.workers.dispatchJudge(run, project, task, action.judge, signal, onSettled);
@@ -445,6 +475,17 @@ export class TeamRunDriver {
       const task = byId.get(taskId);
       if (task) this.workers.dispatchWorkerGroup(run, project, task, group, signal, onSettled);
     }
+  }
+
+  private handOver(run: TeamRun, task: TeamTask): void {
+    this.trackPhase(
+      this.deps.handOver(run, task).catch((error: unknown) => {
+        // The owner did something else with the task meanwhile.
+        if (this.isAborted() || error instanceof ConflictError) return;
+        const reason = `Another account could not take this task over: ${describeError(error)}`;
+        this.pool.escalateTask(run.id, task.id, reason);
+      }),
+    );
   }
 
   private async runIntegration(): Promise<void> {
@@ -567,6 +608,7 @@ export class TeamRunDriver {
 
   private async cleanupOnTerminal(opts: { removeWorktrees: boolean }): Promise<void> {
     this.memoryCap.stopLooking();
+    this.quotaWaits.stop();
     this.unregisterAsk();
     this.deps.bridge.revokeRunTokens(this.deps.runId);
     const run = this.deps.persistence.getRun(this.deps.runId);

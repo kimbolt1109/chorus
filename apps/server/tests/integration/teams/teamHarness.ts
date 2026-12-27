@@ -174,6 +174,8 @@ export interface CreateHarnessOptions {
   restQuietSessions?: ThreadServicePort["restQuietSessions"];
   /** The wait before a failed turn is tried again; omitted, the test does not wait. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** What the team takes the time for; omitted, it is the real one. */
+  clock?: () => string;
   /** Builds the playbook on the harness's own store and providers. */
   lessons?: (rig: StreamRig, providers: ProviderRegistryPort) => LessonGuidePort;
 }
@@ -331,6 +333,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       handoffs: options.handoffs,
       memory: options.memory,
       sleep: options.sleep ?? (async () => undefined),
+      clock: options.clock,
       lessons,
     });
     activeServices.add(svc);

@@ -20,6 +20,21 @@ describe("taskWait", () => {
     );
   });
 
+  function parkedUntil(iso: string): TeamTask {
+    const parked = { profileId: "claude", until: iso, opensAt: iso, canStartAnyway: false };
+    return task({ status: "ready", parked });
+  }
+
+  it("says which account a task waits for and when that opens", () => {
+    expect(taskWait(parkedUntil(at(16, 30)), PROVIDERS, NOW)).toBe(
+      "Waits for Claude, which opens at 16:30. It then goes on by itself.",
+    );
+  });
+
+  it("says no more about a wait that is over", () => {
+    expect(taskWait(parkedUntil(at(13)), PROVIDERS, NOW)).toBeNull();
+  });
+
   it("says nothing about a task that is simply being worked on", () => {
     expect(taskWait(task({}), PROVIDERS, NOW)).toBeNull();
   });

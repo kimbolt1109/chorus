@@ -153,6 +153,7 @@ export class TeamRecovery {
     const { reviewersPerTask } = run.options;
     const routing = buildRoutingContext({
       entries: this.deps.providers.listEntries(),
+      now: persistence.now(),
       options: run.options,
     });
     const next = afterRestart(task, {
@@ -163,6 +164,11 @@ export class TeamRecovery {
     if (next === null) return;
     if (next !== "start_over") {
       persistence.updateTask(run.id, task.id, () => next);
+      if (task.parked !== undefined && next.status === "awaiting_review") {
+        // Still true after the new status: its reviewers' accounts have no quota.
+        const { parked } = task;
+        persistence.updateTask(run.id, task.id, (current) => ({ ...current, parked }));
+      }
       return;
     }
     const restarts = (task.restarts ?? 0) + 1;

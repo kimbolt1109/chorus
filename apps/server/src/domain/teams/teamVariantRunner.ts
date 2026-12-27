@@ -22,7 +22,7 @@ import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort, LessonGuidePort, WorkerLessons } from "./teamPorts.js";
 import { formatDiffStat } from "./teamPrompts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
-import type { StructuredTurnResult } from "./teamStructuredTurn.js";
+import { isOutOfQuota, type StructuredTurnResult } from "./teamStructuredTurn.js";
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
 type Variant = NonNullable<StartWorkerAction["variant"]>;
@@ -227,6 +227,7 @@ export class TeamVariantRunner {
       if (!outcome.ok) {
         if (!signal.aborted) {
           tracker.errors.push(`${label}: ${outcome.reason}`);
+          tracker.isCutOff ||= isOutOfQuota(outcome);
           if (outcome.unusableReply !== true) this.forgetExposure(run.id, task.id, threadId);
         }
         scope = null;
@@ -295,6 +296,18 @@ export class TeamVariantRunner {
     tracker.candidates.sort((a, b) => a.index - b.index);
     if (tracker.candidates.length === 0) {
       this.deps.variants.delete(taskId);
+      if (tracker.isCutOff === true) {
+        // Attempts start clean, so there is nothing to go on from once an account has quota.
+        this.deps.persistence.postSystem(
+          runId,
+          `Every attempt at "${task.planned.id}" ended (${tracker.errors.join("; ")}). They start again when their accounts have quota.`,
+        );
+        this.deps.persistence.updateTask(runId, taskId, (current) => ({
+          ...current,
+          status: "ready",
+        }));
+        return;
+      }
       this.deps.pool.escalateTask(
         runId,
         taskId,

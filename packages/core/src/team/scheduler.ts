@@ -68,7 +68,7 @@ export function nextTeamActions(input: SchedulerInput): TeamAction[] {
   };
 
   for (const task of withStatus("reviewed")) {
-    add(admitSendBack(task, decideReviewedTask(task, run.options), budget));
+    add(admitSendBack(task, decideReviewedTask(task, run.options), budget, run.options));
   }
   add(pickMergeAction(tasks, input.active));
   for (const task of withStatus("in_review")) add(seatWaitingReviewers(task, run, budget));

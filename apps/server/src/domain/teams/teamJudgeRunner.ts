@@ -4,6 +4,7 @@ import {
   eligibleWinners,
   JudgeBlockSchema,
   pickAssignee,
+  routingFor,
   seededOrder,
   workerPreferences,
   type JudgeBlock,
@@ -19,6 +20,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
 import { gatherEvidence, NO_EVIDENCE, type JudgeEvidence } from "./candidateEvidence.js";
+import { sayOutOfQuota } from "./quotaStops.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { readOnlyHandoff } from "./teamHandoffs.js";
 import {
@@ -28,7 +30,7 @@ import {
 } from "./teamPersistence.js";
 import type { HandoffRecorderPort, HandoffTicket } from "./teamPorts.js";
 import { describeError, type TeamSessionPool } from "./teamSessionPool.js";
-import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface CandidateRecord {
   label: string;
@@ -49,15 +51,27 @@ export interface VariantTracker {
   settledCount: number;
   candidates: CandidateRecord[];
   errors: string[];
+  /** Whether a usage limit ended one of the attempts. */
+  isCutOff?: boolean;
 }
 
 export interface ImplementerRequest {
   dirSuffix: string;
   branchTag: string;
   title: string;
-  brief: string;
+  /** What the judge of a debate decided, when that is what the worker carries out. */
+  approach?: string;
   failPrefix: string;
   signal: AbortSignal;
+}
+
+/** The worker that carries out what a debate decided. */
+export function debateImplementer(title: string) {
+  return {
+    branchTag: "-impl",
+    title: `Implementer: ${title}`,
+    failPrefix: "Debate implementer",
+  };
 }
 
 export interface TeamJudgeRunnerDeps {
@@ -208,6 +222,15 @@ export class TeamJudgeRunner {
       releaseJudgeSlot();
       await finishHandoff();
 
+      if (isOutOfQuota(outcome) && !signal.aborted) {
+        // The candidates stay as they are, for another judge or for this one after the reset.
+        sayOutOfQuota(this.deps.persistence, run.id, opened.thread.title, outcome.reason);
+        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+          ...current,
+          status: "awaiting_judge",
+        }));
+        return;
+      }
       if (!outcome.ok) {
         if (!signal.aborted) {
           await this.abortCandidates(
@@ -313,22 +336,26 @@ export class TeamJudgeRunner {
     synthesis: string,
     signal: AbortSignal,
   ): Promise<void> {
-    const routing = buildRoutingContext({
+    const live = buildRoutingContext({
       entries: this.deps.providers.listEntries(),
+      now: this.deps.persistence.now(),
       options: run.options,
       activeSessions: this.deps.getGlobalActiveSessions(),
       workerMode: project.defaultMode,
       accounts: this.deps.accounts,
     });
+    const routing = routingFor(task, live);
     const prefs = workerPreferences(run.options.routing, task.planned, preferred);
     const assignee = pickAssignee(agentsWithMode(prefs, routing.workerMode, routing), routing);
 
     if (assignee === null) {
-      this.deps.pool.escalateTask(
-        run.id,
-        task.id,
-        `Debate implementer cannot start: no provider with available headroom for ${task.planned.difficulty} tasks`,
-      );
+      // The scheduler starts it when somebody can, or says why nobody will.
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "ready",
+        assignee: preferred,
+        approach: synthesis,
+      }));
       return;
     }
 
@@ -340,11 +367,9 @@ export class TeamJudgeRunner {
     this.deps.pool.increment("workers", assignee.profileId);
     try {
       await this.deps.runImplementer(run, project, task, assignee, {
+        ...debateImplementer(task.planned.title),
         dirSuffix: `impl-a${task.attempts}`,
-        branchTag: "-impl",
-        title: `Implementer: ${task.planned.title}`,
-        brief: `${task.planned.brief}\n\n## Synthesized Approach (from team debate)\n${synthesis}`,
-        failPrefix: "Debate implementer",
+        approach: synthesis,
         signal,
       });
     } finally {

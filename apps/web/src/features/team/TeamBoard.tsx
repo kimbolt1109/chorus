@@ -1,4 +1,4 @@
-import type { Difficulty, ProviderEntry, TeamTask } from "@chorus/core";
+import { isParkedLong, type Difficulty, type ProviderEntry, type TeamTask } from "@chorus/core";
 import { useState } from "react";
 
 import { Badge } from "@/ui/display/Badge";
@@ -198,7 +198,8 @@ export function TaskCard({
 }) {
   const review = latestReview(task);
   const provider = providers.find((entry) => entry.profile.id === task.assignee?.profileId);
-  const needsUser = task.status === "escalated" || task.status === "failed";
+  const needsUser =
+    task.status === "escalated" || task.status === "failed" || isParkedLong(task, Date.now());
   const wait = taskWait(task, providers, Date.now());
   const blockers = review.issues.filter((issue) => issue.severity === "blocker").length;
   const topologyLabel =

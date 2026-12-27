@@ -1,8 +1,10 @@
 import {
   ConflictError,
+  isSameModelRef,
   NotFoundError,
   startingMode,
   ValidationError,
+  type ModelRef,
   type PriorAttempt,
   type RpcParams,
   type TeamRun,
@@ -17,9 +19,11 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { canResumeReview, keepFailedWork } from "./failedWork.js";
+import { OUT_OF_QUOTA } from "./quotaStops.js";
+import { canChangeHands } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
 import { cleanupThreadWorktrees } from "./taskFolders.js";
-import { canKeepPipelineStages, type TeamPersistence } from "./teamPersistence.js";
+import { canKeepPipelineStages, withRetryNote, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 
 export interface TaskActionsDeps {
@@ -34,6 +38,8 @@ export interface TaskActionsDeps {
   startRunning: (runId: string) => void;
   /** Has these threads stop waiting for a provider that does not answer. */
   stopWaiting: (threadIds: readonly string[]) => void;
+  /** Has accounts tried again whose usage limit nobody knows the end of. */
+  forgetUnknownLimits: () => void;
   /** Throws while the run is being finished or cancelled. */
   assertRunUnlocked: (runId: string) => void;
   logger: Logger;
@@ -87,17 +93,32 @@ export class TaskActions {
         );
       }
     }
-    if (!ASSIGNABLE_TASK_STATUSES.has(task.status)) {
+    const isWaiting = task.parked !== undefined && canChangeHands(task);
+    if (!ASSIGNABLE_TASK_STATUSES.has(task.status) && !isWaiting) {
       throw new ConflictError(`Cannot reassign task "${task.id}" while status is "${task.status}"`);
     }
     claims.assertFree(run.id, task.id);
-    persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      assignee: params.assignee,
-      // Whoever is picked here is to do the work, so a retry does not just finish the review.
-      reviewGap: undefined,
-    }));
+    const give = () =>
+      persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        assignee: params.assignee,
+        // Whoever is picked here is to do the work, so a retry does not just finish the review.
+        reviewGap: undefined,
+      }));
+    if (isWaiting || isAnothersWork(task, params.assignee)) {
+      await this.change(run, task, async () => {
+        if (isAnothersWork(task, params.assignee)) await this.takeWork(run, task);
+        give();
+      });
+    } else {
+      give();
+    }
     return { ok: true };
+  }
+
+  /** Readies a task for another account's worker, which goes on from what this one's left. */
+  async handOver(run: TeamRun, task: TeamTask): Promise<void> {
+    await this.change(run, task, () => this.saveForAnother(run, task));
   }
 
   async retry(params: RpcParams<"teams.retryTask">): Promise<{ ok: true }> {
@@ -105,6 +126,11 @@ export class TaskActions {
     const run = this.deps.persistence.requireRun(params.runId);
     if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
     const task = await this.withoutOutage(run.id, params.taskId);
+    this.deps.forgetUnknownLimits();
+    if (task.parked !== undefined) {
+      await this.goOnNow(run, task, params.note?.trim() ?? "");
+      return { ok: true };
+    }
     if (task.status !== "escalated" && task.status !== "failed") {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
@@ -119,11 +145,10 @@ export class TaskActions {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
     const task = await this.withoutOutage(run.id, params.taskId);
-    if (
-      task.status === "merged" ||
-      task.status === "cancelled" ||
-      IN_FLIGHT_TASK_STATUSES.has(task.status)
-    ) {
+    const isInFlight =
+      IN_FLIGHT_TASK_STATUSES.has(task.status) &&
+      (task.parked === undefined || this.deps.driverOf(run.id)?.leaveReview(task.id) !== true);
+    if (task.status === "merged" || task.status === "cancelled" || isInFlight) {
       throw new ConflictError(`Task "${task.id}" cannot be skipped from status "${task.status}"`);
     }
     await this.change(run, task, async () => {
@@ -134,6 +159,7 @@ export class TaskActions {
         activeThreadId: null,
         branch: null,
         escalation: null,
+        reviewPanel: undefined,
       }));
       if (run.status === "running") this.deps.startRunning(run.id);
       await this.teardown(run, task);
@@ -175,6 +201,49 @@ export class TaskActions {
     }
   }
 
+  /** Ends the wait of a task for quota: its owner wants it done with what there is. */
+  private async goOnNow(run: TeamRun, task: TeamTask, note: string): Promise<void> {
+    const { persistence, providers } = this.deps;
+    const { profileId, canStartAnyway } = task.parked!;
+    if (!canStartAnyway) await providers.refreshQuota(profileId).catch(() => undefined);
+    persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      parked: undefined,
+      parkCount: undefined,
+      ...(canStartAnyway ? { isPastCutoff: true } : {}),
+      planned:
+        note === ""
+          ? current.planned
+          : { ...current.planned, brief: withRetryNote(current.planned.brief, note) },
+    }));
+    this.deps.driverOf(run.id)?.kickScheduler();
+  }
+
+  /** Takes a task from the account that was cut off while it worked on it. */
+  private async takeWork(run: TeamRun, task: TeamTask): Promise<void> {
+    if (task.planned.topology === "solo") {
+      await this.saveForAnother(run, task);
+      return;
+    }
+    // The next stage goes on in the same folder, and what a debate decided is on the task.
+    this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+      ...current,
+      cutOffThreadId: undefined,
+    }));
+  }
+
+  private async saveForAnother(run: TeamRun, task: TeamTask): Promise<void> {
+    await this.startOver(
+      run,
+      { ...task, escalation: OUT_OF_QUOTA },
+      {
+        restarts: task.restarts,
+        keepsReview: task.reviewRound > 0,
+        still: () => this.assertUnchanged(run, task),
+      },
+    );
+  }
+
   private async prepareRetry(run: TeamRun, task: TeamTask, note: string): Promise<void> {
     const { persistence } = this.deps;
     if (await canResumeReview(this.deps, task, note)) {
@@ -204,7 +273,13 @@ export class TaskActions {
   async startOver(
     run: TeamRun,
     task: TeamTask,
-    options: { note?: string; restarts?: number; still?: () => void },
+    options: {
+      note?: string;
+      restarts?: number;
+      /** The rounds and verdicts so far stand, as long as the branch they are about is kept. */
+      keepsReview?: boolean;
+      still?: () => void;
+    },
   ): Promise<PriorAttempt | undefined> {
     const { persistence, store } = this.deps;
     const project = store.getProject(run.projectId);
@@ -220,8 +295,10 @@ export class TaskActions {
     await this.teardown(run, task, { keepWorktrees });
     options.still?.();
     const { note = "", restarts } = options;
-    persistence.resetTaskForRetry(run.id, task.id, note, kept?.prior, restarts);
-    return kept?.prior;
+    const keepsReview = options.keepsReview === true && kept?.prior.branch !== undefined;
+    const prior = kept && { ...kept.prior, ...(keepsReview ? { keepsReview } : {}) };
+    persistence.resetTaskForRetry(run.id, task.id, note, prior ?? undefined, restarts);
+    return prior ?? undefined;
   }
 
   /** The run may have been cancelled, or have ended, while the task's folder was looked after. */
@@ -266,4 +343,12 @@ export class TaskActions {
       await cleanupThreadWorktrees(this.deps, run.id, project.path, threadIds);
     }
   }
+}
+
+/** Whether a usage limit cut off the work of an account that is not the one picked now. */
+function isAnothersWork(task: TeamTask, next: ModelRef | null): boolean {
+  const isCutOff =
+    task.status === "ready" ? task.cutOffThreadId !== undefined : task.status === "reviewed";
+  if (!isCutOff) return false;
+  return next === null || task.assignee === null || !isSameModelRef(task.assignee, next);
 }

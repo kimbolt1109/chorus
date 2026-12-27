@@ -143,6 +143,7 @@ describe("startReadyTasks", () => {
         taskId: "a",
         status: "escalated",
         reason: "no provider with quota for hardest tasks",
+        code: "no_quota",
       },
     ]);
   });

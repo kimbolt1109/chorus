@@ -13,6 +13,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { putDownForQuota } from "./quotaStops.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamChecks } from "./teamChecks.js";
 import {
@@ -25,7 +26,7 @@ import type { MergedTask, TeamIntegration } from "./teamIntegration.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort } from "./teamPorts.js";
 import { commitIfDirty, describeError, type TeamSessionPool } from "./teamSessionPool.js";
-import { runStructuredTurn } from "./teamStructuredTurn.js";
+import { isOutOfQuota, runStructuredTurn } from "./teamStructuredTurn.js";
 
 export interface TeamReviewMergeRunnerDeps {
   store: Store;
@@ -187,6 +188,12 @@ export class TeamReviewMergeRunner {
         clearBridgeResult: () => this.deps.bridge.clearSubmittedResult(mcp.token),
       });
       await authored?.();
+      if (isOutOfQuota(outcome) && workerThread !== null && !signal.aborted) {
+        // Still reviewed, so the same issues are sent to whoever goes on with the fix.
+        const cutOff = { run, task, thread: workerThread, reason: outcome.reason };
+        await putDownForQuota(this.deps, cutOff, { status: "reviewed" });
+        return;
+      }
       if (!outcome.ok) {
         if (!signal.aborted) {
           this.deps.pool.escalateTask(run.id, task.id, `Worker fix failed: ${outcome.reason}`);

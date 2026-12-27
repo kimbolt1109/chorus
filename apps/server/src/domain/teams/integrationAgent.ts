@@ -90,6 +90,7 @@ function pickHelperModel(
 ): ModelRef {
   const routing = buildRoutingContext({
     entries: providers.listEntries(),
+    now: Date.now(),
     options: run.options,
     workerMode: project.defaultMode,
     accounts,

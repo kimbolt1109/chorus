@@ -117,6 +117,10 @@ export const PriorAttemptSchema = z.object({
   /** The end of what its worker said, and what was still open on that worker's own list. */
   lastWords: z.string().optional(),
   openTodos: z.array(z.string()).optional(),
+  /** Its account ran out of quota between two reviews, so the rounds and verdicts so far stand. */
+  keepsReview: z.boolean().optional(),
+  /** The pipeline stage it left unfinished, whose work so far is committed. */
+  stageId: z.string().optional(),
 });
 export type PriorAttempt = z.infer<typeof PriorAttemptSchema>;
 
@@ -148,12 +152,37 @@ export type TeamTaskStatus = z.infer<typeof TeamTaskStatusSchema>;
 /** The reviewers of the round under way. One without a seat yet waits for a slot or its account. */
 export const ReviewPanelSchema = z.object({
   round: z.number().int().positive(),
-  seats: z.array(z.object({ ref: ModelRefSchema, independent: z.boolean(), seated: z.boolean() })),
+  seats: z.array(
+    z.object({
+      ref: ModelRefSchema,
+      independent: z.boolean(),
+      seated: z.boolean(),
+      /** Its account ran out of quota during the review, so the round is not closed without it. */
+      isOwed: z.boolean().optional(),
+    }),
+  ),
 });
 export type ReviewPanel = z.infer<typeof ReviewPanelSchema>;
 
 /** The account whose provider does not answer, and when it is tried again. */
 export const ProviderOutageSchema = z.object({ profileId: z.string(), nextTryAt: isoTime });
+
+/** A task that waits by itself until an account has quota again. */
+export const ParkedSchema = z.object({
+  /** When it is looked at again. */
+  until: isoTime,
+  /** When the account opens, as far as is known. */
+  opensAt: isoTime,
+  /** The account it waits for. */
+  profileId: z.string(),
+  /** Only the run's own cutoff is in the way, so the owner may have the account used anyway. */
+  canStartAnyway: z.boolean(),
+});
+export type Parked = z.infer<typeof ParkedSchema>;
+
+/** Why a task needs the owner, for a program to read; `escalation` says it in words. */
+export const EscalationCodeSchema = z.enum(["no_quota"]);
+export type EscalationCode = z.infer<typeof EscalationCodeSchema>;
 
 export const TeamTaskSchema = z.object({
   /** Decides the order the judge read the candidates in. */
@@ -180,6 +209,7 @@ export const TeamTaskSchema = z.object({
   verdicts: z.array(ReviewVerdictSchema),
   /** Why the task needs the user, shown on the gate card. */
   escalation: z.string().nullable(),
+  escalationCode: EscalationCodeSchema.optional().catch(undefined),
   /** Progress of a `pipeline` task; optional so rows saved by older builds decode cleanly. */
   pipeline: PipelineProgressSchema.optional(),
   /** One check per review round, oldest first; absent when none ran. */
@@ -202,6 +232,16 @@ export const TeamTaskSchema = z.object({
   reviewPanel: ReviewPanelSchema.optional(),
   /** Present while an agent of the task waits for a provider that does not answer. */
   outage: ProviderOutageSchema.optional(),
+  /** Present while the task waits for quota. It holds no session then, and no files. */
+  parked: ParkedSchema.optional(),
+  /** How often in a row it waited for quota without a turn that got anywhere. */
+  parkCount: z.number().int().nonnegative().optional(),
+  /** The owner wants it done although the run's own cutoff is reached. */
+  isPastCutoff: z.boolean().optional(),
+  /** The session that a usage limit cut off; the same account goes on in it. */
+  cutOffThreadId: z.string().optional(),
+  /** What the judge of a debate decided, while nobody has been able to carry it out. */
+  approach: z.string().optional(),
   updatedAt: isoTime,
 });
 export type TeamTask = z.infer<typeof TeamTaskSchema>;

@@ -5,6 +5,7 @@ import {
   PreferencesSchema,
   TeamOptionsSchema,
   ValidationError,
+  type LimitHit,
   type ModelRef,
   type PermissionMode,
   type PriorAttempt,
@@ -31,6 +32,15 @@ export interface ActiveRoleCounts {
   checkingReview?: boolean;
 }
 
+/** A task that moves on waits for no quota any more, and no longer has the reason it escalated for. */
+function withoutOldMarks(before: TeamTask, after: TeamTask): TeamTask {
+  if (after.status === before.status) return after;
+  const escalationCode = after.status === "escalated" ? after.escalationCode : undefined;
+  // Its owner wants it tried again, so its waits are counted anew.
+  const parkCount = before.status === "escalated" ? undefined : after.parkCount;
+  return { ...after, parked: undefined, parkCount, escalationCode };
+}
+
 /** How far back in a run a message to deliver or to change is looked for. */
 export const MESSAGES_SEARCHED = 1_000;
 
@@ -43,6 +53,8 @@ const TERMINAL_TASK_STATUSES: ReadonlySet<TeamTaskStatus> = new Set([
 
 export interface RoutingFacts {
   entries: readonly ProviderEntry[];
+  /** Milliseconds since 1970. */
+  now: number;
   /** What the run may use of each account. */
   options: Pick<TeamOptions, "usageCutoffPercent">;
   activeSessions?: Record<string, number>;
@@ -54,10 +66,12 @@ export interface RoutingFacts {
 export interface AccountStates {
   /** Accounts whose provider does not answer. */
   unreachable: () => readonly string[];
+  /** Usage limits that turns ran into. */
+  limits: () => readonly LimitHit[];
 }
 
 export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
-  const { entries, options, activeSessions = {}, workerMode, accounts } = facts;
+  const { entries, now, options, activeSessions = {}, workerMode, accounts } = facts;
   const quota: RoutingContext["quota"] = {};
   const profiles: RoutingContext["profiles"] = [];
   for (const entry of entries) {
@@ -73,6 +87,8 @@ export function buildRoutingContext(facts: RoutingFacts): RoutingContext {
     quota,
     activeSessions: { ...activeSessions },
     cutoffPercent: options.usageCutoffPercent,
+    now,
+    limits: accounts?.limits(),
     workerMode,
     unreachable: accounts?.unreachable(),
   };
@@ -90,6 +106,11 @@ export class TeamPersistence {
   ) {
     this.clock = options.clock ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator ?? (() => randomUUID());
+  }
+
+  /** The time in milliseconds since 1970. */
+  now(): number {
+    return Date.parse(this.clock());
   }
 
   saveRun(run: TeamRun): TeamRun {
@@ -123,7 +144,10 @@ export class TeamPersistence {
     return this.unitOfWork.run((tx) => {
       const current = tx.listTeamTasks(runId).find((entry) => entry.id === taskId);
       if (current === undefined) return null;
-      const next: TeamTask = { ...mutate(current), updatedAt: this.clock() };
+      const next: TeamTask = {
+        ...withoutOldMarks(current, mutate(current)),
+        updatedAt: this.clock(),
+      };
       tx.putTeamTask(next);
       emitTaskUpsert(tx, next);
       return next;
@@ -293,6 +317,7 @@ export class TeamPersistence {
     const progress = task.pipeline;
     const totalStages = task.planned.stages?.length ?? 0;
     const keepStages = canKeepPipelineStages(task);
+    const keepsReview = priorAttempt?.keepsReview === true;
     const retryFinalStage =
       keepStages &&
       progress !== undefined &&
@@ -319,6 +344,8 @@ export class TeamPersistence {
       unmergeable: undefined,
       reviewGap: undefined,
       priorAttempt,
+      cutOffThreadId: undefined,
+      approach: undefined,
       ...(keepStages && progress !== undefined
         ? {
             pipeline: {
@@ -340,8 +367,7 @@ export class TeamPersistence {
             activeThreadId: null,
             branch: null,
             result: null,
-            verdicts: [],
-            reviewRound: 0,
+            ...(keepsReview ? {} : { verdicts: [], reviewRound: 0 }),
             escalation: null,
             pipeline: undefined,
           }),

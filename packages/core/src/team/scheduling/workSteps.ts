@@ -3,16 +3,19 @@ import {
   agentsWithMode,
   pickAssignee,
   providerIdentityOf,
+  type RoutingContext,
   startingMode,
   supportsPlan,
   workerPreferences,
 } from "../routing.js";
-import type { TeamRun, TeamTask } from "../teamModel.js";
+import type { RoutingTable, TeamRun, TeamTask } from "../teamModel.js";
 import type { PlannedTask } from "../teamPlan.js";
 import { areasOverlap } from "./areas.js";
-import { allPrefsDepleted } from "./depletion.js";
-import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
+import { allPrefsDepleted, whenStaffed } from "./depletion.js";
+import { hasItsFiles, quotaStop, routingFor, stopUntil, type QuotaStop } from "./quotaStop.js";
+import { isIdle, isUnderWay, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import {
+  ceilingWithQuota,
   minimumWorkers,
   pickWorkers,
   staffingCeiling,
@@ -79,13 +82,12 @@ export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget):
   const authorJudges = prefs
     .map((ref) => ref.profileId)
     .filter((id) => authors.has(providerIdentityOf(id, budget.routing)));
-  const judge = pickAssignee(prefs, budget.routing, authorJudges);
-  if (!judge) {
-    return allPrefsDepleted(prefs, budget.routing)
-      ? { type: "mark_task", taskId: task.id, status: "escalated", reason: "no judge with quota" }
-      : null;
-  }
-  if (budget.freeSlots < 1) return null;
+  const routing = routingFor(task, budget.routing);
+  const stop = quotaStop(task, prefs, routing, "no judge with quota");
+  if (stop === "asleep") return null;
+  if (stop !== "go") return stop;
+  const judge = pickAssignee(prefs, routing, authorJudges);
+  if (!judge || !hasItsFiles(task, budget) || budget.freeSlots < 1) return null;
   reserveSessions(budget, [judge]);
   return { type: "start_judge", taskId: task.id, judge };
 }
@@ -94,22 +96,28 @@ function withoutMode(difficulty: string, mode: string | undefined): string {
   return `no agent for ${difficulty} tasks has the permission mode "${mode}"`;
 }
 
-/** Why a ready task can never start as planned, or null when waiting may help. */
-function escalationReason(
+/** Whether a ready task can be staffed as planned, and what becomes of it when it cannot. */
+function staffingStop(
   task: TeamTask,
   prefs: ModelRef[],
   ceiling: number,
-  budget: SessionBudget,
-): string | null {
+  maxParallel: number,
+  ctx: RoutingContext,
+): QuotaStop {
   const { planned } = task;
-  if (allPrefsDepleted(prefs, budget.routing)) {
-    return `no provider with quota for ${planned.difficulty} tasks`;
-  }
   const minimum = minimumWorkers(planned);
-  if (ceiling < minimum) {
-    return `${planned.topology} needs at least ${minimum} workers but at most ${ceiling} can run at once for ${planned.difficulty} tasks`;
+  const isDepleted = allPrefsDepleted(prefs, ctx);
+  if (!isDepleted && ceiling >= minimum) return "go";
+  const tooFew = (most: number) =>
+    `${planned.topology} needs at least ${minimum} workers but at most ${most} can run at once for ${planned.difficulty} tasks`;
+  const most = ceilingWithQuota(prefs, ctx, maxParallel);
+  if (most > 0 && most < minimum) {
+    return { type: "mark_task", taskId: task.id, status: "escalated", reason: tooFew(most) };
   }
-  return null;
+  const reason = isDepleted
+    ? `no provider with quota for ${planned.difficulty} tasks`
+    : tooFew(ceiling);
+  return stopUntil(task, whenStaffed(prefs, ctx, minimum), ctx.now, reason);
 }
 
 /**
@@ -121,11 +129,6 @@ function workersForNow(planned: PlannedTask, wanted: number, budget: SessionBudg
   if (wanted <= budget.freeSlots) return wanted;
   if (!isIdle(budget) || budget.freeSlots < 1) return 0;
   return Math.max(minimumWorkers(planned), budget.freeSlots);
-}
-
-/** Whether a pipeline task has finished a stage: its folder already holds work on its files. */
-function isUnderWay(task: TeamTask): boolean {
-  return (task.pipeline?.completedStages.length ?? 0) > 0;
 }
 
 /**
@@ -160,17 +163,31 @@ function nextStageAction(
     budget.routing,
   );
   if (prefs.length === 0) return escalate(withoutMode(stage.difficulty, mode));
-  if (allPrefsDepleted(prefs, budget.routing)) {
-    return escalate(`no provider with quota for ${stage.difficulty} pipeline stage ${stage.id}`);
-  }
+  const routing = routingFor(task, budget.routing);
+  const reason = `no provider with quota for ${stage.difficulty} pipeline stage ${stage.id}`;
+  const stop = quotaStop(task, prefs, routing, reason);
+  if (stop === "asleep") return null;
+  if (stop !== "go") return stop;
   if (isUnderWay(task)) budget.heldAreas.push(planned.area);
   if (isHeld || budget.freeSlots < 1) return "wait";
   const previous = task.pipeline?.completedStages.at(-1)?.assignee.profileId;
-  const assignee = pickAssignee(prefs, budget.routing, previous === undefined ? [] : [previous]);
+  const assignee = pickAssignee(prefs, routing, previous === undefined ? [] : [previous]);
   if (assignee === null) return null;
   reserveSessions(budget, [assignee]);
   if (!isUnderWay(task)) budget.heldAreas.push(planned.area);
   return { type: "start_pipeline_stage", taskId: task.id, stageIndex, stageId: stage.id, assignee };
+}
+
+/**
+ * How a ready task is done, and by whom. A session that a usage limit cut off goes on alone, and so
+ * does whoever carries out what a debate decided; only a plain task's branch can change hands.
+ */
+function wayOfWork(task: TeamTask, table: RoutingTable): { planned: PlannedTask; by: ModelRef[] } {
+  const { planned, assignee, cutOffThreadId, approach } = task;
+  const by = workerPreferences(table, planned, assignee);
+  if (cutOffThreadId === undefined && approach === undefined) return { planned, by };
+  const isOwnOnly = cutOffThreadId !== undefined && planned.topology !== "solo" && assignee;
+  return { planned: { ...planned, topology: "solo" }, by: isOwnOnly ? [assignee] : by };
 }
 
 /**
@@ -187,41 +204,40 @@ export function startReadyTasks(
 ): TeamAction[] {
   const actions: TeamAction[] = [];
   let stopped = budget.reviewWaitingForSlots;
-  const inTurn = [...readyTasks.filter(isUnderWay), ...readyTasks.filter((t) => !isUnderWay(t))];
+  // Between two stages a task holds its files, unless it has waited for quota meanwhile.
+  const rankOf = (task: TeamTask) => (!isUnderWay(task) ? 2 : task.parked === undefined ? 0 : 1);
+  const inTurn = readyTasks.toSorted((a, b) => rankOf(a) - rankOf(b));
   for (const task of inTurn) {
-    const { planned } = task;
-    if (budget.heldAreas.some((held) => areasOverlap(planned.area, held))) continue;
+    if (budget.heldAreas.some((held) => areasOverlap(task.planned.area, held))) continue;
 
-    if (planned.topology === "pipeline") {
+    if (task.planned.topology === "pipeline") {
       const action = nextStageAction(task, run, budget, stopped);
       if (action === "wait") stopped = true;
       else if (action !== null) actions.push(action);
       continue;
     }
 
+    const { planned, by } = wayOfWork(task, run.options.routing);
     const mode = startingMode(planned, budget.routing.workerMode);
-    const prefs = agentsWithMode(
-      workerPreferences(run.options.routing, planned, task.assignee),
-      mode,
-      budget.routing,
-    );
-    const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
-    const reason =
-      prefs.length === 0
-        ? withoutMode(planned.difficulty, mode)
-        : escalationReason(task, prefs, ceiling, budget);
-    if (reason !== null) {
+    const prefs = agentsWithMode(by, mode, budget.routing);
+    const { maxParallel } = run.options;
+    const routing = routingFor(task, budget.routing);
+    const ceiling = staffingCeiling(prefs, routing, maxParallel);
+    if (prefs.length === 0) {
+      const reason = withoutMode(planned.difficulty, mode);
       actions.push({ type: "mark_task", taskId: task.id, status: "escalated", reason });
       continue;
     }
-    if (stopped) continue;
+    const stop = staffingStop({ ...task, planned }, prefs, ceiling, maxParallel, routing);
+    if (stop !== "go" && stop !== "asleep") actions.push(stop);
+    if (stop !== "go" || stopped) continue;
 
     const size = workersForNow(planned, Math.min(workerCount(planned), ceiling), budget);
     if (size === 0) {
       stopped = true;
       continue;
     }
-    const assignees = pickWorkers(prefs, size, budget.routing);
+    const assignees = pickWorkers(prefs, size, routing);
     if (assignees.length < size) continue;
 
     const oneAtATime = size > budget.freeSlots;

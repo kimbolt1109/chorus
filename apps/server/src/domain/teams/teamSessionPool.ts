@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   ConflictError,
   UnsupportedError,
+  type EscalationCode,
   type McpServerSpec,
   type ModelRef,
   type PermissionMode,
@@ -315,11 +316,12 @@ export class TeamSessionPool {
     return mergedWorkFor(this.deps.git, this.deps.persistence.listTasks(runId), task, cwd);
   }
 
-  escalateTask(runId: string, taskId: string, reason: string): void {
+  escalateTask(runId: string, taskId: string, reason: string, code?: EscalationCode): void {
     this.deps.persistence.updateTask(runId, taskId, (current) => ({
       ...current,
       status: "escalated",
       escalation: reason,
+      escalationCode: code,
     }));
   }
 }

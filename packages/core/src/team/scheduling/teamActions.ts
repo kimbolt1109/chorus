@@ -1,6 +1,6 @@
 import type { ModelRef } from "../../provider/models.js";
 import type { RoutingContext } from "../routing.js";
-import type { TeamRun, TeamTask, TeamTaskStatus } from "../teamModel.js";
+import type { EscalationCode, TeamRun, TeamTask, TeamTaskStatus } from "../teamModel.js";
 import type { ReviewIssue } from "../teamPlan.js";
 
 export interface ReviewSeat {
@@ -10,7 +10,24 @@ export interface ReviewSeat {
 
 /** One decision of the scheduler; the server executes it and records the resulting facts. */
 export type TeamAction =
-  | { type: "mark_task"; taskId: string; status: TeamTaskStatus; reason?: string }
+  | {
+      type: "mark_task";
+      taskId: string;
+      status: TeamTaskStatus;
+      reason?: string;
+      code?: EscalationCode;
+    }
+  | {
+      /** Nobody the task needs has quota before `opensAt`; it is looked at again at `until`. */
+      type: "park_task";
+      taskId: string;
+      profileId: string;
+      opensAt: number;
+      until: number;
+      canStartAnyway: boolean;
+    }
+  /** The fix of a review goes to another account, because its worker's has no quota. */
+  | { type: "hand_over"; taskId: string }
   | {
       type: "start_worker";
       taskId: string;

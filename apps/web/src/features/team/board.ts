@@ -195,12 +195,16 @@ export function openQuestions(task: TeamTask): string[] {
 
 /**
  * Matches server TeamService preconditions for assigning, retrying, and skipping a task. One whose
- * agent only waits for its provider can be taken from it.
+ * agent only waits for its provider, or for quota, can be taken from it.
  */
 export function taskActionState(run: TeamRun, task: TeamTask): TaskActionPreconditions {
   const runAllowsAssign = run.status === "awaiting_plan_approval" || run.status === "running";
-  const isWaiting = task.outage !== undefined;
-  const canAssign = runAllowsAssign && (isWaiting || ASSIGNABLE_STATUSES.has(task.status));
+  const isWaiting = task.outage !== undefined || task.parked !== undefined;
+  const canChangeHands =
+    task.outage !== undefined ||
+    ASSIGNABLE_STATUSES.has(task.status) ||
+    (task.parked !== undefined && task.status === "reviewed" && task.planned.topology === "solo");
+  const canAssign = runAllowsAssign && canChangeHands;
   const assignReason = canAssign
     ? null
     : !runAllowsAssign

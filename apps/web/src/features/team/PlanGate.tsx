@@ -150,6 +150,7 @@ export function PlanGate({
     })),
     quota: Object.fromEntries(providers.map(({ profile, quota }) => [profile.id, quota])),
     activeSessions: {},
+    now: Date.now(),
     cutoffPercent: options.usageCutoffPercent,
   };
 

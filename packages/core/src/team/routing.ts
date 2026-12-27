@@ -1,7 +1,9 @@
 import type { ProviderCapabilities } from "../provider/capabilities.js";
 import type { ModelInfo, ModelRef } from "../provider/models.js";
 import type { PermissionMode } from "../provider/permissionModes.js";
-import type { ProviderProfile, UsageSnapshot } from "../provider/profiles.js";
+import type { ProviderProfile, QuotaWindow, UsageSnapshot } from "../provider/profiles.js";
+import { windowBinds } from "../provider/quotaWindows.js";
+import { accountRoom, type AccountRoom, type LimitHit } from "./accountRoom.js";
 import { isSameModelRef } from "./scheduling/modelRefs.js";
 import type { RoutingTable } from "./teamModel.js";
 import type { PlannedTask } from "./teamPlan.js";
@@ -19,6 +21,10 @@ export interface RoutingContext {
   activeSessions: Record<string, number>;
   /** A profile is exhausted when any of its quota windows is at or above this percent. */
   cutoffPercent: number;
+  /** Milliseconds since 1970: a window whose reset has passed is open until it is read again. */
+  now: number;
+  /** Usage limits that turns ran into, which `quota` may not show yet. */
+  limits?: readonly LimitHit[];
   /** The permission mode a session that writes gets in this project; without it none is ruled out. */
   workerMode?: PermissionMode;
   /** Accounts whose provider does not answer. Nothing new starts on them until it does. */
@@ -36,24 +42,49 @@ function findProfile(profileId: string, ctx: RoutingContext): ProviderProfile | 
   return ctx.profiles.find((entry) => entry.profile.id === profileId)?.profile;
 }
 
+/** The same accounts for a run that sets itself no limit: only the provider's own closes them. */
+export function withoutCutoff(ctx: RoutingContext): RoutingContext {
+  return { ...ctx, cutoffPercent: 100 };
+}
+
+/** The windows of the account that a turn of the model counts against. */
+function bindingWindows(
+  { profileId, model }: { profileId: string; model?: string },
+  ctx: RoutingContext,
+): QuotaWindow[] {
+  const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
+  // The name of a model tells its pool with Claude only, so elsewhere one not listed may use any.
+  const unlisted =
+    model === undefined || entry?.profile.kind !== "claude" ? undefined : { id: model };
+  const info = entry?.models?.find(({ id }) => id === model) ?? unlisted;
+  const windows = ctx.quota[profileId]?.windows ?? [];
+  return info === undefined ? windows : windows.filter((window) => windowBinds(window, info));
+}
+
+/** Whether the account's quota lets one more turn of the model start; null when it is disabled. */
+export function roomOf(
+  { profileId, model }: { profileId: string; model?: string },
+  ctx: RoutingContext,
+): AccountRoom | null {
+  const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
+  if (!entry?.profile.enabled) return null;
+  const isAnyModel = model === undefined;
+  const limits = (ctx.limits ?? [])
+    .filter((hit) => hit.profileId === profileId)
+    .filter((hit) => isAnyModel || hit.model === undefined || hit.model === model)
+    .map(({ until }) => until);
+  return accountRoom(bindingWindows({ profileId, model }, ctx), limits, ctx);
+}
+
 export function profileHeadroom(
   profileId: string,
   ctx: RoutingContext,
   modelId?: string,
 ): Headroom {
   const entry = ctx.profiles.find(({ profile }) => profile.id === profileId);
-  if (!entry?.profile.enabled) return "disabled";
-  const pool = entry.models?.find(({ id }) => id === modelId)?.quotaPool;
-  const snapshot = ctx.quota[profileId];
-  if (
-    snapshot?.windows.some(
-      (window) =>
-        (pool == null || window.pool === null || window.pool === pool) &&
-        window.usedPercent >= ctx.cutoffPercent,
-    )
-  ) {
-    return "exhausted";
-  }
+  const room = roomOf({ profileId, model: modelId }, ctx);
+  if (entry === undefined || room === null) return "disabled";
+  if (room.state === "closed") return "exhausted";
   if (ctx.unreachable?.includes(profileId)) return "busy";
   if ((ctx.activeSessions[profileId] ?? 0) >= entry.profile.maxConcurrentSessions) return "busy";
   return "available";

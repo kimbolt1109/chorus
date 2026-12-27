@@ -1,4 +1,4 @@
-import type { ProviderEntry, TeamTask } from "@chorus/core";
+import { isParked, type ProviderEntry, type TeamTask } from "@chorus/core";
 
 import { dayOffset, dayWord, formatClock } from "@/features/timers/timeWords";
 
@@ -19,6 +19,10 @@ export function taskWait(
   if (task.outage !== undefined) {
     const { profileId, nextTryAt } = task.outage;
     return `${labelOf(profileId)} does not answer. Next try at ${clock(nextTryAt, now)}.`;
+  }
+  if (task.parked !== undefined && isParked(task, now)) {
+    const { profileId, opensAt } = task.parked;
+    return `Waits for ${labelOf(profileId)}, which opens at ${clock(opensAt, now)}. It then goes on by itself.`;
   }
   return null;
 }

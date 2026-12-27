@@ -94,7 +94,7 @@ export function TaskDialog({
             title={actions.retryReason ?? undefined}
             onClick={() => void handleRetry()}
           >
-            Retry task
+            {retryLabel(task)}
           </Button>
         </>
       }
@@ -258,6 +258,11 @@ export function TaskDialog({
 function sameAssignee(a: ModelRef | null, b: ModelRef | null): boolean {
   if (a === null || b === null) return a === b;
   return a.profileId === b.profileId && a.model === b.model;
+}
+
+function retryLabel({ parked }: TeamTask): string {
+  if (parked === undefined) return "Retry task";
+  return parked.canStartAnyway ? "Use it anyway" : "Try now";
 }
 
 const EXCERPT_MAX = 140;

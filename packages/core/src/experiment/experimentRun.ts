@@ -159,11 +159,16 @@ export function outsideEnding(
   };
 }
 
-/** Uriel's words for a task that has to wait because every account for it is at the cutoff. */
-const NO_QUOTA = /^no (provider|reviewer|judge) with (available )?quota\b/i;
-
+/** Whether every account the task needs is at its limit or at the cutoff. */
 export function isOutOfQuota(task: TeamTask): boolean {
-  return task.status === "escalated" && NO_QUOTA.test(task.escalation ?? "");
+  return (
+    task.parked !== undefined || (task.status === "escalated" && task.escalationCode === "no_quota")
+  );
+}
+
+/** Whether the task waits, for hours maybe, until an account has quota or its provider answers. */
+function isWaitingForAccount({ parked, outage }: TeamTask): boolean {
+  return parked !== undefined || outage !== undefined;
 }
 
 const AT_WORK: ReadonlySet<TeamTaskStatus> = new Set([
@@ -178,15 +183,19 @@ const AT_WORK: ReadonlySet<TeamTaskStatus> = new Set([
   "merging",
 ]);
 
-/** Such a run never ends by itself: a task needs the owner, and nothing else can go on. */
+/**
+ * Such a run does not end within the time of a pair: a task needs the owner or waits for an account,
+ * and nothing else can go on.
+ */
 export function isTeamStuck(tasks: readonly TeamTask[]): boolean {
   const merged = new Set(
     tasks.filter((task) => task.status === "merged").map((task) => task.planned.id),
   );
   const canGoOn = (task: TeamTask): boolean =>
-    AT_WORK.has(task.status) ||
+    (AT_WORK.has(task.status) && !isWaitingForAccount(task)) ||
     (task.status === "pending" && task.planned.dependsOn.every((id) => merged.has(id)));
-  return tasks.some((task) => task.status === "escalated") && !tasks.some(canGoOn);
+  const isHeld = (task: TeamTask) => task.status === "escalated" || isWaitingForAccount(task);
+  return tasks.some(isHeld) && !tasks.some(canGoOn);
 }
 
 const THREAD_AT_WORK: ReadonlySet<ThreadStatus> = new Set(["starting", "running"]);

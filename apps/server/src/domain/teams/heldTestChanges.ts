@@ -100,6 +100,7 @@ async function askSecondOpinion(
   try {
     const routing = buildRoutingContext({
       entries: deps.providers.listEntries(),
+      now: Date.now(),
       options: run.options,
       accounts: deps.accounts,
     });

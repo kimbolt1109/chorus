@@ -79,7 +79,13 @@ describe("nextTeamActions: reviews (rule e)", () => {
       routing: { quota: { [CODEX]: usage(CODEX, 95), [AGY]: usage(AGY, 100) } },
     });
     expect(nextTeamActions(input)).toEqual([
-      { type: "mark_task", taskId: "a", status: "escalated", reason: "no reviewer with quota" },
+      {
+        type: "mark_task",
+        taskId: "a",
+        status: "escalated",
+        reason: "no reviewer with quota",
+        code: "no_quota",
+      },
     ]);
   });
 
@@ -358,7 +364,13 @@ describe("nextTeamActions: judges (rule f)", () => {
       routing: { quota: { [CLAUDE]: usage(CLAUDE, 91), [CODEX]: usage(CODEX, 100) } },
     });
     expect(nextTeamActions(input)).toEqual([
-      { type: "mark_task", taskId: "a", status: "escalated", reason: "no judge with quota" },
+      {
+        type: "mark_task",
+        taskId: "a",
+        status: "escalated",
+        reason: "no judge with quota",
+        code: "no_quota",
+      },
     ]);
   });
 });

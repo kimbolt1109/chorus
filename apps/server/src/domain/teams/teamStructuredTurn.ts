@@ -10,6 +10,7 @@ import {
   TeamPlanSchema,
   validateTeamPlan,
   type CheckOutput,
+  type Failure,
   type McpServerSpec,
   type Project,
   type TeamBlockTag,
@@ -57,8 +58,18 @@ export interface StructuredTurnOptions<T> {
 
 export type StructuredTurnResult<T> =
   | { ok: true; value: T; finalText: string }
-  /** `unusableReply`: the turns finished, but no usable block came out of them. */
-  | { ok: false; reason: string; unusableReply?: true };
+  /**
+   * `unusableReply`: the turns finished, but no usable block came out of them. `failure`: what ended
+   * the last one, when it did not finish.
+   */
+  | { ok: false; reason: string; unusableReply?: true; failure?: Failure };
+
+/** Whether the agent was cut off because its account has no quota. */
+export function isOutOfQuota<T>(
+  result: StructuredTurnResult<T>,
+): result is Extract<StructuredTurnResult<T>, { ok: false }> {
+  return !result.ok && result.failure?.class === "usage_limit";
+}
 
 const MAX_REPAIR_TURNS = 2;
 
@@ -92,7 +103,9 @@ export async function runStructuredTurn<T>(
     if (outcome.status !== "completed") {
       if (submitted !== null) return { ok: true, value: submitted, finalText };
       const turn = repairs > 0 ? "repair turn" : "turn";
-      return { ok: false, reason: outcome.failure?.message ?? `${turn} ${outcome.status}` };
+      const { failure } = outcome;
+      const reason = failure?.message ?? `${turn} ${outcome.status}`;
+      return { ok: false, reason, ...(failure === null ? {} : { failure }) };
     }
 
     const reply = readReply(finalText, options);

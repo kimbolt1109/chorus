@@ -50,6 +50,15 @@ export function staffingCeiling(
   return Math.min(maxParallel, capacity);
 }
 
+/** The same if every enabled account had quota: what waiting for resets can lead to at best. */
+export function ceilingWithQuota(
+  prefs: ModelRef[],
+  ctx: RoutingContext,
+  maxParallel: number,
+): number {
+  return staffingCeiling(prefs, { ...ctx, quota: {}, limits: [] }, maxParallel);
+}
+
 /** Picks up to `count` workers, putting each on a profile the earlier ones are not on when it can. */
 export function pickWorkers(prefs: ModelRef[], count: number, ctx: RoutingContext): ModelRef[] {
   const picked: ModelRef[] = [];
