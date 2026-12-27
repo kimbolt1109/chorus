@@ -29,10 +29,7 @@ export function openInBrowser(
     platform === "win32"
       ? [systemProgram("rundll32", env), ["url.dll,FileProtocolHandler", address]]
       : [platform === "darwin" ? "open" : "xdg-open", [address]];
-  (deps.spawnFn ?? spawn)(command, args, {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-  }).unref();
+  // No `windowsHide`: rundll32 has no console to hide, and hands the option on to the browser.
+  (deps.spawnFn ?? spawn)(command, args, { detached: true, stdio: "ignore" }).unref();
   return true;
 }

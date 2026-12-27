@@ -22,8 +22,14 @@ describe("openInBrowser", () => {
     expect(spawnFn).toHaveBeenCalledExactlyOnceWith(
       "D:\\Win\\System32\\rundll32.exe",
       ["url.dll,FileProtocolHandler", url],
-      { detached: true, stdio: "ignore", windowsHide: true },
+      { detached: true, stdio: "ignore" },
     );
+  });
+
+  it("does not ask for a hidden window, which the browser would start in too", () => {
+    const { spawnFn, open } = browser();
+    open("https://example.test/pr/7");
+    expect(spawnFn.mock.calls[0]?.[2]).not.toHaveProperty("windowsHide", true);
   });
 
   it("encodes what could end the address early", () => {

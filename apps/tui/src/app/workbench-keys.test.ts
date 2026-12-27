@@ -294,6 +294,46 @@ describe("attaching another tool", () => {
   });
 });
 
+describe("opening a pull request", () => {
+  it("says so when its address is not one for a browser", async () => {
+    const pullRequest = {
+      number: 7,
+      title: "Add ledger",
+      state: "OPEN",
+      draft: false,
+      url: "file:///C:/Windows/System32/calc.exe",
+      author: "kim",
+      headRefName: "feat/ledger",
+      baseRefName: "main",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    };
+    const app = await open({
+      answers: {
+        "git.listPullRequests": { available: true, reason: null, items: [pullRequest] },
+        "git.getPullRequest": {
+          ...pullRequest,
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
+          mergeable: null,
+          checks: [],
+          comments: [],
+        },
+      },
+    });
+    await app.openThread();
+    await app.type("/pr");
+    await app.press("return");
+    expect(app.screen()).toContain("#7 Add ledger");
+    await app.press("return");
+    await app.type("o");
+    expect(app.workbench.state().toast).toMatchObject({
+      kind: "danger",
+      text: "That is not a web address, so it was not opened.",
+    });
+  });
+});
+
 describe("slash menu", () => {
   it("moves with the arrows and completes with Tab", async () => {
     const app = await open();
