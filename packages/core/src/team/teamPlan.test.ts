@@ -55,6 +55,52 @@ describe("validateTeamPlan", () => {
     if (!result.ok) expect(result.reason).toContain("dependency cycle");
   });
 
+  it("names every problem of a plan at once", () => {
+    const plan = makePlan([
+      planned("a", ["ghost", "c"]),
+      planned("b"),
+      planned("b", ["b"]),
+      planned("c", ["a"]),
+      planned("d", ["ghost"], { topology: "pipeline" }),
+    ]);
+    expect(validateTeamPlan(plan)).toEqual({
+      ok: false,
+      reason: [
+        'duplicate task id "b"',
+        'task "a" depends on unknown task "ghost"',
+        'task "b" depends on itself',
+        'pipeline task "d" must define at least 2 stages',
+        'task "d" depends on unknown task "ghost"',
+        "dependency cycle: a -> c -> a",
+      ].join("; "),
+    });
+  });
+
+  it("gives one line for each of two separate cycles", () => {
+    const plan = makePlan([
+      planned("a", ["b"]),
+      planned("b", ["a"]),
+      planned("c", ["d", "a"]),
+      planned("d", ["c"]),
+    ]);
+    const result = validateTeamPlan(plan);
+    expect(result).toEqual({
+      ok: false,
+      reason: "dependency cycle: a -> b -> a; dependency cycle: c -> d -> c",
+    });
+  });
+
+  it("counts the rest when there are more than eight problems", () => {
+    const plan = makePlan([
+      planned(
+        "a",
+        Array.from({ length: 11 }, (_, i) => `ghost-${i}`),
+      ),
+    ]);
+    const result = validateTeamPlan(plan);
+    expect(result).toMatchObject({ reason: expect.stringMatching(/"ghost-7"; 3 more$/) });
+  });
+
   describe("pipeline topology", () => {
     function staged(...ids: string[]): PlannedTask {
       return planned("staged", [], {

@@ -5,6 +5,7 @@ import {
   clampPermissionMode,
   extractFencedBlock,
   parseTeamBlock,
+  teamPlanProblems,
   TeamPlanSchema,
   validateTeamPlan,
   type McpServerSpec,
@@ -153,7 +154,16 @@ export function runConductorPlanningTurn(input: {
     schema: TeamPlanSchema,
     mcpServers: mcp.mcpServers,
     signal: input.signal,
-    validate: validateTeamPlan,
+    validate: (plan) => {
+      const check = validateTeamPlan(plan);
+      if (check.ok) return check;
+      const ids = [...new Set(plan.tasks.map(({ id }) => id))].join(", ");
+      return {
+        ok: false,
+        reason: `${check.reason}. Task ids in the plan: ${ids}`,
+        problems: teamPlanProblems(plan),
+      };
+    },
   });
 }
 

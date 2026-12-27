@@ -62,63 +62,67 @@ export type TeamPlan = z.infer<typeof TeamPlanSchema>;
 
 export type TeamPlanValidation = { ok: true } | { ok: false; reason: string };
 
+const MAX_REPORTED_PROBLEMS = 8;
+
 /**
- * Validates graph invariants zod cannot check alone: unique task ids, every `dependsOn` references
- * a known task in the plan, and no dependency cycles (including self-dependencies).
+ * Validates what zod cannot check alone: unique task ids, usable pipeline stages, every `dependsOn`
+ * references a known task in the plan, and no dependency cycles. The reason names every problem, so
+ * that one correction can fix them all.
  */
 export function validateTeamPlan(plan: TeamPlan): TeamPlanValidation {
+  const problems = teamPlanProblems(plan);
+  if (problems.length === 0) return { ok: true };
+  const shown = problems.slice(0, MAX_REPORTED_PROBLEMS);
+  const more = problems.length - shown.length;
+  return { ok: false, reason: [...shown, ...(more > 0 ? [`${more} more`] : [])].join("; ") };
+}
+
+/** Everything that keeps a plan's graph from being run, each problem once. */
+export function teamPlanProblems(plan: TeamPlan): string[] {
+  const problems = new Set<string>();
   const byId = new Map<string, PlannedTask>();
   for (const task of plan.tasks) {
-    if (byId.has(task.id)) return { ok: false, reason: `duplicate task id "${task.id}"` };
-    byId.set(task.id, task);
+    if (byId.has(task.id)) problems.add(`duplicate task id "${task.id}"`);
+    else byId.set(task.id, task);
   }
   for (const task of plan.tasks) {
-    if (task.topology === "pipeline") {
-      if (task.stages === undefined || task.stages.length < 2) {
-        return { ok: false, reason: `pipeline task "${task.id}" must define at least 2 stages` };
-      }
-      const stageIds = new Set<string>();
-      for (const stage of task.stages) {
-        if (stageIds.has(stage.id)) {
-          return {
-            ok: false,
-            reason: `pipeline task "${task.id}" has duplicate stage id "${stage.id}"`,
-          };
-        }
-        stageIds.add(stage.id);
-      }
-    }
+    for (const problem of stageProblems(task)) problems.add(problem);
     for (const dep of task.dependsOn) {
-      if (dep === task.id) return { ok: false, reason: `task "${task.id}" depends on itself` };
-      if (!byId.has(dep)) {
-        return { ok: false, reason: `task "${task.id}" depends on unknown task "${dep}"` };
-      }
+      if (dep === task.id) problems.add(`task "${task.id}" depends on itself`);
+      else if (!byId.has(dep)) problems.add(`task "${task.id}" depends on unknown task "${dep}"`);
     }
   }
-  const state = new Map<string, "visiting" | "done">();
-  const visit = (id: string, trail: string[]): string | null => {
-    const current = state.get(id);
-    if (current === "done") return null;
-    if (current === "visiting") {
-      const start = trail.indexOf(id);
-      return [...trail.slice(start), id].join(" -> ");
+  for (const cycle of dependencyCycles(byId)) problems.add(`dependency cycle: ${cycle}`);
+  return [...problems];
+}
+
+function stageProblems(task: PlannedTask): string[] {
+  if (task.topology !== "pipeline") return [];
+  const stages = task.stages ?? [];
+  if (stages.length < 2) return [`pipeline task "${task.id}" must define at least 2 stages`];
+  const ids = stages.map(({ id }) => id);
+  return ids
+    .filter((id, index) => ids.indexOf(id) !== index)
+    .map((id) => `pipeline task "${task.id}" has duplicate stage id "${id}"`);
+}
+
+/** One line for each dependency that closes a circle; a task that names itself is none. */
+function dependencyCycles(byId: ReadonlyMap<string, PlannedTask>): string[] {
+  const cycles: string[] = [];
+  const done = new Set<string>();
+  const visit = (id: string, trail: readonly string[]): void => {
+    if (trail.includes(id)) {
+      cycles.push([...trail.slice(trail.indexOf(id)), id].join(" -> "));
+      return;
     }
-    state.set(id, "visiting");
-    const task = byId.get(id);
-    if (task !== undefined) {
-      for (const dep of task.dependsOn) {
-        const cycle = visit(dep, [...trail, id]);
-        if (cycle !== null) return cycle;
-      }
+    if (done.has(id)) return;
+    for (const dep of byId.get(id)?.dependsOn ?? []) {
+      if (dep !== id) visit(dep, [...trail, id]);
     }
-    state.set(id, "done");
-    return null;
+    done.add(id);
   };
-  for (const task of plan.tasks) {
-    const cycle = visit(task.id, []);
-    if (cycle !== null) return { ok: false, reason: `dependency cycle: ${cycle}` };
-  }
-  return { ok: true };
+  for (const id of byId.keys()) visit(id, []);
+  return cycles;
 }
 
 /** What a worker returns in its final ```chorus-result block. */
