@@ -49,11 +49,15 @@ export function createSchedulesScreen(host: ScreenHost, store: AutomationStore):
   const spec: ListScreenSpec<ScheduleData> = {
     id: "schedules",
     title: "Scheduled tasks",
-    help: "j/k select · r run now · t toggle · x delete · n new · r refresh",
+    help: "j/k select · r run now · t toggle · x delete · n new",
 
     async load() {
       store.ensure();
-      return { snapshot: store.snapshot() };
+      return {
+        get snapshot() {
+          return store.snapshot();
+        },
+      };
     },
 
     sections(_host, data) {

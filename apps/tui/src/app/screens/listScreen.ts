@@ -178,11 +178,12 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
         select(rows, index + Math.abs(command.delta));
         return true;
       }
-      if (isChar(key, "r") && !(spec.actions ?? []).some((action) => action.key === "r")) {
+      const actions = spec.actions ?? [];
+      if (isChar(key, "r") && (data === null || !actions.some((action) => action.key === "r"))) {
         await refresh();
         return true;
       }
-      const actions = spec.actions ?? [];
+      if (data === null) return true;
       const runKey =
         command.kind === "open"
           ? "enter"
@@ -192,7 +193,7 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
       if (runKey === null) return false;
       const action = actions.find((candidate) => candidate.key === runKey);
       if (action === undefined) return false;
-      const result = await action.run(host, data as T, selectedId);
+      const result = await action.run(host, data, selectedId);
       if (result === "refresh") await refresh();
       return true;
     },

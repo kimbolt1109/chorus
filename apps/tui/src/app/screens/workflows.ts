@@ -48,7 +48,7 @@ function runDetail(run: WorkflowRun): string[] {
         `${index + 1}. ${state.status.padEnd(14)} ${run.steps?.[index]?.title ?? state.stepId}`,
     ),
     "",
-    "Enter opens a step's thread · R resume · x cancel",
+    "Enter opens a step's thread · u resume · x cancel",
   ].filter((line) => line !== "");
 }
 
@@ -63,7 +63,11 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
 
     async load() {
       store.ensure();
-      return { snapshot: store.snapshot() };
+      return {
+        get snapshot() {
+          return store.snapshot();
+        },
+      };
     },
 
     sections(_host, data) {
