@@ -38,10 +38,11 @@ how the screen is drawn.
   `server.lock` in the data folder for as long as the process lives. Windows frees it when the process
   dies, so a crash cannot leave it stuck, and no process id has to be checked. It then makes sure that
   nobody else has `chorus.sqlite` open, which also finds a 0.2.11 server that knows nothing of the
-  lock. It waits 9 seconds, because a server that is quitting may take 8, and then ends with one
-  sentence that says what to do. A second server that runs but leaves the recovery steps out was
-  rejected: when the first is started again, it would recover the second one's live work. An app of
-  0.2.11 that is started second still starts, because only the new server looks.
+  lock. When the lock file itself cannot be used, that second check alone decides, after one second.
+  The server waits 9 seconds for the folder, because one that is quitting may take 8, and then ends
+  with one sentence that says what to do. A second server that runs but leaves the recovery steps out
+  was rejected: when the first is started again, it would recover the second one's live work. An app
+  of 0.2.11 that is started second still starts, because only the new server looks.
 - **A terminal joins the open Uriel only when the owner allows it** (added 2026-12-27). `uriel` beside
   the open app would need the app's session token. That token is never on the disk, because agents run
   as the same Windows user and could answer their own approvals with it. The setting **Let a terminal

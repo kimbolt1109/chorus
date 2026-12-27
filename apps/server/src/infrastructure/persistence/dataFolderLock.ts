@@ -9,6 +9,8 @@ const LOCK_FILE = "server.lock";
 const DATABASE_FILE = "chorus.sqlite";
 /** A server that was asked to stop may take 8 seconds (`SHUTDOWN_LIMIT_MS` in index.ts). */
 const WAIT_MS = 9_000;
+/** For a lock file that cannot be used at all, in case something holds it for a moment only. */
+const PROBLEM_WAIT_MS = 1_000;
 const RETRY_MS = 200;
 const SQLITE_BUSY = 5;
 
@@ -39,25 +41,29 @@ export interface DataFolderLockOptions {
 /**
  * Takes the data folder for this process: with two servers on one folder, the second would treat the
  * first one's live work as left over from a crash. Waits for a server that is just stopping, and
- * throws a DataFolderInUseError when the folder stays in use.
+ * throws a DataFolderInUseError when the folder stays in use. A lock file that cannot be used does not
+ * stop a server that is alone: nobody else having the database open is then enough.
  */
 export async function lockDataFolder(
   dataDir: string,
   options: DataFolderLockOptions = {},
 ): Promise<DataFolderLock> {
   mkdirSync(dataDir, { recursive: true });
-  const deadline = Date.now() + (options.waitMs ?? WAIT_MS);
+  const startedAt = Date.now();
+  const waitMs = options.waitMs ?? WAIT_MS;
   let isWaiting = false;
   for (;;) {
     const attempt = tryLock(dataDir);
     if ("lock" in attempt) return attempt.lock;
-    if (Date.now() >= deadline) {
-      if (attempt.refusal !== null) throw attempt.refusal;
-      return { problem: attempt.problem, release: () => undefined };
-    }
-    if (!isWaiting && attempt.refusal !== null) {
+    const waitedMs = Date.now() - startedAt;
+    if (attempt.refusal === null) {
+      if (waitedMs >= Math.min(waitMs, PROBLEM_WAIT_MS)) {
+        return { problem: attempt.problem, release: () => undefined };
+      }
+    } else {
+      if (waitedMs >= waitMs) throw attempt.refusal;
+      if (!isWaiting) options.onWaiting?.();
       isWaiting = true;
-      options.onWaiting?.();
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
   }
@@ -65,8 +71,10 @@ export async function lockDataFolder(
 
 type Attempt =
   | { readonly lock: DataFolderLock }
-  /** `refusal` is null when it is not another program that stands in the way. */
-  | { readonly refusal: DataFolderInUseError | null; readonly problem: unknown };
+  /** Somebody else uses the folder. */
+  | { readonly refusal: DataFolderInUseError }
+  /** Nobody else does, but the lock file cannot be used. */
+  | { readonly refusal: null; readonly problem: unknown };
 
 function tryLock(dataDir: string): Attempt {
   const databasePath = join(dataDir, DATABASE_FILE);
@@ -76,28 +84,31 @@ function tryLock(dataDir: string): Attempt {
     held.exec("BEGIN EXCLUSIVE");
   } catch (problem) {
     held?.close();
+    if (!isBusy(problem)) {
+      return isOpenElsewhere(databasePath)
+        ? { refusal: databaseInUse(databasePath) }
+        : { refusal: null, problem };
+    }
     return {
-      refusal: isBusy(problem)
-        ? new DataFolderInUseError(
-            `Uriel is already open and uses ${dataDir}; quit it first, from its tray icon or in its terminal, and try again.`,
-            true,
-          )
-        : null,
-      problem,
+      refusal: new DataFolderInUseError(
+        `Uriel is already open and uses ${dataDir}; quit it first, from its tray icon or in its terminal, and try again.`,
+        true,
+      ),
     };
   }
   if (isOpenElsewhere(databasePath)) {
     held.close();
-    return {
-      refusal: new DataFolderInUseError(
-        `An older Uriel, or another program, has ${databasePath} open; close it and try again.`,
-        false,
-      ),
-      problem: null,
-    };
+    return { refusal: databaseInUse(databasePath) };
   }
   const lock = held;
   return { lock: { problem: null, release: () => lock.close() } };
+}
+
+function databaseInUse(databasePath: string): DataFolderInUseError {
+  return new DataFolderInUseError(
+    `An older Uriel, or another program, has ${databasePath} open; close it and try again.`,
+    false,
+  );
 }
 
 /**

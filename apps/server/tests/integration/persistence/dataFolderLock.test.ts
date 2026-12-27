@@ -52,12 +52,39 @@ describe("lockDataFolder", () => {
     lock.release();
   });
 
-  it("does not stop a lone server when the lock file cannot be used, and says why", async () => {
-    mkdirSync(join(dataDir, "server.lock"), { recursive: true });
-    const onWaiting = vi.fn();
-    const lock = await lockDataFolder(dataDir, { waitMs: 0, onWaiting });
-    expect(String(lock.problem)).toContain("unable to open database file");
-    expect(onWaiting).not.toHaveBeenCalled();
-    lock.release();
+  describe("when the lock file cannot be used", () => {
+    let running: DatabaseSync | null = null;
+
+    beforeEach(() => {
+      mkdirSync(join(dataDir, "server.lock"), { recursive: true });
+    });
+
+    afterEach(() => {
+      if (running?.isOpen === true) running.close();
+    });
+
+    it("lets a lone server start soon, and says why it has no lock", async () => {
+      const onWaiting = vi.fn();
+      const startedAt = Date.now();
+      const lock = await lockDataFolder(dataDir, { onWaiting });
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      expect(String(lock.problem)).toContain("unable to open database file");
+      expect(onWaiting).not.toHaveBeenCalled();
+      lock.release();
+    }, 20_000);
+
+    it("still refuses beside a server that runs, and starts once that one has ended", async () => {
+      running = new DatabaseSync(join(dataDir, "chorus.sqlite"));
+      running.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (id INTEGER)");
+      const onWaiting = vi.fn();
+      await expect(lockDataFolder(dataDir, { waitMs: 1_500, onWaiting })).rejects.toThrow(
+        `has ${join(dataDir, "chorus.sqlite")} open; close it and try again`,
+      );
+      expect(onWaiting).toHaveBeenCalledOnce();
+
+      const next = lockDataFolder(dataDir, { onWaiting: () => running?.close() });
+      await expect(next).resolves.toHaveProperty("problem");
+      (await next).release();
+    }, 20_000);
   });
 });
