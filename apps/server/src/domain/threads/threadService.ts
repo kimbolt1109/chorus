@@ -93,6 +93,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly earlyRest: EarlyRest;
   private readonly onThreadClosed?: (threadId: string) => void;
   private readonly leftovers: ThreadLeftovers;
+  private readonly logger: Logger;
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -106,6 +107,7 @@ export class ThreadService implements ThreadServicePort {
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
+    this.logger = logger;
     this.leftovers = new ThreadLeftovers({ ...deps, logger });
 
     this.sessions = new ThreadSessionManager({
@@ -565,6 +567,15 @@ export class ThreadService implements ThreadServicePort {
 
   closeThreadSession(threadId: string): Promise<void> {
     return this.sessions.closeSession(threadId);
+  }
+
+  /** Ends the sessions of chats that went with their project; the caller does not wait for it. */
+  closeRemovedThreads(threadIds: readonly string[]): void {
+    for (const threadId of threadIds) {
+      this.sessions.deleteThreadRuntime(threadId).catch((error: unknown) => {
+        this.logger.warn("could not end the session of a removed chat", { threadId, error });
+      });
+    }
   }
 
   restThreadSession(threadId: string): Promise<boolean> {

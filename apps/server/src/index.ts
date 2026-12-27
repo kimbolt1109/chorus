@@ -517,15 +517,13 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
       const threadsInProject = store
         .listThreads({ projectId: params.projectId, includeArchived: true })
         .filter((thread) => !thread.scratch);
-      const deleteTheirAttachments = attachmentUses.beforeDelete(
-        threadsInProject.map((thread) => thread.id),
-      );
+      const threadIds = threadsInProject.map((thread) => thread.id);
+      const deleteTheirAttachments = attachmentUses.beforeDelete(threadIds);
       const result = projects.removeProject(params);
       deleteTheirAttachments();
+      threads.closeRemovedThreads(threadIds);
       terminals.closeByProject(params.projectId);
-      for (const thread of threadsInProject) {
-        terminals.closeByThread(thread.id);
-      }
+      for (const threadId of threadIds) terminals.closeByThread(threadId);
       return result;
     },
     listProjects: () => projects.listProjects(),
