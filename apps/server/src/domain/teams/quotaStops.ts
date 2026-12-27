@@ -39,6 +39,15 @@ export function sayOutOfQuota(
   persistence.postSystem(runId, `"${title}" stopped: its account ran out of quota (${reason}).`);
 }
 
+export interface CutOffTurn {
+  run: TeamRun;
+  task: TeamTask;
+  thread: Thread;
+  reason: string;
+  /** Looks after the folder before anybody else can go on in it. */
+  onCommitted?: () => Promise<void>;
+}
+
 /**
  * Takes a task back from a worker whose account ran out of quota. The work so far is committed, so
  * that whoever goes on finds it; `as` says what becomes of the task. The scheduler then gives it to
@@ -46,7 +55,7 @@ export function sayOutOfQuota(
  */
 export async function putDownForQuota(
   deps: QuotaStopDeps,
-  { run, task, thread, reason }: { run: TeamRun; task: TeamTask; thread: Thread; reason: string },
+  { run, task, thread, reason, onCommitted }: CutOffTurn,
   as: Partial<TeamTask>,
 ): Promise<void> {
   await deps.pool.restThread(thread.id);
@@ -61,6 +70,7 @@ export async function putDownForQuota(
       });
     });
   }
+  await onCommitted?.();
   sayOutOfQuota(deps.persistence, run.id, thread.title, reason);
   deps.persistence.updateTask(run.id, task.id, (current) => ({
     ...current,

@@ -22,12 +22,11 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
-import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
 import { lastWordsOf } from "./lastWords.js";
 import { GO_ON, OUT_OF_QUOTA, putDownForQuota } from "./quotaStops.js";
-import { keepLeftFiles, lostGitNotice, moveAside } from "./taskFolders.js";
+import { StageFolder, type StageWorktree } from "./stageFolder.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
@@ -64,7 +63,6 @@ export interface TeamPipelineRunnerDeps {
 }
 
 type StartPipelineStageAction = Extract<TeamAction, { type: "start_pipeline_stage" }>;
-type StageWorktree = { path: string; branch: string; baseRef: string };
 
 /**
  * Runs a `pipeline` task one stage at a time in a single shared worktree: every stage commits
@@ -74,10 +72,12 @@ type StageWorktree = { path: string; branch: string; baseRef: string };
 export class TeamPipelineRunner {
   private readonly handoffs: HandoffRecorderPort;
   private readonly lessons: LessonGuidePort;
+  private readonly folder: StageFolder;
 
   constructor(private readonly deps: TeamPipelineRunnerDeps) {
     this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
     this.handoffs = deps.handoffs ?? NOOP_HANDOFF_RECORDER;
+    this.folder = new StageFolder(deps);
   }
 
   dispatchPipelineStage(
@@ -153,13 +153,14 @@ export class TeamPipelineRunner {
       const cutOff = isOwn ? reopenCutOff(this.deps, run, task) : null;
       const { worktree, created } =
         cutOff === null
-          ? await this.resolveWorktree(run, project, task)
+          ? await this.folder.resolve(run, project, task)
           : { worktree: cutOff.worktree, created: false };
       if (signal.aborted) {
         if (created) await this.deps.pool.removeWorktreeSafely(project.path, worktree.path);
         return;
       }
       scope = { cwd: worktree.path, ref: worktree.baseRef };
+      const startedAt = await this.deps.git.headCommit(worktree.path);
       // Persist the shared branch and worktree before opening the stage thread so recovery and
       // cleanup always know where stage commits live even if thread creation fails.
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
@@ -247,7 +248,13 @@ export class TeamPipelineRunner {
         const prior = priorAttemptOf(left, lastWordsOf(this.deps.store, left));
         await putDownForQuota(
           this.deps,
-          { run, task, thread, reason: outcome.reason },
+          {
+            run,
+            task,
+            thread,
+            reason: outcome.reason,
+            onCommitted: () => this.folder.putOnBranch(worktree, startedAt),
+          },
           {
             status: "ready",
             cutOffThreadId: thread.id,
@@ -279,6 +286,7 @@ export class TeamPipelineRunner {
         worktree.path,
         `team(${run.id}): ${task.planned.id} stage ${stage.id}`,
       );
+      await this.folder.putOnBranch(worktree, startedAt);
       await authored();
       if (signal.aborted) {
         await this.deps.pool.closeThread(opened.thread.id);
@@ -338,91 +346,6 @@ export class TeamPipelineRunner {
       }
     } finally {
       await completeWithChanges(handoff, this.deps.git, scope);
-    }
-  }
-
-  /**
-   * Reuses the stage worktree from the task's own progress (resetting dirty leftovers from an
-   * aborted attempt), reattaches it to the task branch when only the directory is gone, and
-   * otherwise creates both for the first stage. The reset is destructive, so it only runs on a
-   * directory git lists as a worktree of this project on the task branch; any other directory
-   * (even one inside some other work tree) is treated as missing and never touched.
-   */
-  private async resolveWorktree(
-    run: TeamRun,
-    project: Project,
-    task: TeamTask,
-  ): Promise<{ worktree: StageWorktree; created: boolean }> {
-    const baseRef = task.pipeline?.baseRef ?? run.baseRef ?? "HEAD";
-    const existingPath = task.pipeline?.worktreePath ?? null;
-    if (
-      existingPath !== null &&
-      task.branch !== null &&
-      (await this.deps.git.isRepository(existingPath)) &&
-      (await this.isTaskWorktree(project.path, existingPath, task.branch))
-    ) {
-      await this.clearLeftovers(run, task, existingPath);
-      return { worktree: { path: existingPath, branch: task.branch, baseRef }, created: false };
-    }
-    if (task.branch !== null) {
-      const { branches } = await this.deps.git.branches(project.path);
-      if (branches.includes(task.branch)) {
-        await this.freeBranch(run, project.path, task, task.branch);
-        const worktree = await this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "", {
-          existingBranch: task.branch,
-        });
-        return { worktree, created: true };
-      }
-    }
-    const worktree = await this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "");
-    return { worktree, created: true };
-  }
-
-  /** The stage starts from the last commit; what a cut-off or failed one left is kept in a copy. */
-  private async clearLeftovers(run: TeamRun, task: TeamTask, cwd: string): Promise<void> {
-    const { git, persistence } = this.deps;
-    const kept = await keepLeftFiles(git, cwd, `team/${run.id}/${task.id}`);
-    if (kept !== null) {
-      persistence.postSystem(
-        run.id,
-        `Task "${task.planned.id}": the stage starts again from the last commit; ${kept}`,
-      );
-    }
-    await git.resetWorktreeClean?.(cwd);
-  }
-
-  private async isTaskWorktree(
-    projectPath: string,
-    worktreePath: string,
-    branch: string,
-  ): Promise<boolean> {
-    const listed = await this.deps.git.listWorktrees(projectPath).catch(() => []);
-    const key = worktreePathKey(worktreePath);
-    return listed.some(
-      (info) =>
-        info.branch === branch && info.missing !== true && worktreePathKey(info.path) === key,
-    );
-  }
-
-  /** Git gives a branch to one folder only, so the task's old one goes, or else its record. */
-  private async freeBranch(
-    run: TeamRun,
-    projectPath: string,
-    task: TeamTask,
-    branch: string,
-  ): Promise<void> {
-    const { git, pool, persistence } = this.deps;
-    const recorded = task.pipeline?.worktreePath ?? null;
-    const ownKey = recorded === null ? null : worktreePathKey(recorded);
-    for (const info of await git.listWorktrees(projectPath).catch(() => [])) {
-      const isOwn = worktreePathKey(info.path) === ownKey;
-      if (isOwn && info.missing === true) {
-        const kept = await moveAside(info.path);
-        if (kept !== null) persistence.postSystem(run.id, lostGitNotice(task, kept));
-        await git.removeWorktree(projectPath, info.path);
-      } else if (isOwn || (info.branch === branch && !(await git.isRepository(info.path)))) {
-        await pool.removeWorktreeSafely(projectPath, info.path);
-      }
     }
   }
 
