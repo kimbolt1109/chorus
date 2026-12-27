@@ -270,22 +270,25 @@ describe("the light switch", () => {
     expect(message().value).toBe("");
   });
 
-  it("takes the notice away with the message it was about, and leaves other notices", async () => {
+  it("takes the notice away with the message it was about", async () => {
     const rig = mount(onClaude);
     await userEvent.click(lightSwitch()!);
     rig.respondLast({ ...onClaude, light: true });
-    await type("hello{Enter}");
+    await type("hi{Enter}");
     expect(screen.getByText(/^Light from the next message/)).toBeTruthy();
     await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
     rig.respondLast({ runId: "run-1" });
     await waitFor(() => expect(screen.queryByText(/^Light from the next message/)).toBeNull());
+  });
 
+  it("leaves a notice about something else in place", async () => {
+    const rig = mount(onClaude);
     await type("/usage-limits{Enter}");
     const limits = document.querySelector(".composer__notice")?.textContent;
     expect(limits).toBeTruthy();
-    await type("hello again{Enter}");
-    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(2));
-    await act(async () => rig.respondLast({ runId: "run-2" }));
+    await type("hi{Enter}");
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
+    await act(async () => rig.respondLast({ runId: "run-1" }));
     expect(document.querySelector(".composer__notice")?.textContent).toBe(limits);
   });
 
@@ -293,7 +296,7 @@ describe("the light switch", () => {
     const rig = mount(onClaude);
     await userEvent.click(lightSwitch()!);
     rig.respondLast({ ...onClaude, light: true });
-    await type("hello{Enter}");
+    await type("hi{Enter}");
     await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
     await act(async () => {
       rig.socket().receive({
