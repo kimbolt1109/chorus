@@ -41,6 +41,7 @@ import {
   removeWorktree,
   setAsideCleanWorktree,
 } from "./gitWorktrees.js";
+import { withWorktreeTurns } from "./worktreeTurns.js";
 
 export interface GitWorkspaceDeps extends ToolRunnerSetDeps {
   /** Holds the worktrees Uriel makes. Without it, what git cannot delete of a worktree stays. */
@@ -50,6 +51,7 @@ export interface GitWorkspaceDeps extends ToolRunnerSetDeps {
 export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
   const { git, gh } = createToolRunners(deps);
   const github = createGithubCli({ git, gh });
+  const worktrees = withWorktreeTurns(git);
   const deleted =
     deps.worktreesDir === undefined
       ? undefined
@@ -76,19 +78,20 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     listCommits: (cwd, limit) => listCommits(git, cwd, limit),
     baseBranchRef: (cwd) => baseBranchRef(git, cwd),
     diffStat: (cwd, from, to) => diffTreeStat(git, cwd, from, to),
-    createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
+    createWorktree: (repoCwd, options) => createWorktree(worktrees, repoCwd, options),
     setAsideCleanWorktree: (repoCwd, path, aside) =>
-      setAsideCleanWorktree(git, repoCwd, path, aside),
-    removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path, deleted),
-    lockWorktree: (repoCwd, path, reason) => lockWorktree(git, repoCwd, path, reason),
-    listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),
+      setAsideCleanWorktree(worktrees, repoCwd, path, aside),
+    removeWorktree: (repoCwd, path) => removeWorktree(worktrees, repoCwd, path, deleted),
+    lockWorktree: (repoCwd, path, reason) => lockWorktree(worktrees, repoCwd, path, reason),
+    listWorktrees: (repoCwd) => listWorktrees(worktrees, repoCwd),
     commitAll: (cwd, message) => commitAll(git, cwd, message),
     merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),
     abortMerge: (cwd) => abortMerge(git, cwd),
     unfinishedOperation: (cwd) => unfinishedOperation(git, cwd),
     resetWorktreeClean: (cwd, to) => resetWorktreeClean(git, cwd, to),
     branches: (cwd) => listBranches(git, cwd),
-    deleteMergedBranches: (cwd, branches, into) => deleteMergedBranches(git, cwd, branches, into),
+    deleteMergedBranches: (cwd, branches, into) =>
+      deleteMergedBranches(worktrees, cwd, branches, into),
     push: (cwd) => pushCurrentBranch(git, cwd),
     canOpenPullRequest: (cwd) => github.canOpenPullRequest(cwd),
     openPullRequest: (cwd, options) => github.openPullRequest(cwd, options),

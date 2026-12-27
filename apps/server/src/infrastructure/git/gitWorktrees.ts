@@ -12,6 +12,8 @@ import { GitError } from "@/infrastructure/git-core/gitError.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { parseWorktreeList } from "@/infrastructure/git-parsing/worktreeParser.js";
 
+import { isRecorded } from "./worktreeTurns.js";
+
 const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
 const HELD_OPEN = /failed to move .*(permission denied|resource busy)/is;
 /** A program that is just closing, such as the agent's, lets go within this time. */
@@ -123,15 +125,41 @@ export async function removeWorktree(
 ): Promise<void> {
   const target = resolve(repoCwd, path);
   const own = deleted?.owns(target) === true ? deleted : undefined;
+  const aside = own === undefined ? null : await takeFiles(git, repoCwd, target, own.freePath());
   try {
     await git.run(["worktree", "remove", "--force", "--", target], { cwd: repoCwd });
   } catch (error) {
+    if (aside !== null) await rename(aside, target);
     if (!(error instanceof GitError)) throw error;
     if (NOT_A_WORKTREE.test(error.stderr)) return;
     // Git forgets a worktree also when it could not delete all of it, but not when it refused to.
     if (own === undefined || (await isListed(git, repoCwd, target))) throw error;
   }
+  if (aside !== null) void own?.deleteFiles(aside);
   await own?.takeRemains(target);
+}
+
+/**
+ * Moves the files of a worktree that git is about to remove to `aside`, so that git has only its
+ * record to delete: with installed dependencies the files take it minutes, in which no other
+ * worktree of the repository could be made. Null when they stay: a program has one open, or git
+ * would refuse to remove the folder.
+ */
+async function takeFiles(
+  git: ToolRunner,
+  repoCwd: string,
+  path: string,
+  aside: string,
+): Promise<string | null> {
+  const key = worktreePathKey(path);
+  const listed = await listWorktrees(git, repoCwd);
+  const entry = listed.find((worktree) => worktreePathKey(worktree.path) === key);
+  if (entry === undefined || entry.locked === true || !(await isRecorded(path))) return null;
+  await mkdir(dirname(aside), { recursive: true });
+  return rename(path, aside).then(
+    () => aside,
+    () => null,
+  );
 }
 
 async function isListed(git: ToolRunner, repoCwd: string, path: string): Promise<boolean> {

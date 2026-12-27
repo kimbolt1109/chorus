@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { ValidationError } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DeletedWorktrees } from "@/domain/threads/deletedWorktrees.js";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 
 import {
@@ -303,6 +304,40 @@ describe("worktrees", () => {
         await vi.waitFor(() => expect(existsSync(path)).toBe(false), { timeout: 20_000 });
       },
     );
+  });
+
+  it("does not wait until the files of a removed worktree are deleted, as making one would", async () => {
+    const repo = createRepo();
+    const worktreesDir = createTempDir("chorus worktrees ");
+    const path = join(worktreesDir, "large");
+    await git.createWorktree(repo.dir, { path, branch: "large", baseRef: "main" });
+    repoAt(path).write("node_modules/big/index.js", "1\n");
+    const deleting = vi.spyOn(DeletedWorktrees.prototype, "deleteFiles").mockResolvedValue();
+
+    try {
+      await createWorkspaceForTests({ worktreesDir }).removeWorktree(repo.dir, path);
+
+      expect(existsSync(path)).toBe(false);
+      expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
+      expect(deleting).toHaveBeenCalledTimes(1);
+      expect(repoAt(deleting.mock.calls[0]![0]).exists("node_modules/big/index.js")).toBe(true);
+    } finally {
+      deleting.mockRestore();
+    }
+  });
+
+  it("leaves the files of a worktree that has lost its .git file, as git does", async () => {
+    const repo = createRepo();
+    const worktreesDir = createTempDir("chorus worktrees ");
+    const path = join(worktreesDir, "lost");
+    await git.createWorktree(repo.dir, { path, branch: "lost", baseRef: "main" });
+    repoAt(path).write("draft.txt", "not committed\n");
+    rmSync(join(path, ".git"));
+
+    const removal = createWorkspaceForTests({ worktreesDir }).removeWorktree(repo.dir, path);
+
+    await expect(removal).rejects.toBeInstanceOf(GitError);
+    expect(repoAt(path).read("draft.txt")).toBe("not committed\n");
   });
 
   it("does not fail when asked to remove a path that is not a worktree", async () => {
