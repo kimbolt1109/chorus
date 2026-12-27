@@ -214,6 +214,7 @@ export function watch(session: ProviderSession) {
   void done.catch(() => undefined);
   return {
     done,
+    seen: () => events,
     until: <T extends AdapterEvent["type"]>(type: T, count = 1) =>
       vi.waitFor(
         () => {

@@ -21,6 +21,7 @@ import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./co
 import { codexFailure } from "./codexFailure.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
 import { CodexProcess } from "./codexProcess.js";
+import { CodexSubagents } from "./codexSubagents.js";
 import { CodexTerminals, stillRunningNotice } from "./codexTerminals.js";
 import { CodexTurn, type TerminalStatus } from "./codexTurn.js";
 
@@ -39,6 +40,7 @@ export class CodexSession implements ProviderSession {
   private readonly output: CodexEvents;
   private readonly appServer: CodexProcess;
   private readonly terminals: CodexTerminals;
+  private readonly subagents: CodexSubagents;
   private readonly background: CodexBackground;
   private active?: CodexTurn;
   private model: Required<ModelSelection>;
@@ -68,16 +70,24 @@ export class CodexSession implements ProviderSession {
       },
     });
     // Not a `runtimeRequest`: a Codex that knows no terminals must keep its session.
+    const ask = (method: string, params: Record<string, unknown>) =>
+      this.appServer.peer.request(method, params, { timeoutMs: TERMINALS_TIMEOUT_MS });
     this.terminals = new CodexTerminals(
       (method, params) =>
-        this.appServer.peer.request(
-          `thread/backgroundTerminals/${method}`,
-          { threadId: this.output.threadId, ...params },
-          { timeoutMs: TERMINALS_TIMEOUT_MS },
-        ),
+        ask(`thread/backgroundTerminals/${method}`, { threadId: this.output.threadId, ...params }),
       timeouts.commandEndTimeoutMs,
     );
-    this.background = new CodexBackground((event) => this.output.emit(event), this.terminals);
+    this.subagents = new CodexSubagents({
+      threadId: () => this.output.threadId,
+      ask,
+      onChange: () => this.background.count(),
+      endTimeoutMs: timeouts.commandEndTimeoutMs,
+    });
+    this.background = new CodexBackground(
+      (event) => this.output.emit(event),
+      this.terminals,
+      this.subagents,
+    );
     void this.appServer.disconnected.then((failure) => this.disconnect(failure));
   }
 
@@ -225,17 +235,23 @@ export class CodexSession implements ProviderSession {
   }
 
   /**
-   * Codex goes on with a command whose turn was interrupted, so its program is ended here. The turn
-   * stays active until that is known: files may be restored as soon as it is over.
+   * Codex goes on with a command whose turn was interrupted, and with its subagents, so both are
+   * ended here. The turn stays active until that is known: files may be restored once it is over.
    */
   private async finishStopped(turn: CodexTurn, failure?: Failure): Promise<void> {
     if (this.active !== turn || turn.finalizing || turn.stopping) return;
     turn.stopping = true;
     turn.interrupted ??= Promise.resolve();
     turn.cancelRequests();
-    const left = await this.terminals.stop(turn.items);
+    const rootTurnId = turn.id ?? "";
+    const [left] = await Promise.all([
+      this.terminals.stop(turn.items),
+      this.subagents.stop(rootTurnId),
+    ]);
     if (this.active !== turn) return;
-    if (left.length > 0) turn.notice(stillRunningNotice(left));
+    const { agents, commands } = this.subagents.workOf(rootTurnId);
+    if (left.length + commands.length + agents > 0)
+      turn.notice(stillRunningNotice([...left, ...commands], agents));
     if (failure !== undefined) await this.finishFailed(turn, failure);
     else if (left.length === 0) this.finish(turn, "interrupted", true);
     else await this.finishWorked(turn, "interrupted");
@@ -263,8 +279,9 @@ export class CodexSession implements ProviderSession {
 
   private notify(method: string, params: unknown): void {
     if (this.dead || this.closing !== undefined) return;
-    if (this.background.receive(method, params)) return;
     const turn = this.active;
+    if (this.subagents.receive(method, params, turn?.id)) return;
+    if (this.background.receive(method, params)) return;
     // Codex can send turn notifications before answering turn/start.
     if (
       turn !== undefined &&
@@ -341,6 +358,8 @@ export class CodexSession implements ProviderSession {
     }
     this.output.start(turn);
     turn.settle(status, background);
+    this.subagents.leave(turn.id);
+    this.background.count();
     this.output.emit({
       type: "turn.terminal",
       status,

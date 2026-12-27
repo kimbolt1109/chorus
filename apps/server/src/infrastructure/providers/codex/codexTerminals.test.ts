@@ -67,4 +67,13 @@ describe("stillRunningNotice", () => {
     );
     expect(stillRunningNotice(["x".repeat(200)])).toContain(`: ${"x".repeat(79)}…. Check it`);
   });
+
+  it("names subagents that may go on", () => {
+    expect(stillRunningNotice([], 1)).toBe(
+      "A stopped subagent may still be working. Check it before you restore files.",
+    );
+    expect(stillRunningNotice(["a"], 2)).toBe(
+      "A stopped command may still be running: a. Stopped subagents may still be working. Check them before you restore files.",
+    );
+  });
 });

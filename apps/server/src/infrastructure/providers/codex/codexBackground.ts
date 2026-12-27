@@ -2,6 +2,7 @@ import { ProviderError, type AdapterEvent } from "@chorus/core";
 import { z } from "zod";
 
 import type { CodexItems } from "./codexItems.js";
+import type { CodexSubagents } from "./codexSubagents.js";
 import { stillRunningNotice, type CodexTerminals } from "./codexTerminals.js";
 
 const itemFrame = z.object({
@@ -9,15 +10,17 @@ const itemFrame = z.object({
   item: z.object({ id: z.string() }).optional(),
 });
 
-/** The programs that go on after the turn that started them, such as a dev server. */
+/** What goes on after the turn that started it: programs such as a dev server, and subagents. */
 export class CodexBackground {
   /** The items of the turn that started it, by the item of its command. */
   private readonly held = new Map<string, CodexItems>();
-  private counted = 0;
+  private pending = 0;
+  private agents = 0;
 
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
     private readonly terminals: CodexTerminals,
+    private readonly subagents: CodexSubagents,
   ) {}
 
   /**
@@ -51,7 +54,19 @@ export class CodexBackground {
 
   /** Ends all of them. Throws when one may still be running, and goes on counting it. */
   async stop(): Promise<void> {
-    if (this.held.size === 0) return;
+    const [refusal] = await Promise.all([this.stopHeld(), this.subagents.stopBackground()]);
+    const { agents, commands } = this.subagents.background();
+    const left = [...[...this.held].map(([id, items]) => items.commandOf(id)), ...commands];
+    if (left.length === 0 && agents === 0) return;
+    throw new ProviderError(
+      { class: "provider_error", message: stillRunningNotice(left, agents), retryable: true },
+      { cause: refusal },
+    );
+  }
+
+  /** Resolves with what Codex said when it refused. */
+  private async stopHeld(): Promise<unknown> {
+    if (this.held.size === 0) return undefined;
     const turns = new Set(this.held.values());
     for (const items of turns) items.expectStop(true);
     let refusal: unknown;
@@ -60,26 +75,24 @@ export class CodexBackground {
     } catch (error) {
       refusal = error;
     }
-    if (this.held.size === 0) return;
     for (const items of turns) items.expectStop(false);
-    const commands = [...this.held].map(([id, items]) => items.commandOf(id));
-    throw new ProviderError(
-      { class: "provider_error", message: stillRunningNotice(commands), retryable: true },
-      { cause: refusal },
-    );
+    return refusal;
   }
 
   /** The app-server is gone, and its programs with it. */
   end(): void {
     for (const [id, items] of this.held) items.interrupt(id);
     this.held.clear();
+    this.subagents.end();
     this.count();
   }
 
-  private count(): void {
-    if (this.held.size === this.counted) return;
-    this.counted = this.held.size;
-    // They are no agents: nobody waits for what they have to say.
-    this.emit({ type: "background.updated", pendingCount: this.counted, agentCount: 0 });
+  /** Tells how much goes on, when that has changed. Nobody waits for what a program has to say. */
+  count(): void {
+    const { agents, pending } = this.subagents.background();
+    if (this.held.size + pending === this.pending && agents === this.agents) return;
+    this.pending = this.held.size + pending;
+    this.agents = agents;
+    this.emit({ type: "background.updated", pendingCount: this.pending, agentCount: agents });
   }
 }
