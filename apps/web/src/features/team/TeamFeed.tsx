@@ -2,6 +2,8 @@ import type { TeamMessage, TeamRun, TeamTask } from "@chorus/core";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { useShortcut } from "@/features/palette/useShortcut";
+import { usePreferences } from "@/features/sync/usePreferences";
+import { isSendKey } from "@/lib/keyboard";
 import { Button } from "@/ui/controls/Button";
 import { Icon } from "@/ui/icons/Icon";
 
@@ -111,6 +113,7 @@ export function TeamFeed({
     }
   }
 
+  const { preferences } = usePreferences();
   const canPost = run.status !== "completed" && run.status !== "cancelled";
   const isOver = !canPost || run.status === "failed";
 
@@ -163,7 +166,7 @@ export function TeamFeed({
               onChange={(event) => draft.setText(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (isSendKey(event, preferences.sendKey)) {
                   event.preventDefault();
                   void submit(event);
                 }

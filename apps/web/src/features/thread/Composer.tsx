@@ -28,7 +28,7 @@ import { usePreferences } from "@/features/sync/usePreferences";
 import { useRpc } from "@/features/sync/useRpc";
 import { useShell } from "@/features/sync/useShell";
 import { SendLaterButton } from "@/features/timers/SendLaterButton";
-import { platformModifier } from "@/lib/keyboard";
+import { isSendKey } from "@/lib/keyboard";
 import { describeFailure } from "@/lib/rpc/requestFailure";
 import { Button } from "@/ui/controls/Button";
 import { IconButton } from "@/ui/controls/IconButton";
@@ -524,17 +524,7 @@ export function Composer({
       }
     }
 
-    const modPressed = platformModifier() === "Meta" ? event.metaKey : event.ctrlKey;
-    const isSendTrigger =
-      sendKey === "mod-enter"
-        ? event.key === "Enter" && modPressed
-        : event.key === "Enter" &&
-          !event.shiftKey &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey;
-
-    if (isSendTrigger) {
+    if (isSendKey(event, sendKey)) {
       event.preventDefault();
       void send();
     } else if (event.key === "Escape" && stoppable) {
