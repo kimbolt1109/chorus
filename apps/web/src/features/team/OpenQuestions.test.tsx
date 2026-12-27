@@ -1,4 +1,4 @@
-import type { TeamRun, TeamTask } from "@chorus/core";
+import { openQuestionsSection, type TeamRun, type TeamTask } from "@chorus/core";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -91,10 +91,10 @@ describe("a worker's open questions", () => {
     );
   }
 
-  function openFinalGate(tasks: TeamTask[], feedback: string[] = []) {
+  function openFinalGate(tasks: TeamTask[], feedback: string[] = [], summary = run.summary) {
     render(
       <FinalGate
-        run={{ ...run, feedback }}
+        run={{ ...run, feedback, summary }}
         tasks={tasks}
         providers={[]}
         busy={false}
@@ -129,6 +129,14 @@ describe("a worker's open questions", () => {
     // Skipped and cancelled work is not in the branch, so its questions no longer matter.
     expect(within(section).queryByText("Which names?")).toBeNull();
     expect(within(section).queryByText("How many parts?")).toBeNull();
+  });
+
+  it("are not listed a second time in the summary above them", () => {
+    const tasks = [makeTask("t1", "Strip the marks", [QUESTION])];
+    openFinalGate(tasks, [], `All merged.\n\n${openQuestionsSection(tasks)}`);
+    expect(screen.getByText("All merged.")).toBeTruthy();
+    expect(screen.getAllByText("Questions the agents left open")).toHaveLength(1);
+    expect(screen.getAllByText(new RegExp(QUESTION.slice(0, 12)))).toHaveLength(1);
   });
 
   it("are not called unanswered once the owner has sent feedback", () => {

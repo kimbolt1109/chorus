@@ -1,5 +1,6 @@
 import type { TeamTask } from "./teamModel.js";
 
+const HEADING = "## Questions the agents left open";
 const SHOWN_PER_TASK = 5;
 const QUESTION_CHARS = 600;
 
@@ -30,5 +31,13 @@ export function openQuestionsSection(tasks: readonly TeamTask[]): string {
     const rest = questions.length - shown.length;
     return rest > 0 ? [...shown, `- ${title}: ${rest} more, in its thread`] : shown;
   });
-  return lines.length === 0 ? "" : `## Questions the agents left open\n${lines.join("\n")}`;
+  return lines.length === 0 ? "" : `${HEADING}\n${lines.join("\n")}`;
+}
+
+/** A run's summary without that section, for a view that lists the questions itself. */
+export function withoutOpenQuestions(summary: string): string {
+  const start = summary.lastIndexOf(`\n${HEADING}\n`);
+  if (start === -1) return summary;
+  const next = summary.indexOf("\n## ", start + 1);
+  return `${summary.slice(0, start).trimEnd()}${next === -1 ? "" : `\n${summary.slice(next)}`}`;
 }
