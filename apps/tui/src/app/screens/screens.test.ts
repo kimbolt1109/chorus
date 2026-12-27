@@ -737,6 +737,7 @@ describe("settings screen", () => {
           ...(params as object),
         }),
       },
+      state: { screen: "settings" },
     });
     const screen = createSettingsScreen(fake.host);
     await screen.enter();
@@ -745,6 +746,8 @@ describe("settings screen", () => {
     expect(form?.fields.map((field) => field.choices)).toEqual([["Can edit", "View only"]]);
     expect(fake.calls.map((call) => call.method)).not.toContain("devices.createPairingCode");
 
+    // The workbench closes the form before it hands over the answer.
+    fake.patch({ modal: null });
     await screen.submit?.(form?.command ?? "", "", { access: "View only" });
     expect(fake.calls.at(-1)).toEqual({
       method: "devices.createPairingCode",
@@ -804,7 +807,10 @@ describe("files screen", () => {
         "files.read": () => ({ ...disk }),
         "files.write": write,
       },
-      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+      state: {
+        screen: "files",
+        thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+      },
     });
     const screen = createFilesScreen(fake.host);
     await screen.enter();

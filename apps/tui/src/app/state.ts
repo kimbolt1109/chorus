@@ -119,6 +119,8 @@ export type Modal =
   | { readonly kind: "switcher"; readonly index: number }
   | { readonly kind: "resume"; readonly query: TextInput; readonly index: number };
 
+export type Notice = Extract<Modal, { readonly kind: "notice" }>;
+
 export interface Toast {
   readonly kind: "info" | "success" | "danger";
   readonly text: string;

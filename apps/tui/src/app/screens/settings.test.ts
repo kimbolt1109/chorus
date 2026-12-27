@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CLAUDE, openWorkbench, type WorkbenchRig } from "@/app/workbench.fixtures.js";
+import { CLAUDE, heldAnswer, openWorkbench, type WorkbenchRig } from "@/app/workbench.fixtures.js";
 
 const ANSWERS: Record<string, unknown> = {
   "backends.list": { clis: [] },
@@ -116,5 +116,139 @@ describe("what a device may do", () => {
     expect(app.sent("devices.updatePermissions")).toEqual([]);
     expect(app.screen()).toContain("0 paired");
     expect(app.toastText()).toBe("Pixel is not paired any more.");
+  });
+});
+
+describe("what the server is asked for and shown in a dialog", () => {
+  const backend = {
+    id: "b1",
+    name: "Proxy",
+    baseUrl: "http://127.0.0.1:1",
+    modelName: "m",
+    hasAuthToken: true,
+    authTokenMasked: "sk-…9",
+  };
+  const cli = {
+    cli: "claude",
+    displayName: "Claude Code",
+    installed: true,
+    version: "1",
+    activeSummary: "sign-in",
+    auth: { loggedIn: true, accountLabel: null },
+    everywhere: { backendId: null },
+    externalOverride: null,
+    envConflicts: [],
+    configPath: "settings.json",
+    backends: [backend],
+  };
+  const diagnostics = {
+    uptimeSeconds: 60,
+    memoryRssBytes: 0,
+    memoryHeapUsedBytes: 0,
+    dbSizeBytes: 0,
+    dbReclaimableBytes: 0,
+    eventCount: 0,
+    usageRecordCount: 0,
+    activeChildren: [],
+    recentLogs: [{ t: "10:00", level: "info", msg: "Started" }],
+  };
+  const pairing = {
+    code: "K7Q-4XM",
+    expiresAt: "2026-12-27T10:05:00.000Z",
+    urls: ["http://192.168.1.20:4317/pair"],
+    permissions: { filesystemWrite: true },
+  };
+  const cases = [
+    {
+      name: "a token",
+      method: "backends.reveal",
+      answer: { authToken: "sk-secret-9" },
+      shown: "sk-secret-9",
+      ask: async (app: WorkbenchRig) => {
+        await goTo(app, "› Proxy");
+        void app.tap("v", { sequence: "v" });
+      },
+      later: "Token not shown: press v on Proxy in Settings again.",
+    },
+    {
+      name: "a pairing code",
+      method: "devices.createPairingCode",
+      answer: pairing,
+      shown: "K7Q-4XM",
+      ask: async (app: WorkbenchRig) => {
+        await app.type("n");
+        void app.tap("return");
+      },
+      later: "Pairing code not shown: press n in Settings for a new one.",
+    },
+    {
+      name: "the diagnostics",
+      method: "maintenance.diagnostics",
+      answer: diagnostics,
+      shown: "10:00 info Started",
+      ask: async (app: WorkbenchRig) => {
+        await goTo(app, "› Diagnostics");
+        void app.tap("return");
+      },
+      later: "Diagnostics are ready: press Enter on them in Settings again.",
+    },
+  ];
+
+  /** Asks for it; the server answers when `answer` is called. */
+  async function asked({ method, answer, ask }: (typeof cases)[number]) {
+    const held = heldAnswer<object>();
+    const app = await openSettings({
+      "backends.list": { clis: [cli] },
+      [method]: held.promise,
+    });
+    await ask(app);
+    await app.settle();
+    return {
+      app,
+      give: async () => {
+        held.give(answer);
+        await app.settle();
+      },
+    };
+  }
+
+  it.each(cases)("is shown at once when the owner waited for $name", async (item) => {
+    const { app, give } = await asked(item);
+    await give();
+    expect(app.workbench.state().modal).toMatchObject({ kind: "notice" });
+    expect(app.screen()).toContain(item.shown);
+    expect(app.toastText()).toBeUndefined();
+  });
+
+  it.each(cases)("does not come over the conversation: $name", async (item) => {
+    const { app, give } = await asked(item);
+    await app.press("escape");
+    await app.type("one moment");
+    await give();
+    expect(app.workbench.state()).toMatchObject({ modal: null, draft: { text: "one moment" } });
+    expect(app.screen()).not.toContain(item.shown);
+    expect(app.toastText()).toBe(item.later);
+  });
+
+  it.each(cases)("does not replace what the owner is writing: $name", async (item) => {
+    const { app, give } = await asked(item);
+    await app.press("escape");
+    await app.type("/files");
+    await app.press("return");
+    await app.type("/");
+    await app.type("notes");
+    await give();
+    expect(app.workbench.state().modal).toMatchObject({ kind: "prompt", value: { text: "notes" } });
+    expect(app.toastText()).toBe(item.later);
+  });
+
+  it("does not ask again for a token that is on the screen", async () => {
+    const [token] = cases;
+    const { app, give } = await asked(token!);
+    void app.tap("v", { sequence: "v" });
+    await app.settle();
+    await give();
+    expect(app.screen()).toContain(token!.shown);
+    expect(app.toastText()).toBeUndefined();
   });
 });

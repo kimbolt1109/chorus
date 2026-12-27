@@ -127,3 +127,78 @@ describe("the files of a second search", () => {
     }
   });
 });
+
+describe("an edit that is not saved", () => {
+  /** Files with notes.md edited; the server refuses it when `refuse` is called. */
+  async function edited() {
+    let refuse!: () => void;
+    const refused = new Promise((_resolve, reject) => {
+      refuse = () => reject(new Error("The file changed on disk"));
+    });
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "notes.md", kind: "file" }],
+        "files.read": () => ({ text: "old", truncated: false, binary: false }),
+        "files.write": () => refused,
+      },
+      state: {
+        screen: "files",
+        thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+      },
+    });
+    fake.host.editText = async () => "my words";
+    const screen = createFilesScreen(fake.host);
+    await screen.submit?.("search", "notes");
+    const editing = screen.key({ kind: "insert", text: "e" }, press("e"));
+    return {
+      fake,
+      screen,
+      fail: async () => {
+        refuse();
+        await editing;
+      },
+      noticeRows: () => {
+        const { modal } = fake.state();
+        return modal?.kind === "notice" ? modal.rows.join("\n") : null;
+      },
+    };
+  }
+
+  it("says at once where the text is", async () => {
+    const { fail, noticeRows } = await edited();
+    await fail();
+    expect(noticeRows()).toContain("notes.md was not saved. The file changed on disk");
+    expect(noticeRows()).toContain("C:/temp/kept/notes.md");
+  });
+
+  it("says so in Files when the owner is there again", async () => {
+    const { fake, screen, fail, noticeRows } = await edited();
+    screen.leave();
+    fake.patch({ screen: "teams" });
+    await fail();
+    expect(fake.state().modal).toBeNull();
+    expect(fake.keptEdits).toEqual([{ title: "notes.md", text: "my words" }]);
+    expect(fake.toasts.at(-1)).toEqual({
+      kind: "danger",
+      text: "Not saved, Files says where your text is: notes.md",
+    });
+
+    fake.patch({ screen: "files" });
+    await screen.enter();
+    expect(noticeRows()).toContain("C:/temp/kept/notes.md");
+    fake.patch({ modal: null });
+    await screen.enter();
+    expect(fake.state().modal).toBeNull();
+  });
+
+  it("does not replace what the owner is writing in Files", async () => {
+    const { fake, screen, fail, noticeRows } = await edited();
+    await screen.key({ kind: "insert", text: "/" }, press("/"));
+    await fail();
+    expect(fake.state().modal).toMatchObject({ kind: "prompt" });
+    expect(fake.toasts.at(-1)?.text).toContain("Files says where");
+    fake.patch({ modal: null });
+    await screen.key({ kind: "move", delta: 1 }, press("j"));
+    expect(noticeRows()).toContain("C:/temp/kept/notes.md");
+  });
+});

@@ -1,5 +1,6 @@
 import type { PullRequestDetail, PullRequestSummary } from "@chorus/core";
 
+import type { Notice } from "@/app/state.js";
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
@@ -23,6 +24,19 @@ export function createFilesScreen(host: ScreenHost): Screen {
   const cache = new Map<string, FileContent>();
   const pending = new Set<string>();
   let editing = false;
+  const dialogs = createDialogs(host, "files");
+  /** Where the text of a failed save is, until the owner has seen it. */
+  let unsaved: { readonly path: string; readonly notice: Notice } | null = null;
+
+  function tellUnsaved(): boolean {
+    if (unsaved === null) return false;
+    const isSeen = dialogs.tell(unsaved.notice, {
+      kind: "danger",
+      text: `Not saved, Files says where your text is: ${unsaved.path}`,
+    });
+    if (isSeen) unsaved = null;
+    return isSeen;
+  }
 
   function scope() {
     const thread = host.state().thread?.thread;
@@ -74,16 +88,10 @@ export function createFilesScreen(host: ScreenHost): Screen {
       host.toast("success", `Saved ${path}.`);
     } catch (error) {
       const kept = host.keepEdit(path, edited);
-      host.openModal({
-        kind: "notice",
-        title: "Not saved",
-        rows: [
-          `${path} was not saved. ${error instanceof Error ? error.message : String(error)}`,
-          "",
-          "Your text is in this file:",
-          kept,
-        ],
-      });
+      const reason = error instanceof Error ? error.message : String(error);
+      const rows = [`${path} was not saved. ${reason}`, "", "Your text is in this file:", kept];
+      unsaved = { path, notice: { kind: "notice", title: "Not saved", rows } };
+      tellUnsaved();
     }
     return "refresh";
   }
@@ -196,6 +204,13 @@ export function createFilesScreen(host: ScreenHost): Screen {
   const screen = createListScreen(host, spec);
   return {
     ...screen,
+    async enter() {
+      tellUnsaved();
+      await screen.enter();
+    },
+    async key(command, key) {
+      return tellUnsaved() || (await screen.key(command, key));
+    },
     async submit(command, value) {
       if (command !== "search") return;
       query = value;

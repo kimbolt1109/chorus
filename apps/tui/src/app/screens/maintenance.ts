@@ -104,15 +104,18 @@ export function createMaintenance(host: ScreenHost, dialogs: Dialogs): Maintenan
       if (rowId !== DIAGNOSTICS_ROW && rowId !== RECLAIM_ROW) return false;
       const measured = await measure();
       if (rowId === DIAGNOSTICS_ROW) {
-        host.openModal({
-          kind: "notice",
-          title: "Diagnostics",
-          rows: [
-            ...headline(measured),
-            "",
-            ...measured.recentLogs.slice(-8).map((log) => `${log.t} ${log.level} ${log.msg}`),
-          ],
-        });
+        const rows = [
+          ...headline(measured),
+          "",
+          ...measured.recentLogs.slice(-8).map((log) => `${log.t} ${log.level} ${log.msg}`),
+        ];
+        dialogs.tell(
+          { kind: "notice", title: "Diagnostics", rows },
+          {
+            kind: "info",
+            text: "Diagnostics are ready: press Enter on them in Settings again.",
+          },
+        );
       }
       return true;
     },

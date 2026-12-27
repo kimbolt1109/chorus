@@ -39,6 +39,10 @@ function backendRows(backends: readonly BackendCliOverview[]): PanelRow[] {
   return rows;
 }
 
+function findBackend(data: SettingsData, rowId: string | null) {
+  return data.backends.flatMap((cli) => cli.backends).find(({ id }) => rowId === `backend:${id}`);
+}
+
 function detail(data: SettingsData, rowId: string | null): string[] {
   if (rowId === null) {
     return [
@@ -289,9 +293,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         key: "x",
         label: "Remove the provider or backend",
         async run(screenHost, data, rowId) {
-          const backend = data.backends
-            .flatMap((cli) => cli.backends)
-            .find(({ id }) => rowId === `backend:${id}`);
+          const backend = findBackend(data, rowId);
           if (backend !== undefined) {
             dialogs.confirm({
               title: "Remove this backend?",
@@ -367,11 +369,14 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         key: "v",
         label: "Reveal token or revoke the device",
         async run(screenHost, data, rowId) {
-          if (rowId?.startsWith("backend:")) {
-            const result = await screenHost.client.request("backends.reveal", {
-              id: rowId.slice(8),
-            });
-            screenHost.openModal({ kind: "notice", title: "Auth token", rows: [result.authToken] });
+          const backend = findBackend(data, rowId);
+          if (backend !== undefined) {
+            const { id, name } = backend;
+            const { authToken } = await screenHost.client.request("backends.reveal", { id });
+            dialogs.tell(
+              { kind: "notice", title: `Auth token of ${name}`, rows: [authToken] },
+              { kind: "info", text: `Token not shown: press v on ${name} in Settings again.` },
+            );
             return;
           }
           if (rowId?.startsWith("d:")) {
@@ -409,7 +414,10 @@ export function createSettingsScreen(host: ScreenHost): Screen {
               const code = await screenHost.client.request("devices.createPairingCode", {
                 permissions: { filesystemWrite: mayEdit(values) },
               });
-              screenHost.openModal(pairingNotice(code));
+              dialogs.tell(pairingNotice(code), {
+                kind: "info",
+                text: "Pairing code not shown: press n in Settings for a new one.",
+              });
             },
           });
         },

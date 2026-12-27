@@ -1,6 +1,6 @@
 import { looksLikeTailscaleHost, type RpcResult } from "@chorus/core";
 
-import type { FormFieldSpec, Modal } from "@/app/state.js";
+import type { FormFieldSpec, Notice } from "@/app/state.js";
 
 const CAN_EDIT = "Can edit";
 const VIEW_ONLY = "View only";
@@ -48,7 +48,7 @@ function linkNote(url: string, canEdit: boolean): string | null {
 }
 
 /** The code to enter on the phone, what it allows, and how safe each address is. */
-export function pairingNotice(code: RpcResult<"devices.createPairingCode">): Modal {
+export function pairingNotice(code: RpcResult<"devices.createPairingCode">): Notice {
   const canEdit = code.permissions.filesystemWrite;
   const links = code.urls.map((url) => ({ url, note: linkNote(url, canEdit) }));
   return {
