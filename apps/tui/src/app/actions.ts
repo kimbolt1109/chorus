@@ -124,9 +124,10 @@ function isCommandRunning(item: TurnItem): boolean {
 
 /** What grows while it runs: the server saves only some of its snapshots and streams the rest. */
 function hasLiveOutput(item: TurnItem): boolean {
-  if (isCommandRunning(item)) return true;
-  const isProse = item.type === "reasoning" || item.type === "assistant_message";
-  return isProse && item.streaming && item.status === "running";
+  if (item.status !== "running") return false;
+  // The server opens a command's stream when it runs: a subscription before that ends at once.
+  if (item.type === "command") return true;
+  return (item.type === "reasoning" || item.type === "assistant_message") && item.streaming;
 }
 
 /** Uploads a local file through the client; separated so tests can inject a fake. */
