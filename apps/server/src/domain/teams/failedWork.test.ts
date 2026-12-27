@@ -5,7 +5,7 @@ import type { Store } from "@/domain/persistence/store.js";
 import { getLogger } from "@/lib/logger.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
 
-import { canResumeReview, keepFailedWork } from "./failedWork.js";
+import { canMergeAgain, canResumeReview, keepFailedWork } from "./failedWork.js";
 
 const WORKTREE = { path: "/wt/alpha", branch: "chorus/task/alpha", baseRef: "base" };
 
@@ -150,6 +150,17 @@ describe("keepFailedWork", () => {
     expect(skipped.prior.branch).toBeUndefined();
     expect(plain.commitAll).not.toHaveBeenCalled();
     expect(edited.commitAll).not.toHaveBeenCalled();
+  });
+});
+
+describe("canMergeAgain", () => {
+  it("is true only for finished work whose merge was cut short, and without a note", () => {
+    const cut = failedTask({ mergeGap: true });
+
+    expect(canMergeAgain(cut, "")).toBe(true);
+    expect(canMergeAgain(cut, "Use tabs")).toBe(false);
+    expect(canMergeAgain({ ...cut, branch: null }, "")).toBe(false);
+    expect(canMergeAgain(failedTask({ unmergeable: true }), "")).toBe(false);
   });
 });
 

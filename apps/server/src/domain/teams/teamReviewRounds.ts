@@ -104,6 +104,7 @@ export class TeamReviewRounds {
       reviewPanel: { round: action.round, seats: [] },
       ...restartsAtRound(current, action.round),
       escalation: null,
+      mergeGap: undefined,
     }));
     const round: OpenRound = {
       run,
@@ -422,8 +423,8 @@ export class TeamReviewRounds {
       ...current,
       reviewPanel: undefined,
     }));
-    const code = round.isOutOfQuota ? "no_quota" : undefined;
-    this.deps.pool.escalateTask(run.id, task.id, reason, code);
+    const escalationCode = round.isOutOfQuota ? "no_quota" : undefined;
+    this.deps.pool.escalateTask(run.id, task.id, reason, { escalationCode });
   }
 
   private end(round: OpenRound): void {

@@ -50,7 +50,15 @@ export interface MergedTask {
   held?: string;
 }
 
-export type MergeTaskOutcome = MergedTask | { ok: false; reason: string; conflicts: string[] };
+export interface UnmergedTask {
+  ok: false;
+  reason: string;
+  conflicts: string[];
+  /** A resolver finished its turn and the conflict is still there. */
+  isUnresolved?: true;
+}
+
+export type MergeTaskOutcome = MergedTask | UnmergedTask;
 
 type FinishAction = "merge" | "pull_request" | "keep_branch";
 
@@ -336,7 +344,7 @@ export class TeamIntegration {
     );
     const beforeSnapshots = await snapshotConflictedFiles(worktreePath, conflicts);
     // A resolve that fails takes its change with it, and then the merge.
-    const giveUp = async (reason: string, left: string[]): Promise<MergeTaskOutcome> => {
+    const giveUp = async (reason: string, left: string[]): Promise<UnmergedTask> => {
       try {
         await this.turns.discard(run, project.path);
       } finally {
@@ -356,6 +364,8 @@ export class TeamIntegration {
         worktreePath,
         from: beforeResolve,
         prefs: [
+          // The owner may have picked another account since the last try.
+          ...(task.mergeGap === true && task.assignee !== null ? [task.assignee] : []),
           ...workerPreferences(run.options.routing, task.planned),
           ...run.options.routing.hard,
           ...(task.assignee ? [task.assignee] : []),
@@ -394,7 +404,7 @@ export class TeamIntegration {
       );
       if (remaining.length > 0) {
         const reason = `Merge conflicts remained unresolved in: ${remaining.join(", ")}`;
-        return await giveUp(reason, remaining);
+        return { ...(await giveUp(reason, remaining)), isUnresolved: true };
       }
       const held = await this.holdTestChanges({
         run,
@@ -414,7 +424,8 @@ export class TeamIntegration {
         task.reviewedCommit ?? input.taskBranch,
       ]);
       if (commit === null) {
-        return await giveUp("The conflict resolver did not merge the task into the run", conflicts);
+        const reason = "The conflict resolver did not merge the task into the run";
+        return { ...(await giveUp(reason, conflicts)), isUnresolved: true };
       }
       this.turns.keep(run.id);
       if (held === null) return { ok: true, commit };

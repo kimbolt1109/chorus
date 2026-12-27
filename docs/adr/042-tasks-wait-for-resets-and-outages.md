@@ -85,6 +85,12 @@ seldom mends a broken tool. It closes no account and ends no outage of others. I
 the 1-minute wait on, and the owner is told once, at the 5-minute wait, that this agent stopped. A turn
 in which somebody waits for the answer keeps its single retry.
 
+**A merge that was cut short is only made again** (amended 2026-12-28). When a conflict resolver ran out
+of quota, waited in an outage, or git failed, the task was marked as one that cannot be merged, and a
+retry threw its reviewed work away. Now a retry merges the same commit again, with a resolver of the
+account the owner picked or of one that is open. With a note, a worker goes on from the branch. A task
+starts over only when a resolver finished its turn and the conflict was still there.
+
 ### Leaving some to the owner
 
 `usageReserve: "auto"` stands beside `usageCutoffPercent`. With `share` the part of the window that is

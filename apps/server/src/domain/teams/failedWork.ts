@@ -127,6 +127,14 @@ export async function canResumeReview(
   return false;
 }
 
+/**
+ * Whether a retry can just merge again: the work was finished, and passed if it was reviewed, and
+ * the user added no note for the agent. It is the same merge, so it takes what the first one would.
+ */
+export function canMergeAgain(task: TeamTask, note: string): boolean {
+  return task.mergeGap === true && task.branch !== null && note === "";
+}
+
 /** Whether the task's folder still holds exactly the commit its last reviewers were shown. */
 export async function reviewStands(deps: FailedWorkDeps, task: TeamTask): Promise<boolean> {
   return (await editedSinceReview(deps, task))?.length === 0;

@@ -19,7 +19,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { canResumeReview, keepFailedWork } from "./failedWork.js";
+import { canMergeAgain, canResumeReview, keepFailedWork } from "./failedWork.js";
 import { OUT_OF_QUOTA } from "./quotaStops.js";
 import { canChangeHands } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
@@ -139,15 +139,17 @@ export class TaskActions {
     const run = this.deps.persistence.requireRun(params.runId);
     if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
     const task = await this.withoutOutage(run.id, params.taskId);
-    this.deps.forgetLimits(accountsOf(run, task));
+    // A resolver may be of any account, so for a merge one that is without quota is still avoided.
+    const note = params.note?.trim() ?? "";
+    if (!canMergeAgain(task, note)) this.deps.forgetLimits(accountsOf(run, task));
     if (task.parked !== undefined) {
-      await this.goOnNow(run, task, params.note?.trim() ?? "");
+      await this.goOnNow(run, task, note);
       return { ok: true };
     }
     if (task.status !== "escalated" && task.status !== "failed") {
       throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
     }
-    await this.change(run, task, () => this.prepareRetry(run, task, params.note?.trim() ?? ""));
+    await this.change(run, task, () => this.prepareRetry(run, task, note));
     return { ok: true };
   }
 
@@ -259,7 +261,14 @@ export class TaskActions {
 
   private async prepareRetry(run: TeamRun, task: TeamTask, note: string): Promise<void> {
     const { persistence } = this.deps;
-    if (await canResumeReview(this.deps, task, note)) {
+    if (canMergeAgain(task, note)) {
+      this.assertUnchanged(run, task);
+      persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "passed",
+        escalation: null,
+      }));
+    } else if (await canResumeReview(this.deps, task, note)) {
       this.assertUnchanged(run, task);
       // The same round again; reviewers who answered it are not asked twice.
       persistence.updateTask(run.id, task.id, (current) => ({

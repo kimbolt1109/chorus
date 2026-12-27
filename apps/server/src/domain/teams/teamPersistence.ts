@@ -355,6 +355,7 @@ export class TeamPersistence {
       freshRetry: undefined,
       unmergeable: undefined,
       reviewGap: undefined,
+      mergeGap: undefined,
       priorAttempt,
       cutOffThreadId: undefined,
       approach: kept.approach,

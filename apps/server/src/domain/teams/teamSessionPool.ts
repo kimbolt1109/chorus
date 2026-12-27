@@ -3,7 +3,6 @@ import { join } from "node:path";
 import {
   ConflictError,
   UnsupportedError,
-  type EscalationCode,
   type McpServerSpec,
   type ModelRef,
   type PermissionMode,
@@ -30,6 +29,8 @@ import { cleanupThreadWorktrees, removeTaskFolders } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
+
+type EscalationMarks = Pick<TeamTask, "escalationCode" | "unmergeable" | "mergeGap">;
 
 export interface TeamSessionPoolDeps {
   runId: string;
@@ -332,12 +333,14 @@ export class TeamSessionPool {
     return mergedWorkFor(this.deps.git, this.deps.persistence.listTasks(runId), task, cwd);
   }
 
-  escalateTask(runId: string, taskId: string, reason: string, code?: EscalationCode): void {
+  /** Hands a task to its owner. `marks` say what a retry of it is to do. */
+  escalateTask(runId: string, taskId: string, reason: string, marks: EscalationMarks = {}): void {
     this.deps.persistence.updateTask(runId, taskId, (current) => ({
       ...current,
       status: "escalated",
       escalation: reason,
-      escalationCode: code,
+      escalationCode: undefined,
+      ...marks,
     }));
   }
 

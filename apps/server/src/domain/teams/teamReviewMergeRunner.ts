@@ -101,6 +101,7 @@ export class TeamReviewMergeRunner {
       ...current,
       status: "merging",
       escalation: null,
+      mergeGap: undefined,
     }));
 
     this.deps.pool.track(
@@ -265,17 +266,28 @@ export class TeamReviewMergeRunner {
       const { checks, integration } = this.deps;
       const merged = await integration.mergeAndCheck(run, project, task, checks, signal, settle);
       if (merged.ok || signal.aborted) return;
-      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        unmergeable: true,
-      }));
-      this.deps.pool.escalateTask(run.id, task.id, merged.reason);
+      if (merged.isUnresolved) {
+        this.deps.pool.escalateTask(run.id, task.id, merged.reason, { unmergeable: true });
+      } else {
+        this.leaveUnmerged(run, task, merged.reason);
+      }
     } catch (error) {
       if (isIn) {
         this.logger.warn("a step after a merge failed", { runId: run.id, taskId: task.id, error });
       } else if (!signal.aborted) {
-        this.deps.pool.escalateTask(run.id, task.id, `Merge failed: ${describeError(error)}`);
+        this.leaveUnmerged(run, task, `Merge failed: ${describeError(error)}`);
       }
     }
+  }
+
+  /** The merge did not get as far as a conflict that nobody can resolve, so it can be made again. */
+  private leaveUnmerged(run: TeamRun, task: TeamTask, reason: string): void {
+    const { pool } = this.deps;
+    if (task.branch === null) {
+      pool.escalateTask(run.id, task.id, reason);
+      return;
+    }
+    const what = `${reason.replace(/\.$/, "")}. The finished work stays on branch ${task.branch}, and a retry only merges it again.`;
+    pool.escalateTask(run.id, task.id, what, { mergeGap: true });
   }
 }
