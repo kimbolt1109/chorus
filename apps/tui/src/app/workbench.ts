@@ -1561,6 +1561,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return "continue";
       case "insert":
+        if (actions.questions.goOnFromNumbers(command.text)) return "continue";
         set((previous) => ({
           ...previous,
           draft: insertText(previous.draft, command.text),

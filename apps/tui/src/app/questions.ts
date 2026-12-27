@@ -1,7 +1,7 @@
 import type { RequestDecision, RequestState, RuntimeRequest } from "@chorus/core";
 
 import { expandPastes, type PasteEntry } from "@/ui/paste.js";
-import { insertText, setText } from "@/ui/textInput.js";
+import { insertText, isBlank, setText } from "@/ui/textInput.js";
 import type { OutgoingMessage, PromptDraft } from "./promptDraft.js";
 import { openRequest, type AppState, type PartAnswer } from "./state.js";
 
@@ -15,6 +15,11 @@ const NOT_A_CHOICE = "Press the number of a choice. No other answer is taken her
 export interface Questions {
   /** A number key: marks a choice, or takes the mark away where several can be chosen. */
   pick(number: number): void;
+  /**
+   * Text typed right after number keys can go on from them, as in "10" or "2 more": then their
+   * marks go, and the numbers stand in the prompt with it. False when it does not.
+   */
+  goOnFromNumbers(text: string): boolean;
   /** Goes to the next part without an answer, or sends them all. */
   submit(): Promise<void>;
   move(step: 1 | -1): void;
@@ -22,6 +27,24 @@ export interface Questions {
   setMessageAside(): void;
   /** Puts that message back. */
   returnMessage(): void;
+}
+
+/** Number keys pressed one after the other with nothing written. */
+interface PressedNumbers {
+  /** As they were typed, with any spaces between them. */
+  readonly typed: string;
+  /** What was marked before the first of them. */
+  readonly before: readonly string[];
+  /** What the last of them left: when that is no longer there, something else came between. */
+  readonly answers: AppState["answers"];
+}
+
+/** Whether what is typed after numbers makes them the start of a text and not choices. */
+function isTextAfterNumbers(part: QuestionPart, numbers: string, typed: string): boolean {
+  const text = `${numbers}${typed}`.trim().toLowerCase();
+  if (part.choices.some((choice) => choice.toLowerCase().startsWith(text))) return true;
+  // Where several can be chosen the marks are sent with the words, so a letter starts new words.
+  return part.allowFreeText && !(part.multiSelect && /^\p{L}/u.test(typed));
 }
 
 /** The choice a part's typed text names, by its number or by its words. */
@@ -59,6 +82,7 @@ export function createQuestions(deps: {
 }): Questions {
   const { get, set, prompt } = deps;
   let aside: readonly OutgoingMessage[] = [];
+  let pressed: PressedNumbers | null = null;
 
   function current() {
     const state = get();
@@ -91,7 +115,30 @@ export function createQuestions(deps: {
     }));
   }
 
+  function numbersBefore({ answers, draft }: AppState): PressedNumbers | null {
+    return pressed?.answers === answers && isBlank(draft) ? pressed : null;
+  }
+
+  function goOnFromNumbers(text: string): boolean {
+    const open = current();
+    if (open === null) return false;
+    const { state, part, answer } = open;
+    const numbers = numbersBefore(state);
+    const typed = `${state.draft.text}${text}`;
+    if (numbers === null || typed.trim() === "") return false;
+    pressed = null;
+    if (!isTextAfterNumbers(part, numbers.typed, typed)) return false;
+    set((previous) => ({
+      ...previous,
+      answers: { ...previous.answers, [part.id]: { ...answer, picks: numbers.before } },
+      draft: setText(previous.draft, `${numbers.typed}${typed}`),
+    }));
+    return true;
+  }
+
   return {
+    goOnFromNumbers,
+
     pick(number) {
       const open = current();
       if (open === null) return;
@@ -99,16 +146,26 @@ export function createQuestions(deps: {
       const choice = part.choices[number - 1];
       if (choice === undefined) {
         if (!part.allowFreeText || open.state.isDraftMessage) return;
+        if (goOnFromNumbers(String(number))) return;
         set((previous) => ({ ...previous, draft: insertText(previous.draft, String(number)) }));
         return;
       }
       const others = answer.picks.filter((pick) => pick !== choice);
       const isMarked = others.length < answer.picks.length;
       const picks = !part.multiSelect ? [choice] : isMarked ? others : [...others, choice];
-      set((previous) => ({
-        ...previous,
-        answers: { ...previous.answers, [part.id]: { ...answer, picks } },
-      }));
+      const answers = { ...open.state.answers, [part.id]: { ...answer, picks } };
+      const { draft } = open.state;
+      if (!isBlank(draft)) {
+        set((previous) => ({ ...previous, answers }));
+        return;
+      }
+      const numbers = numbersBefore(open.state);
+      pressed = {
+        typed: `${numbers?.typed ?? ""}${draft.text}${number}`,
+        before: numbers?.before ?? answer.picks,
+        answers,
+      };
+      set((previous) => ({ ...previous, answers, draft: setText(draft, "") }));
     },
 
     async submit() {

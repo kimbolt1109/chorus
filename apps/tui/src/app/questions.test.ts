@@ -156,9 +156,53 @@ describe("choosing with the number keys", () => {
     await app.type("2");
     await app.press("return");
     await app.type("1");
+    await app.press("tab", { shift: true });
+    await app.press("tab");
+    expect(app.screen()).toContain("1) ● prod");
     await app.type("main");
     await app.press("return");
     expect(app.decisions()).toEqual([answers({ env: "test", branch: "main" })]);
+  });
+
+  it.each([
+    { typed: "10", choices: ["1", "2", "3"], multiSelect: false },
+    { typed: "10 retries", choices: ["prod", "test"], multiSelect: false },
+    { typed: "12 retries", choices: ["prod", "test"], multiSelect: false },
+    { typed: "15 minutes", choices: ["prod", "test"], multiSelect: false },
+    { typed: "2GB", choices: ["prod", "test"], multiSelect: false },
+    { typed: "10 retries", choices: ["prod", "test"], multiSelect: true },
+    { typed: "1 2 or 3", choices: ["prod", "test", "dev"], multiSelect: true },
+    { typed: "2 more please", choices: ["prod", "test"], multiSelect: true },
+    { typed: "2GB", choices: ["8GB", "4GB", "2GB"], multiSelect: true },
+  ])("sends $typed as it is typed (several: $multiSelect)", async ({ typed, ...part }) => {
+    const app = await openThread();
+    app.question({ id: "count", ...part });
+    await app.type(typed);
+    expect(app.draft()).toBe(typed);
+    expect(app.screen()).not.toMatch(/\d\) ●/);
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ count: typed })]);
+  });
+
+  it("gives back only the marks of the number that is typed on", async () => {
+    const app = await openThread();
+    app.question(several, { id: "branch" });
+    await app.type("3");
+    await app.press("tab");
+    await app.press("tab", { shift: true });
+    await app.type("20 more");
+    await app.press("return");
+    await app.type("1");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "dev, 20 more", branch: "prod" })]);
+  });
+
+  it("keeps the marks when only a space follows", async () => {
+    const app = await openThread();
+    app.question(several);
+    await app.type("13 ");
+    await app.press("return");
+    expect(app.decisions()).toEqual([answers({ env: "prod, dev" })]);
   });
 
   it("types a number that is no choice, and takes no other answer where none is allowed", async () => {
