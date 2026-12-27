@@ -265,6 +265,9 @@ describe("worktrees", () => {
       await workspace.removeWorktree(repo.dir, path);
 
       expect(existsSync(path)).toBe(false);
+      await vi.waitFor(() => expect(readdirSync(join(dirname(path), ".deleted"))).toEqual([]), {
+        timeout: 20_000,
+      });
       expect(modules.exists("lib/index.js")).toBe(true);
     });
 
@@ -281,16 +284,23 @@ describe("worktrees", () => {
     );
 
     it.runIf(process.platform === "win32")(
-      "is deleted once the program that held it open has ended",
+      "goes but for what a program holds open, which goes when that has ended",
       async () => {
         const { repo, path, workspace } = linked("");
         await git.createWorktree(repo.dir, { path, branch: "held", baseRef: "main" });
+        repoAt(path).write("node_modules/big/index.js", "1\n");
         repoAt(path).write("node_modules/tool/index.js", "1\n");
-        await holdOpen(join(path, "node_modules", "tool"), 3_000);
+        const release = await holdOpen(join(path, "node_modules", "tool"), 60_000);
 
-        await workspace.removeWorktree(repo.dir, path);
+        try {
+          await workspace.removeWorktree(repo.dir, path);
 
-        expect(existsSync(path)).toBe(false);
+          expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
+          expect(readdirSync(join(path, "node_modules"), { recursive: true })).toEqual(["tool"]);
+        } finally {
+          await release();
+        }
+        await vi.waitFor(() => expect(existsSync(path)).toBe(false), { timeout: 20_000 });
       },
     );
   });

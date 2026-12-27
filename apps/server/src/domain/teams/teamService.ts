@@ -23,6 +23,7 @@ import type { MemoryProbe } from "./memoryCap.js";
 import { cleanUpMergedRun } from "./mergedRunCleanup.js";
 import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
 import { TaskClaims } from "./taskClaims.js";
+import { clearRunFolder } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
 import { TeamPersistence } from "./teamPersistence.js";
@@ -394,12 +395,12 @@ export class TeamService implements TeamServicePort {
     this.deps.bridge.revokeAll();
   }
 
-  private cleanupWorktrees(
+  private async cleanupWorktrees(
     run: TeamRun,
     projectPath: string,
     includeIntegration: boolean,
   ): Promise<void> {
-    return cleanupAllRunWorktrees({
+    await cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
       persistence: this.persistence,
@@ -409,6 +410,8 @@ export class TeamService implements TeamServicePort {
       includeIntegration,
       logger: this.logger,
     });
+    const { logger, persistence } = this;
+    await clearRunFolder({ ...this.deps, persistence, logger }, run.id, projectPath);
   }
 
   private assertRunUnlocked(runId: string): void {

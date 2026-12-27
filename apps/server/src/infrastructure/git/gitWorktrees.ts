@@ -1,17 +1,16 @@
-import { existsSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { ConflictError, ValidationError } from "@chorus/core";
 
 import type { WorktreeInfo } from "@/domain/git/workspaceGit.js";
+import type { DeletedWorktrees } from "@/domain/threads/deletedWorktrees.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { parseWorktreeList } from "@/infrastructure/git-parsing/worktreeParser.js";
-import { deleteFolder } from "@/lib/deleteFolder.js";
 
 const NOT_A_WORKTREE = /is not a working tree|not a working tree/i;
 const HELD_OPEN = /failed to move .*(permission denied|resource busy)/is;
@@ -114,29 +113,25 @@ async function moveWorktree(
 /**
  * Removes the worktree even when it has changes, and forgets only that one: a prune would also forget
  * the owner's worktrees on a disk that is not connected now. What git leaves of it, such as a link or
- * a file that was in use, is deleted when the folder is below `worktreesDir`.
+ * a file in use, is handed to `deleted` when the folder is one of Uriel's own.
  */
 export async function removeWorktree(
   git: ToolRunner,
   repoCwd: string,
   path: string,
-  worktreesDir?: string,
+  deleted?: DeletedWorktrees,
 ): Promise<void> {
   const target = resolve(repoCwd, path);
-  const isBelow = worktreesDir !== undefined && isInside(worktreesDir, target);
+  const own = deleted?.owns(target) === true ? deleted : undefined;
   try {
     await git.run(["worktree", "remove", "--force", "--", target], { cwd: repoCwd });
   } catch (error) {
     if (!(error instanceof GitError)) throw error;
     if (NOT_A_WORKTREE.test(error.stderr)) return;
     // Git forgets a worktree also when it could not delete all of it, but not when it refused to.
-    if (!isBelow || (await isListed(git, repoCwd, target))) throw error;
+    if (own === undefined || (await isListed(git, repoCwd, target))) throw error;
   }
-  if (isBelow && existsSync(target)) await deleteFolder(target);
-}
-
-function isInside(folder: string, path: string): boolean {
-  return worktreePathKey(path).startsWith(`${worktreePathKey(folder)}${sep}`);
+  await own?.takeRemains(target);
 }
 
 async function isListed(git: ToolRunner, repoCwd: string, path: string): Promise<boolean> {

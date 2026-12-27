@@ -119,6 +119,17 @@ describe("the integration folder of a run", () => {
     expect(notices).toEqual([expect.stringContaining(kept!)]);
   });
 
+  it("is made again when nothing is in it any more", async () => {
+    const { repo, folder, run, branchIn, notices } = project();
+    const path = await folder.ensure(run, repo.dir);
+    for (const name of readdirSync(path)) rmSync(join(path, name));
+
+    expect(await folder.ensure(run, repo.dir)).toBe(path);
+
+    expect(branchIn(path)).toBe(BRANCH);
+    expect(notices).toEqual([]);
+  });
+
   it("is made although the owner deleted a folder that had its branch", async () => {
     const { repo, folder, run, branchIn } = project();
     const owners = join(createTempDir("owner "), "look");

@@ -23,7 +23,6 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 import { continueKeptBranch } from "./keptBranch.js";
 import {
   cleanupThreadWorktrees,
-  deleteRemains,
   removeTaskFolders,
   removeWorktreeSafely,
 } from "./taskFolders.js";
@@ -347,13 +346,6 @@ export async function cleanupAllRunWorktrees(input: {
   if (input.includeIntegration) {
     await input.integration.removeIntegrationWorktree(input.run, input.projectPath);
   }
-  // A run that may be resumed still moves what is left out of the way of its folders.
-  if (input.unsaved === "keep") return;
-  await deleteRemains(
-    input,
-    dirname(input.integration.integrationPath(input.run.id)),
-    input.projectPath,
-  );
 }
 
 /** A base check's folder outlives it when the server dies or something still holds the folder. */

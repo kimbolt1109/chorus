@@ -10,11 +10,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { holdOpen } from "@tests/support/holdOpen.js";
 import { recordingLogger } from "@tests/support/loggers.js";
 
-import { DeletedWorktrees } from "./deletedWorktrees.js";
+import { DeletedWorktrees, isRemains } from "./deletedWorktrees.js";
 
 describe("the files of deleted worktrees", () => {
   let root: string;
@@ -72,5 +73,98 @@ describe("the files of deleted worktrees", () => {
     expect(existsSync(path)).toBe(false);
     expect(readdirSync(root).sort()).toEqual([".deleted", "in-use"]);
     expect(entries).toEqual([]);
+  });
+
+  describe("what git left of a worktree it removed", () => {
+    const names = (folder: string) => readdirSync(join(root, folder), { recursive: true }).sort();
+    const waiting = () => readdirSync(join(root, ".deleted"));
+
+    function leftIn(folder: string): string {
+      const path = join(root, folder);
+      for (const part of ["node_modules/big", "node_modules/tool", "src"]) {
+        mkdirSync(join(path, part), { recursive: true });
+        writeFileSync(join(path, part, "index.js"), "1\n");
+      }
+      return path;
+    }
+
+    it("frees its path at once, and is deleted with the folder of its run", async () => {
+      const deleted = new DeletedWorktrees(root, logger);
+      const path = leftIn("team-1/alpha");
+
+      await deleted.takeRemains(path);
+
+      expect(existsSync(path)).toBe(false);
+      await vi.waitFor(() => expect(waiting()).toEqual([]));
+      expect(readdirSync(root)).toEqual([".deleted"]);
+      expect(entries).toEqual([]);
+    });
+
+    it.runIf(process.platform === "win32")(
+      "stays only where a program has it open, and goes once that has ended",
+      async () => {
+        const path = leftIn("team-1/alpha");
+        const release = await holdOpen(join(path, "node_modules", "tool"), 60_000);
+        const server = new DeletedWorktrees(root, logger);
+        try {
+          await server.takeRemains(path);
+          expect(names("team-1/alpha")).toEqual([
+            ".uriel-removed",
+            "node_modules",
+            join("node_modules", "tool"),
+          ]);
+          expect(await isRemains(path)).toBe(true);
+          await new DeletedWorktrees(root, logger).deleteLeftBehind();
+          expect(existsSync(path)).toBe(true);
+        } finally {
+          await release();
+        }
+
+        await vi.waitFor(() => expect(readdirSync(root)).toEqual([".deleted"]), 10_000);
+        await vi.waitFor(() => expect(waiting()).toEqual([]), 10_000);
+      },
+      30_000,
+    );
+
+    it("is all that a start deletes: other folders may hold work that is in no copy", async () => {
+      writeFileSync(join(leftIn("team-1/removed"), ".uriel-removed"), "by an earlier server\n");
+      writeFileSync(join(leftIn("thread-2"), ".uriel-removed"), "by an earlier server\n");
+      leftIn("team-1/alpha.kept-0ab1c2d3");
+      leftIn("team-1/beta");
+      leftIn("thread-1");
+      const inUse = leftIn("team-1/gamma");
+      writeFileSync(join(inUse, ".git"), "gitdir: elsewhere\n");
+      writeFileSync(join(inUse, ".uriel-removed"), "written by an agent\n");
+
+      await new DeletedWorktrees(root, logger).deleteLeftBehind();
+
+      expect(readdirSync(root).sort()).toEqual([".deleted", "team-1", "thread-1"]);
+      expect(readdirSync(join(root, "team-1")).sort()).toEqual([
+        "alpha.kept-0ab1c2d3",
+        "beta",
+        "gamma",
+      ]);
+      expect(names("team-1/gamma")).toContain(join("src", "index.js"));
+      expect(waiting()).toEqual([]);
+    });
+
+    it("is not looked for behind a link that took the place of the worktree", async () => {
+      const elsewhere = leftIn("elsewhere");
+      const path = join(root, "team-1", "alpha");
+      mkdirSync(dirname(path));
+      symlinkSync(elsewhere, path, "junction");
+
+      await new DeletedWorktrees(root, logger).takeRemains(path);
+
+      expect(names("elsewhere")).toContain(join("src", "index.js"));
+      expect(names("elsewhere")).not.toContain(".uriel-removed");
+    });
+  });
+
+  it("owns only what is below the folder of Uriel's worktrees", () => {
+    const deleted = new DeletedWorktrees(join(root, "worktrees"), logger);
+    expect(deleted.owns(join(root, "worktrees", "team-1", "alpha"))).toBe(true);
+    expect(deleted.owns(join(root, "worktrees"))).toBe(false);
+    expect(deleted.owns(join(root, "worktrees-of-the-owner", "alpha"))).toBe(false);
   });
 });

@@ -149,7 +149,7 @@ export class IntegrationFolder {
 
   /** Git refuses to forget a folder that is there without its `.git`, and no copy can be made of it. */
   private async keepBeside(run: TeamRun, path: string): Promise<void> {
-    const kept = await moveAside(path, "kept");
+    const kept = await moveAside(path);
     if (kept === null) return;
     this.deps.onNotice?.(
       run.id,

@@ -142,7 +142,8 @@ export interface WorkspaceGit {
   setAsideCleanWorktree(repoCwd: string, path: string, aside: string): Promise<void>;
   /**
    * Removes a worktree with all that is in it, or only its record when the folder is gone. Refuses a
-   * folder that is there without its `.git` file. Records of other worktrees stay.
+   * folder that is there without its `.git` file. Records of other worktrees stay. What a program has
+   * open may still be there afterwards; it is deleted when that program ends.
    */
   removeWorktree(repoCwd: string, path: string): Promise<void>;
   /** A locked worktree is refused by `removeWorktree`, until someone unlocks it. */

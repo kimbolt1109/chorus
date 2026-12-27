@@ -191,18 +191,20 @@ describe("finishing a run", () => {
     expect(checkpoints(h.repo).length).toBeGreaterThan(0);
     const before = branches(h.repo);
     const runFolder = join(h.worktreesDir, `team-${id}`);
-    repoAt(runFolder).write("alpha-x.left-0ab1c2d3/node_modules/tool.lock", "was in use\n");
+    const left = repoAt(join(runFolder, "alpha-x.left-0ab1c2d3"));
+    left.write("node_modules/tool.lock", "was in use\n");
+    left.write(".uriel-removed", "");
 
     await h.service.finish({ runId: id, action });
 
-    const left = branches(h.repo);
+    const after = branches(h.repo);
     if (action === "keep_branch") {
-      expect(left).toEqual(before);
+      expect(after).toEqual(before);
       return;
     }
     expect(before).toHaveLength(4);
-    expect(left).toHaveLength(2);
-    const [loser = ""] = left.filter((name) => name !== "main");
+    expect(after).toHaveLength(2);
+    const [loser = ""] = after.filter((name) => name !== "main");
     expect(h.repo.git("branch", "--no-merged", "main", "--format=%(refname:short)")).toBe(loser);
     expect(checkpoints(h.repo)).toEqual([]);
     expect(existsSync(runFolder)).toBe(false);
