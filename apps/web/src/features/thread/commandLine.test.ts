@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { isPlainCommand, isPlainInCmd, redirectTargets, splitCommand } from "./commandLine";
+import {
+  isPlainCommand,
+  isPlainInCmd,
+  isPlainInPowerShell,
+  redirectTargets,
+  splitCommand,
+} from "./commandLine";
 
 const words = (command: string) => splitCommand(command).map((segment) => segment.tokens);
 
@@ -63,19 +69,38 @@ describe("splitCommand", () => {
 });
 
 describe("redirectTargets", () => {
-  it.each(["a >f", "a > f", "a>>f", "a 2>f", "a &>f", "a &> f", "a >& f", "a >&f", "a *>f"])(
-    "finds the file that %j writes",
-    (command) => {
-      expect(redirectTargets(words(command)[0] ?? [])).toEqual(["f"]);
-    },
-  );
+  it.each([
+    "a >f",
+    "a > f",
+    "a>>f",
+    "a 2>f",
+    "a &>f",
+    "a &> f",
+    "a >& f",
+    "a >&f",
+    "a *>f",
+    "a >|f",
+    "a 2>| f",
+  ])("finds the file that %j writes", (command) => {
+    expect(redirectTargets(words(command)[0] ?? [])).toEqual(["f"]);
+  });
 
-  it.each(["a 2>&1", "a >&2", "a 2>&-", "a >/dev/null", "a &> NUL", "a 2>$null", "a <f"])(
-    "finds none in %j",
-    (command) => {
-      expect(redirectTargets(words(command)[0] ?? [])).toEqual([]);
-    },
-  );
+  it("does not take a file whose name begins with a digit for a stream", () => {
+    expect(redirectTargets(words("a >&1f 2>&1")[0] ?? [])).toEqual(["1f"]);
+  });
+
+  it.each([
+    "a 2>&1",
+    "a >&2",
+    "a 2>&-",
+    "a 3>&1-",
+    "a >/dev/null",
+    "a &> NUL",
+    "a 2>$null",
+    "a <f",
+  ])("finds none in %j", (command) => {
+    expect(redirectTargets(words(command)[0] ?? [])).toEqual([]);
+  });
 });
 
 describe("isPlainCommand", () => {
@@ -109,6 +134,12 @@ describe("isPlainCommand", () => {
     "cat <<EOF",
     "echo \u201ca",
     "a $'\\x2d-b'",
+    "a\u0085b",
+    "a\u00a0b",
+    "a 'b\u3000c'",
+    "a\vb",
+    "a\u0000b",
+    "a \u202eb",
   ])("rejects %j", (command) => {
     expect(isPlainCommand(command)).toBe(false);
   });
@@ -134,7 +165,41 @@ describe("isPlainInCmd", () => {
     "dir %cmdcmdline%",
     "dir %PATH:~0,1%",
     "dir %ProgramFiles(x86):x=y%",
+    'a "b"" --c "d"',
+    'a ""--b',
   ])("rejects %j", (command) => {
     expect(isPlainInCmd(command)).toBe(false);
+  });
+
+  it("accepts an empty word", () => {
+    expect(isPlainInCmd('rg "" src')).toBe(true);
+  });
+});
+
+describe("isPlainInPowerShell", () => {
+  it.each([
+    "a 'b c' \"d\" --e='f g'",
+    "a 'b','c' | d \"e\";f 'g'>h",
+    'a "it\'s" \'say "b"\'',
+    'a "" b',
+    "a b[1] '[c]' d.e/'f g'",
+  ])("accepts %j", (command) => {
+    expect(isPlainInPowerShell(command)).toBe(true);
+  });
+
+  it.each([
+    "a 'b'--c",
+    'a "b"--c',
+    "a ''--b",
+    "a b'c'd",
+    'a "b"" --c ""d"',
+    "a 'b'' --c '",
+    "a --% 'b",
+    "a .'--b'",
+    "a -b.'--c'",
+    "a ]--b",
+    "a b,]--c",
+  ])("rejects %j", (command) => {
+    expect(isPlainInPowerShell(command)).toBe(false);
   });
 });

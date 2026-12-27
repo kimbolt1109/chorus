@@ -1,4 +1,8 @@
+import type { RuntimeRequest } from "@chorus/core";
+
 import { relativeToRoot } from "./workspacePaths";
+
+type Shell = Extract<RuntimeRequest, { kind: "approval" }>["shell"];
 
 /** Programs that only read and print, with all options but the one of SETS_VARIABLE. */
 const READS_WITH_ANY_OPTION = new Set([
@@ -116,15 +120,16 @@ const PROGRAMS = new Map<string, OptionList>(
         numeric-sort parallel random-sort reverse sort stable unique version-sort zero-terminated`,
       // Sort-Object, which PowerShell calls sort.
       words: "-CaseSensitive -Descending -Property -Unique",
-      // Windows writes the result to a file with /O.
-      operands: (operands) => operands.every((operand) => !/^\/o[a-z]*$/i.test(operand)),
+      // Windows writes the result to a file with /O, which Git Bash makes of //O.
+      operands: (operands) => operands.every((operand) => !/^\/+o[a-z]*$/i.test(operand)),
     },
     uniq: {
       flags: "cdDiuz" + DIGITS,
       values: "fsw",
       long: "all-repeated check-chars count group ignore-case repeated skip-chars skip-fields unique",
-      // The second one is a file to write.
-      operands: (operands) => operands.length <= 1,
+      // The second one is a file to write, and a wildcard or a list can stand for two.
+      operands: (operands) =>
+        operands.length <= 1 && operands.every((operand) => !/[*?[{]/.test(operand)),
     },
     find: {
       // `-7` and `-100k` are values, as in `-mtime -7`.
@@ -243,22 +248,45 @@ const GIT_GLOBAL = names(
   "-P --literal-pathspecs --no-optional-locks --no-pager --no-replace-objects",
 );
 
+/** Programs that take their words as they come, on Windows too. */
+const TAKES_WORDS_AS_THEY_COME = new Set(["git", "rg", "grep", "printf"]);
+/** The words with which find starts a program, deletes or writes. */
+const FIND_ACTIONS = "-delete -exec -execdir -fls -fprint -fprint0 -fprintf -ok -okdir";
+
 /**
  * Whether this is known to read and print and nothing else. `program` is its bare name in lower case,
- * and `root` the folder it runs in.
+ * `root` the folder it runs in and `shell` the one that reads the line, if that is known.
  */
 export function isReadOnlyProgram(
   program: string,
   args: readonly string[],
   root: string | null,
+  shell?: Shell,
 ): boolean {
   if (READS_WITH_ANY_OPTION.has(program)) return !args.some((arg) => SETS_VARIABLE.test(arg));
-  if (program === "git") return isReadOnlyGit(args, root);
+  if (program === "git") return isReadOnlyGit(args, root, shell);
   const options = PROGRAMS.get(program);
-  return options !== undefined && areHarmless(args, options);
+  if (options === undefined || !areHarmless(args, options, shell)) return false;
+  return (
+    shell === "posix" ||
+    TAKES_WORDS_AS_THEY_COME.has(program) ||
+    !possibleWords(args, shell).some((word) => canBecomeOption(program, word))
+  );
 }
 
-function isReadOnlyGit(args: readonly string[], root: string | null): boolean {
+/**
+ * Started from another shell than bash, the programs of Git for Windows replace wildcards, lists in
+ * braces and `@file` themselves, and PowerShell hands these over without their quotes. A file can
+ * have the name of an option, and `@file` stands for the options in it.
+ */
+function canBecomeOption(program: string, word: string): boolean {
+  if (program === "find" && /^[*?][^[{]*$/.test(word)) {
+    return word.split(/[*?]+/).every((piece) => FIND_ACTIONS.includes(piece));
+  }
+  return /^(?:[@*?[]|\{.*,)/s.test(word);
+}
+
+function isReadOnlyGit(args: readonly string[], root: string | null, shell: Shell): boolean {
   let at = 0;
   while (args[at]?.startsWith("-") === true) {
     // The folder it is in anyway: the configuration of another one can name a program.
@@ -268,25 +296,34 @@ function isReadOnlyGit(args: readonly string[], root: string | null): boolean {
     at += isSameFolder ? 2 : 1;
   }
   const options = GIT_SUBCOMMANDS.get(args[at] ?? "");
-  return options !== undefined && areHarmless(args.slice(at + 1), options);
+  return options !== undefined && areHarmless(args.slice(at + 1), options, shell);
 }
 
-function areHarmless(args: readonly string[], options: OptionList): boolean {
+/** The words that a program may find in its arguments. */
+function possibleWords(args: readonly string[], shell: Shell): readonly string[] {
   // PowerShell 5 passes a quote inside a word on as it is, and the program then splits the line in
   // its own way: '"' ' --pre=x ' reaches rg as an option.
-  const words = args.some((arg) => arg.includes('"'))
-    ? args.flatMap((arg) => arg.split(/[\s"]+/))
+  const [quote, gap] = shell === "posix" ? [/"/, /[\s"]+/] : [/["']/, /[\s"']+/];
+  const words = args.some((arg) => quote.test(arg))
+    ? args.flatMap((arg) => [arg, ...arg.split(gap).filter(Boolean)])
     : args;
+  // PowerShell takes a comma for a list and can pass on its items one by one: `a,--pre=x , b`.
+  return shell === "posix"
+    ? words
+    : words.flatMap((word) => (word.includes(",") ? [word, ...word.split(",")] : word));
+}
+
+function areHarmless(args: readonly string[], options: OptionList, shell: Shell): boolean {
+  // Bash reads `\-\-pre` as `--pre`.
+  const words = possibleWords(args, shell).map((word) => word.replace(/^\\+(?=[-+])/, ""));
   if (!words.every((word) => isHarmless(word, options))) return false;
-  return options.operands?.(args.filter((arg) => !arg.startsWith("-"))) ?? true;
+  return options.operands?.(words.filter((word) => !word.startsWith("-"))) ?? true;
 }
 
 /** `--` does not end the options here, since it can be the value of the option before it. */
-function isHarmless(raw: string, { flags, values, long, words }: OptionList): boolean {
+function isHarmless(word: string, { flags, values, long, words }: OptionList): boolean {
   // A variable can hold an option, and without quotes a shell makes several words of it.
-  if (/\$[\w{@*!$^?#-]/.test(raw)) return false;
-  // Bash reads `\-\-pre` as `--pre`.
-  const word = raw.replace(/^\\+(?=-)/, "");
+  if (/\$[\w{@*!$^?#-]/.test(word)) return false;
   if (!word.startsWith("-") || word === "-" || word === "--" || words.has(word)) return true;
   if (word.startsWith("--")) return long.has(/^--([^=]*)/.exec(word)?.[1] ?? "");
   for (const letter of word.slice(1)) {

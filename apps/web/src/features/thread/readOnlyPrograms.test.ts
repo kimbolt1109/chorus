@@ -5,9 +5,9 @@ import { isReadOnlyProgram } from "./readOnlyPrograms";
 
 const ROOT = "C:\\work\\ledger";
 
-function isReadOnly(line: string, root: string | null = ROOT): boolean {
+function isReadOnly(line: string, root: string | null = ROOT, shell?: "posix"): boolean {
   const [program = "", ...args] = splitCommand(line)[0]?.tokens ?? [];
-  return isReadOnlyProgram(program.toLowerCase(), args, root);
+  return isReadOnlyProgram(program.toLowerCase(), args, root, shell);
 }
 
 describe("isReadOnlyProgram", () => {
@@ -69,6 +69,7 @@ describe("isReadOnlyProgram", () => {
     "find . -okdir ./evil",
     "less '+!./evil' notes.txt",
     "less -k keys notes.txt",
+    "less \\+!./evil notes.txt",
     "more '+!./evil' notes.txt",
     // Reads another configuration.
     "git --git-dir=./x status",
@@ -87,6 +88,9 @@ describe("isReadOnlyProgram", () => {
     "sort -ro out.txt in.txt",
     "sort in.txt /O out.txt",
     "uniq in.txt out.txt",
+    "uniq in*",
+    "uniq '{in,out}.txt'",
+    "sort in.txt //O out.txt",
     "find . -delete",
     "find . -fls out.txt",
     "tree -o out.txt",
@@ -118,6 +122,18 @@ describe("isReadOnlyProgram", () => {
     expect(isReadOnly("rg '\"' ' --pre=./evil '")).toBe(false);
     expect(isReadOnly('rg \'"name": "x"\' package.json')).toBe(true);
     expect(isReadOnly("echo $PATTERN")).toBe(true);
+  });
+
+  it.each([
+    "sort @options.txt",
+    "less '*'",
+    "find . '?delete'",
+    "find . '*[e]'",
+    "find . '{-name,-delete}'",
+    "rg 'a,--pre=./evil' , TODO",
+  ])("knows that %s only reads when bash hands over the words", (line) => {
+    expect(isReadOnly(line, ROOT, "posix")).toBe(true);
+    expect(isReadOnly(line)).toBe(false);
   });
 
   it("does not trust a command that hands its output to the next one in a variable", () => {

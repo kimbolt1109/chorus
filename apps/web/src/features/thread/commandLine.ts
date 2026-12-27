@@ -11,6 +11,9 @@ const NULL_DEVICES = new Set(["/dev/null", "nul", "$null"]);
 /** What may stand directly before a `>` and belong to it: a stream, or the first `>` of `>>`. */
 const REDIRECT_START = /^[\d&*]?>?$/;
 
+/** A character that shells disagree about, or that nobody sees: only some split words at it. */
+const ODD_CHARACTER = /(?![ \t\r\n])[\p{Z}\p{Cc}\p{Cf}]/u;
+
 /**
  * Splits a line into its commands at `&&`, `||`, `&`, `;`, `|` and newlines outside quotes. A quoted
  * piece and what touches it are one word, as in `"ls"/../evil`. For cmd.exe a single quote and
@@ -59,6 +62,8 @@ export function splitCommand(command: string, shell?: "cmd"): Segment[] {
       endCommand(false);
     } else if (/\s/.test(char)) {
       endWord();
+    } else if (char === "|" && /^[\d&*]?>$/.test(before)) {
+      word = before + char;
     } else if (char === "|") {
       endCommand(next !== "|");
       if (next === "|" || next === "&") index += 1;
@@ -86,10 +91,10 @@ export function splitCommand(command: string, shell?: "cmd"): Segment[] {
 export function redirectTargets(tokens: string[]): string[] {
   const targets: string[] = [];
   tokens.forEach((token, index) => {
-    const match = /^[\d&*]?>>?(.*)$/s.exec(token);
+    const match = /^[\d&*]?>[>|]?(.*)$/s.exec(token);
     if (match === null) return;
     const rest = match[1] ?? "";
-    if (/^&[\d-]/.test(rest)) return;
+    if (/^&(?:\d+-?|-)$/.test(rest)) return;
     // `>& file` writes to the file like `&> file` does.
     const attached = rest.replace(/^&/, "");
     const target = attached !== "" ? attached : tokens[index + 1];
@@ -103,10 +108,10 @@ export function redirectTargets(tokens: string[]): string[] {
  * False when the line can start a program that `splitCommand` does not see: inside a substitution,
  * brackets or a PowerShell block, or where a shell ends a quote at another place, as after an
  * escaped or curly quote, in a comment or in a here-document; or when a word is written in codes, as
- * in `$'\x2d-pre'`.
+ * in `$'\x2d-pre'`, or has an odd character.
  */
 export function isPlainCommand(command: string): boolean {
-  if (/\$\(|`|[\\^]["']|[\u2018-\u201f]/.test(command)) return false;
+  if (/\$\(|`|[\\^]["']|[\u2018-\u201f]/.test(command) || ODD_CHARACTER.test(command)) return false;
   const outsideQuotes = command
     .replace(/\$?(?:"[^"]*"|'[^']*')/g, (piece) => (piece.startsWith("$") ? "(" : "_"))
     // `\( -name a -o -name b \)` groups the tests of find.
@@ -120,8 +125,21 @@ export function isPlainCommand(command: string): boolean {
  * False when cmd.exe would put a variable in the line from which a quote or any other character can
  * be cut: `%CMDCMDLINE%`, which holds quotes, `%NAME:~3,1%` and `%NAME:a=b%`. Also when the line
  * begins with a quote and `cmd /c`, which drops the first and the last one of such a line, would
- * then read an operator that stood in quotes.
+ * then read an operator that stood in quotes. Also when a quote is doubled, which programs take for
+ * a letter and the end of the quoted piece.
  */
 export function isPlainInCmd(command: string): boolean {
+  if (/[^\s]""|""[^\s]/.test(command)) return false;
   return !/^\s*"(?![^"&|<>^]*"[^"]*$)|%cmdcmdline|%[^%\s:]+:(?:~|[^%=]*=[^%]*%)/i.test(command);
+}
+
+/**
+ * False when PowerShell would find other words in the line than `splitCommand`. To PowerShell a word
+ * that begins with a quote ends with it, so `'a'--b` is two words, and a doubled quote is a letter.
+ * A dot before a quote and a `]` that begins a word are words of their own. Behind `--%` a single
+ * quote is a letter too, and a `|` after it starts a program.
+ */
+export function isPlainInPowerShell(command: string): boolean {
+  const sameWords = /^(?:[^"'\]]|(?<=[^\s,])\]|(?<!\.)(?:"[^"]*"|'[^']*')(?=[\s;|&<>,]|$))*$/;
+  return !command.includes("--%") && sameWords.test(command);
 }

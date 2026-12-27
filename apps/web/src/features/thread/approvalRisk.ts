@@ -3,6 +3,7 @@ import type { RuntimeRequest } from "@chorus/core";
 import {
   isPlainCommand,
   isPlainInCmd,
+  isPlainInPowerShell,
   redirectTargets,
   splitCommand,
   type Segment,
@@ -120,13 +121,15 @@ function isReadOnlyLine({ detail, shell }: Approval, root: string | null): boole
     return (
       isKnown &&
       redirectTargets(tokens).length === 0 &&
-      isReadOnlyProgram(program, startsWithGlob ? [...args, ANY_FILE_NAME] : args, root)
+      isReadOnlyProgram(program, startsWithGlob ? [...args, ANY_FILE_NAME] : args, root, shell)
     );
   };
   if (!isPlainCommand(detail) || !splitCommand(detail).every(readsOnly)) return false;
+  if (shell === "posix") return true;
+  if (!isPlainInPowerShell(detail)) return false;
   // Without a word from the provider the line may go to cmd.exe, which reads it in its own way.
   return (
-    shell !== undefined || (isPlainInCmd(detail) && splitCommand(detail, "cmd").every(readsOnly))
+    shell === "powershell" || (isPlainInCmd(detail) && splitCommand(detail, "cmd").every(readsOnly))
   );
 }
 
