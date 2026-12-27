@@ -93,8 +93,8 @@ function acceptOnceAgentsAreDone(
 }
 
 /**
- * A subagent can report after its turn has ended. Its items go back to the run that started it,
- * and this says that they have.
+ * A subagent can report after its turn has ended, and a program such as a dev server can end after
+ * it. Such items go back to the run that started them, and this says that they have.
  */
 export function keepWithItsRun(
   runtime: ThreadRuntime,
@@ -107,17 +107,23 @@ export function keepWithItsRun(
   if (owner === undefined) {
     // Only a tool with background work reports late, and its item ids do not repeat.
     const reportsLate = active?.session?.capabilities.hasBackgroundWork === true;
-    if (item.type === "subagent" && reportsLate) runtime.itemRuns.set(item.id, active.runId);
+    if (reportsLate && (item.type === "subagent" || isRunningCommand(item)))
+      runtime.itemRuns.set(item.id, active.runId);
     return false;
   }
   // Its own agents report under it, so their items are found through it.
   if (item.type === "subagent") runtime.itemRuns.set(item.id, owner);
+  else if (item.type === "command" && !isRunningCommand(item)) runtime.itemRuns.delete(item.id);
   if (owner === active?.runId) return false;
   runtime.paragraphBuffer.push(owner, item);
   return true;
 }
 
-/** The session of these runs' agents has ended, so nothing they still had open goes on. */
+function isRunningCommand(item: TurnItem): boolean {
+  return item.type === "command" && item.status === "running";
+}
+
+/** The session of these runs' agents and programs has ended, so nothing they had open goes on. */
 export function endAgentWork(ctx: TurnEventContext, runIds: ReadonlySet<string>): void {
   if (runIds.size === 0) return;
   // A snapshot written later than this would show the item as running again.

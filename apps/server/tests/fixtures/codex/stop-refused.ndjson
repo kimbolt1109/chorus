@@ -15,3 +15,5 @@
 {"type":"emit_inbound","frame":{"method":"turn/completed","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","turn":{"id":"turn-1","status":"interrupted","error":null}}}}
 {"type":"expect_outbound","label":"list","frame":{"id":5,"method":"thread/backgroundTerminals/list","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0"}}}
 {"type":"emit_inbound","frame":{"id":5,"error":{"code":-32600,"message":"Invalid request: unknown variant `thread/backgroundTerminals/list`"}}}
+{"type":"expect_outbound","label":"list again","frame":{"id":6,"method":"thread/backgroundTerminals/list","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0"}}}
+{"type":"emit_inbound","frame":{"id":6,"error":{"code":-32600,"message":"Invalid request: unknown variant `thread/backgroundTerminals/list`"}}}

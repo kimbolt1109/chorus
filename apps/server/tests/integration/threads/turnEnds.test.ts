@@ -309,6 +309,78 @@ describe("every turn ends or is shown", () => {
     ]);
   });
 
+  describe("a program that outlives its turn", () => {
+    const server = (status: TurnItem["status"], outputPreview = ""): AdapterEvent => ({
+      type: "item.updated",
+      item: {
+        id: "dev",
+        type: "command",
+        status,
+        command: "npm run dev",
+        outputPreview,
+        outputTruncated: false,
+      },
+    });
+    const programs = (pendingCount: number): AdapterEvent => ({
+      type: "background.updated",
+      pendingCount,
+      agentCount: 0,
+    });
+    const failed: AdapterEvent = {
+      type: "turn.terminal",
+      status: "failed",
+      failure: { class: "provider_error", message: "Overloaded", retryable: true },
+      sessionReusable: true,
+    };
+
+    it("ends in the run that started it, not in the one that runs by then", async () => {
+      const { rig, cli, projectId } = await setUp();
+      const { threadId, runId } = await soloTurn(rig, cli, projectId);
+      cli.emit(server("running"), programs(1), done());
+      await until(() => rig.store.getRun(runId)?.status === "completed");
+      expect(itemsOf(rig, runId)).toMatchObject([{ id: "dev", status: "running" }]);
+
+      const next = await rig.threads.send({
+        threadId,
+        text: "and now?",
+        attachments: [],
+        delivery: "queue",
+      });
+      await until(() => cli.sent.length === 2);
+      cli.emit(server("completed", "bye"), programs(0), message("m2", "Done."), done());
+      await until(() => rig.store.getRun(next.runId)?.status === "completed");
+
+      expect(itemsOf(rig, runId)).toMatchObject([
+        { id: "dev", status: "completed", outputPreview: "bye" },
+      ]);
+      expect(itemsOf(rig, next.runId)).toMatchObject([{ id: "m2" }]);
+    });
+
+    it("still shows as running when its turn failed, and ends with the session", async () => {
+      const { rig, cli, projectId } = await setUp();
+      const { threadId, runId } = await soloTurn(rig, cli, projectId);
+      cli.emit(message("m1", "Trying."), server("running"), programs(1), failed);
+      await until(() => rig.store.getRun(runId)?.status === "failed");
+      expect(itemsOf(rig, runId)).toContainEqual(
+        expect.objectContaining({ id: "dev", status: "running" }),
+      );
+
+      await rig.threads.closeThreadSession(threadId);
+      expect(itemsOf(rig, runId)).toContainEqual(
+        expect.objectContaining({ id: "dev", status: "interrupted" }),
+      );
+    });
+
+    it("is stopped by Stop when no turn runs", async () => {
+      const { rig, cli, projectId } = await setUp();
+      const { threadId, runId } = await soloTurn(rig, cli, projectId);
+      cli.emit(server("running"), programs(1), done());
+      await until(() => rig.store.getRun(runId)?.status === "completed");
+      await rig.threads.interrupt({ threadId });
+      expect(cli.interrupts).toBe(1);
+    });
+  });
+
   it("queues a message behind a turn the CLI started, without closing the session", async () => {
     const { rig, cli, projectId } = await setUp();
     const { threadId, runId } = await soloTurn(rig, cli, projectId);

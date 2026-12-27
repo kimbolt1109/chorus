@@ -160,6 +160,8 @@ export const RunBlock = memo(function RunBlock({
   onStop(): void;
 }) {
   const running = group.run.status === "running" || group.run.status === "queued";
+  // Stop ends the turn that runs, so a command left over from an earlier turn cannot offer it then.
+  const stopCommand = running || !busy ? onStop : undefined;
   const input = useMemo(() => runInputItem(group.run), [group.run]);
   const requestsById = useMemo(
     () => new Map(group.requests.map((state) => [state.request.id, state])),
@@ -225,7 +227,7 @@ export const RunBlock = memo(function RunBlock({
                 toolDisplay={toolDisplay}
                 requestsById={requestsById}
                 onOpenPanel={onOpenPanel}
-                onStop={onStop}
+                onStop={stopCommand}
               />
             ))}
           </WorkLog>
@@ -238,7 +240,7 @@ export const RunBlock = memo(function RunBlock({
             toolDisplay={toolDisplay}
             requestsById={requestsById}
             onOpenPanel={onOpenPanel}
-            onStop={onStop}
+            onStop={stopCommand}
           />
         ),
       )}

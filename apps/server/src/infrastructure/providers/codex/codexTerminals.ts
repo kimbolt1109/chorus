@@ -48,7 +48,7 @@ export class CodexTerminals {
   async stop(items: CodexItems): Promise<string[]> {
     let ids = items.runningCommands();
     if (ids.length === 0) return [];
-    items.expectStop();
+    items.expectStop(true);
     try {
       const running = await this.running();
       ids = ids.filter((id) => running.has(id));
@@ -60,6 +60,14 @@ export class CodexTerminals {
       // This Codex cannot say what runs, so any of them may.
     }
     return ids.filter((id) => items.isRunning(id)).map((id) => items.commandOf(id));
+  }
+
+  /** Ends every program of the session, and waits until these commands are over. */
+  async stopAll(commands: ReadonlyMap<string, CodexItems>): Promise<void> {
+    await this.ask("clean");
+    await Promise.all(
+      [...commands].map(([id, items]) => items.untilEnded([id], this.endTimeoutMs)),
+    );
   }
 }
 

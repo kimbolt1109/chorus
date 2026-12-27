@@ -228,8 +228,13 @@ export function watch(session: ProviderSession) {
   };
 }
 
-export function assertContract(events: readonly AdapterEvent[], turns: number): void {
-  expect(sessionContractViolations(events, { turns })).toEqual([]);
+export function assertContract(
+  events: readonly AdapterEvent[],
+  turns: number,
+  background: readonly string[] = [],
+): void {
+  const backgroundItemIds = new Set(background);
+  expect(sessionContractViolations(events, { turns, backgroundItemIds })).toEqual([]);
   for (const event of events)
     expect(AdapterEventSchema.safeParse(event).success, event.type).toBe(true);
 }

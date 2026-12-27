@@ -418,3 +418,46 @@ describe("RunBlock work log", () => {
     expect(screen.getByRole("status", { name: "Agent is working" })).toBeTruthy();
   });
 });
+
+describe("Stop on a command that outlived its turn", () => {
+  const server: TurnItem = {
+    id: "dev",
+    type: "command",
+    status: "running",
+    command: "npm run dev",
+    outputPreview: "ready",
+    outputTruncated: false,
+  };
+
+  function mountWhile(busy: boolean, run: Run = RUN) {
+    const onStop = vi.fn();
+    render(
+      <RunBlock
+        group={group([server], run, [])}
+        threadId="t1"
+        providers={undefined}
+        fallbackProvider={undefined}
+        busy={busy}
+        onRevert={vi.fn()}
+        onStop={onStop}
+      />,
+    );
+    return onStop;
+  }
+
+  it("is offered while no turn runs", async () => {
+    const onStop = mountWhile(false);
+    await userEvent.click(screen.getByRole("button", { name: "Stop command" }));
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
+  it("is not offered while a later turn runs, because it would stop that turn", () => {
+    mountWhile(true);
+    expect(screen.queryByRole("button", { name: "Stop command" })).toBeNull();
+  });
+
+  it("is offered in the turn that runs", () => {
+    mountWhile(true, { ...RUN, status: "running", endedAt: null });
+    expect(screen.getByRole("button", { name: "Stop command" })).toBeTruthy();
+  });
+});

@@ -16,6 +16,7 @@ import {
 import { JsonRpcError } from "@/infrastructure/process/jsonRpcPeer.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
 
+import { CodexBackground } from "./codexBackground.js";
 import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./codexEvents.js";
 import { codexFailure } from "./codexFailure.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
@@ -38,6 +39,7 @@ export class CodexSession implements ProviderSession {
   private readonly output: CodexEvents;
   private readonly appServer: CodexProcess;
   private readonly terminals: CodexTerminals;
+  private readonly background: CodexBackground;
   private active?: CodexTurn;
   private model: Required<ModelSelection>;
   private mode: PermissionMode;
@@ -75,6 +77,7 @@ export class CodexSession implements ProviderSession {
         ),
       timeouts.commandEndTimeoutMs,
     );
+    this.background = new CodexBackground((event) => this.output.emit(event), this.terminals);
     void this.appServer.disconnected.then((failure) => this.disconnect(failure));
   }
 
@@ -169,7 +172,8 @@ export class CodexSession implements ProviderSession {
 
   async interrupt(): Promise<void> {
     const turn = this.active;
-    if (turn === undefined || turn.finalizing) return;
+    if (turn === undefined) return this.background.stop();
+    if (turn.finalizing) return;
     turn.interrupted ??= this.interruptTurn(turn);
     await turn.interrupted;
   }
@@ -232,8 +236,9 @@ export class CodexSession implements ProviderSession {
     const left = await this.terminals.stop(turn.items);
     if (this.active !== turn) return;
     if (left.length > 0) turn.notice(stillRunningNotice(left));
-    if (failure === undefined) this.finish(turn, "interrupted", true);
-    else await this.finishFailed(turn, failure);
+    if (failure !== undefined) await this.finishFailed(turn, failure);
+    else if (left.length === 0) this.finish(turn, "interrupted", true);
+    else await this.finishWorked(turn, "interrupted");
   }
 
   private requireThread(): string {
@@ -258,6 +263,7 @@ export class CodexSession implements ProviderSession {
 
   private notify(method: string, params: unknown): void {
     if (this.dead || this.closing !== undefined) return;
+    if (this.background.receive(method, params)) return;
     const turn = this.active;
     // Codex can send turn notifications before answering turn/start.
     if (
@@ -285,8 +291,23 @@ export class CodexSession implements ProviderSession {
     } else if (wire.status === "interrupted" || wire.status === "completed") {
       if (wire.status === "interrupted" || turn.interrupted !== undefined)
         void this.finishStopped(turn);
-      else this.finish(turn, "completed", true);
+      else void this.finishWorked(turn, "completed");
     }
+  }
+
+  /** Ends a turn whose commands may have left something running, which goes on without it. */
+  private async finishWorked(
+    turn: CodexTurn,
+    status: TerminalStatus,
+    failure?: Failure,
+  ): Promise<void> {
+    turn.finalizing = true;
+    turn.cancelRequests();
+    const left =
+      turn.items.runningCommands().length === 0
+        ? undefined
+        : await this.background.takeOver(turn.items);
+    this.finish(turn, status, true, failure, left);
   }
 
   private async finishFailed(turn: CodexTurn, failure: Failure): Promise<void> {
@@ -302,7 +323,7 @@ export class CodexSession implements ProviderSession {
       }
       failure = { ...failure, resetsAt: this.output.quotaReset() };
     }
-    this.finish(turn, "failed", true, failure);
+    await this.finishWorked(turn, "failed", failure);
   }
 
   private finish(
@@ -310,6 +331,7 @@ export class CodexSession implements ProviderSession {
     status: TerminalStatus,
     reusable: boolean,
     failure?: Failure,
+    background?: ReadonlySet<string>,
   ): void {
     if (this.active !== turn) return;
     this.active = undefined;
@@ -318,7 +340,7 @@ export class CodexSession implements ProviderSession {
       return;
     }
     this.output.start(turn);
-    turn.settle(status);
+    turn.settle(status, background);
     this.output.emit({
       type: "turn.terminal",
       status,
@@ -332,6 +354,7 @@ export class CodexSession implements ProviderSession {
   private disconnect(failure: Failure): void {
     if (this.dead || this.closing !== undefined) return;
     this.dead = true;
+    this.background.end();
     if (this.active !== undefined) this.finish(this.active, "failed", false, failure);
     this.output.sessionStatus("error", failure.message);
     this.output.end();
@@ -341,6 +364,7 @@ export class CodexSession implements ProviderSession {
   }
 
   private async shutdown(): Promise<void> {
+    this.background.end();
     if (this.active !== undefined) this.finish(this.active, "interrupted", false);
     try {
       await this.appServer.close();

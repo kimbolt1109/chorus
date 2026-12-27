@@ -156,11 +156,11 @@ export class CodexTurn {
       if (pending.nativeId === nativeId) this.cancelRequest(id, pending);
   }
 
-  settle(status: TerminalStatus): void {
+  settle(status: TerminalStatus, background?: ReadonlySet<string>): void {
     clearTimeout(this.interruptTimer);
     this.finalizing = true;
     this.cancelRequests();
-    this.items.settle(status);
+    this.items.settle(status, background);
   }
 
   cancelRequests(): void {

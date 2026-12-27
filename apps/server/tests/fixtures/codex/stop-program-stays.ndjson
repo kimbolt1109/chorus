@@ -17,3 +17,5 @@
 {"type":"emit_inbound","frame":{"id":5,"result":{"data":[{"itemId":"job","processId":"22","command":"npm run deploy","cwd":"C:\\work","osPid":null,"cpuPercent":null,"rssKb":null}],"nextCursor":null}}}
 {"type":"expect_outbound","label":"terminate","frame":{"id":6,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0","processId":"22"}}}
 {"type":"emit_inbound","frame":{"id":6,"result":{"terminated":true}}}
+{"type":"expect_outbound","label":"list again","frame":{"id":7,"method":"thread/backgroundTerminals/list","params":{"threadId":"01a246ed-42cf-7901-ac90-6d12094f73f0"}}}
+{"type":"emit_inbound","frame":{"id":7,"result":{"data":[{"itemId":"job","processId":"22","command":"npm run deploy","cwd":"C:\\work","osPid":null,"cpuPercent":null,"rssKb":null}],"nextCursor":null}}}

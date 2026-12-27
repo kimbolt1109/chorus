@@ -49,9 +49,9 @@ describe("Stop during a Codex command", () => {
   });
 
   it.each([
-    { reason: "Codex refuses to say what runs", fixture: "stop-refused" },
-    { reason: "the program does not end", fixture: "stop-program-stays" },
-  ])("says that the command may still be running when $reason", async ({ fixture }) => {
+    { reason: "Codex refuses to say what runs", fixture: "stop-refused", left: [] },
+    { reason: "the program does not end", fixture: "stop-program-stays", left: ["job"] },
+  ])("says that the command may still be running when $reason", async ({ fixture, left }) => {
     const run = replay(fixture, { timeouts: { commandEndTimeoutMs: 50 } });
     const session = await run.open();
     const events = watch(session);
@@ -74,7 +74,12 @@ describe("Stop during a Codex command", () => {
       },
     });
     expect(notice).toBeLessThan(seen.findIndex(({ type }) => type === "turn.terminal"));
-    assertContract(seen, 1);
+    // A program that Codex still lists is followed, so its row stays and can be stopped again.
+    const counted = seen.flatMap((event) =>
+      event.type === "background.updated" ? [event.pendingCount] : [],
+    );
+    expect(counted).toEqual(left.length === 0 ? [] : [1, 0]);
+    assertContract(seen, 1, left);
     await run.assertExit([0]);
   });
 });
