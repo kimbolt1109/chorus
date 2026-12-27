@@ -640,10 +640,8 @@ export function Composer({
             threadId={thread.id}
             text={text}
             disabled={sending || text.trim() === ""}
-            onScheduled={() => {
-              setText("");
-              innerRef.current?.focus();
-            }}
+            returnFocus={() => innerRef.current?.focus()}
+            onScheduled={() => setText("")}
           />
 
           <div className="composer__end">

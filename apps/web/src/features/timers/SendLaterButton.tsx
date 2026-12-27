@@ -24,6 +24,7 @@ export function SendLaterButton({
   text,
   disabled,
   placement = "above",
+  returnFocus,
   onScheduled,
 }: {
   threadId: string;
@@ -32,7 +33,9 @@ export function SendLaterButton({
   disabled?: boolean;
   /** Which side of the button the popover opens on. */
   placement?: "above" | "below";
-  /** Called once the timer is set, so the composer can clear its draft and take the focus. */
+  /** Takes the focus when the popover closes; without it the button does. */
+  returnFocus?(): void;
+  /** Called once the timer is set, so the composer can clear its draft. */
   onScheduled?(timer: Timer): void;
 }) {
   const { client } = useRpc();
@@ -40,6 +43,7 @@ export function SendLaterButton({
   const ids = useId();
   const root = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState<When>("in");
   const [delay, setDelay] = useState("30");
@@ -64,7 +68,8 @@ export function SendLaterButton({
   function close() {
     setOpen(false);
     setError(null);
-    button.current?.focus();
+    if (returnFocus === undefined) button.current?.focus();
+    else returnFocus();
   }
 
   useEffect(() => {
@@ -81,6 +86,9 @@ export function SendLaterButton({
 
   async function schedule() {
     if (!draft.ok || working) return;
+    // The Schedule button is about to be disabled, which would drop the focus on the page. There a
+    // bare Y answers an open approval, so a text field holds it until the server has answered.
+    field.current?.focus();
     setWorking(true);
     setError(null);
     try {
@@ -90,8 +98,7 @@ export function SendLaterButton({
         title: "Message scheduled",
         message: `Sends ${whenPhrase(values, now) ?? "later"} to this thread.`,
       });
-      setOpen(false);
-      button.current?.focus();
+      close();
       onScheduled?.(timer);
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Could not schedule the message.");
@@ -155,8 +162,10 @@ export function SendLaterButton({
           {when === "in" ? (
             <div className="tm-chips">
               <input
+                ref={field}
                 className="tm-input tm-input--short"
                 value={delay}
+                readOnly={working}
                 aria-label="Delay"
                 inputMode="numeric"
                 autoFocus
@@ -178,8 +187,10 @@ export function SendLaterButton({
             </div>
           ) : (
             <input
+              ref={field}
               className="tm-input tm-input--short"
               value={time}
+              readOnly={working}
               aria-label="Time, 24-hour"
               inputMode="numeric"
               autoFocus

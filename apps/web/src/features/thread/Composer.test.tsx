@@ -331,6 +331,21 @@ describe("Composer", () => {
     expect(message().value).toBe("yes, and then");
   });
 
+  it.each([
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+    ["the clock", () => userEvent.click(screen.getByRole("button", { name: "Send later" }))],
+  ])("goes back to the box when Send later is closed with %s", async (_name, close) => {
+    mount();
+    await type("run the nightly checks");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Delay"));
+    await close();
+    expect(screen.queryByRole("dialog", { name: "Send later" })).toBeNull();
+    expect(document.activeElement).toBe(message());
+    expect(message().value).toBe("run the nightly checks");
+  });
+
   it("keeps a new line on Shift+Enter without sending", async () => {
     const rig = mount();
     await type("line one");

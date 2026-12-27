@@ -116,6 +116,35 @@ describe("SendLaterButton", () => {
     expect(onScheduled).not.toHaveBeenCalled();
   });
 
+  // A browser takes the focus off a button that gets disabled, and a bare Y on the page answers an
+  // open approval. jsdom leaves the focus there, so this looks for the text field that must have it.
+  it.each([
+    ["After a delay", "Delay"],
+    ["At a time", "Time, 24-hour"],
+  ])("keeps the focus in a text field until it is scheduled: %s", async (when, label) => {
+    const { user, create, socket } = await mount();
+    await user.click(screen.getByRole("button", { name: "Send later" }));
+    await user.click(screen.getByRole("button", { name: when }));
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    const before = field.value;
+    await user.click(screen.getByRole("button", { name: "Schedule" }));
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("yes");
+    expect(field.value).toBe(before);
+
+    await act(async () => {
+      socket().receive({
+        t: "err",
+        id: create()?.id ?? 0,
+        error: { code: "internal", message: "The database is locked" },
+      });
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("{Backspace}");
+    expect(field.value).not.toBe(before);
+  });
+
   it("closes when the owner clicks outside it", async () => {
     const { user } = await mount();
     await user.click(screen.getByRole("button", { name: "Send later" }));
