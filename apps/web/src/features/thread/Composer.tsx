@@ -38,9 +38,9 @@ import { useToast } from "@/ui/overlays/useToast";
 import { AttachmentChips, releasePreviews, useComposerAttachments } from "./ComposerAttachments";
 import { canStop } from "./canStop";
 import {
-  clearComposerReferences,
   formatReferencesForMessage,
   removeComposerReference,
+  removeSentReferences,
   useComposerReferences,
 } from "./composerDraftBus";
 import { ComposerReferences } from "./ComposerReferences";
@@ -392,7 +392,7 @@ export function Composer({
         attachments: message.attachments.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
       });
-      clearComposerReferences(thread.id);
+      removeSentReferences(thread.id, references);
       releasePreviews(message.attachments);
       // One that came while this message was on its way is about the message after it.
       setNotice((shown) => (shown === notice && shown?.untilSent === true ? null : shown));

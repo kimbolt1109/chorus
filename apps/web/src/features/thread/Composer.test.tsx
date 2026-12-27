@@ -18,6 +18,7 @@ import { rpcFixture } from "@/lib/rpc/rpc.fixtures";
 import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { Composer } from "./Composer";
+import { addComposerReference } from "./composerDraftBus";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -233,6 +234,38 @@ describe("an unsent message", () => {
     cleanup();
     mount(here);
     expect(screen.queryByText("notes.txt")).toBeNull();
+  });
+});
+
+describe("review comments", () => {
+  const thread = idleThread();
+  const comment = (line: number) => ({
+    kind: "file_comment" as const,
+    file: "src/pay.ts",
+    line,
+    snippet: "",
+    comment: "Rounds the wrong way",
+  });
+  const chip = (line: number) => screen.queryByText(`src/pay.ts:${line}`);
+
+  it("stay in the box when they were added while a message was on its way", async () => {
+    const rig = mount(thread);
+    act(() => addComposerReference(thread.id, comment(12)));
+    await type("Fix this{Enter}");
+    act(() => addComposerReference(thread.id, comment(40)));
+    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({
+      text: expect.stringContaining("src/pay.ts:12"),
+    });
+    await act(async () => rig.respondLast({ runId: "run-1" }));
+
+    expect(chip(12)).toBeNull();
+    expect(chip(40)).toBeTruthy();
+    await type("And this{Enter}");
+    expect(rig.requests("threads.send").at(-1)?.params).toMatchObject({
+      text: expect.stringContaining("src/pay.ts:40"),
+    });
+    await act(async () => rig.respondLast({ runId: "run-2" }));
+    expect(chip(40)).toBeNull();
   });
 });
 
