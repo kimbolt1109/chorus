@@ -59,8 +59,8 @@ const RUNS_SEARCHED_FOR_JOINED = 5;
 type Param = string | number;
 
 /** SQLite fails on a row that is not JSON, and one such row must not hide the others. */
-const storedTime = (field: "startedAt" | "endedAt"): string =>
-  `CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.${field}') END`;
+const RUN_BROKE_OFF = `CASE WHEN json_valid(payload_json)
+  THEN json_extract(payload_json, '$.status') IN ('interrupted', 'failed') ELSE 0 END`;
 
 /**
  * The projections. A read of one row throws when the row cannot be decoded; a list hands such a
@@ -130,11 +130,12 @@ export class SqliteReader {
     // Inside a text the quotes are escaped, so only a real key and its value match.
     const mark = `"clientMessageId":${JSON.stringify(clientMessageId)}`;
     const row = this.statements.one(
-      `SELECT id FROM runs WHERE thread_id = ? AND instr(payload_json, ?) > 0
-         AND NOT (${storedTime("startedAt")} IS NULL AND ${storedTime("endedAt")} IS NOT NULL)
+      `SELECT id FROM runs WHERE thread_id = ? AND instr(payload_json, ?) > 0 AND NOT ${RUN_BROKE_OFF}
        UNION ALL
        SELECT run_id AS id FROM items WHERE instr(payload_json, ?) > 0 AND run_id IN
-         (SELECT id FROM runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?)
+         (SELECT id FROM
+           (SELECT id, payload_json FROM runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?)
+          WHERE NOT ${RUN_BROKE_OFF})
        LIMIT 1`,
       [threadId, mark, mark, threadId, RUNS_SEARCHED_FOR_JOINED],
     );
