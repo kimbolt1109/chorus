@@ -77,6 +77,42 @@ describe("live output across a re-sent thread snapshot", () => {
   });
 });
 
+describe("live text of a reply", () => {
+  const reply = (id: string, streaming: boolean): ThreadSnapshot["items"][number] => ({
+    runId: "r1",
+    item: {
+      id,
+      type: "assistant_message",
+      status: streaming ? "running" : "completed",
+      text: "The plan",
+      streaming,
+    },
+  });
+
+  it("is followed while the reply is written, and not after", async () => {
+    const { actions, open, liveOutput, state } = harness();
+    await actions.openThread("t1");
+    const [thread] = open("thread");
+    thread?.handlers.onSnapshot(
+      { ...snapshot, items: [reply("done", false), reply("m1", true)] },
+      1,
+    );
+    expect(open("output").map((entry) => entry.topic)).toEqual([
+      { kind: "output", threadId: "t1", itemId: "m1" },
+    ]);
+    open("output")[0]?.handlers.onOutput?.("replace", "The plan has two");
+    open("output")[0]?.handlers.onOutput?.("append", " steps");
+    expect(liveOutput()).toEqual({ m1: "The plan has two steps" });
+
+    const finished = { ...reply("m1", false).item, text: "The plan has two steps." } as TurnItem;
+    thread?.handlers.onEvent({ type: "item.upserted", runId: "r1", item: finished }, 2);
+
+    expect(open("output")).toEqual([]);
+    expect(liveOutput()).toEqual({});
+    expect(state().thread?.items.at(-1)?.item).toEqual(finished);
+  });
+});
+
 describe("loading older turns", () => {
   const turn = (id: string, ordinal: number) =>
     ({ id, ordinal }) as unknown as ThreadSnapshot["runs"][number];

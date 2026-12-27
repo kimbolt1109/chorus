@@ -1,4 +1,10 @@
-import type { Run, ThreadItem, ThreadSnapshot, TurnItem } from "@chorus/core";
+import {
+  newestText,
+  type Run,
+  type ThreadItem,
+  type ThreadSnapshot,
+  type TurnItem,
+} from "@chorus/core";
 
 import { cleanText, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import { cutToRows } from "@/ui/frame.js";
@@ -12,7 +18,7 @@ export interface TranscriptOptions {
   /** Cells available to a card, excluding the two-cell gutter this module adds. */
   readonly width: number;
   readonly theme: Theme;
-  /** Live output of a running command, keyed by the item id. */
+  /** What running commands, thoughts and replies have streamed, keyed by the item id. */
   readonly liveOutput?: Readonly<Record<string, string>>;
   /** Item ids the owner collapsed with `Tab`/`z`. */
   readonly collapsed?: ReadonlySet<string>;
@@ -414,13 +420,12 @@ function planLines(
   return lines;
 }
 
-/** The saved text, or the fuller live one while the thought is still being written. */
-function thoughtText(
-  item: Extract<TurnItem, { type: "reasoning" }>,
+/** The saved text, or the fuller live one while the thought or reply is still being written. */
+function writtenText(
+  item: Extract<TurnItem, { type: "reasoning" | "assistant_message" }>,
   options: TranscriptOptions,
 ): string {
-  const live = item.streaming ? options.liveOutput?.[item.id] : undefined;
-  return live !== undefined && live !== "" ? live : item.text;
+  return item.streaming ? newestText(item.text, options.liveOutput?.[item.id]) : item.text;
 }
 
 function reasoningLines(
@@ -433,7 +438,7 @@ function reasoningLines(
   const head = streaming
     ? `${styler.fgHex(palette.plan, spinnerGlyph(options.theme, options.frame ?? 0))} ${shimmerText(styler, "Thinking", options.frame ?? 0, palette.plan, "#ffffff")}`
     : `${styler.fgHex(palette.plan, "◇")} ${styler.dim("Thought")}`;
-  const all = cleanText(thoughtText(item, options))
+  const all = cleanText(writtenText(item, options))
     .split("\n")
     .filter((line) => line.trim() !== "");
   const limit = collapsed ? THOUGHT_LINES : all.length;
@@ -476,7 +481,7 @@ function canFold(item: TurnItem, options: TranscriptOptions): boolean {
       });
     case "reasoning":
       return (
-        split(thoughtText(item, options)).filter((line) => line.trim() !== "").length >
+        split(writtenText(item, options)).filter((line) => line.trim() !== "").length >
         THOUGHT_LINES
       );
     default:
@@ -504,7 +509,8 @@ export function renderTurnItem(item: TurnItem, options: TranscriptOptions): stri
     }
     case "assistant_message": {
       const lines: string[] = [];
-      if (item.text.trim() !== "") lines.push(...markdown(item.text, width, options));
+      const text = writtenText(item, options);
+      if (text.trim() !== "") lines.push(...markdown(text, width, options));
       if (item.streaming) lines.push(styler.fgHex(palette.flameHigh, "▊"));
       if (item.status === "failed") lines.push(GUTTER + styler.fgHex(palette.danger, "(failed)"));
       return lines.length > 0 ? lines : [""];

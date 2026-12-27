@@ -125,6 +125,8 @@ export interface SessionRunnerDeps {
   clock: () => string;
   logger: Logger;
   isShuttingDown: () => boolean;
+  /** Saves what readers see of the replies this run is still writing, in whichever thread. */
+  saveShown: (run: Run) => void;
   onTurnSettled: (runtime: ThreadRuntime) => void;
   providerSessions?: ProviderSessionLedgerPort;
 }
@@ -594,6 +596,11 @@ export class ThreadSessionRunner {
   ): Promise<void> {
     const { supportsSteer, forgetsBetweenTurns, turnTextLimit } = session.capabilities;
     const { note, lead } = owedNote(this.deps.store, thread.id, input, turnTextLimit);
+    if (runtime.sessionNeedsHistory) {
+      // The threads before a fork can be at work, and what they say is read from the store.
+      const { inherited } = pastConversation(this.deps.store, thread, run.id);
+      for (const turn of inherited) this.deps.saveShown(turn);
+    }
     const payload = runtime.sessionNeedsHistory
       ? withThreadHandoff(this.deps.store, thread, run.id, input, {
           folder: runtime.sessionCwd,

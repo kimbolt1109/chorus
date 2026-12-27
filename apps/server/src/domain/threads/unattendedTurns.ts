@@ -121,7 +121,7 @@ export function keepWithItsRun(
 export function endAgentWork(ctx: TurnEventContext, runIds: ReadonlySet<string>): void {
   if (runIds.size === 0) return;
   // A snapshot written later than this would show the item as running again.
-  ctx.paragraphBuffer.flushAll();
+  for (const runId of runIds) ctx.paragraphBuffer.finishRun(runId);
   ctx.unitOfWork.run((tx) => {
     for (const runId of runIds) settleOpenItems(tx, ctx.threadId, runId, "interrupted");
   });

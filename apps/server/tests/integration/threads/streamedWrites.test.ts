@@ -1,11 +1,11 @@
-import type { AdapterEvent, TurnItem } from "@chorus/core";
+import { OUTPUT_TAIL_CHARS, type AdapterEvent, type TurnItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Store } from "@/domain/persistence/store.js";
-import { LiveOutputHub, outputKey } from "@/domain/streams/liveOutput.js";
+import { itemStreams, LiveOutputHub, outputKey } from "@/domain/streams/liveOutput.js";
 import { StreamHub } from "@/domain/streams/streamHub.js";
 import { UnitOfWork } from "@/domain/streams/unitOfWork.js";
-import { ParagraphBuffer } from "@/domain/threads/paragraphBuffer.js";
+import { ParagraphBuffer, type StreamingMode } from "@/domain/threads/paragraphBuffer.js";
 import {
   applyAdapterEvent,
   createActiveTurn,
@@ -14,6 +14,7 @@ import {
   type ActiveTurn,
   type TurnEventContext,
 } from "@/domain/threads/threadTurnEvents.js";
+import { endAgentWork } from "@/domain/threads/unattendedTurns.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { CodexItems } from "@/infrastructure/providers/codex/codexItems.js";
 import { createStepClock } from "@tests/support/backends.js";
@@ -22,18 +23,22 @@ import { recordingLogger } from "@tests/support/loggers.js";
 
 const DELTAS = 1_000;
 const CHUNK = "thinking about the next step of the plan ";
+/** Longer than what a live stream keeps. */
+const VERY_LONG = 300_000;
 
 /** Streamed deltas through the Codex adapter's items and the turn's event handling into SQLite. */
-describe("streamed reasoning and command output", () => {
+describe("streamed messages, reasoning and command output", () => {
   let store: Store;
   let liveOutput: LiveOutputHub;
   let context: TurnEventContext;
   let active: ActiveTurn;
   let items: CodexItems;
   let threadId: string;
+  let mode: StreamingMode;
 
   beforeEach(() => {
     vi.useFakeTimers();
+    mode = "paragraph";
     store = openSqliteStore({ path: ":memory:", clock: createStepClock() });
     const thread = aThread({ status: "running" });
     const run = aRun({ threadId: thread.id, status: "running" });
@@ -58,8 +63,9 @@ describe("streamed reasoning and command output", () => {
         noteTurnSettled: () => undefined,
       } as unknown as TurnEventContext["providers"],
       paragraphBuffer: new ParagraphBuffer({
-        getMode: () => "paragraph",
+        getMode: () => mode,
         onFlush: (runId, item) => persistFlushedItem(unitOfWork, threadId, runId, item),
+        live: itemStreams(liveOutput, threadId),
       }),
       clock: createStepClock(),
       logger: recordingLogger().logger,
@@ -91,26 +97,123 @@ describe("streamed reasoning and command output", () => {
   }
 
   /** The text a late subscriber and its following chunks add up to. */
-  function follow(itemId: string): { text: () => string; ended: () => boolean } {
+  function follow(itemId: string) {
     let text = "";
+    let received = 0;
     let ended = false;
     liveOutput.subscribe(outputKey(threadId, itemId), {
       write: (mode, chunk) => {
         text = mode === "replace" ? chunk : text + chunk;
+        received += chunk.length;
       },
       end: () => {
         ended = true;
       },
     });
-    return { text: () => text, ended: () => ended };
+    return { text: () => text, received: () => received, ended: () => ended };
   }
 
-  function stream(method: string, itemId: string): void {
+  function stream(method: string, itemId: string, delta = CHUNK): void {
     for (let index = 0; index < DELTAS; index += 1) {
-      items.update(method, { itemId, delta: CHUNK });
+      items.update(method, { itemId, delta });
       vi.advanceTimersByTime(50);
     }
   }
+
+  const startMessage = () =>
+    items.update("item/started", { item: { id: "m1", type: "agentMessage" } });
+  const endMessage = (text: string) =>
+    items.update("item/completed", { item: { id: "m1", type: "agentMessage", text } });
+  const charsWritten = (versions: readonly TurnItem[]) =>
+    // Each saved version is written twice: the item row and the event.
+    versions.reduce((sum, item) => sum + 2 * ("text" in item ? item.text.length : 0), 0);
+
+  it("writes a message of 1,000 deltas in less than 3 times the final text", () => {
+    const sentence = "A sentence of the reply.\n\n";
+    const final = sentence.repeat(DELTAS + 1);
+    startMessage();
+    items.update("item/agentMessage/delta", { itemId: "m1", delta: sentence });
+    const first = follow("m1");
+    stream("item/agentMessage/delta", "m1", sentence);
+    const late = follow("m1");
+    expect(late.text()).toBe(final);
+    expect(first.text()).toBe(final);
+    expect(first.received()).toBe(final.length);
+    endMessage(final);
+
+    const versions = saved("m1");
+    expect(charsWritten(versions)).toBeLessThan(3 * final.length);
+    expect(versions.at(-1)).toMatchObject({ status: "completed", text: final, streaming: false });
+    expect(store.listItems([active.runId])[0]?.item).toEqual(versions.at(-1));
+    expect(late.ended()).toBe(true);
+  });
+
+  it("keeps the newest text of a message when the turn is interrupted", () => {
+    startMessage();
+    stream("item/agentMessage/delta", "m1");
+    const live = follow("m1");
+
+    settleActiveTurn(context, active, { status: "interrupted", failure: null, tokens: null });
+
+    expect(store.listItems([active.runId])[0]?.item).toMatchObject({
+      status: "interrupted",
+      streaming: false,
+      text: CHUNK.repeat(DELTAS),
+    });
+    expect(live.ended()).toBe(true);
+  });
+
+  it("saves the whole of a message that is longer than its live stream keeps", () => {
+    startMessage();
+    const delta = "x".repeat(VERY_LONG / DELTAS - 1) + "\n";
+    stream("item/agentMessage/delta", "m1", delta);
+    const final = delta.repeat(DELTAS);
+    expect(follow("m1").text()).toBe(final.slice(-OUTPUT_TAIL_CHARS));
+
+    endMessage(final);
+
+    expect(saved("m1").at(-1)).toMatchObject({ text: final, streaming: false });
+  });
+
+  it("neither saves nor streams a message before its end when replies come whole", () => {
+    mode = "turn";
+    startMessage();
+    stream("item/agentMessage/delta", "m1", "A sentence of the reply.\n\n");
+    expect(saved("m1")).toEqual([]);
+    expect(liveOutput.isOpen(outputKey(threadId, "m1"))).toBe(false);
+
+    endMessage("The reply.");
+    expect(saved("m1")).toHaveLength(1);
+  });
+
+  it("goes on streaming what background agents write after the turn has ended", () => {
+    const nested = (text: string): TurnItem => ({
+      id: "a1",
+      type: "assistant_message",
+      status: "running",
+      parentItemId: "agent",
+      text,
+      streaming: true,
+    });
+    applyAdapterEvent(context, active, { type: "item.updated", item: nested("One.\n\n") });
+    const live = follow("a1");
+    settleActiveTurn(context, active, {
+      status: "completed",
+      failure: null,
+      tokens: null,
+      keepRequests: true,
+    });
+
+    context.paragraphBuffer.push(active.runId, nested("One.\n\nTwo.\n\n"));
+    expect(live.text()).toBe("One.\n\nTwo.\n\n");
+
+    endAgentWork(context, new Set([active.runId]));
+    expect(live.ended()).toBe(true);
+    expect(store.listItems([active.runId])[0]?.item).toMatchObject({
+      status: "interrupted",
+      text: "One.\n\nTwo.\n\n",
+    });
+  });
 
   it("writes 1,000 reasoning deltas in less than 3 times the final text", () => {
     items.update("item/started", { item: { id: "r1", type: "reasoning" } });

@@ -12,7 +12,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
-import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
+import { itemStreams, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
@@ -54,6 +54,7 @@ export interface ThreadSessionManagerDeps {
 export class ThreadSessionManager {
   private readonly store: Store;
   private readonly unitOfWork: UnitOfWork;
+  private readonly liveOutput: LiveOutputHub;
   private readonly projects: ProjectServicePort;
   private readonly clock: () => string;
   private readonly newId: () => string;
@@ -67,6 +68,7 @@ export class ThreadSessionManager {
   constructor(deps: ThreadSessionManagerDeps) {
     this.store = deps.store;
     this.unitOfWork = deps.unitOfWork;
+    this.liveOutput = deps.liveOutput;
     this.projects = deps.projects;
     this.clock = deps.clock;
     this.newId = deps.newId;
@@ -82,6 +84,7 @@ export class ThreadSessionManager {
       clock: deps.clock,
       logger: deps.logger,
       isShuttingDown: () => this.shuttingDown,
+      saveShown: ({ id, threadId }) => this.runtimes.get(threadId)?.paragraphBuffer.saveShown(id),
       onTurnSettled: (runtime) => {
         void this.drainQueue(runtime);
       },
@@ -399,6 +402,11 @@ export class ThreadSessionManager {
     runtime.paragraphBuffer.clear();
   }
 
+  /** Saves the newest text of every running reply, thought and command; they go on afterwards. */
+  saveRunning(): void {
+    for (const { paragraphBuffer } of this.runtimes.values()) paragraphBuffer.flushAll();
+  }
+
   shutdown(): Promise<void> {
     if (this.shutdownTask !== null) return this.shutdownTask;
     this.shuttingDown = true;
@@ -446,6 +454,7 @@ export class ThreadSessionManager {
         paragraphBuffer: new ParagraphBuffer({
           getMode: () => this.projects.getPreferences().streaming,
           onFlush: (runId, item) => persistFlushedItem(this.unitOfWork, threadId, runId, item),
+          live: itemStreams(this.liveOutput, threadId),
         }),
         starting: null,
         deleted: false,

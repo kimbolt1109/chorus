@@ -14,7 +14,7 @@ export const TopicSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("shell") }),
   z.object({ kind: z.literal("thread"), threadId: z.string().min(1) }),
   z.object({ kind: z.literal("team"), runId: z.string().min(1) }),
-  /** Live output of one running command item; unpersisted. */
+  /** Live text of one item while it runs: a command's output, a thought or a message; unpersisted. */
   z.object({ kind: z.literal("output"), threadId: z.string().min(1), itemId: z.string().min(1) }),
   z.object({ kind: z.literal("terminal"), terminalId: z.string().min(1) }),
   z.object({ kind: z.literal("automation") }),

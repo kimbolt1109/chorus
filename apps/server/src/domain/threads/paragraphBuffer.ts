@@ -1,18 +1,24 @@
 import type { Preferences, TurnItem } from "@chorus/core";
 
+import type { ItemStreams } from "@/domain/streams/liveOutput.js";
+
 export type StreamingMode = Preferences["streaming"];
 
 export const DEFAULT_PARAGRAPH_FLUSH_MS = 400;
 /**
- * A running reasoning block or command is saved again only when its text is this many times longer,
- * so all the saved copies together stay a small multiple of the final one. The text in between
- * goes to the live stream, not to the database.
+ * A running message, reasoning block or command is saved again only when its text is this many
+ * times longer, so all the saved copies together stay a small multiple of the final one. The text
+ * in between goes to the live stream, not to the database.
  */
 const SNAPSHOT_GROWTH = 4;
+/** Characters in the longest paragraph break: two line ends of two characters each. */
+const LONGEST_BREAK = 4;
 
 export interface ParagraphBufferOptions {
   getMode: () => StreamingMode;
   onFlush: (runId: string, item: TurnItem) => void;
+  /** Where a running message is shown between two saved copies. */
+  live: ItemStreams;
   flushIntervalMs?: number;
 }
 
@@ -26,94 +32,88 @@ interface HeldSnapshot {
   saved: GrowingItem;
 }
 
-interface BufferedEntry {
+/** A message that is still being written. */
+interface RunningMessage {
   runId: string;
   item: AssistantItem;
-  dirty: boolean;
-  lastBreakEnd: number;
+  /** The version the store has, or null before the first one. */
+  saved: AssistantItem | null;
+  /** The text its live stream was last brought to, or undefined before that opens. */
+  shown: string | undefined;
+  /** Where the last paragraph break ends, and how much of the text was searched for one. */
+  breakEnd: number;
+  searched: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
 /**
- * Coalesces streaming assistant_message snapshots according to Preferences.streaming:
- * - "paragraph": flushes at double-newline paragraph boundaries or every <= 400 ms.
- * - "turn": holds streaming snapshots until item completion or turn end.
- * Reasoning and command snapshots flush when they first appear, when anything but their streamed
+ * Decides when a reader sees a running item grow, and which of its versions are saved.
+ *
+ * Messages follow Preferences.streaming:
+ * - "paragraph": shown on their live stream at double-newline paragraph boundaries or every
+ *   <= 400 ms, and saved at the first of those moments and whenever the text has grown fourfold.
+ * - "turn": neither shown nor saved until the message completes or the turn ends.
+ * Reasoning and command snapshots are saved when they first appear, when anything but their streamed
  * text changes, and when that text has grown fourfold.
- * Terminal snapshots (completed, interrupted, failed, declined, or streaming=false) flush at once.
+ * Terminal snapshots (completed, interrupted, failed, declined, or streaming=false) are saved at once.
  */
 export class ParagraphBuffer {
   private readonly getMode: () => StreamingMode;
   private readonly onFlush: (runId: string, item: TurnItem) => void;
+  private readonly live: ItemStreams;
   private readonly flushIntervalMs: number;
-  private readonly entries = new Map<string, BufferedEntry>();
+  private readonly messages = new Map<string, RunningMessage>();
   private readonly held = new Map<string, HeldSnapshot>();
 
   constructor(options: ParagraphBufferOptions) {
     this.getMode = options.getMode;
     this.onFlush = options.onFlush;
+    this.live = options.live;
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_PARAGRAPH_FLUSH_MS;
   }
 
   push(runId: string, item: TurnItem): void {
-    if (item.type === "reasoning" || item.type === "command") {
-      this.pushGrowing(runId, item);
-      return;
-    }
-    if (item.type !== "assistant_message") {
-      this.onFlush(runId, item);
-      return;
-    }
+    if (item.type === "assistant_message") this.pushMessage(runId, item);
+    else if (item.type === "reasoning" || item.type === "command") this.pushGrowing(runId, item);
+    else this.onFlush(runId, item);
+  }
 
+  private pushMessage(runId: string, item: AssistantItem): void {
     const key = `${runId}:${item.id}`;
+    let message = this.messages.get(key);
     if (isTerminalAssistant(item)) {
-      const existing = this.entries.get(key);
-      if (existing !== undefined) {
-        clearEntryTimer(existing);
-        this.entries.delete(key);
-      }
+      if (message !== undefined) this.endMessage(key, message);
       this.onFlush(runId, item);
       return;
     }
 
-    let entry = this.entries.get(key);
-    if (entry === undefined) {
-      entry = { runId, item, dirty: true, lastBreakEnd: 0, timer: null };
-      this.entries.set(key, entry);
+    if (message === undefined) {
+      message = {
+        runId,
+        item,
+        saved: null,
+        shown: undefined,
+        breakEnd: 0,
+        searched: 0,
+        timer: null,
+      };
+      this.messages.set(key, message);
     } else {
-      entry.runId = runId;
-      entry.item = item;
-      entry.dirty = true;
+      message.item = item;
     }
 
     if (this.getMode() === "turn") {
-      clearEntryTimer(entry);
+      clearMessageTimer(message);
       return;
     }
-
-    const breakEnd = lastParagraphBreakEnd(item.text);
-    if (breakEnd > entry.lastBreakEnd) {
-      clearEntryTimer(entry);
-      entry.lastBreakEnd = breakEnd;
-      entry.dirty = false;
-      this.onFlush(entry.runId, entry.item);
+    if (passParagraphBreak(message)) {
+      this.release(message);
       return;
     }
-
-    if (entry.timer === null) {
-      const target = entry;
-      const timer = setTimeout(() => {
-        target.timer = null;
-        if (!target.dirty) return;
-        target.dirty = false;
-        target.lastBreakEnd = Math.max(
-          target.lastBreakEnd,
-          lastParagraphBreakEnd(target.item.text),
-        );
-        this.onFlush(target.runId, target.item);
-      }, this.flushIntervalMs);
-      timer.unref();
-      entry.timer = timer;
+    if (message.timer === null) {
+      const target = message;
+      message.timer = setTimeout(() => this.release(target), this.flushIntervalMs);
+      message.timer.unref();
     }
   }
 
@@ -133,41 +133,73 @@ export class ParagraphBuffer {
     this.onFlush(runId, item);
   }
 
+  /** Saves the newest version of everything that is running, which goes on afterwards. */
   flushAll(): void {
     const held = [...this.held.values()];
     this.held.clear();
     for (const { runId, item, saved } of held) {
       if (item !== saved) this.onFlush(runId, item);
     }
+    for (const message of this.messages.values()) this.save(message);
+  }
 
-    const snapshot = [...this.entries.values()];
-    this.entries.clear();
-    for (const entry of snapshot) {
-      clearEntryTimer(entry);
-      if (entry.dirty) {
-        entry.dirty = false;
-        this.onFlush(entry.runId, entry.item);
-      }
+  /** Saves what readers see of a run's messages, and shows them nothing new. */
+  saveShown(runId: string): void {
+    for (const message of this.messages.values()) {
+      const { item, saved, shown } = message;
+      if (message.runId !== runId || shown === undefined || shown === saved?.text) continue;
+      message.saved = shown === item.text ? item : { ...item, text: shown };
+      this.onFlush(runId, message.saved);
+    }
+  }
+
+  /**
+   * Saves what is held and closes the messages of a run that is over. With `agentsGoOn` its
+   * background agents are still writing theirs, so those stay open.
+   */
+  finishRun(runId: string, { agentsGoOn = false }: { agentsGoOn?: boolean } = {}): void {
+    this.flushAll();
+    for (const [key, message] of this.messages) {
+      if (message.runId !== runId) continue;
+      if (agentsGoOn && message.item.parentItemId !== undefined) continue;
+      this.endMessage(key, message);
     }
   }
 
   clear(): void {
-    for (const entry of this.entries.values()) {
-      clearEntryTimer(entry);
-    }
-    this.entries.clear();
+    for (const [key, message] of this.messages) this.endMessage(key, message);
     this.held.clear();
+  }
+
+  private release(message: RunningMessage): void {
+    const { item, saved } = message;
+    if (saved === null || isMessageWorthSaving(saved, item)) this.save(message);
+    else this.show(message);
+  }
+
+  private show(message: RunningMessage): void {
+    clearMessageTimer(message);
+    this.live.show(message.item.id, message.shown, message.item.text);
+    message.shown = message.item.text;
+  }
+
+  /** The live stream goes first: whoever hears of a saved copy may join the stream at once. */
+  private save(message: RunningMessage): void {
+    if (message.item === message.saved) return;
+    this.show(message);
+    message.saved = message.item;
+    this.onFlush(message.runId, message.item);
+  }
+
+  private endMessage(key: string, message: RunningMessage): void {
+    clearMessageTimer(message);
+    this.messages.delete(key);
+    if (message.shown !== undefined) this.live.end(message.item.id);
   }
 }
 
-function isTerminalAssistant(item: Extract<TurnItem, { type: "assistant_message" }>): boolean {
-  return (
-    !item.streaming ||
-    item.status === "completed" ||
-    item.status === "interrupted" ||
-    item.status === "failed" ||
-    item.status === "declined"
-  );
+function isTerminalAssistant(item: AssistantItem): boolean {
+  return !item.streaming || (item.status !== "running" && item.status !== "pending");
 }
 
 function isSettledGrowing(item: GrowingItem): boolean {
@@ -181,9 +213,17 @@ function isWorthSaving(saved: GrowingItem, next: GrowingItem): boolean {
     if (next.command !== saved.command || next.cwd !== saved.cwd) return true;
     if (next.exitCode !== saved.exitCode) return true;
   }
-  const length = streamedText(next).length;
-  const savedLength = streamedText(saved).length;
-  return length > savedLength && length >= savedLength * SNAPSHOT_GROWTH;
+  return hasGrown(streamedText(saved), streamedText(next));
+}
+
+/** A rewritten text is saved too: clients take the longer of the saved and the live one. */
+function isMessageWorthSaving(saved: AssistantItem, next: AssistantItem): boolean {
+  if (next.status !== saved.status || !next.text.startsWith(saved.text)) return true;
+  return hasGrown(saved.text, next.text);
+}
+
+function hasGrown(saved: string, next: string): boolean {
+  return next.length > saved.length && next.length >= saved.length * SNAPSHOT_GROWTH;
 }
 
 /** The part of a growing item that arrives piece by piece. */
@@ -191,18 +231,25 @@ function streamedText(item: GrowingItem): string {
   return item.type === "reasoning" ? item.text : (item.outputPreview ?? "");
 }
 
-function clearEntryTimer(entry: BufferedEntry): void {
-  if (entry.timer !== null) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-  }
+function clearMessageTimer(message: RunningMessage): void {
+  if (message.timer === null) return;
+  clearTimeout(message.timer);
+  message.timer = null;
 }
 
-function lastParagraphBreakEnd(text: string): number {
-  let end = 0;
+/**
+ * Whether a paragraph ended in the text that came since the last call. Only that text is searched,
+ * and the few characters before it, where a break may have begun.
+ */
+function passParagraphBreak(message: RunningMessage): boolean {
+  const { text } = message.item;
   const pattern = /\r?\n\r?\n/g;
-  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
-    end = match.index + match[0].length;
+  pattern.lastIndex = Math.max(message.breakEnd, message.searched - LONGEST_BREAK + 1);
+  message.searched = text.length;
+  let passed = false;
+  while (pattern.exec(text) !== null) {
+    message.breakEnd = pattern.lastIndex;
+    passed = true;
   }
-  return end;
+  return passed;
 }

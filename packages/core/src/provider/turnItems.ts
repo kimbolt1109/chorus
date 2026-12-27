@@ -74,7 +74,10 @@ export const TurnItemSchema = z.discriminatedUnion("type", [
     text: z.string(),
     attachments: z.array(AttachmentSchema),
   }),
-  /** Whole text so far (snapshot, not a delta). `streaming` is true until the message completes. */
+  /**
+   * Whole text so far (snapshot, not a delta). `streaming` is true until the message completes;
+   * until then the copy a client gets can be well behind the item's `output` topic.
+   */
   z.object({
     ...base,
     type: z.literal("assistant_message"),

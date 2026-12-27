@@ -113,10 +113,11 @@ function isCommandRunning(item: TurnItem): boolean {
   return item.type === "command" && (item.status === "running" || item.status === "pending");
 }
 
-/** A running command or thought: the server saves only some of its snapshots and streams the rest. */
+/** What grows while it runs: the server saves only some of its snapshots and streams the rest. */
 function hasLiveOutput(item: TurnItem): boolean {
   if (isCommandRunning(item)) return true;
-  return item.type === "reasoning" && item.streaming && item.status === "running";
+  const isProse = item.type === "reasoning" || item.type === "assistant_message";
+  return isProse && item.streaming && item.status === "running";
 }
 
 /** Uploads a local file through the client; separated so tests can inject a fake. */
@@ -218,7 +219,7 @@ export function createActions(deps: ActionDeps): Actions {
     outputUnsubs.clear();
   }
 
-  /** Keeps one live-output subscription per running command card and thought. */
+  /** Keeps one live-output subscription per running command card, thought and reply. */
   function syncOutputSubscriptions(snapshot: ThreadSnapshot | null): void {
     const running = new Set(
       (snapshot?.items ?? [])

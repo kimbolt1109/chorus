@@ -7,9 +7,9 @@ import { RpcContext } from "@/features/sync/useRpc";
 const DRAW_EVERY_MS = 100;
 
 /**
- * The text a running command or thought is streaming, or null before its first chunk. The server
- * saves only some snapshots of such an item, so this is what shows it grow. The last text is kept
- * after the item stops.
+ * The text a running command, thought or message is streaming, or null before its first chunk. The
+ * server saves only some snapshots of such an item, so this is what shows it grow. The last text is
+ * kept after the item stops.
  */
 export function useLiveOutput(
   threadId: string | undefined,

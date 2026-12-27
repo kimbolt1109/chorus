@@ -246,7 +246,7 @@ export function settleActiveTurn(
   if (outcome.skipPersist === true) {
     ctx.paragraphBuffer.clear();
   } else {
-    ctx.paragraphBuffer.flushAll();
+    ctx.paragraphBuffer.finishRun(active.runId, { agentsGoOn: outcome.keepRequests === true });
   }
 
   for (const itemId of active.liveItems.keys()) {
@@ -393,7 +393,8 @@ function handleItemUpdated(ctx: TurnEventContext, active: ActiveTurn, item: Turn
 
 /**
  * Keeps the live stream of a command or reasoning block: the store saves only some of its
- * snapshots, so this is where a reader sees it grow. Closed as soon as the item settles.
+ * snapshots, so this is where a reader sees it grow. Closed as soon as the item settles. Messages
+ * have theirs from the paragraph buffer, which paces them as the streaming preference says.
  */
 function followLive(
   ctx: TurnEventContext,
@@ -410,12 +411,7 @@ function followLive(
   if (item.status !== "running" || copied === null) return;
 
   const text = item.type === "reasoning" ? item.text : (item.outputPreview ?? "");
-  if (copied === text) return;
-  if (copied !== undefined && text.startsWith(copied)) {
-    ctx.liveOutput.append(key, text.slice(copied.length));
-  } else {
-    ctx.liveOutput.replace(key, text);
-  }
+  ctx.liveOutput.extend(key, copied, text);
   active.liveItems.set(item.id, text);
 }
 

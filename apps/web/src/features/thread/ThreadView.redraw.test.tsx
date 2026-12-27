@@ -160,6 +160,16 @@ function mountThread() {
           fixture.socket().receive({ t: "ev", sub: subs.get("thread")!, seq, event });
         }
       }),
+    /** What the server streams for one item, to the page that asked for it. */
+    stream: (itemId: string, mode: "replace" | "append", text: string) =>
+      act(() => {
+        const asked = fixture.frames.find(
+          (frame) =>
+            frame.t === "sub" && frame.topic.kind === "output" && frame.topic.itemId === itemId,
+        );
+        if (asked?.t !== "sub") throw new Error(`Nothing listens to ${itemId}`);
+        fixture.socket().receive({ t: "out", sub: asked.id, mode, text });
+      }),
     renderAgain: (preferences?: Partial<Preferences>) => view.rerender(tree(preferences)),
   };
 }
@@ -223,6 +233,25 @@ describe("ThreadView while a reply streams in", () => {
     expect(screen.getByText("still writing")).toBeTruthy();
     expect(drawnMessages()).toEqual(["still writing"]);
     expect(drawnTurns()).toEqual(["run-3"]);
+  });
+
+  it("draws only the message when the text comes over the live stream", async () => {
+    const rig = mountThread();
+    rig.emit(
+      upsert("run-3", {
+        ...reply("a4", "still wri"),
+        status: "running",
+        streaming: true,
+      } as TurnItem),
+    );
+    vi.mocked(markdown.renderMarkdown).mockClear();
+    vi.mocked(workLog.workSummary).mockClear();
+
+    rig.stream("a4", "replace", "still writing");
+
+    expect(await screen.findByText("still writing")).toBeTruthy();
+    expect(drawnMessages()).toEqual(["still writing"]);
+    expect(drawnTurns()).toEqual([]);
   });
 
   it("does not count the changed lines of the turn's edits again", () => {
