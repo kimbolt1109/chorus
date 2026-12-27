@@ -142,6 +142,17 @@ describe("a lean Claude session that keeps the user's settings", () => {
       expect(settingsOf(args)).toEqual(LEFT_OUT);
     });
 
+    // The owner's settings for this project hold them, as `claude mcp add` does without a scope.
+    it("counts the servers the owner set up for this project as the project's", async () => {
+      const projects = { [cwd.replaceAll("\\", "/")]: { mcpServers: { here: tool, both: tool } } };
+      const mcpServers = { mine: tool, both: tool };
+      writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers, projects }));
+
+      expect(settingsOf(await argsFor(LIGHT))).toMatchObject({
+        deniedMcpServers: [{ serverName: "mine" }],
+      });
+    });
+
     it("denies one that the project has too once the owner rejected the project's", async () => {
       writeFileSync(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { both: tool } }));
       const settings = { disabledMcpjsonServers: ["both"] };

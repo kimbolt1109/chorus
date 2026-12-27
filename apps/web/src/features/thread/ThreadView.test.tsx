@@ -585,6 +585,12 @@ describe("ThreadView", () => {
       thread: { ...snap.thread, light: true, profileId: "agy" },
     }));
     expect(shown()).not.toContain("Light");
+    cleanup();
+
+    // How a team's threads start is the team's rule.
+    const team = { runId: "team-run-1", taskId: null, role: "conductor" } as const;
+    mountThread((snap) => ({ ...snap, thread: { ...snap.thread, light: true, team } }));
+    expect(shown()).not.toContain("Light");
   });
 
   it.each(["{Enter}", "a click on Send"])(
