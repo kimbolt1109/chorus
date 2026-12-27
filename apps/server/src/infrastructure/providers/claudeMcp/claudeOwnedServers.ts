@@ -75,11 +75,29 @@ export function readOwnedServers(input: ReadOwnedServersInput): ClaudeOwnedServe
   });
 }
 
+/**
+ * The names of the servers, of any kind, that a session would have from the user's own settings. A
+ * name the project uses too is the project's, and denying it would take the project's server away.
+ */
+export function userServerNames(files: ClaudeConfigFiles): string[] {
+  const servers = [...serversByName(files, [], projectEntry(files)).values()];
+  return servers.filter(({ scope }) => scope === "user").map(({ name }) => name);
+}
+
 function findServers({ files, plugins }: ReadOwnedServersInput): Found[] {
   const project = projectEntry(files);
+  const off = new Set(stringsIn(project, "disabledMcpServers"));
+  const servers = [...serversByName(files, plugins, project).values()];
+  return servers.filter(({ name, entry }) => !off.has(name) && isStdio(entry));
+}
+
+function serversByName(
+  files: ClaudeConfigFiles,
+  plugins: readonly ClaudePluginServer[],
+  project: JsonObject,
+): Map<string, Found> {
   const settings = [files.userSettings, ...files.projectSettings, project];
   const rejected = new Set(settings.flatMap((s) => stringsIn(s, "disabledMcpjsonServers")));
-  const off = new Set(stringsIn(project, "disabledMcpServers"));
 
   const byName = new Map<string, Found>();
   const add = (scope: McpServerScope, servers: JsonObject): void => {
@@ -99,7 +117,7 @@ function findServers({ files, plugins }: ReadOwnedServersInput): Found[] {
     if (byName.has(plugin.name) || !isObject(plugin.entry)) continue;
     byName.set(plugin.name, { name: plugin.name, scope: "plugin", entry: plugin.entry, plugin });
   }
-  return [...byName.values()].filter(({ name, entry }) => !off.has(name) && isStdio(entry));
+  return byName;
 }
 
 /** What `.claude.json` keeps for the project; its paths may differ from ours in case. */

@@ -89,6 +89,21 @@ describe("the owner's MCP servers in a Claude session", () => {
     await session.close();
   });
 
+  it("are left out of a light session, where only the project's are replaced", async () => {
+    const theirs = { command: "theirs" };
+    writeFileSync(join(home, "work", ".mcp.json"), JSON.stringify({ mcpServers: { theirs } }));
+    openSession.mockResolvedValue({ entries: { theirs: ENTRY }, report: vi.fn(), close });
+
+    const light = { lean: true, keepUserSettings: true, keepProjectServers: true };
+    const session = await open(light);
+
+    const [servers] = openSession.mock.calls[0] as [OwnedMcpServer[], string];
+    expect(servers.map(({ name, scope }) => [name, scope])).toEqual([["theirs", "project"]]);
+    // An entry under the name of the owner's server would bring it back.
+    expect(started.map(({ mcp }) => mcp)).toEqual([{ mcpServers: { theirs: ENTRY } }]);
+    await session.close();
+  });
+
   it("are let go when Claude Code does not start", async () => {
     await expect(open({}, true)).rejects.toThrow();
     expect(close).toHaveBeenCalled();

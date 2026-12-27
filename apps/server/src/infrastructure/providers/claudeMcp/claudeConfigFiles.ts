@@ -36,10 +36,19 @@ export async function readClaudeConfigFiles(
   env: Environment,
   platform: NodeJS.Platform = process.platform,
 ): Promise<ClaudeConfigFiles | null> {
+  const files = await readFilesBesideRules(folder, env, platform);
+  return (await isManaged(files.configDir, env, platform)) ? null : files;
+}
+
+/** The same files, also where an organisation keeps rules that Uriel cannot read. */
+export async function readFilesBesideRules(
+  folder: string,
+  env: Environment,
+  platform: NodeJS.Platform = process.platform,
+): Promise<ClaudeConfigFiles> {
   const home = claudeHome(env, platform);
   const chosen = readEnv(env, "CLAUDE_CONFIG_DIR", platform);
   const configDir = chosen || join(home, ".claude");
-  if (await isManaged(configDir, env, platform)) return null;
   const [project, global, userSettings, shared, local, mcpFiles] = await Promise.all([
     findProject(folder),
     readJsonObject(join(chosen || home, ".claude.json")),

@@ -55,6 +55,8 @@ export interface HandoverInput {
   folder: string;
   /** What the session's Claude Code is started with. */
   env: Environment;
+  /** For a session without the servers of the owner's own and of plugins: an entry brings one back. */
+  projectOnly?: boolean;
   sessionId(): string | null;
 }
 
@@ -89,18 +91,21 @@ export class ClaudeMcpHandover {
   async open(input: HandoverInput): Promise<McpHandover | null> {
     if (!this.deps.hub.isOn()) return null;
     try {
-      const { folder, env } = input;
+      const { folder, env, projectOnly = false } = input;
       if (await this.policies.exist(env)) return null;
       const found = await readClaudeConfigFiles(folder, env, this.platform);
       const files = found && (await withOnePlaceForChats(found, this.deps.dataDir));
-      const plugins = files === null ? null : await this.pluginsOf(input).read(files);
-      if (files === null || plugins === null) return null;
+      if (files === null) return null;
+      const plugins = projectOnly ? [] : await this.pluginsOf(input).read(files);
+      if (plugins === null) return null;
       const read = this.readServers(files, plugins, env);
       if (read === null || sendsLoopbackToProxy(read.processEnv, this.platform)) return null;
-      const servers = read.servers.map((server) => ({
-        ...server,
-        launch: (target: McpLaunchTarget) => this.launch(server, { ...input, env }, target),
-      }));
+      const servers = read.servers
+        .filter(({ project }) => !projectOnly || project !== null)
+        .map((server) => ({
+          ...server,
+          launch: (target: McpLaunchTarget) => this.launch(server, { ...input, env }, target),
+        }));
       const session = await this.deps.hub.openSession(servers, folder);
       return session === null ? null : new SessionHandover(session, servers, this.deps);
     } catch (error) {

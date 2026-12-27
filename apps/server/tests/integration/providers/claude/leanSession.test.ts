@@ -111,11 +111,74 @@ describe("a lean Claude session that keeps the user's settings", () => {
     });
   });
 
-  it("still leaves them out when the owner made the whole profile lean", async () => {
-    const args = await argsFor(SEAT, { lean: true });
+  describe("for a light thread", () => {
+    const LIGHT = { lean: true, keepUserSettings: true, keepProjectServers: true };
+    const tool = { command: "tool" };
 
-    expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
-    expect(settingsOf(args)).toEqual({ disableAllHooks: true });
+    beforeEach(() => {
+      const mcpServers = { mine: tool, web: { type: "http", url: "https://e.test" }, both: tool };
+      writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers }));
+    });
+
+    const LEFT_OUT = {
+      enabledPlugins: { "tools@shop": false },
+      disableClaudeAiConnectors: true,
+      deniedMcpServers: [{ serverName: "mine" }, { serverName: "web" }],
+    };
+
+    // Claude Code itself decides which of the project's servers may start, as in a full session.
+    it("leaves the project's MCP servers to Claude Code and denies the user's by name", async () => {
+      writeFileSync(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { both: tool } }));
+
+      const args = await argsFor(LIGHT);
+
+      expect(args).not.toContain("--strict-mcp-config");
+      expect(args).not.toContain("--setting-sources");
+      expect(settingsOf(args)).toEqual(LEFT_OUT);
+    });
+
+    it("denies one that the project has too once the owner rejected the project's", async () => {
+      writeFileSync(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { both: tool } }));
+      const settings = { disabledMcpjsonServers: ["both"] };
+      writeUserFile("settings.json", JSON.stringify(settings));
+
+      expect(settingsOf(await argsFor(LIGHT))).toMatchObject({
+        deniedMcpServers: [{ serverName: "mine" }, { serverName: "web" }, { serverName: "both" }],
+      });
+    });
+
+    it("denies them as well where an organisation keeps rules about servers", async () => {
+      writeFileSync(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { both: tool } }));
+      writeUserFile("remote-settings.json", "{}");
+
+      expect(settingsOf(await argsFor(LIGHT))).toEqual(LEFT_OUT);
+    });
+
+    it("is offered, except by a profile whose sessions are all lean", () => {
+      const offered = (lean: boolean) =>
+        createClaudeAdapter(profile({ lean }), depsStub()).capabilities().lightThreads;
+      expect(offered(false)).toBe("keepsProject");
+      expect(offered(true)).toBeUndefined();
+    });
+
+    it("names no servers when the user has none", async () => {
+      rmSync(join(home, ".claude.json"));
+
+      expect(settingsOf(await argsFor(LIGHT))).toEqual({
+        enabledPlugins: { "tools@shop": false },
+        disableClaudeAiConnectors: true,
+      });
+    });
+  });
+
+  it("still leaves them out when the owner made the whole profile lean", async () => {
+    for (const options of [SEAT, { ...SEAT, keepProjectServers: true }]) {
+      const args = await argsFor(options, { lean: true });
+
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      expect(args).toContain("--strict-mcp-config");
+      expect(settingsOf(args)).toEqual({ disableAllHooks: true });
+    }
   });
 
   it("changes nothing for other sessions", async () => {

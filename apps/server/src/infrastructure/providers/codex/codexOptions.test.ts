@@ -3,6 +3,12 @@ import { describe, expect, it } from "vitest";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
 
 describe("Codex options", () => {
+  // Its lean mode turns hooks and MCP servers off for the user and the project alike.
+  it("offers light threads without the project's setup, unless the profile is lean anyway", () => {
+    expect(codexCapabilities({ lean: false }).lightThreads).toBe("leavesProjectOut");
+    expect(codexCapabilities({ lean: true }).lightThreads).toBeUndefined();
+  });
+
   it("uses the four native permission presets and requires user approval review", () => {
     expect(codexCapabilities().permissionModes).toEqual(["plan", "ask", "edits", "full"]);
     expect(permissionSettings("plan", "codex")).toEqual({
