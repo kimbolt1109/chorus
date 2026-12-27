@@ -67,6 +67,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     }
 
     const effectiveEnv = options.env === undefined ? this.env : { ...this.env, ...options.env };
+    const startedAt = performance.now();
     const shell = resolveShell(this.platform, effectiveEnv, command);
     const proc = spawnCli(
       {
@@ -123,7 +124,7 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     }
 
     const stderr = proc.stderrTail();
-    const joined = joinOutput({
+    const { joined, stderrLength } = joinOutput({
       stdout: stdout.text(),
       stderr,
       readError,
@@ -133,6 +134,8 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
     });
     const output = lastBytes(joined, this.maxOutputBytes);
     const tail = lastBytes(joined, this.maxTailBytes);
+    // `output` is the end of `joined`, so it is counted from there.
+    const stderrStart = stderrLength === null ? 0 : output.length - stderrLength;
     const truncated =
       stdout.cut || output !== joined || Buffer.byteLength(stderr, "utf8") > this.maxOutputBytes;
 
@@ -144,7 +147,9 @@ export class ShellCheckCommandRunner implements CheckCommandRunner {
       exitCode,
       tail,
       output,
+      ...(stderrStart > 0 ? { stderrStart } : {}),
       truncated,
+      durationMs: Math.round(performance.now() - startedAt),
       timedOut,
       ...(readError === null ? {} : { error: readError }),
     };
@@ -236,14 +241,22 @@ function joinOutput(input: {
   timedOut: boolean;
   timeoutMs: number;
   aborted: boolean;
-}): string {
-  const parts: string[] = [];
-  if (input.stdout.trim() !== "") parts.push(input.stdout.trimEnd());
-  if (input.stderr.trim() !== "") parts.push(input.stderr.trimEnd());
+}): {
+  joined: string;
+  /** Length of stderr and the notes after it; null unless both streams said something. */
+  stderrLength: number | null;
+} {
+  const stdout = input.stdout.trimEnd();
+  const stderr = input.stderr.trimEnd();
+  const parts = [stderr].filter((text) => text !== "");
   if (input.readError !== null) parts.push(`[check command error: ${input.readError}]`);
   if (input.timedOut) parts.push(`[check command timed out after ${input.timeoutMs}ms]`);
   if (input.aborted) parts.push("[check command aborted]");
-  return parts.join("\n");
+  const rest = parts.join("\n");
+  return {
+    joined: [stdout, rest].filter((text) => text !== "").join("\n"),
+    stderrLength: stdout === "" || stderr === "" ? null : rest.length,
+  };
 }
 
 function describeError(error: unknown): string {

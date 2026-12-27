@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { TEAM_TOOLS_INSTRUCTIONS } from "@/domain/teams/teamTools.js";
+
 import { startApiTestHarness, type ApiTestHarness } from "./testHarness.js";
 
 describe("Team MCP HTTP bridge route (ADR 009)", () => {
@@ -64,6 +66,7 @@ describe("Team MCP HTTP bridge route (ADR 009)", () => {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
         serverInfo: { name: "chorus-team", version: "0.1.0" },
+        instructions: TEAM_TOOLS_INSTRUCTIONS,
       },
     });
 

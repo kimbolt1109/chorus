@@ -65,6 +65,13 @@ function setUp(passes: Record<string, boolean>, baseHas: (folder: string) => boo
     passed: passes[input.cwd] === true,
     tail: `ran in ${input.cwd}`,
     output: `all of ${input.cwd}`,
+    result: {
+      command: input.command,
+      passed: passes[input.cwd] === true,
+      exitCode: 1,
+      tail: `ran in ${input.cwd}`,
+      output: `error: first in ${input.cwd}\n${"note\n".repeat(1_000)}ran in ${input.cwd}`,
+    },
   }));
   const compareWithBase = vi.fn(
     async (_run: unknown, _project: unknown, failed: { folder: string; commit: string }) => ({
@@ -106,7 +113,11 @@ describe("gatherEvidence", () => {
   it("keeps a candidate's folder name out of its check output", async () => {
     const { gather } = setUp({});
     const { byLabel } = await gather(["C:\\wt\\alpha-v1"]);
-    expect(byLabel.get("A")!.check!.tail).toBe("ran in .");
+    const { tail, cut } = byLabel.get("A")!.check!;
+    expect(tail).toMatch(/^error: first in \.\n/);
+    expect(tail).toMatch(/ran in \.$/);
+    expect(cut).toBe(true);
+    expect(tail.length).toBeLessThanOrEqual(1_500);
   });
 
   it("asks of each failing candidate whether its own starting commit fails that way", async () => {

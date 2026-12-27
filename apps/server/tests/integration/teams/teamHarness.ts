@@ -141,6 +141,9 @@ export interface TeamTestHarness {
   restedThreads: string[];
   /** Titles of the threads that hold a session although no turn of theirs is running. */
   idleSessions(): string[];
+  /** Threads whose running turn takes a message; what each was sent is in `steered`. */
+  steerable: Set<string>;
+  steered: Array<{ threadId: string; text: string }>;
   waitForRun(
     runId: string,
     predicate: (run: TeamRun) => boolean,
@@ -226,6 +229,8 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const restedThreads: string[] = [];
   const liveSessions = new Set<string>();
   const turnsRunning = new Set<string>();
+  const steerable = new Set<string>();
+  const steered: Array<{ threadId: string; text: string }> = [];
   const turnCounts = new Map<string, number>();
 
   const buildThreads = (script: TurnScript): ThreadServicePort =>
@@ -283,6 +288,11 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       },
       async interrupt(): Promise<{ ok: true }> {
         return { ok: true };
+      },
+      async steerTeamTurn(threadId: string, input: TurnInput): Promise<boolean> {
+        if (!steerable.has(threadId)) return false;
+        steered.push({ threadId, text: input.text });
+        return true;
       },
       async closeThreadSession(threadId: string): Promise<void> {
         closedThreads.push(threadId);
@@ -418,6 +428,8 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       createdThreads
         .filter(({ id }) => liveSessions.has(id) && !turnsRunning.has(id))
         .map(({ title }) => title),
+    steerable,
+    steered,
     waitForRun,
     waitForTask,
     rebuildService: (nextScript, opts) =>

@@ -187,7 +187,13 @@ export function applyTeamEvent(state: TeamSnapshot, event: TeamEvent): TeamSnaps
     }
     case "message.added": {
       if (event.message.runId !== state.run.id) return state;
-      if (state.messages.some((message) => message.id === event.message.id)) return state;
+      const { id, deliveredTo } = event.message;
+      const held = state.messages.find((message) => message.id === id);
+      if (held !== undefined) {
+        // Sent again when an agent has been given it; nothing else of a message changes.
+        if (held.deliveredTo?.join() === deliveredTo?.join()) return state;
+        return { ...state, messages: upsertById(state.messages, { ...held, deliveredTo }) };
+      }
       const messages = [...state.messages, event.message].sort(
         (a, b) => compareText(a.at, b.at) || compareText(a.id, b.id),
       );

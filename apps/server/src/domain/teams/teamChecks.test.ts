@@ -65,14 +65,52 @@ describe("TeamChecks", () => {
   });
 
   it("gives back all the output of a run beside the tail that is kept", async () => {
-    const { checks, run } = setUp(async (_cwd, command) => failed(command, "x".repeat(9_000)));
+    const output = Array.from({ length: 900 }, (_, i) => `line ${i} of /wt/task`).join("\n");
+    const { checks, run } = setUp(async (_cwd, command) => failed(command, output));
     const result = await checks.runIn(
       run(),
       { cwd: "/wt/task", scope: "s", command: "pnpm test", label: "Task" },
       new AbortController().signal,
     );
-    expect(result?.output).toHaveLength(9_000);
-    expect(result?.tail).toHaveLength(4_000);
+    expect(result?.output).toBe(output);
+    expect(result?.cut).toBe(true);
+    expect(result?.tail.length).toBeLessThanOrEqual(4_000);
+    expect(result?.tail).toMatch(/lines left out\)[\s\S]*\nline 899 of \.$/);
+  });
+
+  it("shows where a failure began, and the end of both streams, in what is kept", async () => {
+    const stdout = "src/a.ts: error 'unused' is defined\n1 problem\n";
+    const stderr = Array.from({ length: 200 }, (_, i) => `(node:1) Warning: ${i} at /wt/task/a.js`);
+    const output = stdout + stderr.join("\n");
+    const { checks, run } = setUp(async (_cwd, command) => ({
+      ...failed(command, output.slice(-1_000)),
+      output,
+      stderrStart: stdout.length,
+    }));
+    const kept = await checks.runIn(
+      run(),
+      { cwd: "/wt/task", scope: "s", command: "pnpm lint", label: "Task" },
+      new AbortController().signal,
+    );
+    expect(kept?.tail).toContain("error 'unused' is defined\n1 problem");
+    expect(kept?.tail).toContain("Warning: 199 at ./a.js");
+    expect(kept?.tail.slice(kept.stderrStart)).not.toContain("1 problem");
+  });
+
+  it("compares with a kept base check only when that is known to be whole", async () => {
+    const longLine = Array.from({ length: 300 }, (_, i) => `FAIL part ${i} ${"y".repeat(30)}`);
+    const work = vi.fn<CheckCommandRunner["run"]>(async (_cwd, command) =>
+      failed(command, longLine.join("\n")),
+    );
+    const { compare, create, run } = setUp(work);
+    await compare();
+    expect(run().baseChecks?.[0]).toMatchObject({ cut: true });
+    const output = longLine.join("\n");
+    // A restart: only what is kept on the run is left, and that is an excerpt.
+    await expect(compare({ output }, undefined, create())).resolves.toMatchObject({
+      sameFailure: true,
+    });
+    expect(work).toHaveBeenCalledTimes(2);
   });
 
   it("takes the base check once per commit, however many ask at the same time", async () => {

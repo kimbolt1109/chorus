@@ -1,5 +1,19 @@
 import type { ModelRef } from "../provider/models.js";
+import {
+  isLongChange,
+  renderChangedFiles,
+  sizeOfChange,
+  type ChangedFiles,
+} from "./changedFiles.js";
+import { shortenCheck, type CheckOutput } from "./checkExcerpt.js";
 import { renderGoal } from "./goalSection.js";
+import {
+  DEPENDENCY_FILES,
+  nameFiles,
+  renderMergedTasks,
+  type FileNames,
+  type MergedTask,
+} from "./mergedTasks.js";
 import {
   fenced,
   introduceBlockFormat,
@@ -11,7 +25,6 @@ import {
   VERDICT_EXAMPLE,
 } from "./promptBlocks.js";
 import {
-  type CheckOutput,
   joinSections,
   renderCheckOutput,
   renderIssues,
@@ -104,7 +117,15 @@ export interface WorkerPromptInput {
   goal: string;
   planSummary: string;
   /** `skipped` marks a dependency whose work never reached the working directory. */
-  dependencies: Array<{ id: string; title: string; summary: string; skipped?: boolean }>;
+  dependencies: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    files?: FileNames;
+    skipped?: boolean;
+  }>;
+  /** Other tasks whose work is in the working directory too, oldest first. */
+  alsoMerged?: readonly MergedTask[];
   checkCommand: string | null;
   variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
   pipelineStage?: {
@@ -153,7 +174,11 @@ function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): st
   if (dependencies.length === 0) return "This task has no dependencies.";
   const merged = dependencies
     .filter((dep) => dep.skipped !== true)
-    .map((dep) => `- ${dep.id} (${dep.title}): ${dep.summary}`);
+    .map((dep) => {
+      const files = dep.files === undefined ? "" : nameFiles(dep.files, DEPENDENCY_FILES);
+      const changed = files === "" ? "" : `\n  Files changed: ${files}`;
+      return `- ${dep.id} (${dep.title}): ${dep.summary}${changed}`;
+    });
   const skipped = dependencies
     .filter((dep) => dep.skipped === true)
     .map((dep) => `- ${dep.id} (${dep.title})`);
@@ -166,6 +191,15 @@ function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): st
       : `These tasks it depends on were skipped, so their work is not there:\n${safeUserText(skipped.join("\n"))}`,
   ];
   return sections.filter((section) => section !== null).join("\n\n");
+}
+
+/** All the other merged tasks take at most this many characters of a prompt. */
+const ALSO_MERGED_CHARS = 3_900;
+
+function renderAlsoMerged(tasks: readonly MergedTask[]): string | null {
+  if (tasks.length === 0) return null;
+  const lines = safeUserText(renderMergedTasks(tasks, ALSO_MERGED_CHARS));
+  return `The work of these other tasks is in your working directory too:\n${lines}`;
 }
 
 function renderVariant(variant: WorkerPromptInput["variant"]): string | null {
@@ -210,6 +244,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
       ? null
       : `Plan summary:\n${safeUserText(input.planSummary)}`,
     renderDependencies(input.dependencies),
+    renderAlsoMerged(input.alsoMerged ?? []),
     input.pipelineStage === undefined ? null : renderPipelineStage(input.pipelineStage, input.task),
     renderTask(input.task),
     renderVariant(input.variant),
@@ -228,6 +263,10 @@ export interface ReviewerPromptInput {
   baseRef: string;
   round: number;
   previousIssues: ReviewIssue[];
+  /** The files of the whole change, from git; omitted when git could not tell. */
+  changed?: ChangedFiles | null;
+  /** What changed since the commit the last round judged; omitted when nothing did. */
+  sinceLastRound?: { commit: string; changed: ChangedFiles } | null;
   checkOutput: CheckOutput | null;
   /** The same check on the commit the task branched from; omitted when it was not taken. */
   baseCheck?: CheckOutput | null;
@@ -245,7 +284,7 @@ function renderBaseCheck(input: ReviewerPromptInput): string | null {
     return "This check passed on the commit this task started from, so this failure is new.";
   }
   const tail = base.tail.trim() === "" ? "(no output)" : base.tail.trimEnd();
-  const output = `Output on that commit:\n${fenced(tail, "text")}`;
+  const output = `Output on that commit${base.cut === true ? ", shortened" : ""}:\n${fenced(tail, "text")}`;
   if (input.alreadyFailing === true) {
     return `This check was failing before this task: it fails the same way on the commit this task started from. That run was in a fresh folder with no installed dependencies or build output, which can be the whole reason, so compare the two outputs: excuse only a failure that shows in both, and report what this change broke. ${output}`;
   }
@@ -263,6 +302,21 @@ function reviewerSteps(baseRef: string, passScore: number): string[] {
   ];
 }
 
+function renderChange(input: ReviewerPromptInput): string | null {
+  const { changed, baseRef } = input;
+  if (changed === null || changed === undefined) return null;
+  const long = isLongChange(changed)
+    ? `\nThe whole diff is long, so read it file by file: \`git diff ${baseRef} -- <path>\`.`
+    : "";
+  return `Files changed, from git (${sizeOfChange(changed)}):\n${safeUserText(renderChangedFiles(changed))}${long}`;
+}
+
+function renderSinceLastRound({ sinceLastRound }: ReviewerPromptInput): string | null {
+  if (sinceLastRound === null || sinceLastRound === undefined) return null;
+  const { commit, changed } = sinceLastRound;
+  return `The last round judged commit ${commit}. \`git diff ${commit}\` shows what changed since (${sizeOfChange(changed)}):\n${safeUserText(renderChangedFiles(changed))}\nRead that first, then judge the whole change: the fix can have broken something else, and the last round can have missed something.`;
+}
+
 function renderPreviousIssues(round: number, previousIssues: ReviewIssue[]): string | null {
   if (round <= 1 || previousIssues.length === 0) return null;
   return `This is review round ${round}. The worker was asked to fix these issues from the earlier round:\n${renderIssues(previousIssues)}\n\nFor each one, say in your summary whether it is fixed. An issue that is still open must appear again in "issues" with its severity.`;
@@ -275,9 +329,11 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
     renderGoal(input.goal, "reviewer"),
     renderTask(input.task),
     `What the worker reports (unverified, check it against the code):\n${renderResult(input.result)}`,
+    renderChange(input),
     input.checkOutput === null ? null : renderCheckOutput(input.checkOutput),
     renderBaseCheck(input),
     renderPreviousIssues(input.round, input.previousIssues),
+    renderSinceLastRound(input),
     `How to review:\n${renderNumbered(reviewerSteps(input.baseRef, input.passScore))}`,
     introduceBlockFormat("chorus-verdict"),
     renderBlockFormat("chorus-verdict", VERDICT_EXAMPLE),
@@ -332,8 +388,8 @@ export interface JudgePromptInput {
   failedBefore?: readonly string[];
 }
 
-/** Each candidate's share of a check's output; the failure is at its end. */
-const JUDGE_TAIL_CHARS = 1_500;
+/** Each candidate's share of a check's output. */
+export const JUDGE_CHECK_CHARS = 1_500;
 
 function renderCandidate(
   candidate: JudgePromptInput["candidates"][number],
@@ -352,7 +408,7 @@ function renderCandidate(
       : `Change, as Uriel read it from git:\n${fenced(diff.trimEnd(), "diff")}`,
     check === undefined || check === null
       ? null
-      : renderCheckOutput({ ...check, tail: check.tail.slice(-JUDGE_TAIL_CHARS) }),
+      : renderCheckOutput(shortenCheck(check, JUDGE_CHECK_CHARS)),
   ]);
 }
 
@@ -410,17 +466,23 @@ export interface SummaryPromptInput {
   goal: string;
   tasks: Array<{ title: string; status: string; summary: string | null }>;
   checkOutput: CheckOutput | null;
+  /** What `openQuestionsSection` made of the run's open questions; empty when there are none. */
+  openQuestions?: string;
 }
 
 export function buildSummaryPrompt(input: SummaryPromptInput): string {
   const tasks = input.tasks
     .map((task) => `- ${task.title} [${task.status}]: ${task.summary ?? "(no summary)"}`)
     .join("\n");
+  const questions = input.openQuestions ?? "";
   return joinSections([
     "You are the lead engineer of a team of AI coding agents. The team has finished. Write the summary the user reads before approving the result.",
     `Goal:\n${safeUserText(input.goal)}`,
     `Tasks:\n${tasks === "" ? "- (none)" : safeUserText(tasks)}`,
     input.checkOutput === null ? "No final check was run." : renderCheckOutput(input.checkOutput),
+    questions === ""
+      ? null
+      : `Uriel puts this below your summary as it stands, so do not repeat them. Under "Open risks" say what depends on the answers:\n${safeUserText(questions)}`,
     'Write concise markdown with three short sections: "What changed", "What was verified" and "Open risks". Use only the information above and do not invent results. Say plainly which tasks did not finish and why it matters. Do not output JSON or any block.',
   ]);
 }

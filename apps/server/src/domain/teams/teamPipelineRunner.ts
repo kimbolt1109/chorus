@@ -192,6 +192,7 @@ export class TeamPipelineRunner {
         // What a failed stage leaves uncommitted is reset before the next one starts.
         measure: "commit",
       });
+      const merged = await this.deps.pool.mergedWork(run.id, task, worktree.path);
       const outcome = await runStructuredTurn({
         threads: this.deps.threads,
         threadId: opened.thread.id,
@@ -203,7 +204,7 @@ export class TeamPipelineRunner {
           },
           goal: run.goal,
           planSummary: run.plan?.summary ?? run.goal,
-          dependencies: this.deps.pool.dependencySummaries(run.id, task.planned.dependsOn),
+          ...merged,
           checkCommand: run.options.checkCommand ?? project.checkCommand,
           variant: null,
           pipelineStage: {

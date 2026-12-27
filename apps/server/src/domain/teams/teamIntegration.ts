@@ -1,6 +1,7 @@
 import {
   ConflictError,
   workerPreferences,
+  type CheckOutput,
   type Project,
   type RpcResult,
   type TeamRun,
@@ -9,18 +10,20 @@ import {
 
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import { runFixerTurn } from "./fixerTurn.js";
 import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldTestChanges.js";
 import { HelperTurns, type TurnStarts } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
 import { IntegrationCheck } from "./integrationCheck.js";
 import { IntegrationFolder } from "./integrationFolder.js";
+import type { MergeBlames } from "./mergeBlames.js";
 import { mergeIntoProject } from "./mergeIntoProject.js";
 import { ProjectQueue } from "./projectQueue.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
-import { buildResolverPrompt, type CheckOutput } from "./teamPrompts.js";
+import { buildResolverPrompt, type FixerAttempt } from "./teamPrompts.js";
 import { commitIfDirty } from "./teamSessionPool.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
@@ -31,6 +34,8 @@ export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   onHeld?: (runId: string, reason: string) => void;
   /** Where the start of a helper's turn is noted, so that a restart can undo it. */
   turnStarts?: TurnStarts;
+  /** Which merges broke the check. Kept on the run, so that a restart still knows. */
+  blames?: MergeBlames;
   /** Maximum fixer attempts when integration checks fail. Defaults to 2. */
   maxFixerAttempts?: number;
   logger?: Logger;
@@ -205,26 +210,34 @@ export class TeamIntegration {
     if (command === null) return null;
 
     const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
-    const check = (reuse = false) =>
-      this.checked.run({ runId: run.id, cwd: worktreePath, command, signal }, { reuse });
-    // The last merge was just checked on these files.
-    let result = await check(true);
+    const request = { runId: run.id, cwd: worktreePath, command, signal };
+    let result = await this.checked.runFinal(request);
     if (result.passed || isSignalAborted(signal)) {
-      return { command: result.command, passed: result.passed, tail: result.tail };
+      return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
     }
 
+    let previous: FixerAttempt | null = null;
     for (let attempt = 1; attempt <= this.maxFixerAttempts; attempt += 1) {
       if (isSignalAborted(signal)) break;
       this.deps.onNotice?.(
         run.id,
         `Integration check \`${command}\` failed (exit ${result.exitCode ?? "unknown"}). Spawning fixer attempt ${attempt}/${this.maxFixerAttempts}.`,
       );
-      const { finished, held } = await runFixerTurn(
-        { ...this.deps, turns: this.turns, holdTestChanges: (c) => this.holdTestChanges(c) },
+      const { outcome, held, reply } = await runFixerTurn(
+        {
+          ...this.deps,
+          turns: this.turns,
+          holdTestChanges: (change) => this.holdTestChanges(change),
+          isOnRunBranch: async (cwd, from) =>
+            run.integrationBranch !== null &&
+            (await this.mergedHead(run, cwd, run.integrationBranch, [from])) !== null,
+        },
         {
           run,
           project,
           tasks,
+          brokenBy: this.checked.brokenBy(run.id),
+          previous,
           failed: result,
           attempt,
           maxAttempts: this.maxFixerAttempts,
@@ -236,11 +249,12 @@ export class TeamIntegration {
       await held?.secondOpinion();
       if (isSignalAborted(signal)) break;
       // A fixer that did not finish changed nothing, but the failure may not come back.
-      result = await check();
-      if (!finished || result.passed) break;
+      result = await this.checked.run(request);
+      if (outcome === "unfinished" || result.passed) break;
+      previous = { attempt, isKept: outcome === "kept", reply };
     }
 
-    return { command: result.command, passed: result.passed, tail: result.tail };
+    return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
   }
 
   /** Two runs of one project never finish at the same time: both would write in its checkout. */

@@ -73,6 +73,11 @@ export interface WorkspaceGit {
    * name. False when either is not there.
    */
   isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /**
+   * Those of `commits`, each a commit or branch, that are `of` itself or one of its ancestors, at the
+   * cost of one question for all of them. One that is not there is left out.
+   */
+  commitsIn(cwd: string, commits: readonly string[], of: string): Promise<string[]>;
   /** Paths that differ from HEAD, untracked ones included; what snapshot() leaves out is not listed. */
   uncommittedPaths(cwd: string): Promise<string[]>;
   /**
@@ -161,7 +166,8 @@ export interface WorkspaceGit {
   abortMerge(cwd: string): Promise<void>;
   /**
    * Discards uncommitted tracked edits and untracked files back to HEAD (for stage retries). With
-   * `to`, the folder is first put back on that branch and the branch on that commit.
+   * `to`, the folder is first put back on that branch and the branch on that commit; a branch that
+   * is gone is made again there.
    */
   resetWorktreeClean?(cwd: string, to?: { branch: string; commit: string }): Promise<void>;
   branches(cwd: string): Promise<{ current: string | null; branches: string[] }>;

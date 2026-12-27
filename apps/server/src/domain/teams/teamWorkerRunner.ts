@@ -312,7 +312,7 @@ export class TeamWorkerRunner {
     }
   }
 
-  private runResultTurn(
+  private async runResultTurn(
     run: TeamRun,
     project: Project,
     task: TeamTask,
@@ -322,6 +322,8 @@ export class TeamWorkerRunner {
     lessons: WorkerLessons,
     signal: AbortSignal,
   ) {
+    const cwd = opened.thread.worktree?.path ?? null;
+    const merged = await this.deps.pool.mergedWork(run.id, task, cwd);
     return runStructuredTurn({
       threads: this.deps.threads,
       threadId: opened.thread.id,
@@ -329,7 +331,7 @@ export class TeamWorkerRunner {
         task: { ...task.planned, brief },
         goal: run.goal,
         planSummary: run.plan?.summary ?? run.goal,
-        dependencies: this.deps.pool.dependencySummaries(run.id, task.planned.dependsOn),
+        ...merged,
         checkCommand: run.options.checkCommand ?? project.checkCommand,
         variant,
         lessons: lessons.rules,

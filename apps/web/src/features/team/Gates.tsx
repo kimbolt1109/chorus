@@ -1,4 +1,9 @@
-import type { ProviderEntry, TeamRun, TeamTask } from "@chorus/core";
+import {
+  withoutOpenQuestions,
+  type ProviderEntry,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 import { useState, type ReactNode } from "react";
 
 import { useShortcut } from "@/features/palette/useShortcut";
@@ -59,7 +64,7 @@ export function FinalGate({
           </div>
           <div className="card card--pad final-prose">
             {run.summary ? (
-              renderSummary(run.summary)
+              renderSummary(withoutOpenQuestions(run.summary))
             ) : (
               <p className="muted">Choose how to finish this run.</p>
             )}

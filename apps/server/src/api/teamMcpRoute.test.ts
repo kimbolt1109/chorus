@@ -5,6 +5,7 @@ import { ValidationError } from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TeamBridgePort } from "@/domain/teams/teamPorts.js";
+import { TEAM_TOOLS_INSTRUCTIONS } from "@/domain/teams/teamTools.js";
 
 import { recordingLogger } from "@tests/support/loggers.js";
 
@@ -198,6 +199,7 @@ describe("handleTeamMcpRequest", () => {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
         serverInfo: { name: "chorus-team", version: "0.1.0" },
+        instructions: TEAM_TOOLS_INSTRUCTIONS,
       },
     });
 
@@ -212,15 +214,19 @@ describe("handleTeamMcpRequest", () => {
     expect(JSON.parse(discover.body)).toEqual({
       jsonrpc: "2.0",
       id: 2,
-      result: { tools: bridge.listTools() },
+      result: { tools: bridge.listTools("agent-tok-1") },
     });
 
     const listed = await post({ jsonrpc: "2.0", id: 3, method: "tools/list" });
     expect(JSON.parse(listed.body)).toEqual({
       jsonrpc: "2.0",
       id: 3,
-      result: { tools: bridge.listTools() },
+      result: { tools: bridge.listTools("agent-tok-1") },
     });
+
+    expect(vi.mocked(bridge.listTools).mock.calls.map(([token]) => token)).toEqual(
+      Array.from({ length: 4 }, () => "agent-tok-1"),
+    );
 
     const called = await post({
       jsonrpc: "2.0",

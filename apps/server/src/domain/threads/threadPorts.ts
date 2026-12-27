@@ -28,6 +28,11 @@ export interface TeamTurnOptions {
   signal?: AbortSignal;
   /** Run no hooks, for a session that opens in a folder another agent writes to. */
   disableHooks?: boolean;
+  /**
+   * What the owner told the team stays out of this prompt and waits for the thread's next one: the
+   * turn may answer only one narrow question.
+   */
+  withoutOwnerMessages?: boolean;
 }
 
 /** One thread holding a live provider session, as the Maintenance panel lists it. */
@@ -106,6 +111,11 @@ export interface ThreadServicePort {
     input: TurnInput,
     options?: TeamTurnOptions,
   ): Promise<TeamTurnOutcome>;
+  /**
+   * Adds `input` to the turn the thread is in the middle of, when its CLI can take it; says whether
+   * it did. It never starts a turn.
+   */
+  steerTeamTurn(threadId: string, input: TurnInput): Promise<boolean>;
   closeThreadSession(threadId: string): Promise<void>;
   /** Puts a quiet thread's session to rest when it can safely resume later; says whether it did. */
   restThreadSession(threadId: string): Promise<boolean>;

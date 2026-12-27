@@ -4,6 +4,7 @@ import { LessonExposureSchema } from "../playbook/playbookModel.js";
 import { ModelRefSchema } from "../provider/models.js";
 import { FailureSchema } from "../provider/turnItems.js";
 import { TeamRoleSchema } from "../thread/threadModel.js";
+import { ChangedFilesSchema } from "./changedFiles.js";
 import {
   DifficultySchema,
   PlannedTaskSchema,
@@ -83,6 +84,12 @@ export const TaskCheckSchema = z.object({
   round: z.number().int().positive(),
   /** It failed the way the commit the task branched from already does. */
   alreadyFailing: z.boolean().optional(),
+  /** `tail` is not all of the output; absent on older checks, whose length has to tell. */
+  cut: z.boolean().optional(),
+  /** Where stderr begins in `tail`. */
+  stderrStart: z.number().int().positive().optional(),
+  /** How long the command ran. */
+  durationMs: z.number().nonnegative().optional(),
 });
 export type TaskCheck = z.infer<typeof TaskCheckSchema>;
 
@@ -91,6 +98,9 @@ export const BaseCheckSchema = TaskCheckSchema.pick({
   command: true,
   passed: true,
   tail: true,
+  cut: true,
+  stderrStart: true,
+  durationMs: true,
 }).extend({ commit: z.string() });
 export type BaseCheck = z.infer<typeof BaseCheckSchema>;
 
@@ -104,6 +114,9 @@ export const PriorAttemptSchema = z.object({
   baseRef: z.string().optional(),
   /** Some of its work stayed uncommitted in a folder that was kept, so the branch is not all of it. */
   uncommittedLeft: z.boolean().optional(),
+  /** The end of what its worker said, and what was still open on that worker's own list. */
+  lastWords: z.string().optional(),
+  openTodos: z.array(z.string()).optional(),
 });
 export type PriorAttempt = z.infer<typeof PriorAttemptSchema>;
 
@@ -172,6 +185,8 @@ export const TeamTaskSchema = z.object({
   lessons: z.array(LessonExposureSchema).optional(),
   /** The commit the last review round judged; the merge takes it rather than the branch tip. */
   reviewedCommit: z.string().optional(),
+  /** The files git saw changed when the last review round began. */
+  changed: ChangedFilesSchema.optional(),
   /** The task folder holds settings no agent should load, so a retry starts over in a new one. */
   freshRetry: z.boolean().optional(),
   /** Set by a retry, for the worker it starts. */
@@ -198,8 +213,25 @@ export const TeamMessageSchema = z.object({
   to: z.string().min(1),
   text: z.string().min(1).max(20_000),
   at: isoTime,
+  /**
+   * Set, empty at first, on what the owner tells the agents: the threads it has been given to.
+   * Absent on everything else, what the owner says to a gate included.
+   */
+  deliveredTo: z.array(z.string()).optional(),
 });
 export type TeamMessage = z.infer<typeof TeamMessageSchema>;
+
+/** A merge after which the check of the run failed, or failed in another way. */
+export const MergeBlameSchema = z.object({
+  /** Planned id of the task that was merged. */
+  taskId: z.string(),
+  /** The integration commit before the merge, and the one it made. */
+  from: z.string(),
+  commit: z.string(),
+  /** What is known of the check before the merge, in words. */
+  news: z.string(),
+});
+export type MergeBlame = z.infer<typeof MergeBlameSchema>;
 
 export const TeamRunStatusSchema = z.enum([
   "planning",
@@ -242,6 +274,8 @@ export const TeamRunSchema = z.object({
    * found set, what the turn left is thrown away.
    */
   unexaminedFrom: z.string().optional(),
+  /** The merges that broke the check since it last passed, oldest first. */
+  checkBrokenBy: z.array(MergeBlameSchema).optional(),
   /** Why this run's result waits for the owner even when it asks for no final approval. */
   heldForOwner: z.array(z.string()).optional(),
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */

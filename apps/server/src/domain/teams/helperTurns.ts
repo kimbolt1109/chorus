@@ -24,6 +24,8 @@ export function turnStartsOn(
   };
 }
 
+const UNFINISHED = "What a resolver or fixer left without finishing was taken out again.";
+
 export interface HelperTurnsDeps {
   git: WorkspaceGit;
   /** Kept on the run, so that a restart still knows. Omitted, it lasts as long as the process. */
@@ -67,16 +69,21 @@ export class HelperTurns {
 
   /**
    * Throws away what a turn that was never kept left, after keeping a copy of it; nothing to do when
-   * there is none. Throws when it cannot, so that nothing is built on top of it.
+   * there is none. Throws when it cannot, so that nothing is built on top of it. `why` is what the
+   * run is told instead of the usual words.
    */
-  async discard(run: TeamRun, projectPath: string): Promise<void> {
+  async discard(run: TeamRun, projectPath: string, why = UNFINISHED): Promise<void> {
     const from = this.starts.get(run.id);
-    if (from === null || run.integrationBranch === null) return;
+    const { integrationBranch: branch } = run;
+    if (from === null || branch === null) return;
     const { git } = this.deps;
     const cwd = await this.folder(run, projectPath);
-    const changed =
+    const inFolder =
       (await git.headCommit(cwd)) !== from || (await git.status(cwd)).files.length > 0;
-    if (changed) {
+    // The helper may have moved the branch and then left it, or have renamed or deleted it.
+    const isThere = (await git.branches(cwd)).branches.includes(branch);
+    const onBranch = isThere && !(await git.isAncestor(cwd, branch, from));
+    if (inFolder || onBranch || !(await git.isAncestor(cwd, from, branch))) {
       if (!this.deps.isOwnFolder(run.id, cwd) || git.resetWorktreeClean === undefined) {
         throw new ConflictError(
           `A change by a helper was never examined and is still in ${cwd}, which Uriel does not reset`,
@@ -84,12 +91,16 @@ export class HelperTurns {
       }
       const message = "left by a helper, never examined";
       const scope = `team/${run.id}/integration`;
-      const copy = await keepCopy(git, cwd, scope, { why: "discarded", message });
-      await git.resetWorktreeClean(cwd, { branch: run.integrationBranch, commit: from });
-      this.deps.onNotice?.(
-        run.id,
-        `What a resolver or fixer left without finishing was taken out again. A copy is in commit ${copy.slice(0, 12)}`,
-      );
+      const copies: string[] = [];
+      if (inFolder) copies.push(await keepCopy(git, cwd, scope, { why: "discarded", message }));
+      if (onBranch && !(await git.isAncestor(cwd, branch, "HEAD"))) {
+        await git.resetWorktreeClean(cwd, { branch, commit: `refs/heads/${branch}` });
+        copies.push(await keepCopy(git, cwd, scope, { why: "discarded", message }));
+      }
+      await git.resetWorktreeClean(cwd, { branch, commit: from });
+      const commits = copies.map((copy) => copy.slice(0, 12)).join(" and ");
+      const copied = copies.length === 0 ? "" : ` A copy is in commit ${commits}`;
+      this.deps.onNotice?.(run.id, `${why}${copied}`);
     }
     this.starts.set(run.id, null);
   }

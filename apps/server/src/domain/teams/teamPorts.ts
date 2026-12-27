@@ -12,6 +12,8 @@ export interface TeamToolDescriptor {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Hints for the CLI that reads the list, by MCP's rules for `_meta`. */
+  _meta?: Record<string, unknown>;
 }
 
 export interface TeamBridgeCallResult {
@@ -22,7 +24,8 @@ export interface TeamBridgeCallResult {
 /** Loopback HTTP MCP bridge (ADR 009) consumed by api/teamMcpRoute.ts. */
 export interface TeamBridgePort {
   isValidToken(token: string): boolean;
-  listTools(): TeamToolDescriptor[];
+  /** The tools of the agent that holds this token. */
+  listTools(token: string): TeamToolDescriptor[];
   handleToolCall(token: string, toolName: string, args: unknown): Promise<TeamBridgeCallResult>;
 }
 
@@ -34,8 +37,12 @@ export interface CheckRunResult {
   tail: string;
   /** Much more of the output, for comparing two runs; absent means `tail` is all there is. */
   output?: string;
+  /** Where stderr begins in `output`; absent when only one of the two streams is in it. */
+  stderrStart?: number;
   /** Set when even `output` lost its start, so two runs cannot be matched line by line. */
   truncated?: boolean;
+  /** How long the command ran; absent when that is not known. */
+  durationMs?: number;
   /** Set when the run was stopped for taking too long, so it says nothing about the code. */
   timedOut?: boolean;
   /** Why the command could not be started or its output not be read. */

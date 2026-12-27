@@ -186,6 +186,7 @@ export async function startApiTestHarness(
       closeThreadSession: vi.fn(async () => undefined),
       restThreadSession: vi.fn(async () => false),
       restQuietSessions: vi.fn(async () => []),
+      steerTeamTurn: vi.fn(async () => false),
       listActiveSessions: vi.fn(() => []),
       recoverOnStartup: vi.fn(),
       shutdown: vi.fn(async () => undefined),

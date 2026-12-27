@@ -26,10 +26,10 @@ sometimes failed with `auth: Authentication required` for no visible reason.
   ran a shell command. So Uriel launches `opencode acp` with an inline config
   (`OPENCODE_CONFIG_CONTENT`, the OpenCode 2.x `permissions` list where the last matching rule wins)
   that denies everything, allows `read`, `grep` and `glob` (never `.env` files), allows exactly the
-  five team bridge tools by name (`chorus-team_team_post`, `_team_inbox`, `_ask_agent`,
+  six team bridge tools by name (`chorus-team_team_status`, `_team_post`, `_team_inbox`, `_ask_agent`,
   `_report_status`, `_submit_result`), and then denies edit, shell, web fetch, web search and
   subagents. Uriel also declines any permission request for a tool that is not a read. A test ties the
-  five names and the server name to the real `TeamBridge` and `TeamSessionPool`. `plan` is offered
+  six names and the server name to the real `TeamBridge` and `TeamSessionPool`. `plan` is offered
   only on OpenCode 2.4.6 up to but not including 3.0.0; any other or unknown version refuses it at the
   handshake.
 - **The model and mode are always sent** (`AcpFlavor.confirmSelection`, OpenCode only). Before its

@@ -257,6 +257,16 @@ describe("applyTeamEvent", () => {
     expect(again).toBe(state);
   });
 
+  it("takes over who has been given a message it already holds, and nothing else", () => {
+    const waiting = { ...teamMessage("m1", "2026-12-01T00:00:01.000Z"), deliveredTo: [] };
+    let state = applyTeamEvent(emptyTeam(), { type: "message.added", message: waiting });
+    state = applyTeamEvent(state, {
+      type: "message.added",
+      message: { ...waiting, text: "changed", deliveredTo: ["th-1"] },
+    });
+    expect(state.messages).toEqual([{ ...waiting, deliveredTo: ["th-1"] }]);
+  });
+
   it("ignores a message that belongs to another run", () => {
     const state = emptyTeam();
     expect(

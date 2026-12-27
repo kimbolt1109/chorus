@@ -102,24 +102,10 @@ export class ThreadSessionManager {
       delivery === "steer" &&
       options?.freshSession !== true &&
       // Words that have to be checked as their turn starts cannot join one already running.
-      options?.withoutWriteAccess !== true &&
-      runtime.active !== null &&
-      runtime.active.started &&
-      !runtime.active.settled &&
-      runtime.session !== null &&
-      runtime.session.capabilities.supportsSteer
+      options?.withoutWriteAccess !== true
     ) {
-      const targetRunId = runtime.active.runId;
-      try {
-        await runtime.session.steer(input);
-        // What the agent said until now goes first, so that the message lands at its place.
-        runtime.paragraphBuffer.flushAll();
-        const message = userMessage(this.newId(), input);
-        persistFlushedItem(this.unitOfWork, thread.id, targetRunId, message);
-        return { runId: targetRunId };
-      } catch (error) {
-        if (!(error instanceof ConflictError)) throw error;
-      }
+      const runId = await this.steerInto(runtime, thread.id, input);
+      if (runId !== null) return { runId };
     }
 
     const pending: PendingRun = {
@@ -141,6 +127,34 @@ export class ThreadSessionManager {
       await this.runner.interruptActive(runtime);
     }
     return { runId: run.id };
+  }
+
+  /** Adds `input` to the turn a thread is running, if it has one that can take it; starts none. */
+  async steerRunning(threadId: string, input: TurnInput): Promise<boolean> {
+    const runtime = this.runtimes.get(threadId);
+    if (runtime === undefined || this.shuttingDown) return false;
+    return (await this.steerInto(runtime, threadId, input)) !== null;
+  }
+
+  /** The run that took `input` in, or null when none could. */
+  private async steerInto(
+    runtime: ThreadRuntime,
+    threadId: string,
+    input: TurnInput,
+  ): Promise<string | null> {
+    const { active, session } = runtime;
+    if (active === null || !active.started || active.settled) return null;
+    if (session === null || !session.capabilities.supportsSteer) return null;
+    try {
+      await session.steer(input);
+    } catch (error) {
+      if (error instanceof ConflictError) return null;
+      throw error;
+    }
+    // What the agent said until now goes first, so that the message lands at its place.
+    runtime.paragraphBuffer.flushAll();
+    persistFlushedItem(this.unitOfWork, threadId, active.runId, userMessage(this.newId(), input));
+    return active.runId;
   }
 
   runTeamTurn(

@@ -109,6 +109,7 @@ export function TeamFeed({
   }
 
   const canPost = run.status !== "completed" && run.status !== "cancelled";
+  const isOver = !canPost || run.status === "failed";
 
   return (
     <section className="feed-wrap" aria-labelledby="team-feed-heading">
@@ -125,7 +126,12 @@ export function TeamFeed({
             <p className="faint feed__empty">No messages yet. Agents talk here as they work.</p>
           )}
           {messages.map((message) => (
-            <FeedMessage key={message.id} message={message} recipientNames={recipientNames} />
+            <FeedMessage
+              key={message.id}
+              message={message}
+              recipientNames={recipientNames}
+              isOver={isOver}
+            />
           ))}
         </div>
       </div>
@@ -194,13 +200,24 @@ export function TeamFeed({
   );
 }
 
+/** Whether what the owner said has reached anyone; null for messages that are for no agent. */
+function deliveryOf({ deliveredTo }: TeamMessage, isOver: boolean): string | null {
+  if (deliveredTo === undefined) return null;
+  if (deliveredTo.length === 1) return "Given to 1 agent";
+  if (deliveredTo.length > 1) return `Given to ${deliveredTo.length} agents`;
+  return isOver ? "No agent was given this" : "Waiting for the next agent";
+}
+
 function FeedMessage({
   message,
   recipientNames,
+  isOver,
 }: {
   message: TeamMessage;
   recipientNames: ReadonlyMap<string, string>;
+  isOver: boolean;
 }) {
+  const delivery = deliveryOf(message, isOver);
   const fromUser = message.from.role === "user";
   const fromSystem = message.from.role === "system";
   const targetLabel =
@@ -233,6 +250,7 @@ function FeedMessage({
         <span className="fm__time num">{timeOf(message.at)}</span>
       </div>
       <div className="fm__text">{message.text}</div>
+      {delivery !== null && <div className="fm__delivery faint">{delivery}</div>}
     </div>
   );
 }

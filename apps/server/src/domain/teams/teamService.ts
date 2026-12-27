@@ -19,8 +19,10 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
 import { turnStartsOn } from "./helperTurns.js";
+import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { cleanUpMergedRun } from "./mergedRunCleanup.js";
+import { OwnerMessages } from "./ownerMessages.js";
 import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
 import { TaskClaims } from "./taskClaims.js";
 import { clearRunFolder } from "./taskFolders.js";
@@ -67,6 +69,7 @@ export interface TeamServiceDeps {
 export class TeamService implements TeamServicePort {
   private readonly persistence: TeamPersistence;
   private readonly integration: TeamIntegration;
+  private readonly ownerMessages: OwnerMessages;
   private readonly claims = new TaskClaims();
   private readonly taskActions: TaskActions;
   private readonly recovery: TeamRecovery;
@@ -79,8 +82,20 @@ export class TeamService implements TeamServicePort {
   private readonly deps: TeamServiceDeps;
 
   constructor(given: TeamServiceDeps) {
+    this.logger = given.logger ?? getLogger("teams.service");
+    this.persistence = new TeamPersistence(given.store, given.unitOfWork, {
+      clock: given.clock,
+      idGenerator: given.idGenerator,
+    });
+    this.ownerMessages = new OwnerMessages({
+      ...given,
+      persistence: this.persistence,
+      logger: this.logger,
+    });
     // Every team turn goes through this, so a passing provider error needs no user action.
-    const threads = retryTransientTurns(given.threads, {
+    // The second try reads the owner's messages again: what the first one was told may be lost.
+    const told = this.ownerMessages.tellBeforeTurns(given.threads);
+    const threads = retryTransientTurns(told, {
       sleep: given.sleep,
       onRetry: (threadId, failure) => {
         const thread = given.store.getThread(threadId);
@@ -93,11 +108,6 @@ export class TeamService implements TeamServicePort {
     });
     const deps = { ...given, threads };
     this.deps = deps;
-    this.logger = deps.logger ?? getLogger("teams.service");
-    this.persistence = new TeamPersistence(deps.store, deps.unitOfWork, {
-      clock: deps.clock,
-      idGenerator: deps.idGenerator,
-    });
     this.bridgeBaseUrl = deps.bridgeBaseUrl ?? (() => null);
     this.integration = new TeamIntegration({
       ...deps,
@@ -119,6 +129,7 @@ export class TeamService implements TeamServicePort {
       },
       onNotice: (runId, text) => this.persistence.postSystem(runId, text),
       turnStarts: turnStartsOn(this.persistence),
+      blames: mergeBlamesOn(this.persistence),
       onHeld: (runId, reason) => {
         this.persistence.updateRun(runId, (run) => ({
           ...run,
@@ -255,8 +266,7 @@ export class TeamService implements TeamServicePort {
   }
 
   async post(params: RpcParams<"teams.post">): Promise<{ ok: true }> {
-    const run = this.persistence.requireRun(params.runId);
-    this.postUserMessage(run.id, params.to, params.text);
+    this.ownerMessages.post(params.runId, params.to, params.text);
     return { ok: true };
   }
 

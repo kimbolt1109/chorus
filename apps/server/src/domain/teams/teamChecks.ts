@@ -4,6 +4,7 @@ import {
   failsTheSameWay,
   withoutFolders,
   type BaseCheck,
+  type CheckOutput,
   type Project,
   type TeamRun,
 } from "@chorus/core";
@@ -11,15 +12,16 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { checkOutputOf } from "./checkOutputs.js";
+import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
 import { removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
-import type { CheckOutput } from "./teamPrompts.js";
 import { BASELINE_PREFIX } from "./teamSessionPool.js";
 
-/** Kept on tasks and put in prompts; a check's failure is at the end of its output. */
-const MAX_CHECK_TAIL_CHARS = 4_000;
+/** Kept on tasks and put in prompts. */
+const STORED_CHECK_CHARS = 4_000;
 
 export interface TeamChecksDeps {
   git: WorkspaceGit;
@@ -35,6 +37,18 @@ export interface CheckRun extends CheckOutput {
   output: string;
   /** The output lost its start. */
   truncated?: boolean;
+  durationMs?: number;
+  /** The run as it was, for a reader with another budget. */
+  result: CheckRunResult;
+}
+
+interface CheckInput {
+  cwd: string;
+  /** Names the checkpoint the folder is put back to. */
+  scope: string;
+  command: string;
+  /** Begins what the run is told about this check. */
+  label: string;
 }
 
 /** A run of the check that failed, and where its folder came from. */
@@ -82,11 +96,30 @@ export class TeamChecks {
 
   /**
    * Runs the check in `cwd`, then puts its files back so nothing it wrote is ever committed. Null
-   * when it could not run or was cancelled.
+   * when it could not run or was cancelled. With `confirmFailure`, a failure that came quickly is run
+   * once more on the same files, and counts only when it comes back.
    */
   async runIn(
     run: TeamRun,
-    input: { cwd: string; scope: string; command: string; label: string },
+    input: CheckInput & { confirmFailure?: boolean },
+    signal: AbortSignal,
+  ): Promise<CheckRun | null> {
+    const first = await this.runOnce(run, input, signal);
+    if (first === null || input.confirmFailure !== true) return first;
+    if (!deservesSecondRun(first.result, RERUN_WITHIN_MS.review)) return first;
+    const second = await this.runOnce(run, input, signal);
+    if (signal.aborted) return null;
+    if (second === null || second.result.timedOut === true) return first;
+    if (second.passed) {
+      const notice = unsteadyCheckNotice(first.result, input.cwd);
+      this.deps.persistence.postSystem(run.id, `${input.label}: ${notice}`);
+    }
+    return second;
+  }
+
+  private async runOnce(
+    run: TeamRun,
+    input: CheckInput,
     signal: AbortSignal,
   ): Promise<CheckRun | null> {
     const { checkRunner, git, persistence } = this.deps;
@@ -100,8 +133,10 @@ export class TeamChecks {
         logger: this.logger,
       });
       if (signal.aborted) return null;
-      const { truncated } = result;
-      return { ...toCheck(input.command, result), output: result.output ?? result.tail, truncated };
+      const { output = result.tail, truncated } = result;
+      const check = checkOutputOf(result, STORED_CHECK_CHARS, [input.cwd]);
+      const { durationMs } = result;
+      return { ...check, command: input.command, durationMs, output, truncated, result };
     } catch (error) {
       this.logger.warn("could not run the check", { runId: run.id, cwd: input.cwd, error });
       return null;
@@ -139,9 +174,10 @@ export class TeamChecks {
     const kept = this.deps.persistence
       .getRun(run.id)
       ?.baseChecks?.find((check) => check.commit === commit && check.command === command);
-    // After a restart only the kept tail is left. A failing one that was cut cannot be compared with
-    // a task's whole output, so the commit is checked again.
-    if (kept !== undefined && (kept.passed || kept.tail.length < MAX_CHECK_TAIL_CHARS)) {
+    // After a restart only the kept text is left. A failing one that was cut cannot be compared with
+    // a task's whole output, so the commit is checked again. Older checks do not say so.
+    const isWhole = kept?.cut !== true && (kept?.tail.length ?? 0) < STORED_CHECK_CHARS;
+    if (kept !== undefined && (kept.passed || isWhole)) {
       return Promise.resolve({ check: kept, output: kept.tail });
     }
     taking = this.takeBaseRun(run, project, command, commit, signal).then((taken) => {
@@ -181,8 +217,9 @@ export class TeamChecks {
           return null;
         }
         const output = withoutFolders(result.output ?? result.tail, [path]);
-        const tail = withoutFolders(result.tail, [path]);
-        const check = { ...toCheck(command, { ...result, tail }), commit };
+        const kept = checkOutputOf(result, STORED_CHECK_CHARS, [path]);
+        const { durationMs } = result;
+        const check: BaseCheck = { ...kept, command, durationMs, commit };
         const isThis = (other: BaseCheck) => other.commit === commit && other.command === command;
         const taken = persistence.getRun(run.id)?.baseChecks?.some(isThis) === true;
         persistence.updateRun(run.id, (current) => ({
@@ -208,8 +245,4 @@ export class TeamChecks {
       return null;
     }
   }
-}
-
-function toCheck(command: string, result: CheckRunResult): CheckOutput {
-  return { command, passed: result.passed, tail: result.tail.slice(-MAX_CHECK_TAIL_CHARS) };
 }

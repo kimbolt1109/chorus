@@ -15,6 +15,7 @@ import type { StoreReader } from "@/domain/persistence/store.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { reviewScope, type ReviewScope } from "./changeLists.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 import type { TeamPersistence } from "./teamPersistence.js";
@@ -43,11 +44,13 @@ interface RoundCheck {
 }
 
 /** What every reviewer of a round is shown, however late it starts. */
-export interface RoundMaterial extends RoundCheck {
+export interface RoundMaterial extends RoundCheck, ReviewScope {
   result: TaskResult;
   worktree: ReviewWorktree | null;
   baseRef: string;
   previousIssues: ReviewIssue[];
+  /** The commit this round judges; undefined when no reviewer opens or git could not tell. */
+  commit: string | undefined;
 }
 
 export type RoundOpening =
@@ -93,18 +96,30 @@ export async function openReviewRound(
 
   const checked = await runCheck(deps, run, project, task, worktree, round, signal);
   if (signal.aborted) return null;
+  let commit: string | undefined;
   if (worktree !== null && request.hasReviewers) {
     const changed = await changedSettings(deps.git, worktree, request.readsEnvFile);
     if (changed !== null) {
       const reason = `${changed}, so no reviewer was opened. ${afterRefusal(worktree)}`;
       return { kind: "refused", reason, freshRetry: true };
     }
-    await noteReviewedCommit(deps, run.id, task.id, worktree.path);
+    commit = (await noteReviewedCommit(deps, run.id, task.id, worktree.path)) ?? undefined;
   }
+  const scope =
+    worktree === null
+      ? { changed: null, sinceLastRound: null }
+      : await reviewScope(deps, task, worktree, round);
+  if (signal.aborted) return null;
+  deps.persistence.updateTask(run.id, task.id, (current) => ({
+    ...current,
+    changed: scope.changed ?? undefined,
+  }));
   return {
     kind: "ready",
     material: {
       ...checked,
+      ...scope,
+      commit,
       result,
       worktree,
       baseRef: worktree?.baseRef ?? run.baseRef ?? "HEAD",
@@ -162,10 +177,11 @@ async function noteReviewedCommit(
   runId: string,
   taskId: string,
   folder: string,
-): Promise<void> {
+): Promise<string | null> {
   const commit = await git.headCommit(folder);
-  if (commit === null) return;
+  if (commit === null) return null;
   persistence.updateTask(runId, taskId, (current) => ({ ...current, reviewedCommit: commit }));
+  return commit;
 }
 
 /**
@@ -189,12 +205,18 @@ async function runCheck(
   const cwd = worktree.path;
   const result = await checks.runIn(
     run,
-    { cwd, scope: `team/${run.id}/${task.id}`, command, label: `Task "${task.planned.id}"` },
+    {
+      cwd,
+      scope: `team/${run.id}/${task.id}`,
+      command,
+      label: `Task "${task.planned.id}"`,
+      confirmFailure: true,
+    },
     signal,
   );
   if (result === null) return nothing;
-  const { passed, tail, output } = result;
-  const check: TaskCheck = { command, passed, tail, round };
+  const { passed, tail, cut, stderrStart, durationMs, output } = result;
+  const check: TaskCheck = { command, passed, tail, cut, stderrStart, durationMs, round };
   keepCheck(persistence, run.id, task.id, check);
   const compared = passed
     ? null

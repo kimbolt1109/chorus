@@ -82,6 +82,8 @@ export async function askReviewer(
         baseRef: material.baseRef,
         round,
         previousIssues: material.previousIssues,
+        changed: material.changed,
+        sinceLastRound: material.sinceLastRound,
         checkOutput: material.check,
         baseCheck: material.base,
         alreadyFailing: material.alreadyFailing,
@@ -100,6 +102,7 @@ export async function askReviewer(
       reviewer: reviewer.ref,
       threadId: thread.id,
       independent: reviewer.independent,
+      commit: material.commit,
       at: persistence.clock(),
       ...outcome.value,
     });

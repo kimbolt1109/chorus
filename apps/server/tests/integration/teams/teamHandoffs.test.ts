@@ -189,6 +189,7 @@ describe("Team engine: GrokBot handoffs", () => {
     expect(rig.orchestration.listHandoffs()).toEqual([]);
     expect(rig.orchestration.listRecentHandoffs()).toEqual([]);
     expect(rig.orchestration.getTopologySnapshot()).toMatchObject({ enabled: false, layers: [] });
-    expect(diff).not.toHaveBeenCalled();
+    // A handoff is measured against the worktree. The one diff is the list of files for the review.
+    expect(diff.mock.calls.map(([, , to]) => to)).toEqual(["HEAD"]);
   });
 });

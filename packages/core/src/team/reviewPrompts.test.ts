@@ -121,6 +121,19 @@ describe("buildReviewerPrompt", () => {
     });
     expect(prompt.length).toBeLessThan(MAX_PROMPT_CHARS);
   });
+
+  it("tells the reviewer to take a long change file by file, and says nothing without one", () => {
+    const changed = (added: number) => ({
+      files: [{ path: "a.ts", added, removed: 0 }],
+      total: 1,
+      added,
+      removed: 0,
+    });
+    const advice = `read it file by file: \`git diff ${input.baseRef} -- <path>\``;
+    expect(buildReviewerPrompt({ ...input, changed: changed(900) })).toContain(advice);
+    expect(buildReviewerPrompt({ ...input, changed: changed(9) })).not.toContain(advice);
+    expect(buildReviewerPrompt({ ...input, changed: null })).not.toContain("from git");
+  });
 });
 
 describe("buildFixPrompt", () => {

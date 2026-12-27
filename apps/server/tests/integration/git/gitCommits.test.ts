@@ -263,6 +263,20 @@ describe("isAncestor", () => {
   });
 });
 
+describe("commitsIn", () => {
+  it("names those of the commits and branches that are in another, and none that is not there", async () => {
+    const repo = divergedRepo();
+    const base = repo.git("rev-parse", "main~1");
+    const gone = "0123456789012345678901234567890123456789";
+    const asked = ["main", "feature", base, "no-such-branch", gone, "feature~1"];
+
+    expect(await git.commitsIn(repo.dir, asked, "HEAD")).toEqual(["main", base, "feature~1"]);
+    expect(await git.commitsIn(repo.dir, asked, "feature")).toEqual(["feature", base, "feature~1"]);
+    expect(await git.commitsIn(repo.dir, asked, "no-such-branch")).toEqual([]);
+    expect(await git.commitsIn(repo.dir, [], "HEAD")).toEqual([]);
+  });
+});
+
 describe("uncommittedPaths", () => {
   it("lists edited, staged, deleted, renamed and new files, and nothing for a clean tree", async () => {
     const repo = createRepo();
@@ -408,6 +422,29 @@ describe("unfinishedOperation", () => {
 
     expect(await git.unfinishedOperation(repo.dir)).toBeNull();
     expect(await git.unfinishedOperation(path)).toBe("merge");
+  });
+});
+
+describe("resetWorktreeClean", () => {
+  it("puts the folder back on a branch and the branch on a commit, also when the branch is gone", async () => {
+    const repo = createRepo();
+    const start = repo.git("rev-parse", "HEAD");
+    for (const leave of [
+      () => repo.git("switch", "--quiet", "--create", "other"),
+      () => repo.git("branch", "--move", "renamed"),
+    ]) {
+      leave();
+      repo.write("made.txt", "made\n");
+      repo.commit("made elsewhere");
+      repo.write("left.txt", "left\n");
+
+      await git.resetWorktreeClean!(repo.dir, { branch: "main", commit: start });
+
+      expect(repo.git("symbolic-ref", "HEAD")).toBe("refs/heads/main");
+      expect(repo.git("rev-parse", "main")).toBe(start);
+      expect(repo.git("status", "--porcelain")).toBe("");
+    }
+    expect(repo.git("ls-tree", "--name-only", "renamed")).toContain("made.txt");
   });
 });
 

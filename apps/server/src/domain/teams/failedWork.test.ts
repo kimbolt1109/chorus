@@ -39,7 +39,7 @@ function setup(options: Setup = {}) {
     diff: async () => ({ files: (options.edited ?? []).map((path) => ({ path })) }),
   } as unknown as WorkspaceGit;
   const thread = aThread({ id: "th", worktree: WORKTREE });
-  const store = { getThread: () => thread } as unknown as Store;
+  const store = { getThread: () => thread, listRuns: () => [] } as unknown as Store;
   const entry = aProviderEntry();
   const capabilities = { ...entry.capabilities, readsProjectEnvFile: options.readsEnv === true };
   const providers = { getEntry: () => ({ ...entry, capabilities }) };
