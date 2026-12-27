@@ -2,6 +2,7 @@ import {
   DEFAULT_PREFERENCES,
   type ClientFrame,
   type Preferences,
+  type RequestState,
   type ThreadSnapshot,
 } from "@chorus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -19,6 +20,8 @@ import { ThreadView } from "./ThreadView";
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -88,6 +91,29 @@ function mountThread(
   return { ...fixture, snapshot, onOpenPanel, requests, setPreferences };
 }
 
+/** The same request as an open approval that all three keys can answer. */
+function asOpenApproval(state: RequestState): RequestState {
+  return {
+    ...state,
+    status: "open",
+    decision: null,
+    resolvedAt: null,
+    request: {
+      kind: "approval",
+      id: state.request.id,
+      subject: "command",
+      title: "Run tests",
+      detail: "pnpm test",
+      openedAt: state.request.openedAt,
+      options: [
+        { id: "yes", label: "Allow once", kind: "allow_once" },
+        { id: "always", label: "Always allow", kind: "allow_always" },
+        { id: "no", label: "Deny", kind: "reject_once" },
+      ],
+    },
+  };
+}
+
 describe("ThreadView", () => {
   it("renders role=log transcript, live command output stream, inline resolved requests, and unsubscribes on unmount", async () => {
     const rig = mountThread();
@@ -137,6 +163,100 @@ describe("ThreadView", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
     });
+  });
+
+  it("keeps the text the reader is at in place when earlier messages are put above it", async () => {
+    const rig = mountThread((snap) => ({
+      ...snap,
+      runs: snap.runs.map((run) => ({ ...run, ordinal: run.ordinal + 2 })),
+      hasOlder: true,
+    }));
+    const log = screen.getByRole("log", { name: "Conversation transcript" });
+    Object.defineProperties(log, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => document.querySelectorAll(".run").length * 800 },
+      scrollTop: { value: 120, writable: true },
+    });
+    fireEvent.scroll(log);
+    const turns = document.querySelectorAll(".run").length;
+
+    await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    const first = rig.snapshot.runs[0]!;
+    await act(async () => {
+      rig.socket().receive({
+        t: "res",
+        id: rig.requests("threads.history").at(-1)!.id,
+        ok: true,
+        result: {
+          runs: [1, 2].map((ordinal) => ({ ...first, id: `early-${ordinal}`, ordinal })),
+          items: [],
+          requests: [],
+          hasOlder: false,
+        },
+      });
+    });
+
+    expect(document.querySelectorAll(".run")).toHaveLength(turns + 2);
+    expect(log.scrollTop).toBe(120 + 2 * 800);
+  });
+
+  it("offers earlier messages again when a reconnect leaves a hole behind the loaded pages", async () => {
+    const turns = (from: number, to: number) => {
+      const ordinals = Array.from({ length: to - from + 1 }, (_, index) => from + index);
+      return { from, ordinals };
+    };
+    const part = (snap: ThreadSnapshot, { from, ordinals }: ReturnType<typeof turns>) => ({
+      runs: ordinals.map((ordinal) => ({
+        ...snap.runs[0]!,
+        id: `turn-${ordinal}`,
+        ordinal,
+        status: "completed" as const,
+        input: { text: `question ${ordinal}`, attachments: [] },
+      })),
+      items: [],
+      requests: [],
+      hasOlder: from > 1,
+    });
+    const rig = mountThread((snap) => ({ ...snap, ...part(snap, turns(21, 30)) }));
+    const user = userEvent.setup();
+    const shown = () =>
+      [...document.querySelectorAll(".run .user-msg")].map((node) =>
+        Number(node.textContent?.replace("question ", "")),
+      );
+    const loadEarlier = async (from: number, to: number) => {
+      await user.click(screen.getByRole("button", { name: "Load earlier messages" }));
+      const request = rig.requests("threads.history").at(-1)!;
+      await act(async () => {
+        rig.socket().receive({
+          t: "res",
+          id: request.id,
+          ok: true,
+          result: part(rig.snapshot, turns(from, to)),
+        });
+      });
+      return request.params;
+    };
+    const reconnectWith = (from: number, to: number) => {
+      const sub = rig.frames.find((frame) => frame.t === "sub" && frame.topic.kind === "thread");
+      if (sub?.t !== "sub") throw new Error("The thread is not subscribed");
+      const data = { ...rig.snapshot, ...part(rig.snapshot, turns(from, to)) };
+      act(() => rig.socket().receive({ t: "snap", sub: sub.id, seq: 900 + to, data }));
+    };
+
+    await loadEarlier(1, 20);
+    expect(shown()).toEqual(turns(1, 30).ordinals);
+    expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+
+    reconnectWith(51, 60);
+    expect(shown()).toEqual(turns(51, 60).ordinals);
+    expect(await loadEarlier(31, 50)).toMatchObject({ beforeOrdinal: 51 });
+    expect(shown()).toEqual(turns(31, 60).ordinals);
+
+    // The same turns again, but fewer of them fit into the snapshot.
+    reconnectWith(58, 60);
+    expect(shown()).toEqual([58, 59, 60]);
+    expect(await loadEarlier(38, 57)).toMatchObject({ beforeOrdinal: 58 });
+    expect(shown()).toEqual(turns(38, 60).ordinals);
   });
 
   it("disables revert while running, and confirms threads.revert when idle", async () => {
@@ -432,6 +552,25 @@ describe("ThreadView", () => {
     mountThread((snap) => ({ ...snap, thread: { ...snap.thread, worktree: null } }));
     expect(document.querySelector(".thread__meta .thread-chip--mono")).toBeNull();
   });
+
+  it.each(["{Enter}", "a click on Send"])(
+    "never answers a request with the message typed after %s sent the last one",
+    async (sendWith) => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      const rig = mountThread((snap) => ({ ...snap, requests: snap.requests.map(asOpenApproval) }));
+      act(() => vi.advanceTimersByTime(3_000));
+      const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+      await userEvent.type(box, "go");
+      if (sendWith === "{Enter}") await userEvent.keyboard(sendWith);
+      else await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
+      expect(rig.requests("threads.send")).toHaveLength(1);
+
+      await userEvent.keyboard("any");
+
+      expect(rig.requests("threads.respond")).toHaveLength(0);
+      expect(box.value).toBe("any");
+    },
+  );
 
   it("docks an open request above the composer, away from the transcript", () => {
     mountThread();

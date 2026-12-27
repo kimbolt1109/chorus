@@ -31,7 +31,7 @@ import { Pill } from "@/ui/controls/Pill";
 import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
-import { AttachmentChips, useComposerAttachments } from "./ComposerAttachments";
+import { AttachmentChips, releasePreviews, useComposerAttachments } from "./ComposerAttachments";
 import {
   clearComposerReferences,
   formatReferencesForMessage,
@@ -57,6 +57,7 @@ import {
   modeTone,
   nextMode,
 } from "./permissionModes";
+import { restoreDraft, updateDraftFiles, useDraftText, writeDraftText } from "./threadDrafts";
 import { Voice } from "./Voice";
 import "./Composer.css";
 
@@ -87,10 +88,11 @@ export function Composer({
   const { preferences } = usePreferences();
   const compact = useCompactLayout();
   const popoverId = useId();
-  const draftFiles = useComposerAttachments();
+  const draftFiles = useComposerAttachments(thread.id);
   const references = useComposerReferences(thread.id);
 
-  const [text, setText] = useState("");
+  const text = useDraftText(thread.id);
+  const setText = (next: string) => writeDraftText(thread.id, next);
   const [caret, setCaret] = useState(0);
   const [sending, setSending] = useState(false);
   const [mode, setMode] = useState<PermissionMode>(thread.mode);
@@ -133,7 +135,10 @@ export function Composer({
   }, [text]);
 
   useEffect(() => {
-    if (!compact) innerRef.current?.focus();
+    const element = innerRef.current;
+    if (compact || element === null) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
   }, [thread.id, compact]);
 
   // A suggested prompt lands in the draft for editing; it is never sent on the user's behalf.
@@ -325,31 +330,30 @@ export function Composer({
 
   async function send() {
     if (empty || sending || draftFiles.uploading > 0) return;
-    const draftText = text;
-    const body = formatReferencesForMessage(references, draftText);
-    const snapshot = draftFiles.attachments;
+    const message = { text, attachments: draftFiles.attachments };
+    const body = formatReferencesForMessage(references, text);
     setSending(true);
+    // The box is free for the next message at once and keeps the focus: anywhere else, its first
+    // letters would answer an open approval.
+    setText("");
+    updateDraftFiles(thread.id, (draft) => ({ ...draft, attachments: [] }));
+    innerRef.current?.focus();
     try {
-      if (pendingUpdateRef.current !== null) {
-        const synced = await pendingUpdateRef.current;
-        if (!synced) return;
+      if (pendingUpdateRef.current !== null && !(await pendingUpdateRef.current)) {
+        restoreDraft(thread.id, message);
+        return;
       }
-      setText("");
-      draftFiles.setAttachments([]);
       await client.call("threads.send", {
         threadId: thread.id,
         text: body,
-        attachments: snapshot.map((item) => item.attachment),
+        attachments: message.attachments.map((item) => item.attachment),
         delivery: busy ? delivery : "queue",
       });
       clearComposerReferences(thread.id);
-      for (const item of snapshot) {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      }
+      releasePreviews(message.attachments);
       onSent?.();
     } catch (error) {
-      setText(draftText);
-      draftFiles.setAttachments(snapshot);
+      restoreDraft(thread.id, message);
       toast({
         kind: "danger",
         title: "Message not sent",
@@ -357,7 +361,6 @@ export function Composer({
       });
     } finally {
       setSending(false);
-      innerRef.current?.focus();
     }
   }
 
@@ -546,7 +549,6 @@ export function Composer({
           }
           value={text}
           rows={1}
-          disabled={sending}
           onChange={(event) => {
             setText(event.target.value);
             setCaret(event.target.selectionStart ?? event.target.value.length);

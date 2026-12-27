@@ -7,7 +7,7 @@ import type {
   ToolDisplayMode,
   TurnItem,
 } from "@chorus/core";
-import { useId, useState, type ReactNode } from "react";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { Button } from "@/ui/controls/Button";
@@ -71,24 +71,28 @@ function segmentAgentItems(
   );
 }
 
-/**
- * The run's user message. Only some adapters emit a `user_message` item; for the
- * rest the message lives in `run.input`, so it is rendered from there. A run that
- * has the item never gets a second copy.
- */
-function userMessageEntries(group: RunGroup, visibleItems: readonly ThreadItem[]): ThreadItem[] {
-  const emitted = visibleItems.filter((entry) => entry.item.type === "user_message");
-  if (emitted.length > 0) return emitted;
-  const { text, attachments } = group.run.input;
-  if (text.trim() === "" && attachments.length === 0) return [];
-  const item: TurnItem = {
-    id: `${group.run.id}:input`,
+/** The message that started the run, or null when it had neither text nor files. */
+function runInputItem(run: Run): TurnItem | null {
+  const { text, attachments } = run.input;
+  if (text.trim() === "" && attachments.length === 0) return null;
+  return {
+    id: `${run.id}:input`,
     type: "user_message",
     status: "completed",
     text,
     attachments,
   };
-  return [{ runId: group.run.id, item }];
+}
+
+/**
+ * What followed the run's input. Some adapters repeat the input before the agent does anything;
+ * that copy is left out. Any other `user_message` was sent during the run and stays at its place.
+ */
+function withoutRepeatedInput(run: Run, entries: readonly ThreadItem[]): readonly ThreadItem[] {
+  const first = entries.find(({ item }) => item.type !== "handoff" && item.type !== "notice");
+  return first?.item.type === "user_message" && first.item.text.trim() === run.input.text.trim()
+    ? entries.filter((entry) => entry !== first)
+    : entries;
 }
 
 /** One line that says what the agent did and opens to one line per step. Open until closed. */
@@ -125,16 +129,18 @@ function WorkLog({
   );
 }
 
-/** One run: the person's message, then what the agent did, with nested subagents & grouped tools. */
-export function RunBlock({
+/**
+ * One run: the person's message, then what the agent did, with nested subagents & grouped tools.
+ * Drawn again only when a prop changes, so the callbacks must keep their identity.
+ */
+export const RunBlock = memo(function RunBlock({
   group,
   threadId,
   providers,
   fallbackProvider,
-  requestsById,
-  runRequests,
   busy,
   toolDisplay = "all",
+  isLast = false,
   onRevert,
   onOpenPanel,
   onStop,
@@ -143,22 +149,26 @@ export function RunBlock({
   threadId: string;
   providers: readonly ProviderEntry[] | undefined;
   fallbackProvider: ProviderEntry | undefined;
-  requestsById: ReadonlyMap<string, RequestState>;
-  runRequests: readonly RequestState[];
   busy: boolean;
   toolDisplay?: ToolDisplayMode;
+  /** The newest turn is always laid out; the page skips the others while they are off screen. */
+  isLast?: boolean;
   onRevert(run: Run): void;
   onOpenPanel?(tab?: PanelTab): void;
   onStop(): void;
 }) {
   const running = group.run.status === "running" || group.run.status === "queued";
-  const visibleItems = topLevel(group.items);
-  const userMessages = userMessageEntries(group, visibleItems);
-  const agentItems = visibleAgentItems(
-    visibleItems.filter((entry) => entry.item.type !== "user_message"),
+  const input = useMemo(() => runInputItem(group.run), [group.run]);
+  const requestsById = useMemo(
+    () => new Map(group.requests.map((state) => [state.request.id, state])),
+    [group.requests],
+  );
+  const entries = visibleAgentItems(
+    withoutRepeatedInput(group.run, topLevel(group.items)),
     toolDisplay,
   );
-  const segments = segmentAgentItems(agentItems, requestsById);
+  const answered = entries.some((entry) => entry.item.type !== "user_message");
+  const segments = segmentAgentItems(entries, requestsById);
   const stretches = segments.filter((segment) => segment.kind === "work").length;
   const seconds = stretches === 1 && !running ? runSeconds(group.run) : null;
   const runProvider = resolveRunProvider(providers, group.run.model, fallbackProvider);
@@ -167,21 +177,21 @@ export function RunBlock({
       .filter((entry) => entry.item.type === "request")
       .map((entry) => (entry.item.type === "request" ? entry.item.requestId : "")),
   );
-  const trailingResolved = runRequests.filter((req) => !inlineRequestIds.has(req.request.id));
+  const trailingResolved = group.requests.filter(
+    (state) => state.status !== "open" && !inlineRequestIds.has(state.request.id),
+  );
   const modelLabel = group.run.model.effort
     ? `${group.run.model.model} · ${group.run.model.effort}`
     : group.run.model.model;
 
   return (
     <section
-      className="run"
+      className={isLast ? "run" : "run run--earlier"}
       aria-label={running ? "Turn in progress" : `Turn ${group.run.ordinal}`}
     >
-      {userMessages.map((entry) => (
-        <TranscriptItem item={entry.item} key={entry.item.id} />
-      ))}
+      {input !== null && <TranscriptItem item={input} />}
 
-      {(agentItems.length > 0 || running) && (
+      {(answered || running) && (
         <div className="turn__who">
           {runProvider && <Voice profile={runProvider.profile} size={24} />}
           <span title={modelLabel}>{runProvider?.profile.label ?? "Agent"}</span>
@@ -208,7 +218,6 @@ export function RunBlock({
               <TranscriptItem
                 key={entry.item.id}
                 item={entry.item}
-                allItems={group.items}
                 threadId={threadId}
                 step
                 toolDisplay={toolDisplay}
@@ -222,7 +231,7 @@ export function RunBlock({
           <TranscriptItem
             key={segment.entry.item.id}
             item={segment.entry.item}
-            allItems={group.items}
+            allItems={segment.entry.item.type === "subagent" ? group.items : undefined}
             threadId={threadId}
             toolDisplay={toolDisplay}
             requestsById={requestsById}
@@ -263,4 +272,4 @@ export function RunBlock({
       )}
     </section>
   );
-}
+});

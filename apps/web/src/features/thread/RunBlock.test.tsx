@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RunBlock } from "./RunBlock";
+import type { RunGroup } from "./transcript";
 
 const RUN: Run = {
   id: "run-1",
@@ -43,8 +44,8 @@ const FAILED_TOOL: TurnItem = {
   title: "missing.ts",
 };
 
-function group(items: TurnItem[], run: Run = RUN): { run: Run; items: ThreadItem[] } {
-  return { run, items: items.map((item) => ({ runId: run.id, item })) };
+function group(items: TurnItem[], run: Run, requests: RequestState[]): RunGroup {
+  return { run, items: items.map((item): ThreadItem => ({ runId: run.id, item })), requests };
 }
 
 function mount(
@@ -55,12 +56,10 @@ function mount(
 ) {
   render(
     <RunBlock
-      group={group(items, run)}
+      group={group(items, run, requests)}
       threadId="t1"
       providers={undefined}
       fallbackProvider={undefined}
-      requestsById={new Map(requests.map((state) => [state.request.id, state]))}
-      runRequests={[]}
       busy={false}
       toolDisplay={toolDisplay}
       onRevert={vi.fn()}
@@ -170,6 +169,80 @@ describe("RunBlock tool display modes", () => {
     expect(screen.getAllByRole("region", { name: "You" })).toHaveLength(1);
     expect(screen.getAllByText("do the thing")).toHaveLength(1);
   });
+
+  it("leaves out the repeated input also when a notice came before it", () => {
+    const notice: TurnItem = {
+      id: "n1",
+      type: "notice",
+      status: "completed",
+      level: "info",
+      text: "The model was changed.",
+    };
+    const echo: TurnItem = {
+      id: "u1",
+      type: "user_message",
+      status: "completed",
+      text: "do the thing",
+      attachments: [],
+    };
+    mount([notice, echo, assistant("a1", "Done.")], "all");
+    expect(screen.getAllByText("do the thing")).toHaveLength(1);
+    expect(screen.getByText("The model was changed.")).toBeTruthy();
+  });
+
+  const STEER: TurnItem = {
+    id: "u2",
+    type: "user_message",
+    status: "completed",
+    text: "NOT src/old, use src/new",
+    attachments: [],
+  };
+  const order = () =>
+    [...document.querySelectorAll(".user-msg, .prose, .worklog")].map((node) => node.textContent);
+
+  it("shows a message sent during the turn at its place, after the message that started it", () => {
+    mount([assistant("a1", "Reading."), TOOL, STEER, COMMAND_OK, assistant("a2", "Done.")], "all");
+    expect(order()).toEqual([
+      "do the thing",
+      "Reading.",
+      "Read 1 file",
+      "NOT src/old, use src/new",
+      "Ran 1 command",
+      "Done.",
+    ]);
+  });
+
+  it("keeps the first message when another one arrives before the agent did anything", () => {
+    mount([STEER, assistant("a1", "Done.")], "all");
+    expect(order()).toEqual(["do the thing", "NOT src/old, use src/new", "Done."]);
+  });
+
+  it("shows the input's attachments when the adapter repeats only its text", () => {
+    const attachments = [
+      {
+        id: "att-1",
+        kind: "file" as const,
+        name: "notes.txt",
+        mime: "text/plain",
+        bytes: 2048,
+        path: "C:/uploads/notes.txt",
+      },
+    ];
+    mount([{ ...STEER, text: "do the thing" }, assistant("a1", "Done.")], "all", {
+      ...RUN,
+      input: { text: "do the thing", attachments },
+    });
+    expect(order()).toEqual(["do the thing", "Done."]);
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+  });
+
+  it.each(["zen", "hide_all", "hide_successful"] as const)(
+    "keeps a message sent during the turn in %s mode",
+    (mode) => {
+      mount([assistant("a1", "Reading."), STEER, assistant("a2", "Done.")], mode);
+      expect(screen.getByText("NOT src/old, use src/new")).toBeTruthy();
+    },
+  );
 
   it("renders an attachment-only input", () => {
     const run: Run = {

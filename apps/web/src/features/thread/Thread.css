@@ -191,6 +191,19 @@
   display: grid;
   gap: 12px;
   min-width: 0;
+  contain-intrinsic-size: auto 1000px;
+}
+
+/*
+  Turns off screen are not laid out. Their height is a guess until they come near, so this needs a
+  browser that holds the reading position while heights above it change. The margin keeps outlines
+  and shadows that reach over a turn's edge.
+*/
+@supports (overflow-anchor: auto) {
+  .run--earlier {
+    content-visibility: auto;
+    overflow-clip-margin: 16px;
+  }
 }
 
 .turn {

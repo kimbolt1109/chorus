@@ -1,5 +1,13 @@
 import { isReadOnlyTeamRole, type RequestDecision, type Run } from "@chorus/core";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 
 import type { PanelTab } from "@/features/panel/Panel";
 import { useCommandShortcut } from "@/features/palette/useCommandShortcut";
@@ -16,15 +24,16 @@ import { useToast } from "@/ui/overlays/useToast";
 
 import { Composer } from "./Composer";
 import { modelDisplayName } from "./composerMenus";
-import { oldestOrdinal, mergePages, type HistoryPage } from "./historyPages";
 import { RequestCard } from "./RequestCard";
 import { RunBlock } from "./RunBlock";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { ThreadHeader } from "./ThreadHeader";
-import { groupByRun } from "./transcript";
 import { collectAnnouncements } from "./transcriptAnnouncements";
 import { ThreadIntro } from "./ThreadIntro";
 import { FollowStreamContext } from "./useFollowStream";
+import { useHistoryPages } from "./useHistoryPages";
+import { useRunGroups } from "./useRunGroups";
+import { useStableHandler } from "./useStableHandler";
 import { WorkspaceRootContext } from "./useWorkspaceRoot";
 import { threadWorkspaceRoot } from "./workspacePaths";
 import { WorktreeHealthNotice } from "./WorktreeHealthNotice";
@@ -33,7 +42,6 @@ import "./ThreadControls.css";
 
 /** How close to the bottom (px) before the view counts as "following" the stream. */
 const FOLLOW_MARGIN_PX = 80;
-const HISTORY_PAGE_RUNS = 20;
 
 export function ThreadView({
   threadId,
@@ -48,9 +56,7 @@ export function ThreadView({
   const { preferences } = usePreferences();
   const toast = useToast();
   const [deciding, setDeciding] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [older, setOlder] = useState<HistoryPage | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [revertTarget, setRevertTarget] = useState<Run | null>(null);
   const [reverting, setReverting] = useState(false);
@@ -58,8 +64,13 @@ export function ThreadView({
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [finding, setFinding] = useState(false);
 
+  const history = useHistoryPages(threadId, data);
+  const groups = useRunGroups(data, history.pages);
+  const stopTurn = useStableHandler(() => void interrupt());
+  const openPanel = useStableHandler((tab?: PanelTab) => onOpenPanel?.(tab));
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const readerOpened = useRef(false);
   const prependAnchor = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const announced = useRef<Set<string>>(new Set());
   const primed = useRef(false);
@@ -79,7 +90,7 @@ export function ThreadView({
       prependAnchor.current = null;
       element.scrollTop = element.scrollHeight - anchor.scrollHeight + anchor.scrollTop;
     }
-  }, [older]);
+  });
 
   // Follow the stream only while already at the bottom.
   const followStream = useCallback(() => {
@@ -88,6 +99,29 @@ export function ThreadView({
     element.scrollTop = element.scrollHeight;
   }, []);
   useEffect(followStream);
+
+  const readPosition = useCallback(() => {
+    const element = scroller.current;
+    if (element === null) return;
+    const nearBottom =
+      element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_MARGIN_PX;
+    follow.current = nearBottom;
+    setAtBottom(nearBottom);
+  }, []);
+
+  // A turn gets its real height only when it comes near the screen, some time after it was drawn.
+  // A row the reader opens also changes the height, and that one has to stay where it is.
+  const watchHeight = useCallback(
+    (column: HTMLDivElement) => {
+      const observer = new ResizeObserver(() => {
+        if (readerOpened.current) readPosition();
+        else followStream();
+      });
+      observer.observe(column);
+      return () => observer.disconnect();
+    },
+    [followStream, readPosition],
+  );
 
   const openRequests = useMemo(
     () => (data?.requests ?? []).filter((request) => request.status === "open"),
@@ -122,12 +156,15 @@ export function ThreadView({
   );
 
   function onScroll() {
-    const element = scroller.current;
-    if (element === null) return;
-    const nearBottom =
-      element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_MARGIN_PX;
-    follow.current = nearBottom;
-    setAtBottom(nearBottom);
+    readerOpened.current = false;
+    readPosition();
+  }
+
+  function onTranscriptClick(event: MouseEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (target instanceof Element && target.closest("summary, [aria-expanded]") !== null) {
+      readerOpened.current = true;
+    }
   }
 
   function jumpToLatest() {
@@ -139,28 +176,19 @@ export function ThreadView({
   }
 
   async function loadOlder() {
-    if (data === null || loadingOlder || older?.hasOlder === false) return;
-    setLoadingOlder(true);
     setActionError(null);
     try {
-      const page = await client.call("threads.history", {
-        threadId,
-        beforeOrdinal: oldestOrdinal(older, data),
-        maxRuns: HISTORY_PAGE_RUNS,
-      });
-      const element = scroller.current;
-      if (element !== null) {
+      await history.loadOlder(() => {
+        const element = scroller.current;
+        if (element === null) return;
         prependAnchor.current = {
           scrollHeight: element.scrollHeight,
           scrollTop: element.scrollTop,
         };
         follow.current = false;
-      }
-      setOlder((current) => mergePages(current, page));
+      });
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not load earlier messages");
-    } finally {
-      setLoadingOlder(false);
     }
   }
 
@@ -240,12 +268,6 @@ export function ThreadView({
     );
   }
 
-  const allRequests = [...(older?.requests ?? []), ...data.requests];
-  const requestsById = new Map(allRequests.map((req) => [req.request.id, req]));
-  const groups = groupByRun(data);
-  const olderGroups = older === null ? [] : groupByRun(older);
-  const showLoadOlder = older === null ? data.hasOlder : older.hasOlder;
-
   const view = (
     <WorkspaceRootContext.Provider value={workspaceRoot}>
       <section className="thread" aria-label="Thread">
@@ -278,39 +300,22 @@ export function ThreadView({
           role="log"
           aria-label="Conversation transcript"
           onScroll={onScroll}
+          onClick={onTranscriptClick}
         >
-          <div className="thread__col">
-            {showLoadOlder && (
+          <div className="thread__col" ref={watchHeight}>
+            {history.hasOlder && (
               <div className="thread__more">
                 <button
                   type="button"
                   className="btn btn--ghost"
-                  disabled={loadingOlder}
+                  disabled={history.loading}
                   onClick={() => void loadOlder()}
                 >
-                  {loadingOlder ? "Loading" : "Load earlier messages"}
+                  {history.loading ? "Loading" : "Load earlier messages"}
                 </button>
               </div>
             )}
-            {olderGroups.map((group) => (
-              <RunBlock
-                group={group}
-                threadId={threadId}
-                providers={shell?.providers}
-                fallbackProvider={fallbackProvider}
-                requestsById={requestsById}
-                runRequests={allRequests.filter(
-                  (req) => req.runId === group.run.id && req.status !== "open",
-                )}
-                busy={busy}
-                toolDisplay={preferences.toolDisplay}
-                onRevert={setRevertTarget}
-                onOpenPanel={onOpenPanel}
-                onStop={() => void interrupt()}
-                key={"older-" + group.run.id}
-              />
-            ))}
-            {older === null && groups.length === 0 && (
+            {groups.length === 0 && (
               <div className="thread__empty">
                 {thread ? (
                   <ThreadIntro
@@ -324,21 +329,18 @@ export function ThreadView({
                 )}
               </div>
             )}
-            {groups.map((group) => (
+            {groups.map((group, index) => (
               <RunBlock
                 group={group}
                 threadId={threadId}
                 providers={shell?.providers}
                 fallbackProvider={fallbackProvider}
-                requestsById={requestsById}
-                runRequests={allRequests.filter(
-                  (req) => req.runId === group.run.id && req.status !== "open",
-                )}
                 busy={busy}
                 toolDisplay={preferences.toolDisplay}
+                isLast={index === groups.length - 1}
                 onRevert={setRevertTarget}
-                onOpenPanel={onOpenPanel}
-                onStop={() => void interrupt()}
+                onOpenPanel={onOpenPanel && openPanel}
+                onStop={stopTurn}
                 key={group.run.id}
               />
             ))}

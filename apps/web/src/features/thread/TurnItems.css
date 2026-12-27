@@ -74,6 +74,7 @@
 .todo,
 .subagent {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding: 6px;
   border-radius: var(--radius-control);
   background: var(--paper-2);
@@ -145,6 +146,13 @@ summary.tool__row:hover {
   padding: 4px 10px 10px;
 }
 
+.tool__label,
+.tool__cut {
+  margin: 0;
+  color: var(--ink-3);
+  font: var(--text-caption);
+}
+
 .tool--reasoning .tool__target {
   color: var(--ink-3);
   font: var(--text-small);
@@ -166,6 +174,13 @@ summary.tool__row:hover {
   font: var(--text-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.cmdcard__window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .cmdcard__stop {
