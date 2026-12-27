@@ -67,7 +67,8 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     nestedRepositories: (cwd) => nestedRepositories(git, cwd),
     snapshot: (cwd) => snapshotTree(git, cwd),
     changedOnDisk: (cwd, commit, paths, except) => changedOnDisk(git, cwd, commit, paths, except),
-    createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),
+    createCheckpoint: (cwd, refName, message, options) =>
+      createCheckpoint(git, cwd, refName, message, options),
     restoreCheckpoint: (cwd, refName) => restoreCheckpoint(git, cwd, refName),
     deleteCheckpoints: (cwd, name) => deleteCheckpoints(git, cwd, name),
     listCheckpoints: (cwd) => listCheckpoints(git, cwd),

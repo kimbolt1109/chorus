@@ -25,6 +25,44 @@ function projectIgnoring(rules: string): TempRepo {
   return repo;
 }
 
+describe("the copy made before a restore", () => {
+  it("has the files the restore deletes, also those that are ignored by now", async () => {
+    const repo = projectIgnoring("*.log\n");
+    repo.write("old.log", "ignored all along\n");
+    await git.createCheckpoint(repo.dir, "run-1", "before");
+    repo.write(".gitignore", "*.log\nnotes*\nout/\n");
+    repo.write("notes [1].txt", "my notes\n");
+    repo.write("out/deep/result.txt", "a result\n");
+    repo.write("plain.txt", "not ignored\n");
+
+    const copy = await git.createCheckpoint(repo.dir, "copy", "before a restore", {
+      beforeRestoring: "run-1",
+    });
+    await git.restoreCheckpoint(repo.dir, "run-1");
+
+    for (const path of ["notes [1].txt", "out/deep/result.txt", "plain.txt"]) {
+      expect(repo.exists(path)).toBe(false);
+    }
+    expect(repo.git("ls-tree", "-r", "--name-only", copy).trim().split("\n")).toEqual([
+      ".gitignore",
+      "README.md",
+      "kept.txt",
+      "notes [1].txt",
+      "out/deep/result.txt",
+      "plain.txt",
+    ]);
+    expect(repo.git("show", `${copy}:notes [1].txt`)).toBe("my notes");
+    expect(repo.git("status", "--porcelain")).toBe("");
+  });
+
+  it("is not made when there is nothing to restore", async () => {
+    const repo = projectIgnoring("*.log\n");
+    await expect(
+      git.createCheckpoint(repo.dir, "copy", "before a restore", { beforeRestoring: "gone" }),
+    ).rejects.toThrow('Checkpoint "gone" was not found');
+  });
+});
+
 describe("restoreCheckpoint when the run changed the ignore rules", () => {
   it("keeps a file the checkpoint ignored after the run removed its rule", async () => {
     const repo = projectIgnoring(".env\n");

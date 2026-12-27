@@ -1,7 +1,9 @@
+import type { CheckpointOptions } from "@/domain/git/workspaceGit.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { checkpointRef, CHECKPOINT_REF_PREFIX } from "./gitRefs.js";
+import { withFilesToDelete } from "./gitRestore.js";
 import { snapshotTree } from "./gitSnapshots.js";
 
 const CHECKPOINT_IDENTITY = {
@@ -16,9 +18,14 @@ export async function createCheckpoint(
   cwd: string,
   refName: string,
   message: string,
+  { beforeRestoring }: CheckpointOptions = {},
 ): Promise<string> {
   const ref = await checkpointRef(git, cwd, refName);
-  const tree = await snapshotTree(git, cwd);
+  const found = await snapshotTree(git, cwd);
+  const tree =
+    beforeRestoring === undefined
+      ? found
+      : await withFilesToDelete(git, cwd, found, beforeRestoring);
   const head = await headCommit(git, cwd);
   const parents = head === null ? [] : ["-p", head];
   const commit = await git.run(

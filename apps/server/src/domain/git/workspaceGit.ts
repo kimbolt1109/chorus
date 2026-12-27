@@ -29,6 +29,14 @@ export type PullRequestMergeMethod = "merge" | "squash" | "rebase";
 export type PullRequestList = RpcResult<"git.listPullRequests">;
 export type PullRequestDetailResult = RpcResult<"git.getPullRequest">;
 
+export interface CheckpointOptions {
+  /**
+   * The checkpoint that is about to be restored. The copy then also has the files that the restore
+   * deletes although they are ignored by now, which a snapshot leaves out.
+   */
+  beforeRestoring?: string;
+}
+
 export interface WorktreeInfo {
   path: string;
   /** Null for a detached or bare worktree. */
@@ -102,7 +110,12 @@ export interface WorkspaceGit {
     except: readonly string[],
   ): Promise<string[]>;
   /** Commit of snapshot() stored at refs/chorus/checkpoints/<refName>; returns the commit id. */
-  createCheckpoint(cwd: string, refName: string, message: string): Promise<string>;
+  createCheckpoint(
+    cwd: string,
+    refName: string,
+    message: string,
+    options?: CheckpointOptions,
+  ): Promise<string>;
   /**
    * Working tree becomes exactly the checkpoint: changed and deleted files restored, files
    * created since removed; the real index is left alone. Files the checkpoint's own ignore rules
