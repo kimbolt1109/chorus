@@ -126,6 +126,8 @@ const threadResponse = z.object({
 });
 /** Codex 0.180.0 obeys these for one thread, and passes over a name it does not know. */
 const NO_MEMORY = { "memories.use_memories": false, "memories.generate_memories": false };
+/** Not `--disable hooks`: a Codex without that feature would refuse to start. */
+const NO_HOOKS = { "features.hooks": false };
 const ruleFilesResponse = z.object({
   config: z.object({ project_doc_fallback_filenames: z.array(z.string()).nullish() }),
 });
@@ -225,6 +227,7 @@ export class CodexProcess {
         config: {
           model_reasoning_effort: effort,
           ...(options.disableMemory === true ? NO_MEMORY : {}),
+          ...(options.disableHooks === true ? NO_HOOKS : {}),
           ...(await this.ruleFiles(cwd)),
         },
       };

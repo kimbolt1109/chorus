@@ -74,7 +74,7 @@ afterEach(removeTempDirs);
 /** Opens a session and says which rule files Codex was told to fall back to. */
 async function open(
   cwd: string,
-  options: Pick<OpenSessionOptions, "resume" | "disableMemory"> = {},
+  options: Pick<OpenSessionOptions, "resume" | "disableMemory" | "disableHooks"> = {},
   config: Record<string, unknown> | null = {},
 ) {
   const cli = new ScriptedCodex(config);
@@ -156,13 +156,23 @@ describe("a project's rules on Codex", () => {
   });
 });
 
-it("turns Codex's own notes off for new, resumed and forked threads that ask for it", async () => {
+it.each([
+  [
+    "Codex's own notes",
+    { disableMemory: true },
+    { "memories.use_memories": false, "memories.generate_memories": false },
+  ],
+  [
+    "hooks, also in a session that is not lean,",
+    { disableHooks: true },
+    { "features.hooks": false },
+  ],
+])("turns %s off for new, resumed and forked threads that ask for it", async (_what, ask, off) => {
   const cwd = repository();
-  const off = { "memories.use_memories": false, "memories.generate_memories": false };
   const resume = { nativeSessionId: "thread-0", fork: false };
 
   expect((await open(cwd)).sent).toEqual({ model_reasoning_effort: "low" });
   for (const options of [{}, { resume }, { resume: { ...resume, fork: true } }]) {
-    expect((await open(cwd, { ...options, disableMemory: true })).sent).toMatchObject(off);
+    expect((await open(cwd, { ...options, ...ask })).sent).toMatchObject(off);
   }
 });
