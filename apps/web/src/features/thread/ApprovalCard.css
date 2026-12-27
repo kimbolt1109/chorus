@@ -122,6 +122,15 @@
   color: var(--red);
 }
 
+.dock__diff {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.dock__whole {
+  justify-self: start;
+}
+
 .dock__actions {
   display: flex;
   flex-wrap: wrap;

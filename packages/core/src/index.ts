@@ -9,6 +9,7 @@ export * from "./protocol/wire.js";
 export * from "./provider/adapterEvents.js";
 export * from "./provider/approvalPlace.js";
 export * from "./provider/capabilities.js";
+export * from "./provider/diffPreview.js";
 export * from "./provider/lightThreads.js";
 export * from "./provider/modelUse.js";
 export * from "./provider/models.js";

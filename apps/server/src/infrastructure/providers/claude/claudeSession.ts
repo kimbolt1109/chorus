@@ -21,6 +21,7 @@ import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 import { AsyncQueue } from "@/lib/asyncQueue.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
+import { writeDiff } from "./claudeEdits.js";
 import { claudeFailure, redactDiagnostic, resultFailure } from "./claudeFailure.js";
 import { ClaudeItems } from "./claudeItems.js";
 import { CLAUDE_CAPABILITIES, permissionMode } from "./claudeLaunch.js";
@@ -85,6 +86,7 @@ export class ClaudeSession implements ProviderSession {
       {
         sessionGrantsOnly: options.sessionGrantsOnly,
         allowedTools: ownTools(options.mcpServers),
+        writeDiff: (path, content) => writeDiff(path, content, options.cwd),
       },
     );
     void this.connection.closed.then((failure) => this.processExited(failure));

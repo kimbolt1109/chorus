@@ -14,6 +14,7 @@ import {
   TEAM_BRIDGE_TOOLS,
 } from "@/infrastructure/providers/teamBridgeTools.js";
 
+import { editDiff } from "./claudeEdits.js";
 import { isShellTool } from "./claudeTools.js";
 import { textPreview, wireObject, wireObjects, wireString, type WireObject } from "./claudeWire.js";
 
@@ -90,6 +91,7 @@ export function toolRequest(
       : name === "ExitPlanMode"
         ? "plan_exit"
         : "tool";
+  const diff = editDiff(name, input);
   const detail = shell
     ? input.command
     : file
@@ -104,6 +106,7 @@ export function toolRequest(
       title: wireString(frame.display_name) ?? name,
       detail: textPreview(detail ?? input),
       ...(shell ? { shell: name === "PowerShell" ? "powershell" : "posix" } : {}),
+      ...(diff === undefined ? {} : { diff }),
       ...approvalContext({
         reason: reasonOf(frame),
         leavesSandbox: shell && input.dangerouslyDisableSandbox === true,
@@ -249,6 +252,8 @@ interface ClaudeRequestOptions {
   sessionGrantsOnly?: boolean;
   /** Tools whose use is allowed at once and not shown. */
   allowedTools?: ReadonlySet<string>;
+  /** Says what a Write does to the file that is there now. Must not take long. */
+  writeDiff?: (path: string, content: string) => Promise<string>;
 }
 
 export class ClaudeRequests {
@@ -256,6 +261,7 @@ export class ClaudeRequests {
   /** Open requests that an agent of the CLI asked, which can outlive the turn. */
   private readonly ofAgents = new Set<string>();
   private readonly seen = new Set<string>();
+  private readonly shown = new Set<string>();
 
   constructor(
     private readonly send: (frame: WireObject) => void,
@@ -295,8 +301,21 @@ export class ClaudeRequests {
     }
     this.pending.set(id, mapped);
     if (wireString(request?.agent_id) !== undefined) this.ofAgents.add(id);
-    this.emit({ type: "request.opened", request: mapped.request });
+    const { request: asked, input } = mapped;
+    const { file_path: path, content } = input;
+    const { writeDiff } = this.options;
+    const isWrite = asked.kind === "approval" && wireString(request?.tool_name) === "Write";
+    if (isWrite && writeDiff && typeof path === "string" && typeof content === "string")
+      void writeDiff(path, content).then((diff) => this.show(id, { ...asked, diff }));
+    else this.show(id, asked);
     return true;
+  }
+
+  private show(id: string, request: RuntimeRequest): void {
+    // The CLI may have taken it back while the file was read.
+    if (!this.pending.has(id)) return;
+    this.shown.add(id);
+    this.emit({ type: "request.opened", request });
   }
 
   respond(id: string, decision: RequestDecision): string | undefined {
@@ -331,6 +350,7 @@ export class ClaudeRequests {
 
   private resolve(id: string, outcome: "answered" | "cancelled"): void {
     this.ofAgents.delete(id);
-    if (this.pending.delete(id)) this.emit({ type: "request.resolved", requestId: id, outcome });
+    this.pending.delete(id);
+    if (this.shown.delete(id)) this.emit({ type: "request.resolved", requestId: id, outcome });
   }
 }

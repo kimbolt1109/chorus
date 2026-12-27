@@ -126,6 +126,36 @@ describe("Claude request mapping", () => {
     expect(requests.respond("agent", { type: "decline" })).toBe("plan-1");
   });
 
+  it("shows what an Edit changes", () => {
+    const input = { file_path: "a.ts", old_string: "x", new_string: "y" };
+    const request = toolRequest(
+      { tool_name: "Edit", tool_use_id: "t", input },
+      "r",
+      OPENED_AT,
+    )?.request;
+    expect(request).toMatchObject({ detail: "a.ts", diff: expect.stringContaining("+y") });
+  });
+
+  it("asks about a Write once it is known what it replaces, unless it was cancelled by then", async () => {
+    const emit = vi.fn();
+    const writeDiff = vi.fn(async (path: string, content: string) => `${path}: ${content}`);
+    const requests = new ClaudeRequests(vi.fn(), emit, () => OPENED_AT, { writeDiff });
+    const input = { file_path: "ci.yml", content: "run" };
+    const request = { subtype: "can_use_tool", tool_name: "Write", tool_use_id: "t", input };
+    requests.open({ request_id: "gone", request }, true);
+    requests.open({ request_id: "kept", request }, true);
+    requests.cancel("gone");
+    await vi.waitFor(() => expect(emit).toHaveBeenCalled());
+    requests.cancelAll();
+    expect(emit.mock.calls.map(([event]) => event)).toEqual([
+      {
+        type: "request.opened",
+        request: expect.objectContaining({ id: "kept", diff: "ci.yml: run" }),
+      },
+      { type: "request.resolved", requestId: "kept", outcome: "cancelled" },
+    ]);
+  });
+
   it("describes directory changes alongside the rule being approved", () => {
     const suggestions = [
       {

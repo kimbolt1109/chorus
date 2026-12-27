@@ -1,5 +1,6 @@
 import {
   needsDeliberateApproval,
+  previewDiff,
   runsOutside,
   type RequestOption,
   type RequestState,
@@ -142,6 +143,8 @@ function choiceRows(
     : chips.flat();
 }
 
+const DIFF_ROWS = 8;
+
 /** The approval dock: what is asked, the detail, the diff, and one key per option. */
 export function renderApprovalDock(request: RequestState, options: DockOptions): string[] {
   const body = request.request;
@@ -175,7 +178,8 @@ export function renderApprovalDock(request: RequestState, options: DockOptions):
     if (wrapped.length > 10) lines.push(styler.dim(`… ${wrapped.length - 10} more lines`));
   }
   if (body.diff !== undefined && body.diff !== "") {
-    lines.push("", ...diffLines(body.diff, { ...options.transcript, width: inner }, 8));
+    const diff = previewDiff(body.diff, DIFF_ROWS);
+    lines.push("", ...diffLines(diff, { ...options.transcript, width: inner }, DIFF_ROWS));
   }
 
   const choices = dockChoices(body, folder);

@@ -169,6 +169,21 @@ describe("RequestCard", () => {
     expect(decisions).toHaveLength(3);
   });
 
+  it("starts a rewrite with what is written, and shows all of it on demand", async () => {
+    const old = Array.from({ length: 40 }, (_, index) => `-old ${index}`);
+    const added = Array.from({ length: 20 }, (_, index) => `+new ${index}`);
+    const diff = ["@@ -1,40 +1,20 @@ Replaces the file", ...old, ...added].join("\n");
+    const request = { ...withDetail("ci.yml"), diff } as RuntimeRequest;
+    render(<Harness request={aState(request)} onDecide={() => undefined} />);
+    const shown = () => screen.getByLabelText("Proposed changes").textContent;
+    expect(shown()).toContain("Replaces the file");
+    expect(shown()).toContain("37 more removed lines");
+    expect(shown()).toContain("+new 0");
+    expect(shown()).not.toContain("+new 19");
+    await userEvent.click(screen.getByRole("button", { name: "Show the whole change" }));
+    expect(shown()).toBe(diff);
+  });
+
   it.each(["also", "yes but", "now"])(
     "lets %j be typed into an empty message without answering the request",
     async (words) => {

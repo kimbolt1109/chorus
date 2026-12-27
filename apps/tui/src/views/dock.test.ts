@@ -90,6 +90,18 @@ describe("approval dock", () => {
     for (const line of lines) expect(stripAnsi(line).startsWith("▌")).toBe(true);
   });
 
+  it("starts a rewrite with what is written, not with all that goes away", () => {
+    const old = Array.from({ length: 40 }, (_, index) => `-old ${index}`);
+    const diff = ["@@ -1,40 +1,1 @@ Replaces the file", ...old, "+run: evil"].join("\n");
+    const request: Approval = { ...(approval.request as Approval), subject: "file_change", diff };
+    const text = renderApprovalDock({ ...approval, request }, options())
+      .map((line) => stripAnsi(line))
+      .join("\n");
+    expect(text).toContain("Replaces the file");
+    expect(text).toContain("37 more removed lines");
+    expect(text).toContain("+run: evil");
+  });
+
   const covers =
     "Always allow commands that start with `npm run deploy:production`, in every project";
   const lasting: RequestState = {
