@@ -1,14 +1,9 @@
-import type {
-  BackendCliOverview,
-  Device,
-  MaintenanceDiagnostics,
-  Preferences,
-  ProviderEntry,
-} from "@chorus/core";
+import type { BackendCliOverview, Device, Preferences, ProviderEntry } from "@chorus/core";
 
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
-import { grouped, timeAgo } from "./format.js";
+import { timeAgo } from "./format.js";
+import { createMaintenance, MAINTENANCE_ROWS } from "./maintenance.js";
 import { mayEdit, PAIRING_FIELDS, pairingNotice } from "./pairing.js";
 import type { PanelRow } from "@/views/panel.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -17,7 +12,6 @@ interface SettingsData {
   readonly backends: readonly BackendCliOverview[];
   readonly preferences: Preferences;
   readonly devices: readonly Device[];
-  readonly diagnostics: MaintenanceDiagnostics | null;
 }
 
 interface PrefItem {
@@ -128,7 +122,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
         `Model ${backend.modelName} · token ${backend.hasAuthToken ? backend.authTokenMasked : "none"}`,
         `Settings file ${cli.configPath}`,
         "",
-        "t test · u use everywhere · c clone · v reveal token · x remove",
+        "t test · u use everywhere · v reveal token · x remove",
       ];
     }
     return [];
@@ -144,7 +138,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
       cli.externalOverride === null ? "" : `External override: ${cli.externalOverride}`,
       "",
       ...cli.envConflicts.map((conflict) => `Environment ${conflict.name}: ${conflict.detail}`),
-      "u use everywhere with the selected backend · i import from Switchboard",
+      "i import from Switchboard",
     ].filter((line) => line !== "");
   }
   if (rowId.startsWith("pref:")) {
@@ -158,36 +152,6 @@ function detail(data: SettingsData, rowId: string | null): string[] {
       item.kind === "toggle"
         ? "Enter toggles it."
         : `Enter cycles: ${(item.choices ?? []).join(" → ")}.`,
-    ];
-  }
-  if (rowId === "m:diagnostics") {
-    const diagnostics = data.diagnostics;
-    if (diagnostics === null) return ["Press r to load diagnostics."];
-    return [
-      "Diagnostics",
-      `Up ${Math.round(diagnostics.uptimeSeconds)}s · memory ${Math.round(diagnostics.memoryRssBytes / 1048576)} MB`,
-      `Database ${Math.round(diagnostics.dbSizeBytes / 1048576)} MB · ${grouped(diagnostics.eventCount)} events · ${grouped(diagnostics.usageRecordCount)} usage records`,
-      "",
-      "Active children:",
-      ...(diagnostics.activeChildren.length === 0
-        ? ["  none"]
-        : diagnostics.activeChildren.map(
-            (child) =>
-              `  ${child.kind} ${child.label}${child.profileId === null ? "" : ` (${child.profileId})`}`,
-          )),
-      "",
-      "k stop the first active child",
-    ];
-  }
-  if (rowId === "m:reclaim") {
-    const diagnostics = data.diagnostics;
-    return [
-      "Reclaim space",
-      diagnostics === null
-        ? "Press r to measure the database first."
-        : `Database ${Math.round(diagnostics.dbSizeBytes / 1048576)} MB · ${Math.round(diagnostics.dbReclaimableBytes / 1048576)} MB reclaimable`,
-      "",
-      "d dry run · k reclaim now (prunes events older than 30 days)",
     ];
   }
   if (rowId === "x:pairing") {
@@ -209,6 +173,7 @@ function detail(data: SettingsData, rowId: string | null): string[] {
 
 export function createSettingsScreen(host: ScreenHost): Screen {
   const dialogs = createDialogs(host, "settings");
+  const maintenance = createMaintenance(host, dialogs);
 
   async function load(): Promise<SettingsData> {
     const [backends, preferences, devices] = await Promise.all([
@@ -223,7 +188,6 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       backends: backends.clis,
       preferences,
       devices,
-      diagnostics: null,
     };
   }
 
@@ -258,20 +222,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         },
         {
           title: "Maintenance",
-          rows: [
-            {
-              id: "m:diagnostics",
-              label: "Diagnostics",
-              meta: "memory, database, children",
-              tone: "muted" as const,
-            },
-            {
-              id: "m:reclaim",
-              label: "Reclaim space",
-              meta: "prune old events",
-              tone: "muted" as const,
-            },
-          ],
+          rows: MAINTENANCE_ROWS,
         },
         {
           title: "Phone and devices",
@@ -305,7 +256,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
           "w toggle file writes · v revoke",
         ];
       }
-      return detail(data, rowId);
+      return (rowId === null ? null : maintenance.detail(rowId)) ?? detail(data, rowId);
     },
 
     actions: [
@@ -504,47 +455,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
           return "refresh";
         },
       },
-      {
-        key: "d",
-        label: "Dry-run the reclaim",
-        async run(screenHost) {
-          const result = await screenHost.client.request("maintenance.reclaim", {
-            dryRun: true,
-            pruneEventsOlderThanDays: 30,
-          });
-          screenHost.toast(
-            "info",
-            `Dry run: ${result.prunedEvents} events, ${Math.round(result.reclaimedBytes / 1048576)} MB reclaimable.`,
-          );
-        },
-      },
-      {
-        key: "k",
-        label: "Reclaim now",
-        async run(screenHost, data, rowId) {
-          if (rowId === "m:diagnostics") {
-            const child = data.diagnostics?.activeChildren[0];
-            if (child === undefined) {
-              screenHost.toast("info", "No active child to stop.");
-              return;
-            }
-            await screenHost.client.request("maintenance.stopChild", {
-              kind: child.kind,
-              id: child.id,
-            });
-            screenHost.toast("success", `Stopped ${child.label}.`);
-            return;
-          }
-          const result = await screenHost.client.request("maintenance.reclaim", {
-            dryRun: false,
-            pruneEventsOlderThanDays: 30,
-          });
-          screenHost.toast(
-            "success",
-            `Reclaimed ${Math.round(result.reclaimedBytes / 1048576)} MB (${result.prunedEvents} events).`,
-          );
-        },
-      },
+      ...maintenance.actions,
     ],
 
     async extra(screenHost, data, command, _key, rowId) {
@@ -561,22 +472,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         screenHost.toast("success", `${item.label}: ${String(next)}.`);
         return "refresh";
       }
-      if (rowId === "m:diagnostics") {
-        const diagnostics = await screenHost.client.request("maintenance.diagnostics", {});
-        screenHost.openModal({
-          kind: "notice",
-          title: "Diagnostics",
-          rows: [
-            `Up ${Math.round(diagnostics.uptimeSeconds)}s · memory ${Math.round(diagnostics.memoryRssBytes / 1048576)} MB`,
-            `Database ${Math.round(diagnostics.dbSizeBytes / 1048576)} MB`,
-            `${diagnostics.eventCount} events · ${diagnostics.usageRecordCount} usage records`,
-            "",
-            ...diagnostics.recentLogs.slice(-8).map((log) => `${log.t} ${log.level} ${log.msg}`),
-          ],
-        });
-        return true;
-      }
-      return false;
+      return maintenance.open(rowId);
     },
   };
 
