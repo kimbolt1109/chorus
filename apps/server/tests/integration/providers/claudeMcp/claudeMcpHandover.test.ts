@@ -11,6 +11,7 @@ import {
   type McpHandover,
 } from "@/infrastructure/providers/claudeMcp/claudeMcpHandover.js";
 import { depsStub } from "@tests/support/adapterDepsStub.js";
+import { answeringCli } from "@tests/support/answeringCli.js";
 import { ClaudeHome } from "@tests/support/claudeHome.js";
 import {
   CollectedStream,
@@ -26,8 +27,13 @@ let hub: McpHub;
 let handover: ClaudeMcpHandover;
 let settings: McpHubSettings & { modes: Record<string, McpServerMode> };
 const opened: McpHandover[] = [];
+/** What `claude plugin list --json` prints, and in which folders it ran. */
+let pluginList: string;
+let pluginRuns: string[];
 
 beforeEach(() => {
+  pluginList = "[]";
+  pluginRuns = [];
   claude = new ClaudeHome();
   server = new FakeMcpServer();
   records = new McpRecordsInMemory();
@@ -43,7 +49,10 @@ beforeEach(() => {
   });
   handover = new ClaudeMcpHandover({
     hub,
-    spawn: depsStub().spawn,
+    spawn: ({ cwd }) => {
+      pluginRuns.push(cwd);
+      return answeringCli(pluginList);
+    },
     logger: depsStub().logger,
     lookAfterMs: [1, 1, 1],
   });
@@ -170,6 +179,59 @@ describe("handing the owner's MCP servers over", () => {
     expect(launch.env).not.toHaveProperty("FROM_PROJECT");
     expect(launch.env).not.toHaveProperty("CLAUDE_PROJECT_DIR");
   });
+
+  it.each([
+    ["is switched off", { disabledMcpServers: ["notes"] }],
+    ["has a namesake", { mcpServers: { notes: { command: "another" } } }],
+  ])("starts a shared server that %s in the home folder", async (_what, inHome) => {
+    const home = { [claude.home.replaceAll("\\", "/")]: inHome };
+    claude.put("home/.claude.json", { mcpServers: { notes: NOTES }, projects: home });
+    await learn();
+    settings.modes["user:notes"] = "shared";
+
+    call(tokenOf(await open()));
+
+    const { launch } = await vi.waitUntil(() => server.started[0]);
+    expect(launch).toMatchObject({ command: "notes", cwd: claude.home });
+  });
+
+  it("starts the owner's own server without asking for plugins again", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    claude.put("home/.claude/settings.json", { enabledPlugins: { "tools@shop": true } });
+    await learn();
+    const token = tokenOf(await open());
+    claude.put("home/.claude/plugins/installed_plugins.json", "{}");
+    pluginRuns = [];
+
+    call(token);
+
+    await vi.waitUntil(() => server.started[0]);
+    expect(pluginRuns).toEqual([]);
+  });
+
+  it.each(["private", "shared"] as const)(
+    "starts a plugin's server (%s) as it was when the session began",
+    async (mode) => {
+      const name = "plugin:tools:notes";
+      const mcpServers = { notes: { command: "notes", args: ["${CLAUDE_PLUGIN_ROOT}/serve"] } };
+      const plugin = { id: "tools@shop", version: "1", enabled: true, installPath: "/tools" };
+      pluginList = JSON.stringify([{ ...plugin, mcpServers }]);
+      claude.put("project/.claude/settings.json", { enabledPlugins: { "tools@shop": true } });
+      const config = { command: "notes", args: ["/tools/serve"] };
+      const id = `plugin:${name}`;
+      await learn(id, running({ name, source: "plugin", config }));
+      settings.modes[id] = mode;
+      const session = await open();
+      claude.put("home/.claude/plugins/installed_plugins.json", "{}");
+      pluginList = "Error";
+
+      const token = session.entries[name]?.url.split("/").at(-2) ?? "";
+      hub.endpoint(token, name)?.handle(toolCall(1, "a"), () => new CollectedStream());
+
+      const { launch } = await vi.waitUntil(() => server.started[0]);
+      expect(launch).toMatchObject({ ...config, env: { CLAUDE_PLUGIN_ROOT: "/tools" } });
+    },
+  );
 
   it("keeps secret values out of what it saves and what it gives the session", async () => {
     claude.configure({ mcpServers: { notes: { ...NOTES, env: { TOKEN: "very secret" } } } });

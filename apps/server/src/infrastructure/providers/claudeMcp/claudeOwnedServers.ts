@@ -57,7 +57,7 @@ export function readOwnedServers(input: ReadOwnedServersInput): ClaudeOwnedServe
   const settings = [files.userSettings, ...files.projectSettings];
   if (settings.some((s) => "allowedMcpServers" in s || "deniedMcpServers" in s)) return null;
 
-  const processEnv = claudeProcessEnv(files, env, true, platform);
+  const processEnv = claudeProcessEnv(files, env, platform);
   const servers = findServers(input).map((found) => describe(found, input, processEnv));
   const starts = servers.map((server) => JSON.stringify([server.command, ...server.args]));
   return servers.map((server, index) => {

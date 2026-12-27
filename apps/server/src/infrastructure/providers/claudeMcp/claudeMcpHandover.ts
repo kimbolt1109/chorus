@@ -13,6 +13,7 @@ import type { Logger } from "@/lib/logger.js";
 import {
   claudeHome,
   readClaudeConfigFiles,
+  withoutProject,
   type ClaudeConfigFiles,
   type Environment,
 } from "./claudeConfigFiles.js";
@@ -75,7 +76,10 @@ export class ClaudeMcpHandover {
     if (!this.deps.hub.isOn()) return null;
     try {
       const { folder, env } = input;
-      const read = await this.read(input, folder);
+      const files = await readClaudeConfigFiles(folder, env, this.platform);
+      const plugins = files === null ? null : await this.pluginsOf(input).read(files);
+      if (files === null || plugins === null) return null;
+      const read = this.readServers(files, plugins, env);
       if (read === null || sendsLoopbackToProxy(read.processEnv, this.platform)) return null;
       const servers = read.servers.map((server) => ({
         ...server,
@@ -96,16 +100,17 @@ export class ClaudeMcpHandover {
     if (files !== null) await this.pluginsOf(input).read(files);
   }
 
-  private async read(input: HandoverInput, folder: string) {
-    const files = await readClaudeConfigFiles(folder, input.env, this.platform);
-    if (files === null) return null;
-    const plugins = await this.pluginsOf(input).read(files);
-    if (plugins === null) return null;
-    const { env } = input;
-    const servers = readOwnedServers({ files, plugins, env, platform: this.platform });
-    const processEnv = claudeProcessEnv(files, env, true, this.platform);
-    if (servers === null || startsServersInItsOwnWay(processEnv, this.platform)) return null;
-    return { files, servers, processEnv };
+  /** Null when Claude Code has to start all servers itself. */
+  private readServers(
+    files: ClaudeConfigFiles,
+    plugins: readonly ClaudePluginServer[],
+    env: Environment,
+  ) {
+    const { platform } = this;
+    const processEnv = claudeProcessEnv(files, env, platform);
+    if (startsServersInItsOwnWay(processEnv, platform)) return null;
+    const servers = readOwnedServers({ files, plugins, env, platform });
+    return servers === null ? null : { servers, processEnv };
   }
 
   private async launch(
@@ -115,7 +120,11 @@ export class ClaudeMcpHandover {
   ): Promise<McpLaunch> {
     const isShared = target === "shared";
     const folder = isShared ? claudeHome(input.env, this.platform) : input.folder;
-    const read = await this.read(input, folder);
+    const found = await readClaudeConfigFiles(folder, input.env, this.platform);
+    const files = found !== null && isShared ? withoutProject(found) : found;
+    // A session keeps the plugins it began with, in Claude Code too.
+    const plugins = opened.plugin === null ? [] : [opened.plugin];
+    const read = files === null ? null : this.readServers(files, plugins, input.env);
     const server = read?.servers.find(({ id }) => id === opened.id);
     if (
       read === null ||
@@ -127,24 +136,22 @@ export class ClaudeMcpHandover {
         `The settings of the MCP server "${opened.name}" changed. Start a new session to use it.`,
       );
     }
-    const { files } = read;
     return {
       command: server.command,
       args: server.args,
       cwd: folder,
-      env: this.serverEnv(server, files, input, isShared),
+      env: this.serverEnv(server, read.processEnv, input, isShared),
     };
   }
 
   /** What Claude Code gives a server it starts, but for what only Claude Code itself has. */
   private serverEnv(
     server: ClaudeOwnedServer,
-    files: ClaudeConfigFiles,
+    inherited: Environment,
     input: HandoverInput,
     isShared: boolean,
   ): Environment {
     const { platform } = this;
-    const inherited = claudeProcessEnv(files, input.env, !isShared, platform);
     const folder = isShared ? null : input.folder;
     const own = Object.entries(server.writtenEnv).map(([name, value]) => [
       name,

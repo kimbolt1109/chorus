@@ -59,6 +59,11 @@ export async function readClaudeConfigFiles(
   };
 }
 
+/** The same files without all that belongs to a project: a shared server runs in none. */
+export function withoutProject(files: ClaudeConfigFiles): ClaudeConfigFiles {
+  return { ...files, global: { ...files.global, projects: {} }, projectSettings: [], mcpFiles: [] };
+}
+
 export function claudeHome(env: Environment, platform: NodeJS.Platform): string {
   return readEnv(env, platform === "win32" ? "USERPROFILE" : "HOME", platform) || homedir();
 }

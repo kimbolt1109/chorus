@@ -35,15 +35,14 @@ export function settingsEnv(settings: JsonObject): Environment {
   );
 }
 
-/** What Claude Code itself runs with; without the project's settings for a shared server. */
+/** What Claude Code itself runs with. */
 export function claudeProcessEnv(
   files: ClaudeConfigFiles,
   env: Environment,
-  withProject: boolean,
   platform: NodeJS.Platform,
 ): Environment {
-  const project = withProject ? files.projectSettings.map(settingsEnv) : [];
-  return mergeEnv(platform, env, settingsEnv(files.userSettings), ...project);
+  const settings = [files.userSettings, ...files.projectSettings];
+  return mergeEnv(platform, env, ...settings.map(settingsEnv));
 }
 
 /**
