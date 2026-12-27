@@ -92,6 +92,14 @@ describe("a provider, quota or network error", () => {
     expect(finishedOutcomes(log)).toEqual([{ team: false, one: true }]);
   });
 
+  it("never counts against a side that had no quota, nor against its next error", () => {
+    const spent = side({ ...hit, quotaSpent: true });
+    expect(settleAttempt({ team: spent, one: side() }, 2)).toBe("void");
+    expect(settleAttempt({ team: null, one: spent }, 7)).toBe("void");
+    const log = [spent, spent, hit].map((team) => attempt(1, { team, status: "void" }));
+    expect(nextPair(PAIRS, log)).toEqual({ pair: PAIRS[0], voids: 1 });
+  });
+
   it("does not matter when both sides delivered", () => {
     expect(settleAttempt({ team: side(), one: side({ solved: false }) }, 0)).toBe("finished");
   });

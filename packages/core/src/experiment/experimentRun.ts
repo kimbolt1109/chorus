@@ -103,19 +103,27 @@ export function nextPair(
     attempts.some((attempt) => attempt.index === pair.index && attempt.status === "finished");
   const pair = pairs.find((candidate) => !isFinished(candidate));
   if (pair === undefined) return null;
-  const isVoid = ({ index, status }: AttemptRecord): boolean =>
-    index === pair.index && status === "void";
+  const isVoid = ({ index, status, team, one }: AttemptRecord): boolean =>
+    index === pair.index && status === "void" && !hasSpentQuota({ team, one });
   return { pair, voids: attempts.filter(isVoid).length };
+}
+
+interface Sides {
+  readonly team: SideRecord | null;
+  readonly one: SideRecord | null;
+}
+
+function hasSpentQuota({ team, one }: Sides): boolean {
+  return team?.quotaSpent === true || one?.quotaSpent === true;
 }
 
 /**
  * Whether an attempt counts. After `MAX_VOIDS` the side that hit the error counts as not solved: a
- * team makes more calls and meets more errors, so leaving its failures out would flatter it.
+ * team makes more calls and meets more errors, so leaving its failures out would flatter it. A side
+ * without quota says nothing about either way of working and never counts.
  */
-export function settleAttempt(
-  sides: { readonly team: SideRecord | null; readonly one: SideRecord | null },
-  earlierVoids: number,
-): "finished" | "void" {
+export function settleAttempt(sides: Sides, earlierVoids: number): "finished" | "void" {
+  if (hasSpentQuota(sides)) return "void";
   const isSpoiled = [sides.team, sides.one].some((side) => (side?.outsideError ?? null) !== null);
   return isSpoiled && earlierVoids < MAX_VOIDS ? "void" : "finished";
 }

@@ -179,7 +179,7 @@ describe("an error from outside", () => {
     writePlan(16, 4);
     play.team = down;
     expect(await run()).toBe(
-      "Stopped after an outside error: 503 overloaded. Start it again when that is over. The next error of this kind counts as not solved for the side it hits.",
+      "Stopped after an outside error: 503 overloaded. Start it again when that is over. The next error of a provider or the network counts as not solved for the side it hits.",
     );
     expect(report()).toMatchObject({ finishedPairs: 0, verdict: null });
 
