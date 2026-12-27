@@ -140,7 +140,10 @@ export function appendDraftToken(draft: AppState["draft"], token: string): AppSt
   return { ...draft, text, cursor: text.length, historyIndex: null };
 }
 
-/** The mode after the current one, over the modes this provider supports. */
+/**
+ * The mode after the current one, over the modes this provider supports. A mode it does not support
+ * leads to the first it does, also when that is the only one.
+ */
 export function nextPermissionMode(
   current: PermissionMode,
   supported: readonly PermissionMode[] | undefined,
@@ -148,7 +151,6 @@ export function nextPermissionMode(
   const modes = (supported ?? PERMISSION_MODE_ORDER).filter((mode) =>
     PERMISSION_MODE_ORDER.includes(mode),
   );
-  if (modes.length < 2) return current;
   const index = modes.indexOf(current);
   return modes[(index + 1) % modes.length] ?? current;
 }

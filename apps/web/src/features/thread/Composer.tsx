@@ -113,7 +113,7 @@ export function Composer({
   const providerEntry = shell?.providers.find((entry) => entry.profile.id === profileId);
   const capabilities = providerEntry?.capabilities;
   const reviewSettingsLocked = isReadOnlyTeamRole(thread.team?.role);
-  const cycleEnabled = !reviewSettingsLocked && canCycleModes(capabilities);
+  const cycleEnabled = !reviewSettingsLocked && canCycleModes(mode, capabilities);
   const busy = thread.status === "running" || thread.status === "starting";
   const stoppable = canStop(thread.status);
   const empty =
@@ -481,11 +481,14 @@ export function Composer({
     }
   }
 
-  const modeDisabledReason = reviewSettingsLocked
+  const following = nextMode(mode, capabilities?.permissionModes);
+  const modeTitle = reviewSettingsLocked
     ? "Reviewers and judges use Plan mode."
-    : cycleEnabled
-      ? `${modeHint(mode)} Press Shift+Tab to change.`
-      : `${modeHint(mode)} Only one permission mode is supported by this provider.`;
+    : !cycleEnabled
+      ? `${modeHint(mode)} Only one permission mode is supported by this provider.`
+      : capabilities?.permissionModes.includes(mode)
+        ? `${modeHint(mode)} Press Shift+Tab to change.`
+        : `This provider does not support this mode. Press Shift+Tab to change to ${modeSentence(following)}.`;
   const canSwitchModel = !reviewSettingsLocked && modelOptions.length > 1;
   const stopLabel = busy ? "Stop the running turn" : "Stop the waiting agent";
   const sendShortcut = sendKey === "mod-enter" ? "Mod+Enter" : "Enter";
@@ -577,11 +580,11 @@ export function Composer({
           <Pill
             tone={modeTone(mode)}
             chevron={cycleEnabled}
-            title={modeDisabledReason}
+            title={modeTitle}
             aria-label={"Permission mode: " + modeLabel(mode) + ". " + modeHint(mode)}
             aria-keyshortcuts={cycleEnabled ? "Shift+Tab" : undefined}
             disabled={!cycleEnabled}
-            onClick={() => applyMode(nextMode(mode, capabilities?.permissionModes))}
+            onClick={() => applyMode(following)}
           >
             {modeSentence(mode)}
           </Pill>

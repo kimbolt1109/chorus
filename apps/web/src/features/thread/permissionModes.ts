@@ -50,7 +50,8 @@ export function modeHint(mode: PermissionMode): string {
 
 /**
  * The next mode when Shift+Tab is pressed: cycles through the modes the provider supports,
- * in order from most to least restrictive, wrapping back to the start.
+ * in order from most to least restrictive, wrapping back to the start. A mode the provider does
+ * not support, which a switch to another agent can leave behind, leads to the first it does.
  */
 export function nextMode(
   current: PermissionMode,
@@ -59,12 +60,14 @@ export function nextMode(
   const modes = (supported ?? PERMISSION_MODE_ORDER).filter((mode) =>
     PERMISSION_MODE_ORDER.includes(mode),
   );
-  if (modes.length < 2) return current;
   const index = modes.indexOf(current);
   return modes[(index + 1) % modes.length] ?? current;
 }
 
-/** True when the provider offers more than one mode, so the cycle control is worth showing. */
-export function canCycleModes(capabilities: ProviderCapabilities | undefined): boolean {
-  return (capabilities?.permissionModes.length ?? 0) > 1;
+/** True when the provider offers another mode than the current one to change to. */
+export function canCycleModes(
+  current: PermissionMode,
+  capabilities: ProviderCapabilities | undefined,
+): boolean {
+  return capabilities !== undefined && nextMode(current, capabilities.permissionModes) !== current;
 }

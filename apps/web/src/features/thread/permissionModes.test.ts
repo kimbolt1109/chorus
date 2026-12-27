@@ -26,6 +26,12 @@ describe("permission modes", () => {
 
   it("stays put when the provider has a single mode", () => {
     expect(nextMode("ask", ["ask"])).toBe("ask");
+    expect(nextMode("ask", [])).toBe("ask");
+  });
+
+  it("leads from an unsupported mode to a supported one, also when there is only one", () => {
+    expect(nextMode("ask", ["full"])).toBe("full");
+    expect(nextMode("full", ["plan", "ask"])).toBe("plan");
   });
 
   it("tints the modes that change risk", () => {
@@ -60,9 +66,10 @@ describe("permission modes", () => {
       hasBackgroundWork: false,
       reportsQuota: false,
     };
-    expect(canCycleModes({ ...base, permissionModes: ["ask"] })).toBe(false);
-    expect(canCycleModes({ ...base, permissionModes: ["plan", "ask"] })).toBe(true);
-    expect(canCycleModes(undefined)).toBe(false);
+    expect(canCycleModes("ask", { ...base, permissionModes: ["ask"] })).toBe(false);
+    expect(canCycleModes("ask", { ...base, permissionModes: ["full"] })).toBe(true);
+    expect(canCycleModes("ask", { ...base, permissionModes: ["plan", "ask"] })).toBe(true);
+    expect(canCycleModes("ask", undefined)).toBe(false);
   });
 });
 

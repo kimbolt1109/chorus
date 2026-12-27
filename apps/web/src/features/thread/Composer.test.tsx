@@ -1,4 +1,10 @@
-import { DEFAULT_PREFERENCES, type ClientFrame, type Preferences, type Thread } from "@chorus/core";
+import {
+  DEFAULT_PREFERENCES,
+  type ClientFrame,
+  type PermissionMode,
+  type Preferences,
+  type Thread,
+} from "@chorus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,9 +39,15 @@ function mount(
   options?: {
     preferences?: Partial<Preferences>;
     onOpenPanel?: (tab?: PanelTab) => void;
+    /** What every provider supports, in place of the demo's own. */
+    permissionModes?: PermissionMode[];
   },
 ) {
   const fixture = rpcFixture();
+  const { shell } = createDemoData();
+  for (const { capabilities } of shell.providers) {
+    capabilities.permissionModes = options?.permissionModes ?? capabilities.permissionModes;
+  }
   const preferences: Preferences = { ...DEFAULT_PREFERENCES, ...options?.preferences };
   render(
     <RpcProvider client={fixture.client}>
@@ -57,7 +69,7 @@ function mount(
   act(() => {
     fixture.socket().open();
     const sub = fixture.frame("sub").id;
-    fixture.socket().receive({ t: "snap", sub, seq: 1, data: createDemoData().shell });
+    fixture.socket().receive({ t: "snap", sub, seq: 1, data: shell });
     fixture.socket().receive({ t: "sync", sub, seq: 1 });
   });
   const requests = (method: string): Request[] =>
@@ -417,6 +429,31 @@ describe("Composer", () => {
       .filter((frame): frame is Request => frame.t === "req")
       .map((req) => req.method);
     expect(reqMethods.indexOf("threads.update")).toBeLessThan(reqMethods.indexOf("threads.send"));
+  });
+
+  it("leads out of a mode the provider does not support when it has only one", async () => {
+    const thread: Thread = { ...idleThread(), mode: "ask" };
+    const rig = mount(thread, { permissionModes: ["full"] });
+    const control = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: /^Permission mode/ });
+    expect(control().title).toBe(
+      "This provider does not support this mode. Press Shift+Tab to change to Full access.",
+    );
+
+    await userEvent.click(message());
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: thread.id,
+      patch: { mode: "full" },
+    });
+    expect(control().textContent).toContain("Full access");
+    expect(control().disabled).toBe(true);
+    cleanup();
+
+    const clicked = mount(thread, { permissionModes: ["full"] });
+    await userEvent.click(control());
+    expect(clicked.requests("threads.update")).toHaveLength(1);
   });
 
   it("rolls back permission mode and aborts send if threads.update fails", async () => {
