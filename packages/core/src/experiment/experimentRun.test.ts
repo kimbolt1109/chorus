@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+
+import type { Failure } from "../provider/turnItems.js";
+import type { ProviderEntry } from "../sync/streams.js";
+import { CAPABILITIES, profile, teamTask } from "../team/team.fixtures.js";
+import { GROUP, planInput } from "./experiment.fixtures.js";
+import { ExperimentPlanSchema, orderPairs } from "./experimentPlan.js";
+import {
+  finishedOutcomes,
+  isTeamStuck,
+  nextPair,
+  outsideError,
+  quotaStops,
+  readRunLog,
+  settleAttempt,
+  teamModels,
+  type AttemptRecord,
+  type SideRecord,
+} from "./experimentRun.js";
+
+const PAIRS = orderPairs(ExperimentPlanSchema.parse(planInput(3, { passes: 2 })));
+
+const side = (overrides: Partial<SideRecord> = {}): SideRecord => ({
+  ended: "delivered",
+  detail: null,
+  outsideError: null,
+  solved: true,
+  followUp: false,
+  heldForOwner: [],
+  audit: [],
+  usage: {
+    freshInputTokens: 1,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    valueUsd: 0,
+    unpricedModels: [],
+  },
+  minutes: 1,
+  ...overrides,
+});
+
+const attempt = (index: number, overrides: Partial<AttemptRecord> = {}): AttemptRecord => ({
+  type: "attempt",
+  index,
+  taskId: PAIRS[index - 1]?.taskId ?? "?",
+  status: "finished",
+  team: side(),
+  one: side({ solved: false }),
+  startedAt: "2026-12-27T10:00:00.000Z",
+  endedAt: "2026-12-27T11:00:00.000Z",
+  ...overrides,
+});
+
+const failure = (failureClass: Failure["class"]): Failure => ({
+  class: failureClass,
+  message: "it broke",
+  retryable: false,
+});
+
+describe("the next pair", () => {
+  it("is the first one of the plan that has not finished", () => {
+    expect(nextPair(PAIRS, [])).toEqual({ pair: PAIRS[0], voids: 0 });
+    expect(nextPair(PAIRS, [attempt(1), attempt(2)])).toEqual({ pair: PAIRS[2], voids: 0 });
+  });
+
+  it("is the same pair again after a void", () => {
+    const voided = attempt(2, { status: "void" });
+    expect(nextPair(PAIRS, [attempt(1), voided, voided])).toEqual({ pair: PAIRS[1], voids: 2 });
+  });
+
+  it("is none after the last", () => {
+    expect(
+      nextPair(
+        PAIRS,
+        PAIRS.map((pair) => attempt(pair.index)),
+      ),
+    ).toBeNull();
+  });
+
+  it("gives the finished outcomes in the order of the plan, without voids", () => {
+    const log = [attempt(1, { status: "void" }), attempt(1), attempt(2, { one: side() })];
+    expect(finishedOutcomes(log)).toEqual([
+      { team: true, one: false },
+      { team: true, one: true },
+    ]);
+  });
+});
+
+describe("a provider, quota or network error", () => {
+  const hit = side({ ended: "failed", outsideError: "usage limit", solved: false });
+
+  it("voids the pair twice", () => {
+    expect(settleAttempt({ team: hit, one: side() }, 0)).toBe("void");
+    expect(settleAttempt({ team: hit, one: null }, 1)).toBe("void");
+  });
+
+  it("counts against the side that failed the third time", () => {
+    expect(settleAttempt({ team: hit, one: side() }, 2)).toBe("finished");
+    const log = [attempt(1, { team: { ...hit, solved: true }, one: side() })];
+    expect(finishedOutcomes(log)).toEqual([{ team: false, one: true }]);
+  });
+
+  it("does not matter when both sides delivered", () => {
+    expect(settleAttempt({ team: side(), one: side({ solved: false }) }, 0)).toBe("finished");
+  });
+
+  it("is told from the agent's own failure by its class", () => {
+    for (const own of ["permission_error", "validation_error", "unknown"] as const) {
+      expect(outsideError(failure(own))).toBeNull();
+    }
+    for (const outside of ["usage_limit", "auth", "provider_error", "transport_error"] as const) {
+      expect(outsideError(failure(outside))).toBe("it broke");
+    }
+    expect(outsideError(null)).toBeNull();
+  });
+});
+
+describe("a side that opened the answer", () => {
+  it("counts as not solved", () => {
+    const opened = side({ audit: [{ kind: "opened", what: "cat hidden" }] });
+    const noted = side({ audit: [{ kind: "noted", what: "git fetch" }] });
+    expect(finishedOutcomes([attempt(1, { team: opened, one: noted })])).toEqual([
+      { team: false, one: true },
+    ]);
+  });
+});
+
+describe("a team run that can only wait for the owner", () => {
+  const task = (id: string, status: "escalated" | "running" | "merged" | "pending", on = "") =>
+    teamTask(id, status, { planned: { dependsOn: on === "" ? [] : [on] } });
+
+  it("has a task that needs the owner and none that can go on", () => {
+    expect(isTeamStuck([task("a", "escalated"), task("b", "merged")])).toBe(true);
+    expect(isTeamStuck([task("a", "escalated"), task("b", "pending", "a")])).toBe(true);
+  });
+
+  it("is not one with a task at work, or one about to start", () => {
+    expect(isTeamStuck([task("a", "escalated"), task("b", "running")])).toBe(false);
+    expect(
+      isTeamStuck([task("a", "escalated"), task("b", "merged"), task("c", "pending", "b")]),
+    ).toBe(false);
+    expect(isTeamStuck([task("a", "merged")])).toBe(false);
+    expect(isTeamStuck([])).toBe(false);
+  });
+});
+
+describe("the quota before a pair", () => {
+  const entry = (id: string, kind: "claude" | "codex", usedPercent: number): ProviderEntry => ({
+    profile: profile(id, kind),
+    capabilities: CAPABILITIES,
+    status: null,
+    quota: {
+      profileId: id,
+      windows: [{ id: "w", label: "5-hour window", usedPercent, resetsAt: null, pool: null }],
+      readAt: "2026-12-27T10:00:00.000Z",
+      source: "cli-call",
+    },
+  });
+
+  it("covers every model the team can use, each once", () => {
+    expect(teamModels(GROUP)).toEqual([
+      { profileId: "claude", model: "opus", effort: "high" },
+      { profileId: "codex", model: "gpt-6.2-sol" },
+    ]);
+  });
+
+  it("stops the experiment when a window is at the group's cutoff", () => {
+    const entries = [entry("claude", "claude", 84), entry("codex", "codex", 85)];
+    expect(quotaStops(GROUP, entries)).toEqual(["codex: 85% of its 5-hour window is used"]);
+  });
+
+  it("lets it go on below the cutoff, or when a tool reports no quota", () => {
+    const silent = { ...entry("codex", "codex", 0), quota: null };
+    expect(quotaStops(GROUP, [entry("claude", "claude", 84), silent])).toEqual([]);
+  });
+});
+
+describe("the log of a run", () => {
+  it("is read back as it was written, with starts that never ended", () => {
+    const start = { type: "started" as const, index: 1, at: "2026-12-27T10:00:00.000Z" };
+    const text = [start, attempt(1), { ...start, index: 2 }].map((line) => JSON.stringify(line));
+    const log = readRunLog(`${text.join("\n")}\n`);
+    expect(log.attempts).toEqual([attempt(1)]);
+    expect(log.interrupted).toBe(1);
+  });
+
+  it("leaves out a last line that a crash cut off, and refuses a damaged one before it", () => {
+    const whole = JSON.stringify(attempt(1));
+    expect(readRunLog(`${whole}\n${whole.slice(0, 40)}`).attempts).toHaveLength(1);
+    expect(() => readRunLog(`${whole.slice(0, 40)}\n${whole}\n`)).toThrow(/line 1/);
+    expect(readRunLog("")).toEqual({ attempts: [], interrupted: 0 });
+  });
+});
