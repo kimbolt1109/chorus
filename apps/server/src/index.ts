@@ -773,9 +773,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           await mcpHub.close();
           terminals.shutdown();
           liveOutput.shutdown();
-          await remoteListener.close();
-          await previewHttp.close();
-          await http.close();
+          await Promise.all([remoteListener.close(), previewHttp.close(), http.close()]);
         } finally {
           store.close();
         }
@@ -888,9 +886,8 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
 }
 
 /**
- * How long an orderly shutdown may take, as long as the desktop shell and the terminal wait for it. A
- * request in flight would otherwise hold the server for ever: Node stops timing requests out once
- * `close()` was called, and whoever started the server may be gone.
+ * How long an orderly shutdown may take, as long as the desktop shell and the terminal wait for it.
+ * Whoever started the server may be gone, so nothing else would end one that hangs.
  */
 const SHUTDOWN_LIMIT_MS = 8_000;
 
