@@ -77,6 +77,12 @@ source is named each time.
   Without `skillOverrides` the 150 skills added 23,817 characters to a lean session. The owner's own
   agents (`~/.claude/agents`) are still listed, about 270 characters each.
 
+  The owner's own `~/.claude/CLAUDE.md` is part of the first request too. How much it adds was not
+  measured, and the table does not contain it: the home was empty, and Claude Code loads no
+  `CLAUDE.md` from the folder the probes had to run in. By its debug log a worker looked for that
+  file before this change as well: worktrees lie below the owner's home, and Claude Code reads
+  `.claude/CLAUDE.md` in every folder above the one it works in.
+
 - **The usage summary is reused until an input changes or 10 minutes pass.** `usage.summary`
   reloads every stored row (110,995 rows in the before measurement) when its inputs change: the
   local day, a store version raised by the writers of `external_usage`, `usage_records` and
