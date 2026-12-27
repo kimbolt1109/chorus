@@ -1,9 +1,10 @@
 import type { ModelRef } from "../../provider/models.js";
 import { pickAssignee, providerIdentityOf, supportsPlan, workerPreferences } from "../routing.js";
 import type { TeamRun, TeamTask } from "../teamModel.js";
+import type { PlannedTask } from "../teamPlan.js";
 import { areasOverlap } from "./areas.js";
 import { allPrefsDepleted } from "./depletion.js";
-import { reserveSessions, type SessionBudget } from "./sessionBudget.js";
+import { isIdle, reserveSessions, type SessionBudget } from "./sessionBudget.js";
 import {
   minimumWorkers,
   pickWorkers,
@@ -101,6 +102,17 @@ function escalationReason(
 }
 
 /**
+ * How many of a task's `wanted` workers to start now, 0 to wait. While something is open, waiting
+ * frees slots. With nothing open it does not: the task starts with the slots there are, and when
+ * even its smallest group does not fit, that group runs one after another.
+ */
+function workersForNow(planned: PlannedTask, wanted: number, budget: SessionBudget): number {
+  if (wanted <= budget.freeSlots) return wanted;
+  if (!isIdle(budget) || budget.freeSlots < 1) return 0;
+  return Math.max(minimumWorkers(planned), budget.freeSlots);
+}
+
+/**
  * Starts ready tasks in plan order while slots remain. A task whose area overlaps work in flight
  * is skipped. A task that needs more slots than are free stops the pass so it is not starved, but
  * later tasks are still checked for escalation, which needs no slot. A multi-worker task that the
@@ -176,15 +188,16 @@ export function startReadyTasks(
     }
     if (stopped) continue;
 
-    const size = Math.min(workerCount(planned), ceiling);
-    if (size > budget.freeSlots) {
+    const size = workersForNow(planned, Math.min(workerCount(planned), ceiling), budget);
+    if (size === 0) {
       stopped = true;
       continue;
     }
     const assignees = pickWorkers(prefs, size, budget.routing);
     if (assignees.length < size) continue;
 
-    reserveSessions(budget, assignees);
+    const oneAtATime = size > budget.freeSlots;
+    reserveSessions(budget, oneAtATime ? assignees.slice(0, 1) : assignees);
     budget.heldAreas.push(planned.area);
     assignees.forEach((assignee, index) => {
       actions.push({
@@ -192,6 +205,7 @@ export function startReadyTasks(
         taskId: task.id,
         assignee,
         variant: variantFor(planned, index, size),
+        ...(oneAtATime ? { oneAtATime } : {}),
       });
     });
   }

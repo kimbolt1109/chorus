@@ -202,6 +202,7 @@ export interface SchedulerOverrides {
   options?: Partial<TeamOptions>;
   active?: Partial<SchedulerInput["active"]>;
   routing?: Partial<RoutingContext>;
+  slotLimit?: number;
 }
 
 function sessionTotals(active: SchedulerInput["active"]): Record<string, number> {
@@ -231,6 +232,7 @@ export function schedulerInput(
     run: teamRun(tasks, { status: overrides.runStatus ?? "running", options }),
     tasks,
     active,
+    ...(overrides.slotLimit === undefined ? {} : { slotLimit: overrides.slotLimit }),
     routing: routingContext({
       activeSessions: sessionTotals(active),
       cutoffPercent: options.usageCutoffPercent,

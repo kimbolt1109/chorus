@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { nextTeamActions } from "./scheduler.js";
-import type { TeamAction } from "./scheduling/teamActions.js";
+import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
 import {
   AGY,
   CAPABILITIES,
@@ -338,6 +338,55 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
         "big",
         "small",
       ]);
+    });
+  });
+
+  describe("when memory allows fewer sessions than the run's limit", () => {
+    const attempts = (n: number) =>
+      teamTask("a", "ready", { planned: { topology: "best_of_n", n } });
+    const debate = teamTask("a", "ready", { planned: { topology: "debate" } });
+    const short = (slotLimit: number, active: Partial<SchedulerInput["active"]> = {}) => ({
+      options: { maxParallel: 3 },
+      slotLimit,
+      active,
+    });
+
+    it.each([
+      ["best_of_n", attempts(3), "attempt"],
+      ["debate", debate, "proposal"],
+    ] as const)("runs a %s one worker after another on a single slot", (_, task, mode) => {
+      const later = teamTask("b", "ready", { planned: { area: ["src/b"] } });
+      expect(nextTeamActions(schedulerInput([task, later], short(1)))).toEqual([
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: SOL,
+          variant: { index: 0, of: 2, mode },
+          oneAtATime: true,
+        },
+        {
+          type: "start_worker",
+          taskId: "a",
+          assignee: OPUS,
+          variant: { index: 1, of: 2, mode },
+          oneAtATime: true,
+        },
+      ]);
+    });
+
+    it("waits for the open session before it starts a multi-worker task on a single slot", () => {
+      const later = teamTask("b", "ready", { planned: { area: ["src/b"] } });
+      const input = schedulerInput([debate, later], short(2, { workers: { [AGY]: 1 } }));
+      expect(nextTeamActions(input)).toEqual([]);
+    });
+
+    it("starts as many attempts at once as memory allows when nothing is open", () => {
+      const actions = nextTeamActions(schedulerInput([attempts(3)], short(2)));
+      expect(actions.map((action) => action.type === "start_worker" && action.variant)).toEqual([
+        { index: 0, of: 2, mode: "attempt" },
+        { index: 1, of: 2, mode: "attempt" },
+      ]);
+      expect(actions.some((action) => "oneAtATime" in action)).toBe(false);
     });
   });
 

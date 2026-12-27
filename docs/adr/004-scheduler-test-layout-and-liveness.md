@@ -2,6 +2,7 @@
 
 Date: 2026-12-06
 Status: accepted
+Amended 2026-12-27 (see "Limits that pass")
 
 ## Context
 
@@ -17,8 +18,8 @@ a task asks for more workers than the team can ever field.
 - End-to-end scenarios that drive `nextTeamActions` are split by rule family, next to
   `scheduler.ts`: `scheduler.test.ts` (rules a to d, g, j, k), `schedulerStarts.test.ts`
   (rules h and i), `schedulerReviews.test.ts` (rules e and f), and
-  `schedulerProperties.test.ts` (seeded invariants and liveness). These are the only test
-  files whose name is not a module name.
+  `schedulerProperties.test.ts` (seeded invariants and liveness), and `schedulerRuns.test.ts`
+  (whole simulated runs). These are the only test files whose name is not a module name.
 - `team/team.fixtures.ts` is shared by all of them. It lives in `src/` so colocated tests
   can import it, and `tsconfig.build.json` excludes `src/**/*.fixtures.ts` so it never
   reaches `dist`.
@@ -46,3 +47,19 @@ a task asks for more workers than the team can ever field.
 - `TeamPlanSchema` does not validate `dependsOn` references or cycles. Validating them when
   a plan is accepted is cheaper for the user than the escalation above, and a dependency
   cycle still stalls the run until it is cancelled.
+
+## Limits that pass
+
+Short memory used to be handed to the scheduler as a smaller `maxParallel`, so a best_of_n or
+debate task was escalated for a shortage that ends by itself.
+
+- `SchedulerInput.slotLimit` is the number of sessions memory has room for right now. It limits
+  what starts, never what a task may ask for: the ceiling above keeps the configured
+  `maxParallel`, and nothing is escalated because of `slotLimit`.
+- A task that needs more workers than there are free slots waits while anything of the run is
+  open. With nothing open, waiting would free no slot, so it starts with the slots there are.
+- When even two workers do not fit, both start actions carry `oneAtATime`. The server makes both
+  folders first, from the same commit, then runs the workers one after another in a single slot.
+- `schedulerRuns.test.ts` plays whole runs with seeded random plans, limits, busy accounts and
+  memory. It fails on more sessions than allowed, on a run that stops with work left, and on a
+  task given up although it could start with every slot and account free.

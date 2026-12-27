@@ -15,7 +15,8 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
-import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
+import type { MemoryProbe } from "./memoryCap.js";
+import { RunMemoryCap } from "./runMemoryCap.js";
 import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
@@ -85,14 +86,14 @@ export class TeamRunDriver {
   private scheduling = false;
   private scheduleRequested = false;
   private integrating = false;
-  /** The last memory cap posted for this run, so each change is announced once. */
-  private lastPostedMemoryCap: number | null = null;
-  private readonly freeMemory: FreeMemoryTracker | null;
+  private readonly memoryCap: RunMemoryCap;
 
   constructor(private readonly deps: TeamRunDriverDeps) {
     this.logger = deps.logger ?? getLogger("teams.driver");
     this.lessons = deps.lessons ?? NOOP_LESSON_GUIDE;
-    this.freeMemory = deps.memory === undefined ? null : new FreeMemoryTracker(deps.memory);
+    this.memoryCap = new RunMemoryCap(deps.memory, (runId, text) => {
+      deps.persistence.postSystem(runId, text);
+    });
     this.pool = new TeamSessionPool({ ...deps, logger: this.logger });
     const checks = new TeamChecks({ ...deps, logger: this.logger });
     this.workers = new TeamWorkerRunner({ ...deps, pool: this.pool, checks });
@@ -304,10 +305,12 @@ export class TeamRunDriver {
           this.deps.getGlobalActiveSessions(),
           ctx.run.options.usageCutoffPercent,
         );
+        const active = this.pool.snapshotActive();
         const wanted = nextTeamActions({
-          run: this.memoryCappedRun(ctx.run),
+          run: ctx.run,
           tasks,
-          active: this.pool.snapshotActive(),
+          slotLimit: this.memoryCap.slotLimit(ctx.run, active),
+          active,
           routing,
         });
         const actions = this.deps.claims.withoutClaimed(ctx.run.id, wanted);
@@ -317,44 +320,6 @@ export class TeamRunDriver {
     } finally {
       this.scheduling = false;
     }
-  }
-
-  /**
-   * The run with its parallel limit reduced while free memory is short. The cap counts the
-   * agents already open, is never below one, and each change is posted to the run once.
-   */
-  private memoryCappedRun(run: TeamRun): TeamRun {
-    if (this.freeMemory === null) return run;
-    const active = this.pool.snapshotActive();
-    const openAgents =
-      Object.values(active.workers).reduce((sum, count) => sum + count, 0) +
-      Object.values(active.reviewers).reduce((sum, count) => sum + count, 0) +
-      Object.values(active.judges).reduce((sum, count) => sum + count, 0);
-    const maxParallel = run.options.maxParallel;
-    const cap = memoryParallelCap({
-      maxParallel,
-      openAgents,
-      freeBytes: this.freeMemory.freeBytes(openAgents),
-    });
-    if (cap < maxParallel && cap !== this.lastPostedMemoryCap) {
-      this.lastPostedMemoryCap = cap;
-      this.deps.persistence.postSystem(
-        run.id,
-        `Memory is short: running ${cap} agent${cap === 1 ? "" : "s"} at a time instead of ${maxParallel}.`,
-      );
-    } else if (
-      cap === maxParallel &&
-      this.lastPostedMemoryCap !== null &&
-      this.lastPostedMemoryCap < maxParallel
-    ) {
-      this.lastPostedMemoryCap = maxParallel;
-      this.deps.persistence.postSystem(
-        run.id,
-        `Memory is back: running ${maxParallel} agents at a time.`,
-      );
-    }
-    if (cap === maxParallel) return run;
-    return { ...run, options: { ...run.options, maxParallel: cap } };
   }
 
   private dispatchActions(

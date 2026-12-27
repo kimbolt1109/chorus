@@ -12,6 +12,18 @@ describe("createSessionBudget", () => {
     expect(createSessionBudget(input, input.tasks).freeSlots).toBe(2);
   });
 
+  it("spends no more slots than memory allows for now, and never more than the run's limit", () => {
+    const freeSlots = (slotLimit: number) => {
+      const input = schedulerInput([], {
+        options: { maxParallel: 3 },
+        active: { workers: { [CODEX]: 1 } },
+        slotLimit,
+      });
+      return createSessionBudget(input, []).freeSlots;
+    };
+    expect([1, 2, 3, 8].map(freeSlots)).toEqual([0, 1, 2, 2]);
+  });
+
   it("never reports negative free slots", () => {
     const input = schedulerInput([], {
       options: { maxParallel: 1 },

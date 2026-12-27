@@ -1,0 +1,419 @@
+import type { ModelRef } from "../provider/models.js";
+import type { ProviderProfile } from "../provider/profiles.js";
+import { nextTeamActions } from "./scheduler.js";
+import { areasOverlap } from "./scheduling/areas.js";
+import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
+import type { Random } from "./seededRandom.fixtures.js";
+import {
+  AGY,
+  CAPABILITIES,
+  CLAUDE,
+  CODEX,
+  modelRef,
+  profile,
+  reviewVerdict,
+  routingTable,
+  schedulerInput,
+  teamTask,
+} from "./team.fixtures.js";
+import type { TeamOptions, TeamTask, TeamTaskStatus } from "./teamModel.js";
+
+/** Statuses in which only the scheduler can move a task on. */
+const WAITING: readonly TeamTaskStatus[] = [
+  "ready",
+  "awaiting_judge",
+  "awaiting_review",
+  "reviewed",
+  "passed",
+];
+const AREAS = ["src/a", "src/a/deep.ts", "src/b", "docs", "tests"];
+const FAMILIES: ReadonlyArray<[string, ProviderProfile["kind"]]> = [
+  [CLAUDE, "claude"],
+  [CODEX, "codex"],
+  [AGY, "acp"],
+];
+
+type Role = "workers" | "reviewers" | "judges";
+type StartWorker = Extract<TeamAction, { type: "start_worker" }>;
+
+export interface SimulatedRun {
+  /** How the run ended: checked as a whole, given up, or left with a task for the owner. */
+  end: "integration" | "failed" | "owner";
+  tasks: TeamTask[];
+  /** Kinds of decision the scheduler took, to show that a test saw them. */
+  seen: Set<string>;
+}
+
+/**
+ * Plays a whole team run against the scheduler with a random plan, random limits and a memory cap
+ * that rises and falls. Throws when the scheduler breaks one of the rules it has to keep.
+ */
+export class RunSimulation {
+  private readonly tasks: TeamTask[];
+  private readonly options: Partial<TeamOptions>;
+  private readonly profiles: ProviderProfile[];
+  private readonly active: SchedulerInput["active"] = {
+    workers: {},
+    reviewers: {},
+    judges: {},
+    merging: false,
+  };
+  /** Sessions of other runs on the same accounts. */
+  private readonly elsewhere: Record<string, number> = {};
+  private readonly events: Array<{ at: number; run: () => void }> = [];
+  private readonly holding = new Set<string>();
+  private readonly seen = new Set<string>();
+  /** Agents that still fit in the free memory. */
+  private room = 8;
+  /** Checks that are running without a session. */
+  private checks = 0;
+  private now = 0;
+  private end: SimulatedRun["end"] | null = null;
+
+  constructor(private readonly random: Random) {
+    this.profiles = FAMILIES.map(([id, kind]) =>
+      profile(id, kind, { maxConcurrentSessions: random.int(1, 3) }),
+    );
+    const refs = this.profiles.flatMap(({ id }) => [modelRef(id, "m1"), modelRef(id, "m2")]);
+    this.options = {
+      maxParallel: random.int(1, 6),
+      reviewersPerTask: random.int(0, 3),
+      maxReviewRounds: random.int(1, 4),
+      routing: routingTable({
+        easy: refs,
+        medium: refs,
+        hard: refs,
+        hardest: refs,
+        reviewers: refs,
+        judges: refs,
+      }),
+    };
+    this.tasks = Array.from({ length: random.int(1, 7) }, (_, index) => this.randomTask(index));
+  }
+
+  play(): SimulatedRun {
+    this.scheduleWeather();
+    this.kick();
+    while (this.end === null) {
+      const next = this.events.sort((a, b) => a.at - b.at).shift();
+      if (next === undefined) {
+        this.assert(!this.isWaiting(), "the run stopped with work left");
+        this.end = "owner";
+        break;
+      }
+      this.now = next.at;
+      next.run();
+      this.kick();
+    }
+    return { end: this.end, tasks: this.tasks, seen: this.seen };
+  }
+
+  private randomTask(index: number): TeamTask {
+    const { random } = this;
+    const topology = random.pick(["solo", "solo", "best_of_n", "debate", "pipeline"] as const);
+    const stage = { brief: "Do it.", kind: "implement", difficulty: "medium" } as const;
+    return teamTask(`t${index}`, "pending", {
+      planned: {
+        dependsOn: Array.from({ length: index }, (_, k) => `t${k}`).filter(() =>
+          random.chance(0.25),
+        ),
+        area: random.subset(AREAS, 0).slice(0, 2),
+        topology,
+        ...(topology === "best_of_n" ? { n: random.int(2, 4) } : {}),
+        ...(topology === "pipeline"
+          ? { stages: ["s1", "s2"].map((id) => ({ ...stage, id, title: id })) }
+          : {}),
+      },
+    });
+  }
+
+  /** Free memory and the accounts' use by other runs change on their own for a while. */
+  private scheduleWeather(): void {
+    for (let at = 0; at < 60; at += this.random.int(1, 8)) {
+      this.at(at, () => {
+        this.room = this.random.pick([0, 0, 1, 1, 2, 8]);
+      });
+      if (!this.random.chance(0.3)) continue;
+      const { id, maxConcurrentSessions } = this.random.pick(this.profiles);
+      this.at(at, () => {
+        if ((this.elsewhere[id] ?? 0) >= maxConcurrentSessions) return;
+        this.elsewhere[id] = (this.elsewhere[id] ?? 0) + 1;
+        this.at(this.now + this.random.int(1, 20), () => {
+          this.elsewhere[id] = (this.elsewhere[id] ?? 1) - 1;
+        });
+      });
+    }
+  }
+
+  private kick(): void {
+    let again = true;
+    while (again && this.end === null) {
+      const input = this.input();
+      const actions = nextTeamActions(input);
+      this.check(input, actions);
+      for (const action of actions) this.seen.add(action.type);
+      again = actions.some((action) => action.type === "mark_task");
+      this.apply(actions);
+    }
+    const isQuiet =
+      this.open() + this.checks === 0 &&
+      !this.active.merging &&
+      Object.values(this.elsewhere).every((count) => count === 0);
+    if (this.end === null && isQuiet) {
+      this.assert(!this.isWaiting(), "work is left, nothing is open and nothing starts");
+    }
+  }
+
+  private input(): SchedulerInput {
+    const sessions: Record<string, number> = { ...this.elsewhere };
+    for (const role of ["workers", "reviewers", "judges"] as const) {
+      for (const [id, count] of Object.entries(this.active[role])) {
+        sessions[id] = (sessions[id] ?? 0) + count;
+      }
+    }
+    const maxParallel = this.options.maxParallel ?? 1;
+    return schedulerInput([...this.tasks], {
+      options: this.options,
+      slotLimit: Math.min(maxParallel, Math.max(1, this.open() + this.room)),
+      active: this.active,
+      routing: {
+        profiles: this.profiles.map((entry) => ({ profile: entry, capabilities: CAPABILITIES })),
+        activeSessions: sessions,
+      },
+    });
+  }
+
+  private check(input: SchedulerInput, actions: TeamAction[]): void {
+    const starts = actions.flatMap((action) => {
+      if (action.type === "start_reviews") return action.reviewers.map(({ ref }) => ref.model);
+      const isLater = action.type === "start_worker" && action.oneAtATime === true;
+      if (isLater && (action.variant?.index ?? 0) > 0) return [];
+      return ["start_worker", "start_pipeline_stage", "start_judge", "send_back"].includes(
+        action.type,
+      )
+        ? [action.type]
+        : [];
+    });
+    const limit = Math.max(this.open(), input.slotLimit ?? 0);
+    this.assert(this.open() + starts.length <= limit, "more sessions are open than allowed");
+
+    for (const action of actions) {
+      if (action.type === "start_reviews") {
+        const models = action.reviewers.map(({ ref }) => `${ref.profileId}/${ref.model}`);
+        this.assert(new Set(models).size === models.length, "a round seats one model twice");
+      }
+      if (action.type === "mark_task" && action.status === "escalated") {
+        this.assertUnavoidable(input, action);
+      }
+    }
+  }
+
+  /** What is given up must be impossible even with every slot, account and file free. */
+  private assertUnavoidable(
+    input: SchedulerInput,
+    { taskId, reason }: { taskId: string; reason?: string },
+  ): void {
+    const relaxed = nextTeamActions({
+      ...input,
+      slotLimit: input.run.options.maxParallel,
+      tasks: input.tasks.map((task) =>
+        task.id === taskId ? task : { ...task, status: "merged" as const },
+      ),
+      active: { workers: {}, reviewers: {}, judges: {}, merging: false },
+      routing: { ...input.routing, activeSessions: {} },
+    });
+    const isHopeless = relaxed.some(
+      (action) =>
+        action.type === "mark_task" && action.taskId === taskId && action.status === "escalated",
+    );
+    this.assert(isHopeless, `${taskId} is given up although waiting would help: ${reason}`);
+  }
+
+  private apply(actions: TeamAction[]): void {
+    const groups = new Map<string, StartWorker[]>();
+    for (const action of actions) {
+      switch (action.type) {
+        case "mark_task":
+          this.mark(action.taskId, action.status);
+          break;
+        case "start_worker":
+          groups.set(action.taskId, [...(groups.get(action.taskId) ?? []), action]);
+          break;
+        case "start_pipeline_stage":
+          this.startStage(action.taskId, action.stageId, action.assignee);
+          break;
+        case "start_judge":
+          this.mark(action.taskId, "judging");
+          this.session("judges", action.judge, () => {
+            this.mark(action.taskId, "awaiting_review", { assignee: action.judge });
+          });
+          break;
+        case "start_reviews":
+          this.review(action);
+          break;
+        case "send_back":
+          this.fix(action.taskId);
+          break;
+        case "merge_task":
+          this.merge(action.taskId);
+          break;
+        case "start_integration":
+        case "fail_run":
+          this.end = action.type === "fail_run" ? "failed" : "integration";
+      }
+    }
+    for (const [taskId, group] of groups) this.startWorkers(taskId, group);
+  }
+
+  private startWorkers(taskId: string, group: StartWorker[]): void {
+    this.hold(taskId);
+    this.mark(taskId, "running", { reviewRound: 0, verdicts: [] });
+    let left = group.length;
+    const settle = (assignee: ModelRef) => {
+      left -= 1;
+      if (left > 0) return;
+      const next = group.length === 1 ? "awaiting_review" : "awaiting_judge";
+      this.mark(taskId, next, { assignee });
+    };
+    if (group[0]?.oneAtATime !== true) {
+      for (const { assignee } of group) this.session("workers", assignee, () => settle(assignee));
+      return;
+    }
+    const runNext = (index: number): void => {
+      const assignee = group[index]?.assignee;
+      if (assignee === undefined) return;
+      this.session("workers", assignee, () => {
+        runNext(index + 1);
+        settle(assignee);
+      });
+    };
+    runNext(0);
+  }
+
+  private startStage(taskId: string, stageId: string, assignee: ModelRef): void {
+    if (!this.holding.has(taskId)) this.hold(taskId);
+    const { pipeline } = this.task(taskId);
+    this.mark(taskId, "running");
+    this.session("workers", assignee, () => {
+      const result = { summary: "", filesChanged: [], checks: [], openQuestions: [] };
+      const completedStages = [
+        ...(pipeline?.completedStages ?? []),
+        { stageId, title: stageId, threadId: "thread-1", assignee, result, completedAt: "" },
+      ];
+      const isLast = completedStages.length === this.task(taskId).planned.stages?.length;
+      // Between two stages a task is ready again and gives its files up, as in a real run.
+      if (!isLast) this.holding.delete(taskId);
+      this.mark(taskId, isLast ? "awaiting_review" : "ready", {
+        assignee,
+        pipeline: {
+          currentStageIndex: completedStages.length,
+          worktreePath: "w",
+          baseRef: "r",
+          completedStages,
+        },
+      });
+    });
+  }
+
+  private review({ taskId, round, reviewers }: Extract<TeamAction, { type: "start_reviews" }>) {
+    this.mark(taskId, "in_review", { reviewRound: round });
+    const close = () => {
+      const { verdicts } = this.task(taskId);
+      if (verdicts.filter((v) => v.round === round).length < reviewers.length) return;
+      this.mark(taskId, "reviewed");
+    };
+    if (reviewers.length === 0) {
+      this.checks += 1;
+      this.at(this.now + 1, () => {
+        this.checks -= 1;
+        close();
+      });
+    }
+    for (const { ref } of reviewers) {
+      this.session("reviewers", ref, () => {
+        const passed = this.random.chance(0.7);
+        const verdict = reviewVerdict(taskId, round, {
+          reviewer: ref,
+          ...(passed ? {} : { decision: "fail", score: 10 }),
+        });
+        this.change(taskId, (task) => ({ ...task, verdicts: [...task.verdicts, verdict] }));
+        close();
+      });
+    }
+  }
+
+  private fix(taskId: string): void {
+    const { assignee } = this.task(taskId);
+    if (assignee === null) throw new Error("a fix needs a worker");
+    this.mark(taskId, "running");
+    this.session("workers", assignee, () => this.mark(taskId, "awaiting_review"));
+  }
+
+  private merge(taskId: string): void {
+    this.assert(!this.active.merging, "two merges at once");
+    this.active.merging = true;
+    this.mark(taskId, "merging");
+    this.at(this.now + 1, () => {
+      this.mark(taskId, "merged");
+      this.holding.delete(taskId);
+      this.at(this.now + this.random.int(0, 6), () => {
+        this.active.merging = false;
+      });
+    });
+  }
+
+  /** From here until its work is merged, no task on the same files may start. */
+  private hold(taskId: string): void {
+    const { area } = this.task(taskId).planned;
+    for (const other of this.holding) {
+      const overlaps = areasOverlap(area, this.task(other).planned.area);
+      this.assert(!overlaps, `${taskId} starts on the files of ${other}, which is not merged`);
+    }
+    this.holding.add(taskId);
+  }
+
+  private session(role: Role, ref: ModelRef, onEnd: () => void): void {
+    const counts = this.active[role];
+    counts[ref.profileId] = (counts[ref.profileId] ?? 0) + 1;
+    this.at(this.now + this.random.int(1, 10), () => {
+      onEnd();
+      counts[ref.profileId] = (counts[ref.profileId] ?? 1) - 1;
+    });
+  }
+
+  private mark(taskId: string, status: TeamTaskStatus, changes: Partial<TeamTask> = {}): void {
+    if (status === "escalated" || status === "skipped") this.holding.delete(taskId);
+    this.change(taskId, (task) => ({ ...task, ...changes, status }));
+  }
+
+  private change(taskId: string, update: (task: TeamTask) => TeamTask): void {
+    const index = this.tasks.findIndex((task) => task.id === taskId);
+    this.tasks[index] = update(this.task(taskId));
+  }
+
+  private task(taskId: string): TeamTask {
+    const task = this.tasks.find((entry) => entry.id === taskId);
+    if (task === undefined) throw new Error(`no task ${taskId}`);
+    return task;
+  }
+
+  private at(at: number, run: () => void): void {
+    this.events.push({ at, run });
+  }
+
+  private open(): number {
+    return [this.active.workers, this.active.reviewers, this.active.judges]
+      .flatMap((counts) => Object.values(counts))
+      .reduce((total, count) => total + count, 0);
+  }
+
+  private isWaiting(): boolean {
+    return this.tasks.some((task) => WAITING.includes(task.status));
+  }
+
+  private assert(holds: boolean, rule: string): void {
+    if (holds) return;
+    const state = this.tasks.map(({ id, status }) => `${id}=${status}`).join(" ");
+    throw new Error(`${rule} (minute ${this.now}, ${this.open()} open; ${state})`);
+  }
+}

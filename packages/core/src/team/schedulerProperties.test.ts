@@ -6,6 +6,7 @@ import { profileHeadroom } from "./routing.js";
 import { nextTeamActions } from "./scheduler.js";
 import { areasOverlap } from "./scheduling/areas.js";
 import type { SchedulerInput, TeamAction } from "./scheduling/teamActions.js";
+import { createRandom, type Random } from "./seededRandom.fixtures.js";
 import {
   AGY,
   CAPABILITIES,
@@ -22,32 +23,6 @@ import {
 import type { TeamTask, TeamTaskStatus } from "./teamModel.js";
 import { TeamTaskStatusSchema } from "./teamModel.js";
 import type { ReviewIssue } from "./teamPlan.js";
-
-/** Small deterministic PRNG (mulberry32) so a failing case can be replayed from its seed. */
-function createRandom(seed: number) {
-  let state = seed >>> 0;
-  const next = (): number => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
-  const int = (min: number, max: number): number => min + Math.floor(next() * (max - min + 1));
-  const chance = (probability: number): boolean => next() < probability;
-  const pick = <T>(items: readonly T[]): T => {
-    const item = items[int(0, items.length - 1)];
-    if (item === undefined) throw new Error("cannot pick from an empty list");
-    return item;
-  };
-  const subset = <T>(items: readonly T[], min: number): T[] => {
-    const chosen = items.filter(() => chance(0.5));
-    while (chosen.length < min) chosen.push(pick(items));
-    return chosen;
-  };
-  return { int, chance, pick, subset };
-}
-
-type Random = ReturnType<typeof createRandom>;
 
 const KINDS: Record<string, ProviderProfile["kind"]> = {
   [CLAUDE]: "claude",
@@ -123,6 +98,7 @@ function randomInput(seed: number): SchedulerInput {
     randomTask(random, index, refs),
   );
   return schedulerInput(tasks, {
+    ...(random.chance(0.5) ? { slotLimit: random.int(1, 6) } : {}),
     options: {
       maxParallel: random.int(1, 6),
       reviewersPerTask: random.int(0, 3),
@@ -155,7 +131,9 @@ function startedSessions(actions: TeamAction[]): ModelRef[] {
   return actions.flatMap((action) => {
     switch (action.type) {
       case "start_worker":
-        return [action.assignee];
+        return action.oneAtATime === true && (action.variant?.index ?? 0) > 0
+          ? []
+          : [action.assignee];
       case "start_judge":
         return [action.judge];
       case "start_reviews":
@@ -182,7 +160,8 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
   const open = [input.active.workers, input.active.reviewers, input.active.judges]
     .flatMap((counts) => Object.values(counts))
     .reduce((total, count) => total + count, 0);
-  const freeSlots = Math.max(0, input.run.options.maxParallel - open);
+  const { maxParallel } = input.run.options;
+  const freeSlots = Math.max(0, Math.min(maxParallel, input.slotLimit ?? maxParallel) - open);
 
   for (const action of actions) {
     if ("taskId" in action)

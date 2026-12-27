@@ -12,6 +12,8 @@ export type TeamAction =
       assignee: ModelRef;
       /** `of` counts the workers staffed now, which can be below the plan's n. */
       variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
+      /** There is one slot for all workers of this task: each starts when the one before it ends. */
+      oneAtATime?: true;
     }
   | {
       type: "start_pipeline_stage";
@@ -37,6 +39,11 @@ export type TeamAction =
 export interface SchedulerInput {
   run: TeamRun;
   tasks: TeamTask[];
+  /**
+   * Sessions that may be open for now, when that is less than the run's own limit. It passes, so
+   * work waits for it and is never given up because of it.
+   */
+  slotLimit?: number;
   /** Open sessions by profile id, per role. */
   active: {
     workers: Record<string, number>;

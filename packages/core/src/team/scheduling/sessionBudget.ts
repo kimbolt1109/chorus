@@ -39,8 +39,9 @@ export function createSessionBudget(input: SchedulerInput, tasks: TeamTask[]): S
     sumSessions(input.active.workers) +
     sumSessions(input.active.reviewers) +
     sumSessions(input.active.judges);
+  const { maxParallel } = input.run.options;
   return {
-    freeSlots: Math.max(0, input.run.options.maxParallel - open),
+    freeSlots: Math.max(0, Math.min(maxParallel, input.slotLimit ?? maxParallel) - open),
     routing: input.routing,
     heldAreas: tasks
       .filter((task) => AREA_HOLDING_STATUSES.includes(task.status))
