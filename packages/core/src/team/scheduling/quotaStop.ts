@@ -3,7 +3,7 @@ import { isParked, MAX_PARKS, wakeTime } from "../parking.js";
 import { withoutCutoff, withoutReserve, type RoutingContext } from "../routing.js";
 import type { TeamTask } from "../teamModel.js";
 import { reopening, type Reopening } from "./depletion.js";
-import { areFilesFree, type SessionBudget } from "./sessionBudget.js";
+import { areFilesFree, isUnderWay, type SessionBudget } from "./sessionBudget.js";
 import type { TeamAction } from "./teamActions.js";
 
 /**
@@ -12,9 +12,13 @@ import type { TeamAction } from "./teamActions.js";
  */
 export type QuotaStop = "go" | "asleep" | TeamAction;
 
-/** Whether somebody has worked on the task, so that it is to be finished rather than begun. */
+/**
+ * Whether somebody has worked on the task, so that it is to be finished rather than begun. Its
+ * attempts do not tell: they count from 0 again after each stage and when another worker takes over.
+ */
 function hasBegun(task: TeamTask): boolean {
-  return task.attempts > 0 || (task.status !== "pending" && task.status !== "ready");
+  if (task.attempts > 0 || (task.status !== "pending" && task.status !== "ready")) return true;
+  return isUnderWay(task) || task.priorAttempt?.branch !== undefined;
 }
 
 /**

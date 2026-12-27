@@ -123,16 +123,63 @@ describe("a new task in a run that leaves some of each account to its owner", ()
 describe("work that has begun in such a run", () => {
   const at = (used: number) => usageUntil(CLAUDE, { used, hours: 144, ...WEEK });
 
-  it("goes on up to 90%", () => {
-    const begun = { status: "ready" as const, task: { attempts: 1 } };
-    expect(act(at(89), begun)).toMatchObject(STARTS);
-    expect(act(at(90), begun)).toMatchObject(PARKS);
+  const PIPELINE = {
+    topology: "pipeline" as const,
+    stages: ["one", "two"].map((id) => ({
+      id,
+      title: id,
+      brief: "b",
+      kind: "implement" as const,
+      difficulty: "easy" as const,
+    })),
+  };
+  const STAGE_DONE = {
+    stageId: "one",
+    title: "one",
+    threadId: "th-1",
+    assignee: OPUS,
+    result: { summary: "", filesChanged: [], checks: [], openQuestions: [] },
+    completedAt: "",
+  };
+  const pipelineWith = (completedStages: (typeof STAGE_DONE)[]) => ({
+    currentStageIndex: completedStages.length,
+    worktreePath: "w",
+    baseRef: "r",
+    completedStages,
+  });
+  // As the server leaves them: a finished stage and a new worker for kept work both count from 0.
+  const goingOn: Array<[string, string, TaskOverrides]> = [
+    ["after a limit cut its worker off", "start_worker", { attempts: 1, cutOffThreadId: "th-1" }],
+    [
+      "between two stages",
+      "start_pipeline_stage",
+      { attempts: 0, planned: PIPELINE, pipeline: pipelineWith([STAGE_DONE]) },
+    ],
+    [
+      "on the branch that another worker left",
+      "start_worker",
+      { attempts: 0, priorAttempt: { reason: "", issues: [], branch: "team/a", baseRef: "r" } },
+    ],
+  ];
+
+  it.each(goingOn)("goes on up to 90%% %s", (_, type, task) => {
+    expect(act(at(89), { task })).toMatchObject([{ type }]);
+    expect(act(at(90), { task })).toMatchObject(PARKS);
+  });
+
+  it("does not count work that is started from nothing again", () => {
+    const again: TaskOverrides[] = [
+      { attempts: 0, priorAttempt: { reason: "", issues: [] } },
+      { attempts: 0, planned: PIPELINE, pipeline: pipelineWith([]) },
+    ];
+    for (const task of again) expect(act(at(80), { task })).toMatchObject(PARKS);
   });
 
   it("is fixed and reviewed up to 90%", () => {
+    // The last stage of a pipeline leaves no attempt behind either.
     const rejected = {
       assignee: OPUS,
-      attempts: 1,
+      attempts: 0,
       reviewRound: 1,
       verdicts: [reviewVerdict("a", 1, { decision: "fail", score: 10 })],
     } satisfies TaskOverrides;
@@ -140,7 +187,7 @@ describe("work that has begun in such a run", () => {
     expect(act(at(89), fix)).toMatchObject([{ type: "send_back" }]);
     expect(act(at(90), fix)).toMatchObject(PARKS);
 
-    const built = { assignee: SOL, attempts: 1 };
+    const built = { assignee: SOL, attempts: 0 };
     const options = {
       routing: routingTable({ reviewers: [OPUS] }),
       usageReserve: "auto" as const,

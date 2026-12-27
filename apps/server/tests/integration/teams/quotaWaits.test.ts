@@ -11,6 +11,9 @@ afterEach(cleanupTeamHarnesses);
 const passed = fencedBlock("chorus-verdict", PASS);
 const rejected = fencedBlock("chorus-verdict", REJECT);
 const accountsOf = (turns: RecordedTurn[]) => turns.map((turn) => turn.thread.profileId);
+/** The task once it is merged, or once it stops for something else. */
+const mergedOrStopped = (run: Awaited<ReturnType<typeof startQuotaRun>>) =>
+  run.until(({ status, parked }) => parked !== undefined || /^(merged|escalated)$/.test(status));
 
 describe("a task whose accounts have no quota", { timeout: WAIT_MS }, () => {
   it("tells the owner once, waits for the reset, and goes on by itself", async () => {
@@ -89,6 +92,43 @@ describe("a run that leaves some of each account to its owner", { timeout: WAIT_
     const run = await startQuotaRun({ options: { usageCutoffPercent: 85 }, used });
     await run.settle();
     expect(run.messages().some(({ text }) => text.includes("waits for"))).toBe(false);
+  });
+
+  it("goes on with the next stage of a pipeline past the line for new tasks", async () => {
+    const stage = { brief: "b", kind: "implement", difficulty: "easy" } as const;
+    const stages = ["one", "two"].map((id) => ({ ...stage, id, title: id }));
+    const run = await startQuotaRun({
+      plan: { topology: "pipeline", stages },
+      options: { ...NEW_USAGE_LIMIT },
+      worker: (turn) => {
+        write(turn, "alpha.txt", turn.thread.title);
+        run.setUsed("claude-main", 82, 4);
+        return result();
+      },
+    });
+    expect((await mergedOrStopped(run)).status).toBe("merged");
+    expect(run.turnsOf("worker")).toHaveLength(2);
+  });
+
+  it("has another account finish what a limit cut off, past the line for new tasks", async () => {
+    for (const cutOffTurn of [1, 2]) {
+      let calls = 0;
+      const run = await startQuotaRun({
+        options: { ...NEW_USAGE_LIMIT, routing: routedTo([CLAUDE, CODEX], { reviewers: [AGY] }) },
+        used: { "codex-main": [85, 4] },
+        reviewer: () => (calls === 1 ? rejected : passed),
+        worker: (turn, limit) => {
+          calls += 1;
+          write(turn, "alpha.txt", `${calls}\n`);
+          return calls === cutOffTurn ? limit(2) : result();
+        },
+      });
+      expect((await mergedOrStopped(run)).status).toBe("merged");
+      expect(accountsOf(run.turnsOf("worker")).slice(0, cutOffTurn + 1)).toEqual([
+        ...Array.from({ length: cutOffTurn }, () => "claude-main"),
+        "codex-main",
+      ]);
+    }
   });
 });
 
