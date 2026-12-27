@@ -77,16 +77,24 @@ server's session token.
 
 ### Wave 2
 
-- [ ] X1 Team scheduling: wait for memory, rest at once, seat reviewers one by one, merged before check.
-- [ ] X2 Team context: owner messages, team tools, failure excerpts, fair diff shares, culprit merges.
-- [ ] X3 Shared, lazily started MCP servers.
-- [ ] X4 Streamed answers without resending the whole text.
-- [ ] X6 Team against one agent: the experiment.
-- [ ] Z1 Server follow-ups: the owner's deny rules for lean team agents, long paths, exit codes.
-- [ ] Z2 Client follow-ups: two ways the terminal lost an edit, delete warnings, Stop while waiting.
+- [x] X1 Team scheduling: wait for memory, rest at once, seat reviewers one by one, merged before check.
+- [x] X2 Team context: owner messages, team tools, failure excerpts, fair diff shares, culprit merges.
+- [x] X3 Shared, lazily started MCP servers.
+- [x] X4 Streamed answers without resending the whole text.
+- [x] X6 Team against one agent: the experiment.
+- [x] Z1 Server follow-ups: the owner's deny rules for lean team agents, long paths, exit codes.
+- [x] Z2 Client follow-ups: two ways the terminal lost an edit, delete warnings, Stop while waiting.
+
+Built, reviewed, fixed and merged the same way. Build and lint clean, 8,250 tests pass (core 1,251, server
+5,079, web 1,465, terminal 455). Two of the builders' choices were changed while merging: a running reply is
+also saved every 30 seconds, because saving it only when it has grown fourfold could lose most of a long
+answer when the server is killed; and the review rounds that X1 had moved to their own modules took over
+X2's change lists there.
 
 ### Wave 3
 
 - [ ] X5 Light mode for one chat thread (after X3 and Z1, which it builds on).
 - [ ] Y1 Quota: wait for the reset, a reserve that depends on time left, longer outages.
 - [ ] Y2 "Remember this": a project fact into the instruction file that every CLI reads.
+- [ ] Z3 Follow-ups from wave 2: agent settings checked before a fix turn, a stricter "Read-only" label on
+      approvals, two more lost drafts, tests that fail only on a busy computer.
