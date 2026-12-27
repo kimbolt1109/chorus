@@ -1,4 +1,10 @@
-import type { TeamRun, TeamSnapshot, TeamTask } from "@chorus/core";
+import {
+  applyTeamEvent,
+  TeamEventSchema,
+  type TeamRun,
+  type TeamSnapshot,
+  type TeamTask,
+} from "@chorus/core";
 
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo } from "./format.js";
@@ -39,18 +45,9 @@ export function createTeamsScreen(host: ScreenHost): Screen {
         onEvent: (event) => {
           const current = snapshot;
           if (current === null) return;
-          const typed = event as
-            | { type: "team.upserted"; run: TeamRun }
-            | { type: "task.upserted"; task: TeamTask }
-            | { type: "message.added"; message: TeamSnapshot["messages"][number] };
-          if (typed.type === "team.upserted") snapshot = { ...current, run: typed.run };
-          else if (typed.type === "task.upserted") {
-            const tasks = current.tasks.filter((task) => task.id !== typed.task.id);
-            tasks.push(typed.task);
-            snapshot = { ...current, tasks };
-          } else if (typed.type === "message.added") {
-            snapshot = { ...current, messages: [...current.messages, typed.message] };
-          }
+          const parsed = TeamEventSchema.safeParse(event);
+          if (!parsed.success) return;
+          snapshot = applyTeamEvent(current, parsed.data);
           host.repaint();
         },
         onEnd: () => {
