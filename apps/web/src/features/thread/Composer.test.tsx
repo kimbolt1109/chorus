@@ -50,7 +50,7 @@ function mount(
     capabilities.permissionModes = options?.permissionModes ?? capabilities.permissionModes;
   }
   const preferences: Preferences = { ...DEFAULT_PREFERENCES, ...options?.preferences };
-  render(
+  const tree = (shown: Thread) => (
     <RpcProvider client={fixture.client}>
       <PreferencesContext
         value={{
@@ -62,11 +62,12 @@ function mount(
         }}
       >
         <ToastProvider>
-          <Composer thread={thread} textareaRef={null} onOpenPanel={options?.onOpenPanel} />
+          <Composer thread={shown} textareaRef={null} onOpenPanel={options?.onOpenPanel} />
         </ToastProvider>
       </PreferencesContext>
-    </RpcProvider>,
+    </RpcProvider>
   );
+  const { rerender } = render(tree(thread));
   act(() => {
     fixture.socket().open();
     const sub = fixture.frame("sub").id;
@@ -82,7 +83,9 @@ function mount(
       fixture.socket().receive({ t: "res", id: fixture.frame("req").id, ok: true, result });
     });
   };
-  return { ...fixture, requests, respondLast };
+  /** The same thread as the server sends it after a change. */
+  const show = (changed: Thread) => rerender(tree(changed));
+  return { ...fixture, requests, respondLast, show };
 }
 
 async function type(message: string) {
@@ -265,6 +268,49 @@ describe("the light switch", () => {
     });
     expect(screen.getByText(/^Back to your full setup from the next message/)).toBeTruthy();
     expect(message().value).toBe("");
+  });
+
+  it("takes the notice away with the message it was about, and leaves other notices", async () => {
+    const rig = mount(onClaude);
+    await userEvent.click(lightSwitch()!);
+    rig.respondLast({ ...onClaude, light: true });
+    await type("hello{Enter}");
+    expect(screen.getByText(/^Light from the next message/)).toBeTruthy();
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
+    rig.respondLast({ runId: "run-1" });
+    await waitFor(() => expect(screen.queryByText(/^Light from the next message/)).toBeNull());
+
+    await type("/usage-limits{Enter}");
+    const limits = document.querySelector(".composer__notice")?.textContent;
+    expect(limits).toBeTruthy();
+    await type("hello again{Enter}");
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(2));
+    await act(async () => rig.respondLast({ runId: "run-2" }));
+    expect(document.querySelector(".composer__notice")?.textContent).toBe(limits);
+  });
+
+  it("keeps the notice when the message was not sent", async () => {
+    const rig = mount(onClaude);
+    await userEvent.click(lightSwitch()!);
+    rig.respondLast({ ...onClaude, light: true });
+    await type("hello{Enter}");
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
+    await act(async () => {
+      rig.socket().receive({
+        t: "err",
+        id: rig.frame("req").id,
+        error: { code: "internal", message: "provider offline" },
+      });
+    });
+    expect(screen.getByText(/^Light from the next message/)).toBeTruthy();
+  });
+
+  it("follows a switch made on another device", async () => {
+    const rig = mount(onClaude);
+    rig.show({ ...onClaude, light: true });
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("true");
+    rig.show({ ...onClaude, light: false });
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("speaks of background work only with a provider that can have some", async () => {

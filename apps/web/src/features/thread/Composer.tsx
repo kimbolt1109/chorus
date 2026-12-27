@@ -72,6 +72,12 @@ const MAX_HEIGHT = 240;
 type DeliveryMode = "queue" | "steer" | "interrupt";
 type FileSearchEntry = RpcResult<"files.search">[number];
 
+interface Notice {
+  text: string;
+  /** It is about the next message, so it goes when that one is sent. */
+  untilSent?: boolean;
+}
+
 export function Composer({
   thread,
   textareaRef,
@@ -109,7 +115,7 @@ export function Composer({
   const [activeOption, setActiveOption] = useState(0);
   const [fileResults, setFileResults] = useState<FileSearchEntry[]>([]);
   const [searchingFiles, setSearchingFiles] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const innerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -252,11 +258,12 @@ export function Composer({
     const when = whenLightCounts(capabilities);
     const next = !light;
     setLight(next);
-    setNotice(
-      next
+    setNotice({
+      text: next
         ? `Light ${when}. ${describeLightThread(lightMode)}`
         : `Back to your full setup ${when}.`,
-    );
+      untilSent: true,
+    });
     queueThreadUpdate(
       { light: next },
       () => {
@@ -339,7 +346,7 @@ export function Composer({
     if (command.id === "clear") draftFiles.clearAll();
     else if (command.id === "diff") onOpenPanel?.("diff");
     else if (command.id === "terminal") onOpenPanel?.("terminal");
-    else if (command.id === "usage-limits") setNotice(usageLimitsSummary(providerEntry));
+    else if (command.id === "usage-limits") setNotice({ text: usageLimitsSummary(providerEntry) });
     else if (command.id === "light") toggleLight();
     else if (command.id === "fork") {
       void client
@@ -381,6 +388,8 @@ export function Composer({
       });
       clearComposerReferences(thread.id);
       releasePreviews(message.attachments);
+      // One that came while this message was on its way is about the message after it.
+      setNotice((shown) => (shown === notice && shown?.untilSent === true ? null : shown));
       onSent?.();
     } catch (error) {
       restoreDraft(thread.id, message);
@@ -549,7 +558,7 @@ export function Composer({
       {notice !== null && (
         <div className="notice composer__notice" role="status">
           <Icon name="info" />
-          <p>{notice}</p>
+          <p>{notice.text}</p>
           <IconButton icon="x" label="Dismiss notice" onClick={() => setNotice(null)} />
         </div>
       )}
