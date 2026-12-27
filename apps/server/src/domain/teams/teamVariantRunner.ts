@@ -81,7 +81,8 @@ export class TeamVariantRunner {
     this.deps.variants.set(group.task.id, tracker);
     if (first.oneAtATime === true) {
       pool.increment("workers", first.assignee.profileId);
-      pool.track(this.runInTurn(group, actions, tracker, onSettled));
+      const later = actions.slice(1).map(({ assignee }) => pool.reserve(assignee.profileId));
+      pool.track(this.runInTurn(group, actions, later, tracker, onSettled));
       return;
     }
     for (const action of actions) {
@@ -99,10 +100,12 @@ export class TeamVariantRunner {
   /**
    * One attempt after the other in a single slot, which is held from the first to the last so that
    * no other work gets between them. All folders are made first, so they start from the same commit.
+   * `later` gives up the accounts reserved for those after the first.
    */
   private async runInTurn(
     group: VariantGroup,
     actions: readonly StartWorkerAction[],
+    later: ReadonlyArray<() => void>,
     tracker: VariantTracker,
     onSettled: () => void,
   ): Promise<void> {
@@ -117,7 +120,12 @@ export class TeamVariantRunner {
         await this.runAttempt(group, action, tracker, ready[index] ?? null);
       } finally {
         const next = group.signal.aborted ? undefined : actions[index + 1];
-        if (next !== undefined) pool.increment("workers", next.assignee.profileId);
+        if (next === undefined) {
+          for (const giveUp of later) giveUp();
+        } else {
+          later[index]?.();
+          pool.increment("workers", next.assignee.profileId);
+        }
         pool.decrement("workers", action.assignee.profileId);
         this.finish(group, tracker);
         onSettled();

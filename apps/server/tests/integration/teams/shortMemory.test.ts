@@ -12,12 +12,16 @@ import {
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
+import { Gate } from "./panelRig.js";
 import { ALPHA, PASS, result, WAIT_MS } from "./retryRig.js";
 import {
+  CLAUDE_REF,
   cleanupTeamHarnesses,
+  CODEX_REF,
   createTeamHarness,
   defaultTeamOptions,
   fencedBlock,
+  makeProviderEntry,
   type RecordedTurn,
 } from "./teamHarness.js";
 
@@ -140,6 +144,77 @@ describe("a task with several workers when memory has room for one", () => {
     const folders = harness.createdThreads.flatMap((t) => (t.worktree ? [t.worktree.path] : []));
     expect(folders).toHaveLength(2);
     expect(folders.filter((folder) => existsSync(folder))).toEqual([]);
+  });
+});
+
+describe("the accounts of attempts that run one after another", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("are kept for them, so that no account runs more sessions than its owner allows", async () => {
+    let room = 1;
+    const gate = new Gate();
+    const started: string[] = [];
+    const open = { now: 0, most: 0 };
+    const harness = createTeamHarness({
+      entries: [
+        makeProviderEntry("claude-main", "claude", { maxConcurrentSessions: 1 }),
+        makeProviderEntry("codex-main", "codex", { maxConcurrentSessions: 1 }),
+        makeProviderEntry("agy-main", "acp"),
+      ],
+      memory: { freeBytes: () => MEMORY_RESERVE_BYTES + room * AGENT_MEMORY_BYTES },
+      script: async (turn) => {
+        const { role, taskId } = turn.thread.team!;
+        if (role === "conductor") {
+          if (turn.prompt.includes("Write the summary")) return "Done.";
+          const tasks = [
+            { ...ALPHA, id: "pair", area: ["pair.txt"], difficulty: "hard", topology: "best_of_n" },
+            { ...ALPHA, id: "solo", area: ["solo.txt"] },
+          ];
+          return fencedBlock("chorus-plan", { summary: "Two", risks: [], tasks });
+        }
+        if (role === "judge") {
+          return fencedBlock("chorus-judge", { winner: "A", reasons: "Better", synthesis: "Go" });
+        }
+        const name = taskId === "solo" ? "solo" : turn.thread.title.split(":")[0]!;
+        started.push(name);
+        const isClaude = turn.thread.profileId === CLAUDE_REF.profileId;
+        if (isClaude) open.most = Math.max(open.most, (open.now += 1));
+        await gate.pass(name);
+        if (isClaude) open.now -= 1;
+        writeFileSync(join(turn.thread.worktree!.path, `${taskId}.txt`), `${name}\n`);
+        return result();
+      },
+    });
+    const { routing } = defaultTeamOptions();
+    const run = await harness.service.create({
+      projectId: harness.project.id,
+      goal: "Ship both",
+      options: defaultTeamOptions({
+        maxParallel: 3,
+        reviewersPerTask: 0,
+        requirePlanApproval: false,
+        routing: { ...routing, easy: [CLAUDE_REF], hard: [CODEX_REF, CLAUDE_REF] },
+      }),
+    });
+    await vi.waitFor(() => expect(started).toEqual(["Attempt A"]), { timeout: WAIT_MS });
+
+    // Memory comes back, so the other task would start if its account were free.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    harness.service.notifyQuotaUpdated();
+    room = 8;
+    vi.advanceTimersByTime(MEMORY_REREAD_MS);
+    const notes = () => harness.rig.store.listTeamMessages(run.id, { limit: 100 });
+    expect(notes().map(({ text }) => text)).toContain(
+      "Memory is back: running 3 agents at a time.",
+    );
+    for (const name of ["Attempt A", "Attempt B", "solo"]) {
+      await vi.waitFor(() => expect(started).toContain(name), { timeout: WAIT_MS });
+      gate.release(name);
+    }
+    await harness.waitForRun(run.id, (r) => r.status === "awaiting_final_approval", WAIT_MS);
+    expect(open.most).toBe(1);
   });
 });
 

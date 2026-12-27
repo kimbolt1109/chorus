@@ -69,6 +69,8 @@ export class RunSimulation {
   };
   /** Sessions of other runs on the same accounts. */
   private readonly elsewhere: Record<string, number> = {};
+  /** Sessions kept for attempts whose turn has not come. */
+  private readonly kept: Record<string, number> = {};
   private readonly events: Array<{ at: number; run: () => void }> = [];
   private readonly holding = new Set<string>();
   private readonly seen = new Set<string>();
@@ -153,7 +155,7 @@ export class RunSimulation {
       if (!this.random.chance(0.3)) continue;
       const { id, maxConcurrentSessions } = this.random.pick(this.profiles);
       this.at(at, () => {
-        if ((this.elsewhere[id] ?? 0) >= maxConcurrentSessions) return;
+        if (this.sessionsOn(id) >= maxConcurrentSessions) return;
         this.elsewhere[id] = (this.elsewhere[id] ?? 0) + 1;
         this.at(this.now + this.random.int(1, 20), () => {
           this.elsewhere[id] = (this.elsewhere[id] ?? 1) - 1;
@@ -182,12 +184,7 @@ export class RunSimulation {
   }
 
   private input(): SchedulerInput {
-    const sessions: Record<string, number> = { ...this.elsewhere };
-    for (const role of ["workers", "reviewers", "judges"] as const) {
-      for (const [id, count] of Object.entries(this.active[role])) {
-        sessions[id] = (sessions[id] ?? 0) + count;
-      }
-    }
+    const sessions = Object.fromEntries(this.profiles.map(({ id }) => [id, this.sessionsOn(id)]));
     const maxParallel = this.options.maxParallel ?? 1;
     return schedulerInput([...this.tasks], {
       options: this.options,
@@ -298,9 +295,14 @@ export class RunSimulation {
       for (const { assignee } of group) this.session("workers", assignee, () => settle(assignee));
       return;
     }
+    const keep = ({ profileId }: ModelRef, change: number): void => {
+      this.kept[profileId] = (this.kept[profileId] ?? 0) + change;
+    };
+    for (const { assignee } of group.slice(1)) keep(assignee, 1);
     const runNext = (index: number): void => {
       const assignee = group[index]?.assignee;
       if (assignee === undefined) return;
+      if (index > 0) keep(assignee, -1);
       this.session("workers", assignee, () => {
         runNext(index + 1);
         settle(assignee);
@@ -433,7 +435,17 @@ export class RunSimulation {
     this.holding.add(taskId);
   }
 
+  /** Sessions of this run and of others on one account, with those that are kept for later. */
+  private sessionsOn(profileId: string): number {
+    const { workers, reviewers, judges } = this.active;
+    return [workers, reviewers, judges, this.elsewhere, this.kept]
+      .map((counts) => counts[profileId] ?? 0)
+      .reduce((total, count) => total + count, 0);
+  }
+
   private session(role: Role, ref: ModelRef, onEnd: () => void, from = this.now): void {
+    const limit = this.profiles.find(({ id }) => id === ref.profileId)?.maxConcurrentSessions ?? 0;
+    this.assert(this.sessionsOn(ref.profileId) < limit, `${ref.profileId} has a session too many`);
     const counts = this.active[role];
     counts[ref.profileId] = (counts[ref.profileId] ?? 0) + 1;
     this.at(from + this.random.int(1, 10), () => {
