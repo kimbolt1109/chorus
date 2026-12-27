@@ -146,7 +146,8 @@ describe("putting the files of a chat back", () => {
     const other = await begin("Fix the parser");
     await other.end();
     repo.write("draft.txt", "never committed\n");
-    const { createCheckpoint, restoreCheckpoint } = { ...git };
+    const { createCheckpoint, restoreCheckpoint, isRepository } = { ...git };
+    const steps: string[] = [];
     const say = (threadId: string) =>
       rig.threads.send({ threadId, text: "next", attachments: [], delivery: "queue" });
     vi.spyOn(git, "createCheckpoint").mockImplementation(async (...args) => {
@@ -154,19 +155,23 @@ describe("putting the files of a chat back", () => {
       if (args[1].includes("/before-revert-")) await say(other.threadId);
       return commit;
     });
-    const sentMeanwhile: number[] = [];
+    // The first thing a turn asks of git, so one that does not wait is seen at once.
+    vi.spyOn(git, "isRepository").mockImplementation((folder) => {
+      steps.push("a turn begins");
+      return isRepository(folder);
+    });
     vi.spyOn(git, "restoreCheckpoint").mockImplementation(async (...args) => {
       await say(chat.threadId);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      sentMeanwhile.push(other.cli.sent.length, chat.cli.sent.length);
+      await new Promise((resolve) => setTimeout(resolve, 100));
       await restoreCheckpoint(...args);
+      steps.push("the files are back");
     });
 
     await revert();
 
-    expect(sentMeanwhile).toEqual([1, 1]);
     expect(repo.exists("draft.txt")).toBe(false);
     await rig.waitFor(() => other.cli.sent.length === 2 && chat.cli.sent.length === 2, WAIT_MS);
+    expect(steps).toEqual(["the files are back", "a turn begins", "a turn begins"]);
     expect(chat.cli.sent[1]).toMatch(/^The owner put the files back to their state before turn 1/);
     const [own] = rig.store.listRuns(chat.threadId, { limit: 1 });
     expect(
