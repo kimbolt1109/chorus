@@ -141,7 +141,7 @@ async function mainRepository(worktree: string, gitFile: string): Promise<string
   }
 }
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   return access(path).then(
     () => true,
     () => false,

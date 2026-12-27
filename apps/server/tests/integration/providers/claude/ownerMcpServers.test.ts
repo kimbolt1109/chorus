@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpHubPort, McpHubSession, OwnedMcpServer } from "@/domain/mcpHub/mcpHubPorts.js";
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { depsStub } from "@tests/support/adapterDepsStub.js";
+import { answeringCli } from "@tests/support/answeringCli.js";
 import { ScriptedClaude } from "@tests/support/scriptedClaude.js";
 
 import { profile } from "./replaySession.js";
@@ -38,7 +39,8 @@ function open(options: Partial<OpenSessionOptions> = {}, startFails = false) {
     dataDir: home,
     env: { USERPROFILE: home, HOME: home, ProgramFiles: home },
     mcpHub: { isOn: () => true, openSession, giveUp: vi.fn() },
-    spawn: ({ args }) => {
+    spawn: ({ command, args }) => {
+      if (command.endsWith("reg.exe")) return answeringCli("", 1);
       const at = args.indexOf("--mcp-config");
       const file = at < 0 ? null : readFileSync(args[at + 1] ?? "", "utf8");
       started.push({ args, mcp: file === null ? null : JSON.parse(file) });

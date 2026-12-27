@@ -1,3 +1,5 @@
+import { win32 } from "node:path";
+
 import { ConflictError } from "@chorus/core";
 
 import type {
@@ -8,6 +10,7 @@ import type {
   McpLaunchTarget,
 } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { CliProcess, SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
+import { windowsProgram } from "@/infrastructure/process/windowsPrograms.js";
 import type { Logger } from "@/lib/logger.js";
 
 import {
@@ -19,6 +22,7 @@ import {
 } from "./claudeConfigFiles.js";
 import { fillPlugin, readOwnedServers, type ClaudeOwnedServer } from "./claudeOwnedServers.js";
 import { ClaudePluginServers, type ClaudePluginServer } from "./claudePluginServers.js";
+import { ClaudePolicies } from "./claudePolicies.js";
 import {
   claudeProcessEnv,
   expandVariables,
@@ -28,8 +32,8 @@ import {
 } from "./claudeServerEnv.js";
 import { readServerReport, type ReportedServer } from "./claudeServerReport.js";
 
-const PLUGIN_LIST_LIMIT_MS = 15_000;
-const PLUGIN_LIST_MAX_LENGTH = 8 * 1024 * 1024;
+const ANSWER_LIMIT_MS = 15_000;
+const ANSWER_MAX_LENGTH = 8 * 1024 * 1024;
 /** Claude Code connects its servers after it is ready, some of them slowly. */
 const LOOK_AFTER_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
 
@@ -39,6 +43,7 @@ export interface ClaudeMcpHandoverDeps {
   logger: Logger;
   platform?: NodeJS.Platform;
   lookAfterMs?: readonly number[];
+  answerLimitMs?: number;
 }
 
 export interface HandoverInput {
@@ -66,9 +71,15 @@ export interface McpHandover {
 export class ClaudeMcpHandover {
   private readonly platform: NodeJS.Platform;
   private readonly plugins = new Map<string, ClaudePluginServers>();
+  private readonly policies: ClaudePolicies;
 
   constructor(private readonly deps: ClaudeMcpHandoverDeps) {
     this.platform = deps.platform ?? process.platform;
+    this.policies = new ClaudePolicies(this.platform, async (key, env) => {
+      const command = windowsProgram("reg");
+      const start = { command, args: ["query", key], cwd: win32.dirname(command), env };
+      return (await this.answerOf(start))?.code ?? null;
+    });
   }
 
   /** Null when Claude Code is to start everything itself, as it does without Uriel. */
@@ -76,6 +87,7 @@ export class ClaudeMcpHandover {
     if (!this.deps.hub.isOn()) return null;
     try {
       const { folder, env } = input;
+      if (await this.policies.exist(env)) return null;
       const files = await readClaudeConfigFiles(folder, env, this.platform);
       const plugins = files === null ? null : await this.pluginsOf(input).read(files);
       if (files === null || plugins === null) return null;
@@ -93,9 +105,9 @@ export class ClaudeMcpHandover {
     }
   }
 
-  /** Asks for the plugins ahead of the first session, which would wait for the answer. */
+  /** Asks ahead of the first session, which would wait for the answers. */
   async warm(input: HandoverInput): Promise<void> {
-    if (!this.deps.hub.isOn()) return;
+    if (!this.deps.hub.isOn() || (await this.policies.exist(input.env))) return;
     const files = await readClaudeConfigFiles(input.folder, input.env, this.platform);
     if (files !== null) await this.pluginsOf(input).read(files);
   }
@@ -187,21 +199,33 @@ export class ClaudeMcpHandover {
   }
 
   private async listPlugins({ command, folder, env }: HandoverInput): Promise<string | null> {
-    const child = this.deps.spawn({
-      command,
-      args: ["plugin", "list", "--json"],
-      cwd: folder,
-      env,
-    });
+    const args = ["plugin", "list", "--json"];
+    const answer = await this.answerOf({ command, args, cwd: folder, env });
+    return answer?.code === 0 ? answer.text : null;
+  }
+
+  /** What a command prints and ends with; null when it did not run, took too long or never ended. */
+  private async answerOf(start: SpawnCliOptions): Promise<{ code: number; text: string } | null> {
+    let child: CliProcess;
+    try {
+      child = this.deps.spawn(start);
+    } catch {
+      return null;
+    }
     child.closeStdin();
-    const timer = setTimeout(() => void child.terminate(0).catch(() => {}), PLUGIN_LIST_LIMIT_MS);
+    let isLate = false;
+    const timer = setTimeout(() => {
+      isLate = true;
+      void child.terminate(0).catch(() => {});
+    }, this.deps.answerLimitMs ?? ANSWER_LIMIT_MS);
     try {
       let text = "";
       for await (const line of child.lines) {
         text += line + "\n";
-        if (text.length > PLUGIN_LIST_MAX_LENGTH) return null;
+        if (text.length > ANSWER_MAX_LENGTH) return null;
       }
-      return (await child.exited).code === 0 ? text : null;
+      const { code } = await child.exited;
+      return code === null || isLate ? null : { code, text };
     } catch {
       return null;
     } finally {

@@ -55,7 +55,9 @@ start. A session is told when a list is no longer the one it was given.
 
 The whole session stays as before when
 
-- the settings hold lists of allowed or denied servers, or an organisation manages them;
+- the settings hold lists of allowed or denied servers, or an organisation manages them: in files, in
+  the Windows registry (`SOFTWARE\Policies\ClaudeCode`) or in a Mac's managed preferences. The last
+  two are looked up once while Uriel runs;
 - a proxy would catch loopback requests, and with them the session's token. Claude Code sends them to
   the proxy for https too;
 - `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` or `CLAUDE_CODE_MCP_ALLOWLIST_ENV` keeps variables from MCP

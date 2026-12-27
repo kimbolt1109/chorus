@@ -30,8 +30,13 @@ const opened: McpHandover[] = [];
 /** What `claude plugin list --json` prints, and in which folders it ran. */
 let pluginList: string;
 let pluginRuns: string[];
+/** What `reg query` ends with: 1 when there is no such key. */
+let registryCode: number;
+let registryHangs: boolean;
 
 beforeEach(() => {
+  registryCode = 1;
+  registryHangs = false;
   pluginList = "[]";
   pluginRuns = [];
   claude = new ClaudeHome();
@@ -47,21 +52,28 @@ beforeEach(() => {
     newToken: () => `token-${(tokens += 1)}`,
     logger: depsStub().logger,
   });
-  handover = new ClaudeMcpHandover({
-    hub,
-    spawn: ({ cwd }) => {
-      pluginRuns.push(cwd);
-      return answeringCli(pluginList);
-    },
-    logger: depsStub().logger,
-    lookAfterMs: [1, 1, 1],
-  });
+  handover = newHandover();
 });
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((session) => session.close()));
   await hub.close();
   claude.remove();
 });
+
+function newHandover(platform = process.platform): ClaudeMcpHandover {
+  return new ClaudeMcpHandover({
+    hub,
+    spawn: ({ command, cwd }) => {
+      if (command.endsWith("reg.exe")) return answeringCli("", registryCode, registryHangs);
+      pluginRuns.push(cwd);
+      return answeringCli(pluginList);
+    },
+    logger: depsStub().logger,
+    platform,
+    lookAfterMs: [1, 1, 1],
+    answerLimitMs: 50,
+  });
+}
 
 const NOTES = { command: "notes", args: ["serve"], env: { TOKEN: "${NOTES_TOKEN}", PLAIN: "p" } };
 
@@ -302,6 +314,21 @@ describe("handing the owner's MCP servers over", () => {
     await vi.waitUntil(() => refused.ended);
     expect(JSON.stringify(refused.messages)).toContain("changed. Start a new session");
     expect(server.started).toHaveLength(0);
+  });
+
+  it("leaves all servers to Claude Code when an organisation keeps rules in the registry", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    handover = newHandover("win32");
+    expect((await open()).entries).toEqual({});
+
+    registryCode = 0;
+    handover = newHandover("win32");
+    await expect(open()).rejects.toThrow("nothing was handed over");
+
+    // A query that had to be ended says nothing, whatever it ended with.
+    [registryCode, registryHangs] = [1, true];
+    handover = newHandover("win32");
+    await expect(open()).rejects.toThrow("nothing was handed over");
   });
 
   it("does nothing when it is off, or where a proxy stands between", async () => {

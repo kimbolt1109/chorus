@@ -10,6 +10,7 @@ describe("windowsProgram", () => {
   it("names every helper program by its full System32 path", () => {
     expect(windowsProgram("cmd")).toBe("C:\\Windows\\System32\\cmd.exe");
     expect(windowsProgram("netstat")).toBe("C:\\Windows\\System32\\netstat.exe");
+    expect(windowsProgram("reg")).toBe("C:\\Windows\\System32\\reg.exe");
     expect(windowsProgram("taskkill")).toBe("C:\\Windows\\System32\\taskkill.exe");
     expect(windowsProgram("where")).toBe("C:\\Windows\\System32\\where.exe");
     expect(windowsProgram("powershell")).toBe(
@@ -32,7 +33,7 @@ describe("windowsProgram", () => {
 
   it.runIf(process.platform === "win32")("finds each of them on this computer", () => {
     setWindowsDirectory(process.env.SystemRoot);
-    const names = ["cmd", "netstat", "powershell", "taskkill", "where"] as const;
+    const names = ["cmd", "netstat", "powershell", "reg", "taskkill", "where"] as const;
     expect(names.filter((name) => !existsSync(windowsProgram(name)))).toEqual([]);
   });
 });
