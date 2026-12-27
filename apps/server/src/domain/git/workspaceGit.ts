@@ -73,6 +73,11 @@ export interface WorkspaceGit {
    * name. False when either is not there.
    */
   isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /**
+   * Those of `commits`, each a commit or branch, that are `of` itself or one of its ancestors, at the
+   * cost of one question for all of them. One that is not there is left out.
+   */
+  commitsIn(cwd: string, commits: readonly string[], of: string): Promise<string[]>;
   /** Paths that differ from HEAD, untracked ones included; what snapshot() leaves out is not listed. */
   uncommittedPaths(cwd: string): Promise<string[]>;
   /**

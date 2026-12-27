@@ -263,6 +263,20 @@ describe("isAncestor", () => {
   });
 });
 
+describe("commitsIn", () => {
+  it("names those of the commits and branches that are in another, and none that is not there", async () => {
+    const repo = divergedRepo();
+    const base = repo.git("rev-parse", "main~1");
+    const gone = "0123456789012345678901234567890123456789";
+    const asked = ["main", "feature", base, "no-such-branch", gone, "feature~1"];
+
+    expect(await git.commitsIn(repo.dir, asked, "HEAD")).toEqual(["main", base, "feature~1"]);
+    expect(await git.commitsIn(repo.dir, asked, "feature")).toEqual(["feature", base, "feature~1"]);
+    expect(await git.commitsIn(repo.dir, asked, "no-such-branch")).toEqual([]);
+    expect(await git.commitsIn(repo.dir, [], "HEAD")).toEqual([]);
+  });
+});
+
 describe("uncommittedPaths", () => {
   it("lists edited, staged, deleted, renamed and new files, and nothing for a clean tree", async () => {
     const repo = createRepo();

@@ -1,4 +1,4 @@
-import { filesOfTask, type MergedTask, type TeamTask, type WorkerPromptInput } from "@chorus/core";
+import { filesOfTask, type TeamTask, type WorkerPromptInput } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
@@ -9,7 +9,7 @@ export type MergedWork = Pick<WorkerPromptInput, "dependencies" | "alsoMerged">;
  * for each other task that is merged there. Without a folder only the dependencies are named.
  */
 export async function mergedWorkFor(
-  git: Pick<WorkspaceGit, "isAncestor">,
+  git: Pick<WorkspaceGit, "commitsIn">,
   tasks: readonly TeamTask[],
   task: TeamTask,
   cwd: string | null,
@@ -26,19 +26,21 @@ export async function mergedWorkFor(
   });
 
   if (cwd === null) return { dependencies };
-  const alsoMerged: MergedTask[] = [];
   const others = tasks
     .filter(({ id, status, planned }) => {
       return status === "merged" && id !== task.id && !dependsOn.includes(planned.id);
     })
-    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-  for (const other of others) {
-    const files = filesOfTask(other);
-    const commit = other.reviewedCommit ?? other.branch;
-    if (files.total === 0 || commit === null) continue;
-    // The folder can be older than the merge: a retry goes on in the one it had.
-    if (!(await git.isAncestor(cwd, commit, "HEAD"))) continue;
-    alsoMerged.push({ id: other.planned.id, title: other.planned.title, files });
-  }
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+    .flatMap((other) => {
+      const files = filesOfTask(other);
+      const commit = other.reviewedCommit ?? other.branch;
+      if (files.total === 0 || commit === null) return [];
+      return [{ commit, merged: { id: other.planned.id, title: other.planned.title, files } }];
+    });
+  if (others.length === 0) return { dependencies, alsoMerged: [] };
+  // The folder can be older than the merge: a retry goes on in the one it had.
+  const commits = others.map(({ commit }) => commit);
+  const there = new Set(await git.commitsIn(cwd, commits, "HEAD"));
+  const alsoMerged = others.filter(({ commit }) => there.has(commit)).map(({ merged }) => merged);
   return { dependencies, alsoMerged };
 }

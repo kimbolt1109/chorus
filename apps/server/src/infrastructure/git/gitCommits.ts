@@ -104,6 +104,32 @@ export async function isAncestor(
   return (await git.run(args, { cwd, okCodes: [0, 1] })).code === 0;
 }
 
+export async function commitsIn(
+  git: ToolRunner,
+  cwd: string,
+  commits: readonly string[],
+  of: string,
+): Promise<string[]> {
+  if (commits.length === 0) return [];
+  // One line for each name, and something else than an id for one that is not there.
+  const names = [of, ...commits].map((name) => `${name}^{commit}\n`).join("");
+  const found = await git.run(["cat-file", "--batch-check=%(objectname)"], { cwd, input: names });
+  const [newest, ...ids] = found.stdout
+    .split(/\r?\n/)
+    .map((line) => (/^[0-9a-f]+$/.test(line) ? line : null));
+  if (newest == null) return [];
+  const asked = ids.flatMap((id) => (id === null ? [] : [`${id}\n`]));
+  // Lists all that is in one of them and not in `of`, so what is in `of` does not show up.
+  const input = `^${newest}\n${asked.join("")}`;
+  const outside = new Set(
+    (await git.run(["rev-list", "--stdin"], { cwd, input })).stdout.split(/\r?\n/),
+  );
+  return commits.filter((_, at) => {
+    const id = ids[at];
+    return id != null && !outside.has(id);
+  });
+}
+
 async function commitNamed(git: ToolRunner, cwd: string, spec: string): Promise<string | null> {
   for (const name of [`${CHECKPOINT_REF_PREFIX}${spec}`, spec]) {
     const result = await git.run(
