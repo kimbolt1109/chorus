@@ -155,6 +155,8 @@ export class CodexItems {
   private readonly items = new Map<string, TurnItem>();
   private readonly output = new Map<string, CommandOutput>();
   private todoId?: string;
+  private stopExpected = false;
+  private readonly watchers = new Set<() => void>();
 
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
@@ -164,6 +166,44 @@ export class CodexItems {
 
   get(id: string): TurnItem | undefined {
     return this.items.get(id);
+  }
+
+  /** The commands that Codex has not reported the end of. */
+  runningCommands(): string[] {
+    return [...this.items.keys()].filter((id) => this.isRunning(id));
+  }
+
+  isRunning(id: string): boolean {
+    const item = this.items.get(id);
+    return item?.type === "command" && (item.status === "running" || item.status === "pending");
+  }
+
+  commandOf(id: string): string {
+    const item = this.items.get(id);
+    return item?.type === "command" ? item.command : UNNAMED_COMMAND;
+  }
+
+  /** From now on a command that fails was stopped: Codex reports both in the same way. */
+  expectStop(): void {
+    this.stopExpected = true;
+  }
+
+  /** Resolves when none of these commands runs any more, or when the time is up. */
+  async untilEnded(ids: readonly string[], timeoutMs: number): Promise<void> {
+    if (!ids.some((id) => this.isRunning(id))) return;
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.watchers.delete(look);
+        resolve();
+      };
+      const look = (): void => {
+        if (!ids.some((id) => this.isRunning(id))) done();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      timer.unref();
+      this.watchers.add(look);
+    });
   }
 
   update(method: string, params: Record<string, unknown>): boolean {
@@ -190,7 +230,11 @@ export class CodexItems {
           this.cwd,
         );
         if (item === undefined) return false;
-        this.put(item);
+        this.put(
+          this.stopExpected && item.type === "command" && item.status === "failed"
+            ? { ...item, status: "interrupted", exitCode: undefined }
+            : item,
+        );
         return true;
       }
       case "item/agentMessage/delta":
@@ -260,6 +304,7 @@ export class CodexItems {
   private put(item: TurnItem): void {
     this.items.set(item.id, item);
     this.emit({ type: "item.updated", item });
+    for (const look of [...this.watchers]) look();
   }
 
   private textDelta(params: unknown, type: TextItem["type"]): boolean {

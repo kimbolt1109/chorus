@@ -39,6 +39,8 @@ export class CodexTurn {
   started = false;
   finalizing = false;
   interrupted?: Promise<void>;
+  /** Stop waits for the programs of this turn's commands to end. */
+  stopping = false;
   tokens?: TokenUsage;
   failure?: Failure;
   private buffered?: Array<(accepted: boolean) => void> = [];
@@ -47,7 +49,7 @@ export class CodexTurn {
   readonly accepted = new Promise<string | undefined>((resolve) => {
     this.resolveAccepted = resolve;
   });
-  private readonly items: CodexItems;
+  readonly items: CodexItems;
   private readonly lifeSigns: LifeSigns;
   private readonly requests = new Map<string, PendingRequest>();
   private readonly echoes = new Map<string, string>();
@@ -156,8 +158,12 @@ export class CodexTurn {
   settle(status: TerminalStatus): void {
     clearTimeout(this.interruptTimer);
     this.finalizing = true;
-    for (const [id, pending] of this.requests) this.cancelRequest(id, pending);
+    this.cancelRequests();
     this.items.settle(status);
+  }
+
+  cancelRequests(): void {
+    for (const [id, pending] of this.requests) this.cancelRequest(id, pending);
   }
 
   private cancelRequest(requestId: string, pending: PendingRequest): void {

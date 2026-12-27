@@ -20,13 +20,16 @@ import { CodexEvents, isTurnNotification, turnResult, type WireTurn } from "./co
 import { codexFailure } from "./codexFailure.js";
 import { codexCapabilities, modelSettings, permissionSettings, turnInput } from "./codexOptions.js";
 import { CodexProcess } from "./codexProcess.js";
+import { CodexTerminals, stillRunningNotice } from "./codexTerminals.js";
 import { CodexTurn, type TerminalStatus } from "./codexTurn.js";
 
 const INTERRUPT_TIMEOUT_MS = 10_000;
+const TERMINALS_TIMEOUT_MS = 5_000;
 
 export interface CodexTimeouts {
   requestTimeoutMs?: number;
   interruptCompletionTimeoutMs?: number;
+  commandEndTimeoutMs?: number;
 }
 
 export class CodexSession implements ProviderSession {
@@ -34,6 +37,7 @@ export class CodexSession implements ProviderSession {
   readonly events: AsyncIterable<AdapterEvent>;
   private readonly output: CodexEvents;
   private readonly appServer: CodexProcess;
+  private readonly terminals: CodexTerminals;
   private active?: CodexTurn;
   private model: Required<ModelSelection>;
   private mode: PermissionMode;
@@ -61,6 +65,16 @@ export class CodexSession implements ProviderSession {
         onRequest: (method, params, id) => this.output.request(method, params, id, this.active),
       },
     });
+    // Not a `runtimeRequest`: a Codex that knows no terminals must keep its session.
+    this.terminals = new CodexTerminals(
+      (method, params) =>
+        this.appServer.peer.request(
+          `thread/backgroundTerminals/${method}`,
+          { threadId: this.output.threadId, ...params },
+          { timeoutMs: TERMINALS_TIMEOUT_MS },
+        ),
+      timeouts.commandEndTimeoutMs,
+    );
     void this.appServer.disconnected.then((failure) => this.disconnect(failure));
   }
 
@@ -192,7 +206,7 @@ export class CodexSession implements ProviderSession {
       );
     } catch (error) {
       if (error instanceof JsonRpcError && /no active turn to interrupt/i.test(error.message)) {
-        if (!turn.finalizing) this.finish(turn, "interrupted", true);
+        void this.finishStopped(turn);
         return;
       }
       turn.interrupted = undefined;
@@ -201,11 +215,25 @@ export class CodexSession implements ProviderSession {
     if (this.active === turn && !turn.finalizing) {
       turn.waitForInterruptCompletion(
         this.timeouts.interruptCompletionTimeoutMs ?? INTERRUPT_TIMEOUT_MS,
-        () => {
-          if (!turn.finalizing) this.finish(turn, "interrupted", true);
-        },
+        () => void this.finishStopped(turn),
       );
     }
+  }
+
+  /**
+   * Codex goes on with a command whose turn was interrupted, so its program is ended here. The turn
+   * stays active until that is known: files may be restored as soon as it is over.
+   */
+  private async finishStopped(turn: CodexTurn, failure?: Failure): Promise<void> {
+    if (this.active !== turn || turn.finalizing || turn.stopping) return;
+    turn.stopping = true;
+    turn.interrupted ??= Promise.resolve();
+    turn.cancelRequests();
+    const left = await this.terminals.stop(turn.items);
+    if (this.active !== turn) return;
+    if (left.length > 0) turn.notice(stillRunningNotice(left));
+    if (failure === undefined) this.finish(turn, "interrupted", true);
+    else await this.finishFailed(turn, failure);
   }
 
   private requireThread(): string {
@@ -252,15 +280,12 @@ export class CodexSession implements ProviderSession {
         wire.error == null
           ? (turn.failure ?? codexFailure(undefined))
           : codexFailure(wire.error, this.output.quotaReset());
-      void this.finishFailed(turn, failure);
+      if (turn.interrupted === undefined) void this.finishFailed(turn, failure);
+      else void this.finishStopped(turn, failure);
     } else if (wire.status === "interrupted" || wire.status === "completed") {
-      this.finish(
-        turn,
-        wire.status === "interrupted" || turn.interrupted !== undefined
-          ? "interrupted"
-          : "completed",
-        true,
-      );
+      if (wire.status === "interrupted" || turn.interrupted !== undefined)
+        void this.finishStopped(turn);
+      else this.finish(turn, "completed", true);
     }
   }
 
