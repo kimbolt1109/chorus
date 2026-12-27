@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 
@@ -116,6 +117,37 @@ describe("letting a terminal on this computer join", () => {
     expect(existsSync(invitationPath())).toBe(false);
     expect(await models(key)).toBe(401);
     expect(await models(sessionToken)).toBe(200);
+  });
+
+  it("takes the key for uploads and previews too, under the same limits", async () => {
+    const page = createHttpServer((_request, response) => response.end("my page"));
+    page.listen(0, "127.0.0.1");
+    await once(page, "listening");
+    await setJoin(true);
+    const { id } = await owner.call("preview.open", {
+      url: `http://127.0.0.1:${(page.address() as AddressInfo).port}/`,
+    });
+    const authorization = `Bearer ${invitation()?.key ?? ""}`;
+    const statuses = async (headers: Record<string, string> = {}): Promise<number[]> => {
+      const upload = await fetch(`http://${address}/api/attachments`, {
+        method: "POST",
+        headers: { authorization, "content-type": "image/png", "x-filename": "a.png", ...headers },
+        body: "a picture",
+      });
+      const preview = await fetch(`http://${address}/api/preview/${id}/`, {
+        headers: { authorization, ...headers },
+      });
+      return [upload.status, preview.status];
+    };
+    try {
+      expect(await statuses()).toEqual([201, 200]);
+      expect(await statuses({ "x-forwarded-for": "203.0.113.9" })).toEqual([401, 401]);
+      await setJoin(false);
+      expect(await statuses()).toEqual([401, 401]);
+    } finally {
+      page.closeAllConnections();
+      page.close();
+    }
   });
 
   it("lets a terminal that joined act as the owner", async () => {
