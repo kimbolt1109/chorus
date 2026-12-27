@@ -5,7 +5,10 @@
 //
 //   node/node.exe                 the Node that runs this script, copied (Node 24 only)
 //   server/index.js               apps/server bundled by esbuild (everything but node-pty)
-//   server/native/                win-console-helper.exe, when the .NET compiler built it
+//   server/package.json           says index.js is an ES module; without it Node first tries to
+//                                 compile it as CommonJS, and warns
+//   server/native/                uriel-launcher.exe, which starts the agent CLIs, and
+//                                 win-console-helper.exe, when the .NET compiler built it
 //   web/                          apps/web/dist
 //   node_modules/node-pty/        package.json, lib/ (with shared/ and worker/), prebuilds/win32-x64
 //
@@ -14,7 +17,17 @@
 /* global fetch -- Node's */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  cp,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -28,7 +41,7 @@ const REQUIRED_NODE_MAJOR = 24;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const stageDir = join(root, "apps", "shell", "src-tauri", "resources");
 const webDist = join(root, "apps", "web", "dist");
-const helperBuilt = join(root, "apps", "server", "dist", "native", "win-console-helper.exe");
+const nativeBuilt = join(root, "apps", "server", "dist", "native");
 const serverRequire = createRequire(join(root, "apps", "server", "package.json"));
 const nodePtyDir = dirname(serverRequire.resolve("node-pty/package.json"));
 const nodePtyStage = join(stageDir, "node_modules", "node-pty");
@@ -43,6 +56,8 @@ const REQUIRE_BANNER =
 const REQUIRED_FILES = [
   ["node", "node.exe"],
   ["server", "index.js"],
+  ["server", "package.json"],
+  ["server", "native", "uriel-launcher.exe"],
   ["web", "index.html"],
   ["node_modules", "node-pty", "package.json"],
   ["node_modules", "node-pty", "lib", "index.js"],
@@ -81,7 +96,8 @@ await build({
   external: ["node-pty", "bufferutil", "utf-8-validate"],
   banner: { js: REQUIRE_BANNER },
 });
-await addConsoleHelper();
+await writeFile(join(stageDir, "server", "package.json"), '{ "type": "module" }\n');
+await addNativePrograms();
 
 step("Copying the web UI and node-pty");
 await cp(webDist, join(stageDir, "web"), { recursive: true });
@@ -155,17 +171,19 @@ async function copyNodeLicense() {
   );
 }
 
-/** Builds win-console-helper.exe (the universal terminal's keystroke injector) and stages it. */
-async function addConsoleHelper() {
+/** Builds and stages the launcher and the universal terminal's keystroke injector. */
+async function addNativePrograms() {
   execFileSync(process.execPath, [join(root, "scripts", "build-native.mjs")], { stdio: "inherit" });
-  if (!existsSync(helperBuilt)) {
+  await mkdir(join(stageDir, "server", "native"), { recursive: true });
+  for (const name of ["uriel-launcher.exe", "win-console-helper.exe"]) {
+    if (!existsSync(join(nativeBuilt, name))) continue;
+    await copyFile(join(nativeBuilt, name), join(stageDir, "server", "native", name));
+  }
+  if (!existsSync(join(stageDir, "server", "native", "win-console-helper.exe"))) {
     process.stdout.write(
       "  warning: win-console-helper.exe was not built (no .NET Framework compiler?); the universal terminal source will be unavailable.\n",
     );
-    return;
   }
-  await mkdir(join(stageDir, "server", "native"), { recursive: true });
-  await copyFile(helperBuilt, join(stageDir, "server", "native", "win-console-helper.exe"));
 }
 
 /** The environment the installed app must work in: system folders on PATH, and no Node. */
@@ -207,15 +225,25 @@ function verifyNodePty() {
   });
 }
 
-/** Runs the staged server on the staged Node the way the shell does, and talks to it. */
+/**
+ * Runs the staged server on the staged Node the way the shell does, and talks to it. It runs from a
+ * copy outside this repository, because Node looks upwards for a package.json and for modules: in
+ * the stage folder it would find the repository's, and on a user's PC perhaps one without a type.
+ */
 async function verifyServer(env) {
   const dataDir = await mkdtemp(join(tmpdir(), "uriel-stage-check-"));
-  const child = spawn(join(stageDir, "node", "node.exe"), [join(stageDir, "server", "index.js")], {
+  const compileCache = join(dataDir, "node-compile-cache");
+  const app = join(dataDir, "app");
+  await cp(join(stageDir, "server"), join(app, "server"), { recursive: true });
+  await symlink(join(stageDir, "node_modules"), join(app, "node_modules"), "junction");
+  await writeFile(join(app, "package.json"), "{}\n");
+  const child = spawn(join(stageDir, "node", "node.exe"), [join(app, "server", "index.js")], {
     env: {
       ...env,
       APP_PORT: "0",
       APP_HOST: "127.0.0.1",
       APP_DATA_DIR: dataDir,
+      NODE_COMPILE_CACHE: compileCache,
       APP_WEB_DIR: join(stageDir, "web"),
       APP_LOG_LEVEL: "warn",
       APP_SHELL_STDIO: "1",
@@ -240,7 +268,13 @@ async function verifyServer(env) {
     if (page.status !== 200 || !html.includes("<html")) {
       throw new Error(`The web UI did not load: GET / answered ${page.status}`);
     }
-    process.stdout.write(`  server on port ${port}: health ok, web UI served\n`);
+    if (stderr.includes("MODULE_TYPELESS_PACKAGE_JSON")) {
+      throw new Error("Node had to find out that server/index.js is an ES module.");
+    }
+    await waitForFiles(compileCache);
+    process.stdout.write(
+      `  server on port ${port}: health ok, web UI served, compiled code kept for the next start\n`,
+    );
     // Stopping is cleanup here, not part of what is checked: the server takes 7 to 12 s to stop
     // when idle, bundled or not (and the shell ends it after 8 s anyway), so do not wait for it.
     child.stdin.write('{"type":"chorus.shutdown"}\n');
@@ -285,6 +319,20 @@ function readyPort(child, exited) {
       }
     });
   });
+}
+
+/** The server keeps its compiled code a while after its start, so that a kill does not lose it. */
+async function waitForFiles(folder) {
+  const deadline = Date.now() + 20_000;
+  const hasFiles = async () =>
+    existsSync(folder) &&
+    (await readdir(folder, { recursive: true, withFileTypes: true })).some((entry) =>
+      entry.isFile(),
+    );
+  while (!(await hasFiles())) {
+    if (Date.now() > deadline) throw new Error(`The staged server wrote nothing to ${folder}.`);
+    await delay(250);
+  }
 }
 
 function delay(ms) {

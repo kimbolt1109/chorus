@@ -31,3 +31,6 @@ release/
 apps/shell/src-tauri/target/
 apps/shell/src-tauri/gen/
 apps/shell/src-tauri/resources/
+
+# Rust build output of the native launcher (scripts/build-native.mjs)
+apps/server/native/uriel-launcher/target/

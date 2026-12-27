@@ -313,7 +313,7 @@ export class UniversalTerminalAdapter
           : undefined;
       if (code === "ENOENT") {
         throw new Error(
-          `missing ${path.basename(this.helperPath)} — rebuild with \`npm run build\``,
+          `${path.basename(this.helperPath)} is missing. Run \`pnpm run build\` in the Uriel folder; it needs the .NET Framework compiler (csc.exe)`,
         );
       }
       const stderr =

@@ -241,4 +241,63 @@ describe("NodePtySpawner", () => {
       }),
     );
   });
+
+  /** The private part of node-pty's Windows terminal that the spawner relies on. */
+  function withAgent(pty: IPty, exitCode: number | undefined) {
+    const agent = {
+      exitCode,
+      disposed: 0,
+      _conoutSocketWorker: {
+        dispose() {
+          agent.disposed += 1;
+        },
+      },
+    };
+    return { agent, pty: Object.assign(pty, { _agent: agent }) };
+  }
+
+  function openWindowsShell(pty: IPty) {
+    const { logger, entries } = recordingLogger();
+    const handle = createNodePtySpawner({
+      env: {},
+      platform: "win32",
+      logger,
+      spawn: () => pty,
+    }).spawn({ cwd: "C:\\", cols: 80, rows: 24, shell: "cmd.exe" });
+    return { handle, warnings: () => entries.filter((entry) => entry.level === "warn") };
+  }
+
+  it("releases node-pty's reader thread when a Windows shell exits by itself", () => {
+    const fake = createFakeNodePty();
+    const { agent, pty } = withAgent(fake.pty, undefined);
+    const { warnings } = openWindowsShell(pty);
+    expect(agent.disposed).toBe(0);
+    for (const listener of fake.exitListeners) listener({ exitCode: 0 });
+    expect(agent.disposed).toBe(1);
+    expect(warnings()).toEqual([]);
+  });
+
+  it("does not stop processes by id once the Windows shell has exited", () => {
+    const fake = createFakeNodePty();
+    const { agent, pty } = withAgent(fake.pty, 0);
+    openWindowsShell(pty).handle.kill();
+    expect(fake.kills).toBe(0);
+    expect(agent.disposed).toBe(1);
+  });
+
+  it("still kills a running Windows shell", () => {
+    const fake = createFakeNodePty();
+    openWindowsShell(withAgent(fake.pty, undefined).pty).handle.kill();
+    expect(fake.kills).toBe(1);
+  });
+
+  it("says so, and keeps working, when node-pty no longer looks as expected", () => {
+    const fake = createFakeNodePty();
+    const { handle, warnings } = openWindowsShell(
+      Object.assign(fake.pty, { _agent: { exitCode: undefined } }),
+    );
+    expect(warnings()).toHaveLength(1);
+    handle.kill();
+    expect(fake.kills).toBe(1);
+  });
 });

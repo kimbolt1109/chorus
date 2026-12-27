@@ -4,14 +4,15 @@
 // WorkingSetSize is what is currently resident. A pid that is not running exits 1.
 import { execFileSync } from "node:child_process";
 
+import { descendantsOf, STARTED_MS_PROPERTY } from "../apps/server/tests/support/processTree.mjs";
+
 const pid = Number(process.argv[2]);
 if (!Number.isInteger(pid) || pid <= 0) {
   console.error("Usage: node scripts/measure-process-tree.mjs <pid>");
   process.exit(1);
 }
 
-const script =
-  "@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,PrivatePageCount,WorkingSetSize) | ConvertTo-Json -Compress";
+const script = `@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,PrivatePageCount,WorkingSetSize,${STARTED_MS_PROPERTY}) | ConvertTo-Json -Compress`;
 let raw;
 try {
   raw = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], {
@@ -24,28 +25,12 @@ try {
 }
 
 const rows = JSON.parse(raw);
-const byId = new Map(rows.map((row) => [row.ProcessId, row]));
-if (!byId.has(pid)) {
+const root = rows.find((row) => row.ProcessId === pid);
+if (root === undefined) {
   console.error(`No process with pid ${pid} is running.`);
   process.exit(1);
 }
-
-const childrenByParent = new Map();
-for (const row of rows) {
-  const siblings = childrenByParent.get(row.ParentProcessId) ?? [];
-  siblings.push(row.ProcessId);
-  childrenByParent.set(row.ParentProcessId, siblings);
-}
-
-const tree = [];
-const queue = [pid];
-while (queue.length > 0) {
-  const current = queue.shift();
-  const row = byId.get(current);
-  if (row === undefined) continue;
-  tree.push(row);
-  queue.push(...(childrenByParent.get(current) ?? []));
-}
+const tree = [root, ...descendantsOf(rows, pid)];
 
 const MB = 1024 * 1024;
 const byName = {};

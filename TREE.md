@@ -15,6 +15,7 @@ chorus/
 │   │   ├── src/domain/     Projects, threads, teams, Git ports, auth, and streams
 │   │   ├── src/infrastructure/
 │   │   │                   CLI adapters, process supervision, Git, SQLite, and PTY
+│   │   ├── native/         Windows helpers: the CLI launcher (Rust) and the console helper (C#)
 │   │   └── tests/          Integration, architecture, and provider smoke checks
 │   ├── web/
 │   │   ├── src/features/   Shell, thread composer, team gates, settings, and panels

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
+import { flushCompileCache } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,12 @@ import {
   RemoteListenerManager,
 } from "@/api/remoteListener.js";
 import { createRpcRouter, type RpcRouter } from "@/api/rpcRouter.js";
-import { ignoreProgramsInWorkingFolder, loadConfig, type Config } from "@/config.js";
+import {
+  forgetCompileCacheFolder,
+  ignoreProgramsInWorkingFolder,
+  loadConfig,
+  type Config,
+} from "@/config.js";
 import { AttachmentUses } from "@/domain/attachments/attachmentUses.js";
 import { AuthService } from "@/domain/auth/authService.js";
 import { ScheduleService } from "@/domain/automation/scheduleService.js";
@@ -87,7 +93,7 @@ import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCounc
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { UnreadableRows } from "@/infrastructure/persistence/unreadableRows.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
-import { spawnCli } from "@/infrastructure/process/cliProcess.js";
+import { spawnCli, type SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { systemMemory } from "@/infrastructure/process/systemMemory.js";
 import { setWindowsDirectory } from "@/infrastructure/process/windowsPrograms.js";
@@ -157,6 +163,8 @@ export interface ChorusApp {
   /** Stops background work, shuts every service down and closes the HTTP server. */
   close(): Promise<void>;
 }
+
+const COMPILE_CACHE_FLUSH_MS = 5_000;
 
 const QUOTA_POLL_INTERVAL_MS: Record<PerformanceProfile, number> = {
   performance: 30_000,
@@ -293,7 +301,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
 
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
-  const checkRunner = createCheckCommandRunner({ env: config.env });
+  const checkRunner = createCheckCommandRunner({
+    env: config.env,
+    launcherPath: nativeProgram("uriel-launcher.exe"),
+  });
   const orchestration = new OrchestrationService({ store, providers });
   const teams = new TeamService({
     store,
@@ -705,7 +716,7 @@ function createTerminalConsoles(
   const unavailable = new Set<"orca" | "universal">();
   return new CompositeTerminalAdapter(
     new OrcaTerminalAdapter(resolveOrcaCliPath(env)),
-    new UniversalTerminalAdapter({ helperPath: nativeHelperPath() }),
+    new UniversalTerminalAdapter({ helperPath: nativeProgram("win-console-helper.exe") }),
     {
       onError: (source, error) => {
         if (unavailable.has(source)) return;
@@ -719,11 +730,11 @@ function createTerminalConsoles(
   );
 }
 
-/** `scripts/build-native.mjs` puts the helper in `apps/server/dist/native`, beside the bundle. */
-function nativeHelperPath(): string {
+/** `scripts/build-native.mjs` puts these in `apps/server/dist/native`, beside the bundle. */
+function nativeProgram(name: "win-console-helper.exe" | "uriel-launcher.exe"): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const distDir = basename(here) === "src" ? join(here, "..", "dist") : here;
-  return join(distDir, "native", "win-console-helper.exe");
+  return join(distDir, "native", name);
 }
 
 function createAdapterDepsFactory(
@@ -733,13 +744,14 @@ function createAdapterDepsFactory(
   override?: AdapterFactory,
 ): AdapterFactory {
   if (override !== undefined) return override;
+  const launcherPath = nativeProgram("uriel-launcher.exe");
   return (profile) => {
     const deps = {
       env,
       dataDir,
       clock: () => new Date().toISOString(),
       newId: () => randomUUID(),
-      spawn: spawnCli,
+      spawn: (options: SpawnCliOptions) => spawnCli(options, launcherPath),
       logger,
     };
     switch (profile.kind) {
@@ -789,6 +801,7 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
 if (isMainEntrypoint(process.argv[1], import.meta.url)) {
   ignoreProgramsInWorkingFolder();
   const config = loadConfig();
+  forgetCompileCacheFolder();
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");
   let exiting = false;
@@ -829,6 +842,9 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     const port = bound?.port ?? config.port;
     const host = bound?.host ?? config.host;
     logger.info("listening", { host, port });
+    // Node writes its compile cache only when the process ends by itself, and the desktop shell
+    // may end a slow shutdown. Without a cache folder this does nothing.
+    setTimeout(flushCompileCache, COMPILE_CACHE_FLUSH_MS).unref();
     shell?.send({ type: "chorus.ready", port });
     if (shell !== null) {
       app.attachShell({ shell, isWindowFocused: () => shellState.windowFocused });

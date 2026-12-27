@@ -1,6 +1,15 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -8,12 +17,15 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { RpcSocket } from "@tests/support/rpcSocket.js";
+
 vi.setConfig({ testTimeout: 60_000 });
 
 type ServerChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
 interface RunningServer {
   child: ServerChild;
+  dataDir: string;
   token: string;
   stdoutLines: string[];
   exit: Promise<number | null>;
@@ -27,9 +39,11 @@ const EXIT_TIMEOUT_MS = 10_000;
 const children: ServerChild[] = [];
 const dataDirs: string[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const child of children.splice(0)) {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    child.kill();
+    await once(child, "exit");
   }
   for (const dir of dataDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -40,8 +54,13 @@ afterEach(() => {
 // server does not start probing (and later wait on) real Claude or Codex installs while shutting down.
 const TOOL_LOCATION_VARIABLES = new Set(["PATH", "APPDATA", "LOCALAPPDATA"]);
 
-/** Starts the source entry point in a fresh Node process, the way `pnpm dev` does (tsx). */
-function startServer(): RunningServer {
+/**
+ * Starts the source entry point in a fresh Node process, the way `pnpm dev` does (tsx). `prepare`
+ * may put tools into the empty folder and return more variables.
+ */
+function startServer(
+  prepare: (dataDir: string, toolsDir: string) => NodeJS.ProcessEnv = () => ({}),
+): RunningServer {
   const dataDir = mkdtempSync(join(tmpdir(), "chorus-shell-stdio-"));
   dataDirs.push(dataDir);
   const noTools = join(dataDir, "no-tools");
@@ -62,6 +81,7 @@ function startServer(): RunningServer {
     APP_SESSION_TOKEN: token,
     APP_DATA_DIR: dataDir,
     APP_LOG_LEVEL: "error",
+    ...prepare(dataDir, noTools),
   });
 
   const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
@@ -116,7 +136,7 @@ function startServer(): RunningServer {
   // A failed start is reported by the test that awaits `ready`; keep it from also being unhandled.
   ready.catch(() => undefined);
 
-  return { child, token, stdoutLines, exit, ready };
+  return { child, dataDir, token, stdoutLines, exit, ready };
 }
 
 function readyPort(line: string): number | null {
@@ -183,4 +203,40 @@ describe("shell link over stdin and stdout", () => {
 
     expect(await exitWithin(server, EXIT_TIMEOUT_MS)).toBe(0);
   });
+});
+
+describe("the folder for compiled code", () => {
+  it.runIf(process.platform === "win32")(
+    "is filled while the server runs, and unknown to the commands the server runs",
+    async () => {
+      const server = startServer((dataDir, toolsDir) => {
+        writeFileSync(
+          join(toolsDir, "claude.cmd"),
+          '@echo [%NODE_COMPILE_CACHE%] > "%~dp0seen-by-%~1.txt"\r\n',
+        );
+        return {
+          NODE_COMPILE_CACHE: join(dataDir, "compiled"),
+          PATH: `${toolsDir};${join(process.env.SystemRoot ?? "C:\\Windows", "System32")}`,
+          USERPROFILE: toolsDir,
+        };
+      });
+      const port = await server.ready;
+      const rpc = new RpcSocket(`ws://127.0.0.1:${port}/ws?token=${server.token}`);
+      await rpc.ready();
+      await rpc.call("backends.list", {});
+      rpc.close();
+      const seen = readFileSync(join(server.dataDir, "no-tools", "seen-by-auth.txt"), "utf8");
+      expect(seen.trim()).toBe("[]");
+
+      const compiled = join(server.dataDir, "compiled");
+      const files = () => (existsSync(compiled) ? readdirSync(compiled, { recursive: true }) : []);
+      await vi.waitFor(() => expect(files().length).toBeGreaterThan(1), {
+        timeout: 20_000,
+        interval: 250,
+      });
+      expect(server.child.exitCode).toBeNull();
+      server.child.stdin.end();
+      expect(await exitWithin(server, EXIT_TIMEOUT_MS)).toBe(0);
+    },
+  );
 });

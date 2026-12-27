@@ -1,4 +1,4 @@
-# ADR 039: A failed team run can be resumed
+# ADR 040: A failed team run can be resumed
 
 Date: 2026-12-27
 Status: accepted
