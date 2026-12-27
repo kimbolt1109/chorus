@@ -1,4 +1,4 @@
-import type { OpenAiChatResponse } from "@chorus/core";
+import { describeNoAnswer, requestLimitMs, type OpenAiChatResponse } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -107,11 +107,11 @@ describe("createUrielClient WebSocket RPC and subscriptions", () => {
       };
       client.request("git.commit", { projectId: "p1" }).catch(note("commit"));
       client.request("threads.interrupt", { threadId: "t1" }).catch(note("stop"));
-      const hint = "Uriel may still be working on this, so check before you try again.";
-      await vi.advanceTimersByTimeAsync(175_000);
-      expect(outcomes).toEqual([`stop, timeout: No answer after 30 seconds. ${hint}`]);
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(outcomes.at(-1)).toBe(`commit, timeout: No answer after 3 minutes. ${hint}`);
+      const limitMs = requestLimitMs("git.commit");
+      await vi.advanceTimersByTimeAsync(limitMs - 1_000);
+      expect(outcomes).toEqual(["stop, timeout: " + describeNoAnswer(30_000)]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(outcomes.at(-1)).toBe("commit, timeout: " + describeNoAnswer(limitMs));
       client.close();
     } finally {
       vi.useRealTimers();

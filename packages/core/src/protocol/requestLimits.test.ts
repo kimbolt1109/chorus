@@ -5,7 +5,8 @@ import { describeNoAnswer, requestLimitMs } from "./requestLimits.js";
 it("waits longer for what runs git hooks or talks to a remote than for anything else", () => {
   expect(requestLimitMs("threads.interrupt")).toBe(30_000);
   expect(requestLimitMs("toString")).toBe(30_000);
-  for (const method of ["git.commit", "git.push", "git.mergePullRequest", "teams.finish"]) {
+  const slow = ["git.commit", "git.push", "git.mergePullRequest", "teams.finish", "teams.skipTask"];
+  for (const method of slow) {
     expect(requestLimitMs(method), method).toBeGreaterThan(30_000);
   }
 });

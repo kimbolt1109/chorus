@@ -11,7 +11,8 @@ const DEFAULT_LIMIT_MS = 30 * SECOND_MS;
  * that closes ends the wait at once.
  */
 const SLOW_LIMITS_MS: ReadonlyMap<string, number> = new Map<RpcMethod, number>([
-  ["git.commit", 3 * MINUTE_MS],
+  // Reads the changes, stages them and runs the hooks, each with a limit of its own.
+  ["git.commit", 11 * MINUTE_MS],
   ["git.push", 4 * MINUTE_MS],
   ["git.openPullRequest", 3 * MINUTE_MS],
   ["git.listPullRequests", 2 * MINUTE_MS],
@@ -25,7 +26,9 @@ const SLOW_LIMITS_MS: ReadonlyMap<string, number> = new Map<RpcMethod, number>([
   ["threads.recoverWorktree", 3 * MINUTE_MS],
   ["teams.finish", 6 * MINUTE_MS],
   ["teams.cancel", 3 * MINUTE_MS],
+  ["teams.assign", 3 * MINUTE_MS],
   ["teams.retryTask", 3 * MINUTE_MS],
+  ["teams.skipTask", 3 * MINUTE_MS],
   ["teams.resume", 3 * MINUTE_MS],
 ]);
 
