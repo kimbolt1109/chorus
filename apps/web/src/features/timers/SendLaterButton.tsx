@@ -32,7 +32,7 @@ export function SendLaterButton({
   disabled?: boolean;
   /** Which side of the button the popover opens on. */
   placement?: "above" | "below";
-  /** Called once the timer is set, so the composer can clear its draft. */
+  /** Called once the timer is set, so the composer can clear its draft and take the focus. */
   onScheduled?(timer: Timer): void;
 }) {
   const { client } = useRpc();
@@ -91,8 +91,8 @@ export function SendLaterButton({
         message: `Sends ${whenPhrase(values, now) ?? "later"} to this thread.`,
       });
       setOpen(false);
-      onScheduled?.(timer);
       button.current?.focus();
+      onScheduled?.(timer);
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Could not schedule the message.");
     } finally {

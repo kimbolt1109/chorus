@@ -317,6 +317,19 @@ describe("Composer", () => {
     expect(later.disabled).toBe(false);
   });
 
+  it("puts the focus back into the box once a message is scheduled", async () => {
+    const rig = mount();
+    await type("run the nightly checks");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    expect(rig.requests("timers.create")).toHaveLength(1);
+    await act(async () => rig.respondLast({}));
+
+    expect(document.activeElement).toBe(message());
+    await userEvent.keyboard("yes, and then");
+    expect(message().value).toBe("yes, and then");
+  });
+
   it("keeps a new line on Shift+Enter without sending", async () => {
     const rig = mount();
     await type("line one");

@@ -49,6 +49,10 @@ describe("SendLaterButton", () => {
 
   it("schedules the composer's text to this thread after a delay", async () => {
     const { user, create, socket, onScheduled } = await mount({ text: "keep going" });
+    let focusedWhenTold: Element | null = null;
+    onScheduled.mockImplementation(() => {
+      focusedWhenTold = document.activeElement;
+    });
     await user.click(screen.getByRole("button", { name: "Send later" }));
     const delay = screen.getByLabelText("Delay");
     await user.clear(delay);
@@ -66,6 +70,7 @@ describe("SendLaterButton", () => {
       socket().receive({ t: "res", id: request?.id ?? 0, ok: true, result: created });
     });
     expect(onScheduled).toHaveBeenCalledWith(created);
+    expect(focusedWhenTold).toBe(screen.getByRole("button", { name: "Send later" }));
     expect(screen.queryByRole("dialog", { name: "Send later" })).toBeNull();
   });
 
