@@ -2,13 +2,27 @@ import { describe, expect, it } from "vitest";
 
 import type { Failure } from "../provider/turnItems.js";
 import type { ProviderEntry } from "../sync/streams.js";
-import { CAPABILITIES, profile, teamTask } from "../team/team.fixtures.js";
+import { nextTeamActions } from "../team/scheduler.js";
+import {
+  CAPABILITIES,
+  CLAUDE,
+  CODEX,
+  OPUS,
+  profile,
+  routingTable,
+  schedulerInput,
+  SOL,
+  teamTask,
+  usage,
+} from "../team/team.fixtures.js";
 import { GROUP, planInput } from "./experiment.fixtures.js";
 import { ExperimentPlanSchema, orderPairs } from "./experimentPlan.js";
 import {
   finishedOutcomes,
+  isOutOfQuota,
   isTeamStuck,
   nextPair,
+  outsideEnding,
   outsideError,
   quotaStops,
   readRunLog,
@@ -24,6 +38,7 @@ const side = (overrides: Partial<SideRecord> = {}): SideRecord => ({
   ended: "delivered",
   detail: null,
   outsideError: null,
+  quotaSpent: false,
   solved: true,
   followUp: false,
   heldForOwner: [],
@@ -112,6 +127,57 @@ describe("a provider, quota or network error", () => {
       expect(outsideError(failure(outside))).toBe("it broke");
     }
     expect(outsideError(null)).toBeNull();
+  });
+});
+
+describe("the outside error a side ended with", () => {
+  it("is the first one of its threads, and none when every failure is the agents' own", () => {
+    expect(outsideEnding([null, failure("unknown"), failure("transport_error")])).toEqual({
+      outsideError: "it broke",
+      quotaSpent: false,
+    });
+    expect(outsideEnding([null, failure("validation_error")])).toEqual({
+      outsideError: null,
+      quotaSpent: false,
+    });
+  });
+
+  it("is the used-up quota when there is one, with the time it comes back", () => {
+    const limit = { ...failure("usage_limit"), message: "limit", resetsAt: "2026-12-27T15:00:00Z" };
+    expect(outsideEnding([failure("provider_error"), limit])).toEqual({
+      outsideError: "limit (resets at 2026-12-27T15:00:00Z)",
+      quotaSpent: true,
+    });
+    const said = { ...limit, message: "limit until 2026-12-27T15:00:00Z" };
+    expect(outsideEnding([said]).outsideError).toBe(said.message);
+  });
+});
+
+describe("a team task that no account has quota for", () => {
+  const quota = { [CLAUDE]: usage(CLAUDE, 90), [CODEX]: usage(CODEX, 95) };
+  const options = {
+    routing: routingTable({ medium: [SOL, OPUS], reviewers: [SOL], judges: [OPUS, SOL] }),
+  };
+  const stage = { title: "S", brief: "b", kind: "implement", difficulty: "medium" } as const;
+  const stages = ["first", "second"].map((id) => ({ ...stage, id }));
+
+  it.each([
+    teamTask("a", "ready"),
+    teamTask("a", "ready", { planned: { topology: "pipeline", stages } }),
+    teamTask("a", "awaiting_review", { assignee: OPUS }),
+    teamTask("a", "awaiting_judge"),
+  ])("is known by the scheduler's reason, for each kind of agent (%#)", (waiting) => {
+    const [action] = nextTeamActions(schedulerInput([waiting], { options, routing: { quota } }));
+    const reason = action?.type === "mark_task" ? (action.reason ?? null) : null;
+    expect(reason).toContain("quota");
+    expect(isOutOfQuota(teamTask("a", "escalated", { escalation: reason }))).toBe(true);
+  });
+
+  it("is known by the server's reason as well, and not by an agent's words about quota", () => {
+    const escalated = (escalation: string) => teamTask("a", "escalated", { escalation });
+    expect(isOutOfQuota(escalated("No provider with available quota for hard tasks"))).toBe(true);
+    expect(isOutOfQuota(escalated("Review did not pass: the quota page is empty"))).toBe(false);
+    expect(isOutOfQuota(teamTask("a", "ready"))).toBe(false);
   });
 });
 

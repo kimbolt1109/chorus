@@ -15,6 +15,7 @@ const RUN_ENDS = new Set(["completed", "failed", "interrupted"]);
 const THREAD_BUSY = new Set(["starting", "running"]);
 const ITEM_BUSY = new Set(["pending", "running"]);
 const CLOSED_TASKS = new Set(["merged", "skipped"]);
+const NO_ERROR = { outsideError: null, quotaSpent: false };
 /** Team agents are told the same; the check can only count work that somebody finished. */
 const ALONE =
   "Nobody can answer questions while you work: decide for yourself and finish the work.";
@@ -80,14 +81,20 @@ async function workInUriel(run, side, task, { uriel, copy }) {
     patch: { defaultMode: "full", checkCommand: task.projectCheck },
   });
   const threads = new Map();
+  const accounts = new Map();
   const stopFollowing = uriel.follow({ kind: "shell" }, (frame) => {
-    const seen = frame.t === "snap" ? frame.data.threads : [frame.event?.thread ?? []].flat();
-    for (const thread of seen) threads.set(thread.id, thread);
+    const isAll = frame.t === "snap";
+    for (const thread of isAll ? frame.data.threads : [frame.event?.thread ?? []].flat()) {
+      threads.set(thread.id, thread);
+    }
+    for (const entry of isAll ? frame.data.providers : [frame.event?.entry ?? []].flat()) {
+      accounts.set(entry.profile.id, entry);
+    }
   });
 
   const startedAt = Date.now();
   const deadline = startedAt + plan.minutesPerSide * 60_000;
-  const context = { run, task, uriel, copy, project, threads, deadline, signal };
+  const context = { run, task, uriel, copy, project, threads, accounts, deadline, signal };
   const ending = side === "team" ? await workAsTeam(context) : await workAlone(context);
   const minutes = (Date.now() - startedAt) / 60_000;
 
@@ -122,12 +129,13 @@ export async function prepareAccounts(uriel, plan) {
 }
 
 async function workAsTeam(context) {
-  const { run, task, uriel, copy, project, threads } = context;
+  const { run, task, uriel, copy, project, threads, accounts } = context;
+  const { group } = run.plan;
   const created = await uriel.rpc("teams.create", {
     projectId: project.id,
     goal: run.goalOf(task),
     options: {
-      ...core.compileGroup(run.plan.group),
+      ...core.compileGroup(group),
       requirePlanApproval: false,
       requireFinalApproval: false,
       checkCommand: task.projectCheck,
@@ -155,15 +163,22 @@ async function workAsTeam(context) {
   }
   const open = [...tasks.values()].filter(({ status }) => !CLOSED_TASKS.has(status));
   const openIds = new Set(open.map((item) => item.planned.id));
-  const outside = [...threads.values()]
+  // The run's own failure does not tell: Uriel files a broken plan under the provider as well.
+  const failures = [...threads.values()]
     .filter(({ team: seat }) => seat !== null && (seat.taskId === null || openIds.has(seat.taskId)))
-    .map((thread) => core.outsideError(thread.lastError));
-  const escalations = open.flatMap((item) => item.escalation ?? []);
+    .map((thread) => thread.lastError);
+  const detail =
+    team.failure?.message ?? (open.flatMap((item) => item.escalation ?? []).join("\n") || null);
+  const outside = open.some(core.isOutOfQuota)
+    ? {
+        outsideError: core.quotaStops(group, [...accounts.values()]).join("; ") || detail,
+        quotaSpent: true,
+      }
+    : core.outsideEnding(failures);
   return {
     ended: reason === "ended" ? "failed" : reason === "stuck" ? "escalated" : "time_limit",
-    detail: team.failure?.message ?? (escalations.join("\n") || null),
-    outsideError:
-      core.outsideError(team.failure) ?? outside.find((error) => error !== null) ?? null,
+    detail,
+    ...outside,
     heldForOwner,
     tree: null,
   };
@@ -217,7 +232,7 @@ async function workAlone(context) {
 /** An agent can also break the project's Git data; then there is nothing to grade. */
 function delivered(readTree, more) {
   try {
-    return { ended: "delivered", detail: null, outsideError: null, tree: readTree(), ...more };
+    return { ended: "delivered", detail: null, ...NO_ERROR, tree: readTree(), ...more };
   } catch (error) {
     return failed(`The work could not be read: ${error.message}`, more);
   }
@@ -254,17 +269,17 @@ async function waitForTurn(context, threadId, turns) {
   });
   if (reason !== "ended") await context.uriel.rpc("threads.interrupt", { threadId });
   if (reason === "asked") return failed("It asked a question.", { ended: "asked_for_help" });
-  const outside = core.outsideError(thread?.lastError ?? null);
+  const outside = core.outsideEnding([thread?.lastError ?? null]);
   if (reason === "time") {
-    return failed("It ran out of time.", { ended: "time_limit", outsideError: outside });
+    return failed("It ran out of time.", { ended: "time_limit", ...outside });
   }
   const last = [...runs.values()].sort((a, b) => b.ordinal - a.ordinal)[0];
   if (last.status === "completed") return null;
-  return failed(last.failure?.message ?? `The turn was ${last.status}.`, { outsideError: outside });
+  return failed(last.failure?.message ?? `The turn was ${last.status}.`, outside);
 }
 
 function failed(detail, more = {}) {
-  return { ended: "failed", detail, outsideError: null, tree: null, ...more };
+  return { ended: "failed", detail, ...NO_ERROR, tree: null, ...more };
 }
 
 /**

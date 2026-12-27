@@ -22,6 +22,8 @@ export const SideRecordSchema = z.object({
   detail: z.string().nullable(),
   /** The provider, quota or network error that ended it; null when it ended by itself. */
   outsideError: z.string().nullable(),
+  /** `outsideError` is a used-up quota, so trying again at once is of no use. */
+  quotaSpent: z.boolean().default(false),
   /** The hidden check passed on what was delivered. The audit is applied on top of it. */
   solved: z.boolean(),
   /** One agent was told once that the project check failed. */
@@ -136,6 +138,27 @@ const OUTSIDE_CLASSES: ReadonlySet<Failure["class"]> = new Set([
 /** The message of a failure that is no fault of the agent's; null for any other. */
 export function outsideError(failure: Failure | null): string | null {
   return failure !== null && OUTSIDE_CLASSES.has(failure.class) ? failure.message : null;
+}
+
+/** The outside error among the last failures of a side's threads; a used-up quota goes first. */
+export function outsideEnding(
+  failures: readonly (Failure | null)[],
+): Pick<SideRecord, "outsideError" | "quotaSpent"> {
+  const outside = failures.filter((failure) => outsideError(failure) !== null);
+  const limit = outside.find((failure) => failure?.class === "usage_limit");
+  const { message, resetsAt } = limit ?? outside[0] ?? { message: null };
+  const isResetUnsaid = message !== null && resetsAt !== undefined && !message.includes(resetsAt);
+  return {
+    outsideError: isResetUnsaid ? `${message} (resets at ${resetsAt})` : message,
+    quotaSpent: limit !== undefined,
+  };
+}
+
+/** Uriel's words for a task that has to wait because every account for it is at the cutoff. */
+const NO_QUOTA = /^no (provider|reviewer|judge) with (available )?quota\b/i;
+
+export function isOutOfQuota(task: TeamTask): boolean {
+  return task.status === "escalated" && NO_QUOTA.test(task.escalation ?? "");
 }
 
 const AT_WORK: ReadonlySet<TeamTaskStatus> = new Set([

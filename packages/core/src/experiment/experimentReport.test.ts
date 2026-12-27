@@ -16,6 +16,7 @@ const side = (
   ended: "delivered",
   detail: null,
   outsideError: null,
+  quotaSpent: false,
   solved,
   followUp: false,
   heldForOwner: [],

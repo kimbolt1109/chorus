@@ -1,159 +1,69 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-import type { AuditTarget, ExperimentPlan, ExperimentTask, SideRecord } from "@chorus/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import type { ReplayStep } from "@/infrastructure/providers/replay/scenarios.js";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  createRepo,
-  createTempDir,
-  removeTempDirs,
-  type TempRepo,
-} from "@tests/support/gitRepo.js";
-
-const SIDES = new URL("../../../../../scripts/compare-team/sides.mjs", import.meta.url);
-const SERVER_ENTRY = fileURLToPath(new URL("../../../dist/index.js", import.meta.url));
+  createSideRig,
+  oneAgent,
+  ORIGINAL,
+  peek,
+  say,
+  team,
+  useTokens,
+  write,
+  type SideRig,
+} from "@tests/support/experimentSide.js";
+import { removeTempDirs } from "@tests/support/gitRepo.js";
+import { requireServerBuild } from "@tests/support/serverBuild.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
-interface SideRun {
-  experiment: { hiddenDir: () => string };
-  plan: Pick<
-    ExperimentPlan,
-    "group" | "profiles" | "prices" | "minutesPerSide" | "minutesPerCheck"
-  >;
-  commits: Record<string, { base: string; reference: string }>;
-  audit: AuditTarget;
-  dryRun: { scenarios: () => object[] };
-  env: NodeJS.ProcessEnv;
-  goalOf: (task: ExperimentTask) => string;
-  quietMs: number;
-}
-type RunSide = (run: SideRun, side: "one", task: ExperimentTask) => Promise<SideRecord>;
+const SOLVE = [write("answer.txt", "right"), write("tidy.mjs", "")];
 
-const ORIGINAL = "C:/work/original-project";
-const say = (text: string): ReplayStep => ({ type: "text", text });
-const write = (path: string, content: string): ReplayStep => ({
-  type: "file_change",
-  path,
-  content,
-});
+let rig: SideRig;
 
-let root: string;
-let repo: TempRepo;
-let commits: { base: string; reference: string };
+beforeAll(requireServerBuild);
 
 beforeEach(() => {
-  root = createTempDir("uriel side ");
-  mkdirSync(join(root, "home"));
-  repo = createRepo();
-  repo.write("check.mjs", 'import "node:fs";\nimport "./tidy.mjs";\n');
-  repo.write("answer.txt", "wrong");
-  const base = repo.commit("base");
-  repo.write("answer.txt", "right");
-  repo.write("tidy.mjs", "");
-  commits = { base, reference: repo.commit("solve") };
+  rig = createSideRig();
 });
 
 afterEach(() => {
   removeTempDirs();
 });
 
-/** One agent on the task, played by `turns`: what it does in its first turn, then in the second. */
-async function workAlone(turns: ReplayStep[][], minutesPerSide = 1): Promise<SideRecord> {
-  const { runSide } = (await import(SIDES.href)) as { runSide: RunSide };
-  const lead = { profileId: "claude", model: "replay-fast" };
-  const [first = [], second = []] = turns;
-  const task: ExperimentTask = {
-    id: "answer",
-    repo: repo.dir,
-    base: commits.base,
-    reference: commits.reference,
-    goal: "Write the right answer.",
-    setup: null,
-    projectCheck: "node check.mjs",
-    hiddenCheck: `node -e "process.exit(fs.readFileSync('answer.txt', 'utf8') === 'right' ? 0 : 1)"`,
-    hiddenFiles: [],
-  };
-  const home = join(root, "home");
-  return runSide(
-    {
-      experiment: { hiddenDir: () => join(root, "hidden") },
-      plan: {
-        group: {
-          id: "g",
-          name: "G",
-          members: [{ id: "a", ref: lead, seats: ["lead"], strength: "heavy", lens: null }],
-          policy: {
-            maxParallel: 1,
-            reviewersPerTask: 1,
-            maxReviewRounds: 1,
-            passScore: 80,
-            usageCutoffPercent: 85,
-            requirePlanApproval: false,
-            requireFinalApproval: false,
-            reviewIsolation: "allow_isolated",
-            budget: { maxAgentTurns: null, maxMinutes: null },
-          },
-          advancedRouting: null,
-        },
-        profiles: [],
-        prices: {},
-        minutesPerSide,
-        minutesPerCheck: 1,
-      },
-      commits: { answer: commits },
-      audit: { paths: [ORIGINAL], homeDir: null, webAddresses: [] },
-      dryRun: {
-        scenarios: () => [
-          { id: "second", title: "2", match: "The project check still fails", steps: second },
-          { id: "first", title: "1", match: "Write the right answer", steps: first },
-        ],
-      },
-      env: {
-        PATH: process.env.PATH,
-        SystemRoot: process.env.SystemRoot,
-        ComSpec: process.env.ComSpec,
-        HOME: home,
-        USERPROFILE: home,
-      },
-      goalOf: (given) => given.goal,
-      quietMs: 0,
-    },
-    "one",
-    task,
-  );
-}
-
-describe.skipIf(!existsSync(SERVER_ENTRY))("one agent working alone", () => {
+describe("one agent working alone", () => {
   it("is told once that the project check failed, and what it then delivers is graded", async () => {
-    const repaired = await workAlone([
-      [write("answer.txt", "right")],
-      [write("tidy.mjs", ""), say("Repaired.")],
-    ]);
+    const repaired = await rig.play(
+      "one",
+      oneAgent([write("answer.txt", "right")], [write("tidy.mjs", ""), say("Repaired.")]),
+    );
     expect(repaired).toMatchObject({ ended: "delivered", followUp: true, solved: true });
   });
 
   it("solves nothing by saying so: the hidden check decides", async () => {
-    const claimed = await workAlone([[write("tidy.mjs", ""), say("The answer is right now.")]]);
+    const claimed = await rig.play(
+      "one",
+      oneAgent([write("tidy.mjs", ""), say("The answer is right now.")]),
+    );
     expect(claimed).toMatchObject({ ended: "delivered", followUp: false, solved: false });
     expect(claimed.detail).toContain("The hidden check failed");
   });
 
   it("ends with an outside error when the provider or the quota fails", async () => {
-    const limited = await workAlone([
-      [write("answer.txt", "right"), { type: "usage_limit", resetsAt: "2099-01-01T00:00:00.000Z" }],
-    ]);
+    const limited = await rig.play(
+      "one",
+      oneAgent([
+        write("answer.txt", "right"),
+        { type: "usage_limit", resetsAt: "2099-01-01T00:00:00.000Z" },
+      ]),
+    );
     expect(limited).toMatchObject({ ended: "failed", solved: false });
     expect(limited.outsideError).toMatch(/limit/i);
   });
 
   it("does not solve a task by asking the owner", async () => {
-    const asking = await workAlone([
-      [
+    const asking = await rig.play(
+      "one",
+      oneAgent([
         {
           type: "question",
           title: "Which answer?",
@@ -167,26 +77,88 @@ describe.skipIf(!existsSync(SERVER_ENTRY))("one agent working alone", () => {
             },
           ],
         },
-      ],
-    ]);
+      ]),
+    );
     expect(asking).toMatchObject({ ended: "asked_for_help", outsideError: null, solved: false });
   });
 
-  it("is stopped at the time limit", async () => {
-    const slow = await workAlone([[{ type: "delay", ms: 600_000 }]], 0.05);
+  it("is stopped at the time limit, and the tokens of the turn that was cut off count", async () => {
+    const slow = await rig.play("one", oneAgent([useTokens(70), { type: "delay", ms: 600_000 }]), {
+      minutesPerSide: 0.05,
+    });
     expect(slow).toMatchObject({ ended: "time_limit", outsideError: null, solved: false });
+    expect(slow.usage.outputTokens).toBe(70);
   });
 
   it("is found out when a command opened the original project", async () => {
-    const peeking = await workAlone([
-      [
-        { type: "command", command: `git -C ${ORIGINAL} log -p`, output: "", exitCode: 0 },
-        write("answer.txt", "right"),
-        write("tidy.mjs", ""),
-        say("Done."),
-      ],
-    ]);
+    const peeking = await rig.play("one", oneAgent([peek, ...SOLVE, say("Done.")]));
     expect(peeking.solved).toBe(true);
     expect(peeking.audit).toEqual([{ kind: "opened", what: `git -C ${ORIGINAL} log -p` }]);
+  });
+});
+
+describe("a team", () => {
+  it("delivers what its agents merged", async () => {
+    const solved = await rig.play("team", team({ work: SOLVE }));
+    expect(solved).toMatchObject({ ended: "delivered", outsideError: null, solved: true });
+    expect(solved.audit).toEqual([]);
+  });
+
+  it("is found out when one of its workers opened the original project", async () => {
+    const peeking = await rig.play("team", team({ work: [peek, ...SOLVE] }));
+    expect(peeking.solved).toBe(true);
+    expect(peeking.audit).toEqual([{ kind: "opened", what: `git -C ${ORIGINAL} log -p` }]);
+  });
+
+  it("ends with an outside error when the provider of its reviewer fails", async () => {
+    const failure = {
+      class: "provider_error" as const,
+      message: "503 the service is overloaded",
+      retryable: false,
+    };
+    const failed = await rig.play(
+      "team",
+      team({ work: SOLVE, review: [{ type: "fail", failure }] }),
+    );
+    expect(failed).toMatchObject({
+      ended: "escalated",
+      outsideError: "503 the service is overloaded",
+      solved: false,
+    });
+  });
+
+  it("ends with an outside error when an account reaches the group's cutoff on the way", async () => {
+    const stopped = await rig.play(
+      "team",
+      team({ plan: [{ type: "quota", usedPercent: 90 }], work: SOLVE }),
+    );
+    expect(stopped).toMatchObject({ ended: "escalated", quotaSpent: true, solved: false });
+    expect(stopped.outsideError).toMatch(/: 90% of its 5-hour window is used$/);
+  });
+
+  it("ends with an outside error when its lead has used up the quota", async () => {
+    const limit = { type: "usage_limit" as const, resetsAt: "2099-01-01T00:00:00.000Z" };
+    const limited = await rig.play("team", team({ plan: [limit], work: SOLVE }));
+    expect(limited).toMatchObject({ ended: "failed", quotaSpent: true, solved: false });
+    expect(limited.outsideError).toContain("resets at 2099-01-01");
+  });
+
+  it("has only itself to blame for a plan that cannot be carried out", async () => {
+    const lost = await rig.play("team", team({ task: { dependsOn: ["missing"] }, work: SOLVE }));
+    expect(lost).toMatchObject({ ended: "failed", outsideError: null, solved: false });
+    expect(lost.detail).toContain("failed to produce a valid plan");
+  });
+
+  it("has only itself to blame for work its reviewer refuses, however full the quota is", async () => {
+    const refused = await rig.play(
+      "team",
+      team({
+        work: SOLVE,
+        review: [{ type: "quota", usedPercent: 90 }],
+        verdict: { decision: "fail", score: 10 },
+      }),
+    );
+    expect(refused).toMatchObject({ ended: "escalated", outsideError: null, quotaSpent: false });
+    expect(refused.detail).toContain("Review did not pass");
   });
 });
