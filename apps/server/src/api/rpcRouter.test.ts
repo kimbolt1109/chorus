@@ -576,7 +576,7 @@ describe("createRpcRouter", () => {
       councils: [summarizeCouncil(aCouncil())],
       nextCursor: "council-1",
     });
-    expect(deps.councils.list).toHaveBeenCalledWith({ limit: 50 });
+    expect(deps.councils.list).toHaveBeenCalledWith({});
     const page = { projectId: "project-1", limit: 1, cursor: "council-1" };
     await router.dispatch("councils.list", page);
     expect(deps.councils.list).toHaveBeenLastCalledWith(page);

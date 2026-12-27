@@ -1,4 +1,4 @@
-import type { Council, CouncilSummary, RpcResult } from "@chorus/core";
+import { COUNCIL_PAGE_SIZE, type Council, type CouncilSummary, type RpcResult } from "@chorus/core";
 
 import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
@@ -90,7 +90,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
       for (let read = 0; read < pages; read += 1) {
         const page: RpcResult<"councils.list"> = await host.client.request(
           "councils.list",
-          cursor === null ? {} : { cursor },
+          cursor === null ? { limit: COUNCIL_PAGE_SIZE } : { limit: COUNCIL_PAGE_SIZE, cursor },
         );
         councils.push(...page.councils);
         // A server from before the pages sends every council and no cursor.

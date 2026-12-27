@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   applyCouncilEvent,
   ConflictError,
+  COUNCIL_PAGE_SIZE,
   NotFoundError,
   ValidationError,
   type Council,
@@ -18,6 +19,7 @@ import type {
   CouncilEventSink,
   CouncilModelResolver,
   CouncilPage,
+  CouncilListRequest,
   CouncilPageRequest,
   CouncilRunOptions,
   CouncilRunResult,
@@ -274,8 +276,14 @@ export class CouncilService implements CouncilServicePort {
     return this.store.getCouncil(councilId);
   }
 
-  list(page: CouncilPageRequest): CouncilPage {
-    return this.store.listCouncilSummaries(page);
+  list(request: CouncilListRequest): CouncilPage {
+    if (request.limit === undefined && request.cursor === undefined) {
+      return { councils: this.store.listCouncils(request.projectId), nextCursor: null };
+    }
+    return this.store.listCouncilSummaries({
+      ...request,
+      limit: request.limit ?? COUNCIL_PAGE_SIZE,
+    });
   }
 
   listEvents(councilId: string): CouncilEvent[] {

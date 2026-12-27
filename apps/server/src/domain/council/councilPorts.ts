@@ -49,6 +49,10 @@ export interface CouncilPageRequest {
   readonly cursor?: string;
 }
 
+/** Without `limit` and `cursor` it asks for no page but for every council, whole. */
+export type CouncilListRequest = Omit<CouncilPageRequest, "limit"> &
+  Partial<Pick<CouncilPageRequest, "limit">>;
+
 export interface CouncilPage {
   /** Newest first. */
   readonly councils: CouncilSummary[];
@@ -126,7 +130,7 @@ export interface CouncilServicePort {
   followUp(councilId: string, question: string, options?: CouncilRunOptions): Promise<Council>;
   cancel(councilId: string): Promise<Council>;
   get(councilId: string): Council | null;
-  list(page: CouncilPageRequest): CouncilPage;
+  list(request: CouncilListRequest): CouncilPage;
   listEvents(councilId: string): CouncilEvent[];
   listGroups(): Group[];
   subscribe(councilId: string, listener: (event: CouncilEvent, state: Council) => void): () => void;
