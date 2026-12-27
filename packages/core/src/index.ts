@@ -8,6 +8,7 @@ export * from "./protocol/tailscaleAddress.js";
 export * from "./protocol/wire.js";
 export * from "./provider/adapterEvents.js";
 export * from "./provider/capabilities.js";
+export * from "./provider/lightThreads.js";
 export * from "./provider/modelUse.js";
 export * from "./provider/models.js";
 export * from "./provider/permissionModes.js";

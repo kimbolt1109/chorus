@@ -27,6 +27,7 @@ export function forkOf(
     profileId: parent.profileId,
     model: parent.model,
     mode: parent.mode,
+    light: parent.light,
     status: "idle",
     worktree: parent.worktree === null ? null : { ...parent.worktree },
     nativeSessionId: null,

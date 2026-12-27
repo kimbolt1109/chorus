@@ -1,5 +1,5 @@
 import type { Effort, PermissionMode, ProviderEntry, ShellSnapshot } from "@chorus/core";
-import { PERMISSION_MODE_ORDER } from "@chorus/core";
+import { describeLightThread, PERMISSION_MODE_ORDER } from "@chorus/core";
 
 import { cleanText, stripAnsi, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import { clipToWidth, dropCells } from "@/ui/frame.js";
@@ -165,6 +165,7 @@ const PALETTE_ACTIONS: readonly { id: string; title: string; meta: string }[] = 
   { id: "diff", title: "Show changes", meta: "diff for this thread" },
   { id: "fork", title: "Fork thread", meta: "copy into a new thread" },
   { id: "pin", title: "Pin or unpin thread", meta: "keep it on top" },
+  { id: "light", title: "Light thread on or off", meta: "without your own setup" },
   { id: "settle", title: "Settle or reopen thread", meta: "close its sessions" },
   { id: "archive", title: "Archive thread", meta: "keep its history" },
   { id: "help", title: "Keys and commands", meta: "reference" },
@@ -672,8 +673,10 @@ export function adjustDraftField(
       const index = MODES.indexOf(draft.mode);
       return { ...draft, mode: MODES[wrap(index + delta, MODES.length)] ?? "ask" };
     }
-    default:
+    case 4:
       return { ...draft, worktree: !draft.worktree };
+    default:
+      return { ...draft, light: !draft.light };
   }
 }
 
@@ -696,6 +699,7 @@ export function renderNewThread(
   const provider = providers[draft.profileIndex];
   const model = models[draft.modelIndex];
   const scratch = project?.id === null || project === undefined;
+  const lightMode = provider?.capabilities.lightThreads;
 
   const field = (index: number, label: string, value: string): string => {
     const selected = draft.field === index;
@@ -725,7 +729,16 @@ export function renderNewThread(
     ),
     field(3, "Mode", draft.mode),
     field(4, "Worktree", scratch ? "not for a scratch thread" : draft.worktree ? "yes" : "no"),
+    field(
+      5,
+      "Light",
+      lightMode === undefined ? "not with this provider" : draft.light ? "yes" : "no",
+    ),
   ];
+  if (draft.field === 5 && lightMode !== undefined) {
+    const text = wrapText(describeLightThread(lightMode), innerWidth(options) - 2);
+    body.push("", ...text.map((row) => dialogNote(row, options)));
+  }
   if (providers.length === 0) {
     body.push("", styler.fgHex(palette.warn, "  No provider is available."));
   } else if (models.length === 0) {

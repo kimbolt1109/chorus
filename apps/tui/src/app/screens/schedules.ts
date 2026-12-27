@@ -24,7 +24,7 @@ function detail(
   return [
     task.name,
     `Enabled ${task.enabled ? "yes" : "no"} · ${specLabel(task)} · ${task.destination}`,
-    `Project ${projectName(projects, task.projectId)} · ${shortModel(task.modelRef)} · mode ${task.mode}`,
+    `Project ${projectName(projects, task.projectId)} · ${shortModel(task.modelRef)} · mode ${task.mode}${task.light === true ? " · light threads" : ""}`,
     `Last run ${timeAgo(task.lastRunAt, Date.now())} · next ${timeUntil(task.nextRunAt, Date.now())}`,
     "",
     "Prompt:",

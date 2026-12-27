@@ -1,9 +1,13 @@
 import {
+  describeLightThread,
   isReadOnlyTeamRole,
+  lightModeOf,
   type ModelSelection,
   type PermissionMode,
+  type RpcParams,
   type RpcResult,
   type Thread,
+  whenLightCounts,
 } from "@chorus/core";
 import {
   useEffect,
@@ -74,6 +78,12 @@ const MAX_HEIGHT = 240;
 type DeliveryMode = "queue" | "steer" | "interrupt";
 type FileSearchEntry = RpcResult<"files.search">[number];
 
+interface Notice {
+  text: string;
+  /** It is about the next message, so it goes when that one is sent. */
+  untilSent?: boolean;
+}
+
 export function Composer({
   thread,
   textareaRef,
@@ -105,12 +115,13 @@ export function Composer({
   const [mode, setMode] = useState<PermissionMode>(thread.mode);
   const [profileId, setProfileId] = useState(thread.profileId);
   const [model, setModel] = useState<ModelSelection>(thread.model);
+  const [light, setLight] = useState(thread.light === true);
   const [delivery, setDelivery] = useState<DeliveryMode>("queue");
   const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [activeOption, setActiveOption] = useState(0);
   const [fileResults, setFileResults] = useState<FileSearchEntry[]>([]);
   const [searchingFiles, setSearchingFiles] = useState(false);
-  const [limitsNotice, setLimitsNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const innerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,6 +129,7 @@ export function Composer({
 
   const providerEntry = shell?.providers.find((entry) => entry.profile.id === profileId);
   const capabilities = providerEntry?.capabilities;
+  const lightMode = lightModeOf(thread, capabilities);
   const reviewSettingsLocked = isReadOnlyTeamRole(thread.team?.role);
   const cycleEnabled = !reviewSettingsLocked && canCycleModes(mode, capabilities);
   const busy = thread.status === "running" || thread.status === "starting";
@@ -130,6 +142,7 @@ export function Composer({
   const sendKey = preferences.sendKey;
 
   useEffect(() => setMode(thread.mode), [thread.mode]);
+  useEffect(() => setLight(thread.light === true), [thread.light]);
   useEffect(() => {
     setProfileId(thread.profileId);
     setModel(thread.model);
@@ -197,7 +210,7 @@ export function Composer({
   }, [client, popoverDismissed, thread.id, thread.projectId, trigger?.kind, trigger?.query]);
 
   function queueThreadUpdate(
-    patch: { mode?: PermissionMode; profileId?: string; model?: ModelSelection },
+    patch: RpcParams<"threads.update">["patch"],
     rollback: () => void,
     failureTitle: string,
   ) {
@@ -243,6 +256,27 @@ export function Composer({
         setModel(prevModel);
       },
       "Could not switch model",
+    );
+  }
+
+  function toggleLight() {
+    if (capabilities === undefined || lightMode === undefined) return;
+    const when = whenLightCounts(capabilities);
+    const next = !light;
+    setLight(next);
+    setNotice({
+      text: next
+        ? `Light ${when}. ${describeLightThread(lightMode)}`
+        : `Back to your full setup ${when}.`,
+      untilSent: true,
+    });
+    queueThreadUpdate(
+      { light: next },
+      () => {
+        setLight(!next);
+        setNotice(null);
+      },
+      "Could not change the light setting",
     );
   }
 
@@ -318,7 +352,8 @@ export function Composer({
     if (command.id === "clear") draftFiles.clearAll();
     else if (command.id === "diff") onOpenPanel?.("diff");
     else if (command.id === "terminal") onOpenPanel?.("terminal");
-    else if (command.id === "usage-limits") setLimitsNotice(usageLimitsSummary(providerEntry));
+    else if (command.id === "usage-limits") setNotice({ text: usageLimitsSummary(providerEntry) });
+    else if (command.id === "light") toggleLight();
     else if (command.id === "fork") {
       void client
         .call("threads.fork", { threadId: thread.id })
@@ -359,6 +394,8 @@ export function Composer({
       });
       clearComposerReferences(thread.id);
       releasePreviews(message.attachments);
+      // One that came while this message was on its way is about the message after it.
+      setNotice((shown) => (shown === notice && shown?.untilSent === true ? null : shown));
       onSent?.();
     } catch (error) {
       restoreDraft(thread.id, message);
@@ -391,6 +428,7 @@ export function Composer({
       return SLASH_COMMANDS.filter(
         (cmd) =>
           (!reviewSettingsLocked || cmd.mode === undefined) &&
+          (lightMode !== undefined || cmd.id !== "light") &&
           (cmd.id.includes(q) || cmd.description.toLowerCase().includes(q)),
       )
         .sort((left, right) => Number(right.id.startsWith(q)) - Number(left.id.startsWith(q)))
@@ -433,7 +471,15 @@ export function Composer({
         },
       }));
     return [...files, ...models];
-  }, [fileResults, modelOptions, popoverDismissed, reviewSettingsLocked, trigger]);
+  }, [
+    fileResults,
+    light,
+    lightMode,
+    modelOptions,
+    popoverDismissed,
+    reviewSettingsLocked,
+    trigger,
+  ]);
 
   const popoverOpen = trigger !== null && !popoverDismissed;
   const clampedActive =
@@ -515,11 +561,11 @@ export function Composer({
         />
       )}
 
-      {limitsNotice !== null && (
+      {notice !== null && (
         <div className="notice composer__notice" role="status">
           <Icon name="info" />
-          <p>{limitsNotice}</p>
-          <IconButton icon="x" label="Dismiss usage limits" onClick={() => setLimitsNotice(null)} />
+          <p>{notice.text}</p>
+          <IconButton icon="x" label="Dismiss notice" onClick={() => setNotice(null)} />
         </div>
       )}
 
@@ -621,6 +667,17 @@ export function Composer({
               </Pill>
             )}
           />
+
+          {lightMode !== undefined && (
+            <Pill
+              aria-label="Light thread"
+              aria-pressed={light}
+              title={describeLightThread(lightMode)}
+              onClick={toggleLight}
+            >
+              Light
+            </Pill>
+          )}
 
           <IconButton
             icon="plus"

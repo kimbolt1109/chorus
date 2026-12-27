@@ -12,6 +12,7 @@ import {
 
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
+import { startsLight } from "./leanSession.js";
 import { emitThreadEvent, emitThreadUpsert } from "./threadRecovery.js";
 
 /** What a session runs with: what it was opened with, and every change it has accepted since. */
@@ -53,7 +54,22 @@ export function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Th
     // Full access can only be had from the start, so a session opened without it cannot switch to it.
     capabilities.supportsModeSwitch ? thread.mode === "full" : thread.mode,
     capabilities.supportsModelSwitch ? null : thread.model,
+    startsLight(thread, capabilities),
   ]);
+}
+
+/**
+ * Whether a live session can take the next turn of its thread. Work it still runs in the background
+ * would end with it, so a switch to or from light waits until that is done.
+ */
+export function keepsPinnedSettings(
+  capabilities: ProviderCapabilities,
+  live: { pinnedKey: string; hasBackgroundWork: boolean },
+  thread: Thread,
+): boolean {
+  if (live.pinnedKey === pinnedSettingsKey(capabilities, thread)) return true;
+  const unswitched = { ...thread, light: thread.light !== true };
+  return live.hasBackgroundWork && live.pinnedKey === pinnedSettingsKey(capabilities, unswitched);
 }
 
 /**

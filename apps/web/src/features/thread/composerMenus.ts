@@ -12,7 +12,16 @@ import { badgeForProfile } from "@/ui/display/ProviderBadge";
 import type { IconName } from "@/ui/icons/Icon";
 
 export type SlashCommandId =
-  "plan" | "ask" | "edits" | "full" | "fork" | "clear" | "diff" | "terminal" | "usage-limits";
+  | "plan"
+  | "ask"
+  | "edits"
+  | "full"
+  | "light"
+  | "fork"
+  | "clear"
+  | "diff"
+  | "terminal"
+  | "usage-limits";
 
 export interface SlashCommand {
   id: SlashCommandId;
@@ -50,6 +59,12 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     description: "Full autonomy without prompts",
     icon: "shield",
     mode: "full",
+  },
+  {
+    id: "light",
+    name: "/light",
+    description: "Leave your own setup out of this thread, or bring it back",
+    icon: "sliders",
   },
   { id: "fork", name: "/fork", description: "Fork this thread into a new copy", icon: "git-fork" },
   { id: "clear", name: "/clear", description: "Clear draft text and attachments", icon: "x" },

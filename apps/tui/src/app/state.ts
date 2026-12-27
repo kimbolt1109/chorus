@@ -51,13 +51,14 @@ export interface FormFieldSpec {
 export type DiffScope = "run" | "thread" | "uncommitted" | "changes" | "commit";
 
 export interface NewThreadDraft {
-  /** Which row of the wizard has focus: project, provider, model, mode, worktree. */
+  /** Which row of the wizard has focus: project, provider, model, mode, worktree, light. */
   readonly field: number;
   readonly projectIndex: number;
   readonly profileIndex: number;
   readonly modelIndex: number;
   readonly mode: PermissionMode;
   readonly worktree: boolean;
+  readonly light: boolean;
   readonly title: string;
 }
 

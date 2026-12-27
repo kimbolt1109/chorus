@@ -82,8 +82,8 @@ export function createAutomationRig(options: AutomationRigOptions = {}): Automat
 
   const endTurn = new Map<string, () => void>();
   const threads = {
-    create: async (params: { projectId: string | null }) => {
-      const thread = aThread({ id: `thread-${newId()}`, projectId: params.projectId });
+    create: async ({ projectId, light }: { projectId: string | null; light?: boolean }) => {
+      const thread = aThread({ id: `thread-${newId()}`, projectId, light });
       streams.store.transaction((tx) => tx.putThread(thread));
       return thread;
     },

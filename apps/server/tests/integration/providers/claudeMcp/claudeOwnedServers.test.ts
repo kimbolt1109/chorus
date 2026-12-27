@@ -58,6 +58,22 @@ describe("the servers Claude Code would start", () => {
     expect(await claude.read()).toEqual([]);
   });
 
+  it("are read from files with a byte order mark, as Windows editors write them", async () => {
+    const written = (server: string) =>
+      "\ufeff" + JSON.stringify({ mcpServers: { [server]: tool(server) } });
+    claude.put("home/.claude.json", written("a"));
+    claude.put("project/.mcp.json", written("b"));
+
+    expect(summary(await claude.read())).toEqual(["project b b", "user a a"]);
+  });
+
+  it("come from the file older versions wrote as long as it is there", async () => {
+    claude.configure({ mcpServers: { a: tool("a") } });
+    claude.put("home/.claude/.config.json", { mcpServers: { old: tool("old") } });
+
+    expect(summary(await claude.read())).toEqual(["user old old"]);
+  });
+
   it("are those of the main repository in a worktree", async () => {
     claude.configure({}, { mcpServers: { a: tool("local-a") } });
     const gitDir = join(claude.project, ".git", "worktrees", "side");

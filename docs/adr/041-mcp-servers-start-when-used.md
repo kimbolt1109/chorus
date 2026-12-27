@@ -90,7 +90,7 @@ only. A silent call gets a sign of life each minute for 25 minutes, so it has th
 server has, unless the owner set a time limit.
 
 Codex, lean team agents and council seats are unchanged; the last two start without the owner's
-servers.
+servers. A light thread gets only the project's servers this way ([ADR 043](043-light-threads.md)).
 
 ## What it gives
 

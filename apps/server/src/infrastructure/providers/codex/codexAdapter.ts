@@ -79,7 +79,7 @@ export function createCodexAdapter(
   const leanServers = new LeanMcpServers(profile, deps);
   return {
     profile,
-    capabilities: codexCapabilities,
+    capabilities: () => codexCapabilities(profile),
     probe: () => probe(profile, deps, leanServers),
     readQuota: () => readQuota(profile, deps),
     open: (options) => open(profile, deps, options, leanServers, timeouts),

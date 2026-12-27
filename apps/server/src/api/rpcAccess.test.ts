@@ -273,6 +273,7 @@ describe("agent conversations without write access", () => {
     ["a new auto thread", "threads.create", create("auto")],
     ["a new full thread", "threads.create", create("full")],
     ["a new git worktree", "threads.create", create("plan", { branch: "feat/x" })],
+    ["a new thread without the owner's hooks", "threads.create", { ...create("ask"), light: true }],
     ["a message to an edits thread", "threads.send", send("edits")],
     ["a message to a full thread", "threads.send", send("full")],
     ["a message to a team agent", "threads.send", send("conductor")],

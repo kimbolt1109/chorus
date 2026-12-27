@@ -51,7 +51,7 @@ function mount(
     capabilities.permissionModes = options?.permissionModes ?? capabilities.permissionModes;
   }
   const preferences: Preferences = { ...DEFAULT_PREFERENCES, ...options?.preferences };
-  render(
+  const tree = (shown: Thread) => (
     <RpcProvider client={fixture.client}>
       <PreferencesContext
         value={{
@@ -63,11 +63,12 @@ function mount(
         }}
       >
         <ToastProvider>
-          <Composer thread={thread} textareaRef={null} onOpenPanel={options?.onOpenPanel} />
+          <Composer thread={shown} textareaRef={null} onOpenPanel={options?.onOpenPanel} />
         </ToastProvider>
       </PreferencesContext>
-    </RpcProvider>,
+    </RpcProvider>
   );
+  const { rerender } = render(tree(thread));
   act(() => {
     fixture.socket().open();
     const sub = fixture.frame("sub").id;
@@ -83,7 +84,9 @@ function mount(
       fixture.socket().receive({ t: "res", id: fixture.frame("req").id, ok: true, result });
     });
   };
-  return { ...fixture, requests, respondLast };
+  /** The same thread as the server sends it after a change. */
+  const show = (changed: Thread) => rerender(tree(changed));
+  return { ...fixture, requests, respondLast, show };
 }
 
 async function type(message: string) {
@@ -230,6 +233,121 @@ describe("an unsent message", () => {
     cleanup();
     mount(here);
     expect(screen.queryByText("notes.txt")).toBeNull();
+  });
+});
+
+describe("the light switch", () => {
+  const onClaude = { ...idleThread(), profileId: "claude", light: undefined };
+  const lightSwitch = () => screen.queryByRole("button", { name: "Light thread" });
+
+  it("turns light on for the next message and says what is left out", async () => {
+    const rig = mount(onClaude);
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
+    expect(lightSwitch()?.title).toContain("your own hooks, plugins, skills and MCP servers");
+    await userEvent.click(lightSwitch()!);
+
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("true");
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: onClaude.id,
+      patch: { light: true },
+    });
+    const notice = screen.getByText(
+      /^Light from the next message, or once background work is done\./,
+    );
+    expect(notice.textContent).toContain("your own hooks, plugins, skills and MCP servers");
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByText(/^Light from the next message/)).toBeNull();
+  });
+
+  it("turns it off again with /light", async () => {
+    const rig = mount({ ...onClaude, light: true });
+    await type("/light{Enter}");
+
+    expect(rig.requests("threads.update").at(-1)?.params).toEqual({
+      threadId: onClaude.id,
+      patch: { light: false },
+    });
+    expect(screen.getByText(/^Back to your full setup from the next message/)).toBeTruthy();
+    expect(message().value).toBe("");
+  });
+
+  it("takes the notice away with the message it was about", async () => {
+    const rig = mount(onClaude);
+    await userEvent.click(lightSwitch()!);
+    rig.respondLast({ ...onClaude, light: true });
+    await type("hi{Enter}");
+    expect(screen.getByText(/^Light from the next message/)).toBeTruthy();
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
+    rig.respondLast({ runId: "run-1" });
+    await waitFor(() => expect(screen.queryByText(/^Light from the next message/)).toBeNull());
+  });
+
+  it("leaves a notice about something else in place", async () => {
+    const rig = mount(onClaude);
+    await type("/usage-limits{Enter}");
+    const limits = document.querySelector(".composer__notice")?.textContent;
+    expect(limits).toBeTruthy();
+    await type("hi{Enter}");
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
+    await act(async () => rig.respondLast({ runId: "run-1" }));
+    expect(document.querySelector(".composer__notice")?.textContent).toBe(limits);
+  });
+
+  it("keeps the notice when the message was not sent", async () => {
+    const rig = mount(onClaude);
+    await userEvent.click(lightSwitch()!);
+    rig.respondLast({ ...onClaude, light: true });
+    await type("hi{Enter}");
+    await waitFor(() => expect(rig.requests("threads.send")).toHaveLength(1));
+    await act(async () => {
+      rig.socket().receive({
+        t: "err",
+        id: rig.frame("req").id,
+        error: { code: "internal", message: "provider offline" },
+      });
+    });
+    expect(screen.getByText(/^Light from the next message/)).toBeTruthy();
+  });
+
+  it("follows a switch made on another device", async () => {
+    const rig = mount(onClaude);
+    rig.show({ ...onClaude, light: true });
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("true");
+    rig.show({ ...onClaude, light: false });
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("speaks of background work only with a provider that can have some", async () => {
+    mount({ ...onClaude, profileId: "codex" });
+    await userEvent.click(lightSwitch()!);
+    expect(screen.getByText(/^Light from the next message\. Leaves out/)).toBeTruthy();
+  });
+
+  it("goes back when the server says no", async () => {
+    const rig = mount(onClaude);
+    await userEvent.click(lightSwitch()!);
+    await act(async () => {
+      rig.socket().receive({
+        t: "err",
+        id: rig.frame("req").id,
+        error: { code: "internal", message: "provider offline" },
+      });
+    });
+
+    expect(lightSwitch()?.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText(/^Light from the next message/)).toBeNull();
+    expect(screen.getByText("Could not change the light setting")).toBeTruthy();
+  });
+
+  it("is missing where nothing would change: a provider without it, and a team's thread", async () => {
+    mount({ ...onClaude, profileId: "agy" });
+    expect(lightSwitch()).toBeNull();
+    await type("/light");
+    expect(screen.getByText("No matching commands")).toBeTruthy();
+    cleanup();
+
+    mount({ ...onClaude, team: { runId: "team-run-1", taskId: null, role: "conductor" } });
+    expect(lightSwitch()).toBeNull();
   });
 });
 

@@ -103,6 +103,8 @@ describe("Codex discovery and startup", () => {
         lean: true,
         resume: { nativeSessionId: THREAD, fork: true },
       });
+      // Read from the live session to tell when a thread that was switched needs a new one.
+      expect(session.capabilities.lightThreads).toBe("leavesProjectOut");
       await session.close();
     }
     await run.assertExit([0, 0, 0]);

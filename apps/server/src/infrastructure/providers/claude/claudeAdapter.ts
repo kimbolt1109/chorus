@@ -17,6 +17,7 @@ import {
   CLAUDE_CAPABILITIES,
   claudeEnv,
   isLeanSession,
+  keepsProjectServers,
   keepsUserSettings,
   passiveArgs,
   prepareSessionArgs,
@@ -164,19 +165,28 @@ export function createClaudeAdapter(
           claudeFailure("transport_error", "Claude executable was not found."),
         );
       const lean = isLeanSession(profile.lean, options);
-      const mcp = lean
-        ? undefined
-        : await handover?.open({
-            command,
-            folder: options.cwd,
-            env: sessionEnv(env, options),
-            sessionId: () => session?.nativeSessionId() ?? null,
-          });
+      const projectOnly = keepsProjectServers(profile.lean, options);
+      const mcp =
+        lean && !projectOnly
+          ? undefined
+          : await handover?.open({
+              command,
+              folder: options.cwd,
+              env: sessionEnv(env, options),
+              projectOnly,
+              sessionId: () => session?.nativeSessionId() ?? null,
+            });
       cleanup = async () => mcp?.close();
+      const kept = keepsUserSettings(profile.lean, options)
+        ? await readKeptSettings(env, options.cwd, projectOnly)
+        : undefined;
+      if (projectOnly && kept?.servers === undefined) {
+        deps.logger.warn(
+          "the owner's Claude Code settings could not be read, so this light session gets only the MCP servers that Uriel hands it",
+        );
+      }
       const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
-        kept: keepsUserSettings(profile.lean, options)
-          ? await readKeptSettings(env, options.cwd)
-          : undefined,
+        kept,
         ownerServers: mcp?.entries,
       });
       cleanup = async () => {
@@ -219,5 +229,9 @@ export function createClaudeAdapter(
     }
   }
 
-  return { profile, capabilities: () => CLAUDE_CAPABILITIES, probe, readQuota, open };
+  // Every session of a lean profile leaves out more than a light thread would.
+  const capabilities = () =>
+    profile.lean ? { ...CLAUDE_CAPABILITIES, lightThreads: undefined } : CLAUDE_CAPABILITIES;
+
+  return { profile, capabilities, probe, readQuota, open };
 }

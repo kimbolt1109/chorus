@@ -62,6 +62,7 @@ export const CLAUDE_CAPABILITIES: ProviderCapabilities = {
   supportsSystemPromptAppend: true,
   supportsMcpInjection: true,
   supportsImages: false,
+  lightThreads: "keepsProject",
   streamsCommandOutput: false,
   hasBackgroundWork: true,
   reportsQuota: true,
@@ -209,6 +210,14 @@ export function keepsUserSettings(
   return !profileLean && options.lean === true && options.keepUserSettings === true;
 }
 
+/** Only beside the user's settings, where servers can be left out by name. */
+export function keepsProjectServers(
+  profileLean: boolean,
+  options: Pick<OpenSessionOptions, "lean" | "keepUserSettings" | "keepProjectServers">,
+): boolean {
+  return keepsUserSettings(profileLean, options) && options.keepProjectServers === true;
+}
+
 export function permissionMode(mode: PermissionMode): string {
   return PERMISSION_MODES[mode];
 }
@@ -228,14 +237,19 @@ export interface LaunchParts {
   mcp?: string;
   /** Settings that win over the user's and the project's: JSON, or the path of a file with it. */
   settings?: string;
-  /** Whether a lean session still reads the user's settings. */
-  keepsUser?: boolean;
+  /** What a lean session keeps of the user's settings; absent when it reads none of them. */
+  kept?: KeptSettings;
+}
+
+function leanArgs(kept: KeptSettings | undefined): string[] {
+  if (kept === undefined) return LEAN_ARGS;
+  return kept.servers === undefined ? [NO_OTHER_MCP] : [];
 }
 
 export function sessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
-  { prompt, mcp, settings, keepsUser }: LaunchParts = {},
+  { prompt, mcp, settings, kept }: LaunchParts = {},
 ): string[] {
   const overrides = settings ?? settingsOverrides(options.disableHooks === true);
   const args = [...STREAM_ARGS, "--model", options.model.model];
@@ -247,7 +261,7 @@ export function sessionArgs(
     if (options.resume.fork) args.push("--fork-session");
   }
   args.push("--forward-subagent-text");
-  if (lean) args.push(...(keepsUser === true ? [NO_OTHER_MCP] : LEAN_ARGS));
+  if (lean) args.push(...leanArgs(kept));
   if (overrides !== null) args.push("--settings", overrides);
   if (prompt !== undefined) args.push("--append-system-prompt-file", prompt);
   if (mcp !== undefined) args.push("--mcp-config", mcp);
@@ -275,14 +289,13 @@ export async function prepareSessionArgs(
   dataDir: string,
   { kept, ownerServers = {} }: SessionExtras = {},
 ) {
-  const keepsUser = kept !== undefined;
   const overrides = settingsOverrides(options.disableHooks === true, kept) ?? undefined;
   const hasPrompt = options.systemPromptAppend !== undefined && options.systemPromptAppend !== "";
   const { mcpServers } = mcpConfig(options.mcpServers ?? []);
   const servers = { ...ownerServers, ...mcpServers };
   const needsMcp = lean || Object.keys(servers).length > 0;
   if (!hasPrompt && !needsMcp) {
-    const args = sessionArgs(options, lean, { settings: overrides, keepsUser });
+    const args = sessionArgs(options, lean, { settings: overrides, kept });
     return { args, cleanup: async () => {} };
   }
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -313,7 +326,7 @@ export async function prepareSessionArgs(
       overrides !== undefined && overrides.length > MAX_INLINE_SETTINGS
         ? await put("settings.json", overrides)
         : overrides;
-    return { args: sessionArgs(options, lean, { prompt, mcp, settings, keepsUser }), cleanup };
+    return { args: sessionArgs(options, lean, { prompt, mcp, settings, kept }), cleanup };
   } catch (error) {
     await cleanup();
     throw error;

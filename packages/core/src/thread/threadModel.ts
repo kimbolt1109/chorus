@@ -106,6 +106,11 @@ export const ThreadSchema = z.object({
     .optional(),
   /** Something the provider has not been told yet; it goes in front of the next message, once. */
   pendingNote: z.string().optional(),
+  /**
+   * Its sessions leave out the owner's own hooks, plugins, skills and MCP servers. Counts only with
+   * a provider that has `lightThreads`, and never for a team's threads, which follow the team's rule.
+   */
+  light: z.boolean().optional(),
   /** Messages waiting for the running turn to finish. */
   queuedCount: z.number().int().nonnegative(),
   /** Latest context usage reported by the CLI. */

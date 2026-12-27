@@ -92,7 +92,7 @@ score, usage cutoff, approvals, check command) sit under **More options**. See
 **Settings → Data and maintenance** has a **Lean team agents** switch, on by default. Workers,
 reviewers, judges, council seats and the playbook's own turns on Claude Code and Codex then start
 without your hooks, plugins and MCP servers (on Claude Code also without your personal skills), up
-to 500 MB less each; the Conductor and your own threads keep them. On Claude Code they still follow
+to 500 MB less each; the Conductor and your own full threads keep them. On Claude Code they still follow
 the permission rules and the backend in your settings, so a rule that asks can stop a worker until
 you answer. Claude Code can only turn off all hooks at once: if your settings have hooks, the
 project's hooks do not run in these sessions either. Turn the switch off and all of them start with
@@ -106,6 +106,14 @@ servers from running in every Claude Code session. Claude Code sees all their to
 a server at its first call. Below the switch you choose for each server: one per session, one for all
 sessions, or started with every session as before. A server appears there after a Claude Code session
 has started it once. See [ADR 041](docs/adr/041-mcp-servers-start-when-used.md).
+
+**Light threads** start without your own hooks, plugins, skills and MCP servers. Choose it in the
+**New thread** window, with the **Light** button or `/light` in a thread, or for a scheduled task;
+it counts from the next message, or once background work is done, and the conversation goes on. Your
+permission rules and backend still count. On Claude Code the project's own servers, skills and
+agents stay, and so do its hooks unless you have hooks of your own. On Codex the project's hooks and
+servers are left out too. On Claude Code it saves little unless you have many skills or plugins, or
+let MCP servers start with every session. See [ADR 043](docs/adr/043-light-threads.md).
 
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's

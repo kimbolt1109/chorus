@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { emitKeypressEvents, type Key } from "node:readline";
 
-import type { PermissionMode } from "@chorus/core";
+import {
+  describeLightThread,
+  lightModeOf,
+  type PermissionMode,
+  whenLightCounts,
+} from "@chorus/core";
 
 import type { StartedServer } from "@/bootstrap/serverProcess.js";
 import type { UrielClient } from "@/client/urielClient.js";
@@ -192,6 +197,7 @@ export function newThreadModal(state: AppState, actions: Actions): Modal {
       modelIndex: 0,
       mode: defaults.mode,
       worktree: false,
+      light: false,
       title: "",
     },
   };
@@ -631,7 +637,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return;
       case "newThread": {
-        const field = (((modal.draft.field + delta) % 5) + 5) % 5;
+        const field = (((modal.draft.field + delta) % 6) + 6) % 6;
         const draft: NewThreadDraft = { ...modal.draft, field };
         set((previous) => ({ ...previous, modal: { kind: "newThread", draft } }));
         return;
@@ -931,9 +937,40 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       model: { model: model.model, ...(model.effort === null ? {} : { effort: model.effort }) },
       mode: modal.draft.mode,
       worktree: modal.draft.worktree,
+      light: modal.draft.light && provider.capabilities.lightThreads !== undefined,
       firstMessage: text === "" ? null : text,
     });
     if (text !== "") actions.clearDraft();
+  }
+
+  /** Switches the open thread between light and the owner's full setup. */
+  async function toggleLight(): Promise<void> {
+    const thread = state.thread?.thread;
+    if (thread === undefined) {
+      actions.toast("info", "Open a thread first, or choose Light for a new one with /new.");
+      return;
+    }
+    const provider = state.shell.providers.find((entry) => entry.profile.id === thread.profileId);
+    const mode = lightModeOf(thread, provider?.capabilities);
+    if (provider === undefined || mode === undefined) {
+      actions.toast("info", "This thread has no light mode.");
+      return;
+    }
+    const light = thread.light !== true;
+    const when = whenLightCounts(provider.capabilities);
+    if (!(await actions.updateThread({ light }))) return;
+    if (!light) {
+      actions.toast("info", `Full setup ${when}.`);
+      return;
+    }
+    set((previous) => ({
+      ...previous,
+      modal: {
+        kind: "notice",
+        title: `Light ${when}`,
+        rows: [describeLightThread(mode)],
+      },
+    }));
   }
 
   // ---------------------------------------------------------------------
@@ -968,6 +1005,9 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         if (thread !== undefined) await actions.updateThread({ pinned: !thread.pinned });
         return;
       }
+      case "light":
+        await toggleLight();
+        return;
       case "settle": {
         const thread = state.thread?.thread;
         if (thread !== undefined) {
@@ -1215,6 +1255,10 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         if (thread !== undefined) await actions.updateThread({ pinned: !thread.pinned });
         return true;
       }
+      case "/light":
+        actions.clearDraft();
+        await runAction("light");
+        return true;
       case "/settle":
         actions.clearDraft();
         await runAction("settle");

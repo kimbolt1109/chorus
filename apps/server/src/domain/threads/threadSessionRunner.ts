@@ -28,13 +28,14 @@ import type { Logger } from "@/lib/logger.js";
 import { wellFormed } from "@/lib/wellFormed.js";
 
 import { markNoteTold, owedNote } from "./fileRestore.js";
-import { isTeamHelper, startsLean } from "./leanSession.js";
+import { isTeamHelper, startsLean, startsLight } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
 import { followReopening, reopeningOf, type SessionReopening } from "./sessionReopening.js";
 import { forkParentMissingNotice, lostSessionNotice } from "./sessionNotices.js";
 import {
+  keepsPinnedSettings,
   matchSettings,
   pinnedSettingsKey,
   putBackRefused,
@@ -536,6 +537,9 @@ export class ThreadSessionRunner {
       ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
         ? { lean: true, keepUserSettings: true }
         : {}),
+      ...(startsLight(thread, capabilities)
+        ? { lean: true, keepUserSettings: true, keepProjectServers: true }
+        : {}),
       ...(isTeamHelper(thread.team?.role) ? { disableMemory: true } : {}),
       // A reviewer starts in the worker's folder, where the worker can write hooks.
       ...(isReadOnlyTeamRole(thread.team?.role) || teamOptions?.disableHooks === true
@@ -899,7 +903,14 @@ function canReuseSession(
     runtime.sessionCwd === cwd &&
     runtime.sessionSystemPrompt === systemPrompt &&
     runtime.sessionMcpKey === mcpKey &&
-    runtime.sessionPinnedKey === pinnedSettingsKey(runtime.session.capabilities, thread)
+    keepsPinnedSettings(
+      runtime.session.capabilities,
+      {
+        pinnedKey: runtime.sessionPinnedKey,
+        hasBackgroundWork: runtime.backgroundPending > 0,
+      },
+      thread,
+    )
   );
 }
 
