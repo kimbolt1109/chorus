@@ -93,8 +93,25 @@ X2's change lists there.
 
 ### Wave 3
 
-- [ ] X5 Light mode for one chat thread (after X3 and Z1, which it builds on).
-- [ ] Y1 Quota: wait for the reset, a reserve that depends on time left, longer outages.
-- [ ] Y2 "Remember this": a project fact into the instruction file that every CLI reads.
-- [ ] Z3 Follow-ups from wave 2: agent settings checked before a fix turn, a stricter "Read-only" label on
+- [x] X5 Light mode for one chat thread (after X3 and Z1, which it builds on).
+- [x] Y1 Quota: wait for the reset, a reserve that depends on time left, longer outages.
+- [x] Y2 "Remember this": a project fact into the instruction file that every CLI reads.
+- [x] Z3 Follow-ups from wave 2: agent settings checked before a fix turn, a stricter "Read-only" label on
       approvals, two more lost drafts, tests that fail only on a busy computer.
+
+Built, reviewed, fixed and merged the same way. Build and lint clean, 9,017 tests pass (core 1,334, server
+5,464, web 1,736, terminal 483); four stay skipped. Measured, a light Claude thread saves little once MCP
+servers start at their first use (2 MB and 3% of the first request with a few skills, 24% with 150), and the
+switch says so.
+
+### Wave 4: faults between packages
+
+Six reviewers followed whole situations through the merged code, and a second agent checked each finding: 32
+faults and about 20 smaller ones, nearly all older than round 4.
+
+- [ ] V1 One server per data folder; a terminal may join the open app if its owner allows it.
+- [ ] V2 Team runs: refused work that comes back, work on another branch that is lost, repeated attempts.
+- [ ] V3 Approvals that name the folder, the reason and what "always" grants; Stop ends Codex commands.
+- [ ] V4 A full disk no longer hangs a chat or ends the server; a revert keeps a copy and respects other chats.
+- [ ] V5 Terminal: messages, answers and keys that acted on the wrong thing.
+- [ ] V6 Web: drafts at the final gate, slow commits and pushes, honest texts.
