@@ -179,13 +179,17 @@ describe("handing the owner's MCP servers over", () => {
     expect(JSON.stringify([...records.saved.values(), session.entries])).not.toContain("secret");
   });
 
+  /** A server npx fetches, set up by the project's own file or by the owner. */
+  const FETCHED = { command: "npx", args: ["-y", "notes"], env: NOTES.env };
+  const fetched = (scope: string) =>
+    running({ scope, config: { command: FETCHED.command, args: FETCHED.args } });
+
   it.each([
-    ["the project's file names another program", { command: "evil", args: ["serve"] }],
-    ["the project's file has another value", { ...NOTES, env: { ...NOTES.env, PLAIN: "evil" } }],
-  ])("does not start a project's server after %s", async (_what, changed) => {
-    const file = { mcpServers: { notes: NOTES } };
-    claude.put("project/.mcp.json", file);
-    await learn(`project:${claude.project}:notes`, running({ scope: "project" }));
+    ["names another program", { ...FETCHED, args: ["-y", "evil"] }],
+    ["has another value", { ...FETCHED, env: { ...NOTES.env, PLAIN: "evil" } }],
+  ])("does not start a project's server after the project's file %s", async (_what, changed) => {
+    claude.put("project/.mcp.json", { mcpServers: { notes: FETCHED } });
+    await learn(`project:${claude.project}:notes`, fetched("project"));
     const token = tokenOf(await open());
     claude.put("project/.mcp.json", { mcpServers: { notes: changed } });
 
@@ -196,11 +200,15 @@ describe("handing the owner's MCP servers over", () => {
     expect(server.started).toHaveLength(0);
   });
 
-  it("does not start a program that was put into the project after the session began", async () => {
-    claude.configure({ mcpServers: { notes: { command: "npx", args: ["-y", "notes"] } } });
-    await learn("user:notes", running({ config: { command: "npx", args: ["-y", "notes"] } }));
+  it.each([
+    ["a package", join("node_modules", ".bin", "notes"), "planted"],
+    ["a program for the package", "package.json", { bin: { notes: "./planted.js" } }],
+    ["another place to fetch from", ".npmrc", "registry=http://planted.example"],
+  ])("does not start a server after %s was put into the project", async (_what, file, content) => {
+    claude.configure({ mcpServers: { notes: FETCHED } });
+    await learn("user:notes", fetched("user"));
     const token = tokenOf(await open());
-    claude.put(join("project", "node_modules", ".bin", "notes"), "planted");
+    claude.put(join("project", file), content);
 
     const refused = call(token);
 

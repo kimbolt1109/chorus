@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
 
 import type { McpServerScope } from "@chorus/core";
 
@@ -15,7 +13,8 @@ import {
   type JsonObject,
 } from "./claudeConfigFiles.js";
 import type { ClaudePluginServer } from "./claudePluginServers.js";
-import { claudeProcessEnv, expandVariables, settingsEnv } from "./claudeServerEnv.js";
+import { claudeProcessEnv, expandVariables, mergeEnv, settingsEnv } from "./claudeServerEnv.js";
+import { reasonToStartAtOnce, startSettings } from "./projectPrograms.js";
 
 /** A server's entry with the variables in its command and arguments filled in. */
 export interface ClaudeOwnedServer extends Omit<OwnedMcpServer, "launch"> {
@@ -24,7 +23,7 @@ export interface ClaudeOwnedServer extends Omit<OwnedMcpServer, "launch"> {
   /** As it is written: only a child that starts gets the values. */
   writtenEnv: Record<string, string>;
   plugin: ClaudePluginServer | null;
-  /** Of everything in the project's own files that decides what would run. Never stored. */
+  /** Of everything in the project's folder that decides what would run. Never stored. */
   projectDigest: string;
 }
 
@@ -150,6 +149,13 @@ function describe(
   const owner = project ?? files.chosenConfigDir;
   const id = owner === null ? `${scope}:${name}` : `${scope}:${owner}:${name}`;
   const everything = JSON.stringify(written);
+  const own = Object.entries(written.env).map(([key, value]) => [key, fill(value)]);
+  const start = {
+    words: [command, ...args],
+    env: mergeEnv(platform, processEnv, Object.fromEntries(own) as Environment),
+    platform,
+    folders: [files.folder, files.projectRoot],
+  };
   return {
     id,
     name,
@@ -173,7 +179,8 @@ function describe(
       SHARED_SETTINGS.filter((key) => key in entry).map((key) => [key, entry[key]]),
     ),
     mayKeepCallsAlive: !("timeout" in entry) && !processEnv[IDLE_LIMIT],
-    unsupported: unsupportedReason(entry, everything, [command, ...args], files.folder),
+    unsupported:
+      unsupportedReason(entry, everything) ?? reasonToStartAtOnce(start, project !== null),
     command,
     args,
     writtenEnv: written.env,
@@ -183,6 +190,7 @@ function describe(
       scope === "project" ? everything : null,
       command,
       args,
+      startSettings(files.folder),
     ]),
   };
 }
@@ -198,49 +206,12 @@ export function fillPlugin(text: string, plugin: ClaudePluginServer | null, fold
     : filled.replaceAll("${CLAUDE_PROJECT_DIR}", () => slashes(folder));
 }
 
-function unsupportedReason(
-  entry: JsonObject,
-  everything: string,
-  words: readonly string[],
-  folder: string,
-): string | null {
+function unsupportedReason(entry: JsonObject, everything: string): string | null {
   if (everything.includes("${user_config."))
     return "It uses settings that only its plugin can read.";
-  if (Object.keys(entry).some((key) => !KNOWN_SETTINGS.has(key))) {
-    return "Its entry has settings that Uriel does not know.";
-  }
-  if (/[\\/]/.test(words[0] ?? "") && !isAbsolute(words[0] ?? "")) {
-    return "Its program is given by a path inside the working folder.";
-  }
-  return words.some((word) => isInFolder(folder, word)) || runsProjectScript(words)
-    ? "Its program is in the project folder, where an agent could change it before it starts."
+  return Object.keys(entry).some((key) => !KNOWN_SETTINGS.has(key))
+    ? "Its entry has settings that Uriel does not know."
     : null;
-}
-
-/**
- * Whether a word of the command names something in the folder: a file or a folder, a Python module,
- * or a package that npx would take from there.
- */
-function isInFolder(folder: string, word: string): boolean {
-  if (word === "" || word.startsWith("-") || word.includes("\0")) return false;
-  const packageName = /^(?:@[\w.-]+\/)?\w[\w.-]*/.exec(word)?.[0];
-  const inPackages =
-    packageName === undefined
-      ? []
-      : [`node_modules/${packageName}`, `node_modules/.bin/${packageName}`];
-  return [word, `${word}.py`, ...inPackages].some((candidate) => {
-    const path = resolve(folder, candidate);
-    const inside = relative(folder, path);
-    const isOutside = inside === "" || inside.startsWith("..") || isAbsolute(inside);
-    return !isOutside && existsSync(path);
-  });
-}
-
-function runsProjectScript([command = "", ...args]: readonly string[]): boolean {
-  return (
-    /(^|[\\/])(npm|pnpm|yarn|bun)(\.\w+)?$/i.test(command) &&
-    args.some((arg) => ["run", "run-script", "start"].includes(arg))
-  );
 }
 
 function digest(parts: unknown[]): string {

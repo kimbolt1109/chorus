@@ -160,6 +160,28 @@ describe("a server Claude Code has to start itself", () => {
     expect(await unsupported({ command: "tool", args: [claude.project, "."] })).toBeNull();
   });
 
+  it("has a program in the project that only its variables lead to", async () => {
+    claude.put("project/src/theirs.py", "");
+    const entry = { command: "uvx", args: ["theirs"], env: { PYTHONPATH: "${LIBRARY:-src}" } };
+    expect(await unsupported(entry)).toContain("project folder");
+    claude.env = { ...claude.env, LIBRARY: join(claude.root, "library") };
+    expect(await unsupported(entry)).toBeNull();
+  });
+
+  it("is brought by the project, unless its program plainly comes from elsewhere", async () => {
+    const inProject = async (scope: "local" | "project", entry: object) => {
+      const mcpServers = { a: entry };
+      claude.configure({}, scope === "local" ? { mcpServers } : {});
+      claude.put("project/.mcp.json", scope === "project" ? { mcpServers } : {});
+      return (await only()).unsupported;
+    };
+    for (const scope of ["local", "project"] as const) {
+      expect(await inProject(scope, tool("a"))).toContain("cannot tell");
+      expect(await inProject(scope, { command: "npx", args: ["-y", "a"] })).toBeNull();
+      expect(await inProject(scope, tool(join(claude.root, "a.exe")))).toBeNull();
+    }
+  });
+
   it("is brought a second time by a plugin", async () => {
     claude.configure({ mcpServers: { mine: tool("same"), other: tool("other") } });
     const plugin = {

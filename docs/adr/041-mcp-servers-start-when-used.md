@@ -45,8 +45,12 @@ start. A session is told when a list is no longer the one it was given.
 **Some servers stay direct**, and Settings says why:
 
 - It sends its client requests (project folder, a model, questions) or channel messages.
-- Its program is in the project folder. An agent could change it between the start of the session and
-  the first call.
+- Its program is in the project folder, or the tool that starts it looks for it there, as `node .`,
+  `python -m`, `uv run`, `npm run` and `cargo run` do. An agent that may only edit files could change
+  it between the start of the session and the first call.
+- The project brings it, in `.mcp.json` or in the owner's settings for that project, and it does not
+  plainly come from elsewhere. Plain are a full path outside the project and a package that npx, bunx
+  or uvx fetches.
 - Its entry has fields Uriel does not know, or a plugin brings the same server again.
 
 The whole session stays as before when
@@ -99,7 +103,9 @@ The first call to a server waits for its start. It took 0.9 to 1.2 s as a whole 
 - A server that lists resources is started when a session in another folder asks for the list, because
   the resources may be the first folder's files.
 - A server does not get the few variables that only Claude Code has, such as its messaging socket.
-- A lazy start also reads what the project folder holds at that moment, for example an `.npmrc`. With
-  a direct start the same change would count from the next session on. Programs, modules and packages
-  in the project are checked again right before the start; other files are not.
+- A lazy start also reads what the project folder holds at that moment. Whatever could lead to another
+  program is looked at again right before the start: files and packages the command names, the names
+  in `package.json`, `.npmrc`, `bunfig.toml` and the variables that make an interpreter load code. A
+  file that only the server itself reads is not. With a direct start such a change would count from
+  the next session on.
 - claude.ai connectors could not be tried without a login. Uriel does not touch them.
