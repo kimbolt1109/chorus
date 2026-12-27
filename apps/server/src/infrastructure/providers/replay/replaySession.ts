@@ -84,6 +84,7 @@ export class ReplaySession implements ProviderSession {
       memory: this.config.memory,
     });
     const turn = new ReplayTurn({
+      profileId: this.config.profileId,
       steps,
       mode: this.mode,
       cwd: this.config.cwd,

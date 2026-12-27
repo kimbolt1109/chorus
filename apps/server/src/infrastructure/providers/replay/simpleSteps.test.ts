@@ -4,7 +4,7 @@ import { makeStepRig } from "@tests/support/stepRig.js";
 
 import type { Scheduler } from "./scheduler.js";
 import { createScheduler } from "./scheduler.js";
-import { runTodo, runToolCall, waitDelay } from "./simpleSteps.js";
+import { reportQuota, runTodo, runToolCall, waitDelay } from "./simpleSteps.js";
 
 describe("runToolCall", () => {
   it("shows the call running, then completed with a scripted result preview", async () => {
@@ -99,5 +99,27 @@ describe("waitDelay", () => {
     rig.controller.abort();
 
     await expect(waitDelay(rig.ctx, 600_000)).resolves.toEqual({ kind: "stopped" });
+  });
+});
+
+describe("reportQuota", () => {
+  it("reports the used share of the 5-hour window and leaves the weekly one alone", () => {
+    const rig = makeStepRig();
+
+    expect(reportQuota(rig.ctx, { type: "quota", usedPercent: 90 })).toEqual({ kind: "continue" });
+
+    expect(rig.events).toMatchObject([
+      {
+        type: "quota.updated",
+        usage: {
+          profileId: "replay",
+          windows: [
+            { id: "five_hour", usedPercent: 90 },
+            { id: "weekly", usedPercent: 30 },
+          ],
+          source: "live-event",
+        },
+      },
+    ]);
   });
 });

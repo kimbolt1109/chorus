@@ -36,6 +36,7 @@ function contextWith(
   };
   let next = 0;
   return {
+    profileId: "replay",
     signal,
     cwd,
     mode,

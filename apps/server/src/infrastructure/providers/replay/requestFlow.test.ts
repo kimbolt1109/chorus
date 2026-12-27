@@ -32,6 +32,7 @@ function contextWith(signal: AbortSignal, events: AdapterEvent[]): StepContext {
   };
   let next = 0;
   return {
+    profileId: "replay",
     signal,
     cwd: "/unused-by-requests",
     mode: "ask",

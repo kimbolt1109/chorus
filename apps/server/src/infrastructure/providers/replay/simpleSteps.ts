@@ -1,9 +1,11 @@
+import { replayUsage } from "./replayQuota.js";
 import type { ReplayStep } from "./scenarios.js";
 import type { StepContext, StepOutcome } from "./stepContext.js";
 
 type BackgroundStep = Extract<ReplayStep, { type: "background" }>;
 type ToolCallStep = Extract<ReplayStep, { type: "tool_call" }>;
 type TodoStep = Extract<ReplayStep, { type: "todo" }>;
+type QuotaStep = Extract<ReplayStep, { type: "quota" }>;
 type TokensStep = Extract<ReplayStep, { type: "tokens" }>;
 
 export async function runToolCall(ctx: StepContext, step: ToolCallStep): Promise<StepOutcome> {
@@ -59,5 +61,15 @@ export function reportTokens(ctx: StepContext, step: TokensStep): StepOutcome {
         : { cachedInputTokens: step.cachedInputTokens }),
     },
   });
+  return { kind: "continue" };
+}
+
+/** Reports that this much of the 5-hour window is used, the way a real CLI does while a turn runs. */
+export function reportQuota(ctx: StepContext, step: QuotaStep): StepOutcome {
+  const usage = replayUsage(ctx.profileId, ctx.clock());
+  const windows = usage.windows.map((window) =>
+    window.id === "five_hour" ? { ...window, usedPercent: step.usedPercent } : window,
+  );
+  ctx.emit({ type: "quota.updated", usage: { ...usage, windows, source: "live-event" } });
   return { kind: "continue" };
 }
