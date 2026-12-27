@@ -6,6 +6,8 @@ export type ShellInbound =
 
 /** What the server tells the shell, one JSON object per line on the server's stdout. */
 export type ShellOutbound =
+  /** Another server has the data folder; this one waits a few seconds for it to end. */
+  | { type: "chorus.waiting" }
   | { type: "chorus.ready"; port: number }
   | { type: "chorus.notify"; id: string; title: string; body: string; route: string }
   | { type: "chorus.busy"; working: number };

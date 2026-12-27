@@ -314,6 +314,10 @@ or the arrow keys and Enter, or a choice number). It starts the built server on 
 when none answers and stops it on exit, so no browser is needed. That server is always the one beside
 the terminal client, never one found in the folder you are in; `APP_SERVER_ENTRY` names another.
 
+Only one Uriel can use a data folder at a time, so that two of them never treat each other's running
+work as left over from a crash. While the desktop app is open (also when only its tray icon is), or
+`uriel` runs in another terminal, a second one says so and ends.
+
 The steps between two messages fold into one line, such as `+ 1 command, 5 edits, 3 reads`. Click it to
 see them and click again to fold them away; a step that is still running stays in view. Inside, long
 output, tool results and diffs start short and open in full on a click. From the keyboard, press Tab,

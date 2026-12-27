@@ -31,6 +31,17 @@ how the screen is drawn.
   needs a hidden `cmd.exe` between the two: libuv puts a direct child in a job that dies with its
   parent, and a detached server has no console, so closing one of its shells opened a visible
   terminal window. The `cmd.exe` costs about 6 MB while the terminal runs.
+- **One server per data folder** (added 2026-12-27). The terminal's server and the desktop app's use
+  the same data folder. A second server took the first one's live work for what a crash had left
+  behind: it cancelled open approvals, stopped chats, gave a team task to a second worker, and sent
+  every timed message twice. The server's entry point now holds a SQLite `BEGIN EXCLUSIVE` on
+  `server.lock` in the data folder for as long as the process lives. Windows frees it when the process
+  dies, so a crash cannot leave it stuck, and no process id has to be checked. It then makes sure that
+  nobody else has `chorus.sqlite` open, which also finds a 0.2.11 server that knows nothing of the
+  lock. It waits 9 seconds, because a server that is quitting may take 8, and then ends with one
+  sentence that says what to do. A second server that runs but leaves the recovery steps out was
+  rejected: when the first is started again, it would recover the second one's live work. An app of
+  0.2.11 that is started second still starts, because only the new server looks.
 - **Nothing in the current folder is run** (changed 2026-12-27). `uriel` is typed in repositories of
   any origin. The server is the one beside the client, or the one `APP_SERVER_ENTRY` names; it was
   once searched for from the current folder upwards. The server runs in its data folder, because

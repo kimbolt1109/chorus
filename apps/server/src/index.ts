@@ -95,6 +95,10 @@ import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
 import { McpServerFiles } from "@/infrastructure/mcpHub/mcpServerFiles.js";
 import { createMcpChildStarter } from "@/infrastructure/mcpHub/stdioMcpChild.js";
+import {
+  lockDataFolder,
+  type DataFolderLock,
+} from "@/infrastructure/persistence/dataFolderLock.js";
 import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { UnreadableRows } from "@/infrastructure/persistence/unreadableRows.js";
@@ -112,7 +116,7 @@ import {
   type ShellNotificationLink,
   type ShellNotificationLinkOptions,
 } from "@/infrastructure/process/shellNotificationLink.js";
-import { attachShellStdio } from "@/infrastructure/process/shellStdio.js";
+import { attachShellStdio, formatShellOutbound } from "@/infrastructure/process/shellStdio.js";
 import { createAcpAdapter } from "@/infrastructure/providers/acp/acpAdapter.js";
 import { createHermesAdapter } from "@/infrastructure/providers/hermes/hermesAdapter.js";
 import { createQwenAdapter } from "@/infrastructure/providers/qwen/qwenAdapter.js";
@@ -852,12 +856,36 @@ function isMainEntrypoint(argv1: string | undefined, metaUrl: string): boolean {
  */
 const SHUTDOWN_LIMIT_MS = 8_000;
 
-if (isMainEntrypoint(process.argv[1], import.meta.url)) {
+/** Takes the data folder, or says on stderr who has it, sets the exit code and returns null. */
+async function lockOwnDataFolder(config: Config): Promise<DataFolderLock | null> {
+  try {
+    return await lockDataFolder(config.dataDir, {
+      onWaiting: () => {
+        if (config.shellStdio)
+          process.stdout.write(formatShellOutbound({ type: "chorus.waiting" }));
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+    return null;
+  }
+}
+
+async function runServer(): Promise<void> {
   ignoreProgramsInWorkingFolder();
   const config = loadConfig();
   forgetCompileCacheFolder();
+  // Not in createChorusApp: this belongs to the process, and a test may open two apps on one folder.
+  const lock = await lockOwnDataFolder(config);
+  if (lock === null) return;
+  process.once("exit", () => lock.release());
   const app = createChorusApp({ config });
   const logger = getLogger("chorus");
+  if (lock.problem !== null) {
+    logger.warn("the data folder could not be locked", { error: lock.problem });
+  }
   let exiting = false;
   const handleShutdown = (signal: string, exitCode = 0): void => {
     if (exiting) return;
@@ -915,3 +943,5 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     }
   });
 }
+
+if (isMainEntrypoint(process.argv[1], import.meta.url)) void runServer();
