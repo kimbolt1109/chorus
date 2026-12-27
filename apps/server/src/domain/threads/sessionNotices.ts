@@ -1,5 +1,7 @@
 import type { TurnItem } from "@chorus/core";
 
+import { namesOf, type AgentsAtWork } from "./idleGuard.js";
+
 type NoticeItem = Extract<TurnItem, { type: "notice" }>;
 
 /** Says that the CLI lost the session, and whether the new one was told what was said before. */
@@ -17,6 +19,23 @@ export function forkParentMissingNotice(runId: string): NoticeItem {
     `fork-parent-missing-${runId}`,
     "The thread this was forked from was deleted, so this session starts without its messages.",
   );
+}
+
+/** Says what a turn ended by starting a new session: agents and commands in the background. */
+export function endedWorkNotice(runId: string, agents: AgentsAtWork, commands: number): NoticeItem {
+  const parts = [
+    agents.count === 0 ? [] : [`${counted(agents.count, "agent")}${namesOf(agents)}`],
+    commands === 0 ? [] : [counted(commands, "command")],
+  ].flat();
+  return warning(
+    `ended-work-${runId}`,
+    `The settings of this chat changed, which takes a new session. That ended what still ran in the background: ${parts.join(" and ")}.`,
+  );
+}
+
+function counted(count: number, noun: "agent" | "command"): string {
+  if (count > 1) return `${count} ${noun}s`;
+  return noun === "agent" ? "an agent" : "a command";
 }
 
 /** `copy` is the commit with the files as they were just before. */

@@ -10,6 +10,7 @@ vi.setConfig({ testTimeout: 60_000 });
 
 const WAIT_MS = 30_000;
 const DAY_MS = 24 * 3_600_000;
+const DONE = { type: "turn.terminal", status: "completed", sessionReusable: true } as const;
 
 type Patch = RpcParams<"threads.update">["patch"];
 
@@ -24,6 +25,8 @@ describe("a chat whose turn has ended while its agents go on", () => {
   /** One turn has ended. It left `agents` at work, by what they do, and `commands` in the shell. */
   async function setUp(agents: string[], commands = 0) {
     const cli = new ScriptedCli();
+    /** Every session after the first has a CLI of its own. */
+    const later: ScriptedCli[] = [];
     let lateMs = 0;
     const rig = createThreadTestRig({
       clock: () => new Date(Date.now() + lateMs).toISOString(),
@@ -31,7 +34,12 @@ describe("a chat whose turn has ended while its agents go on", () => {
         ...fallback,
         profile,
         capabilities: () => SCRIPTED_CLI_CAPABILITIES,
-        open: async () => cli.session(),
+        open: async () => {
+          if (cli.opens === 0) return cli.session();
+          const next = new ScriptedCli();
+          later.push(next);
+          return next.session();
+        },
       }),
     });
     rigs.push(rig);
@@ -63,7 +71,7 @@ describe("a chat whose turn has ended while its agents go on", () => {
         pendingCount: agents.length + commands,
         agentCount: agents.length,
       },
-      { type: "turn.terminal", status: "completed", sessionReusable: true },
+      DONE,
     );
     await until(() => rig.store.getThread(threadId)?.status === "idle");
     const endAgents = async () => {
@@ -74,8 +82,24 @@ describe("a chat whose turn has ended while its agents go on", () => {
     const agentStatus = () =>
       rig.store.listItems([runId]).find(({ item }) => item.id === "agent-0")?.item.status;
     const update = (patch: Patch) => rig.threads.update({ threadId, patch });
-    const later = (ms: number) => void (lateMs += ms);
-    return { rig, cli, project, threadId, runId, update, endAgents, agentStatus, later };
+    const wait = (ms: number) => void (lateMs += ms);
+    /** Sends a message to a new session and returns the notices of its run. */
+    const sayAnew = async () => {
+      const count = later.length;
+      const next = await rig.threads.send({
+        threadId,
+        text: "and now?",
+        attachments: [],
+        delivery: "queue",
+      });
+      await until(() => later[count]?.sent.length === 1);
+      later[count]?.emit(DONE);
+      await until(() => rig.store.getRun(next.runId)?.status === "completed");
+      return rig.store
+        .listItems([next.runId])
+        .flatMap(({ item }) => (item.type === "notice" ? [item.text] : []));
+    };
+    return { rig, cli, threadId, runId, update, endAgents, agentStatus, wait, sayAnew };
   }
 
   for (const [action, patch] of [
@@ -83,15 +107,15 @@ describe("a chat whose turn has ended while its agents go on", () => {
     ["settled", { lifecycle: "settled" }],
   ] as const) {
     it(`lets them finish when it is ${action}, and rests the session afterwards`, async () => {
-      const { rig, cli, update, endAgents, agentStatus, later } = await setUp(["read the parser"]);
+      const { rig, cli, update, endAgents, agentStatus, wait } = await setUp(["read the parser"]);
       await update(patch);
-      later(DAY_MS);
+      wait(DAY_MS);
       await rig.threads.sweepLifecycle();
       expect(cli.closes).toBe(0);
       expect(agentStatus()).toBe("running");
 
       await endAgents();
-      later(DAY_MS);
+      wait(DAY_MS);
       await rig.threads.sweepLifecycle();
       expect(cli.closes).toBe(1);
       expect(agentStatus()).toBe("completed");
@@ -135,6 +159,19 @@ describe("a chat whose turn has ended while its agents go on", () => {
     await rig.threads.revert({ threadId, runId });
     expect((await update(SWITCH)).profileId).toBe("codex");
     expect(cli.closes).toBe(1);
+  });
+
+  it("ends them for full access with the next message, and says what was ended", async () => {
+    const { cli, update, agentStatus, sayAnew } = await setUp(["read the parser"], 2);
+    await update({ mode: "full" });
+    expect(await sayAnew()).toEqual([
+      'The settings of this chat changed, which takes a new session. That ended what still ran in the background: an agent ("read the parser") and 2 commands.',
+    ]);
+    expect(cli.closes).toBe(1);
+    expect(agentStatus()).toBe("interrupted");
+
+    await update({ mode: "ask" });
+    expect(await sayAnew()).toEqual([]);
   });
 
   it("says to stop the turn while one runs", async () => {

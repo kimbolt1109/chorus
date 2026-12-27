@@ -3,6 +3,7 @@ import type { AdapterEvent, ProviderSession, TurnItem } from "@chorus/core";
 import type { Store } from "@/domain/persistence/store.js";
 
 import type { AgentsAtWork } from "./idleGuard.js";
+import { endedWorkNotice } from "./sessionNotices.js";
 import type { ThreadRuntime } from "./threadSessionRunner.js";
 import { settleOpenItems } from "./threadRecovery.js";
 import {
@@ -49,6 +50,17 @@ export function agentsAtWork(
     .filter(({ status }) => status === "running")
     .map(({ name, description }) => description || name);
   return { count: runtime.backgroundAgents, tasks };
+}
+
+/** For a turn that has to replace the session; null when nothing goes on in its background. */
+export function noticeOfWorkEndedBy(
+  runId: string,
+  runtime: ThreadRuntime,
+  store: Pick<Store, "listItemsOfType">,
+): TurnItem | null {
+  if (runtime.backgroundPending === 0) return null;
+  const agents = agentsAtWork(runtime, store);
+  return endedWorkNotice(runId, agents, runtime.backgroundPending - agents.count);
 }
 
 export function releaseTurn(runtime: ThreadRuntime, turn: ActiveTurn): void {

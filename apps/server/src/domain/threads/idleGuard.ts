@@ -35,11 +35,18 @@ export function requireIdle(thread: Thread, work: ChatWork, action: string): voi
   );
 }
 
-function describeAgents({ count, tasks }: AgentsAtWork): string {
-  const named = tasks.slice(0, NAMED).map((task) => `"${oneLine(task, NAME_LIMIT)}"`);
-  const more = named.length > 0 && count > named.length ? ` and ${count - named.length} more` : "";
-  const names = named.length === 0 ? "" : ` (${named.join(", ")}${more})`;
+function describeAgents(agents: AgentsAtWork): string {
+  const { count } = agents;
+  const names = namesOf(agents);
   return count === 1
     ? `An agent of this chat is still at work${names}. Wait for it, or stop it`
     : `${count} agents of this chat are still at work${names}. Wait for them, or stop them`;
+}
+
+/** What the agents do, in brackets and with a space before; empty when it is not known of any. */
+export function namesOf({ count, tasks }: AgentsAtWork): string {
+  const named = tasks.slice(0, NAMED).map((task) => `"${oneLine(task, NAME_LIMIT)}"`);
+  if (named.length === 0) return "";
+  const more = count > named.length ? ` and ${count - named.length} more` : "";
+  return ` (${named.join(", ")}${more})`;
 }

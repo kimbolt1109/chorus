@@ -66,6 +66,7 @@ import {
   holdTeamTurn,
   isSelfStartedTurn,
   keepWithItsRun,
+  noticeOfWorkEndedBy,
   releaseTurn,
   turnOf,
   untilBackgroundSettles,
@@ -212,7 +213,9 @@ export class ThreadSessionRunner {
 
     try {
       if (!reused && runtime.session !== null) {
+        const ended = noticeOfWorkEndedBy(run.id, runtime, this.deps.store);
         await this.closeSession(runtime);
+        if (ended !== null && start === "resume") this.addNotice(runtime, thread, active, ended);
       }
       if (start === "blank" && thread.nativeSessionId !== null) {
         this.keepSessionId(thread.id, null);
