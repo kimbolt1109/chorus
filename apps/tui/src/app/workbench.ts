@@ -6,6 +6,7 @@ import {
   describeLightThread,
   lightModeOf,
   type PermissionMode,
+  type Run,
   whenLightCounts,
 } from "@chorus/core";
 
@@ -55,11 +56,13 @@ import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, type LaunchMode } from "./launch.js";
 import { createRemember } from "./remember.js";
+import { revertTurnQuestion } from "./revertTurn.js";
 import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
   activeToast,
   createAppState,
+  latestRun,
   openRequest,
   sidebarThreads,
   threadBusy,
@@ -222,6 +225,8 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   let lastKeyAt = now();
   let requestId: string | null = null;
   let requestSeenAt = 0;
+  /** The turn the open question names: a newer one can start before it is answered. */
+  let reverting: Run | null = null;
 
   function set(updater: (previous: AppState) => AppState): void {
     state = updater(state);
@@ -1044,21 +1049,18 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "archiveDo":
         if (await actions.updateThread({ archived: true })) actions.toast("success", "Archived.");
         return;
-      case "revert":
-        set((previous) => ({
-          ...previous,
-          modal: {
-            kind: "confirm",
-            title: "Revert the last turn?",
-            body: "The workspace is restored to the checkpoint taken before that turn.",
-            label: "Revert",
-            command: "revertDo",
-            argument: null,
-          },
-        }));
+      case "revert": {
+        const run = latestRun(state);
+        reverting = run;
+        if (run === null) {
+          actions.toast("info", "This thread has no turn to revert.");
+          return;
+        }
+        set((previous) => ({ ...previous, modal: revertTurnQuestion(run) }));
         return;
+      }
       case "revertDo":
-        await actions.revertLastTurn();
+        if (reverting !== null) await actions.revertTurn(reverting);
         return;
       case "delete": {
         const thread = state.thread?.thread;

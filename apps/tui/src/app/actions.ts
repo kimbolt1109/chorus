@@ -7,6 +7,7 @@ import {
   type ProviderEntry,
   type RequestDecision,
   type RequestState,
+  type Run,
   type ShellEvent,
   type ShellSnapshot,
   type Thread,
@@ -33,7 +34,6 @@ import { countImages, createPromptDraft, type OutgoingMessage } from "./promptDr
 import { createQuestions, type Questions } from "./questions.js";
 import {
   createAppState,
-  latestRun,
   openRequest,
   selectedThread,
   sidebarThreads,
@@ -101,7 +101,8 @@ export interface Actions {
   setModel(profileId: string, model: ModelSelection): Promise<void>;
   loadDiff(scope: DiffScope): Promise<void>;
   loadOlder(): Promise<void>;
-  revertLastTurn(): Promise<void>;
+  /** Puts the files back to how they were before this turn. */
+  revertTurn(run: Run): Promise<void>;
   /** Changes the open thread. False when nothing changed; a refusal is shown as a toast. */
   updateThread(patch: Record<string, unknown>): Promise<boolean>;
   /**
@@ -729,12 +730,9 @@ export function createActions(deps: ActionDeps): Actions {
     }
   }
 
-  async function revertLastTurn(): Promise<void> {
-    const threadId = get().thread?.thread.id;
-    const run = latestRun(get());
-    if (threadId === undefined || run === null) return;
+  async function revertTurn(run: Run): Promise<void> {
     try {
-      await client.request("threads.revert", { threadId, runId: run.id });
+      await client.request("threads.revert", { threadId: run.threadId, runId: run.id });
       notify("success", `Reverted turn ${run.ordinal}.`);
     } catch (error) {
       notify("danger", error instanceof Error ? error.message : String(error));
@@ -844,7 +842,7 @@ export function createActions(deps: ActionDeps): Actions {
     setModel,
     loadDiff,
     loadOlder,
-    revertLastTurn,
+    revertTurn,
     updateThread,
     deleteThread,
     attachProvider,
