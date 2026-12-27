@@ -47,6 +47,28 @@ export class DeletedWorktrees {
     return join(this.folder, randomUUID());
   }
 
+  /**
+   * Moves the files of a worktree out that git is about to remove, so that git has only its record to
+   * delete: with installed dependencies the files take it minutes, in which no other worktree of the
+   * repository could be made. When a program has one open, that one stays, and `.git` with it.
+   * Answers with where the files are, for `deleteFiles` or `putBack`.
+   */
+  async takeFiles(path: string): Promise<string> {
+    const aside = this.freePath();
+    await mkdir(this.folder, { recursive: true });
+    try {
+      if (!(await isMoved(path, aside))) await moveParts(path, aside, [".git"]);
+    } catch (error) {
+      this.logger.warn("some files are left for git to delete", { path, error });
+    }
+    return aside;
+  }
+
+  /** Undoes `takeFiles`, for a worktree that git did not remove after all. */
+  async putBack(aside: string, path: string): Promise<void> {
+    if (!(await isMoved(aside, path))) await moveParts(aside, path);
+  }
+
   /** Whether `path` is below the folder in which Uriel makes its worktrees. */
   owns(path: string): boolean {
     return worktreePathKey(path).startsWith(`${worktreePathKey(this.worktreesDir)}${sep}`);
@@ -75,7 +97,7 @@ export class DeletedWorktrees {
       await writeFile(join(path, REMAINS_MARK), MARK_TEXT);
       if (await this.moveWhole(path)) return;
       const aside = this.freePath();
-      await moveParts(path, aside);
+      await moveParts(path, aside, [REMAINS_MARK]);
       void this.deleteFiles(aside);
       void this.moveLater(path);
     } catch (error) {
@@ -125,11 +147,11 @@ export class DeletedWorktrees {
   }
 }
 
-/** Moves what is not in use. A folder in use stays, and so do those it is in. */
-async function moveParts(from: string, to: string): Promise<void> {
-  await mkdir(to);
+/** Moves what is not in use, but for `staying`. A folder in use stays, and so do those it is in. */
+async function moveParts(from: string, to: string, staying: readonly string[] = []): Promise<void> {
+  await mkdir(to, { recursive: true });
   for (const entry of await readdir(from, { withFileTypes: true })) {
-    if (entry.name === REMAINS_MARK) continue;
+    if (staying.includes(entry.name)) continue;
     const [inner, target] = [join(from, entry.name), join(to, entry.name)];
     if (!(await isMoved(inner, target)) && entry.isDirectory()) await moveParts(inner, target);
   }

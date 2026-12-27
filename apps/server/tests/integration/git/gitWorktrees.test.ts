@@ -8,7 +8,7 @@ import { DeletedWorktrees } from "@/domain/threads/deletedWorktrees.js";
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 import { createToolRunners } from "@/infrastructure/git-core/gitTools.js";
-import { createWorktree } from "@/infrastructure/git/gitWorktrees.js";
+import { createWorktree, removeWorktree } from "@/infrastructure/git/gitWorktrees.js";
 
 import {
   createBareRemote,
@@ -22,6 +22,7 @@ import {
 } from "@tests/support/gitRepo.js";
 import { leaveHalfMade } from "@tests/support/halfMade.js";
 import { holdOpen } from "@tests/support/holdOpen.js";
+import { recordingLogger } from "@tests/support/loggers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -330,6 +331,61 @@ describe("worktrees", () => {
     } finally {
       deleting.mockRestore();
     }
+  });
+
+  describe.runIf(process.platform === "win32")("a worktree that a program has open", () => {
+    async function heldWorktree(beforeRemoval: (path: string) => void) {
+      const repo = createRepo();
+      const worktreesDir = createTempDir("chorus worktrees ");
+      const path = join(worktreesDir, "team-1", "held");
+      await git.createWorktree(repo.dir, { path, branch: "held", baseRef: "main" });
+      repoAt(path).write("node_modules/big/index.js", "1\n");
+      repoAt(path).write("node_modules/tool/index.js", "1\n");
+      const { git: real } = createToolRunners({ env: hermeticEnv(), gitPath: gitPathForTests() });
+      const runner: ToolRunner = {
+        ...real,
+        run: async (args, options) => {
+          if (args[0] === "worktree" && args[1] === "remove") beforeRemoval(path);
+          return real.run(args, options);
+        },
+      };
+      const release = await holdOpen(join(path, "node_modules", "tool"), 60_000);
+      const deleted = new DeletedWorktrees(worktreesDir, recordingLogger().logger);
+      const remove = () => removeWorktree(runner, repo.dir, path, deleted);
+      return { repo, path, release, remove };
+    }
+
+    it("leaves git only that part to delete, while others wait for their turn", async () => {
+      const left: string[] = [];
+      const { repo, release, remove } = await heldWorktree((path) => {
+        left.push(...readdirSync(path, { recursive: true }).map(String).sort());
+      });
+
+      try {
+        await remove();
+
+        expect(left).toEqual([".git", "node_modules", join("node_modules", "tool")]);
+        expect(await git.listWorktrees(repo.dir)).toHaveLength(1);
+      } finally {
+        await release();
+      }
+    });
+
+    it("has all its files again when git refuses to remove it", async () => {
+      const { repo, path, release, remove } = await heldWorktree(() => {
+        throw new GitError("git worktree failed", { stderr: "fatal: refused" });
+      });
+
+      try {
+        await expect(remove()).rejects.toThrow("refused");
+
+        expect(repo.gitIn(path, "status", "--porcelain")).toBe("?? node_modules/");
+        expect(repoAt(path).exists("node_modules/big/index.js")).toBe(true);
+        expect(repoAt(path).exists("node_modules/tool/index.js")).toBe(true);
+      } finally {
+        await release();
+      }
+    });
   });
 
   it("leaves the files of a worktree that has lost its .git file, as git does", async () => {

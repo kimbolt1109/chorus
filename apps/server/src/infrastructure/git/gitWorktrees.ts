@@ -125,35 +125,39 @@ export async function removeWorktree(
   const own = deleted?.owns(target) === true ? deleted : undefined;
   const entry = await findWorktree(git, repoCwd, target);
   const isFree = entry !== undefined && entry.locked !== true;
-  const aside = own !== undefined && isFree ? await takeFiles(target, own.freePath()) : null;
+  const aside = own !== undefined && isFree ? await takeFiles(target, own) : null;
   // Once more for one that git still has locked, because it never finished making it.
   const force = entry?.halfMade === true ? ["--force", "--force"] : ["--force"];
   try {
     await git.run(["worktree", "remove", ...force, "--", target], { cwd: repoCwd });
   } catch (error) {
-    if (aside !== null) await rename(aside, target);
-    if (!(error instanceof GitError)) throw error;
-    if (NOT_A_WORKTREE.test(error.stderr)) return;
+    const isStranger = error instanceof GitError && NOT_A_WORKTREE.test(error.stderr);
     // Git forgets a worktree also when it could not delete all of it, but not when it refused to.
-    if (own === undefined || (await findWorktree(git, repoCwd, target)) !== undefined) throw error;
+    const isForgotten =
+      own !== undefined &&
+      error instanceof GitError &&
+      !isStranger &&
+      (await isUnlisted(git, repoCwd, target));
+    if (aside !== null && !isForgotten) await own?.putBack(aside, target);
+    if (isStranger) return;
+    if (!isForgotten) throw error;
   }
   if (aside !== null) void own?.deleteFiles(aside);
   await own?.takeRemains(target);
 }
 
-/**
- * Moves the files of a worktree that git is about to remove to `aside`, so that git has only its
- * record to delete: with installed dependencies the files take it minutes, in which no other
- * worktree of the repository could be made. Null when they stay: a program has one open, or git
- * would refuse to remove the folder.
- */
-async function takeFiles(path: string, aside: string): Promise<string | null> {
-  if (!(await isRecorded(path))) return null;
-  await mkdir(dirname(aside), { recursive: true });
-  return rename(path, aside).then(
-    () => aside,
-    () => null,
-  );
+/** Null when the files stay, because git would refuse to remove the folder. */
+async function takeFiles(path: string, deleted: DeletedWorktrees): Promise<string | null> {
+  return (await isRecorded(path)) ? deleted.takeFiles(path) : null;
+}
+
+/** False also when git cannot say. */
+async function isUnlisted(git: ToolRunner, repoCwd: string, path: string): Promise<boolean> {
+  try {
+    return (await findWorktree(git, repoCwd, path)) === undefined;
+  } catch {
+    return false;
+  }
 }
 
 async function findWorktree(
