@@ -8,6 +8,7 @@ import { fakeHost, press } from "./testHost.js";
 async function openList(names: string[]) {
   let rows = names;
   let hold: Promise<void> | null = null;
+  let loads = 0;
   const done: string[] = [];
   const selected: (string | null)[] = [];
   const screen = createListScreen(fakeHost({ answers: {} }).host, {
@@ -15,6 +16,7 @@ async function openList(names: string[]) {
     title: "Names",
     help: "x do it",
     async load() {
+      loads += 1;
       const loaded = rows;
       await hold;
       return {
@@ -38,7 +40,20 @@ async function openList(names: string[]) {
           done.push(rowId ?? "nobody");
         },
       },
+      {
+        key: "a",
+        label: "Change the list",
+        async run() {
+          await hold;
+          return "refresh";
+        },
+      },
     ],
+    async extra(_host, _data, _command, key) {
+      if (key.name !== "e") return false;
+      await hold;
+      return "refresh";
+    },
   });
   await screen.enter();
   return {
@@ -58,6 +73,9 @@ async function openList(names: string[]) {
     },
     down: () => screen.key({ kind: "move", delta: 1 }, press("j")),
     doIt: () => screen.key({ kind: "insert", text: "x" }, press("x")),
+    /** Presses `a`, whose action asks for a new load, or `e`, a key the section takes itself. */
+    ask: (key: "a" | "e") => screen.key({ kind: "insert", text: key }, press(key)),
+    loads: () => loads,
     shown: () => screen.view(120, 20).map(stripAnsi).join("\n"),
   };
 }
@@ -117,5 +135,18 @@ describe("a list that takes long to load", () => {
     expect(selected).toEqual(["Ada"]);
     await screen.reload();
     expect(selected).toEqual(["Ada"]);
+  });
+
+  it.each(["a", "e"] as const)("is loaded after %s, but not once it was left", async (key) => {
+    const { screen, slow, ask, loads } = await openList(["Ada"]);
+    await ask(key);
+    expect(loads()).toBe(2);
+    const release = slow();
+    const asking = ask(key);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    screen.leave();
+    release();
+    await asking;
+    expect(loads()).toBe(2);
   });
 });

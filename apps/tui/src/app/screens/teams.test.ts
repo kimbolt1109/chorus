@@ -1,7 +1,7 @@
 import type { TeamEvent } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { CLAUDE, openWorkbench } from "@/app/workbench.fixtures.js";
+import { CLAUDE, heldAnswer, openWorkbench } from "@/app/workbench.fixtures.js";
 import { stripAnsi } from "@/ui/ansi.js";
 
 import { createTeamsScreen } from "./teams.js";
@@ -150,6 +150,37 @@ describe("the tasks of the selected run", () => {
     };
     await visit();
     await visit();
+  });
+
+  it.each([
+    { key: "a", status: "awaiting_plan_approval", method: "teams.approvePlan" },
+    { key: "u", status: "failed", method: "teams.resume" },
+  ])("are not followed again when $key is answered after Esc", async ({ key, status, method }) => {
+    const reply = heldAnswer<object>();
+    const app = await openWorkbench({
+      shell: { teamRuns: [{ ...RUN, status } as never] },
+      answer: (asked) => (asked === method ? reply.promise : undefined),
+    });
+    await app.type("/teams");
+    await app.press("return");
+    void app.tap(key, { sequence: key });
+    await app.settle();
+    expect(app.sent(method)).toHaveLength(1);
+    await app.press("escape");
+    reply.give({});
+    await app.settle();
+    expect(app.following("team")).toBe(0);
+  });
+
+  it("are those of one run at a time", async () => {
+    const second = { ...RUN, id: "run-2", goal: "Fix the import" };
+    const app = await openWorkbench({ shell: { teamRuns: [RUN as never, second as never] } });
+    await app.type("/teams");
+    await app.press("return");
+    app.push("team", snapshot);
+    await app.press("down");
+    expect(app.following("team")).toBe(1);
+    expect(app.screen()).not.toContain("Store entries");
   });
 
   it("are no longer followed once the conductor thread is open", async () => {

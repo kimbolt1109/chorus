@@ -111,6 +111,11 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
     }
   }
 
+  /** After something that took a while: a section the owner has left must not follow its rows. */
+  async function reload(): Promise<void> {
+    if (isOpen) await refresh();
+  }
+
   return {
     id: spec.id,
     title: spec.title,
@@ -121,9 +126,7 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
       await refresh();
     },
 
-    async reload() {
-      if (isOpen) await refresh();
-    },
+    reload,
 
     leave() {
       isOpen = false;
@@ -165,7 +168,7 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
       if (data !== null && spec.extra !== undefined) {
         const handled = await spec.extra(host, data, command, key, selectedId);
         if (handled === "refresh") {
-          await refresh();
+          await reload();
           return true;
         }
         if (handled) return true;
@@ -194,7 +197,7 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
       const action = actions.find((candidate) => candidate.key === runKey);
       if (action === undefined) return false;
       const result = await action.run(host, data, selectedId);
-      if (result === "refresh") await refresh();
+      if (result === "refresh") await reload();
       return true;
     },
   };
