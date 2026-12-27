@@ -38,6 +38,7 @@ export function makeStepRig(options: StepRigOptions = {}): StepRig {
   };
   let next = 0;
   const ctx: StepContext = {
+    profileId: "replay",
     signal: controller.signal,
     cwd: options.cwd ?? tmpdir(),
     mode: options.mode ?? "auto",

@@ -8,6 +8,7 @@ import type { StepContext } from "./stepContext.js";
 import { runStep } from "./stepRunner.js";
 
 export interface ReplayTurnOptions {
+  profileId: string;
   steps: readonly ReplayStep[];
   mode: PermissionMode;
   cwd: string;
@@ -40,6 +41,7 @@ export class ReplayTurn {
     this.queue = [...options.steps];
     this.ledger = new ItemLedger(options.emit);
     this.ctx = {
+      profileId: options.profileId,
       signal: this.controller.signal,
       cwd: options.cwd,
       mode: options.mode,

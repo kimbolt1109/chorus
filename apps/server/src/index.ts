@@ -118,6 +118,7 @@ import { createTuiBridgeAdapter } from "@/infrastructure/providers/tui/tuiBridge
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { createCodexAdapter } from "@/infrastructure/providers/codex/codexAdapter.js";
 import { createReplayAdapter } from "@/infrastructure/providers/replay/replayAdapter.js";
+import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
 import { createNodePtySpawner } from "@/infrastructure/terminals/nodePtySpawner.js";
 import { CompositeTerminalAdapter } from "@/infrastructure/timers/compositeTerminal.js";
 import { resolveOrcaCliPath } from "@/infrastructure/timers/orcaCliPath.js";
@@ -137,6 +138,11 @@ export interface CreateAppOptions {
   config?: Config;
   /** Test seam: replaces the per-kind adapter factory. */
   adapterFactory?: AdapterFactory;
+  /**
+   * Plays every account with the replay provider, trying these scenarios first, so that no agent CLI
+   * can start. For the dry run of `scripts/compare-team.mjs`.
+   */
+  replayScenarios?: ReplayScenario[];
   /** Starts quota polling, initial probes and startup recovery unless set to false (tests). */
   startBackgroundWork?: boolean;
   /** Test seam: shortens the 60-second snooze/auto-settle sweep. */
@@ -249,7 +255,10 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     unitOfWork,
     adapterFactory:
       options.adapterFactory ??
-      createAdapterFactory({ env: config.env, dataDir: config.dataDir, spawn, mcpHub, logger }),
+      createAdapterFactory(
+        { env: config.env, dataDir: config.dataDir, spawn, mcpHub, logger },
+        options.replayScenarios,
+      ),
     onQuotaUpdated: () => {
       teamsRef.current?.notifyQuotaUpdated();
       // A limit-reset timer waits for a reset time that a fresh quota reading may now know.
@@ -764,6 +773,9 @@ function nativeProgram(name: "win-console-helper.exe" | "uriel-launcher.exe"): s
   return join(distDir, "native", name);
 }
 
+/** At 0 the replay provider would also skip the pauses a scenario asks for. */
+const REPLAY_STEP_MS = 1;
+
 interface AdapterFactoryDeps {
   env: NodeJS.ProcessEnv;
   dataDir: string;
@@ -772,13 +784,20 @@ interface AdapterFactoryDeps {
   logger: Logger;
 }
 
-function createAdapterFactory(shared: AdapterFactoryDeps): AdapterFactory {
+function createAdapterFactory(
+  shared: AdapterFactoryDeps,
+  replayScenarios: CreateAppOptions["replayScenarios"],
+): AdapterFactory {
   return (profile) => {
     const deps = {
       ...shared,
       clock: () => new Date().toISOString(),
       newId: () => randomUUID(),
     };
+    if (replayScenarios !== undefined) {
+      const options = { scenarios: replayScenarios, stepDelayMs: REPLAY_STEP_MS };
+      return createReplayAdapter({ ...profile, kind: "replay" }, deps, options);
+    }
     switch (profile.kind) {
       case "claude":
         return createClaudeAdapter(profile, deps);

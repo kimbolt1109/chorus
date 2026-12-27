@@ -69,6 +69,10 @@ const TokensStepSchema = z.object({
   outputTokens: z.number().int().nonnegative(),
   cachedInputTokens: z.number().int().nonnegative().optional(),
 });
+const QuotaStepSchema = z.object({
+  type: z.literal("quota"),
+  usedPercent: z.number().min(0).max(100),
+});
 const FailStepSchema = z.object({ type: z.literal("fail"), failure: FailureSchema });
 const UsageLimitStepSchema = z.object({
   type: z.literal("usage_limit"),
@@ -90,6 +94,7 @@ export const ReplayStepSchema = z.discriminatedUnion("type", [
   SubagentStepSchema,
   DelayStepSchema,
   TokensStepSchema,
+  QuotaStepSchema,
   FailStepSchema,
   UsageLimitStepSchema,
   BackgroundStepSchema,
