@@ -5,6 +5,7 @@ import type {
   ScheduleDelivery,
   ShellSnapshot,
   TeamSnapshot,
+  ThreadItem,
   ThreadSnapshot,
 } from "@chorus/core";
 
@@ -25,6 +26,8 @@ export interface SnapshotOptions {
   /** How many of the newest messages a team snapshot carries. */
   teamMessages: number;
   providers: () => ProviderEntry[];
+  /** What a thread's owner has to know although it is not stored. */
+  unsavedNotice?: (threadId: string) => ThreadItem | null;
 }
 
 export interface StreamSnapshot {
@@ -77,7 +80,13 @@ function readThread(
   const maxRuns = options.threadRuns + thread.queuedCount;
   const window = readThreadWindow(store, threadId, { maxRuns });
   const open = store.listRequests(threadId, { status: "open" });
-  return { thread, ...window, requests: mergeRequests(window.requests, open) };
+  const notice = options.unsavedNotice?.(threadId) ?? null;
+  return {
+    thread,
+    ...window,
+    items: notice === null ? window.items : [...window.items, notice],
+    requests: mergeRequests(window.requests, open),
+  };
 }
 
 function mergeRequests(inWindow: RequestState[], open: RequestState[]): RequestState[] {

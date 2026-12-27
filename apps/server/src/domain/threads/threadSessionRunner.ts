@@ -21,13 +21,14 @@ import { LOST_SESSION_CODE } from "@/domain/providers/lostSession.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { idleFailure, TurnIdleGuard, turnIdleLimits } from "@/domain/providers/turnIdleGuard.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import { quotedLength } from "@/lib/commandLine.js";
+import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
 import { wellFormed } from "@/lib/wellFormed.js";
 
 import { markNoteTold, owedNote } from "./fileRestore.js";
+import type { LateWrites } from "./lateWrites.js";
 import { isTeamHelper, startsLean, startsLight } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
@@ -117,13 +118,14 @@ export interface ThreadRuntime extends ModelInUse {
 
 export interface SessionRunnerDeps {
   store: Store;
-  unitOfWork: UnitOfWork;
+  lateWrites: LateWrites;
   liveOutput: LiveOutputHub;
   providers: ProviderRegistryPort;
   projects: ProjectServicePort;
   git: WorkspaceGit;
   queueStore: ThreadQueueStore;
   clock: () => string;
+  newId: () => string;
   logger: Logger;
   isShuttingDown: () => boolean;
   /** Saves what readers see of the replies this run is still writing, in whichever thread. */
@@ -211,7 +213,7 @@ export class ThreadSessionRunner {
         await this.closeSession(runtime);
       }
       if (start === "blank" && thread.nativeSessionId !== null) {
-        this.deps.queueStore.persistNativeSessionId(thread.id, null);
+        this.keepSessionId(thread.id, null);
       }
       if (this.shouldCancel(runtime, active)) {
         this.finishNow(runtime, active, "interrupted", null, runtime.deleted);
@@ -277,7 +279,9 @@ export class ThreadSessionRunner {
         if (this.shouldCancel(runtime, active)) {
           await interruptLiveSession(session);
         } else {
-          this.deps.queueStore.markRunningIfStarting(thread.id);
+          this.deps.lateWrites.make(thread.id, () =>
+            this.deps.queueStore.markRunningIfStarting(thread.id),
+          );
         }
       }
     } catch (error) {
@@ -405,7 +409,10 @@ export class ThreadSessionRunner {
   private openBackgroundTurn(runtime: ThreadRuntime, session: ProviderSession): void {
     const thread = this.deps.store.getThread(runtime.threadId);
     if (thread === null) return;
-    const runId = this.deps.queueStore.createBackgroundRun(thread);
+    const runId = this.deps.newId();
+    this.deps.lateWrites.make(thread.id, () =>
+      this.deps.queueStore.createBackgroundRun(thread, runId),
+    );
     const turn = createActiveTurn(runId, thread.model, thread.mode);
     turn.session = session;
     turn.started = true;
@@ -422,7 +429,10 @@ export class ThreadSessionRunner {
   ): Promise<boolean> {
     await untilBackgroundSettles(runtime);
     if (this.shouldCancel(runtime, active)) return false;
-    this.deps.queueStore.markStarting(runtime.threadId, runId, runtime.queue.length);
+    const { threadId, queue } = runtime;
+    this.deps.lateWrites.make(threadId, () =>
+      this.deps.queueStore.markStarting(threadId, runId, queue.length),
+    );
     return true;
   }
 
@@ -459,7 +469,9 @@ export class ThreadSessionRunner {
   private inputAtStart(threadId: string, { runId, input, teamOptions }: PendingRun): TurnInput {
     if (teamOptions?.textAtStart === undefined) return input;
     const latest = { ...input, text: teamOptions.textAtStart() };
-    this.deps.queueStore.recordInput(threadId, runId, latest);
+    this.deps.lateWrites.make(threadId, () =>
+      this.deps.queueStore.recordInput(threadId, runId, latest),
+    );
     return latest;
   }
 
@@ -471,13 +483,14 @@ export class ThreadSessionRunner {
   ): Promise<boolean> {
     const runs = runtime.sessionSettings;
     if (runs === null) return true;
-    const { store, unitOfWork } = this.deps;
+    const { store, clock } = this.deps;
+    const unitOfWork = this.deps.lateWrites.of(runtime.threadId);
     const refused = await matchSettings(session, runs, () => {
       const thread = store.getThread(runtime.threadId);
       return thread === null || this.shouldCancel(runtime, active) ? null : settingsOf(thread);
     });
     if (refused !== null) {
-      putBackRefused(this.deps, runtime.threadId, refused, runs);
+      putBackRefused({ unitOfWork, clock }, runtime.threadId, refused, runs);
       const failure = classifyRuntimeFailure(refused.error, "The CLI refused a setting");
       this.finishNow(runtime, active, "failed", failure);
       return false;
@@ -584,7 +597,7 @@ export class ThreadSessionRunner {
     if (nativeId !== null) {
       noteProviderSession(this.eventContext(runtime, thread.profileId), nativeId);
       if (nativeId !== thread.nativeSessionId) {
-        this.deps.queueStore.persistNativeSessionId(thread.id, nativeId);
+        this.keepSessionId(thread.id, nativeId);
       }
     }
 
@@ -607,6 +620,7 @@ export class ThreadSessionRunner {
     input: TurnInput,
   ): Promise<void> {
     const { supportsSteer, forgetsBetweenTurns, turnTextLimit } = session.capabilities;
+    const writes = this.deps.lateWrites.of(thread.id);
     const { note, lead } = owedNote(this.deps.store, thread.id, input, turnTextLimit);
     if (runtime.sessionNeedsHistory) {
       // The threads before a fork can be at work, and what they say is read from the store.
@@ -621,11 +635,11 @@ export class ThreadSessionRunner {
       : input;
     if (supportsSteer) {
       const first = firstMessageOf(run.id, run.input);
-      persistFlushedItem(this.deps.unitOfWork, thread.id, run.id, first);
+      persistFlushedItem(writes, thread.id, run.id, first);
     }
     await session.startTurn({ ...payload, text: wellFormed(`${lead}${payload.text}`) });
     if (runtime.session === session) runtime.sessionNeedsHistory = forgetsBetweenTurns === true;
-    if (note !== null) markNoteTold(this.deps.unitOfWork, thread.id, note);
+    if (note !== null) markNoteTold(writes, thread.id, note);
   }
 
   private async consumeEvents(
@@ -678,7 +692,7 @@ export class ThreadSessionRunner {
             tokens: terminal.tokens,
             keepRequests: terminal.sessionReusable && runtime.backgroundPending > 0,
           });
-          settleModel(this.deps, runtime, terminal);
+          settleModel(ctx, runtime, terminal);
           releaseTurn(runtime, active);
           if (!terminal.sessionReusable && runtime.session === session) {
             detachSession(runtime);
@@ -705,11 +719,17 @@ export class ThreadSessionRunner {
       }
     } catch (error) {
       streamError = error;
+      this.deps.logger.warn("the events of a provider session broke off", {
+        threadId: runtime.threadId,
+        error,
+      });
     } finally {
       if (runtime.session === session) detachSession(runtime);
       if (!runtime.deleted) {
         const turn = runtime.background ?? runtime.active;
-        dropRequests(this.eventContext(runtime, sessionProfileId), turn, asked);
+        this.tidy(runtime, () => {
+          dropRequests(this.eventContext(runtime, sessionProfileId), turn, asked);
+        });
       }
       const unfinished = [runtime.background, runtime.active].filter(
         (turn): turn is ActiveTurn => turn !== null && !turn.settled && turn.session === session,
@@ -735,13 +755,20 @@ export class ThreadSessionRunner {
         releaseTurn(runtime, turn);
       }
       if (!runtime.deleted) {
-        endAgentWork(this.eventContext(runtime, sessionProfileId), new Set(itemRuns.values()));
+        this.tidy(runtime, () => {
+          endAgentWork(this.eventContext(runtime, sessionProfileId), new Set(itemRuns.values()));
+        });
       }
       if (unfinished.length > 0) {
         void session.close().catch(() => undefined);
         this.drainNext(runtime);
       }
     }
+  }
+
+  /** Clears up after a session. A fault in that must not keep its turns from ending. */
+  private tidy({ threadId }: ThreadRuntime, work: () => void): void {
+    runGuarded(this.deps.logger, "could not clear up after a session", { threadId }, work);
   }
 
   /** One line per session that came back from rest, once its tool has answered. */
@@ -795,11 +822,17 @@ export class ThreadSessionRunner {
     run: Run,
     active: ActiveTurn,
   ): void {
-    this.deps.queueStore.persistNativeSessionId(thread.id, null);
+    this.keepSessionId(thread.id, null);
     runtime.pendingForkNativeSessionId = null;
     const { inherited, own } = pastConversation(this.deps.store, thread, run.id);
     const told = thread.team === null && inherited.length + own.length > 0;
     this.addNotice(runtime, thread, active, lostSessionNotice(run.id, told));
+  }
+
+  private keepSessionId(threadId: string, nativeSessionId: string | null): void {
+    this.deps.lateWrites.make(threadId, () =>
+      this.deps.queueStore.persistNativeSessionId(threadId, nativeSessionId),
+    );
   }
 
   private addNotice(
@@ -823,7 +856,9 @@ export class ThreadSessionRunner {
         refName,
         `chorus checkpoint before run ${run.ordinal}`,
       );
-      this.deps.queueStore.recordCheckpoint(threadId, run.id, refName);
+      this.deps.lateWrites.make(threadId, () =>
+        this.deps.queueStore.recordCheckpoint(threadId, run.id, refName),
+      );
     } catch (error) {
       this.deps.logger.warn("could not create pre-run git checkpoint", {
         threadId,
@@ -842,7 +877,7 @@ export class ThreadSessionRunner {
       threadId: runtime.threadId,
       sessionProfileId,
       store: this.deps.store,
-      unitOfWork: this.deps.unitOfWork,
+      unitOfWork: this.deps.lateWrites.of(runtime.threadId),
       liveOutput: this.deps.liveOutput,
       providers: this.deps.providers,
       paragraphBuffer: runtime.paragraphBuffer,

@@ -1,7 +1,7 @@
 import type { Run, Thread, TurnInput } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import { quotedLength } from "@/lib/commandLine.js";
 import { oneLine } from "@/lib/oneLine.js";
 
@@ -19,7 +19,7 @@ export function recordFileRestore(
     unitOfWork,
     clock,
     newId,
-  }: { unitOfWork: UnitOfWork; clock: () => string; newId: () => string },
+  }: { unitOfWork: StoreWrites; clock: () => string; newId: () => string },
   run: Run,
   last: Run,
 ): void {
@@ -67,7 +67,7 @@ export function owedNote(
   return quotedLength(lead + text) > textLimit ? NOTHING_OWED : { note, lead };
 }
 
-export function markNoteTold(unitOfWork: UnitOfWork, threadId: string, note: string): void {
+export function markNoteTold(unitOfWork: StoreWrites, threadId: string, note: string): void {
   unitOfWork.run((tx) => {
     const thread = tx.getThread(threadId);
     if (thread === null || thread.pendingNote !== note) return;

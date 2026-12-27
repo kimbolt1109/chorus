@@ -21,6 +21,8 @@ export interface ParagraphBufferOptions {
   onFlush: (runId: string, item: TurnItem) => void;
   /** Where a running message is shown between two saved copies. */
   live: ItemStreams;
+  /** Told when saving on the timer failed. The next save, or the end of the turn, has the text. */
+  onFailedSave?: (error: unknown) => void;
   flushIntervalMs?: number;
 }
 
@@ -65,6 +67,7 @@ export class ParagraphBuffer {
   private readonly getMode: () => StreamingMode;
   private readonly onFlush: (runId: string, item: TurnItem) => void;
   private readonly live: ItemStreams;
+  private readonly onFailedSave: (error: unknown) => void;
   private readonly flushIntervalMs: number;
   private readonly messages = new Map<string, RunningMessage>();
   private readonly held = new Map<string, HeldSnapshot>();
@@ -73,6 +76,7 @@ export class ParagraphBuffer {
     this.getMode = options.getMode;
     this.onFlush = options.onFlush;
     this.live = options.live;
+    this.onFailedSave = options.onFailedSave ?? (() => undefined);
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_PARAGRAPH_FLUSH_MS;
   }
 
@@ -117,7 +121,13 @@ export class ParagraphBuffer {
     }
     if (message.timer === null) {
       const target = message;
-      message.timer = setTimeout(() => this.release(target), this.flushIntervalMs);
+      message.timer = setTimeout(() => {
+        try {
+          this.release(target);
+        } catch (error) {
+          this.onFailedSave(error);
+        }
+      }, this.flushIntervalMs);
       message.timer.unref();
     }
   }
@@ -153,9 +163,10 @@ export class ParagraphBuffer {
     for (const message of this.messages.values()) {
       const { item, saved, shown } = message;
       if (message.runId !== runId || shown === undefined || shown === saved?.text) continue;
-      message.saved = shown === item.text ? item : { ...item, text: shown };
+      const visible = shown === item.text ? item : { ...item, text: shown };
+      this.onFlush(runId, visible);
+      message.saved = visible;
       message.savedAt = Date.now();
-      this.onFlush(runId, message.saved);
     }
   }
 
@@ -194,9 +205,10 @@ export class ParagraphBuffer {
   private save(message: RunningMessage): void {
     if (message.item === message.saved) return;
     this.show(message);
-    message.saved = message.item;
+    const { item } = message;
+    this.onFlush(message.runId, item);
+    message.saved = item;
     message.savedAt = Date.now();
-    this.onFlush(message.runId, message.item);
   }
 
   private endMessage(key: string, message: RunningMessage): void {

@@ -1,85 +1,15 @@
-import {
-  ConflictError,
-  type AdapterEvent,
-  type ProviderAdapter,
-  type ProviderCapabilities,
-  type ProviderSession,
-  type TokenUsage,
-  type TurnItem,
-} from "@chorus/core";
+import type { AdapterEvent, ProviderAdapter, TokenUsage, TurnItem } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WAKE_GRACE_MS } from "@/domain/threads/unattendedTurns.js";
-import { AsyncQueue } from "@/lib/asyncQueue.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import { SCRIPTED_CLI_CAPABILITIES, ScriptedCli } from "@tests/support/scriptedCli.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
 const MINUTE = 60_000;
 const realSetTimeout = globalThis.setTimeout;
 const pause = (ms: number): Promise<void> => new Promise((done) => realSetTimeout(done, ms));
-
-const CAPABILITIES: ProviderCapabilities = {
-  permissionModes: ["plan", "ask", "full"],
-  supportsInterrupt: true,
-  supportsResume: true,
-  supportsFork: false,
-  supportsSteer: false,
-  supportsModelSwitch: true,
-  supportsModeSwitch: true,
-  supportsApprovals: true,
-  supportsQuestions: false,
-  supportsSystemPromptAppend: true,
-  supportsMcpInjection: false,
-  supportsImages: false,
-  streamsCommandOutput: true,
-  hasBackgroundWork: true,
-  reportsQuota: false,
-};
-
-/** A CLI the test speaks for: it says only what the test emits. */
-class ScriptedCli {
-  readonly events = new AsyncQueue<AdapterEvent>();
-  readonly sent: string[] = [];
-  interrupts = 0;
-  closes = 0;
-  opens = 0;
-  private busy = false;
-
-  emit(...events: AdapterEvent[]): void {
-    for (const event of events) {
-      if (event.type === "turn.started") this.busy = true;
-      if (event.type === "turn.terminal") this.busy = false;
-      this.events.push(event);
-    }
-  }
-
-  session(): ProviderSession {
-    this.opens += 1;
-    return {
-      capabilities: CAPABILITIES,
-      events: this.events,
-      nativeSessionId: () => "native-1",
-      startTurn: async (input) => {
-        if (this.busy) throw new ConflictError("A turn is already running");
-        this.sent.push(input.text);
-        this.emit({ type: "turn.started" });
-      },
-      steer: async () => undefined,
-      interrupt: async () => {
-        this.interrupts += 1;
-        this.emit({ type: "turn.terminal", status: "interrupted", sessionReusable: true });
-      },
-      respond: async () => undefined,
-      setModel: async () => undefined,
-      setMode: async () => undefined,
-      close: async () => {
-        this.closes += 1;
-        this.events.end();
-      },
-    };
-  }
-}
 
 const message = (id: string, text: string): AdapterEvent => ({
   type: "item.updated",
@@ -130,7 +60,7 @@ describe("every turn ends or is shown", () => {
           ? fallback
           : {
               profile,
-              capabilities: () => CAPABILITIES,
+              capabilities: () => SCRIPTED_CLI_CAPABILITIES,
               probe: async () => fallback.probe(),
               readQuota: async () => null,
               open: async () => cli.session(),

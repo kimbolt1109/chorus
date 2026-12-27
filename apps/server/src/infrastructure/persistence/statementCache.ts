@@ -5,6 +5,7 @@ import type {
   StatementSync,
 } from "node:sqlite";
 
+import { writing } from "./refusedWrites.js";
 import type { Row } from "./rowCodec.js";
 
 /** Prepares each distinct SQL text once per connection. */
@@ -30,7 +31,7 @@ export class StatementCache {
   }
 
   run(sql: string, params: SQLInputValue[] = []): StatementResultingChanges {
-    return this.statement(sql).run(...params);
+    return writing(() => this.statement(sql).run(...params));
   }
 
   private statement(sql: string): StatementSync {

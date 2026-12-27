@@ -4,21 +4,25 @@ import {
   NotFoundError,
   type RequestDecision,
   type RequestState,
+  type Run,
   type Thread,
+  type ThreadItem,
   type TurnInput,
 } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
-import type { Store } from "@/domain/persistence/store.js";
+import type { Store, StreamKey } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { itemStreams, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
+import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { EarlyRestFacts } from "./earlyRest.js";
 import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
+import { LateWrites } from "./lateWrites.js";
 import { ParagraphBuffer } from "./paragraphBuffer.js";
 import { isStandingGrant } from "./restrictedTurn.js";
 import {
@@ -29,7 +33,7 @@ import {
 } from "./sessionSettings.js";
 import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
-import { emitThreadEvent } from "./threadRecovery.js";
+import { classifyRuntimeFailure, emitThreadEvent, threadStreamKey } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
 import { createActiveTurn, persistFlushedItem } from "./threadTurnEvents.js";
 import { worksUnattended } from "./unattendedTurns.js";
@@ -48,16 +52,19 @@ export interface ThreadSessionManagerDeps {
   newId: () => string;
   logger: Logger;
   providerSessions?: ProviderSessionLedgerPort;
+  /** Sends whoever has a stream open what is there now, `unsavedNotice` included. */
+  refreshStream: (stream: StreamKey) => void;
 }
 
 /** Coordinates per-thread run queues, steering, interrupts, approvals, and live session lifecycle. */
 export class ThreadSessionManager {
   private readonly store: Store;
-  private readonly unitOfWork: UnitOfWork;
   private readonly liveOutput: LiveOutputHub;
   private readonly projects: ProjectServicePort;
   private readonly clock: () => string;
   private readonly newId: () => string;
+  private readonly logger: Logger;
+  private readonly lateWrites: LateWrites;
   private readonly queueStore: ThreadQueueStore;
   private readonly runner: ThreadSessionRunner;
 
@@ -67,27 +74,35 @@ export class ThreadSessionManager {
 
   constructor(deps: ThreadSessionManagerDeps) {
     this.store = deps.store;
-    this.unitOfWork = deps.unitOfWork;
     this.liveOutput = deps.liveOutput;
     this.projects = deps.projects;
     this.clock = deps.clock;
     this.newId = deps.newId;
+    this.logger = deps.logger;
+    this.lateWrites = new LateWrites({
+      unitOfWork: deps.unitOfWork,
+      logger: deps.logger,
+      currentRunId: (threadId) =>
+        deps.store.getThread(threadId)?.lastRunId ??
+        deps.store.listRuns(threadId, { limit: 1 })[0]?.id ??
+        null,
+      refresh: (threadId) => deps.refreshStream(threadStreamKey(threadId)),
+    });
     this.queueStore = new ThreadQueueStore(deps.store, deps.unitOfWork, deps.clock, deps.newId);
     this.runner = new ThreadSessionRunner({
       store: deps.store,
-      unitOfWork: deps.unitOfWork,
+      lateWrites: this.lateWrites,
       liveOutput: deps.liveOutput,
       providers: deps.providers,
       projects: deps.projects,
       git: deps.git,
       queueStore: this.queueStore,
       clock: deps.clock,
+      newId: deps.newId,
       logger: deps.logger,
       isShuttingDown: () => this.shuttingDown,
       saveShown: ({ id, threadId }) => this.runtimes.get(threadId)?.paragraphBuffer.saveShown(id),
-      onTurnSettled: (runtime) => {
-        void this.drainQueue(runtime);
-      },
+      onTurnSettled: (runtime) => this.drainQueue(runtime),
       ...(deps.providerSessions === undefined ? {} : { providerSessions: deps.providerSessions }),
     });
   }
@@ -111,26 +126,33 @@ export class ThreadSessionManager {
       if (runId !== null) return { runId };
     }
 
+    const run = this.enqueue(runtime, thread, input, options);
     const pending: PendingRun = {
-      runId: "",
+      runId: run.id,
       input,
       ...(options?.freshSession === true ? { freshSession: true } : {}),
       ...(options?.withoutWriteAccess === true ? { withoutWriteAccess: true } : {}),
     };
-    const enqueue = (runId: string): number => {
-      pending.runId = runId;
-      if (delivery === "interrupt") runtime.queue.unshift(pending);
-      else runtime.queue.push(pending);
-      return runtime.queue.length;
-    };
-    const run = this.queueStore.enqueueRun(thread, input, enqueue, options);
+    if (delivery === "interrupt") runtime.queue.unshift(pending);
+    else runtime.queue.push(pending);
 
     if (!isRunning(runtime)) {
-      void this.drainQueue(runtime);
+      this.drainQueue(runtime);
     } else if (delivery === "interrupt") {
       await this.runner.interruptActive(runtime);
     }
     return { runId: run.id };
+  }
+
+  /** Stores a message as the thread's newest run. Throws, with nothing queued, when it cannot. */
+  private enqueue(
+    runtime: ThreadRuntime,
+    thread: Thread,
+    input: TurnInput,
+    from?: ThreadSendOptions,
+  ): Run {
+    this.lateWrites.catchUp(thread.id);
+    return this.queueStore.enqueueRun(thread, input, runtime.queue.length + 1, from);
   }
 
   /** Adds `input` to the turn a thread is running, if it has one that can take it; starts none. */
@@ -159,7 +181,7 @@ export class ThreadSessionManager {
     // What the agent said until now goes first, so that the message lands at its place.
     runtime.paragraphBuffer.flushAll();
     const message = userMessage(this.newId(), input, from);
-    persistFlushedItem(this.unitOfWork, threadId, active.runId, message);
+    persistFlushedItem(this.lateWrites.of(threadId), threadId, active.runId, message);
     return active.runId;
   }
 
@@ -177,16 +199,12 @@ export class ThreadSessionManager {
     const runtime = this.getOrCreateRuntime(thread.id);
     return new Promise<TeamTurnOutcome>((resolve) => {
       const pending: PendingRun = {
-        runId: "",
+        runId: this.enqueue(runtime, thread, input).id,
         input,
         ...(options === undefined ? {} : { teamOptions: options }),
         resolveTeam: resolve,
       };
-      this.queueStore.enqueueRun(thread, input, (runId) => {
-        pending.runId = runId;
-        runtime.queue.push(pending);
-        return runtime.queue.length;
-      });
+      runtime.queue.push(pending);
 
       if (options?.signal !== undefined) {
         const signal = options.signal;
@@ -200,16 +218,17 @@ export class ThreadSessionManager {
         pending.cleanupQueueAbort = () => signal.removeEventListener("abort", onQueueAbort);
       }
 
-      if (runtime.active === null) {
-        void this.drainQueue(runtime);
-      }
+      if (runtime.active === null) this.drainQueue(runtime);
     });
   }
 
   async interrupt(threadId: string): Promise<void> {
     const runtime = this.runtimes.get(threadId);
+    const cancelOrphans = (): void => {
+      this.lateWrites.make(threadId, () => this.queueStore.cancelOrphanedQueuedRuns(threadId));
+    };
     if (runtime === undefined) {
-      this.queueStore.cancelOrphanedQueuedRuns(threadId);
+      cancelOrphans();
       return;
     }
 
@@ -223,9 +242,7 @@ export class ThreadSessionManager {
       return;
     }
 
-    if (cancelled.length === 0) {
-      this.queueStore.cancelOrphanedQueuedRuns(threadId);
-    }
+    if (cancelled.length === 0) cancelOrphans();
   }
 
   async respond(threadId: string, requestId: string, decision: RequestDecision): Promise<void> {
@@ -260,7 +277,7 @@ export class ThreadSessionManager {
     }
 
     const now = this.clock();
-    this.unitOfWork.run((tx) => {
+    this.lateWrites.of(threadId).run((tx) => {
       const current = tx.getRequest(threadId, requestId);
       if (current === null) return;
       const updated: RequestState = {
@@ -299,7 +316,8 @@ export class ThreadSessionManager {
         throw error;
       }
       if (refused !== null) {
-        putBackRefused({ unitOfWork: this.unitOfWork, clock: this.clock }, threadId, refused, runs);
+        const unitOfWork = this.lateWrites.of(threadId);
+        putBackRefused({ unitOfWork, clock: this.clock }, threadId, refused, runs);
         throw refused.error;
       }
       if (isFinal && !isRunning(runtime)) Object.assign(runs, change);
@@ -403,6 +421,12 @@ export class ThreadSessionManager {
       this.runner.finishNow(runtime, runtime.active, "interrupted", null, true);
     }
     runtime.paragraphBuffer.clear();
+    this.lateWrites.forget(threadId);
+  }
+
+  /** What the owner has to know about a thread that cannot be saved for now. */
+  unsavedNotice(threadId: string): ThreadItem | null {
+    return this.lateWrites.unsavedNotice(threadId);
   }
 
   /** Saves the newest text of every running reply, thought and command; they go on afterwards. */
@@ -428,6 +452,7 @@ export class ThreadSessionManager {
         runtime.paragraphBuffer.clear();
       }),
     ).then((results) => {
+      this.lateWrites.stop();
       const errors = results.flatMap((result) =>
         result.status === "rejected" ? [result.reason] : [],
       );
@@ -456,8 +481,11 @@ export class ThreadSessionManager {
         queue: [],
         paragraphBuffer: new ParagraphBuffer({
           getMode: () => this.projects.getPreferences().streaming,
-          onFlush: (runId, item) => persistFlushedItem(this.unitOfWork, threadId, runId, item),
+          onFlush: (runId, item) =>
+            persistFlushedItem(this.lateWrites.of(threadId), threadId, runId, item),
           live: itemStreams(this.liveOutput, threadId),
+          onFailedSave: (error) =>
+            this.logger.error("could not save a running reply", { threadId, error }),
         }),
         starting: null,
         deleted: false,
@@ -475,60 +503,57 @@ export class ThreadSessionManager {
     return runtime;
   }
 
-  private async drainQueue(runtime: ThreadRuntime): Promise<void> {
-    if (
-      runtime.starting !== null ||
-      runtime.active !== null ||
-      runtime.background !== null ||
-      runtime.deleted ||
-      this.shuttingDown
-    )
-      return;
-    const next = runtime.queue.shift();
-    if (next === undefined) return;
-    next.cleanupQueueAbort?.();
+  private drainQueue(runtime: ThreadRuntime): void {
+    const { threadId } = runtime;
+    runGuarded(this.logger, "could not start the next turn", { threadId }, () => {
+      this.lateWrites.make(threadId, () => this.startNext(runtime));
+    });
+  }
 
-    const thread = this.store.getThread(runtime.threadId);
-    const run = this.store.getRun(next.runId);
-    if (thread === null || run === null) {
-      next.resolveTeam?.(interruptedOutcome(next.runId));
-      return;
-    }
-
-    const active = createActiveTurn(
-      run.id,
-      thread.model,
-      thread.mode,
-      next.teamOptions,
-      next.resolveTeam,
-    );
-    runtime.active = active;
-    this.queueStore.markStarting(thread.id, run.id, runtime.queue.length);
-    const starting = Promise.resolve().then(() => this.runner.startRun(runtime, next, active));
-    runtime.starting = starting;
-
-    try {
-      await starting;
-    } finally {
-      // A turn that restarted its session has put its own promise there.
-      if (runtime.starting === starting) runtime.starting = null;
-      if (
-        runtime.active === null &&
-        runtime.queue.length > 0 &&
-        !runtime.deleted &&
-        !this.shuttingDown
-      ) {
-        void this.drainQueue(runtime);
+  /** Throws when the database refuses the start; the message then keeps its place in the queue. */
+  private startNext(runtime: ThreadRuntime): void {
+    if (runtime.starting !== null || runtime.active !== null || runtime.background !== null) return;
+    if (runtime.deleted || this.shuttingDown) return;
+    for (let next = runtime.queue[0]; next !== undefined; next = runtime.queue[0]) {
+      const thread = this.store.getThread(runtime.threadId);
+      const run = this.store.getRun(next.runId);
+      const isThere = thread !== null && run !== null;
+      if (isThere) this.queueStore.markStarting(thread.id, run.id, runtime.queue.length - 1);
+      runtime.queue.shift();
+      next.cleanupQueueAbort?.();
+      if (isThere) {
+        this.startTurn(runtime, thread, next);
+        return;
       }
+      next.resolveTeam?.(interruptedOutcome(next.runId));
     }
+  }
+
+  private startTurn(runtime: ThreadRuntime, thread: Thread, next: PendingRun): void {
+    const { runId, teamOptions, resolveTeam } = next;
+    const active = createActiveTurn(runId, thread.model, thread.mode, teamOptions, resolveTeam);
+    runtime.active = active;
+    const starting = Promise.resolve()
+      .then(() => this.runner.startRun(runtime, next, active))
+      .catch((error: unknown) => {
+        this.logger.error("a turn could not be started", { runId, error });
+        const failure = classifyRuntimeFailure(error, "Could not start the turn");
+        this.runner.finishNow(runtime, active, "failed", failure);
+      })
+      .finally(() => {
+        // A turn that restarted its session has put its own promise there.
+        if (runtime.starting === starting) runtime.starting = null;
+        if (runtime.queue.length > 0) this.drainQueue(runtime);
+      });
+    runtime.starting = starting;
   }
 
   private cancelPendingRuns(runtime: ThreadRuntime, cancelled: PendingRun[]): void {
     for (const pending of cancelled) pending.cleanupQueueAbort?.();
-    this.queueStore.cancelRuns(
-      runtime.threadId,
-      cancelled.map((pending) => pending.runId),
-      runtime.queue.length,
+    const { threadId, queue } = runtime;
+    const runIds = cancelled.map((pending) => pending.runId);
+    this.lateWrites.make(threadId, () =>
+      this.queueStore.cancelRuns(threadId, runIds, queue.length),
     );
     for (const pending of cancelled) {
       pending.resolveTeam?.(interruptedOutcome(pending.runId));

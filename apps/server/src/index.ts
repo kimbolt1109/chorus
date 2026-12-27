@@ -213,6 +213,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const store = openSqliteStore({ path: databasePath, clock, unreadableRows });
   const liveOutput = new LiveOutputHub();
   const registry = { current: null as ProviderRegistry | null };
+  const threadsRef = { current: null as ThreadService | null };
   const teamsRef = { current: null as TeamService | null };
   const timersRef = { current: null as TimerService | null };
   const httpRef = { server: null as Server | null };
@@ -225,6 +226,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
         threadRuns: 10,
         teamMessages: 20,
         providers: () => registry.current?.listEntries() ?? [],
+        unsavedNotice: (threadId) => threadsRef.current?.unsavedNotice(threadId) ?? null,
       }),
     limits: { maxEvents: REPLAY_MAX_EVENTS, maxBytes: REPLAY_MAX_BYTES },
   });
@@ -297,10 +299,12 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
     attachments: attachmentUses,
     isMemoryShort: () => isMemoryShort(memory),
+    refreshStream: (stream) => streamHub.refresh(stream),
     clock,
     newId,
     logger,
   });
+  threadsRef.current = threads;
 
   const councilDir = resolve(config.dataDir, "council");
   mkdirSync(councilDir, { recursive: true });

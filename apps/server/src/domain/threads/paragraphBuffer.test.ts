@@ -72,6 +72,29 @@ describe("ParagraphBuffer and messages", () => {
     vi.useRealTimers();
   });
 
+  it("reports a message that could not be saved on the timer, and saves it the next time", () => {
+    const saved: TurnItem[] = [];
+    const reported: unknown[] = [];
+    let fault: Error | null = new Error("no");
+    const buffer = new ParagraphBuffer({
+      getMode: () => "paragraph",
+      onFlush: (_runId, item) => {
+        if (fault !== null) throw fault;
+        saved.push(item);
+      },
+      live: itemStreams(new LiveOutputHub(), "t1"),
+      onFailedSave: (error) => reported.push(error),
+    });
+
+    buffer.push("run-1", assistant("m1", "Hello"));
+    vi.advanceTimersByTime(400);
+    expect(reported).toEqual([fault]);
+    fault = null;
+    buffer.flushAll();
+
+    expect(saved).toEqual([assistant("m1", "Hello")]);
+  });
+
   it("shows a message at paragraph breaks and every 400 ms, and saves only some of it", () => {
     const { buffer, flushed, live } = recording();
 

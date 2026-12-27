@@ -14,8 +14,9 @@ import type { Store, StoreWriter } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TurnIdleGuard } from "@/domain/providers/turnIdleGuard.js";
 import { outputKey, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
+import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -73,7 +74,7 @@ export interface TurnEventContext {
   threadId: string;
   sessionProfileId: string;
   store: Store;
-  unitOfWork: UnitOfWork;
+  unitOfWork: StoreWrites;
   liveOutput: LiveOutputHub;
   providers: ProviderRegistryPort;
   paragraphBuffer: ParagraphBuffer;
@@ -147,7 +148,9 @@ export function applyAdapterEvent(
       return null;
 
     case "quota.updated":
-      ctx.providers.recordLiveQuota(ctx.sessionProfileId, event.usage);
+      runGuarded(ctx.logger, "could not save a quota", { threadId: ctx.threadId }, () =>
+        ctx.providers.recordLiveQuota(ctx.sessionProfileId, event.usage),
+      );
       return null;
 
     case "background.updated":
@@ -202,7 +205,7 @@ export function applyAdapterEvent(
 }
 
 export function persistFlushedItem(
-  unitOfWork: UnitOfWork,
+  unitOfWork: StoreWrites,
   threadId: string,
   runId: string,
   item: TurnItem,
@@ -214,7 +217,10 @@ export function persistFlushedItem(
   });
 }
 
-/** Idempotently settles an active turn into its terminal state and notifies any team waiter. */
+/**
+ * Idempotently settles an active turn into its terminal state and notifies any team waiter. It never
+ * throws: whatever becomes of the writes, the turn is over and the next one has to start.
+ */
 export function settleActiveTurn(
   ctx: TurnEventContext,
   active: ActiveTurn,
@@ -243,11 +249,11 @@ export function settleActiveTurn(
   clearTimeout(active.acceptTimer);
   ctx.providers.noteTurnSettled(ctx.sessionProfileId);
 
-  if (outcome.skipPersist === true) {
-    ctx.paragraphBuffer.clear();
-  } else {
-    ctx.paragraphBuffer.finishRun(active.runId, { agentsGoOn: outcome.keepRequests === true });
-  }
+  const { runId } = active;
+  runGuarded(ctx.logger, "could not save the last text of a turn", { runId }, () => {
+    if (outcome.skipPersist === true) ctx.paragraphBuffer.clear();
+    else ctx.paragraphBuffer.finishRun(runId, { agentsGoOn: outcome.keepRequests === true });
+  });
 
   for (const itemId of active.liveItems.keys()) {
     ctx.liveOutput.close(outputKey(ctx.threadId, itemId));
@@ -265,7 +271,7 @@ export function settleActiveTurn(
         })
       : outcome.failure;
 
-  if (outcome.skipPersist !== true) {
+  const storeEnd = (): void => {
     const now = ctx.clock();
     ctx.unitOfWork.run((tx) => {
       const thread = tx.getThread(ctx.threadId);
@@ -318,6 +324,9 @@ export function settleActiveTurn(
         });
       }
     });
+  };
+  if (outcome.skipPersist !== true) {
+    runGuarded(ctx.logger, "could not save the end of a turn", { runId }, storeEnd);
   }
 
   active.markDone();

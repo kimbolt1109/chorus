@@ -12,6 +12,7 @@ import {
 } from "@chorus/core";
 
 import type { Store, StoreReader, StoreWriter, StreamKey } from "@/domain/persistence/store.js";
+import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
 const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
@@ -62,7 +63,7 @@ export function classifyRuntimeFailure(error: unknown, fallbackMessage: string):
       class: failureClass,
       message: error.message.slice(0, 4096),
       code: error.code,
-      retryable: false,
+      retryable: error instanceof StoreRefusedError,
     };
   }
   const detail = error instanceof Error ? error.message : error === undefined ? "" : String(error);

@@ -29,6 +29,30 @@ export function fileRestoreNotice(id: string, ordinal: number): NoticeItem {
   };
 }
 
+/** Shown while the database refuses a chat's writes. The one that says it is over takes its place. */
+export function notSavedNotice(runId: string, because: string): NoticeItem {
+  return warning(
+    notSavedId(runId),
+    `Uriel cannot save this chat, because ${because}. It keeps the newest part in memory and goes on trying, so do not close Uriel before that is over.`,
+  );
+}
+
+export function savedAgainNotice(runId: string, because: string, lateMs: number): NoticeItem {
+  const minutes = Math.max(1, Math.round(lateMs / 60_000));
+  const time = minutes === 1 ? "a minute" : `${minutes} minutes`;
+  return {
+    ...warning(
+      notSavedId(runId),
+      `For ${time} Uriel could not save this chat, because ${because}. Everything is saved now.`,
+    ),
+    level: "info",
+  };
+}
+
+function notSavedId(runId: string): string {
+  return `not-saved-${runId}`;
+}
+
 function warning(id: string, text: string): NoticeItem {
   return { id, type: "notice", status: "completed", level: "warning", text };
 }

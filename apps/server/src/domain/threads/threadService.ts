@@ -11,12 +11,13 @@ import {
   type RpcParams,
   type RpcResult,
   type Thread,
+  type ThreadItem,
   type TurnInput,
 } from "@chorus/core";
 
 import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
-import type { Store } from "@/domain/persistence/store.js";
+import type { Store, StreamKey } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
@@ -69,6 +70,8 @@ export interface ThreadServiceDeps {
   attachments?: Pick<AttachmentUsesPort, "beforeDelete">;
   /** Whether the PC has too little free memory; omitted means sessions only rest when it is time. */
   isMemoryShort?: () => boolean;
+  /** Sends whoever has a stream open what is there now, `unsavedNotice` included. */
+  refreshStream?: (stream: StreamKey) => void;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -117,6 +120,7 @@ export class ThreadService implements ThreadServicePort {
       clock: this.clock,
       newId: this.newId,
       logger,
+      refreshStream: deps.refreshStream ?? (() => undefined),
       ...(deps.providerSessions === undefined ? {} : { providerSessions: deps.providerSessions }),
     });
     this.gitActions = new ThreadGitActions({
@@ -600,6 +604,11 @@ export class ThreadService implements ThreadServicePort {
   /** Saves what running turns have written so far, for a shutdown that may be cut short. */
   saveRunning(): void {
     this.sessions.saveRunning();
+  }
+
+  /** What the owner has to know about a thread that cannot be saved for now. */
+  unsavedNotice(threadId: string): ThreadItem | null {
+    return this.sessions.unsavedNotice(threadId);
   }
 
   shutdown(): Promise<void> {
