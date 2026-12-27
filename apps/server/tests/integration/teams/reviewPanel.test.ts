@@ -154,6 +154,26 @@ describe("a review round that opens before every reviewer has a slot", () => {
     expect(rig.task("one").escalation).toContain("Agent settings changed in the task folder");
   });
 
+  it("looks at the folder again before it reopens the worker of rejected work", async () => {
+    let fixes = 0;
+    const rig = await startPanelRun({
+      tasks: ["one"],
+      options: { reviewersPerTask: 1 },
+      onReviewer: settingsAppear,
+      verdict: () => REJECT,
+      onWorker: (turn) => {
+        if (turn.turnIndex > 1) fixes += 1;
+      },
+    });
+    await rig.harness.waitForTask(rig.run.id, "one", (t) => t.status === "escalated", WAIT_MS);
+    expect(fixes).toBe(0);
+    expect(rig.task("one").escalation).toMatch(
+      /Agent settings changed in the task folder \(\.claude\/settings\.json\).*not sent back to its worker.*start it over/,
+    );
+    expect(rig.messages()).toContain("not sent back");
+    expect(rig.task("one").freshRetry).toBe(true);
+  });
+
   it("goes on by itself when a waiting seat is given up after the other reviewer answered", async () => {
     const entries = [
       makeProviderEntry("claude-main", "claude", { maxConcurrentSessions: 1 }),

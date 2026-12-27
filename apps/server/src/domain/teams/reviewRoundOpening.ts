@@ -132,18 +132,20 @@ export async function openReviewRound(
 export class FolderRefusedError extends ConflictError {}
 
 /**
- * Looks again right before a reviewer opens: it can be minutes since the round did, and another
- * agent of the run can have had the worker write in the folder since.
+ * Looks again right before an agent opens in the folder: it can be minutes since the round did, and
+ * another agent of the run can have had the worker write there since. `stopped` says what does not
+ * happen then.
  */
 export async function assertSafeToOpen(
   git: WorkspaceGit,
   worktree: ReviewWorktree | null,
   readsEnvFile: boolean,
+  stopped: string,
 ): Promise<void> {
   if (worktree === null) return;
   const changed = await changedSettings(git, worktree, readsEnvFile);
   if (changed === null) return;
-  throw new FolderRefusedError(`${changed}, so the review was stopped. ${afterRefusal(worktree)}`);
+  throw new FolderRefusedError(`${changed}, so ${stopped}. ${afterRefusal(worktree)}`);
 }
 
 async function changedSettings(

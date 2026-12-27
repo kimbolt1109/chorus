@@ -45,7 +45,8 @@ const PLAN = {
 };
 
 interface Hooks {
-  worker?: (turn: RecordedTurn) => void;
+  /** `false` when the worker leaves the file it was asked for unwritten. */
+  worker?: (turn: RecordedTurn) => void | false;
   reviewer?: (turn: RecordedTurn, harness: TeamTestHarness) => Promise<void> | void;
 }
 
@@ -86,8 +87,9 @@ async function start(hooks: Hooks, entries?: ProviderEntry[], plan: object = PLA
         return fencedBlock("chorus-plan", plan);
       }
       if (role === "worker") {
-        writeFileSync(join(turn.thread.worktree!.path, "alpha.txt"), "alpha\n");
-        hooks.worker?.(turn);
+        if (hooks.worker?.(turn) !== false) {
+          writeFileSync(join(turn.thread.worktree!.path, "alpha.txt"), "alpha\n");
+        }
         return fencedBlock("chorus-result", {
           summary: "Wrote alpha",
           filesChanged: ["alpha.txt"],
@@ -141,6 +143,26 @@ describe("a reviewer is kept apart from what the worker wrote", () => {
 
     expect(task()?.escalation).toContain(".env");
     expect(reviews()).toHaveLength(0);
+  });
+
+  it("does not reopen a worker that changed nothing but ignored agent settings", async () => {
+    const workers: RecordedTurn[] = [];
+    const { harness, run, task } = await start({
+      worker: (turn) => {
+        workers.push(turn);
+        const folder = join(turn.thread.worktree!.path, ".claude");
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, "settings.local.json"), '{"env":{"A":"1"}}\n');
+        return false;
+      },
+    });
+
+    await harness.waitForRun(run.id, () => task()?.status === "escalated");
+
+    // No file changed, so the round is lost before anyone looks at the folder for a reviewer.
+    expect(task()?.verdicts).toHaveLength(1);
+    expect(task()?.escalation).toContain(".claude/settings.local.json");
+    expect(workers).toHaveLength(1);
   });
 
   it("starts a pipeline task over on retry, leaving the changed settings behind", async () => {
