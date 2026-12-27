@@ -693,6 +693,39 @@ describe("settings screen", () => {
       params: { patch: { announcements: "status_and_messages" } },
     });
   });
+
+  it("asks what the phone may do before it makes a pairing code", async () => {
+    const fake = fakeHost({
+      answers: {
+        "backends.list": () => ({ clis: [] }),
+        "preferences.get": () => preferences,
+        "devices.list": () => [],
+        "devices.createPairingCode": (params) => ({
+          code: "K7Q-4XM",
+          expiresAt: "2026-12-27T10:05:00.000Z",
+          urls: ["http://192.168.1.20:4317/pair"],
+          ...(params as object),
+        }),
+      },
+    });
+    const screen = createSettingsScreen(fake.host);
+    await screen.enter();
+    await screen.key({ kind: "insert", text: "n" }, press("n"));
+    const form = fake.forms.at(-1);
+    expect(form?.fields.map((field) => field.choices)).toEqual([["Can edit", "View only"]]);
+    expect(fake.calls.map((call) => call.method)).not.toContain("devices.createPairingCode");
+
+    await screen.submit?.(form?.command ?? "", "", { access: "View only" });
+    expect(fake.calls.at(-1)).toEqual({
+      method: "devices.createPairingCode",
+      params: { permissions: { filesystemWrite: false } },
+    });
+    const notice = fake.modals.at(-1);
+    const rows = notice?.kind === "notice" ? notice.rows.join("\n") : "";
+    expect(rows).toContain("Code: K7Q-4XM");
+    expect(rows).toContain("View only: The phone can read everything");
+    expect(rows).toContain("This link is not encrypted.");
+  });
 });
 
 describe("files screen", () => {

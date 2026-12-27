@@ -8,6 +8,7 @@ import type {
 
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { grouped, timeAgo } from "./format.js";
+import { mayEdit, PAIRING_FIELDS, pairingNotice } from "./pairing.js";
 import type { PanelRow } from "@/views/panel.js";
 import type { Screen, ScreenHost } from "./types.js";
 interface SettingsData {
@@ -438,19 +439,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
         key: "n",
         label: "Create a pairing code",
         async run(screenHost) {
-          const code = await screenHost.client.request("devices.createPairingCode", {});
-          screenHost.openModal({
-            kind: "notice",
-            title: "Pair a device",
-            rows: [
-              `Code: ${code.code}`,
-              `Expires ${code.expiresAt.slice(11, 16)}`,
-              "",
-              ...code.urls.map((url) => url),
-              "",
-              "Open one on the phone and enter the code.",
-            ],
-          });
+          screenHost.form("Pair a device", [...PAIRING_FIELDS], "pair");
         },
       },
       {
@@ -558,6 +547,13 @@ export function createSettingsScreen(host: ScreenHost): Screen {
     async enter() {
       await screen.enter();
       void load;
+    },
+    async submit(command, _value, values) {
+      if (command !== "pair") return;
+      const code = await host.client.request("devices.createPairingCode", {
+        permissions: { filesystemWrite: mayEdit(values ?? {}) },
+      });
+      host.openModal(pairingNotice(code));
     },
   };
 }
