@@ -150,7 +150,8 @@ export interface AppState {
   readonly toast: Toast | null;
   readonly frame: number;
   readonly keybindings: Readonly<Record<string, string | null>>;
-  readonly loadingThread: boolean;
+  /** The chosen thread until its conversation has arrived. */
+  readonly openingThreadId: string | null;
   readonly loadingOlder: boolean;
   /** Answers already given to the open question request, keyed by question id. */
   readonly answers: Readonly<Record<string, string>>;
@@ -200,7 +201,7 @@ export function createAppState(options: {
     toast: null,
     frame: 0,
     keybindings: options.keybindings ?? {},
-    loadingThread: false,
+    openingThreadId: null,
     loadingOlder: false,
     answers: {},
     questionIndex: 0,
@@ -337,7 +338,7 @@ export function withShellEvent(state: AppState, event: ShellEvent): AppState {
 }
 
 export function withThreadSnapshot(state: AppState, thread: ThreadSnapshot): AppState {
-  return { ...state, thread, loadingThread: false, liveOutput: {} };
+  return { ...state, thread, openingThreadId: null, liveOutput: {} };
 }
 
 export function withThreadEvent(state: AppState, event: ThreadEvent): AppState {

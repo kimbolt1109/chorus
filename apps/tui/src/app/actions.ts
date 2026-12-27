@@ -180,6 +180,8 @@ export function createActions(deps: ActionDeps): Actions {
   let currentThreadId: string | null = null;
   /** Counts the threads opened, so an answer that comes after a switch is known to be late. */
   let openings = 0;
+  /** The thread being made, so a message sent meanwhile goes to it and does not make another. */
+  let making: Promise<Thread | null> | null = null;
   let preferences: { defaultProfileId: string | null; defaultMode: PermissionMode } = {
     defaultProfileId: null,
     defaultMode: "ask",
@@ -257,7 +259,7 @@ export function createActions(deps: ActionDeps): Actions {
   function watchThread(threadId: string): void {
     threadUnsub?.();
     currentThreadId = threadId;
-    set((previous) => ({ ...previous, loadingThread: true }));
+    set((previous) => ({ ...previous, openingThreadId: threadId }));
     threadUnsub = client.subscribe<ThreadSnapshot, ThreadEvent>(
       { kind: "thread", threadId },
       {
@@ -269,17 +271,25 @@ export function createActions(deps: ActionDeps): Actions {
         },
         onEvent: (event) => {
           set((previous) => withThreadEvent(previous, event));
+          if (event.type === "thread.removed" && event.threadId === threadId) leaveThread(threadId);
           syncOutputSubscriptions(get().thread);
         },
         onEnd: (reason, message) => {
-          if (reason === "removed") {
-            set((previous) => ({ ...previous, thread: null }));
-            return;
-          }
-          notify("danger", `Thread stream ended: ${message ?? reason}`);
+          if (reason === "removed" || get().thread === null) leaveThread(threadId);
+          if (reason !== "removed") notify("danger", `Thread stream ended: ${message ?? reason}`);
         },
       },
     );
+  }
+
+  /** Goes back to the empty prompt when this thread is the open one, so nothing more is sent to it. */
+  function leaveThread(threadId: string): void {
+    if (currentThreadId !== threadId) return;
+    threadUnsub?.();
+    threadUnsub = null;
+    currentThreadId = null;
+    dropOutputSubscriptions();
+    set((previous) => ({ ...previous, thread: null, openingThreadId: null }));
   }
 
   async function openThread(threadId: string): Promise<void> {
@@ -475,9 +485,8 @@ export function createActions(deps: ActionDeps): Actions {
     return null;
   }
 
-  async function ensureThread(): Promise<string | null> {
-    const existing = get().thread?.thread.id ?? null;
-    if (existing !== null) return existing;
+  /** The thread for the first message, on the provider and model that are chosen by default. */
+  async function makeDefaultThread(): Promise<Thread | null> {
     const starter = await resolveStarter();
     if (starter === null) {
       notify(
@@ -486,17 +495,30 @@ export function createActions(deps: ActionDeps): Actions {
       );
       return null;
     }
-    const thread = await requestThread(
-      { ...starter, projectId: get().launchProjectId, worktree: false },
-      null,
-    );
+    return requestThread({ ...starter, projectId: get().launchProjectId, worktree: false }, null);
+  }
+
+  /** Every message waits for the same promise, so they go out in the order they were sent. */
+  function track(made: Promise<Thread | null>): Promise<Thread | null> {
+    const tracked = made.finally(() => {
+      if (making === tracked) making = null;
+    });
+    making = tracked;
+    return tracked;
+  }
+
+  /** Where a message sent now belongs: the chosen thread, the one being made, or a new one. */
+  async function targetThread(): Promise<string | null> {
+    if (currentThreadId !== null) return currentThreadId;
+    notify("info", "Starting a thread…");
+    const thread = await (making ?? track(makeDefaultThread()));
     return thread?.id ?? null;
   }
 
   async function send(delivery: "queue" | "steer" | "interrupt"): Promise<void> {
     const message = prompt.take();
     if (message === null) return;
-    const threadId = await ensureThread();
+    const threadId = await targetThread();
     if (threadId === null) {
       message.putBack();
       return;
@@ -581,6 +603,7 @@ export function createActions(deps: ActionDeps): Actions {
     options: NewThread,
     message: OutgoingMessage | null,
   ): Promise<Thread | null> {
+    const opening = openings;
     let thread: Thread;
     try {
       thread = await client.request("threads.create", {
@@ -598,15 +621,20 @@ export function createActions(deps: ActionDeps): Actions {
       notify("danger", error instanceof Error ? error.message : String(error));
       return null;
     }
+    const name = thread.title || "a new thread";
+    if (opening !== openings) {
+      notify("success", `Started ${name}. Ctrl+O lists the threads.`);
+      return thread;
+    }
     set((previous) => ({ ...previous, sidebarIndex: 0 }));
     await openThread(thread.id);
-    notify("success", `Opened ${thread.title || "a new thread"}.`);
+    notify("success", `Opened ${name}.`);
     return thread;
   }
 
   async function createThread(options: NewThread): Promise<Thread | null> {
     const message = prompt.take();
-    const thread = await requestThread(options, message);
+    const thread = await track(requestThread(options, message));
     if (thread === null) message?.putBack();
     return thread;
   }
@@ -764,9 +792,9 @@ export function createActions(deps: ActionDeps): Actions {
     if (threadId === undefined) return false;
     try {
       const { keptWorktree } = await client.request("threads.delete", { threadId });
+      leaveThread(threadId);
       set((previous) => ({
         ...previous,
-        ...(previous.thread?.thread.id === threadId ? { thread: null } : {}),
         ...(keptWorktree === undefined ? {} : { modal: keptWorktreeNotice(keptWorktree) }),
       }));
       return true;
