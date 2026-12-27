@@ -49,6 +49,8 @@ export interface TeamRunDriverDeps {
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
+  /** An agent of this run is done, so another run may be waiting for its account. */
+  onSessionFreed?: () => void;
   onTerminal?: (runId: string) => void;
   /** Free-memory source for the parallel cap; without one there is no cap. */
   memory?: MemoryProbe;
@@ -344,7 +346,10 @@ export class TeamRunDriver {
   ): void {
     const byId = new Map(tasks.map((task) => [task.id, task]));
     const workerGroups = new Map<string, StartWorkerAction[]>();
-    const onSettled = () => this.kickScheduler();
+    const onSettled = () => {
+      this.kickScheduler();
+      this.deps.onSessionFreed?.();
+    };
     const signal = this.controller.signal;
 
     for (const action of actions) {

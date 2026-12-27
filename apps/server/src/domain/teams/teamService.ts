@@ -431,6 +431,9 @@ export class TeamService implements TeamServicePort {
       claims: this.claims,
       bridgeBaseUrl: this.bridgeBaseUrl,
       getGlobalActiveSessions: () => this.globalActiveSessions(),
+      onSessionFreed: () => {
+        for (const [id, other] of this.drivers) if (id !== runId) other.kickScheduler();
+      },
       logger: this.logger,
       onTerminal: (finishedId) => {
         if (this.drivers.get(finishedId) === driver) this.drivers.delete(finishedId);
