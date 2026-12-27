@@ -99,25 +99,31 @@ async function workInUriel(run, side, task, { uriel, copy }) {
   const ending = side === "team" ? await workAsTeam(context) : await workAlone(context);
   const minutes = (Date.now() - startedAt) / 60_000;
 
-  await waitForStops(threads);
+  const usage = await readUsage(uriel, threads, plan.prices);
   stopFollowing();
-  const history = await uriel.rpc("usage.history", { range: "24h" });
   return {
     followUp: false,
     heldForOwner: [],
     ...ending,
     audit: await auditThreads(uriel, [...threads.keys()], run.audit),
-    usage: core.usageOfSide(history.byModel, plan.prices),
+    usage,
     minutes,
   };
 }
 
-/** A turn that was cut off is counted as soon as it has ended, so its tokens are not lost. */
-async function waitForStops(threads) {
+/**
+ * What the side used. An agent tool may accept a stop before its turn is over, and tells the tokens
+ * of that turn only at its end.
+ *
+ * @param {Map<string, { status: string }>} threads kept up to date by the caller
+ */
+export async function readUsage(uriel, threads, prices) {
   const isBusy = () => [...threads.values()].some(({ status }) => THREAD_BUSY.has(status));
   for (const giveUpAt = Date.now() + STOP_MS; isBusy() && Date.now() < giveUpAt;) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  const history = await uriel.rpc("usage.history", { range: "24h" });
+  return core.usageOfSide(history.byModel, prices);
 }
 
 async function workAsTeam(context) {

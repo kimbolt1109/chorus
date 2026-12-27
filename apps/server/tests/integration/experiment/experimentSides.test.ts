@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import {
   createSideRig,
+  loadScript,
   oneAgent,
   ORIGINAL,
   peek,
@@ -100,6 +101,23 @@ describe("one agent working alone", () => {
   });
 });
 
+describe("what a side used", () => {
+  it("is read only after a turn that was cut off has ended", async () => {
+    const { readUsage } = await loadScript<{
+      readUsage: (uriel: object, threads: Map<string, object>, prices: object) => Promise<object>;
+    }>("sides.mjs");
+    const threads = new Map([["codex", { status: "running" }]]);
+    const row = { profileId: "codex", providerKind: "codex", model: "m", turns: 1 };
+    const none = { inputTokens: 0, cachedInputTokens: 0, estimatedCostUsd: 0 };
+    const rpc = async () => {
+      const outputTokens = threads.get("codex")?.status === "idle" ? 70 : 0;
+      return { byModel: [{ ...row, ...none, outputTokens }] };
+    };
+    setTimeout(() => threads.set("codex", { status: "idle" }), 300);
+    expect(await readUsage({ rpc }, threads, {})).toMatchObject({ outputTokens: 70 });
+  });
+});
+
 describe("grading what a side delivered", () => {
   /** A command that fails the given times it is run, counted over every copy of the project. */
   function failingAt(runs: number[], how = "process.exit(1)"): string {
@@ -120,8 +138,8 @@ if (${JSON.stringify(runs)}.includes(run)) {
   }
 
   // The first run of the setup is the one in the copy the side works in.
-  it("tries a failed setup once more", async () => {
-    const setup = failingAt([2]);
+  it("tries a failed setup once more, before the work and before the check", async () => {
+    const setup = failingAt([1, 3]);
     const graded = await rig.play("one", oneAgent(SOLVE), { task: { setup } });
     expect(graded).toMatchObject({ solved: true, outsideError: null });
   });
