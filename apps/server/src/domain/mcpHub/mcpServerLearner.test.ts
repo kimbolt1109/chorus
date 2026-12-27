@@ -109,6 +109,45 @@ describe("getting to know a server", () => {
     expect(child.stops).toBeGreaterThan(0);
     expect(records.all).toEqual([]);
   });
+
+  it("leaves a server that would not start alone for ten minutes", async () => {
+    const { clock, open } = hubRig();
+    const launch = vi.fn(() => Promise.reject(new Error("no such program")));
+    const broken = anOwnedServer({ launch });
+    const tryIt = async () => {
+      (await open([broken], "C:/a")).report([broken.id]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    await tryIt();
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    clock.now += 9 * 60_000;
+    await tryIt();
+    expect(launch).toHaveBeenCalledTimes(1);
+    clock.now += 2 * 60_000;
+    await tryIt();
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a server that sends channel messages to Claude Code, in every project", async () => {
+    const { server, hub, open } = hubRig();
+    const chat = anOwnedServer();
+    server.init = {
+      ...server.init,
+      capabilities: { tools: {}, experimental: { "claude/channel": {} } },
+    };
+    (await open([chat], "C:/a")).report([chat.id]);
+    await vi.waitUntil(async () => (await hub.list())[0]?.mode === "direct");
+
+    expect((await hub.list())[0]?.directReason).toContain("sends messages");
+    for (const place of ["C:/a", "C:/b"]) {
+      const session = await open([{ ...chat, place }], place);
+      expect(session.entries).toEqual({});
+      session.report([chat.id]);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(server.started).toHaveLength(1);
+  });
 });
 
 describe("keeping what is known of a server right", () => {

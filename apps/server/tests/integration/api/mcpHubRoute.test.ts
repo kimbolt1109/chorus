@@ -107,6 +107,20 @@ describe("the address of a session's MCP servers", () => {
     await vi.waitUntil(() => listeners.size === 0);
   });
 
+  it("shows every 20 seconds that a silent answer is still coming", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const answer = await post(CALL);
+      vi.advanceTimersByTime(19_000);
+      vi.advanceTimersByTime(22_000);
+      calls[0]?.stream.end();
+      vi.advanceTimersByTime(60_000);
+      expect(await answer.text()).toBe(": \n\n: \n\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is not there for a wrong token, another server or another path", async () => {
     for (const path of [
       "/mcp/hub/guess/my%20notes",

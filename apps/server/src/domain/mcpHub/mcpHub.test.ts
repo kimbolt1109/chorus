@@ -67,6 +67,29 @@ describe("McpHub", () => {
     expect(server.started).toHaveLength(1);
   });
 
+  it("cancels what a closing session asked of a shared server, and nothing else", async () => {
+    const { settings, know, open, call, started } = hubRig();
+    const notes = anOwnedServer();
+    await know(notes);
+    settings.modes = { [notes.id]: "shared" };
+    const one = await open([notes], "C:/a");
+    await open([notes], "C:/b");
+    const asked = [call("token-1", "notes", "one"), call("token-2", "notes", "two")];
+    const [child] = await started(1);
+    await vi.waitUntil(() => child?.calls().length === 2);
+    const [first, second] = child?.calls() ?? [];
+
+    await one.close();
+
+    expect(child?.told("notifications/cancelled")).toMatchObject([
+      { params: { requestId: first?.id } },
+    ]);
+    expect(asked.map(({ ended }) => ended)).toEqual([true, false]);
+    if (second !== undefined) child?.say(resultMessage(second.id, { content: [] }));
+    await vi.waitUntil(() => asked[1]?.ended);
+    expect(asked[1]?.messages).toEqual([resultMessage(1, { content: [] })]);
+  });
+
   it("does not share between sessions whose servers would run with other values", async () => {
     const { settings, know, open, call, started } = hubRig();
     const mine = anOwnedServer();
