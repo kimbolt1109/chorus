@@ -1,14 +1,18 @@
 import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { checkAccounts } from "./accounts.mjs";
 import { childEnv } from "./child-env.mjs";
 import { core } from "./core.mjs";
 import { createDryRun, toDryPlan } from "./dry-run.mjs";
+import { StoppedError } from "./errors.mjs";
 import { appendLog, auditTarget, checkPlaces, readLog, writeReport } from "./experiment-folder.mjs";
 import { runSide } from "./sides.mjs";
 
 /** An agent may go on by itself shortly after its turn, when work in the background ends. */
 const QUIET_MS = 10_000;
+/** What an outside error gets to pass by itself, before the one try that follows it. */
+const PAUSE_MS = 15 * 60_000;
 
 /** Why no further pair is needed, in the words of the decision; null while one is. */
 export function decisionOf(experiment, { keepGoing }) {
@@ -18,14 +22,16 @@ export function decisionOf(experiment, { keepGoing }) {
 }
 
 /**
- * Runs pairs, one at a time, until the experiment is decided, a quota is nearly used up, `limit`
- * attempts are done or the owner stops it. Everything finished is on disk, so it can go on later.
+ * Runs pairs, one at a time, until the experiment is decided, a quota is nearly used up, an outside
+ * error comes back, `limit` attempts are done or the owner stops it. Everything finished is on disk,
+ * so it can go on later.
  *
  * @param {object} options `work` is what starts agents; a test puts its own in place
  * @returns {Promise<string>} why it ended
  */
 export async function runPairs(experiment, commits, options) {
-  const { rates, keepGoing, limit, signal, say, work = { checkAccounts, runSide } } = options;
+  const { rates, keepGoing, limit, signal, say } = options;
+  const { work = { checkAccounts, runSide }, pauseMs = PAUSE_MS } = options;
   checkPlaces(experiment, tmpdir());
   const audit = auditTarget(experiment);
   const plan = experiment.dryRun ? toDryPlan(experiment.plan) : experiment.plan;
@@ -47,6 +53,15 @@ export async function runPairs(experiment, commits, options) {
     if (decisionOf(experiment, { keepGoing }) !== null) return "The experiment is decided.";
     const next = core.nextPair(pairs, readLog(experiment).attempts);
     if (next === null) return "All planned pairs are done.";
+    if (attempts > 0) {
+      const move = core.moveAfterError(readLog(experiment).attempts);
+      if (move.kind === "stop") return stoppedBy(move.error, next.voids);
+      if (move.kind === "wait") {
+        const minutes = Math.round(pauseMs / 60_000);
+        say(`An outside error: ${move.error}\nThe next try starts in ${minutes} minutes.`);
+        await pause(pauseMs, signal);
+      }
+    }
     const reason = (await work.checkAccounts(run)) ?? (await runPair(run, next));
     if (reason !== null) return `Stopped ${reason}. Start it again later to go on.`;
     const { status } = readLog(experiment).attempts.at(-1);
@@ -54,6 +69,21 @@ export async function runPairs(experiment, commits, options) {
     say(`Pair ${next.pair.index} of at most ${pairs.length} (${next.pair.taskId}): ${outcome}`);
   }
   return `Stopped after ${limit} ${limit === 1 ? "attempt" : "attempts"}, as asked.`;
+}
+
+function stoppedBy(error, voids) {
+  const stopped = `Stopped after an outside error: ${error.replace(/\.$/, "")}. Start it again when that is over.`;
+  return voids < core.MAX_VOIDS
+    ? stopped
+    : `${stopped} The next error of this kind counts as not solved for the side it hits.`;
+}
+
+async function pause(ms, signal) {
+  try {
+    await sleep(ms, undefined, { signal });
+  } catch {
+    throw new StoppedError();
+  }
 }
 
 /**

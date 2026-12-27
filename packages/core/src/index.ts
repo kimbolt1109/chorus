@@ -61,6 +61,7 @@ export * from "./experiment/pairedDecision.js";
 export * from "./experiment/experimentPlan.js";
 export * from "./experiment/experimentCost.js";
 export * from "./experiment/experimentRun.js";
+export * from "./experiment/outsidePauses.js";
 export * from "./experiment/experimentReport.js";
 export * from "./experiment/transcriptAudit.js";
 export { drySolves } from "./experiment/dryRunCoin.js";

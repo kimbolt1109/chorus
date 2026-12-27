@@ -28,6 +28,7 @@ import {
   readRunLog,
   settleAttempt,
   teamModels,
+  unreadQuotas,
 } from "./experimentRun.js";
 
 const PAIRS = orderPairs(ExperimentPlanSchema.parse(planInput(3, { passes: 2 })));
@@ -213,6 +214,25 @@ describe("the quota before a pair", () => {
   it("lets it go on below the cutoff, or when a tool reports no quota", () => {
     const silent = { ...entry("codex", "codex", 0), quota: null };
     expect(quotaStops(GROUP, [entry("claude", "claude", 84), silent])).toEqual([]);
+  });
+});
+
+describe("a quota that could not be read", () => {
+  const entry = (reportsQuota: boolean, quota: ProviderEntry["quota"]): ProviderEntry => ({
+    profile: profile("claude", "claude"),
+    capabilities: { ...CAPABILITIES, reportsQuota },
+    status: null,
+    quota,
+  });
+
+  it("is told from a tool that never reports one", () => {
+    expect(unreadQuotas(GROUP, [entry(true, null)])).toEqual(["claude"]);
+    expect(unreadQuotas(GROUP, [entry(true, usage("claude", 10)), entry(false, null)])).toEqual([]);
+  });
+
+  it("does not matter to a group that holds nothing back", () => {
+    const policy = { ...GROUP.policy, usageCutoffPercent: 100 };
+    expect(unreadQuotas({ ...GROUP, policy }, [entry(true, null)])).toEqual([]);
   });
 });
 

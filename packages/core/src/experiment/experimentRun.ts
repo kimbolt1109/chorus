@@ -203,6 +203,17 @@ export function teamModels(group: Group): ModelRef[] {
   return models;
 }
 
+/**
+ * Accounts that report their quota but did not this time, which is also how a lost network looks.
+ * Nothing is held back at a cutoff of 100%, so there it does not matter.
+ */
+export function unreadQuotas(group: Group, entries: readonly ProviderEntry[]): string[] {
+  if (group.policy.usageCutoffPercent >= 100) return [];
+  return entries
+    .filter(({ capabilities, quota }) => capabilities.reportsQuota && quota === null)
+    .map(({ profile }) => profile.label);
+}
+
 /** The quota windows at or above the group's cutoff, in words; the next pair waits for them. */
 export function quotaStops(group: Group, entries: readonly ProviderEntry[]): string[] {
   const stops = teamModels(group).flatMap((ref) => {

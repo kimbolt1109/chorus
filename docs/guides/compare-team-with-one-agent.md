@@ -93,9 +93,18 @@ node scripts/compare-team.mjs report "D:\experiments\daily"
 ```
 
 `prepare` tries every check and locks the plan. The dry run plays both sides with made-up answers and
-no model; its results say nothing about teams. Ctrl+C stops a run, and so does an account that reaches
-the group's usage cutoff. Start `run` again and it goes on with the next pair. After the first pair the
-plan cannot be changed; a changed plan is a new experiment in a new folder.
+no model; its results say nothing about teams. Start `run` again after a stop and it goes on with the
+next pair. After the first pair the plan cannot be changed; a changed plan is a new experiment in a new
+folder.
+
+A run stops by itself in these cases, besides Ctrl+C:
+
+- An account reaches the group's usage cutoff. A pair with a finished team is still completed.
+- An account's used quota cannot be read. If a tool never reports it, set `usageCutoffPercent` to 100
+  before the first pair; then nothing is held back.
+- A quota is used up, or an error of a provider or the network comes back after a pause of 15 minutes.
+  Such an error makes the pair run again, twice at most. The third one counts as not solved for the
+  side it hits, so start again only when the trouble is over.
 
 The agents run without asking, with the rights of your user account, as in a thread in Full mode. They
 work in temporary copies, but nothing stops one from leaving its folder. The script looks through what

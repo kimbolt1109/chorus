@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ExperimentReport, ExperimentSide, SideRecord } from "@chorus/core";
+import type { ExperimentReport, ExperimentSide, ProviderEntry, SideRecord } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { experimentGroup } from "@tests/support/experimentSide.js";
@@ -18,6 +18,14 @@ interface Work {
   checkAccounts: () => Promise<string | null>;
   runSide: (run: object, side: ExperimentSide) => Promise<SideRecord>;
 }
+interface Uriel {
+  rpc: (method: string, params: { profileId: string }) => Promise<ProviderEntry>;
+}
+type ReadQuotas = (
+  uriel: Uriel,
+  entries: ProviderEntry[],
+  options: { pauseMs: number },
+) => Promise<ProviderEntry[]>;
 interface Experiment {
   logFile: string;
 }
@@ -28,6 +36,7 @@ let repo: TempRepo;
 let play: Record<ExperimentSide, () => SideRecord>;
 let started: ExperimentSide[];
 let checkAccounts: Work["checkAccounts"];
+let said: string[];
 
 const side = (overrides: Partial<SideRecord> = {}): SideRecord => ({
   ended: "delivered",
@@ -56,6 +65,7 @@ beforeEach(() => {
   repo = createRepo();
   play = { team: side, one: side };
   started = [];
+  said = [];
   checkAccounts = async () => null;
 });
 
@@ -83,9 +93,12 @@ function writePlan(tasks: number, passes: number): void {
   writeFileSync(join(folder, "plan.json"), JSON.stringify(plan));
 }
 
+const load = (name: string) => import(new URL(name, SCRIPTS).href);
+
 /** The run as `compare-team.mjs run` does it, with made-up sides. */
-async function run(options: { keepGoing?: boolean; limit?: number } = {}): Promise<string> {
-  const load = (name: string) => import(new URL(name, SCRIPTS).href);
+async function run(
+  options: { keepGoing?: boolean; pauseMs?: number; signal?: AbortSignal } = {},
+): Promise<string> {
   const { openExperiment } = (await load("experiment-folder.mjs")) as {
     openExperiment: (folder: string) => Experiment;
   };
@@ -105,7 +118,8 @@ async function run(options: { keepGoing?: boolean; limit?: number } = {}): Promi
     {
       keepGoing: false,
       limit: Infinity,
-      say: () => undefined,
+      pauseMs: 0,
+      say: (text: string) => said.push(text),
       work,
       ...options,
     },
@@ -144,6 +158,91 @@ describe("a pair that cannot be finished", () => {
     play.team = side;
     expect(await run()).toBe("The experiment is decided.");
     expect(report()).toMatchObject({ finishedPairs: 1, interrupted: 1 });
+  });
+});
+
+describe("an error from outside", () => {
+  const down = () => side({ ended: "failed", outsideError: "503 overloaded", solved: false });
+
+  it("gets time to pass, and then the pair runs again and counts", async () => {
+    writePlan(1, 1);
+    play.team = () => {
+      play.team = side;
+      return down();
+    };
+    expect(await run()).toBe("The experiment is decided.");
+    expect(started).toEqual(["one", "team", "one", "team"]);
+    expect(said.join("\n")).toContain(
+      "An outside error: 503 overloaded\nThe next try starts in 0 minutes.",
+    );
+    expect(report()).toMatchObject({ finishedPairs: 1, voids: { team: ["503 overloaded"] } });
+    expect(report().counts.both).toBe(1);
+  });
+
+  it("stops the run when it comes back, so that a long outage never makes a verdict", async () => {
+    writePlan(16, 4);
+    play.team = down;
+    expect(await run()).toBe(
+      "Stopped after an outside error: 503 overloaded. Start it again when that is over. The next error of this kind counts as not solved for the side it hits.",
+    );
+    expect(report()).toMatchObject({ finishedPairs: 0, verdict: null });
+
+    // The third error counts, as the brief wants it, but no other pair runs into the same outage.
+    expect(await run()).toMatch(/^Stopped after an outside error/);
+    expect(report()).toMatchObject({ finishedPairs: 1, verdict: null, counts: { onlyOne: 1 } });
+  });
+
+  it("stops the run at once when a quota is used up", async () => {
+    writePlan(16, 4);
+    play.team = () => side({ ended: "failed", outsideError: "limit until 3pm.", quotaSpent: true });
+    expect(await run()).toBe(
+      "Stopped after an outside error: limit until 3pm. Start it again when that is over.",
+    );
+    expect(report().voids.team).toHaveLength(1);
+  });
+
+  it("does not keep the owner waiting who stops the run", async () => {
+    writePlan(1, 1);
+    play.team = down;
+    const stopper = new AbortController();
+    const running = run({ pauseMs: 600_000, signal: stopper.signal });
+    await vi.waitFor(() => expect(said.join("\n")).toContain("in 10 minutes"), 20_000);
+    stopper.abort();
+    await expect(running).rejects.toThrow();
+  });
+});
+
+describe("the quota of the accounts", () => {
+  const entry = (id: string, reportsQuota: boolean, used: number | null) =>
+    ({
+      profile: { id, label: id },
+      capabilities: { reportsQuota },
+      quota: used === null ? null : { windows: [{ usedPercent: used }] },
+    }) as unknown as ProviderEntry;
+
+  it("is asked for again when an account that reports it did not answer", async () => {
+    const { readQuotas } = (await load("accounts.mjs")) as { readQuotas: ReadQuotas };
+    const answers = [entry("claude", true, null), new Error("offline"), entry("claude", true, 40)];
+    const asked: string[] = [];
+    const uriel: Uriel = {
+      rpc: async (method, { profileId }) => {
+        asked.push(`${method} ${profileId}`);
+        const answer = answers.shift();
+        if (answer === undefined || answer instanceof Error) throw answer ?? new Error("offline");
+        return answer;
+      },
+    };
+    const silent = entry("qwen", false, null);
+    const entries = [entry("claude", true, null), silent];
+    expect(await readQuotas(uriel, entries, { pauseMs: 0 })).toEqual([
+      entry("claude", true, 40),
+      silent,
+    ]);
+    expect(asked).toEqual(Array(3).fill("providers.refreshQuota claude"));
+
+    // Three tries without an answer leave it unknown; `unreadQuotas` stops the run then.
+    expect(await readQuotas(uriel, entries, { pauseMs: 0 })).toEqual(entries);
+    expect(asked).toHaveLength(6);
   });
 });
 
