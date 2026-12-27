@@ -97,6 +97,13 @@ const SHELLS = new Set([
 ]);
 const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 const POWERSHELLS = new Set(["powershell", "pwsh"]);
+/**
+ * Programs in folders only an administrator can write to. The name of a program anywhere else says
+ * nothing: an agent can write its own `ls` into the project.
+ */
+const SYSTEM_PROGRAM =
+  /^c:\/(?:windows\/(?:system32|syswow64|sysnative)\/[^/]+|program files(?: \(x86\))?\/.+)$/i;
+const POSIX_SYSTEM_PROGRAM = /^\/(?:usr\/)?s?bin\/[^/\\]+$/;
 const NULL_DEVICES = new Set(["/dev/null", "nul", "$null"]);
 
 const REASON = {
@@ -133,7 +140,7 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
   // Command substitution can hide anything, so it never counts as read-only.
   let readOnly = !/\$\(|`/.test(request.detail);
   segments.forEach((segment, index) => {
-    const { program, args } = programOf(segment.tokens);
+    const { program, args, isKnown } = programOf(segment.tokens);
     const writes = redirectTargets(segment.tokens);
     if (writes.length > 0) readOnly = false;
     if (writes.some((target) => isOutside(target, workspaceRoot))) reasons.add(REASON.writeOutside);
@@ -147,7 +154,7 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
       const inner = approvalRisk({ ...request, detail: script }, workspaceRoot);
       for (const reason of inner.reasons) reasons.add(reason);
     }
-    if (!isReadOnly(program, args)) readOnly = false;
+    if (!isKnown || !isReadOnly(program, args)) readOnly = false;
   });
 
   if (reasons.size > 0) return { level: "risky", reasons: [...reasons] };
@@ -314,15 +321,25 @@ function redirectTargets(tokens: string[]): string[] {
   return targets;
 }
 
-function programOf(tokens: string[]): { program: string; args: string[] } {
+/** The program by its bare name, and whether that name can be trusted to be the real one. */
+function programOf(tokens: string[]): { program: string; args: string[]; isKnown: boolean } {
   const start = tokens.findIndex((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-  if (start === -1) return { program: "", args: [] };
+  if (start === -1) return { program: "", args: [], isKnown: false };
   const raw = tokens[start] ?? "";
   const base = raw.split(/[\\/]/).at(-1) ?? raw;
   return {
     program: base.toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, ""),
     args: tokens.slice(start + 1),
+    isKnown: isKnownProgram(raw),
   };
+}
+
+/** True for a bare name, which the shell looks up, and for the path of an installed program. */
+function isKnownProgram(raw: string): boolean {
+  const path = raw.replace(/\\/g, "/");
+  if (!path.includes("/")) return true;
+  if (path.split("/").includes("..")) return false;
+  return POSIX_SYSTEM_PROGRAM.test(raw) || SYSTEM_PROGRAM.test(path);
 }
 
 /** Splits on `&&`, `||`, `;`, `|` and newlines outside quotes, then into whitespace tokens. */

@@ -52,18 +52,24 @@ describe("Codex request mapping", () => {
   });
 
   it.each([
-    [{ command: null, commandActions: null, reason: "Reach example.com" }, "Reach example.com"],
-    [{ command: null, commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
-    [{ command: "", commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
     [
       { command: null, commandActions: [{ type: "read", command: "cat a" }], reason: "Look" },
       "cat a",
     ],
     [{ command: "ls", commandActions: null, reason: "Look" }, "ls"],
-    [{ command: null, commandActions: [], reason: null }, "Codex command"],
   ])("shows the best text Codex sends for an approval: %j", (params, detail) => {
     const mapping = mapRequest("item/commandExecution/requestApproval", params, envelope);
     expect(mapping?.request).toMatchObject({ subject: "command", detail });
+  });
+
+  it.each([
+    [{ command: null, commandActions: null, reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: null, commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: "", commandActions: [], reason: "Reach example.com" }, "Reach example.com"],
+    [{ command: null, commandActions: [], reason: null }, "Codex command"],
+  ])("does not pass other text off as a command: %j", (params, detail) => {
+    const mapping = mapRequest("item/commandExecution/requestApproval", params, envelope);
+    expect(mapping?.request).toMatchObject({ subject: "other", detail });
   });
 
   it("declines a permissions request with an empty grant and turn scope", () => {

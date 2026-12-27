@@ -7,7 +7,7 @@ const ROOT = "C:\\work\\ledger";
 
 function approval(
   detail: string,
-  subject: "command" | "file_change" | "tool" | "plan_exit" = "command",
+  subject: "command" | "file_change" | "tool" | "plan_exit" | "other" = "command",
 ): Extract<RuntimeRequest, { kind: "approval" }> {
   return {
     kind: "approval",
@@ -30,6 +30,43 @@ describe("approvalRisk", () => {
     "find . -name '*.ts'",
   ])("rates %s as read-only", (command) => {
     expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "read", reasons: [] });
+  });
+
+  it.each([
+    "/usr/bin/git status",
+    "/bin/ls -la",
+    "C:\\Windows\\System32\\where.exe node",
+    "c:/windows/system32/whoami.exe",
+    '"C:\\Program Files\\Git\\cmd\\git.exe" status',
+    '"C:/Program Files (x86)/GnuWin32/bin/grep.exe" TODO notes.txt',
+  ])("rates %s, a program in its installed place, as read-only", (command) => {
+    expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "read", reasons: [] });
+  });
+
+  it.each([
+    "./git status",
+    ".\\git.exe status",
+    '"./ls" -la',
+    "tools/rg TODO",
+    "ls src && ./cat notes.txt",
+    "C:\\work\\ledger\\ls.exe",
+    "~/bin/ls",
+    "$HOME/bin/ls",
+    "D:\\Windows\\System32\\where.exe node",
+    "C:\\Windows\\Temp\\where.exe node",
+    "C:\\Windows\\System32\\..\\..\\work\\ledger\\ls.exe",
+    "/usr/bin/../../tmp/ls",
+    "/USR/BIN/ls",
+    "\\usr\\bin\\ls",
+  ])("does not trust the name of a program somewhere else: %s", (command) => {
+    expect(approvalRisk(approval(command), ROOT)).toEqual({ level: "change", reasons: [] });
+  });
+
+  it("still names what a program somewhere else does by its name", () => {
+    expect(approvalRisk(approval("./git push"), ROOT)).toEqual({
+      level: "risky",
+      reasons: ["Pushes commits to a remote"],
+    });
   });
 
   it.each([
@@ -112,5 +149,10 @@ describe("approvalRisk", () => {
   it("treats tools and plan exits as project changes", () => {
     expect(approvalRisk(approval("{}", "tool"), ROOT).level).toBe("change");
     expect(approvalRisk(approval("", "plan_exit"), ROOT).level).toBe("change");
+  });
+
+  it("does not read a sentence as a command", () => {
+    const reason = "Find the config; sudo is not needed";
+    expect(approvalRisk(approval(reason, "other"), ROOT)).toEqual({ level: "change", reasons: [] });
   });
 });
