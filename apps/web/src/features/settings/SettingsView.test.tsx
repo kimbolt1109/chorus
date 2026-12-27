@@ -613,7 +613,7 @@ describe("SettingsView", () => {
     try {
       const control = await screen.findByRole("switch", { name: /Lean team agents/ });
       expect(
-        screen.getByText(/council voices on Claude Code start without your hooks/),
+        screen.getByText(/council voices on Claude Code and Codex start without your hooks/),
       ).toBeDefined();
       expect(control.getAttribute("aria-checked")).toBe("true");
       await user.click(control);
