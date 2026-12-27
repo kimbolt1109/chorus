@@ -265,6 +265,7 @@ function createStubDeps(): RpcRouterDeps {
       computeModelScorecard: vi.fn(() => []),
     },
     ...aV2RpcStubs(),
+    mcpServers: { list: vi.fn(async () => []) },
     folders: aFolderServiceStub(),
     maintenance: {
       diagnostics: vi.fn(() => ({
@@ -303,11 +304,11 @@ function createStubDeps(): RpcRouterDeps {
 }
 
 describe("createRpcRouter", () => {
-  it("covers all 108 methods defined in RpcMethods", async () => {
+  it("covers all 110 methods defined in RpcMethods", async () => {
     const deps = createStubDeps();
     const router = createRpcRouter(deps);
     const methods = Object.keys(RpcMethods) as RpcMethod[];
-    expect(methods).toHaveLength(109);
+    expect(methods).toHaveLength(110);
 
     // Dispatch representative methods across all 8 domain services.
     await router.dispatch("projects.add", { path: "C:/work/demo" });

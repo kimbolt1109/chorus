@@ -6,6 +6,7 @@ const PROGRAM_FILES = {
   cmd: "cmd.exe",
   netstat: "netstat.exe",
   powershell: "WindowsPowerShell\\v1.0\\powershell.exe",
+  reg: "reg.exe",
   taskkill: "taskkill.exe",
   where: "where.exe",
 } as const;

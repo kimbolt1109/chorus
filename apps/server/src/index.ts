@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import type { Server } from "node:http";
 import { flushCompileCache } from "node:module";
@@ -42,6 +42,8 @@ import { PreferencesCouncilModelResolver } from "@/domain/council/preferencesMod
 import { FolderService } from "@/domain/folders/folderService.js";
 import { MaintenanceService } from "@/domain/maintenance/maintenanceService.js";
 import { OldCheckpoints } from "@/domain/maintenance/oldCheckpoints.js";
+import { McpHub } from "@/domain/mcpHub/mcpHub.js";
+import type { McpHubPort } from "@/domain/mcpHub/mcpHubPorts.js";
 import { PlaybookService } from "@/domain/playbook/playbookService.js";
 import { PreviewService } from "@/domain/preview/previewService.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -89,11 +91,17 @@ import { createNodeFolderFs } from "@/infrastructure/folders/nodeFolderFs.js";
 import { createGitWorkspace } from "@/infrastructure/git/gitWorkspace.js";
 import { createLoopbackProxy } from "@/infrastructure/http/loopbackProxy.js";
 import { createStaticFileHandler } from "@/infrastructure/http/staticFileHandler.js";
+import { McpServerFiles } from "@/infrastructure/mcpHub/mcpServerFiles.js";
+import { createMcpChildStarter } from "@/infrastructure/mcpHub/stdioMcpChild.js";
 import { openSqliteCouncilStore } from "@/infrastructure/persistence/sqliteCouncilStore.js";
 import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 import { UnreadableRows } from "@/infrastructure/persistence/unreadableRows.js";
 import { createCheckCommandRunner } from "@/infrastructure/process/checkCommandRunner.js";
-import { spawnCli, type SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
+import {
+  spawnCli,
+  type CliProcess,
+  type SpawnCliOptions,
+} from "@/infrastructure/process/cliProcess.js";
 import { createLocalServerScanner } from "@/infrastructure/process/localServerScanner.js";
 import { systemMemory } from "@/infrastructure/process/systemMemory.js";
 import { setWindowsDirectory } from "@/infrastructure/process/windowsPrograms.js";
@@ -214,15 +222,34 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   });
   const unitOfWork = new UnitOfWork(store, streamHub);
 
+  const projects = new ProjectService({
+    store,
+    unitOfWork,
+    files: createWorkspaceFiles(),
+    clock,
+    newId,
+  });
+
+  const launcherPath = nativeProgram("uriel-launcher.exe");
+  const spawn = (start: SpawnCliOptions) => spawnCli(start, launcherPath);
+  const mcpHub = new McpHub({
+    records: new McpServerFiles(join(config.dataDir, "mcp-servers")),
+    start: createMcpChildStarter(spawn),
+    settings: () => {
+      const { startMcpWhenUsed, mcpServerModes } = projects.getPreferences();
+      return { enabled: startMcpWhenUsed, modes: mcpServerModes };
+    },
+    baseUrl: () => getBridgeBaseUrl(httpRef.server),
+    newToken: () => randomBytes(24).toString("base64url"),
+    logger: getLogger("mcpHub"),
+  });
+
   const providers = new ProviderRegistry({
     store,
     unitOfWork,
-    adapterFactory: createAdapterDepsFactory(
-      config.env,
-      config.dataDir,
-      logger,
-      options.adapterFactory,
-    ),
+    adapterFactory:
+      options.adapterFactory ??
+      createAdapterFactory({ env: config.env, dataDir: config.dataDir, spawn, mcpHub, logger }),
     onQuotaUpdated: () => {
       teamsRef.current?.notifyQuotaUpdated();
       // A limit-reset timer waits for a reset time that a fresh quota reading may now know.
@@ -233,14 +260,6 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     logger,
   });
   registry.current = providers;
-
-  const projects = new ProjectService({
-    store,
-    unitOfWork,
-    files: createWorkspaceFiles(),
-    clock,
-    newId,
-  });
 
   const homeDir = options.homeDir ?? config.homeDir ?? homedir();
   const worktreesDir = join(config.dataDir, "worktrees");
@@ -306,7 +325,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const bridge = new TeamBridge({ store, unitOfWork, clock, idGenerator: newId });
   const checkRunner = createCheckCommandRunner({
     env: config.env,
-    launcherPath: nativeProgram("uriel-launcher.exe"),
+    launcherPath,
   });
   const orchestration = new OrchestrationService({ store, providers });
   const teams = new TeamService({
@@ -563,6 +582,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     councils,
     folders,
     playbook,
+    mcpServers: mcpHub,
     threadLookup: store,
     uploads: attachments,
     attachmentUses,
@@ -574,7 +594,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     },
   };
 
-  const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge"> = {
+  const sharedHttpDeps: Omit<HttpServerDeps, "teamBridge" | "mcpHub"> = {
     auth,
     attachments,
     rpc,
@@ -589,6 +609,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const http = createHttpServer({
     ...sharedHttpDeps,
     teamBridge: bridge,
+    mcpHub,
     workflows,
     schedules,
     webhookPolicy,
@@ -694,6 +715,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
           await schedules.shutdown();
           await workflows.shutdown();
           await threads.shutdown();
+          await mcpHub.close();
           terminals.shutdown();
           liveOutput.shutdown();
           await remoteListener.close();
@@ -741,22 +763,20 @@ function nativeProgram(name: "win-console-helper.exe" | "uriel-launcher.exe"): s
   return join(distDir, "native", name);
 }
 
-function createAdapterDepsFactory(
-  env: NodeJS.ProcessEnv,
-  dataDir: string,
-  logger: Logger,
-  override?: AdapterFactory,
-): AdapterFactory {
-  if (override !== undefined) return override;
-  const launcherPath = nativeProgram("uriel-launcher.exe");
+interface AdapterFactoryDeps {
+  env: NodeJS.ProcessEnv;
+  dataDir: string;
+  spawn: (options: SpawnCliOptions) => CliProcess;
+  mcpHub: McpHubPort;
+  logger: Logger;
+}
+
+function createAdapterFactory(shared: AdapterFactoryDeps): AdapterFactory {
   return (profile) => {
     const deps = {
-      env,
-      dataDir,
+      ...shared,
       clock: () => new Date().toISOString(),
       newId: () => randomUUID(),
-      spawn: (options: SpawnCliOptions) => spawnCli(options, launcherPath),
-      logger,
     };
     switch (profile.kind) {
       case "claude":

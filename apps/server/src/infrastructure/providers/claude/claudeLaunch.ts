@@ -262,16 +262,25 @@ export function mcpConfig(servers: McpServerSpec[]) {
   };
 }
 
+export interface SessionExtras {
+  /** What a lean session keeps of the user's settings. */
+  kept?: KeptSettings;
+  /** Entries for the MCP file that replace servers the owner set up, by name. */
+  ownerServers?: Readonly<Record<string, unknown>>;
+}
+
 export async function prepareSessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
   dataDir: string,
-  kept?: KeptSettings,
+  { kept, ownerServers = {} }: SessionExtras = {},
 ) {
   const keepsUser = kept !== undefined;
   const overrides = settingsOverrides(options.disableHooks === true, kept) ?? undefined;
   const hasPrompt = options.systemPromptAppend !== undefined && options.systemPromptAppend !== "";
-  const needsMcp = lean || (options.mcpServers?.length ?? 0) > 0;
+  const { mcpServers } = mcpConfig(options.mcpServers ?? []);
+  const servers = { ...ownerServers, ...mcpServers };
+  const needsMcp = lean || Object.keys(servers).length > 0;
   if (!hasPrompt && !needsMcp) {
     const args = sessionArgs(options, lean, { settings: overrides, keepsUser });
     return { args, cleanup: async () => {} };
@@ -298,7 +307,7 @@ export async function prepareSessionArgs(
       ? await put("system-prompt.txt", options.systemPromptAppend ?? "")
       : undefined;
     const mcp = needsMcp
-      ? await put("mcp.json", JSON.stringify(mcpConfig(options.mcpServers ?? [])))
+      ? await put("mcp.json", JSON.stringify({ mcpServers: servers }))
       : undefined;
     const settings =
       overrides !== undefined && overrides.length > MAX_INLINE_SETTINGS

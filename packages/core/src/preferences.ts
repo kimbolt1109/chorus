@@ -7,6 +7,7 @@ import {
   ModelUseSchema,
   RecentModelSchema,
 } from "./provider/modelUse.js";
+import { McpServerModeSchema } from "./mcp/mcpServers.js";
 import { PlaybookModeSchema } from "./playbook/playbookModel.js";
 import { PermissionModeSchema } from "./provider/permissionModes.js";
 import { TeamOptionsSchema } from "./team/teamModel.js";
@@ -74,6 +75,10 @@ export const PreferencesSchema = z.object({
   grokBotEnabled: z.boolean().default(true),
   /** Council seats, playbook turns and team agents but the Conductor start lean on Claude Code and Codex. */
   leanTeamAgents: z.boolean().default(true),
+  /** Claude Code sessions get the owner's MCP servers from Uriel, which starts each at its first call. */
+  startMcpWhenUsed: z.boolean().default(true),
+  /** The owner's choice for a server, by `McpServerView.id`; a server without one is private. */
+  mcpServerModes: z.record(z.string(), McpServerModeSchema).default({}),
   /** How Uriel learns from its own team runs; see playbook/playbookModel.ts. */
   playbookMode: PlaybookModeSchema.default("suggest"),
   /** Minutes of silence after which a running turn is stopped as hung; 0 never stops one. */
@@ -114,6 +119,8 @@ export const PreferencesPatchSchema = z
     recentModels: fields.recentModels.unwrap(),
     grokBotEnabled: fields.grokBotEnabled.unwrap(),
     leanTeamAgents: fields.leanTeamAgents.unwrap(),
+    startMcpWhenUsed: fields.startMcpWhenUsed.unwrap(),
+    mcpServerModes: fields.mcpServerModes.unwrap(),
     playbookMode: fields.playbookMode.unwrap(),
     turnIdleMinutes: fields.turnIdleMinutes.unwrap(),
     commandIdleMinutes: fields.commandIdleMinutes.unwrap(),
@@ -151,6 +158,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   recentModels: [],
   grokBotEnabled: true,
   leanTeamAgents: true,
+  startMcpWhenUsed: true,
+  mcpServerModes: {},
   playbookMode: "suggest",
   turnIdleMinutes: 30,
   commandIdleMinutes: 120,

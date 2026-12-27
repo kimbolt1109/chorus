@@ -1,3 +1,4 @@
+import type { McpHubPort } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { CliProcess, SpawnCliOptions } from "@/infrastructure/process/cliProcess.js";
 import type { Logger } from "@/lib/logger.js";
 
@@ -18,4 +19,6 @@ export interface AdapterDeps {
   /** spawnCli in production; tests substitute a launcher that runs tests/support/fakeCli.mjs. */
   spawn: (options: SpawnCliOptions) => CliProcess;
   logger: Logger;
+  /** Starts the owner's MCP servers when they are used. Without it the CLI starts them itself. */
+  mcpHub?: McpHubPort;
 }

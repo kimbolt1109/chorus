@@ -13,6 +13,7 @@ import type {
 } from "@/domain/automation/automationPorts.js";
 import { WebhookPolicy } from "@/domain/automation/webhookPolicy.js";
 import type { CouncilServicePort } from "@/domain/council/councilPorts.js";
+import type { McpHubRoutePort } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { StreamHub } from "@/domain/streams/streamHub.js";
@@ -28,6 +29,7 @@ import {
   readBody,
   sendJson,
 } from "./httpCodec.js";
+import { handleMcpHubRequest } from "./mcpHubRoute.js";
 import { handleOpenAiGatewayRequest } from "./openaiGatewayRoute.js";
 import { handlePreviewRequest } from "./previewRoutes.js";
 import { toWireError, type RpcRouter } from "./rpcRouter.js";
@@ -62,6 +64,8 @@ export interface HttpServerDeps {
   streamHub: StreamHub;
   liveOutput: LiveOutputHub;
   teamBridge?: TeamBridgePort;
+  /** Present on a real app's own listener; the hub route answers 404 when it is missing. */
+  mcpHub?: McpHubRoutePort;
   /** Present on a real app; the API harnesses omit them and the hook route then answers 404. */
   workflows?: WorkflowServicePort;
   schedules?: ScheduleServicePort;
@@ -231,6 +235,7 @@ export function createHttpServer(deps: HttpServerDeps): HttpServerHandle {
 
     const mcpHandled = await handleTeamMcpRequest(req, res, url, deps.teamBridge, logger);
     if (mcpHandled) return;
+    if (await handleMcpHubRequest(req, res, url, deps.mcpHub)) return;
 
     const gatewayHandled = await handleOpenAiGatewayRequest(req, res, url, {
       auth: deps.auth,

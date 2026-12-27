@@ -135,6 +135,11 @@ export class ClaudeSession implements ProviderSession {
     return this.sessionId ?? null;
   }
 
+  /** The MCP servers Claude Code has, in its own words. */
+  mcpStatus(): Promise<unknown> {
+    return this.connection.request({ subtype: "mcp_status" });
+  }
+
   async startTurn(input: TurnInput): Promise<void> {
     this.ensureUsable();
     if (this.turns.running || this.preparing)

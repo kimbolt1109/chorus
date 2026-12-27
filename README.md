@@ -101,6 +101,12 @@ Whatever the switch says, team agents and council members do not use the notes t
 Codex keep for themselves about a repository. See
 [ADR 032](docs/adr/032-memory-usage-prices-and-what-was-left.md).
 
+**Start MCP servers only when they are used**, in the same place and on by default, keeps your MCP
+servers from running in every Claude Code session. Claude Code sees all their tools, and Uriel starts
+a server at its first call. Below the switch you choose for each server: one per session, one for all
+sessions, or started with every session as before. A server appears there after a Claude Code session
+has started it once. See [ADR 041](docs/adr/041-mcp-servers-start-when-used.md).
+
 Projects can configure a check command for team integration. Pull requests require GitHub CLI
 sign-in and a Git remote. Approvals that arise during a team task are available in the worker's
 thread.

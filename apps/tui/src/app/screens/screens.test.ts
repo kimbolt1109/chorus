@@ -660,6 +660,8 @@ describe("settings screen", () => {
     recentModels: [],
     grokBotEnabled: true,
     leanTeamAgents: true,
+    startMcpWhenUsed: true,
+    mcpServerModes: {},
     remote: { enabled: false, host: "0.0.0.0", port: 4317 },
   };
 
