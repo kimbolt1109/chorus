@@ -907,7 +907,7 @@ if (isMainEntrypoint(process.argv[1], import.meta.url)) {
     if (shell === null) {
       const launchHost = host.includes(":") ? `[${host === "::" ? "::1" : host}]` : host;
       process.stdout.write(
-        `Chorus listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,
+        `Uriel listening at http://${host === "0.0.0.0" ? "127.0.0.1" : launchHost}:${port}/#token=${app.sessionToken}\n`,
       );
     }
   });

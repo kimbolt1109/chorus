@@ -321,7 +321,7 @@ export function renderUsageView(state: TuiState, options: ViewRenderOptions = {}
       `Total Tokens: ${formatTokensCompact(totals.totalTokens)} (${formatTokensCompact(totals.inputTokens)} in / ${formatTokensCompact(totals.outputTokens)} out) · API-equivalent value: ${formatUsdCompact(totals.valueUsd)}`,
     );
     summaryLines.push(
-      `Sessions: ${totals.sessions} · Active days: ${totals.activeDays} · Via Chorus: ${formatTokensCompact(totals.viaChorus.totalTokens)}`,
+      `Sessions: ${totals.sessions} · Active days: ${totals.activeDays} · Through Uriel: ${formatTokensCompact(totals.viaChorus.totalTokens)}`,
     );
     for (const row of bySource) {
       const sprite = spriteBadge(spriteForUsageSource(row.source), "idle", styler);

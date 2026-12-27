@@ -43,7 +43,7 @@ To uninstall, quit Uriel from its tray icon, then run:
 ## Run from source
 
 Use Node.js 24 or newer, pnpm, and Git. Install a provider's CLI and sign in through that CLI
-before using it in Chorus. If the provider is missing in Settings, check its installation or set
+before using it in Uriel. If the provider is missing in Settings, check its installation or set
 its native executable path. Replay (dev) is built in and needs no account.
 
 ```powershell
@@ -133,17 +133,17 @@ api-key, auth, cookie, password, or session.
 
 The **Needs you** tab holds approvals and questions from workflows; answer one to let the run
 continue. **Scheduled tasks** send a prompt to a new thread, an existing thread, or a fresh
-session, and keep a delivery log. A workflow or schedule that was in flight when Chorus stopped
+session, and keep a delivery log. A workflow or schedule that was in flight when Uriel stopped
 recovers when it starts again; a missed interval fires one catch-up delivery, not one per slot.
 Webhook tokens and their optional HMAC secrets are stored in the workflow or schedule. Leave a
-token empty and Chorus generates one; to rotate a token, save with a new value or an empty one.
+token empty and Uriel generates one; to rotate a token, save with a new value or an empty one.
 Removing a project is refused while one of its workflows has an active run; otherwise its
 workflows and scheduled tasks are deleted with it.
 
 ## Scratch threads and lifecycle
 
 Create a thread without a project from **New scratch thread**. It works in its own folder under
-Chorus's data directory and can **Turn into project** in place, keeping its thread id, transcript,
+Uriel's data directory and can **Turn into project** in place, keeping its thread id, transcript,
 and files. **Thread actions** also settles, snoozes, reopens, moves a thread to another project,
 and manages auto-settle. Settling closes the thread's terminals and idle provider session; a new
 message reopens it. A thread whose worktree directory disappeared shows a banner with **Recreate
@@ -166,20 +166,20 @@ requests, shows checks, comments, commits, and changed files, and merges through
 it explains that pull requests are unavailable.
 
 **Preview** proxies a local development server whose address is `127.0.0.1`, `localhost`, or
-`[::1]` with an explicit port, never one of Chorus's own ports, with viewport presets and
+`[::1]` with an explicit port, never one of Uriel's own ports, with viewport presets and
 annotations. A redirect to another loopback spelling of the same server and port, such as
-`127.0.0.1` to `localhost`, is followed; any other redirect is refused. Chorus lists the loopback
+`127.0.0.1` to `localhost`, is followed; any other redirect is refused. Uriel lists the loopback
 servers it finds on Windows over IPv4 and IPv6. In a browser opened on `127.0.0.1`, the preview
 loads from a separate loopback port that serves only previews, through a single-use link that
 expires after 60 seconds. Any other browser, such as a paired device or a page opened on
-`localhost`, loads it through the main server in a stricter sandbox whose pages never get Chorus's
+`localhost`, loads it through the main server in a stricter sandbox whose pages never get Uriel's
 origin, and revoking a device ends its preview on the next request. Comments and annotations become
 removable chips on the thread composer and are sent with the next message. While **Can edit
 files** is off for a paired device, it can read, talk to agents in Plan or Ask mode, use councils
 and turn approvals down. It cannot write files, start anything that runs unattended, open or watch a
 terminal or a preview, change settings, or see webhook secrets, and the files it attaches may take
 200 MB in all. It can still read your projects, and an agent in Ask mode follows the allow rules
-saved in that CLI's own settings. With the setting on, a paired device controls Chorus as the host
+saved in that CLI's own settings. With the setting on, a paired device controls Uriel as the host
 does, so pair only devices you trust.
 
 ## Councils
@@ -368,9 +368,9 @@ made. A phone that has already paired keeps its access; the **Can edit files** s
 device changes it later. Only the host session can create pairing codes or change a device's
 permissions. A paired device can revoke only itself; the host can revoke any device.
 Revoke a device in the same settings section to end its access. A device that can edit controls
-Chorus as the host does apart from those limits, so pair only devices you trust.
+Uriel as the host does apart from those limits, so pair only devices you trust.
 For PWA installation from another device, use an HTTPS origin supported by that browser and set
-`APP_PUBLIC_URL` to the address if Chorus cannot infer it.
+`APP_PUBLIC_URL` to the address if Uriel cannot infer it.
 
 ## Verify a change
 
@@ -394,7 +394,7 @@ The implementation plan holds the verification results and remaining acceptance 
 
 Use `pnpm --filter @chorus/server run smoke:provider codex` to check an installed CLI and its
 quota through the built server. Add a discovered model ID to send one short turn. The smoke uses
-temporary Chorus data and the CLI's existing sign-in. For OpenCode, add `--without-quota-report`
+temporary Uriel data and the CLI's existing sign-in. For OpenCode, add `--without-quota-report`
 after an explicitly chosen model ID. The test workspace denies tool permissions for that turn.
 
 ## Build a Windows release

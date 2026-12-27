@@ -15,7 +15,7 @@ const REPLY_RUN_LIMIT = 20;
 const STATE_RUN_LIMIT = 100;
 const FAILURE_REASON_LIMIT = 300;
 const ABOUT =
-  "Messages from this Chorus thread are provided as JSON for context, oldest first, with the last reply to each.";
+  "Messages from this Uriel thread are provided as JSON for context, oldest first, with the last reply to each.";
 const LEFT_OUT =
   "Some messages are left out. If something you need is missing, ask the owner instead of guessing.";
 const NO_ROOM =

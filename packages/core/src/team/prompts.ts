@@ -72,7 +72,7 @@ const PLAN_RULES = [
   "Each brief is self-contained. The worker sees only its brief, the overall goal and the plan summary. Name the files, interfaces and behaviour it needs; never refer to this conversation.",
   'Acceptance items are checkable by a reviewer who reads the diff: concrete, observable statements such as "fetchWithRetry does not retry a 404", never "code is clean". Every task has at least one.',
   '"kind" is one of implement, research, test, docs.',
-  "Difficulty guide: easy = mechanical or one file; medium = one feature in a few files; hard = cross-cutting or tricky logic; hardest = a novel algorithm, concurrency or security. Chorus assigns the model from the difficulty, so rate it honestly.",
+  "Difficulty guide: easy = mechanical or one file; medium = one feature in a few files; hard = cross-cutting or tricky logic; hardest = a novel algorithm, concurrency or security. Uriel assigns the model from the difficulty, so rate it honestly.",
   'Topology guide: use "solo" by default. Use "best_of_n" with "n" of 2 or 3 only for hardest or ambiguous tasks: several workers attempt it and a judge picks the best. Use "debate" when the approach is unclear: two workers propose approaches without writing code, a judge combines them, and one worker implements the result. Use "pipeline" to run 2 to 6 sequential "stages" on a single task worktree, for example research/design, then implement, then test/docs: each stage is routed by its own "kind" and "difficulty", receives the earlier stages\u2019 outputs automatically, and the finished task goes to the usual cross-provider review. A pipeline task must define "stages" with unique ids, and its own "kind", "difficulty" and "brief" describe the task as a whole.',
   '"summary" is a short overview of the plan. "risks" lists what could go wrong or what the user should know; use an empty list when there is nothing.',
 ];
@@ -104,7 +104,7 @@ export function buildConductorPrompt(input: ConductorPromptInput): string {
     describeCheckCommand(input.checkCommand),
     renderFeedback(input),
     "Step 1: explore the repository read-only before you plan. List directories, read the relevant code and tests, and find out how the project is built and tested. Do not edit, create or delete any file, and do not run commands that change anything.",
-    `Step 2: write the plan. Chorus picks a model for each task from its difficulty, so you never name models. The team that can be staffed:\n${roster}`,
+    `Step 2: write the plan. Uriel picks a model for each task from its difficulty, so you never name models. The team that can be staffed:\n${roster}`,
     `Rules for the plan:\n${renderNumbered(PLAN_RULES)}`,
     renderLessons(input.lessons),
     introduceBlockFormat("chorus-plan"),
@@ -166,7 +166,7 @@ function renderPipelineStage(
     `This stage's brief:\n${safeUserText(stage.brief)}`,
     `This stage's acceptance:\n${renderNumbered(acceptance)}`,
     `The parent task's acceptance still applies:\n${renderNumbered(task.acceptance)}`,
-    "Build on the existing commits in this shared task worktree. Leave your changes uncommitted: Chorus commits them when the stage completes, and the next stage continues from there.",
+    "Build on the existing commits in this shared task worktree. Leave your changes uncommitted: Uriel commits them when the stage completes, and the next stage continues from there.",
   ].join("\n\n");
 }
 
@@ -227,7 +227,7 @@ function workerRules(input: WorkerPromptInput): string[] {
     "Work in the current working directory. It is a dedicated git worktree for this task.",
     "Implement only this task. Leave work that belongs to other tasks alone, even if you notice it. Put anything that blocks you or needs a decision in openQuestions.",
     "Keep your changes inside the area listed above where you can. If you have to touch other files, say so in the summary.",
-    "Do not commit, push or switch branches. Chorus commits your work. Leave your changes in the working tree.",
+    "Do not commit, push or switch branches. Uriel commits your work. Leave your changes in the working tree.",
     check,
     'Report checks honestly. "passed" is true only for a command you ran that succeeded.',
   ];

@@ -43,7 +43,7 @@ export function buildResolverPrompt(input: {
     "Instructions:",
     "1. Inspect every conflicted file in the current working directory and resolve all conflict markers cleanly.",
     "2. Preserve both the already-merged work on the integration branch and the intended behaviour of this task.",
-    "3. Do not run git commit, git merge --abort, or switch branches. Chorus commits once conflicts are resolved.",
+    "3. Do not run git commit, git merge --abort, or switch branches. Uriel commits once conflicts are resolved.",
     "4. Summarize how you resolved the conflicts in your final reply.",
   ].join("\n");
 }
@@ -146,7 +146,7 @@ export function buildFixerPrompt(input: {
     "Instructions:",
     "1. Diagnose the root cause in the current integration worktree and fix it cleanly.",
     "2. Re-run the check command if helpful, and make sure tests/lint/build pass without weakening checks.",
-    "3. Do not commit, push, or switch branches. Leave your changes in the working tree for Chorus to commit.",
+    "3. Do not commit, push, or switch branches. Leave your changes in the working tree for Uriel to commit.",
   ].join("\n");
 }
 

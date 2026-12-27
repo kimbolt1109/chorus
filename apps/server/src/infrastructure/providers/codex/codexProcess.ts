@@ -168,7 +168,7 @@ export class CodexProcess {
         (async () => {
           throw new JsonRpcError(
             -32601,
-            "Chorus does not handle credentials or interactive requests during discovery",
+            "Uriel does not handle credentials or interactive requests during discovery",
           );
         }),
       onProtocolError: () => deps.logger.debug("Ignoring malformed Codex frame"),
