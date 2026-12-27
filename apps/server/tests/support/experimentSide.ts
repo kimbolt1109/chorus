@@ -55,6 +55,8 @@ export function team(played: {
   plan?: ReplayStep[];
   task?: Partial<PlannedTask>;
   work: ReplayStep[];
+  /** What the agent does that repairs a project check that fails on the merged work. */
+  fix?: ReplayStep[];
   review?: ReplayStep[];
   verdict?: { decision: "pass" | "fail"; score: number };
 }): ReplayScenario[] {
@@ -87,6 +89,12 @@ export function team(played: {
         ...(played.plan ?? []),
         block("chorus-plan", { summary: "One task.", tasks: [task], risks: [] }),
       ],
+    },
+    {
+      id: "fix",
+      title: "Fix",
+      match: "You are fixing an integration check failure",
+      steps: [...(played.fix ?? []), say("Repaired.")],
     },
     {
       id: "work",

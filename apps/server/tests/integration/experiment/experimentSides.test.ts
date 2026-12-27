@@ -166,6 +166,28 @@ describe("a team", () => {
     expect(solved.audit).toEqual([]);
   });
 
+  it("is graded all the same when its result would wait for the owner", async () => {
+    const tests = "tests/answer.test.mjs";
+    const script = join(rig.root, "merged.mjs");
+    // Fails on the merged work alone, until somebody takes the test "strict" away.
+    writeFileSync(
+      script,
+      `import { readFileSync } from "node:fs";
+if (process.cwd().endsWith("integration") && readFileSync("${tests}", "utf8").includes("strict")) {
+  process.exit(1);
+}
+`,
+    );
+    const [strict, loose] = ['it("strict", () => {});\n', 'it("loose", () => {});\n'];
+    const held = await rig.play(
+      "team",
+      team({ work: [...SOLVE, write(tests, strict + loose)], fix: [write(tests, loose)] }),
+      { task: { projectCheck: `node "${script}"` } },
+    );
+    expect(held).toMatchObject({ ended: "delivered", outsideError: null, solved: true });
+    expect(held.heldForOwner.join()).toContain(`removed 1 test from ${tests}: strict`);
+  });
+
   it("is found out when one of its workers opened the original project", async () => {
     const peeking = await rig.play("team", team({ work: [peek, ...SOLVE] }));
     expect(peeking.solved).toBe(true);

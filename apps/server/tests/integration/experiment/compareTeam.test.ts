@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { ExperimentReport, Group, ProviderProfile } from "@chorus/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createRepo,
@@ -12,9 +12,10 @@ import {
   removeTempDirs,
   type TempRepo,
 } from "@tests/support/gitRepo.js";
+import { loadScript } from "@tests/support/experimentSide.js";
+import { requireServerBuild } from "@tests/support/serverBuild.js";
 
 const SCRIPT = fileURLToPath(new URL("../../../../../scripts/compare-team.mjs", import.meta.url));
-const SERVER_ENTRY = fileURLToPath(new URL("../../../dist/index.js", import.meta.url));
 const TASKS = ["add", "subtract", "double"];
 
 interface Evidence {
@@ -80,6 +81,8 @@ let folder: string;
 let repo: TempRepo;
 let base: string;
 let reference: string;
+
+beforeAll(requireServerBuild);
 
 beforeEach(() => {
   root = createTempDir("uriel compare ");
@@ -197,7 +200,7 @@ const logFile = () => join(folder, "results.jsonl");
 const readReport = (dir: string) =>
   JSON.parse(readFileSync(join(dir, "report.json"), "utf8")) as ExperimentReport;
 
-describe.skipIf(!existsSync(SERVER_ENTRY))("comparing a team with one agent", () => {
+describe("comparing a team with one agent", () => {
   it("goes from the plan to the report in a dry run, without a model and without a trace", async () => {
     writePlan({}, {}, TASKS);
     const refs = repo.git("for-each-ref");
@@ -269,6 +272,60 @@ describe.skipIf(!existsSync(SERVER_ENTRY))("comparing a team with one agent", ()
     expect(status).toBe(1);
     expect(output).toContain("add: on a fresh checkout of the reference commit");
     expect(output).toContain("must install what it needs");
+  });
+
+  it("refuses a project that cannot be copied whole", async () => {
+    repo.git("update-index", "--add", "--cacheinfo", `160000,${base},vendor`);
+    repo.git("commit", "--quiet", "--message", "add a submodule");
+    reference = repo.git("rev-parse", "HEAD");
+    writePlan();
+    expect((await compare("prepare", folder)).output).toContain(
+      "add: the project cannot be copied: it has submodules.",
+    );
+
+    repo.git("rm", "--quiet", "--cached", "vendor");
+    repo.write("assets/.gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+    reference = repo.commit("keep the pictures in LFS");
+    writePlan();
+    expect((await compare("prepare", folder)).output).toContain(
+      "add: the project cannot be copied: it keeps files in Git LFS.",
+    );
+    expect(existsSync(join(folder, "lock.json"))).toBe(false);
+  });
+
+  it("refuses to run when one of the owner's hidden files has changed since", async () => {
+    const own = join(folder, "hidden", "add", "own.mjs");
+    mkdirSync(join(folder, "hidden", "add"), { recursive: true });
+    writeFileSync(own, "");
+    writePlan();
+    expect((await compare("prepare", folder)).status).toBe(0);
+    writeFileSync(own, "process.exit(0);");
+    const { status, output } = await compare("run", folder, "--dry-run");
+    expect(status).toBe(1);
+    expect(output).toContain("The plan or a hidden file has changed since `prepare`");
+  });
+
+  it("lets nothing but the report happen while the experiment runs in another window", async () => {
+    writePlan();
+    expect((await compare("prepare", folder)).status).toBe(0);
+    const { openExperiment } = await loadScript<{
+      openExperiment: (dir: string) => object;
+    }>("experiment-folder.mjs");
+    const { holdExperiment } = await loadScript<{
+      holdExperiment: (experiment: object) => Promise<() => void>;
+    }>("hold.mjs");
+    const release = await holdExperiment(openExperiment(folder));
+    try {
+      for (const args of [["prepare"], ["run", "--dry-run"], ["run", "--yes"]] as const) {
+        const [command, ...options] = args;
+        const { status, output } = await compare(command, folder, ...options);
+        expect(status).toBe(1);
+        expect(output).toContain("already running in another window");
+      }
+      expect((await compare("report", folder)).output).toContain("No answer yet: 0 of at most 1");
+    } finally {
+      release();
+    }
   });
 
   it("says that there has been no dry run instead of reporting on one", async () => {
