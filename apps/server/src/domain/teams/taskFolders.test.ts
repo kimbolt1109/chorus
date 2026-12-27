@@ -277,17 +277,18 @@ describe("removeTaskFolders", () => {
       expect(posts).toEqual([]);
     });
 
-    const unknown = (): Promise<boolean> => Promise.reject(new Error("git died"));
-    it.each([
-      ["asked to keep what is unsaved", "keep", async () => false],
-      ["git cannot say whether its commits are on one", "copy", unknown],
-    ] as const)("stays, and the run says so, when %s", async (_when, unsaved, isOnBranch) => {
-      const { deps, git, path, posts } = detached([], isOnBranch);
-      await removeTaskFolders(deps, "run", "C:/repo", [path], unsaved);
+    it("stays, and the run says so, when asked to keep what is unsaved", async () => {
+      const { deps, git, path, posts } = detached([], async () => false);
+      await removeTaskFolders(deps, "run", "C:/repo", [path], "keep");
       expect(git.removeWorktree).not.toHaveBeenCalled();
-      expect(posts).toEqual([
-        expect.stringMatching(/^Folder .* (stays|was not removed).* commits/),
-      ]);
+      expect(posts).toEqual([`Folder ${path} stays, with commits that are on no branch.`]);
+    });
+
+    it("stays, and the run says so, when git cannot say whether its commits are on one", async () => {
+      const { deps, git, path, posts } = detached([], () => Promise.reject(new Error("git died")));
+      await removeTaskFolders(deps, "run", "C:/repo", [path]);
+      expect(git.removeWorktree).not.toHaveBeenCalled();
+      expect(posts).toEqual([expect.stringMatching(/was not removed, because its commits/)]);
     });
   });
 
