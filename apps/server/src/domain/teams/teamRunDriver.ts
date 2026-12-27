@@ -20,6 +20,7 @@ import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { countAgents, RunMemoryCap, waitsForSlot } from "./runMemoryCap.js";
+import { givenUpForQuota } from "./quotaStops.js";
 import { QuotaWaits } from "./quotaWaits.js";
 import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
@@ -429,7 +430,7 @@ export class TeamRunDriver {
         workerGroups.set(action.taskId, group);
       } else if (action.type === "mark_task") {
         this.deps.persistence.updateTask(run.id, action.taskId, (current) => ({
-          ...current,
+          ...(action.code === "no_quota" ? givenUpForQuota(current) : current),
           status: action.status,
           escalation:
             action.status === "escalated" || action.status === "skipped"

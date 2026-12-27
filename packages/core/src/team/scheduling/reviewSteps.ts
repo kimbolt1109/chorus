@@ -146,7 +146,7 @@ export function startReviewRound(
   // Uriel may have stopped while the round waited for one more reviewer.
   const isOwed = wanted > 0 && task.parked !== undefined;
   if (ready.length === 0 && waiting.length === 0 && (answered === 0 || isOwed)) {
-    const candidates = prefs.filter((ref) => isReviewCandidate(worker, ref, ctx));
+    const candidates = others.filter((ref) => isReviewCandidate(worker, ref, ctx));
     if (candidates.length === 0) return escalate("no read-only reviewer on a different provider");
     const stop = quotaStop(task, candidates, ctx, "no reviewer with quota");
     return stop === "go" || stop === "asleep" ? null : stop;

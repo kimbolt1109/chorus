@@ -19,6 +19,17 @@ export interface QuotaStopDeps {
   pool: Pick<TeamSessionPool, "restThread">;
 }
 
+/**
+ * A task given up for lack of quota. When only a reviewer was missing, a retry finishes that round:
+ * after a restart the task stands before the round again, although some have answered it.
+ */
+export function givenUpForQuota(task: TeamTask): TeamTask {
+  const round = task.reviewRound + 1;
+  const isAnswered = task.verdicts.some((verdict) => verdict.round === round);
+  if (task.status !== "awaiting_review" || !isAnswered) return task;
+  return { ...task, reviewRound: round, reviewGap: true };
+}
+
 export function sayOutOfQuota(
   persistence: Pick<TeamPersistence, "postSystem">,
   runId: string,

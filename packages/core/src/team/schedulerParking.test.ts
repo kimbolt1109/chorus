@@ -122,6 +122,27 @@ describe("a task whose accounts have no quota", () => {
     ]);
   });
 
+  it("waits again for that reviewer, or goes to the owner, when the wait changed nothing", () => {
+    const woken = {
+      assignee: OPUS,
+      reviewRound: 0,
+      verdicts: [reviewVerdict("a", 1, { reviewer: GEMINI })],
+      ...parkedFor(-1),
+    };
+    const reviewers = [SOL, GEMINI];
+    const options = { reviewersPerTask: 2, routing: routingTable({ reviewers }) };
+    const waitsAgain = { ...CLAUDE_OPENS, profileId: CODEX };
+    const closed = { options, routing: { quota: full(CODEX, 2) } };
+    expect(act("awaiting_review", woken, closed)).toEqual([waitsAgain]);
+    const unknown = { options, routing: { quota: full(CODEX, null) } };
+    const needsOwner = { type: "mark_task", status: "escalated", code: "no_quota" };
+    expect(act("awaiting_review", woken, unknown)).toMatchObject([needsOwner]);
+    expect(act("awaiting_review", { ...woken, parkCount: 3 }, closed)).toMatchObject([needsOwner]);
+    expect(act("awaiting_review", woken, { options })).toMatchObject([
+      { type: "start_reviews", reviewers: [{ ref: SOL }] },
+    ]);
+  });
+
   it("does nothing while it waits, and goes on as soon as somebody can serve", () => {
     const quota = ALL_FULL;
     expect(act("ready", parkedFor(2), { routing: { quota } })).toEqual([]);

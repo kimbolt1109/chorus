@@ -1,4 +1,4 @@
-import { NEW_USAGE_LIMIT } from "@chorus/core";
+import { NEW_USAGE_LIMIT, type TeamTask } from "@chorus/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { REJECT } from "./panelRig.js";
@@ -330,6 +330,44 @@ describe("a reviewer that runs into its limit", { timeout: WAIT_MS }, () => {
     run.pass(2.1);
     await run.settle();
     expect(run.task().verdicts).toHaveLength(2);
+  });
+
+  it("is waited for again when a wait that a restart interrupted changed nothing", async () => {
+    let isOut = true;
+    const run = await startQuotaRun({
+      options: { reviewersPerTask: 2 },
+      reviewer: (turn, limit) =>
+        turn.thread.profileId === "agy-main" && isOut ? limit(2) : undefined,
+    });
+    await run.until((task) => task.parked !== undefined && task.verdicts.length === 1);
+    await run.restart();
+    const isBack = ({ status, parked }: TeamTask) => status === "awaiting_review" && !!parked;
+    const { parked } = await run.until(isBack);
+    for (const id of ["claude-main", "codex-main"]) run.setUsed(id, 10, 5);
+    run.setUsed("agy-main", 100, 5);
+    run.pass(2.1);
+    const again = await run.until((task) => task.parked?.until !== parked!.until);
+    expect(again).toMatchObject({
+      status: "awaiting_review",
+      parked: { profileId: "agy-main" },
+    });
+
+    // Now nobody can say when, so the owner decides; the verdict that is in stays.
+    run.setUsed("agy-main", 100, null);
+    run.pass(5.1);
+    const { escalationCode } = await run.until(({ status }) => status === "escalated");
+    expect(escalationCode).toBe("no_quota");
+    isOut = false;
+    run.setUsed("agy-main", 0, 5);
+    await run.service().retryTask({ runId: run.run.id, taskId: again.id });
+    await run.settle();
+    expect(run.turnsOf("worker")).toHaveLength(1);
+    expect(accountsOf(run.turnsOf("reviewer")).sort()).toEqual([
+      "agy-main",
+      "agy-main",
+      "codex-main",
+    ]);
+    expect(run.task()).toMatchObject({ status: "merged", reviewRound: 1 });
   });
 
   it("leaves the review to the owner when nobody can say when the limit ends", async () => {
