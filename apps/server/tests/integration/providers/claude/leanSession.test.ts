@@ -136,6 +136,30 @@ describe("a lean Claude session that keeps the user's settings", () => {
       expect(args.join(" ") + (settingsFile ?? "")).not.toContain("secret-1");
     });
 
+    // Another program may hold the file for a moment, and Claude Code reads it right after that.
+    it.each([
+      ["a council seat", ".claude.json", SEAT],
+      ["a council seat", ".claude/settings.json", SEAT],
+      ["a worker", ".claude.json", WORKER],
+      ["a worker", ".claude/settings.json", WORKER],
+    ])("%s runs the hooks while %s cannot be opened", async (_who, name, options) => {
+      writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions: { allow } }));
+      rmSync(join(home, name), { force: true });
+      mkdirSync(join(home, name));
+
+      expect(settingsOf(await argsFor(options)) ?? {}).not.toHaveProperty("disableAllHooks");
+    });
+
+    it("counts no allow rules for a reviewer while .claude.json cannot be opened", async () => {
+      writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions: { allow } }));
+      mkdirSync(join(home, ".claude.json"));
+
+      const args = await argsFor(REVIEWER);
+
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+      expect(settingsOf(args)).toEqual({ permissions: {}, disableAllHooks: true });
+    });
+
     it("leaves a light thread as the owner chose it, without their hooks", async () => {
       writeUserFile("settings.json", JSON.stringify({ ...GUARD, permissions: { allow } }));
 

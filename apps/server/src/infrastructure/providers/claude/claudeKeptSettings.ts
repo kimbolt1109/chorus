@@ -44,7 +44,11 @@ export async function readKeptSettings(
   ]);
   const disableHooks = options.disableHooks === true;
   const hasGuard = [files.userSettings, ...files.projectSettings].some(canStopTools);
-  const hooksOff = disableHooks || (hasHooks && !(hasGuard && options.keepGuardHooks === true));
+  const keepsHooks =
+    (hasGuard && options.keepGuardHooks === true) ||
+    // What a file says that cannot be opened now may still count once Claude Code opens it.
+    (!isLight && !files.isComplete);
+  const hooksOff = disableHooks || (hasHooks && !keepsHooks);
   if (isLight) {
     // The owner chose this for the thread, and the switch says that their hooks are left out.
     const theirs = projectPlugins(files);
@@ -55,7 +59,7 @@ export async function readKeptSettings(
       ...(files.isComplete ? { servers: userServerNames(files) } : {}),
     };
   }
-  if (!hooksOff || !hasGuard || !files.isComplete) return { plugins, skills, hooksOff };
+  if (!hooksOff || !hasGuard) return { plugins, skills, hooksOff };
   const standIn = withoutAllowRules(files.userSettings, files.configDir);
   // Their skills and hooks go with the file, so the project's hooks can run.
   return { plugins, skills: [], hooksOff: disableHooks, standIn };
