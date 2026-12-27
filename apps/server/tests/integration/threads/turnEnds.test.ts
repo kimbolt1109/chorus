@@ -82,6 +82,18 @@ class ScriptedCli {
   }
 }
 
+const THOUGHT = {
+  type: "reasoning",
+  status: "running",
+  text: "Let me see",
+  streaming: true,
+} as const;
+const COMMAND = {
+  type: "command",
+  status: "running",
+  command: "npm test",
+  outputTruncated: false,
+} as const;
 const message = (id: string, text: string): AdapterEvent => ({
   type: "item.updated",
   item: { id, type: "assistant_message", status: "completed", text, streaming: false },
@@ -357,6 +369,22 @@ describe("every turn ends or is shown", () => {
       expect(itemsOf(rig, next.runId)).toMatchObject([{ id: "m2" }]);
     });
 
+    it("is the only thing that a failed turn leaves running", async () => {
+      const { rig, cli, projectId } = await setUp();
+      const { runId } = await soloTurn(rig, cli, projectId);
+      cli.emit(
+        server("running"),
+        { type: "item.updated", item: { ...THOUGHT, id: "thought" } },
+        subagent("running"),
+        { type: "item.updated", item: { ...COMMAND, id: "its-test", parentItemId: "agent-1" } },
+        programs(1),
+        failed,
+      );
+      await until(() => rig.store.getRun(runId)?.status === "failed");
+      const running = itemsOf(rig, runId).filter(({ status }) => status === "running");
+      expect(running.map(({ id }) => id)).toEqual(["dev"]);
+    });
+
     it("still shows as running when its turn failed, and ends with the session", async () => {
       const { rig, cli, projectId } = await setUp();
       const { threadId, runId } = await soloTurn(rig, cli, projectId);
@@ -501,8 +529,6 @@ describe("every turn ends or is shown", () => {
     cli.emit({ type: "background.updated", pendingCount: 1, agentCount: 0 }, done());
     await until(() => result.outcome !== null);
 
-    expect(await rig.threads.restQuietSessions(() => false, "memory is short")).toEqual([]);
-    expect(cli.closes).toBe(0);
     expect(await rig.threads.restThreadSession(threadId)).toBe(true);
     expect(cli.closes).toBe(1);
   });

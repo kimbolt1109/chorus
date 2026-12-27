@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import {
   ProviderError,
   ValidationError,
@@ -190,6 +192,41 @@ describe("AcpSession.start", () => {
     expect(
       events.some((event) => event.type === "session.updated" && event.status === "ready"),
     ).toBe(false);
+  });
+});
+
+describe("AcpSession approvals", () => {
+  async function askedWith(options: Partial<OpenSessionOptions>, cwd: string) {
+    const { agent, session, events } = rig({ promptStopReason: null });
+    await session.start({ ...OPTIONS, ...options }, MAPPING);
+    await session.startTurn(turnInput);
+    agent.ask("perm-1", "session/request_permission", {
+      sessionId: "native-1",
+      toolCall: { toolCallId: "t1", kind: "execute", rawInput: { command: "npm test", cwd } },
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "always", name: "Always allow", kind: "allow_always" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    return vi.waitFor(() => {
+      const opened = events.find((event) => event.type === "request.opened");
+      if (opened?.request.kind !== "approval") throw new Error("nothing was asked");
+      return opened.request;
+    });
+  }
+
+  it("offers no lasting grant in a folder that is thrown away", async () => {
+    const optionsOf = async (options: Partial<OpenSessionOptions>) =>
+      (await askedWith(options, "C:\\lab")).options.map(({ id }) => id);
+    expect(await optionsOf({ sessionGrantsOnly: true })).toEqual(["allow", "deny"]);
+    expect(await optionsOf({})).toEqual(["allow", "always", "deny"]);
+  });
+
+  it("names the folder of a command only when it is not the session's own", async () => {
+    const cwd = resolve("/lab");
+    expect((await askedWith({ cwd }, "../other")).cwd).toBe(resolve("/other"));
+    expect(await askedWith({ cwd }, cwd)).not.toHaveProperty("cwd");
   });
 });
 

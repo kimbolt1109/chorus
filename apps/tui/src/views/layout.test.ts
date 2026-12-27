@@ -1,4 +1,4 @@
-import type { RequestState, Thread, ThreadSnapshot } from "@chorus/core";
+import type { RequestState, RuntimeRequest, Thread, ThreadSnapshot } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
@@ -168,6 +168,24 @@ describe("workbench layout", () => {
     expect(body).toContain("Allow once");
     expect(body).toContain("pnpm test --filter core");
     expect(body).toContain("⚠");
+  });
+
+  it("warns in the permission block when the command runs outside the thread's folder", () => {
+    const own = { ...thread(), scratchDir: "C:\\work" };
+    const asks = (cwd: string): AppState =>
+      state({
+        thread: {
+          thread: own,
+          runs: [],
+          items: [],
+          requests: [{ ...approval, request: { ...approval.request, cwd } as RuntimeRequest }],
+          hasOlder: false,
+        },
+      });
+    expect(text(asks("C:\\other"), 120, 30)).toContain("Runs in C:\\other, outside this project");
+    const inside = text(asks("C:\\work\\apps"), 120, 30);
+    expect(inside).toContain("Runs in C:\\work\\apps");
+    expect(inside).not.toContain("outside this project");
   });
 
   it("centres a modal over the screen", () => {

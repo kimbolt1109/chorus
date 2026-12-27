@@ -1,7 +1,7 @@
 import type { AdapterEvent } from "@chorus/core";
 import { describe, expect, it, vi } from "vitest";
 
-import { assertContract, items, replay, start, watch } from "./codexReplay.js";
+import { assertContract, holdLine, items, replay, start, watch } from "./codexReplay.js";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
@@ -97,6 +97,43 @@ describe("Codex programs that outlive their turn", () => {
     expect(command(events.seen(), "dev")).toMatchObject({ status: "running" });
     await session.close();
     await run.assertExit([0]);
+  });
+
+  it("end with what they did when that is after a Stop that Codex refused", async () => {
+    const end = holdLine(/"item\/completed"/);
+    const run = replay("background-refused-then-fails", { beforeInbound: end.beforeInbound });
+    const session = await run.open();
+    const events = watch(session);
+    await start(session);
+    await events.until("turn.terminal");
+    await expect(session.interrupt()).rejects.toThrow("may still be running: npm run dev");
+    end.release();
+    await events.until("background.updated", 2);
+    await session.close();
+    const seen = await events.done;
+    expect(command(seen, "dev")).toMatchObject({
+      status: "failed",
+      exitCode: 1,
+      outputPreview: "port in use",
+    });
+    await run.assertExit([0]);
+  });
+
+  it("end with the Codex process", async () => {
+    const run = replay("background-process-exit");
+    const session = await run.open();
+    const events = watch(session);
+    await start(session);
+    await events.until("turn.terminal");
+    await start(session, "retry");
+    const seen = await events.done;
+    expect(command(seen, "dev")).toMatchObject({ status: "interrupted" });
+    expect(counts(seen)).toEqual([
+      [1, 0],
+      [0, 0],
+    ]);
+    expect(seen.at(-1)).toMatchObject({ type: "session.updated", status: "error" });
+    await run.assertExit([143]);
   });
 
   it("are still counted when Codex refuses to stop them, and end with the session", async () => {

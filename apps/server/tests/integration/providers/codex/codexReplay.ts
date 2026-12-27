@@ -67,6 +67,18 @@ afterEach(async () => {
   await Promise.all(processes.splice(0).map((child) => child.terminate(1500)));
 });
 
+/** Holds back the first line from Codex that matches, until released. */
+export function holdLine(pattern: RegExp) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    release,
+    beforeInbound: (line: string) => (pattern.test(line) ? released : undefined),
+  };
+}
+
 export function replay(
   fixture: string,
   {

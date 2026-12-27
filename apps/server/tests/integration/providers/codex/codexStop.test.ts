@@ -1,20 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { assertContract, items, replay, start, watch } from "./codexReplay.js";
+import { assertContract, holdLine, items, replay, start, watch } from "./codexReplay.js";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
-
-/** Holds back the first line from Codex that matches, until released. */
-function holdLine(pattern: RegExp) {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return {
-    release,
-    beforeInbound: (line: string) => (pattern.test(line) ? released : undefined),
-  };
-}
 
 describe("Stop during a Codex command", () => {
   it("ends the turn's own command, and only that, before it reports the turn as stopped", async () => {
@@ -45,6 +33,27 @@ describe("Stop during a Codex command", () => {
     expect(command.at(-1)).not.toHaveProperty("exitCode", -1);
     expect(items(seen).some(({ type }) => type === "notice")).toBe(false);
     assertContract(seen, 2);
+    await run.assertExit([0]);
+  });
+
+  it("takes back an open approval at once, while a command of the turn still ends", async () => {
+    const end = holdLine(/"item\/completed"/);
+    const run = replay("stop-open-approval", { beforeInbound: end.beforeInbound });
+    const session = await run.open();
+    const events = watch(session);
+    await start(session);
+    const opened = (await events.until("request.opened"))[0];
+    if (opened?.type !== "request.opened") throw new Error("Codex asked for no approval");
+    await session.interrupt();
+    expect((await events.until("request.resolved"))[0]).toMatchObject({
+      requestId: opened.request.id,
+      outcome: "cancelled",
+    });
+    expect(events.seen().some(({ type }) => type === "turn.terminal")).toBe(false);
+    end.release();
+    await events.until("turn.terminal");
+    await session.close();
+    assertContract(await events.done, 1);
     await run.assertExit([0]);
   });
 
