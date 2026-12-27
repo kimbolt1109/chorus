@@ -7,7 +7,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CheckRunResult } from "@/domain/teams/teamPorts.js";
 import type { CreateTeamThreadOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
-import { aProject, aProviderEntry, aTeamRun, aThread } from "@tests/support/entities.js";
+import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
 import {
   createRepo,
   createTempDir,
@@ -73,7 +73,24 @@ export async function fixerRig(script: FixerScript) {
   const run = aTeamRun({ id: "run-1", baseRef, baseBranch: "main", integrationBranch: BRANCH });
   const project = aProject({ path: repo.dir, defaultMode: "full", checkCommand: COMMAND });
   const folder = await integration.ensureIntegrationWorktree(run, repo.dir);
+  /** Merges a task whose branch adds one file, the check included; returns it as merged. */
+  const merge = async (id: string, summary = `SUMMARY-${id}`): Promise<TeamTask> => {
+    const file = `${id}.txt`;
+    repo.git("checkout", "--quiet", "-b", `task/${id}`, baseRef);
+    repo.write(file, `${id}\n`);
+    repo.commit(`task ${id}`);
+    repo.git("checkout", "--quiet", "main");
+    const planned = { ...aTeamTask().planned, id, title: `Title of ${id}` };
+    const result = { summary, filesChanged: [file], checks: [], openQuestions: [] };
+    const task = aTeamTask({ runId: run.id, id, planned, branch: `task/${id}`, result });
+    const checks = { compareWithBase: async () => null };
+    const { signal } = new AbortController();
+    const outcome = await integration.mergeAndCheck(run, project, task, checks, signal);
+    if (!outcome.ok) throw new Error(outcome.reason);
+    return { ...task, status: "merged" };
+  };
   return {
+    merge,
     repo,
     git,
     run,

@@ -1,4 +1,10 @@
-import { ConflictError, type Project, type TeamRun, type TeamTask } from "@chorus/core";
+import {
+  ConflictError,
+  type MergeBlame,
+  type Project,
+  type TeamRun,
+  type TeamTask,
+} from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
@@ -7,7 +13,7 @@ import type { HeldTestChange, HelperChange } from "./heldTestChanges.js";
 import type { HelperTurns } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
 import type { CheckRunResult } from "./teamPorts.js";
-import { buildFixerPrompt } from "./teamPrompts.js";
+import { buildFixerPrompt, type FixerAttempt } from "./teamPrompts.js";
 
 export interface FixerTurnDeps extends IntegrationAgentDeps {
   turns: HelperTurns;
@@ -20,6 +26,10 @@ export interface FixerTurnInput {
   run: TeamRun;
   project: Project;
   tasks: readonly TeamTask[];
+  /** The merges that broke the check, oldest first; empty when none is known. */
+  brokenBy: readonly MergeBlame[];
+  /** The fixer before this one; null for the first. */
+  previous: FixerAttempt | null;
   /** The failing check the fixer is asked about. */
   failed: CheckRunResult;
   attempt: number;
@@ -37,6 +47,8 @@ export interface FixerTurn {
   outcome: "kept" | "off_branch" | "unfinished";
   /** Set when the change weakened the tests. */
   held: HeldTestChange | null;
+  /** The fixer's final words. */
+  reply: string;
 }
 
 /** One attempt of the integration fixer: what it changes is committed only if it sees it through. */
@@ -55,6 +67,8 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
       prompt: buildFixerPrompt({
         goal: run.goal,
         tasks: input.tasks,
+        brokenBy: input.brokenBy,
+        previous: input.previous,
         checkOutput: checkOutputOf(failed, FULL_CHECK_CHARS, [cwd]),
         exitCode: failed.exitCode,
         attempt,
@@ -62,8 +76,9 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
       }),
       signal,
     });
+    const reply = turn.finalText;
     if (turn.status !== "completed" || signal?.aborted === true) {
-      return { outcome: "unfinished", held: null };
+      return { outcome: "unfinished", held: null, reply };
     }
     const { git } = deps;
     const isElsewhere = (await git.branches(cwd)).current !== run.integrationBranch;
@@ -75,12 +90,12 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
     if (isLoose || !(await deps.isOnRunBranch(cwd, from))) {
       const why = `Integration fixer ${attempt} did not leave its change on ${run.integrationBranch}, so the attempt counts as failed and the change was taken out again.`;
       await deps.turns.discard(run, project.path, why);
-      return { outcome: "off_branch", held: null };
+      return { outcome: "off_branch", held: null, reply };
     }
     const change = { run, project, task: null, helper: "fixer" as const, author, signal };
     const held = await deps.holdTestChanges({ ...change, cwd, from });
     deps.turns.keep(run.id);
-    return { outcome: "kept", held };
+    return { outcome: "kept", held, reply };
   } finally {
     await deps.turns.discard(run, project.path);
   }

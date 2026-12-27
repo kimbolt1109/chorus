@@ -209,6 +209,18 @@ export const TeamMessageSchema = z.object({
 });
 export type TeamMessage = z.infer<typeof TeamMessageSchema>;
 
+/** A merge after which the check of the run failed, or failed in another way. */
+export const MergeBlameSchema = z.object({
+  /** Planned id of the task that was merged. */
+  taskId: z.string(),
+  /** The integration commit before the merge, and the one it made. */
+  from: z.string(),
+  commit: z.string(),
+  /** What is known of the check before the merge, in words. */
+  news: z.string(),
+});
+export type MergeBlame = z.infer<typeof MergeBlameSchema>;
+
 export const TeamRunStatusSchema = z.enum([
   "planning",
   "awaiting_plan_approval",
@@ -250,6 +262,8 @@ export const TeamRunSchema = z.object({
    * found set, what the turn left is thrown away.
    */
   unexaminedFrom: z.string().optional(),
+  /** The merges that broke the check since it last passed, oldest first. */
+  checkBrokenBy: z.array(MergeBlameSchema).optional(),
   /** Why this run's result waits for the owner even when it asks for no final approval. */
   heldForOwner: z.array(z.string()).optional(),
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */

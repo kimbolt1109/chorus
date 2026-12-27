@@ -1,7 +1,14 @@
 import {
+  endOfText,
+  evenShare,
+  filesOfTask,
   outputLabel,
   renderGoal,
+  renderMergedTasks,
+  safeUserText,
+  startOfText,
   type CheckOutput,
+  type MergeBlame,
   type ModelRef,
   type PlannedTask,
   type TeamRun,
@@ -40,20 +47,84 @@ export function buildResolverPrompt(input: {
   ].join("\n");
 }
 
+/** What an integration fixer did, for the one after it. */
+export interface FixerAttempt {
+  attempt: number;
+  /** Whether its change was committed; if not, nothing of it is left. */
+  isKept: boolean;
+  /** Its final words. */
+  reply: string;
+}
+
+/** All the summaries in a fixer's prompt together, and all the tasks named on one line each. */
+const FIXER_SUMMARY_CHARS = 4_000;
+const FIXER_TASK_LIST_CHARS = 3_000;
+const LAST_WORDS_CHARS = 1_500;
+
+function withSummaries(entries: readonly { line: string; summary: string }[]): string {
+  const share = evenShare(
+    entries.map(({ summary }) => summary.length),
+    FIXER_SUMMARY_CHARS,
+  );
+  const text = entries.map(({ line, summary }) =>
+    summary === "" ? line : `${line}\n  Its worker's summary: ${startOfText(summary, share)}`,
+  );
+  return safeUserText(text.join("\n"));
+}
+
+/** The merges to look at first, with what their workers said, then every other task on one line. */
+function renderMerged(tasks: readonly TeamTask[], brokenBy: readonly MergeBlame[]): string {
+  const merged = tasks.filter((task) => task.status === "merged");
+  const summaryOf = (id: string) =>
+    merged.find(({ planned }) => planned.id === id)?.result?.summary.trim() ?? "";
+  if (brokenBy.length === 0) {
+    if (merged.length === 0) return "Merged tasks:\n- (none)";
+    const entries = merged.map(({ planned }) => ({
+      line: `- ${planned.id} (${planned.title})`,
+      summary: summaryOf(planned.id),
+    }));
+    return `Merged tasks (no single merge is known to have broken the check):\n${withSummaries(entries)}`;
+  }
+  const culprits = brokenBy.map(({ taskId, from, commit, news }) => {
+    const title = tasks.find(({ planned }) => planned.id === taskId)?.planned.title;
+    const name = title === undefined ? taskId : `${taskId} (${title})`;
+    const command = `git diff ${from.slice(0, 12)} ${commit.slice(0, 12)}`;
+    return {
+      line: `- ${name}: ${news}. \`${command}\` shows what the merge brought in.`,
+      summary: summaryOf(taskId),
+    };
+  });
+  const others = merged
+    .filter(({ planned }) => !brokenBy.some(({ taskId }) => taskId === planned.id))
+    .map((task) => ({ ...task.planned, files: filesOfTask(task) }));
+  const rest =
+    others.length === 0
+      ? ""
+      : `\n\nOther merged tasks:\n${safeUserText(renderMergedTasks(others, FIXER_TASK_LIST_CHARS))}`;
+  return `The check broke when these were merged, oldest first. Start there, but the fault itself can lie in earlier work that only shows since:\n${withSummaries(culprits)}${rest}`;
+}
+
+function renderPrevious({ attempt, isKept, reply }: FixerAttempt): string {
+  const change = isKept
+    ? "Its change is committed on this branch, and the check still fails."
+    : "It did not leave its change on this branch, so the change was taken out again.";
+  const words = endOfText(reply, LAST_WORDS_CHARS);
+  const said =
+    words === "" ? "It said nothing." : `Its last words, not checked:\n${safeUserText(words)}`;
+  return `Another agent made attempt ${attempt} before you. ${change} ${said}`;
+}
+
 export function buildFixerPrompt(input: {
   goal: string;
   tasks: readonly TeamTask[];
+  brokenBy?: readonly MergeBlame[];
+  previous?: FixerAttempt | null;
   checkOutput: CheckOutput;
   exitCode: number | null;
   attempt: number;
   maxAttempts: number;
 }): string {
-  const merged = input.tasks
-    .filter((task) => task.status === "merged")
-    .map(
-      (task) => `- ${task.planned.id} (${task.planned.title}): ${task.result?.summary ?? "merged"}`,
-    )
-    .join("\n");
+  const previous = input.previous ?? null;
   const tail =
     input.checkOutput.tail.trim() === "" ? "(no output)" : input.checkOutput.tail.trimEnd();
   const fence = codeFenceFor(tail);
@@ -62,8 +133,9 @@ export function buildFixerPrompt(input: {
     "",
     `Goal:\n${input.goal}`,
     "",
-    `Merged tasks:\n${merged === "" ? "- (none)" : merged}`,
+    renderMerged(input.tasks, input.brokenBy ?? []),
     "",
+    ...(previous === null ? [] : [renderPrevious(previous), ""]),
     `Failing command: \`${input.checkOutput.command}\` (exit code: ${input.exitCode ?? "unknown"})`,
     `${outputLabel(input.checkOutput)}:`,
     `${fence}text`,

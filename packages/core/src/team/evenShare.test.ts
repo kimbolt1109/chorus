@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { endOf, evenShare, startOf } from "./evenShare.js";
+import { endOfText, evenShare, startOfText } from "./evenShare.js";
 
 /** A small seeded generator, so that a failure can be repeated. */
 function random(seed: number) {
@@ -39,14 +39,14 @@ describe("evenShare", () => {
 
 describe("shortening a text", () => {
   it("keeps its start and says how much is missing", () => {
-    expect(startOf("abcdef", 6)).toBe("abcdef");
-    expect(startOf("abcdef", 2)).toBe("ab (4 more characters left out)");
+    expect(startOfText("abcdef", 6)).toBe("abcdef");
+    expect(startOfText("abcdef", 2)).toBe("ab (4 more characters left out)");
   });
 
   it("keeps its end, from the start of a line or word", () => {
-    expect(endOf(" short ", 10)).toBe("short");
+    expect(endOfText(" short ", 10)).toBe("short");
     const text = `${"x".repeat(40)}\nLEFT: the totals line and the footer`;
-    expect(endOf(text, 40)).toBe("(start left out) LEFT: the totals line and the footer");
-    expect(endOf(`first ${"y".repeat(30)}`, 20)).toBe(`(start left out) ${"y".repeat(20)}`);
+    expect(endOfText(text, 40)).toBe("(start left out) LEFT: the totals line and the footer");
+    expect(endOfText(`first ${"y".repeat(30)}`, 20)).toBe(`(start left out) ${"y".repeat(20)}`);
   });
 });

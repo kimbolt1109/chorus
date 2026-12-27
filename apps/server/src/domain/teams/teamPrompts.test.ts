@@ -2,6 +2,7 @@ import { TaskResultSchema, type PlannedTask, type TaskResult } from "@chorus/cor
 import { describe, expect, it, vi } from "vitest";
 
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import { aTeamTask } from "@tests/support/entities.js";
 
 import { buildAskAgentPrompt, buildFixerPrompt, buildResolverPrompt } from "./teamPrompts.js";
 import { runStructuredTurn } from "./teamStructuredTurn.js";
@@ -23,6 +24,45 @@ describe("teamPrompts and teamStructuredTurn", () => {
 
     expect(prompt).toContain("````text\nerror in snippet:");
     expect(prompt).toContain("\nstill broken\n````");
+  });
+
+  const mergedTask = (id: string, summary: string) =>
+    aTeamTask({
+      id,
+      status: "merged",
+      planned: { ...aTeamTask().planned, id, title: `Title of ${id}` },
+      result: {
+        summary,
+        filesChanged: [0, 1, 2, 3].map((at) => `apps/server/src/domain/${id}/part${at}.ts`),
+        checks: [],
+        openQuestions: [],
+      },
+    });
+  const failing = {
+    goal: "Ship it",
+    checkOutput: { command: "pnpm test", passed: false, tail: "" },
+    exitCode: 1,
+    attempt: 2,
+    maxAttempts: 2,
+  };
+  const many = Array.from({ length: 24 }, (_, at) => mergedTask(`task-${at}`, "s".repeat(1_800)));
+
+  it("keeps a fixer's prompt under 8,000 characters in a large run", () => {
+    const news = "it passed before this merge";
+    const brokenBy = [{ taskId: "task-20", from: "a".repeat(40), commit: "b".repeat(40), news }];
+    const previous = { attempt: 1, isKept: true, reply: "word ".repeat(1_000) };
+    const prompt = buildFixerPrompt({ ...failing, tasks: many, brokenBy, previous });
+    expect(prompt.length).toBeLessThan(8_000);
+    expect(count(prompt, "s".repeat(1_800))).toBe(1);
+    expect(count(prompt, "Title of ")).toBe(24);
+    expect(buildFixerPrompt({ ...failing, tasks: many }).length).toBeLessThan(8_000);
+  });
+
+  it("gives a fixer every summary when no merge is known to have broken the check", () => {
+    const tasks = [mergedTask("a", "SUMMARY-a"), mergedTask("b", "SUMMARY-b")];
+    const prompt = buildFixerPrompt({ ...failing, tasks });
+    expect(prompt).toContain("SUMMARY-a");
+    expect(prompt).toContain("SUMMARY-b");
   });
 
   const goal = "Add search.\nNever touch the billing folder.";

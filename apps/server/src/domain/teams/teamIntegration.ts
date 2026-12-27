@@ -17,12 +17,13 @@ import { HelperTurns, type TurnStarts } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
 import { IntegrationCheck } from "./integrationCheck.js";
 import { IntegrationFolder } from "./integrationFolder.js";
+import type { MergeBlames } from "./mergeBlames.js";
 import { mergeIntoProject } from "./mergeIntoProject.js";
 import { ProjectQueue } from "./projectQueue.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
-import { buildResolverPrompt } from "./teamPrompts.js";
+import { buildResolverPrompt, type FixerAttempt } from "./teamPrompts.js";
 import { commitIfDirty } from "./teamSessionPool.js";
 
 export interface TeamIntegrationDeps extends IntegrationAgentDeps {
@@ -33,6 +34,8 @@ export interface TeamIntegrationDeps extends IntegrationAgentDeps {
   onHeld?: (runId: string, reason: string) => void;
   /** Where the start of a helper's turn is noted, so that a restart can undo it. */
   turnStarts?: TurnStarts;
+  /** Which merges broke the check. Kept on the run, so that a restart still knows. */
+  blames?: MergeBlames;
   /** Maximum fixer attempts when integration checks fail. Defaults to 2. */
   maxFixerAttempts?: number;
   logger?: Logger;
@@ -200,13 +203,14 @@ export class TeamIntegration {
       return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
     }
 
+    let previous: FixerAttempt | null = null;
     for (let attempt = 1; attempt <= this.maxFixerAttempts; attempt += 1) {
       if (isSignalAborted(signal)) break;
       this.deps.onNotice?.(
         run.id,
         `Integration check \`${command}\` failed (exit ${result.exitCode ?? "unknown"}). Spawning fixer attempt ${attempt}/${this.maxFixerAttempts}.`,
       );
-      const { outcome, held } = await runFixerTurn(
+      const { outcome, held, reply } = await runFixerTurn(
         {
           ...this.deps,
           turns: this.turns,
@@ -219,6 +223,8 @@ export class TeamIntegration {
           run,
           project,
           tasks,
+          brokenBy: this.checked.brokenBy(run.id),
+          previous,
           failed: result,
           attempt,
           maxAttempts: this.maxFixerAttempts,
@@ -232,6 +238,7 @@ export class TeamIntegration {
       // A fixer that did not finish changed nothing, but the failure may not come back.
       result = await this.checked.run(request);
       if (outcome === "unfinished" || result.passed) break;
+      previous = { attempt, isKept: outcome === "kept", reply };
     }
 
     return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);

@@ -14,13 +14,13 @@ export function evenShare(sizes: readonly number[], room: number): number {
 }
 
 /** The start of a text, and how much of it is missing. */
-export function startOf(text: string, maxChars: number): string {
+export function startOfText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, maxChars).trimEnd()} (${text.length - maxChars} more characters left out)`;
 }
 
 /** The end of a text, begun at a new line or word where one is near. */
-export function endOf(text: string, maxChars: number): string {
+export function endOfText(text: string, maxChars: number): string {
   const whole = text.trim();
   if (whole.length <= maxChars) return whole;
   const end = whole.slice(-maxChars);

@@ -19,6 +19,7 @@ import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { needsNewPlan } from "./failedRuns.js";
 import { turnStartsOn } from "./helperTurns.js";
+import { mergeBlamesOn } from "./mergeBlames.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { cleanUpMergedRun } from "./mergedRunCleanup.js";
 import { OwnerMessages } from "./ownerMessages.js";
@@ -124,6 +125,7 @@ export class TeamService implements TeamServicePort {
       },
       onNotice: (runId, text) => this.persistence.postSystem(runId, text),
       turnStarts: turnStartsOn(this.persistence),
+      blames: mergeBlamesOn(this.persistence),
       onHeld: (runId, reason) => {
         this.persistence.updateRun(runId, (run) => ({
           ...run,

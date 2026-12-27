@@ -143,6 +143,10 @@ describe("the check after each merge", () => {
     const branch = harness.rig.store.getTeamRun(runId)!.integrationBranch!;
     const files = harness.repo.git("ls-tree", "-r", "--name-only", branch).split("\n");
     expect(files).toEqual(expect.arrayContaining(["a.txt", "b.txt"]));
+    // Kept with the run, so a restart before the fixer's turn does not lose it.
+    expect(harness.rig.store.getTeamRun(runId)!.checkBrokenBy).toMatchObject([
+      { taskId: "b", news: "it passed before this merge" },
+    ]);
     // One run per merge and one after each of the two fixer turns; the final check reuses the last.
     expect(check.integration).toHaveLength(4);
   });

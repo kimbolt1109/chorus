@@ -37,6 +37,7 @@ export * from "./automation/workflowModel.js";
 export * from "./automation/scheduleModel.js";
 export * from "./automation/automationStreams.js";
 export * from "./automation/applyAutomationEvents.js";
+export { safeUserText } from "./team/promptBlocks.js";
 export * from "./team/prompts.js";
 export * from "./team/resultBlocks.js";
 export * from "./usage/usageSummary.js";

@@ -1,4 +1,10 @@
-import { failsTheSameWay, outputLabel, type Project, type TeamRun } from "@chorus/core";
+import {
+  failsTheSameWay,
+  outputLabel,
+  type MergeBlame,
+  type Project,
+  type TeamRun,
+} from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
@@ -6,6 +12,7 @@ import type { Logger } from "@/lib/logger.js";
 import { checkOutputOf } from "./checkOutputs.js";
 import { deservesSecondRun, RERUN_WITHIN_MS, unsteadyCheckNotice } from "./checkRerun.js";
 import { runAndRestore } from "./checkRestore.js";
+import { mergeBlamesInMemory, type MergeBlames } from "./mergeBlames.js";
 import type { TeamChecks } from "./teamChecks.js";
 import type { CheckCommandRunner, CheckRunResult } from "./teamPorts.js";
 
@@ -17,6 +24,8 @@ export interface IntegrationCheckDeps {
   checkRunner: CheckCommandRunner;
   logger: Logger;
   onNotice?: (runId: string, text: string) => void;
+  /** Omitted, they last as long as the process. */
+  blames?: MergeBlames;
 }
 
 export interface IntegrationCheckRequest {
@@ -58,8 +67,16 @@ interface MergePoint {
  */
 export class IntegrationCheck {
   private readonly last = new Map<string, Checked>();
+  private readonly blames: MergeBlames;
 
-  constructor(private readonly deps: IntegrationCheckDeps) {}
+  constructor(private readonly deps: IntegrationCheckDeps) {
+    this.blames = deps.blames ?? mergeBlamesInMemory();
+  }
+
+  /** The merges that broke the check since it last passed, oldest first. */
+  brokenBy(runId: string): readonly MergeBlame[] {
+    return this.blames.get(runId);
+  }
 
   /**
    * Runs the check and puts the folder back as it was. With `reuse`, files just checked are not
@@ -84,6 +101,7 @@ export class IntegrationCheck {
     // A run that was cut short says nothing about the files.
     if (signal?.aborted !== true && result.timedOut !== true) {
       this.last.set(runId, { tree, command, result, confirmed: false });
+      if (result.passed && this.blames.get(runId).length > 0) this.blames.set(runId, []);
     }
     return result;
   }
@@ -173,6 +191,12 @@ export class IntegrationCheck {
     if (signal.aborted || after.passed) return;
     const news = await whatIsNew(request, before.commit, earlier, after);
     if (news === null) return;
+    const commit = await this.deps.git.headCommit(cwd);
+    if (commit !== null) {
+      const { taskId } = request;
+      const others = this.blames.get(run.id).filter((blame) => blame.taskId !== taskId);
+      this.blames.set(run.id, [...others, { taskId, from: before.commit, commit, news }]);
+    }
     const quoted = checkOutputOf(after, QUOTED_CHECK_CHARS, [cwd]);
     this.deps.onNotice?.(
       run.id,
