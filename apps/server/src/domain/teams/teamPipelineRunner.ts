@@ -311,6 +311,7 @@ export class TeamPipelineRunner {
         status: final ? "awaiting_review" : "ready",
         attempts: 0,
         restarts: undefined,
+        cutOffRound: undefined,
         assignee: final ? assignee : null,
         activeThreadId: opened.thread.id,
         escalation: null,

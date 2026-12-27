@@ -205,8 +205,10 @@ export const TeamTaskSchema = z.object({
   activeThreadId: z.string().nullable(),
   branch: z.string().nullable(),
   attempts: z.number().int().nonnegative(),
-  /** How often in a row Uriel stopped during a turn of this task; absent once one has ended. */
+  /** How often in a row Uriel stopped during a turn of this task; absent once it came further. */
   restarts: z.number().int().nonnegative().optional(),
+  /** The last review round the task had reached when one of `restarts` cut it off. */
+  cutOffRound: z.number().int().nonnegative().optional(),
   reviewRound: z.number().int().nonnegative(),
   result: TaskResultSchema.nullable(),
   verdicts: z.array(ReviewVerdictSchema),

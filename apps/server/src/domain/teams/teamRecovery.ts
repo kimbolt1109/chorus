@@ -10,7 +10,7 @@ import type { Logger } from "@/lib/logger.js";
 import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, causeOf, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
-import { afterRestart } from "./interruptedTasks.js";
+import { afterRestart, countRestart } from "./interruptedTasks.js";
 import { lostGitNotice, restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
@@ -82,6 +82,7 @@ export class TeamRecovery {
         this.deps.persistence.updateTask(run.id, task.id, (current) => ({
           ...current,
           restarts: undefined,
+          cutOffRound: undefined,
         }));
       }
     });
@@ -171,10 +172,11 @@ export class TeamRecovery {
       }
       return;
     }
-    const restarts = (task.restarts ?? 0) + 1;
+    const count = countRestart(task);
     // Counted before the folder work, so that even a crash in the middle of that is not for ever.
-    persistence.updateTask(run.id, task.id, (current) => ({ ...current, restarts }));
-    const prior = await this.deps.startOver(run, { ...task, escalation: CUT_OFF }, restarts);
+    persistence.updateTask(run.id, task.id, (current) => ({ ...current, ...count }));
+    const cutOff = { ...task, escalation: CUT_OFF };
+    const prior = await this.deps.startOver(run, cutOff, count.restarts);
     this.sayWhereWorkIs(run, task, prior?.branch);
   }
 

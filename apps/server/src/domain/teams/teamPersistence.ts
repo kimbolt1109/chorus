@@ -346,6 +346,7 @@ export class TeamPersistence {
       status: depsSettled ? "ready" : "pending",
       attempts: 0,
       restarts,
+      cutOffRound: restarts === undefined ? undefined : current.cutOffRound,
       reviewedCommit: undefined,
       changed: undefined,
       freshRetry: undefined,

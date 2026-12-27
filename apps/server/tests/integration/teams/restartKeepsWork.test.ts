@@ -158,6 +158,66 @@ describe("work that was under way when Uriel stopped", () => {
     expect(started.task().restarts).toBeUndefined();
   });
 
+  it("hands the task to the owner when restarts keep cutting off the same fix", async () => {
+    const cutOffInFix = (turns: ReturnType<typeof busyTurns>) => ({
+      worker: (turn: RecordedTurn) => {
+        write(turn, "alpha.txt");
+        return turn.turnIndex === 1 ? result() : turns.stay();
+      },
+      reviewer: () => verdict(SENT_BACK),
+    });
+    const stopping = busyTurns(1);
+    const started = await quitDuring(stopping, cutOffInFix(stopping), { reviewersPerTask: 1 });
+    for (const restarts of [1, 2]) {
+      const again = busyTurns(1);
+      const service = started.restart(cutOffInFix(again));
+      await again.busy;
+      expect(started.task()).toMatchObject({ status: "running", reviewRound: 1, restarts });
+      const down = service.shutdown();
+      again.end();
+      await down;
+    }
+
+    started.restart({ worker: () => result() });
+    const { waitForTask } = started.harness;
+    const task = await waitForTask(started.run.id, "alpha", (t) => t.status === "escalated");
+    expect(task.escalation).toContain("3 times");
+  });
+
+  it("goes on with the fix of the chosen attempt, without a second competition", async () => {
+    const judge = () =>
+      fencedBlock("chorus-judge", { winner: "A", reasons: "fine", synthesis: "", scores: [] });
+    const stopping = busyTurns(1);
+    const started = await quitDuring(
+      stopping,
+      {
+        worker: (turn) => {
+          if (turn.thread.team?.role === "judge") return judge();
+          write(turn, turn.turnIndex === 1 ? "alpha.txt" : "half.txt");
+          return turn.turnIndex === 1 ? result() : stopping.stay();
+        },
+        reviewer: () => verdict(SENT_BACK),
+      },
+      { reviewersPerTask: 1, maxParallel: 3 },
+      { plan: { topology: "best_of_n", n: 2 } },
+    );
+    expect(started.cut).toMatchObject({ status: "running", reviewRound: 1 });
+
+    started.restart({
+      worker: (turn) => {
+        write(turn, "beta.txt");
+        return result();
+      },
+    });
+
+    expect(await started.settled()).toEqual(["README.md", "alpha.txt", "beta.txt", "half.txt"]);
+    expect(started.turnsAfter("judge")).toHaveLength(0);
+    const [fix, ...more] = started.turnsAfter("worker");
+    expect(more).toHaveLength(0);
+    expect(fix!.thread.id).toBe(started.cut.activeThreadId);
+    expect(fix!.prompt).toContain("Missing beta.txt");
+  });
+
   it("keeps a copy of what competing attempts had not committed", async () => {
     const stopping = busyTurns(2);
     const started = await quitDuring(

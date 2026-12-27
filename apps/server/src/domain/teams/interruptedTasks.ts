@@ -30,7 +30,7 @@ export function afterRestart(
     case "running":
     case "awaiting_judge":
     case "judging":
-      return afterCutOff({ ...task, restarts: (task.restarts ?? 0) + 1 });
+      return afterCutOff({ ...task, ...countRestart(task) });
     case "in_review":
       return reviewAgain(task, context.reviewStands);
     case "merging":
@@ -40,15 +40,41 @@ export function afterRestart(
   }
 }
 
-function afterCutOff(task: TeamTask & { restarts: number }): TeamTask | "start_over" {
-  const pipeline = task.planned.topology === "pipeline" && task.status === "running";
-  if (task.restarts < MAX_RESTARTS) return pipeline ? resumePipelineTask(task) : "start_over";
+/** One more restart that cut the task off, and how far it had come by then. */
+export function countRestart(task: TeamTask): { restarts: number; cutOffRound: number } {
   return {
-    ...(pipeline ? resumePipelineTask(task) : task),
+    restarts: (task.restarts ?? 0) + 1,
+    cutOffRound: Math.max(task.cutOffRound ?? 0, task.reviewRound),
+  };
+}
+
+/**
+ * What a review round that opens makes of the count. A task that starts over comes to the same
+ * rounds again, so only one it had not reached before shows that it got further.
+ */
+export function restartsAtRound(task: TeamTask, round: number): Partial<TeamTask> {
+  if (round <= (task.cutOffRound ?? 0)) return {};
+  return { restarts: undefined, cutOffRound: undefined };
+}
+
+function afterCutOff(task: TeamTask & { restarts: number }): TeamTask | "start_over" {
+  const canGoOn = task.status === "running" && (isPipeline(task) || isFixOfChosen(task));
+  if (task.restarts < MAX_RESTARTS) return canGoOn ? resumeWork(task) : "start_over";
+  return {
+    ...(canGoOn ? resumeWork(task) : task),
     assignee: task.assignee,
     status: "escalated",
     escalation: `Uriel stopped ${task.restarts} times while this task was being worked on, so it waits for you. Retry it to go on.`,
   };
+}
+
+function isPipeline(task: TeamTask): boolean {
+  return task.planned.topology === "pipeline";
+}
+
+/** Starting over would pay for all the attempts and the judge again, to come to the same fix. */
+function isFixOfChosen(task: TeamTask): boolean {
+  return task.planned.topology !== "solo" && task.reviewRound > 0 && task.activeThreadId !== null;
 }
 
 /** The same round once more. Verdicts that are in are kept when they are about the same files. */
@@ -66,12 +92,11 @@ function reviewAgain(task: TeamTask, reviewStands: boolean): TeamTask {
 }
 
 /**
- * A pipeline task interrupted mid-stage resumes at the stage it was running. When interrupted
- * during a post-stage review send-back, it preserves the final stage thread and returns to
- * `reviewed` so the scheduler re-dispatches the fix turn rather than skipping straight back into
- * review.
+ * A task cut off while it fixed what its reviewers had found keeps its thread and is `reviewed`
+ * again, so that the scheduler has the fix made once more and does not go straight to a review. A
+ * pipeline cut off in a stage resumes at that stage.
  */
-function resumePipelineTask(task: TeamTask): TeamTask {
+function resumeWork(task: TeamTask): TeamTask {
   const progress = task.pipeline;
   const stageIndex = progress?.completedStages.length ?? 0;
   const totalStages = task.planned.stages?.length ?? 0;

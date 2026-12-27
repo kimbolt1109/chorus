@@ -16,6 +16,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { FolderRefusedError } from "./folderGuard.js";
+import { restartsAtRound } from "./interruptedTasks.js";
 import { sayOutOfQuota } from "./quotaStops.js";
 import { askReviewer, ReviewerOutOfQuotaError } from "./reviewerTurn.js";
 import { openReviewRound, type RoundMaterial } from "./reviewRoundOpening.js";
@@ -101,7 +102,7 @@ export class TeamReviewRounds {
       status: "in_review",
       reviewRound: action.round,
       reviewPanel: { round: action.round, seats: [] },
-      restarts: undefined,
+      ...restartsAtRound(current, action.round),
       escalation: null,
     }));
     const round: OpenRound = {
