@@ -3,7 +3,9 @@ import type { Run, Thread, TurnInput } from "@chorus/core";
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
+import type { ThreadSendOptions } from "./threadPorts.js";
 import { emitThreadEvent, emitThreadUpsert, listAllRunsAscending } from "./threadRecovery.js";
+import { ownerMark } from "./userMessages.js";
 
 /** Persists run queue, starting/running transitions, checkpoints, and queued-run cancellations. */
 export class ThreadQueueStore {
@@ -14,7 +16,12 @@ export class ThreadQueueStore {
     private readonly newId: () => string,
   ) {}
 
-  enqueueRun(thread: Thread, input: TurnInput, onInserted: (runId: string) => number): Run {
+  enqueueRun(
+    thread: Thread,
+    input: TurnInput,
+    onInserted: (runId: string) => number,
+    from?: ThreadSendOptions,
+  ): Run {
     const now = this.clock();
     const runId = this.newId();
     return this.unitOfWork.run((tx) => {
@@ -25,6 +32,7 @@ export class ThreadQueueStore {
         ordinal: tx.lastRunOrdinal(thread.id) + 1,
         status: "queued",
         input,
+        ...ownerMark(from),
         model: latestThread.model,
         mode: latestThread.mode,
         checkpointRef: null,

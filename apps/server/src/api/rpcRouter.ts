@@ -110,7 +110,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
       ),
     "threads.send": (params, caller) =>
       deps.attachmentUses.sendTo(params.threadId, params.attachments, () =>
-        deps.threads.send(params, sendOptions(caller, deps)),
+        deps.threads.send(params, sendOptions(caller, deps, params.composed)),
       ),
     "threads.interrupt": (params) => deps.threads.interrupt(params),
     "threads.respond": (params) => deps.threads.respond(params),

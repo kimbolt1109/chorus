@@ -143,6 +143,28 @@ describe("a message sent into a running turn", () => {
     expect(rig.store.getRun(runId)!.input).toEqual({ text: "fix the parser", attachments: [] });
   });
 
+  it("is marked as the owner's own words only when the owner wrote it", async () => {
+    const { rig, threadId, runId, send, finish, itemsOf } = await hold();
+    const words = { threadId, attachments: [], delivery: "steer" as const };
+    await rig.threads.send({ ...words, text: "The port is 4173" }, { fromOwner: true });
+    await send("Text of a schedule", "steer");
+    await finish();
+    const { runId: next } = await rig.threads.send(
+      { ...words, text: "And the tests need Node 24" },
+      { fromOwner: true },
+    );
+
+    const steered = itemsOf(runId).filter((item) => item.type === "user_message");
+    expect(steered.map((item) => [item.text, item.fromOwner ?? false])).toEqual([
+      ["fix the parser", false],
+      ["The port is 4173", true],
+      ["Text of a schedule", false],
+    ]);
+    expect(rig.store.getRun(runId)?.fromOwner).toBeUndefined();
+    expect(rig.store.getRun(next)?.fromOwner).toBe(true);
+    await rig.waitFor(() => rig.store.getThread(threadId)?.status === "idle", WAIT_MS);
+  });
+
   it("joins the turn of a team agent too, and never starts one", async () => {
     const { rig, threadId, runId, finish, said } = await hold();
     const input = { text: "NOT src/old, use src/new", attachments: [] };

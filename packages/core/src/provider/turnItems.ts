@@ -73,6 +73,8 @@ export const TurnItemSchema = z.discriminatedUnion("type", [
     type: z.literal("user_message"),
     text: z.string(),
     attachments: z.array(AttachmentSchema),
+    /** Set by Uriel alone, never by a CLI, whose copy of a message can hold more than that. */
+    fromOwner: z.boolean().optional(),
   }),
   /**
    * Whole text so far (snapshot, not a delta). `streaming` is true until the message completes;

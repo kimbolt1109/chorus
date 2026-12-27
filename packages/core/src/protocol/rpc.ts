@@ -320,7 +320,13 @@ export const RpcMethods = {
   ),
   /** queue: run after the current turn; steer: add to the running turn; interrupt: stop it, then run. */
   "threads.send": method(
-    z.object({ threadId: id, ...input, delivery: z.enum(["queue", "steer", "interrupt"]) }),
+    z.object({
+      threadId: id,
+      ...input,
+      delivery: z.enum(["queue", "steer", "interrupt"]),
+      /** The client wrote the text from what others said, such as a council's decision. */
+      composed: z.boolean().optional(),
+    }),
     z.object({ runId: id }),
   ),
   "threads.interrupt": method(z.object({ threadId: id }), Ok),

@@ -431,7 +431,13 @@ describe("agent conversations without write access", () => {
     await writer.router.dispatch(method, p);
 
     expect(viewer.carried).toEqual([{ withoutWriteAccess: true }]);
-    expect(writer.carried).toEqual([undefined, undefined]);
+    expect(writer.carried).toEqual([{ fromOwner: true }, { fromOwner: true }]);
+  });
+
+  it("does not take a message for the owner's words that a client put together", async () => {
+    const { router, carried } = recordingRouter({ threads });
+    await router.dispatch("threads.send", { ...send("ask"), composed: true });
+    expect(carried).toEqual([undefined]);
   });
 
   it("does not limit a device that may write, or this computer", async () => {

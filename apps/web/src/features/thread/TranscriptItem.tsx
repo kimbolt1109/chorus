@@ -1,6 +1,7 @@
 ﻿import type { Attachment, RequestState, ThreadItem, ToolDisplayMode, TurnItem } from "@chorus/core";
 import { memo, type ReactNode } from "react";
 
+import { RememberButton } from "@/features/facts/RememberButton";
 import type { PanelTab } from "@/features/panel/Panel";
 import { readSessionToken } from "@/lib/rpc/sessionToken";
 import { Spinner } from "@/ui/display/Spinner";
@@ -131,7 +132,12 @@ export const TranscriptItem = memo(function TranscriptItem({
       return (
         <section className="turn turn--user" aria-label="You">
           <div className="turn__body">
-            {item.text !== "" && <div className="user-msg">{item.text}</div>}
+            {item.text !== "" && (
+              <div className="user-msg-row">
+                {item.fromOwner === true && <RememberButton message={item.text} />}
+                <div className="user-msg">{item.text}</div>
+              </div>
+            )}
             {item.attachments.length > 0 && (
               <div className="user-attachments" aria-label="Attachments">
                 {item.attachments.map((attachment) => {

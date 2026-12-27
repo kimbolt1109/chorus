@@ -107,7 +107,7 @@ export class ThreadSessionManager {
       // Words that have to be checked as their turn starts cannot join one already running.
       options?.withoutWriteAccess !== true
     ) {
-      const runId = await this.steerInto(runtime, thread.id, input);
+      const runId = await this.steerInto(runtime, thread.id, input, options);
       if (runId !== null) return { runId };
     }
 
@@ -117,12 +117,13 @@ export class ThreadSessionManager {
       ...(options?.freshSession === true ? { freshSession: true } : {}),
       ...(options?.withoutWriteAccess === true ? { withoutWriteAccess: true } : {}),
     };
-    const run = this.queueStore.enqueueRun(thread, input, (runId) => {
+    const enqueue = (runId: string): number => {
       pending.runId = runId;
       if (delivery === "interrupt") runtime.queue.unshift(pending);
       else runtime.queue.push(pending);
       return runtime.queue.length;
-    });
+    };
+    const run = this.queueStore.enqueueRun(thread, input, enqueue, options);
 
     if (!isRunning(runtime)) {
       void this.drainQueue(runtime);
@@ -144,6 +145,7 @@ export class ThreadSessionManager {
     runtime: ThreadRuntime,
     threadId: string,
     input: TurnInput,
+    from?: ThreadSendOptions,
   ): Promise<string | null> {
     const { active, session } = runtime;
     if (active === null || !active.started || active.settled) return null;
@@ -156,7 +158,8 @@ export class ThreadSessionManager {
     }
     // What the agent said until now goes first, so that the message lands at its place.
     runtime.paragraphBuffer.flushAll();
-    persistFlushedItem(this.unitOfWork, threadId, active.runId, userMessage(this.newId(), input));
+    const message = userMessage(this.newId(), input, from);
+    persistFlushedItem(this.unitOfWork, threadId, active.runId, message);
     return active.runId;
   }
 

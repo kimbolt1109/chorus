@@ -323,8 +323,10 @@ function assertUploaded(attachments: readonly Attachment[], deps: RpcAccessDeps)
 export function sendOptions(
   caller: RpcCallerContext,
   deps: Pick<RpcAccessDeps, "auth">,
+  isComposed = false,
 ): ThreadSendOptions | undefined {
-  return mayWrite(caller, deps) ? undefined : { withoutWriteAccess: true };
+  if (!mayWrite(caller, deps)) return { withoutWriteAccess: true };
+  return isComposed ? undefined : { fromOwner: true };
 }
 
 /** Whether this caller may change this computer, and so may see what would let it. */
