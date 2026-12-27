@@ -15,7 +15,9 @@ import {
   type RecordedTurn,
 } from "./teamHarness.js";
 
-vi.setConfig({ testTimeout: 60_000 });
+/** A run is hundreds of git commands, one after the other: minutes when the machine is busy. */
+const WAIT_MS = 150_000;
+vi.setConfig({ testTimeout: 200_000 });
 
 afterEach(async () => {
   await cleanupTeamHarnesses();
@@ -65,11 +67,7 @@ function script(turn: RecordedTurn): string {
   return fencedBlock("chorus-verdict", turn.prompt.includes("FAILED") ? FAIL : PASS);
 }
 
-async function runOnce(
-  checkRunner: CheckCommandRunner,
-  options: Partial<TeamOptions> = {},
-  waitMs?: number,
-) {
+async function runOnce(checkRunner: CheckCommandRunner, options: Partial<TeamOptions> = {}) {
   const violations: string[][] = [];
   const harness = createTeamHarness({
     script,
@@ -89,7 +87,7 @@ async function runOnce(
     goal: "Ship alpha",
     options: defaultTeamOptions({ reviewersPerTask: 1, requirePlanApproval: false, ...options }),
   });
-  await harness.waitForRun(run.id, ({ status }) => status === "awaiting_final_approval", waitMs);
+  await harness.waitForRun(run.id, ({ status }) => status === "awaiting_final_approval", WAIT_MS);
   const reviews = harness.turns.filter((turn) => turn.thread.team?.role === "reviewer");
   const task = harness.rig.store.listTeamTasks(run.id)[0]!;
   return { harness, reviews, task, violations };
@@ -161,13 +159,12 @@ describe("the check before a review", () => {
           : { command, passed: true, exitCode: 0, tail: "ok" };
       },
     };
-    // Two review rounds of real git work: give a loaded machine time.
-    const { harness } = await runOnce(checkRunner, {}, 150_000);
+    const { harness } = await runOnce(checkRunner);
     // Branches only: the copy the restore keeps is a checkpoint ref, not part of any branch.
     const committed = harness.repo.git("log", "--branches", "--name-only", "--pretty=format:");
     expect(committed).toContain("alpha.txt");
     expect(committed).not.toContain("coverage.out");
-  }, 200_000);
+  });
 
   it("reviews without a check result when the check itself cannot run", async () => {
     let calls = 0;
@@ -197,26 +194,21 @@ describe("the check before a review", () => {
 
   it("never commits what the integration check left behind", async () => {
     let integrationRuns = 0;
-    const { harness } = await runOnce(
-      {
-        run: async (cwd, command) => {
-          if (!cwd.endsWith("integration"))
-            return { command, passed: true, exitCode: 0, tail: "ok" };
-          integrationRuns += 1;
-          writeFileSync(join(cwd, "coverage.out"), `run ${integrationRuns}\n`);
-          return integrationRuns === 1
-            ? { command, passed: false, exitCode: 1, tail: "1 failed" }
-            : { command, passed: true, exitCode: 0, tail: "ok" };
-        },
+    const { harness } = await runOnce({
+      run: async (cwd, command) => {
+        if (!cwd.endsWith("integration")) return { command, passed: true, exitCode: 0, tail: "ok" };
+        integrationRuns += 1;
+        writeFileSync(join(cwd, "coverage.out"), `run ${integrationRuns}\n`);
+        return integrationRuns === 1
+          ? { command, passed: false, exitCode: 1, tail: "1 failed" }
+          : { command, passed: true, exitCode: 0, tail: "ok" };
       },
-      {},
-      150_000,
-    );
+    });
     expect(integrationRuns).toBe(2);
     const committed = harness.repo.git("log", "--branches", "--name-only", "--pretty=format:");
     expect(committed).toContain("alpha.txt");
     expect(committed).not.toContain("coverage.out");
-  }, 200_000);
+  });
 
   it("keeps a copy of whatever it removes, and says where", async () => {
     const { harness } = await runOnce({

@@ -20,7 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RpcSocket } from "@tests/support/rpcSocket.js";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 240_000, hookTimeout: 60_000 });
 
 type ServerChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
@@ -34,7 +34,8 @@ interface RunningServer {
 }
 
 const SERVER_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const READY_TIMEOUT_MS = 40_000;
+/** The server starts from its source here, and translating all of it is slow on a busy PC. */
+const READY_TIMEOUT_MS = 150_000;
 const EXIT_TIMEOUT_MS = 10_000;
 
 const children: ServerChild[] = [];
@@ -218,11 +219,14 @@ describe("shell link over stdin and stdout", () => {
         `Authorization: Bearer ${server.token}`,
         "Content-Type: image/png",
         "Content-Length: 100000",
+        // Answered as soon as the server has the request, which then waits for the rest of its file.
+        "Expect: 100-continue",
         "",
         "part",
       ].join("\r\n"),
     );
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const [answer] = (await once(client, "data")) as [Buffer];
+    expect(answer.toString()).toContain("100 Continue");
     server.child.stdin.end();
 
     expect(await exitWithin(server, 2 * EXIT_TIMEOUT_MS)).toBe(1);
@@ -256,7 +260,7 @@ describe("the folder for compiled code", () => {
       const compiled = join(server.dataDir, "compiled");
       const files = () => (existsSync(compiled) ? readdirSync(compiled, { recursive: true }) : []);
       await vi.waitFor(() => expect(files().length).toBeGreaterThan(1), {
-        timeout: 20_000,
+        timeout: 60_000,
         interval: 250,
       });
       expect(server.child.exitCode).toBeNull();
