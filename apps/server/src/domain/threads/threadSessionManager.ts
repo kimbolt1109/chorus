@@ -21,6 +21,7 @@ import { runGuarded } from "@/lib/guarded.js";
 import type { Logger } from "@/lib/logger.js";
 
 import type { EarlyRestFacts } from "./earlyRest.js";
+import type { FolderRestores } from "./folderRestores.js";
 import type { AgentsAtWork } from "./idleGuard.js";
 import { canRest, isIdleSessionDue, type SessionRestFacts } from "./idleSession.js";
 import { LateWrites } from "./lateWrites.js";
@@ -56,6 +57,7 @@ export interface ThreadSessionManagerDeps {
   providers: ProviderRegistryPort;
   projects: ProjectServicePort;
   git: WorkspaceGit;
+  restores: FolderRestores;
   clock: () => string;
   newId: () => string;
   logger: Logger;
@@ -106,6 +108,7 @@ export class ThreadSessionManager {
       providers: deps.providers,
       projects: deps.projects,
       git: deps.git,
+      restores: deps.restores,
       queueStore: this.queueStore,
       clock: deps.clock,
       newId: deps.newId,

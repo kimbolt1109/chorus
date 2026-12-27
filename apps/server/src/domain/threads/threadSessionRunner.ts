@@ -28,6 +28,7 @@ import type { Logger } from "@/lib/logger.js";
 import { wellFormed } from "@/lib/wellFormed.js";
 
 import { markNoteTold, owedNote } from "./fileRestore.js";
+import type { FolderRestores } from "./folderRestores.js";
 import type { LateWrites } from "./lateWrites.js";
 import { isTeamHelper, startsLean, startsLight } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
@@ -125,6 +126,7 @@ export interface SessionRunnerDeps {
   providers: ProviderRegistryPort;
   projects: ProjectServicePort;
   git: WorkspaceGit;
+  restores: FolderRestores;
   queueStore: ThreadQueueStore;
   clock: () => string;
   newId: () => string;
@@ -192,6 +194,7 @@ export class ThreadSessionRunner {
       return;
     }
 
+    await this.deps.restores.untilDone(cwd);
     await this.takeCheckpointIfGitRepo(thread.id, run, cwd);
     // Its model or mode can have changed while the files were being saved.
     thread = this.deps.store.getThread(runtime.threadId) ?? thread;

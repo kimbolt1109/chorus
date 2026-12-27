@@ -6,8 +6,8 @@ import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 
 import { recordFileRestore } from "./fileRestore.js";
+import type { FolderRestores } from "./folderRestores.js";
 import { requireIdle, type ChatWork } from "./idleGuard.js";
-import { worktreePathKey } from "./threadWorkspace.js";
 
 const CHECKPOINT_PREFIX = "refs/chorus/checkpoints/";
 const ACTION = "putting the files back";
@@ -16,7 +16,8 @@ export interface WorkspaceRevertDeps {
   store: Store;
   unitOfWork: StoreWrites;
   projects: Pick<ProjectServicePort, "resolveCwd">;
-  git: Pick<WorkspaceGit, "createCheckpoint" | "restoreCheckpoint" | "repositoryRoot">;
+  git: Pick<WorkspaceGit, "createCheckpoint" | "restoreCheckpoint">;
+  restores: FolderRestores;
   work: ChatWork & {
     /** Every chat with a turn or an agent at work. */
     chatsAtWork: () => string[];
@@ -42,20 +43,23 @@ export async function revertWorkspace(
     throw new ConflictError(`Run "${runId}" has no git checkpoint to revert to`);
   }
   const cwd = deps.projects.resolveCwd(thread.projectId, thread.id);
-  await refuseWhileOthersWork(deps, thread, cwd);
-
   const checkpoint = run.checkpointRef.startsWith(CHECKPOINT_PREFIX)
     ? run.checkpointRef.slice(CHECKPOINT_PREFIX.length)
     : run.checkpointRef;
-  const last = deps.store.listRuns(thread.id, { limit: 1 })[0] ?? run;
-  const copy = await deps.git.createCheckpoint(
-    cwd,
-    `${thread.id}/before-revert-${deps.newId()}`,
-    `the files before they were put back to turn ${run.ordinal}`,
-    { beforeRestoring: checkpoint },
-  );
-  await deps.git.restoreCheckpoint(cwd, checkpoint);
-  recordFileRestore(deps, run, last, copy);
+  await deps.restores.run(cwd, async () => {
+    // Asked again: a turn waits for this restore only when it begins after this point.
+    requireIdle(thread, deps.work, ACTION);
+    const last = deps.store.listRuns(thread.id, { limit: 1 })[0] ?? run;
+    await refuseWhileOthersWork(deps, thread, cwd);
+    const copy = await deps.git.createCheckpoint(
+      cwd,
+      `${thread.id}/before-revert-${deps.newId()}`,
+      `the files before they were put back to turn ${run.ordinal}`,
+      { beforeRestoring: checkpoint },
+    );
+    await deps.git.restoreCheckpoint(cwd, checkpoint);
+    recordFileRestore(deps, run, last, copy);
+  });
 }
 
 /** A restore covers the whole repository, so chats in other folders of it count as well. */
@@ -66,12 +70,13 @@ async function refuseWhileOthersWork(
 ): Promise<void> {
   const others = deps.work.chatsAtWork().filter((id) => id !== thread.id);
   if (others.length === 0) return;
-  const root = await rootKey(deps, cwd);
+  const repository = await deps.restores.repositoryOf(cwd);
   const names: string[] = [];
   for (const id of others) {
     const other = deps.store.getThread(id);
-    if (other === null) continue;
-    if ((await rootKey(deps, folderOf(deps, other))) === root) {
+    const folder = other === null ? null : folderOf(deps, other);
+    if (other === null || folder === null) continue;
+    if ((await deps.restores.repositoryOf(folder)) === repository) {
       names.push(`"${other.title.trim() || "Untitled thread"}"`);
     }
   }
@@ -90,12 +95,4 @@ function folderOf({ projects }: WorkspaceRevertDeps, thread: Thread): string | n
   } catch {
     return null;
   }
-}
-
-async function rootKey(
-  { git }: WorkspaceRevertDeps,
-  folder: string | null,
-): Promise<string | null> {
-  if (folder === null) return null;
-  return worktreePathKey(await git.repositoryRoot(folder).catch(() => folder));
 }

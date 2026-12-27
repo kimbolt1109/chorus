@@ -27,6 +27,7 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { EarlyRest } from "./earlyRest.js";
+import { FolderRestores } from "./folderRestores.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
@@ -86,6 +87,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly scratchDir: string;
   private readonly clock: () => string;
   private readonly newId: () => string;
+  private readonly restores: FolderRestores;
   private readonly sessions: ThreadSessionManager;
   private readonly gitActions: ThreadGitActions;
   private readonly workspace: ThreadWorkspace;
@@ -110,6 +112,7 @@ export class ThreadService implements ThreadServicePort {
     this.logger = logger;
     this.leftovers = new ThreadLeftovers({ ...deps, logger });
 
+    this.restores = new FolderRestores(deps.git);
     this.sessions = new ThreadSessionManager({
       store: deps.store,
       unitOfWork: deps.unitOfWork,
@@ -117,6 +120,7 @@ export class ThreadService implements ThreadServicePort {
       providers: deps.providers,
       projects: deps.projects,
       git: deps.git,
+      restores: this.restores,
       clock: this.clock,
       newId: this.newId,
       logger,
@@ -421,6 +425,7 @@ export class ThreadService implements ThreadServicePort {
         unitOfWork: this.unitOfWork,
         projects: this.projects,
         git: this.git,
+        restores: this.restores,
         work: this.sessions,
         clock: this.clock,
         newId: this.newId,

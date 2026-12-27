@@ -141,6 +141,39 @@ describe("putting the files of a chat back", () => {
     expect(repo.exists("by-other.txt")).toBe(false);
   });
 
+  it("lets turns of the same repository begin only once the files are back, and tells its own", async () => {
+    const { rig, repo, git, chat, begin, revert } = await setUp();
+    const other = await begin("Fix the parser");
+    await other.end();
+    repo.write("draft.txt", "never committed\n");
+    const { createCheckpoint, restoreCheckpoint } = { ...git };
+    const say = (threadId: string) =>
+      rig.threads.send({ threadId, text: "next", attachments: [], delivery: "queue" });
+    vi.spyOn(git, "createCheckpoint").mockImplementation(async (...args) => {
+      const commit = await createCheckpoint(...args);
+      if (args[1].includes("/before-revert-")) await say(other.threadId);
+      return commit;
+    });
+    const sentMeanwhile: number[] = [];
+    vi.spyOn(git, "restoreCheckpoint").mockImplementation(async (...args) => {
+      await say(chat.threadId);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      sentMeanwhile.push(other.cli.sent.length, chat.cli.sent.length);
+      await restoreCheckpoint(...args);
+    });
+
+    await revert();
+
+    expect(sentMeanwhile).toEqual([1, 1]);
+    expect(repo.exists("draft.txt")).toBe(false);
+    await rig.waitFor(() => other.cli.sent.length === 2 && chat.cli.sent.length === 2, WAIT_MS);
+    expect(chat.cli.sent[1]).toMatch(/^The owner put the files back to their state before turn 1/);
+    const [own] = rig.store.listRuns(chat.threadId, { limit: 1 });
+    expect(
+      repo.git("ls-tree", "--name-only", `refs/chorus/checkpoints/${own?.checkpointRef}`),
+    ).toBe("README.md\nsettings.local");
+  });
+
   it("counts a chat in a folder of the same repository, but not one in its own worktree", async () => {
     const { rig, repo, begin, revert } = await setUp();
     await begin("On its own", undefined, {});
