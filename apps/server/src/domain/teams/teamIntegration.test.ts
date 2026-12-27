@@ -5,6 +5,7 @@ import { ConflictError, type Thread } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type {
   CreateTeamThreadOptions,
   TeamTurnOutcome,
@@ -116,6 +117,7 @@ describe("TeamIntegration", () => {
 
     const integration = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads,
       checkRunner,
       providers: createFakeProviders(),
@@ -146,6 +148,7 @@ describe("TeamIntegration", () => {
     const baseRef = repo.git("rev-parse", "HEAD");
     const integration = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads: createFakeThreads(() => Promise.reject(new Error("unused"))).threads,
       checkRunner: { run: () => Promise.reject(new Error("unused")) },
       providers: createFakeProviders(),
@@ -202,6 +205,7 @@ describe("TeamIntegration", () => {
     };
     const integrationFail = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads: failingFake.threads,
       checkRunner,
       providers: createFakeProviders(),
@@ -239,6 +243,7 @@ describe("TeamIntegration", () => {
     });
     const integrationOk = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads: resolvingFake.threads,
       checkRunner,
       providers: createFakeProviders(),
@@ -296,6 +301,7 @@ describe("TeamIntegration", () => {
 
     const integration = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads: fake.threads,
       checkRunner,
       providers: createFakeProviders(),
@@ -334,6 +340,7 @@ describe("TeamIntegration", () => {
     };
     const integration = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads,
       checkRunner,
       providers: createFakeProviders(),
@@ -375,6 +382,7 @@ describe("TeamIntegration", () => {
 
     const integration = new TeamIntegration({
       git,
+      restores: new FolderRestores(git),
       threads,
       checkRunner,
       providers: createFakeProviders(),

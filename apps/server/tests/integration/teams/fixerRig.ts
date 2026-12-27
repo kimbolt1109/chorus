@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { TeamTask, Thread } from "@chorus/core";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { guardTaskFolders } from "@/domain/teams/folderGuard.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CheckRunResult } from "@/domain/teams/teamPorts.js";
@@ -74,6 +75,7 @@ export async function fixerRig(script: FixerScript) {
   const byFile = (cwd: string) => ({ passed: existsSync(join(cwd, "fix.txt")) });
   const integration = new TeamIntegration({
     git,
+    restores: new FolderRestores(git),
     threads: guardTaskFolders(threads, { git, providers, store: { getThread: () => thread } }),
     worktreesDir: createTempDir("chorus wt "),
     providers,

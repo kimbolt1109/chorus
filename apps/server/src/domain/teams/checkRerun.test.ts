@@ -51,6 +51,7 @@ function setUp(outcomes: Outcome[], options: { base?: boolean | null } = {}) {
   const check = new IntegrationCheck({
     git,
     checkRunner: { run },
+    restores: { run: (_folder, restore) => restore() },
     logger: getLogger("test"),
     onNotice: (_runId, text) => notices.push(text),
   });
@@ -181,6 +182,7 @@ describe("the check before a review", () => {
     const checks = new TeamChecks({
       git,
       worktreesDir: "/worktrees",
+      restores: { run: (_folder, restore) => restore() },
       checkRunner: { run },
       persistence: { postSystem: (_id: string, text: string) => said.push(text) } as never,
     });

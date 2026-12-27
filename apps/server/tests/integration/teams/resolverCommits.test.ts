@@ -5,6 +5,7 @@ import type { Thread } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { guardTaskFolders } from "@/domain/teams/folderGuard.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CreateTeamThreadOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
@@ -85,6 +86,7 @@ async function mergeWith(resolver: (folder: Folder) => void, around: Around = {}
   const notices: string[] = [];
   const integration = new TeamIntegration({
     git,
+    restores: new FolderRestores(git),
     threads: guardTaskFolders(threads, { git, providers, store: { getThread: () => thread } }),
     worktreesDir,
     providers,

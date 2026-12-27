@@ -16,6 +16,9 @@ import {
 
 import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
 
+/** No turn is waiting. */
+const restores = { run: (_folder: string, restore: () => Promise<void>) => restore() };
+
 function setUp(changed: string[], copyFails = false, headAtCheck = true) {
   const steps: string[] = [];
   const notes: string[] = [];
@@ -44,6 +47,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       scope: "team/run/task",
       work: async () => "passed",
       onReplaced: (note) => void notes.push(note),
+      restores,
       logger,
     });
   const undo = () =>
@@ -51,6 +55,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
       cwd: "/task",
       scope: "team/run/task",
       onReplaced: (note) => void notes.push(note),
+      restores,
     });
   return { run, undo, steps, notes, logger, git };
 }
@@ -89,6 +94,7 @@ describe("running a check and putting the files back", () => {
         repo.write(".gitignore", "notes.txt\nsettings.local\n");
       },
       onReplaced: (note) => void notes.push(note),
+      restores,
       logger: { warn: vi.fn() } as unknown as Logger,
     });
 
@@ -114,6 +120,7 @@ describe("running a check and putting the files back", () => {
           scope: "team/run/task",
           work: async () => work(),
           onReplaced: (note) => void notes.push(note),
+          restores,
           logger: { warn: vi.fn() } as unknown as Logger,
         });
 
@@ -163,7 +170,7 @@ describe("undoing a check that was cut off", () => {
     expect(await isCutOff()).toBe(false);
 
     const work = async () => expect(await isCutOff()).toBe(true);
-    await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), logger });
+    await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), restores, logger });
 
     expect(await isCutOff()).toBe(false);
   }, 60_000);
@@ -206,7 +213,14 @@ describe("agent settings that git ignores", () => {
   const git = createWorkspaceForTests();
   const logger = { warn: vi.fn() } as unknown as Logger;
   const check = (repo: TempRepo, work: () => Promise<void>) =>
-    runAndRestore(git, { cwd: repo.dir, scope: SCOPE, work, onReplaced: vi.fn(), logger });
+    runAndRestore(git, {
+      cwd: repo.dir,
+      scope: SCOPE,
+      work,
+      onReplaced: vi.fn(),
+      restores,
+      logger,
+    });
   const setUpAndTest = (repo: TempRepo) => {
     repo.write(".env", "FROM=check\n");
     repo.write(SETTINGS, "{}\n");
@@ -246,7 +260,12 @@ describe("agent settings that git ignores", () => {
       });
       await vi.waitFor(() => expect(repo.exists("node_modules/tool/index.js")).toBe(true), 20_000);
 
-      await undoInterruptedCheck(git, { cwd: repo.dir, scope: SCOPE, onReplaced: vi.fn() });
+      await undoInterruptedCheck(git, {
+        cwd: repo.dir,
+        scope: SCOPE,
+        onReplaced: vi.fn(),
+        restores,
+      });
 
       expect(repo.exists(".env")).toBe(areThere);
       expect(repo.exists(SETTINGS)).toBe(areThere);

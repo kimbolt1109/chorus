@@ -27,7 +27,7 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { EarlyRest } from "./earlyRest.js";
-import { FolderRestores } from "./folderRestores.js";
+import type { FolderRestores } from "./folderRestores.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
@@ -59,6 +59,8 @@ export interface ThreadServiceDeps {
   projects: ProjectServicePort;
   git: WorkspaceGit;
   worktreesDir: string;
+  /** Whoever puts files back in a folder does it with this one, so that turns there wait. */
+  restores: FolderRestores;
   /** Parent directory of every scratch thread directory, `<dataDir>/scratch`. */
   scratchDir: string;
   /** Called when a thread settles so its open terminals can be closed. */
@@ -112,7 +114,7 @@ export class ThreadService implements ThreadServicePort {
     this.logger = logger;
     this.leftovers = new ThreadLeftovers({ ...deps, logger });
 
-    this.restores = new FolderRestores(deps.git);
+    this.restores = deps.restores;
     this.sessions = new ThreadSessionManager({
       store: deps.store,
       unitOfWork: deps.unitOfWork,

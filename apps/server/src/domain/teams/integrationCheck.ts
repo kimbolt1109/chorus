@@ -7,6 +7,7 @@ import {
 } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { checkOutputOf } from "./checkOutputs.js";
@@ -22,6 +23,8 @@ const QUOTED_CHECK_CHARS = 1_000;
 export interface IntegrationCheckDeps {
   git: WorkspaceGit;
   checkRunner: CheckCommandRunner;
+  /** Turns that would begin in a folder wait while its files are put back. */
+  restores: Pick<FolderRestores, "run">;
   logger: Logger;
   onNotice?: (runId: string, text: string) => void;
   /** Omitted, they last as long as the process. */
@@ -87,7 +90,7 @@ export class IntegrationCheck {
     options: { reuse?: boolean } = {},
   ): Promise<CheckRunResult> {
     const { runId, cwd, command, signal } = request;
-    const { git, checkRunner, logger, onNotice } = this.deps;
+    const { git, checkRunner, restores, logger, onNotice } = this.deps;
     const tree = await git.snapshot(cwd);
     const kept = options.reuse === true ? this.previous(runId, tree, command) : null;
     if (kept !== null) return kept;
@@ -96,6 +99,7 @@ export class IntegrationCheck {
       scope: `team/${runId}/integration`,
       work: () => checkRunner.run(cwd, command, signal),
       onReplaced: (note) => onNotice?.(runId, `Integration check: ${note}`),
+      restores,
       logger,
     });
     // A run that was cut short says nothing about the files.

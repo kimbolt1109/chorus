@@ -10,6 +10,7 @@ import {
 } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { checkOutputOf } from "./checkOutputs.js";
@@ -27,6 +28,8 @@ export interface TeamChecksDeps {
   git: WorkspaceGit;
   persistence: Pick<TeamPersistence, "getRun" | "updateRun" | "postSystem" | "idGenerator">;
   worktreesDir: string;
+  /** Turns that would begin in a folder wait while its files are put back. */
+  restores: Pick<FolderRestores, "run">;
   /** Omitted means nothing is checked. */
   checkRunner?: CheckCommandRunner;
   logger?: Logger;
@@ -122,7 +125,7 @@ export class TeamChecks {
     input: CheckInput,
     signal: AbortSignal,
   ): Promise<CheckRun | null> {
-    const { checkRunner, git, persistence } = this.deps;
+    const { checkRunner, git, persistence, restores } = this.deps;
     if (checkRunner === undefined) return null;
     try {
       const result = await runAndRestore(git, {
@@ -130,6 +133,7 @@ export class TeamChecks {
         scope: input.scope,
         work: () => checkRunner.run(input.cwd, input.command, signal),
         onReplaced: (note) => persistence.postSystem(run.id, `${input.label}: ${note}`),
+        restores,
         logger: this.logger,
       });
       if (signal.aborted) return null;

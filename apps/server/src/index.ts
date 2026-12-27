@@ -62,6 +62,7 @@ import { isMemoryShort, type MemoryProbe } from "@/domain/teams/memoryCap.js";
 import { TeamBridge } from "@/domain/teams/teamBridge.js";
 import { TeamService } from "@/domain/teams/teamService.js";
 import { TerminalService } from "@/domain/terminals/terminalService.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { ThreadService } from "@/domain/threads/threadService.js";
 import type {
   MessageDispatcherPort,
@@ -296,6 +297,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
   const attachmentUses = new AttachmentUses({ store, files: attachments, logger });
 
   const memory = options.memory ?? systemMemory;
+  const restores = new FolderRestores(git);
   const threads = new ThreadService({
     store,
     unitOfWork,
@@ -304,6 +306,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     providerSessions,
     projects,
     git,
+    restores,
     worktreesDir,
     scratchDir: join(config.dataDir, "scratch"),
     onThreadSettled: (threadId) => {
@@ -364,6 +367,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
     checkRunner,
     bridge,
     worktreesDir,
+    restores,
     clock,
     idGenerator: newId,
     bridgeBaseUrl: () => getBridgeBaseUrl(httpRef.server),

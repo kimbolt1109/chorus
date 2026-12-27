@@ -29,6 +29,7 @@ function setUp(runCheck: CheckCommandRunner["run"]) {
       git,
       persistence,
       worktreesDir: "/worktrees",
+      restores: { run: (_folder, restore) => restore() },
       checkRunner: { run: runCheck },
     });
   const checks = create();

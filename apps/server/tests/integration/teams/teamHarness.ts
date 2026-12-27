@@ -29,6 +29,7 @@ import type {
   TeamTurnOutcome,
   ThreadServicePort,
 } from "@/domain/threads/threadPorts.js";
+import { FolderRestores } from "@/domain/threads/folderRestores.js";
 import { aProject, aThread } from "@tests/support/entities.js";
 import {
   createRepo,
@@ -192,6 +193,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
   const repo = createRepo();
   const worktreesDir = createTempDir("chorus team wt ");
   const git = createWorkspaceForTests({ worktreesDir });
+  const restores = new FolderRestores(git);
   const entries = options.entries ?? [
     makeProviderEntry("claude-main", "claude", { maxConcurrentSessions: 2 }),
     makeProviderEntry("codex-main", "codex", { maxConcurrentSessions: 2 }),
@@ -261,6 +263,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       ): Promise<TeamTurnOutcome> {
         const thread = rig.store.getThread(threadId);
         if (thread === null) throw new Error(`Unknown thread ${threadId}`);
+        if (thread.worktree !== null) await restores.untilDone(thread.worktree.path);
         const turnIndex = (turnCounts.get(threadId) ?? 0) + 1;
         turnCounts.set(threadId, turnIndex);
         const recorded: RecordedTurn = {
@@ -329,6 +332,7 @@ export function createTeamHarness(options: CreateHarnessOptions): TeamTestHarnes
       checkRunner,
       bridge,
       worktreesDir,
+      restores,
       bridgeBaseUrl: () => bridgeUrl,
       handoffs: options.handoffs,
       memory: options.memory,

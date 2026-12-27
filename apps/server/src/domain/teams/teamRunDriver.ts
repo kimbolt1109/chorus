@@ -13,6 +13,7 @@ import {
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
@@ -64,6 +65,8 @@ export interface TeamRunDriverDeps {
   /** Tasks the owner is changing right now, which are not to be started or merged. */
   claims: TaskClaims;
   worktreesDir: string;
+  /** Turns that would begin in a folder wait while its files are put back. */
+  restores: Pick<FolderRestores, "run">;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
   accounts?: AccountStates;

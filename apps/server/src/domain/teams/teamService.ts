@@ -15,6 +15,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
@@ -56,6 +57,8 @@ export interface TeamServiceDeps {
   checkRunner: CheckCommandRunner;
   bridge: TeamBridge;
   worktreesDir: string;
+  /** The same one as the thread service has: a turn waits while the files of its folder are put back. */
+  restores: Pick<FolderRestores, "run">;
   /** Lazy getter for the loopback HTTP MCP base URL (e.g. "http://127.0.0.1:3001"). */
   bridgeBaseUrl?: () => string | null;
   clock?: () => string;

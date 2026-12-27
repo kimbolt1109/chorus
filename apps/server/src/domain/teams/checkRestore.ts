@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { tellOfLinks } from "@/domain/git/restoreLinks.js";
 import type { RestoreResult, WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { FolderRestores } from "@/domain/threads/folderRestores.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { ignoredAgentSettings } from "./agentSettings.js";
@@ -14,6 +15,11 @@ export interface CheckScope {
   scope: string;
   /** Told what was put back and where its copy is. */
   onReplaced: (note: string) => void;
+  /**
+   * Holds up the turns that would begin in `cwd` while its files are put back: a teammate may ask
+   * its agent something, or the owner may write to it, and what they do would be taken away.
+   */
+  restores: Pick<FolderRestores, "run">;
 }
 
 const beforeCheck = (scope: string): string => `${scope}/check`;
@@ -76,7 +82,11 @@ interface BeforeCheck {
   settings: readonly string[] | "unknown";
 }
 
-async function putBack(
+function putBack(git: WorkspaceGit, scope: CheckScope, before: BeforeCheck): Promise<void> {
+  return scope.restores.run(scope.cwd, () => putBackNow(git, scope, before));
+}
+
+async function putBackNow(
   git: WorkspaceGit,
   { cwd, scope, onReplaced }: CheckScope,
   { tree, settings }: BeforeCheck,
