@@ -40,8 +40,14 @@ with the task, so a restart changes nothing.
 
 **A limit hit during a turn** is remembered beside the readings, because a reading can be ten minutes
 old. The work so far is committed. If another account is open, a fresh session there goes on from the
-branch with the rounds and verdicts so far. If none is, the same session goes on after the reset. An
-end that the provider does not name counts for one hour, or until the owner tries again.
+branch with the rounds and verdicts so far. If none is, the same session goes on after the reset.
+
+**When such a limit ends.** If the provider names no end, the quota is read. A window at 100% is waited
+for to its reset. One at 90% or more is waited for an hour at most, because too many requests within
+seconds look the same. Otherwise the end is unknown, which counts for one hour. A limit is over early
+when a window that read as full until its end has room again. A reading with room is no proof by
+itself: it may be old, or the limit may be one that the provider does not list. When the owner tries a
+task again, all limits of its account are forgotten, and a turn finds out.
 
 **The owner is still told at once**, once for each account and reset, with what they can do: use the
 account anyway if only the run's own limit is in the way, give the task to another account, skip it,

@@ -169,7 +169,7 @@ export class TeamService implements TeamServicePort {
       driverOf: (runId) => this.drivers.get(runId),
       startRunning: (runId) => this.ensureDriver(runId).startRunning(),
       stopWaiting: (threadIds) => this.outages.giveUp(threadIds),
-      forgetUnknownLimits: () => this.limits.forgetUnknown(),
+      forgetLimits: (profileIds) => this.limits.forget(profileIds),
       assertRunUnlocked: (runId) => this.assertRunUnlocked(runId),
       logger: this.logger,
     });

@@ -13,35 +13,64 @@ const UNKNOWN_LASTS_MS = 60 * 60_000;
 /** A turn that went on for so long got somewhere, whatever ended it. */
 const WORKED_MS = 60_000;
 
-/** A provider can refuse before its window reads as full, so the fullest are looked at first. */
-const FULL_PERCENTS = [100, 90];
+/**
+ * From here on a window may be what the provider refuses for. It may also just have had too many
+ * requests for some seconds, so only a window at 100% is waited for to its end.
+ */
+const NEARLY_FULL_PERCENT = 90;
+
+/** A window's reset is not read to the same second each time. */
+const SAME_RESET_MS = 5 * 60_000;
 
 export interface UsageLimitsDeps {
   providers: Pick<ProviderRegistryPort, "getEntry" | "refreshQuota">;
   now: () => number;
 }
 
+interface Hit extends LimitHit {
+  lastsUntil: number;
+  /** The windows that have read as full up to the end of this limit. */
+  fullWindows: Set<string>;
+}
+
 /** The usage limits that turns ran into, which the quota read so far may not show. */
 export class UsageLimits {
-  private hits: Array<LimitHit & { lastsUntil: number }> = [];
+  private hits: Hit[] = [];
 
   constructor(private readonly deps: UsageLimitsDeps) {}
 
   known(): LimitHit[] {
     const now = this.deps.now();
-    this.hits = this.hits.filter(({ lastsUntil }) => lastsUntil > now);
+    this.hits = this.hits.filter((hit) => hit.lastsUntil > now && !this.isLifted(hit));
     return this.hits.map(({ profileId, model, until }) => ({ profileId, model, until }));
   }
 
   /** Remembers that a model of the account gives no more turns, and until when if that is known. */
   async add(account: { profileId: string; model: string }, failure: Failure): Promise<void> {
     const until = await this.endOf(account, failure);
-    this.hits.push({ ...account, until, lastsUntil: until ?? this.deps.now() + UNKNOWN_LASTS_MS });
+    const lastsUntil = until ?? this.deps.now() + UNKNOWN_LASTS_MS;
+    this.hits.push({ ...account, until, lastsUntil, fullWindows: new Set() });
   }
 
-  /** The owner wants the account tried again, although nobody knows when its limit ends. */
-  forgetUnknown(): void {
-    this.hits = this.hits.filter(({ until }) => until !== null);
+  /** The owner wants these accounts tried again, and no account kept shut without a known end. */
+  forget(profileIds: readonly string[]): void {
+    this.hits = this.hits.filter(
+      ({ until, profileId }) => until !== null && !profileIds.includes(profileId),
+    );
+  }
+
+  /**
+   * Whether the provider has given quota back before the end it named. A reading with room is no
+   * proof by itself: it may be old, or the limit may be one that the provider does not list.
+   */
+  private isLifted({ profileId, until, fullWindows }: Hit): boolean {
+    const windows = this.deps.providers.getEntry(profileId)?.quota?.windows ?? [];
+    for (const { id, usedPercent, resetsAt } of windows) {
+      if (until === null || resetsAt === null || usedPercent < NEARLY_FULL_PERCENT) continue;
+      if (Math.abs(Date.parse(resetsAt) - until) <= SAME_RESET_MS) fullWindows.add(id);
+    }
+    const seen = windows.filter(({ id }) => fullWindows.has(id));
+    return seen.length > 0 && seen.every(({ usedPercent }) => usedPercent < NEARLY_FULL_PERCENT);
   }
 
   /** The provider may not say when its limit ends; then the account's quota is read. */
@@ -54,13 +83,16 @@ export class UsageLimits {
     if (given > now()) return given;
     const entry = await providers.refreshQuota(profileId).catch(() => null);
     if (entry === null) return null;
-    for (const usageCutoffPercent of FULL_PERCENTS) {
+    const opening = (usageCutoffPercent: number) => {
       const options = { usageCutoffPercent };
       const routing = buildRoutingContext({ entries: [entry], options, now: now() });
       const room = roomOf({ profileId, model }, routing);
-      if (room?.state === "closed") return room.opensAt;
-    }
-    return null;
+      return room?.state === "closed" ? room : null;
+    };
+    const spent = opening(100);
+    if (spent !== null) return spent.opensAt;
+    const opensAt = opening(NEARLY_FULL_PERCENT)?.opensAt ?? null;
+    return opensAt === null ? null : Math.min(opensAt, now() + UNKNOWN_LASTS_MS);
   }
 }
 

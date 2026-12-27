@@ -20,12 +20,11 @@ function limitFailure(resetsAt?: string): Failure {
 /** Limits on an account whose windows read as given, by percent used and hours to the reset. */
 function limitsWith(windows: Array<[number, number | null]> | "unreadable") {
   const time = { now: START, reads: 0 };
-  const account = aProviderEntry("claude");
-  const entry: ProviderEntry = {
-    ...account,
-    quota: {
+  const entry: ProviderEntry = aProviderEntry("claude");
+  const read = (next: Array<[number, number | null]>) => {
+    entry.quota = {
       profileId: "claude",
-      windows: (windows === "unreadable" ? [] : windows).map(([usedPercent, hours], index) => ({
+      windows: next.map(([usedPercent, hours], index) => ({
         id: `w${index}`,
         label: "Window",
         usedPercent,
@@ -34,8 +33,9 @@ function limitsWith(windows: Array<[number, number | null]> | "unreadable") {
       })),
       readAt: at(0),
       source: "cli-call",
-    },
+    };
   };
+  read(windows === "unreadable" ? [] : windows);
   const limits = new UsageLimits({
     now: () => time.now,
     providers: {
@@ -48,7 +48,7 @@ function limitsWith(windows: Array<[number, number | null]> | "unreadable") {
       },
     },
   });
-  return { limits, time };
+  return { limits, time, read };
 }
 
 describe("a usage limit that a turn ran into", () => {
@@ -71,10 +71,16 @@ describe("a usage limit that a turn ran into", () => {
     expect(time.reads).toBe(1);
   });
 
-  it("counts a window that is nearly full, but not one with room", async () => {
-    const nearly = limitsWith([[93, 3]]);
-    await nearly.limits.add(OPUS, limitFailure());
-    expect(nearly.limits.known()).toMatchObject([{ until: START + 3 * HOUR }]);
+  it("lasts an hour at most beside a window that is only nearly full, and is unknown beside room", async () => {
+    // A provider that has had too many requests for some seconds says no more than that either.
+    for (const [hours, lasts] of [
+      [120, 1],
+      [0.5, 0.5],
+    ] as const) {
+      const nearly = limitsWith([[93, hours]]);
+      await nearly.limits.add(OPUS, limitFailure());
+      expect(nearly.limits.known()).toMatchObject([{ until: START + lasts * HOUR }]);
+    }
     const roomy = limitsWith([[60, 3]]);
     await roomy.limits.add(OPUS, limitFailure());
     expect(roomy.limits.known()).toMatchObject([{ until: null }]);
@@ -87,9 +93,42 @@ describe("a usage limit that a turn ran into", () => {
       await limits.add({ ...OPUS, model: "sonnet" }, limitFailure(at(9)));
       expect(limits.known()).toHaveLength(2);
       if (forget === "time") time.now += HOUR;
-      else limits.forgetUnknown();
+      else limits.forget([]);
       expect(limits.known()).toMatchObject([{ model: "sonnet" }]);
     }
+  });
+
+  it("is forgotten with a known end too when the owner tries its account again", async () => {
+    const { limits } = limitsWith([]);
+    await limits.add(OPUS, limitFailure(at(9)));
+    await limits.add({ ...OPUS, profileId: "codex" }, limitFailure(at(9)));
+    limits.forget(["claude"]);
+    expect(limits.known()).toMatchObject([{ profileId: "codex" }]);
+  });
+
+  it("is over early when the window that was full has room again", async () => {
+    const { limits, read } = limitsWith([[89, 4]]);
+    await limits.add(OPUS, limitFailure(at(4)));
+    // The reading may still be from before the limit, and then it proves nothing.
+    expect(limits.known()).toHaveLength(1);
+    read([[100, 4.01]]);
+    expect(limits.known()).toHaveLength(1);
+    read([[2, 9]]);
+    expect(limits.known()).toEqual([]);
+  });
+
+  it("is not over because a window has room that never held it back", async () => {
+    const { limits, read } = limitsWith([
+      [100, 4],
+      [5, 90],
+    ]);
+    await limits.add(OPUS, limitFailure(at(24)));
+    expect(limits.known()).toHaveLength(1);
+    read([
+      [0, 9],
+      [6, 90],
+    ]);
+    expect(limits.known()).toHaveLength(1);
   });
 });
 

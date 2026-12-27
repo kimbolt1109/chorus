@@ -505,6 +505,39 @@ describe("what the owner can do with a task that waits", { timeout: WAIT_MS }, (
     expect(run.task().isPastCutoff).toBe(true);
   });
 
+  it("has the account tried again before the time its provider named", async () => {
+    const run = await startQuotaRun({
+      worker: (turn, limit) => {
+        write(turn, "alpha.txt", `${turn.turnIndex}\n`);
+        return turn.turnIndex === 1 ? limit(4) : result();
+      },
+    });
+    const { id } = await run.waits();
+    // The owner has bought more, which no reading shows of a limit that none has shown.
+    run.readQuotas();
+    expect(run.task().parked).toMatchObject({ profileId: "claude-main" });
+    await run.service().retryTask({ runId: run.run.id, taskId: id });
+    await run.settle();
+    expect(run.turnsOf("worker")).toHaveLength(2);
+  });
+
+  it("goes on by itself when the provider gives quota back early", async () => {
+    const run = await startQuotaRun({
+      worker: (turn, limit) => {
+        write(turn, "alpha.txt", `${turn.turnIndex}\n`);
+        return turn.turnIndex === 1 ? limit(4) : result();
+      },
+    });
+    await run.waits();
+    run.setUsed("claude-main", 100, 4);
+    run.readQuotas();
+    expect(run.task().parked).toBeDefined();
+    run.setUsed("claude-main", 3, 5);
+    run.readQuotas();
+    await run.settle();
+    expect(run.turnsOf("worker")).toHaveLength(2);
+  });
+
   it("gives it to another account, which goes on from its branch", async () => {
     const run = await startQuotaRun({
       worker: (turn, limit) => {

@@ -10,6 +10,7 @@ import {
   type TeamRun,
   type TeamTask,
   type TeamTaskStatus,
+  workerPreferences,
 } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -26,6 +27,13 @@ import { cleanupThreadWorktrees } from "./taskFolders.js";
 import { canKeepPipelineStages, withRetryNote, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
 
+/** The accounts a task works on or waits for; before its first start, those it may start on. */
+function accountsOf(run: TeamRun, { parked, assignee, planned }: TeamTask): string[] {
+  const own = [parked, assignee].flatMap((account) => (account == null ? [] : [account.profileId]));
+  if (own.length > 0) return own;
+  return workerPreferences(run.options.routing, planned).map(({ profileId }) => profileId);
+}
+
 export interface TaskActionsDeps {
   store: Store;
   threads: ThreadServicePort;
@@ -38,8 +46,8 @@ export interface TaskActionsDeps {
   startRunning: (runId: string) => void;
   /** Has these threads stop waiting for a provider that does not answer. */
   stopWaiting: (threadIds: readonly string[]) => void;
-  /** Has accounts tried again whose usage limit nobody knows the end of. */
-  forgetUnknownLimits: () => void;
+  /** Has these accounts tried again, and all whose usage limit nobody knows the end of. */
+  forgetLimits: (profileIds: readonly string[]) => void;
   /** Throws while the run is being finished or cancelled. */
   assertRunUnlocked: (runId: string) => void;
   logger: Logger;
@@ -126,7 +134,7 @@ export class TaskActions {
     const run = this.deps.persistence.requireRun(params.runId);
     if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
     const task = await this.withoutOutage(run.id, params.taskId);
-    this.deps.forgetUnknownLimits();
+    this.deps.forgetLimits(accountsOf(run, task));
     if (task.parked !== undefined) {
       await this.goOnNow(run, task, params.note?.trim() ?? "");
       return { ok: true };
