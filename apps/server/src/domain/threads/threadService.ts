@@ -246,6 +246,11 @@ export class ThreadService implements ThreadServicePort {
     options?: ThreadSendOptions,
   ): Promise<RpcResult<"threads.send">> {
     const thread = this.requireThread(params.threadId);
+    const { clientMessageId } = params;
+    if (clientMessageId !== undefined) {
+      const repeated = this.sessions.repeatOf(thread.id, clientMessageId);
+      if (repeated !== null) return repeated;
+    }
     if (thread.archived) {
       throw new ConflictError("Cannot send messages to an archived thread");
     }
@@ -262,7 +267,7 @@ export class ThreadService implements ThreadServicePort {
       this.store.getThread(thread.id) ?? thread,
       { text: params.text, attachments: params.attachments },
       params.delivery,
-      options,
+      { ...options, ...(clientMessageId === undefined ? {} : { clientMessageId }) },
     );
   }
 

@@ -77,6 +77,8 @@ export const TurnItemSchema = z.discriminatedUnion("type", [
     attachments: z.array(AttachmentSchema),
     /** Set by Uriel alone, never by a CLI, whose copy of a message can hold more than that. */
     fromOwner: z.boolean().optional(),
+    /** The id the sender gave a message that joined a running turn. */
+    clientMessageId: z.string().optional(),
   }),
   /**
    * Whole text so far (snapshot, not a delta). `streaming` is true until the message completes;

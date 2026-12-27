@@ -77,6 +77,9 @@ export interface ThreadSendOptions {
   fromOwner?: boolean;
 }
 
+/** What is kept with a message about where it came from. */
+export type MessageOrigin = Pick<ThreadSendOptions, "fromOwner"> & { clientMessageId?: string };
+
 export interface ThreadServicePort {
   create(params: RpcParams<"threads.create">, options?: ThreadSendOptions): Promise<Thread>;
   send(

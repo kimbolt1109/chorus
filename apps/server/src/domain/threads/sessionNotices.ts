@@ -29,6 +29,15 @@ export function fileRestoreNotice(id: string, ordinal: number): NoticeItem {
   };
 }
 
+/** Says that a message meant to stop the turn at work has to wait for it after all. */
+export function unstoppedTurnNotice(messageRunId: string, why: string): NoticeItem {
+  const reason = why.replace(/[.\s]+$/, "");
+  return warning(
+    `not-stopped-for-${messageRunId}`,
+    `The turn at work could not be stopped: ${reason}. The message sent after it runs once that turn has ended.`,
+  );
+}
+
 /** Shown while the database refuses a chat's writes. The one that says it is over takes its place. */
 export function notSavedNotice(runId: string, because: string): NoticeItem {
   return warning(

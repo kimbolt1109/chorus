@@ -327,6 +327,11 @@ export const RpcMethods = {
       delivery: z.enum(["queue", "steer", "interrupt"]),
       /** The client wrote the text from what others said, such as a council's decision. */
       composed: z.boolean().optional(),
+      /**
+       * Made by the client, one for each message. A message sent again with the same id, as after a
+       * lost connection, is not taken twice: the answer names the run that has it.
+       */
+      clientMessageId: z.string().min(1).max(100).optional(),
     }),
     z.object({ runId: id }),
   ),

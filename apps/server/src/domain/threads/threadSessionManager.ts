@@ -31,7 +31,13 @@ import {
   type RefusedSetting,
   type SessionSettings,
 } from "./sessionSettings.js";
-import type { TeamTurnOptions, TeamTurnOutcome, ThreadSendOptions } from "./threadPorts.js";
+import { unstoppedTurnNotice } from "./sessionNotices.js";
+import type {
+  MessageOrigin,
+  TeamTurnOptions,
+  TeamTurnOutcome,
+  ThreadSendOptions,
+} from "./threadPorts.js";
 import { ThreadQueueStore } from "./threadQueueStore.js";
 import { classifyRuntimeFailure, emitThreadEvent, threadStreamKey } from "./threadRecovery.js";
 import { ThreadSessionRunner, type PendingRun, type ThreadRuntime } from "./threadSessionRunner.js";
@@ -69,6 +75,8 @@ export class ThreadSessionManager {
   private readonly runner: ThreadSessionRunner;
 
   private readonly runtimes = new Map<string, ThreadRuntime>();
+  /** Messages on their way into a turn, by thread and the id their client gave them. */
+  private readonly sending = new Map<string, Promise<{ runId: string }>>();
   private shuttingDown = false;
   private shutdownTask: Promise<void> | null = null;
 
@@ -107,11 +115,34 @@ export class ThreadSessionManager {
     });
   }
 
-  async send(
+  /** What became of a message with this id that came before, or null when none did. */
+  repeatOf(threadId: string, clientMessageId: string): Promise<{ runId: string }> | null {
+    const onItsWay = this.sending.get(messageKey(threadId, clientMessageId));
+    if (onItsWay !== undefined) return onItsWay;
+    const runId = this.store.findRunOfMessage(threadId, clientMessageId);
+    return runId === null ? null : Promise.resolve({ runId });
+  }
+
+  send(
     thread: Thread,
     input: TurnInput,
     delivery: DeliveryMode,
-    options?: ThreadSendOptions,
+    options?: ThreadSendOptions & MessageOrigin,
+  ): Promise<{ runId: string }> {
+    const sent = this.take(thread, input, delivery, options);
+    if (options?.clientMessageId === undefined) return sent;
+    const key = messageKey(thread.id, options.clientMessageId);
+    this.sending.set(key, sent);
+    const forget = (): void => void this.sending.delete(key);
+    sent.then(forget, forget);
+    return sent;
+  }
+
+  private async take(
+    thread: Thread,
+    input: TurnInput,
+    delivery: DeliveryMode,
+    options?: ThreadSendOptions & MessageOrigin,
   ): Promise<{ runId: string }> {
     if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     const runtime = this.getOrCreateRuntime(thread.id);
@@ -139,9 +170,24 @@ export class ThreadSessionManager {
     if (!isRunning(runtime)) {
       this.drainQueue(runtime);
     } else if (delivery === "interrupt") {
-      await this.runner.interruptActive(runtime);
+      await this.stopFor(runtime, run.id);
     }
     return { runId: run.id };
+  }
+
+  /** Stops the turn at work for a message that is queued behind it, and so is taken in any case. */
+  private async stopFor(runtime: ThreadRuntime, messageRunId: string): Promise<void> {
+    const { threadId } = runtime;
+    const runId = (runtime.active ?? runtime.background)?.runId;
+    try {
+      await this.runner.interruptActive(runtime);
+    } catch (error) {
+      this.logger.warn("a turn could not be stopped for a message", { threadId, runId, error });
+      if (runId === undefined) return;
+      const why = error instanceof Error ? error.message : String(error);
+      const notice = unstoppedTurnNotice(messageRunId, why);
+      persistFlushedItem(this.lateWrites.of(threadId), threadId, runId, notice);
+    }
   }
 
   /** Stores a message as the thread's newest run. Throws, with nothing queued, when it cannot. */
@@ -149,7 +195,7 @@ export class ThreadSessionManager {
     runtime: ThreadRuntime,
     thread: Thread,
     input: TurnInput,
-    from?: ThreadSendOptions,
+    from?: MessageOrigin,
   ): Run {
     this.lateWrites.catchUp(thread.id);
     return this.queueStore.enqueueRun(thread, input, runtime.queue.length + 1, from);
@@ -167,7 +213,7 @@ export class ThreadSessionManager {
     runtime: ThreadRuntime,
     threadId: string,
     input: TurnInput,
-    from?: ThreadSendOptions,
+    from?: MessageOrigin,
   ): Promise<string | null> {
     const { active, session } = runtime;
     if (active === null || !active.started || active.settled) return null;
@@ -568,6 +614,10 @@ export class ThreadSessionManager {
       pending.resolveTeam?.(interruptedOutcome(pending.runId));
     }
   }
+}
+
+function messageKey(threadId: string, clientMessageId: string): string {
+  return `${threadId}/${clientMessageId}`;
 }
 
 /** A turn is under way: one that was sent, or one the CLI started by itself. */

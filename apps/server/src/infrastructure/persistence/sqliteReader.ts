@@ -53,6 +53,9 @@ const FINISHED_TEAM_STATUS_LIST = FINISHED_TEAM_STATUSES.map((status) => `'${sta
 /** Run statuses that are still working; a run stops being active once it is terminal. */
 const FINISHED_RUN_STATUS_LIST = "'completed', 'failed', 'cancelled'";
 
+/** A message joins the run at work, so a repeat of it finds that among the newest. */
+const RUNS_SEARCHED_FOR_JOINED = 5;
+
 type Param = string | number;
 
 /**
@@ -117,6 +120,20 @@ export class SqliteReader {
     return this.findOne(RunSchema, "runs", id, "SELECT id, payload_json FROM runs WHERE id = ?", [
       id,
     ]);
+  }
+
+  findRunOfMessage(threadId: string, clientMessageId: string): string | null {
+    // Inside a text the quotes are escaped, so only a real key and its value match.
+    const mark = `"clientMessageId":${JSON.stringify(clientMessageId)}`;
+    const row = this.statements.one(
+      `SELECT id FROM runs WHERE thread_id = ? AND instr(payload_json, ?) > 0
+       UNION ALL
+       SELECT run_id AS id FROM items WHERE instr(payload_json, ?) > 0 AND run_id IN
+         (SELECT id FROM runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?)
+       LIMIT 1`,
+      [threadId, mark, mark, threadId, RUNS_SEARCHED_FOR_JOINED],
+    );
+    return row === undefined ? null : readString(row, "id");
   }
 
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[] {

@@ -20,6 +20,41 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
   });
   afterEach(() => backend.dispose());
 
+  describe("the run of a message that a client gave an id", () => {
+    const joined = (clientMessageId: string): TurnItem => ({
+      id: `item-${clientMessageId}`,
+      type: "user_message",
+      status: "completed",
+      text: "mind the header",
+      attachments: [],
+      clientMessageId,
+    });
+
+    it("is the one it began, or the one it joined, in that thread alone", () => {
+      write((tx) => {
+        for (const threadId of ["a", "b"]) tx.putThread(aThread({ id: threadId }));
+        tx.putRun(aRun({ id: "a-1", threadId: "a", ordinal: 1, clientMessageId: 'say "hi"' }));
+        tx.putRun(aRun({ id: "a-2", threadId: "a", ordinal: 2 }));
+        tx.putItem("a", "a-2", joined("m-2"));
+        tx.putRun(aRun({ id: "b-1", threadId: "b", clientMessageId: "m-3" }));
+      });
+      expect(store.findRunOfMessage("a", 'say "hi"')).toBe("a-1");
+      expect(store.findRunOfMessage("a", "m-2")).toBe("a-2");
+      expect(store.findRunOfMessage("a", "m-3")).toBeNull();
+      expect(store.findRunOfMessage("a", "m")).toBeNull();
+      expect(store.findRunOfMessage("b", "m-3")).toBe("b-1");
+    });
+
+    it("is not one whose words only quote such an id", () => {
+      const text = JSON.stringify({ clientMessageId: "m-1" });
+      write((tx) => {
+        tx.putThread(aThread({ id: "a" }));
+        tx.putRun(aRun({ id: "a-1", threadId: "a", input: { text, attachments: [] } }));
+      });
+      expect(store.findRunOfMessage("a", "m-1")).toBeNull();
+    });
+  });
+
   describe("thread delete cascade", () => {
     beforeEach(() => {
       write((tx) => {
