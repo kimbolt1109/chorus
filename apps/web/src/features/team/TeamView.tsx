@@ -146,6 +146,7 @@ export function TeamView({ runId }: { runId: string }) {
 
       {run.status === "awaiting_plan_approval" && (
         <PlanGate
+          runId={runId}
           plan={run.plan}
           options={run.options}
           tasks={tasks}

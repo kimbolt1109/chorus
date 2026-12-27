@@ -5,6 +5,8 @@ import { useShortcut } from "@/features/palette/useShortcut";
 import { Button } from "@/ui/controls/Button";
 import { Icon } from "@/ui/icons/Icon";
 
+import { useTeamDraft } from "./useTeamDraft";
+
 interface RecipientOption {
   value: string;
   label: string;
@@ -52,15 +54,16 @@ export function TeamFeed({
   busy: boolean;
   onPost(to: string, text: string): Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState("");
-  const [recipient, setRecipient] = useState("all");
+  const draft = useTeamDraft(run.id);
   const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const recipients = useMemo(() => buildRecipients(run, tasks), [run, tasks]);
 
-  const activeRecipient = recipients.some((item) => item.value === recipient) ? recipient : "all";
+  const activeRecipient = recipients.some((item) => item.value === draft.recipient)
+    ? draft.recipient
+    : "all";
   const recipientNames = useMemo(
     () => new Map(recipients.map((item) => [item.value, item.label])),
     [recipients],
@@ -99,11 +102,11 @@ export function TeamFeed({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const text = draft.trim();
-    if (text === "" || busy) return;
-    const ok = await onPost(activeRecipient, text);
+    const { text } = draft;
+    if (text.trim() === "" || busy) return;
+    const ok = await onPost(activeRecipient, text.trim());
     if (ok) {
-      setDraft("");
+      draft.removeSent(text);
       stickToBottomRef.current = true;
     }
   }
@@ -156,8 +159,8 @@ export function TeamFeed({
               className="feed-compose__input"
               rows={2}
               placeholder="Message the team…"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              value={draft.text}
+              onChange={(event) => draft.setText(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter" && !event.shiftKey) {
@@ -175,7 +178,7 @@ export function TeamFeed({
                 className="select feed-compose__recipient"
                 aria-label="Recipient"
                 value={activeRecipient}
-                onChange={(event) => setRecipient(event.target.value)}
+                onChange={(event) => draft.setRecipient(event.target.value)}
               >
                 {recipients.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -188,7 +191,7 @@ export function TeamFeed({
                 type="submit"
                 variant="primary"
                 icon="arrow-up"
-                disabled={busy || draft.trim() === ""}
+                disabled={busy || draft.text.trim() === ""}
               >
                 Send
               </Button>

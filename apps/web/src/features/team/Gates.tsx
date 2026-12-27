@@ -16,6 +16,7 @@ import { Icon } from "@/ui/icons/Icon";
 
 import { latestReview, progress } from "./board";
 import { RunQuestions } from "./OpenQuestions";
+import { continueWriting, useTeamDraft } from "./useTeamDraft";
 
 /** Final approval gate: conductor summary, task verdict summary, Mod+Enter merge, PR, keep, feedback. */
 export function FinalGate({
@@ -33,20 +34,22 @@ export function FinalGate({
   onFinish(action: "merge" | "pull_request" | "keep_branch"): Promise<boolean>;
   onFeedback(text: string): Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState("");
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const trimmed = draft.trim();
+  const draft = useTeamDraft(run.id);
+  const trimmed = draft.text.trim();
+  // A message that was being written when the run got here is most likely about this decision.
+  const [feedbackOpen, setFeedbackOpen] = useState(trimmed !== "");
   const stats = progress(tasks);
 
-  useShortcut("Mod+Enter", () => {
+  const mergeByKey = () => {
     if (!busy && !feedbackOpen) void onFinish("merge");
-  });
+  };
+  useShortcut("Mod+Enter", mergeByKey, { decides: true });
 
   async function submitFeedback() {
     if (busy || trimmed === "") return;
     const ok = await onFeedback(trimmed);
     if (ok) {
-      setDraft("");
+      draft.removeSent(draft.text);
       setFeedbackOpen(false);
     }
   }
@@ -138,9 +141,9 @@ export function FinalGate({
                 className="textarea"
                 rows={2}
                 placeholder="What still needs work?"
-                value={draft}
-                autoFocus
-                onChange={(event) => setDraft(event.target.value)}
+                ref={continueWriting}
+                value={draft.text}
+                onChange={(event) => draft.setText(event.target.value)}
               />
             </div>
             <div className="gate__actions">
