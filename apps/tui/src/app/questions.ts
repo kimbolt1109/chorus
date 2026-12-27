@@ -22,11 +22,15 @@ export interface Questions {
   goOnFromNumbers(text: string): boolean;
   /** Goes to the next part without an answer, or sends them all. */
   submit(): Promise<void>;
+  /** Closes the question without an answer. */
+  skip(): Promise<void>;
   move(step: 1 | -1): void;
   /** Takes the message out of the prompt until the question is closed, to make room for an answer. */
   setMessageAside(): void;
   /** Puts that message back. */
   returnMessage(): void;
+  /** Puts it back alone when this question is no longer open: a half answer stays in the history. */
+  close(requestId: string): void;
 }
 
 /** Number keys pressed one after the other with nothing written. */
@@ -86,6 +90,8 @@ export function createQuestions(deps: {
   const { get, set, prompt } = deps;
   let aside: readonly OutgoingMessage[] = [];
   let pressed: PressedNumbers | null = null;
+  /** Questions with an answer on its way or taken: what is typed since is no part of it. */
+  const answered = new Set<string>();
 
   function current() {
     const state = get();
@@ -116,6 +122,25 @@ export function createQuestions(deps: {
       questionIndex: at,
       ...(previous.isDraftMessage ? {} : { draft: setText(previous.draft, typed), pastes }),
     }));
+  }
+
+  /** Sends the decision and takes the words of the answer out of the prompt, until it is refused. */
+  async function give(request: RequestState, decision: RequestDecision): Promise<void> {
+    const { id } = request.request;
+    if (answered.has(id)) return;
+    answered.add(id);
+    const written = get().isDraftMessage ? null : prompt.takeText();
+    if (await deps.decide(request, decision)) return;
+    answered.delete(id);
+    written?.putBack();
+  }
+
+  function returnMessage(): void {
+    if (aside.length === 0) return;
+    const messages = aside;
+    aside = [];
+    for (const message of messages) message.putBack();
+    set((previous) => ({ ...previous, isMessageAside: false }));
   }
 
   function numbersBefore({ answers, draft }: AppState): PressedNumbers | null {
@@ -202,14 +227,18 @@ export function createQuestions(deps: {
         return;
       }
       const texts = parts.map((candidate) => [candidate.id, read(candidate)] as const);
-      const written = state.isDraftMessage ? null : prompt.takeText();
-      const isTaken = await deps.decide(request, {
+      await give(request, {
         type: "answers",
         answers: Object.fromEntries(
           texts.map(([id, read]) => [id, "text" in read ? read.text : ""]),
         ),
       });
-      if (!isTaken) written?.putBack();
+    },
+
+    async skip() {
+      const request = openRequest(get());
+      if (request === null) return;
+      await give(request, { type: "decline", note: "Skipped the question" });
     },
 
     move(step) {
@@ -227,12 +256,12 @@ export function createQuestions(deps: {
       set((previous) => ({ ...previous, isMessageAside: true }));
     },
 
-    returnMessage() {
-      if (aside.length === 0) return;
-      const messages = aside;
-      aside = [];
-      for (const message of messages) message.putBack();
-      set((previous) => ({ ...previous, isMessageAside: false }));
+    returnMessage,
+
+    close(requestId) {
+      const isHalfAnswer = !get().isDraftMessage && !answered.has(requestId);
+      if (aside.length > 0 && isHalfAnswer) prompt.takeText();
+      returnMessage();
     },
   };
 }

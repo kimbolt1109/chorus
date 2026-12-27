@@ -98,6 +98,40 @@ describe("a message that was being written when a question came", () => {
     expect(app.draft()).toBe("Second\n\nFirst");
   });
 
+  it.each([
+    ["skipped here", (app: { press(name: string): Promise<void> }) => app.press("escape")],
+    ["closed elsewhere", async () => {}],
+  ])("comes back alone when its question is %s", async (_how, close) => {
+    const app = await openThread();
+    await app.type("Also fix the footer");
+    app.question({ id: "env" });
+    await app.press("tab");
+    await app.type("stag");
+    await close(app);
+    app.ask();
+    expect(app.draft()).toBe("Also fix the footer");
+    await app.press("up");
+    expect(app.draft()).toBe("stag");
+  });
+
+  it("comes back in front of what was typed once the answer was on its way", async () => {
+    const reply = heldAnswer<object>();
+    const app = await openThread({
+      answer: (method) => (method === "threads.respond" ? reply.promise : undefined),
+    });
+    await app.type("Also fix the footer");
+    app.question({ id: "env" });
+    await app.press("tab");
+    await app.type("staging");
+    void app.tap("return");
+    await app.settle();
+    await app.type("then the header");
+    await app.press("return");
+    app.ask();
+    expect(app.draft()).toBe("Also fix the footer\n\nthen the header");
+    expect(app.decisions()).toHaveLength(1);
+  });
+
   it("survives a skipped question and a decided approval", async () => {
     const app = await openThread();
     await app.type("Also this");
@@ -320,6 +354,26 @@ describe("a question with several parts", () => {
     await app.type("2");
     await app.press("return");
     expect(app.decisions()).toEqual([answers({ env: "test", branch: "main" })]);
+  });
+});
+
+describe("a skipped question", () => {
+  it("takes the answer that was begun out of the prompt, unless the server refuses", async () => {
+    let isRefusing = true;
+    const app = await openThread({
+      answer: (method) => {
+        if (method === "threads.respond" && isRefusing) throw new Error("Not connected");
+      },
+    });
+    app.question({ id: "env" });
+    await app.type("stag");
+    await app.press("escape");
+    expect(app.toastText()).toBe("Not connected");
+    expect(app.draft()).toBe("stag");
+    isRefusing = false;
+    await app.press("escape");
+    expect(app.draft()).toBe("");
+    expect(app.decisions()).toMatchObject([{ type: "decline" }, { type: "decline" }]);
   });
 });
 

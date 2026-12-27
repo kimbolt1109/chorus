@@ -232,10 +232,11 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     state = updater(state);
     const nextRequest = openRequest(state)?.request.id ?? null;
     if (nextRequest !== requestId) {
+      const closed = requestId;
       requestId = nextRequest;
       requestSeenAt = now();
       state = { ...state, dockIndex: 0, questionIndex: 0, answers: {} };
-      actions.questions.returnMessage();
+      if (closed !== null) actions.questions.close(closed);
     }
     // Words begun before the question could be read are a message, for as long as any are left.
     const isDraftMessage =
@@ -1145,9 +1146,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
     else if (action === "aside") actions.questions.setMessageAside();
     else if (action === "next") actions.questions.move(1);
     else if (action === "prev") actions.questions.move(-1);
-    else if (action === "skip") {
-      await actions.decide(request, { type: "decline", note: "Skipped the question" });
-    }
+    else if (action === "skip") await actions.questions.skip();
   }
 
   const SLASH_MODES: Record<string, PermissionMode> = {
