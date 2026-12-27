@@ -550,20 +550,6 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
-      {popoverOpen && (
-        <ComposerPopover
-          id={popoverId}
-          label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
-          entries={popoverEntries}
-          activeIndex={clampedActive}
-          loading={trigger?.kind === "mention" && searchingFiles}
-          emptyText={
-            trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
-          }
-          onHover={setActiveOption}
-        />
-      )}
-
       {notice !== null && (
         <div className="notice composer__notice" role="status">
           <Icon name="info" />
@@ -582,6 +568,19 @@ export function Composer({
       )}
 
       <div className={"composer" + (busy ? " composer--busy" : "")}>
+        {popoverOpen && (
+          <ComposerPopover
+            id={popoverId}
+            label={trigger?.kind === "slash" ? "Slash commands" : "Mention files and models"}
+            entries={popoverEntries}
+            activeIndex={clampedActive}
+            loading={trigger?.kind === "mention" && searchingFiles}
+            emptyText={
+              trigger?.kind === "slash" ? "No matching commands" : "No matching files or models"
+            }
+            onHover={setActiveOption}
+          />
+        )}
         <AttachmentChips attachments={draftFiles.attachments} onRemove={draftFiles.remove} />
         <ComposerReferences
           references={references}
