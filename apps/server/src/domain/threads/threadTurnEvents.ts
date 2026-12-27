@@ -242,7 +242,7 @@ export function settleActiveTurn(
     failure: Failure | null;
     tokens: TokenUsage | null;
     skipPersist?: boolean;
-    /** The session goes on with background agents, and what is still open is theirs. */
+    /** The session goes on with background work, and what the CLI left open belongs to that. */
     keepRequests?: boolean;
   },
 ): void {
@@ -293,7 +293,9 @@ export function settleActiveTurn(
 
       if (outcome.keepRequests !== true) cancelOpenRequests(tx, thread.id, now, active.runId);
       if (outcome.status !== "completed" && run !== null) {
-        settleOpenItems(tx, thread.id, run.id, outcome.status);
+        const goesOn = ({ type, parentItemId }: TurnItem): boolean =>
+          outcome.keepRequests === true && type === "command" && parentItemId === undefined;
+        settleOpenItems(tx, thread.id, run.id, outcome.status, { goesOn });
       }
 
       if (run !== null) {

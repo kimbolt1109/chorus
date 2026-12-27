@@ -18,6 +18,8 @@ export interface ApprovalDeskOptions {
   emit: (event: AdapterEvent) => void;
   newId: () => string;
   clock: () => string;
+  /** The session's folder. */
+  cwd?: () => string | undefined;
 }
 
 interface OpenApproval {
@@ -48,6 +50,7 @@ export class ApprovalDesk {
     const request = buildApproval(params, options, facts, {
       requestId: this.options.newId(),
       openedAt: this.options.clock(),
+      sessionCwd: this.options.cwd?.(),
     });
     return new Promise<PermissionOutcome>((resolve) => {
       this.open.set(request.id, { options, resolve });

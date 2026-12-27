@@ -293,7 +293,7 @@ export class ThreadSessionRunner {
         active.started = true;
         active.openAbort = null;
         if (this.shouldCancel(runtime, active)) {
-          await interruptLiveSession(session);
+          await interruptLiveSession(session, { turnOnly: true });
         } else {
           this.deps.lateWrites.make(thread.id, () =>
             this.deps.queueStore.markRunningIfStarting(thread.id),
@@ -328,7 +328,9 @@ export class ThreadSessionRunner {
       // The CLI has no turn to interrupt; closing the session stops the agents still running.
       this.endAndClose(runtime, active, "interrupted", null);
     } else if ((sent || worksUnattended(runtime)) && runtime.session !== null) {
-      await interruptLiveSession(runtime.session);
+      // A turn can end by itself before this reaches the CLI.
+      const turnOnly = sent || runtime.background !== null;
+      await interruptLiveSession(runtime.session, { turnOnly });
     }
   }
 
@@ -939,9 +941,12 @@ function mayReopenAfter(error: unknown): boolean {
   return !(error instanceof ValidationError) && !(error instanceof UnsupportedError);
 }
 
-export async function interruptLiveSession(session: ProviderSession): Promise<void> {
+export async function interruptLiveSession(
+  session: ProviderSession,
+  options: { turnOnly: boolean },
+): Promise<void> {
   if (session.capabilities.supportsInterrupt) {
-    await session.interrupt();
+    await session.interrupt(options);
   } else {
     await session.close();
   }

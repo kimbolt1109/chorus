@@ -191,7 +191,7 @@ function makeFakeClient(options: { topology?: () => unknown } = {}) {
     }),
   };
 
-  return { client, requests };
+  return { client, requests, subs };
 }
 
 describe("createTuiApp keyboard state machine", () => {
@@ -232,6 +232,24 @@ describe("createTuiApp keyboard state machine", () => {
 
     const ctrlCRes = await app.handleKey("\x03");
     expect(ctrlCRes.quit).toBe(true);
+    app.stop();
+  });
+
+  it("does not allow with one key what leaves the project or the sandbox", async () => {
+    const { client, requests, subs } = makeFakeClient();
+    const app = createTuiApp({ config: makeConfig(), client, renderWidth: 96 });
+    await app.start();
+    const opened = app.getState().threadsById["t-1"];
+    const asked = opened?.requests[0];
+    if (opened === undefined || asked === undefined) throw new Error("Expected an open request");
+    const request = { ...asked.request, leavesSandbox: true };
+    subs
+      .find(({ kind }) => kind === "thread")
+      ?.handlers.onSnapshot?.({ ...opened, requests: [{ ...asked, request }] }, 1);
+
+    await app.handleKey("a");
+    expect(requests.filter(({ method }) => method === "threads.respond")).toEqual([]);
+    expect(app.getState().statusMessage).toContain("Open the conversation to allow it");
     app.stop();
   });
 

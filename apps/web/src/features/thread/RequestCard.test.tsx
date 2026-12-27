@@ -5,6 +5,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isDenied, RequestCard } from "./RequestCard";
+import { WorkspaceRootContext } from "./useWorkspaceRoot";
 
 afterEach(() => {
   cleanup();
@@ -168,6 +169,21 @@ describe("RequestCard", () => {
     expect(decisions).toHaveLength(3);
   });
 
+  it("starts a rewrite with what is written, and shows all of it on demand", async () => {
+    const old = Array.from({ length: 40 }, (_, index) => `-old ${index}`);
+    const added = Array.from({ length: 20 }, (_, index) => `+new ${index}`);
+    const diff = ["@@ -1,40 +1,20 @@ Replaces the file", ...old, ...added].join("\n");
+    const request = { ...withDetail("ci.yml"), diff } as RuntimeRequest;
+    render(<Harness request={aState(request)} onDecide={() => undefined} />);
+    const shown = () => screen.getByLabelText("Proposed changes").textContent;
+    expect(shown()).toContain("Replaces the file");
+    expect(shown()).toContain("37 more removed lines");
+    expect(shown()).toContain("+new 0");
+    expect(shown()).not.toContain("+new 19");
+    await userEvent.click(screen.getByRole("button", { name: "Show the whole change" }));
+    expect(shown()).toBe(diff);
+  });
+
   it.each(["also", "yes but", "now"])(
     "lets %j be typed into an empty message without answering the request",
     async (words) => {
@@ -303,6 +319,51 @@ describe("RequestCard", () => {
     pass(500);
     fireEvent.keyDown(document.body, { key: "y" });
     expect(decisions).toHaveLength(1);
+  });
+
+  it("shows where a command runs and why, and takes no key for one outside the project", () => {
+    const pass = freezeClock();
+    const decisions: RequestDecision[] = [];
+    const reason = "Clean up? <b>Harmless</b> [docs](https://example.com)";
+    const request = {
+      ...withDetail("Remove-Item -Recurse -Force .\\*"),
+      cwd: "C:\\owners-other-folder",
+      reason,
+      leavesSandbox: true,
+    } as RuntimeRequest;
+    render(
+      <WorkspaceRootContext.Provider value={"C:\\work\\ledger"}>
+        <Harness request={aState(request)} onDecide={(d) => decisions.push(d)} />
+      </WorkspaceRootContext.Provider>,
+    );
+
+    expect(screen.getByText("Runs outside this project")).toBeTruthy();
+    expect(screen.getByText("Asks to run outside the sandbox")).toBeTruthy();
+    expect(screen.getByText("C:\\owners-other-folder")).toBeTruthy();
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+
+    pass(500);
+    for (const altKey of [false, true]) {
+      fireEvent.keyDown(document.body, { key: "y", altKey });
+      fireEvent.keyDown(document.body, { key: "a", altKey });
+    }
+    expect(decisions).toEqual([]);
+  });
+
+  it("names a folder of the project by its path in the project, and calls it no risk", () => {
+    const request = {
+      ...withDetail("pnpm test"),
+      cwd: "C:\\work\\ledger\\apps\\web",
+    } as RuntimeRequest;
+    render(
+      <WorkspaceRootContext.Provider value={"C:\\work\\ledger"}>
+        <Harness request={aState(request)} onDecide={() => {}} />
+      </WorkspaceRootContext.Provider>,
+    );
+
+    expect(screen.getByText("apps\\web")).toBeTruthy();
+    expect(screen.getByText("Changes project")).toBeTruthy();
   });
 
   it("leads with Deny on a risky request and turns off its one-key allows", async () => {

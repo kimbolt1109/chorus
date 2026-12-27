@@ -57,3 +57,29 @@ describe("MaintenanceService event retention", () => {
     maintenance.stopTimers();
   });
 });
+
+describe("MaintenanceService stopping a thread", () => {
+  it("closes the session although its CLI refuses to stop what runs", async () => {
+    const calls: string[] = [];
+    const { logger, entries } = recordingLogger();
+    const threads = {
+      interrupt: async () => {
+        calls.push("interrupt");
+        throw new Error("A stopped command may still be running: npm run dev.");
+      },
+      closeThreadSession: async (threadId: string) => {
+        calls.push(`close ${threadId}`);
+      },
+    };
+    const maintenance = new MaintenanceService({
+      threads,
+      logger,
+    } as unknown as MaintenanceServiceDeps);
+
+    await expect(maintenance.stopChild({ kind: "thread", id: "t1" })).resolves.toEqual({
+      ok: true,
+    });
+    expect(calls).toEqual(["interrupt", "close t1"]);
+    expect(entries.map(({ level }) => level)).toEqual(["warn"]);
+  });
+});

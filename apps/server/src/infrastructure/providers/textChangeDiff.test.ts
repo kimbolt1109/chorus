@@ -66,6 +66,15 @@ describe("textChangeDiff", () => {
     );
   });
 
+  it("puts a remark before what it has to say itself", () => {
+    expect(textChangeDiff("f.txt", "a\n", "b\n", "Replaces the file").diff).toContain(
+      "@@ Replaces the file\n-a",
+    );
+    expect(textChangeDiff("f.txt", "a\r\n", "a\n", "Replaces the file").diff).toContain(
+      "@@ Replaces the file. Only line endings change, from CRLF to LF\n",
+    );
+  });
+
   it("says that line endings change next to a real edit", () => {
     const { diff } = textChangeDiff("f.txt", "a\r\nb\r\n", "a\nB\n");
     expect(diff).toBe(`${HEADER}@@ -1,2 +1,2 @@ Line endings change from CRLF to LF\n a\n-b\n+B\n`);

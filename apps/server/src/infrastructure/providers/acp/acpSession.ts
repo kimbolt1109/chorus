@@ -66,6 +66,7 @@ export class AcpSession implements ProviderSession {
   private interruptRequested = false;
   private authLinkSeen = false;
   private readOnly = false;
+  private sessionGrantsOnly = false;
   private transportClosed = false;
   private closing: Promise<void> | null = null;
 
@@ -77,6 +78,7 @@ export class AcpSession implements ProviderSession {
       emit: (event) => this.emit(event),
       newId: init.deps.newId,
       clock: init.deps.clock,
+      cwd: () => this.cwd,
     });
     this.turns = new TurnRunner({
       profileId: init.profile.id,
@@ -103,6 +105,7 @@ export class AcpSession implements ProviderSession {
         this.authLinkSeen = true;
       },
       readOnly: () => this.readOnly,
+      sessionGrantsOnly: () => this.sessionGrantsOnly,
     });
     this.peer = new JsonRpcPeer({
       process: init.proc,
@@ -118,6 +121,7 @@ export class AcpSession implements ProviderSession {
   async start(options: OpenSessionOptions, mapping: ModeMapping): Promise<void> {
     this.readOnly = mapping.readOnly === true;
     this.cwd = options.cwd;
+    this.sessionGrantsOnly = options.sessionGrantsOnly === true;
     this.peer.start();
     void this.peer.closed.then(() => {
       this.transportClosed = true;

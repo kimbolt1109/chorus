@@ -86,6 +86,7 @@ interface Notice {
 
 export function Composer({
   thread,
+  runId,
   textareaRef,
   seed,
   agentsAtWork = false,
@@ -93,6 +94,8 @@ export function Composer({
   onOpenPanel,
 }: {
   thread: Thread;
+  /** The run at work, which Stop is meant for. */
+  runId?: string;
   /** Focused when the thread opens and when a dialog closes. */
   textareaRef: Ref<HTMLTextAreaElement>;
   /** Replaces the draft whenever a new object arrives (an example prompt was picked). */
@@ -415,7 +418,7 @@ export function Composer({
 
   async function stop() {
     try {
-      await client.call("threads.interrupt", { threadId: thread.id });
+      await client.call("threads.interrupt", { threadId: thread.id, runId });
     } catch (error) {
       toast({
         kind: "danger",

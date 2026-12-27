@@ -14,6 +14,7 @@ import {
   locationPaths,
   type ToolCallFacts,
 } from "@/infrastructure/providers/acp/acpToolCalls.js";
+import { approvalContext } from "@/infrastructure/providers/approvalContext.js";
 import { textChangeDiff } from "@/infrastructure/providers/textChangeDiff.js";
 import { valueText } from "@/infrastructure/providers/toolResults.js";
 
@@ -45,14 +46,26 @@ export function isInteractionRequest(params: PermissionRequestParams): boolean {
   return params.toolCall.toolCallId.startsWith(INTERACTION_PREFIX);
 }
 
+export interface LastingGrants {
+  /** Offer none: ACP has no way to ask for a grant that ends with the session. */
+  sessionGrantsOnly?: boolean;
+  /** What a lasting grant covers, where the agent's own name for it does not say. */
+  nameLastingGrant?: (toolCall: ToolCallRecord) => string;
+}
+
 /** The options the agent offered that Chorus can represent; unknown kinds are dropped. */
-export function offeredOptions(params: PermissionRequestParams): RequestOption[] {
+export function offeredOptions(
+  params: PermissionRequestParams,
+  { sessionGrantsOnly, nameLastingGrant }: LastingGrants = {},
+): RequestOption[] {
   const options: RequestOption[] = [];
   for (const option of params.options) {
     if (!OPTION_KINDS.has(option.kind)) continue;
+    const lasts = option.kind === "allow_always";
+    if (lasts && sessionGrantsOnly === true) continue;
     options.push({
       id: option.optionId,
-      label: option.name,
+      label: (lasts ? nameLastingGrant?.(params.toolCall) : undefined) ?? option.name,
       kind: option.kind as RequestOption["kind"],
     });
   }
@@ -63,7 +76,7 @@ export function buildApproval(
   params: PermissionRequestParams,
   options: RequestOption[],
   facts: ToolCallFacts,
-  ids: { requestId: string; openedAt: string },
+  ids: { requestId: string; openedAt: string; sessionCwd?: string },
 ): ApprovalRequest {
   const record = params.toolCall;
   const diffs = diffEntries(record.content);
@@ -73,6 +86,7 @@ export function buildApproval(
     subject: subjectOf(record, facts),
     title: record.title ?? facts.toolName,
     detail: detailOf(record, facts),
+    ...approvalContext({ cwd: facts.cwd, sessionCwd: ids.sessionCwd }),
     options,
     openedAt: ids.openedAt,
   };

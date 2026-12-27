@@ -14,7 +14,7 @@ import { LifeSigns } from "@/infrastructure/providers/lifeSigns.js";
 
 import { codexFailure } from "./codexFailure.js";
 import { CodexItems } from "./codexItems.js";
-import { mapRequest, type CodexRequest } from "./codexRequests.js";
+import { mapRequest, type CodexRequest, type RequestContext } from "./codexRequests.js";
 import { turnTokens } from "./codexUsage.js";
 
 export type RpcId = string | number;
@@ -39,6 +39,8 @@ export class CodexTurn {
   started = false;
   finalizing = false;
   interrupted?: Promise<void>;
+  /** Stop waits for the programs of this turn's commands to end. */
+  stopping = false;
   tokens?: TokenUsage;
   failure?: Failure;
   private buffered?: Array<(accepted: boolean) => void> = [];
@@ -47,7 +49,7 @@ export class CodexTurn {
   readonly accepted = new Promise<string | undefined>((resolve) => {
     this.resolveAccepted = resolve;
   });
-  private readonly items: CodexItems;
+  readonly items: CodexItems;
   private readonly lifeSigns: LifeSigns;
   private readonly requests = new Map<string, PendingRequest>();
   private readonly echoes = new Map<string, string>();
@@ -125,11 +127,12 @@ export class CodexTurn {
     method: string,
     params: Record<string, unknown>,
     nativeId: RpcId,
-    cwd: string,
+    session: Omit<RequestContext, "item">,
   ): Promise<unknown> {
     const id = this.deps.newId();
     const item = typeof params.itemId === "string" ? this.items.get(params.itemId) : undefined;
-    const mapping = mapRequest(method, params, { id, openedAt: this.deps.clock() }, item, cwd);
+    const base = { id, openedAt: this.deps.clock() };
+    const mapping = mapRequest(method, params, base, { ...session, item });
     if (mapping === undefined)
       throw new JsonRpcError(-32601, "Uriel does not handle this Codex server request.");
     return new Promise((resolve, reject) => {
@@ -153,11 +156,15 @@ export class CodexTurn {
       if (pending.nativeId === nativeId) this.cancelRequest(id, pending);
   }
 
-  settle(status: TerminalStatus): void {
+  settle(status: TerminalStatus, background?: ReadonlySet<string>): void {
     clearTimeout(this.interruptTimer);
     this.finalizing = true;
+    this.cancelRequests();
+    this.items.settle(status, background);
+  }
+
+  cancelRequests(): void {
     for (const [id, pending] of this.requests) this.cancelRequest(id, pending);
-    this.items.settle(status);
   }
 
   private cancelRequest(requestId: string, pending: PendingRequest): void {

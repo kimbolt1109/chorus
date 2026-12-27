@@ -271,6 +271,32 @@ describe("Claude session lifecycle", () => {
     await expect(child.exited).resolves.toBeDefined();
   });
 
+  it("leaves a background agent alone when Stop was meant for a turn that has ended", async () => {
+    const cli = new ScriptedClaude();
+    let sequence = 0;
+    const adapter = createClaudeAdapter(
+      profile(),
+      depsStub({ spawn: () => cli, newId: () => `control-${(sequence += 1)}` }),
+    );
+    const session = await adapter.open({ cwd: tmpdir(), model: { model: "haiku" }, mode: "ask" });
+    const seen: string[] = [];
+    const reading = (async () => {
+      for await (const event of session.events) seen.push(event.type);
+    })();
+    await session.startTurn({ text: "start the agent", attachments: [] });
+    cli.init();
+    cli.startAgent("task-1", "agent-1");
+    cli.endTurn("I started an agent.");
+    await vi.waitFor(() => expect(seen).toContain("turn.terminal"));
+
+    await session.interrupt({ turnOnly: true });
+    expect(cli.controls("interrupt")).toHaveLength(0);
+    await session.interrupt();
+    expect(cli.controls("interrupt")).toHaveLength(1);
+    await session.close();
+    await reading;
+  });
+
   it("keeps the CLI's private notes away from a session that must not have them", async () => {
     const environments: Array<Record<string, string | undefined>> = [];
     const adapter = createClaudeAdapter(

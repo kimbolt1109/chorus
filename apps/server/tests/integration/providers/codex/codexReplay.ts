@@ -67,6 +67,18 @@ afterEach(async () => {
   await Promise.all(processes.splice(0).map((child) => child.terminate(1500)));
 });
 
+/** Holds back the first line from Codex that matches, until released. */
+export function holdLine(pattern: RegExp) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    release,
+    beforeInbound: (line: string) => (pattern.test(line) ? released : undefined),
+  };
+}
+
 export function replay(
   fixture: string,
   {
@@ -214,6 +226,7 @@ export function watch(session: ProviderSession) {
   void done.catch(() => undefined);
   return {
     done,
+    seen: () => events,
     until: <T extends AdapterEvent["type"]>(type: T, count = 1) =>
       vi.waitFor(
         () => {
@@ -228,8 +241,13 @@ export function watch(session: ProviderSession) {
   };
 }
 
-export function assertContract(events: readonly AdapterEvent[], turns: number): void {
-  expect(sessionContractViolations(events, { turns })).toEqual([]);
+export function assertContract(
+  events: readonly AdapterEvent[],
+  turns: number,
+  background: readonly string[] = [],
+): void {
+  const backgroundItemIds = new Set(background);
+  expect(sessionContractViolations(events, { turns, backgroundItemIds })).toEqual([]);
   for (const event of events)
     expect(AdapterEventSchema.safeParse(event).success, event.type).toBe(true);
 }

@@ -152,7 +152,15 @@ export class MaintenanceService implements MaintenanceServicePort {
       this.deps.terminals.close({ terminalId: params.id });
       return { ok: true };
     }
-    await this.deps.threads.interrupt({ threadId: params.id });
+    try {
+      await this.deps.threads.interrupt({ threadId: params.id });
+    } catch (error) {
+      // Closing the session ends what the CLI would not stop.
+      this.logger.warn("a thread's work could not be stopped before its session closed", {
+        threadId: params.id,
+        error,
+      });
+    }
     await this.deps.threads.closeThreadSession(params.id);
     return { ok: true };
   }

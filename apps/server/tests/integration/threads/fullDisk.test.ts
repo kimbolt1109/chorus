@@ -167,7 +167,7 @@ describe("a chat on a full disk", () => {
 
     disk.fill();
     await rig.threads.interrupt({ threadId: thread.id });
-    expect(cli.interrupts).toBe(1);
+    expect(cli.stops).toHaveLength(1);
     disk.makeRoom();
 
     await until(() => statusOf(runId) === "interrupted" && statusOf(queued) === "interrupted");

@@ -278,7 +278,7 @@ export class ThreadService implements ThreadServicePort {
 
   async interrupt(params: RpcParams<"threads.interrupt">): Promise<{ ok: true }> {
     this.requireThread(params.threadId);
-    await this.sessions.interrupt(params.threadId);
+    await this.sessions.interrupt(params.threadId, params.runId);
     return { ok: true };
   }
 
@@ -585,7 +585,7 @@ export class ThreadService implements ThreadServicePort {
   }
 
   restThreadSession(threadId: string): Promise<boolean> {
-    return this.sessions.restSession(threadId);
+    return this.sessions.restSession(threadId, { endPrograms: true });
   }
 
   restQuietSessions(isEnough: () => boolean, reason: string): Promise<string[]> {

@@ -23,6 +23,12 @@ export const RuntimeRequestSchema = z.discriminatedUnion("kind", [
     detail: z.string(),
     /** Which shell reads the command, when the provider says so; they quote differently. */
     shell: z.enum(["posix", "powershell"]).optional(),
+    /** The folder the command runs in, when that is not the session's own. */
+    cwd: z.string().optional(),
+    /** Why the agent asks, in its own words: plain text on one line, not to be trusted. */
+    reason: z.string().optional(),
+    /** The command asks to run without the sandbox that holds the agent's other commands. */
+    leavesSandbox: z.boolean().optional(),
     /** Unified diff when the provider supplies one. */
     diff: z.string().optional(),
     options: z.array(RequestOptionSchema).min(1),
@@ -91,7 +97,7 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("quota.updated"), usage: UsageSnapshotSchema }),
   /**
    * Every terminal path settles open items and requests before emitting this, except those of
-   * background agents while the session goes on.
+   * background agents and programs while the session goes on.
    */
   z.object({
     type: z.literal("turn.terminal"),
@@ -101,7 +107,7 @@ export const AdapterEventSchema = z.discriminatedUnion("type", [
     /** False when the native session is unusable afterwards and must be reopened. */
     sessionReusable: z.boolean(),
   }),
-  /** Work that outlives a turn (background subagents/tasks). count 0 means fully idle. */
+  /** Work that outlives a turn (subagents, tasks, programs). count 0 means fully idle. */
   z.object({
     type: z.literal("background.updated"),
     pendingCount: z.number().int().nonnegative(),

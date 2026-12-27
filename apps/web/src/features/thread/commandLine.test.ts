@@ -56,6 +56,24 @@ describe("splitCommand", () => {
     expect(splitCommand(command, "cmd").map(({ tokens }) => tokens)).toEqual(expected);
   });
 
+  it("splits at brackets outside quotes, and notes them before the next command", () => {
+    expect(splitCommand("(cd a && (b)); c $(d) '(e)' \\( f")).toEqual([
+      { tokens: ["cd", "a"], piped: false, brackets: "(" },
+      { tokens: ["b"], piped: false, brackets: "(" },
+      { tokens: ["c", "$"], piped: false, brackets: "))" },
+      { tokens: ["d"], piped: false, brackets: "(" },
+      { tokens: ["(e)", "\\(", "f"], piped: false, brackets: ")" },
+    ]);
+    expect(words("if ($x) { a b } else { c {} d{e} }")).toEqual([
+      ["if"],
+      ["$x"],
+      ["a", "b"],
+      ["else"],
+      ["c", "{}", "d{e}"],
+    ]);
+    expect(splitCommand("a (b)", "cmd")).toEqual([{ tokens: ["a", "(b)"], piped: false }]);
+  });
+
   it("notes in which command a word begins with a wildcard outside quotes", () => {
     const marks = splitCommand("a *.ts | b '*.ts' c*d | e ?x | f ''[ab]").map(
       ({ startsWithGlob }) => startsWithGlob === true,
@@ -100,6 +118,14 @@ describe("redirectTargets", () => {
     "a <f",
   ])("finds none in %j", (command) => {
     expect(redirectTargets(words(command)[0] ?? [])).toEqual([]);
+  });
+});
+
+describe("redirectTargets of a POSIX shell", () => {
+  it("finds a file called nul, which only other shells take for the null device", () => {
+    const targets = (command: string) => redirectTargets(words(command)[0] ?? [], "posix");
+    expect(targets("a > nul")).toEqual(["nul"]);
+    expect(targets("a > /dev/null 2> $null")).toEqual([]);
   });
 });
 

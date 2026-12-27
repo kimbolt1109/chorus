@@ -18,6 +18,8 @@ export interface ToolCallFacts {
   toolName: string;
   /** The command line of an execute call. */
   command?: string;
+  /** The folder an execute call runs in, when the agent says it. */
+  cwd?: string;
   exitCode?: number;
   isMcp: boolean;
   /** The arguments to show; defaults to rawInput. */
@@ -50,6 +52,8 @@ export function genericToolFacts(record: ToolCallRecord): ToolCallFacts {
   };
   const command = commandText(input.command);
   if (command !== undefined) facts.command = command;
+  const cwd = input.cwd ?? input.workdir;
+  if (typeof cwd === "string") facts.cwd = cwd;
   const exitCode = readExitCode(record.rawOutput);
   if (exitCode !== undefined) facts.exitCode = exitCode;
   const paths = [input.path, input.file_path, input.filePath].filter(

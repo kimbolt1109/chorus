@@ -1,4 +1,10 @@
-import { isReadOnlyTeamRole, lightModeOf, type RequestDecision, type Run } from "@chorus/core";
+import {
+  isReadOnlyTeamRole,
+  lightModeOf,
+  runAtWork,
+  type RequestDecision,
+  type Run,
+} from "@chorus/core";
 import {
   useCallback,
   useEffect,
@@ -85,6 +91,7 @@ export function ThreadView({
   const busy = thread?.status === "running" || thread?.status === "starting";
   const agentsAtWork = useMemo(() => hasAgentsAtWork(thread, data?.items), [thread, data?.items]);
   const stoppable = canStop(thread?.status, agentsAtWork);
+  const atWork = runAtWork(data?.runs ?? []);
 
   // Preserve scroll offset when older history runs are prepended.
   useLayoutEffect(() => {
@@ -210,7 +217,7 @@ export function ThreadView({
 
   async function interrupt() {
     try {
-      await client.call("threads.interrupt", { threadId });
+      await client.call("threads.interrupt", { threadId, runId: atWork?.id });
     } catch (error) {
       toast({
         kind: "danger",
@@ -345,7 +352,7 @@ export function ThreadView({
                 isLast={index === groups.length - 1}
                 onRevert={setRevertTarget}
                 onOpenPanel={onOpenPanel && openPanel}
-                onStop={stopTurn}
+                onStop={atWork === undefined || atWork.id === group.run.id ? stopTurn : undefined}
                 key={group.run.id}
               />
             ))}
@@ -395,6 +402,7 @@ export function ThreadView({
           {thread && (
             <Composer
               thread={thread}
+              runId={atWork?.id}
               textareaRef={null}
               seed={seed}
               agentsAtWork={agentsAtWork}

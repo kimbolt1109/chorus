@@ -102,11 +102,15 @@ export function settleOpenItems(
   threadId: string,
   runId: string,
   terminalStatus: "interrupted" | "failed",
-  reader: Pick<StoreReader, "listItems"> = tx,
+  {
+    reader = tx,
+    goesOn = () => false,
+  }: { reader?: Pick<StoreReader, "listItems">; goesOn?: (item: TurnItem) => boolean } = {},
 ): void {
   const stream = threadStreamKey(threadId);
   for (const entry of reader.listItems([runId])) {
     if (entry.item.status !== "running" && entry.item.status !== "pending") continue;
+    if (goesOn(entry.item)) continue;
     const settled = settleItem(entry.item, terminalStatus);
     tx.putItem(threadId, runId, settled);
     const event: ThreadEvent = { type: "item.upserted", runId, item: settled };
@@ -172,7 +176,7 @@ export function recoverThreadsOnStartup(
       cancelOpenRequests(tx, latest.id, now, undefined, store);
 
       for (const run of runs) {
-        settleOpenItems(tx, latest.id, run.id, "interrupted", store);
+        settleOpenItems(tx, latest.id, run.id, "interrupted", { reader: store });
         const settledRun: Run = {
           ...run,
           status: "interrupted",
@@ -213,7 +217,7 @@ function settleWorkOfEndedRuns(
   for (const { threadId, runId } of store.listRunsWithUnfinishedItems()) {
     if (unfinished.get(threadId)?.some((run) => run.id === runId) === true) continue;
     unitOfWork.run((tx) => {
-      settleOpenItems(tx, threadId, runId, "interrupted", store);
+      settleOpenItems(tx, threadId, runId, "interrupted", { reader: store });
     });
   }
 }

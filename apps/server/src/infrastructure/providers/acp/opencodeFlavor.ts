@@ -1,7 +1,6 @@
-import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { join } from "node:path";
 
-import type { Effort, PermissionMode, ProviderCapabilities } from "@chorus/core";
+import type { PermissionMode, ProviderCapabilities } from "@chorus/core";
 
 import { findOnPath, npmGlobalRoot } from "@/infrastructure/process/findExecutable.js";
 import {
@@ -10,6 +9,7 @@ import {
   type ModeMapping,
   type ProbeResult,
 } from "@/infrastructure/providers/acp/acpFlavor.js";
+import type { ToolCallRecord } from "@/infrastructure/providers/acp/acpMessages.js";
 import { genericToolFacts } from "@/infrastructure/providers/acp/acpToolCalls.js";
 import {
   readCliVersion,
@@ -21,10 +21,13 @@ import {
   buildOpencodeCatalog,
   flatOpencodeModels,
   parseOpencodeAuthList,
-  parseOpencodeEfforts,
   parseOpencodeModelIds,
   type OpencodeCredential,
 } from "@/infrastructure/providers/acp/opencodeCatalog.js";
+import {
+  readOpencodeEfforts,
+  supportsModelApi,
+} from "@/infrastructure/providers/acp/opencodeEfforts.js";
 import { readOnlyConfigContent } from "@/infrastructure/providers/acp/opencodeReadOnly.js";
 import { failureText } from "@/infrastructure/providers/acp/redact.js";
 
@@ -34,8 +37,6 @@ import { failureText } from "@/infrastructure/providers/acp/redact.js";
  */
 const READ_ONLY_MAJOR = 2;
 const MIN_READ_ONLY_VERSION = [2, 4, 6] as const;
-const MODEL_API_TIMEOUT_MS = 6000;
-const MODEL_API_RETRY_DELAYS_MS = [0, 500, 1000] as const;
 
 const CAPABILITIES: ProviderCapabilities = {
   permissionModes: ["auto", "plan"],
@@ -105,8 +106,51 @@ export const opencodeFlavor: AcpFlavor = {
   readQuota: () => Promise.resolve(null),
   classifyReply: () => null,
   normalizeToolCall: genericToolFacts,
+  nameLastingGrant,
   systemPromptMeta: () => undefined,
 };
+
+/**
+ * Its request does not name the rule that an "always" saves. Seen on 2.6.6: `Remove-Item *` for
+ * `Remove-Item a.txt`, `git push *` for `git push origin`, `*` for a file change and the whole site
+ * for a page. A rule holds in all folders of the repository, for files outside it too.
+ */
+function nameLastingGrant(toolCall: ToolCallRecord): string {
+  return `Always allow ${grantedByAlways(toolCall)}, for sessions in this repository`;
+}
+
+function grantedByAlways(toolCall: ToolCallRecord): string {
+  switch (toolCall.kind) {
+    case "execute":
+      return `${commandsGranted(genericToolFacts(toolCall).command ?? "")}, on any file`;
+    case "edit":
+    case "delete":
+    case "move":
+      return "every file change, in any folder";
+    case "fetch":
+      return "pages of this site";
+    default:
+      return "requests like this";
+  }
+}
+
+const SEVERAL_PROGRAMS = /[;|&(){}<>`\r\n]/;
+const PROGRAM_NAME = /^[A-Za-z][\w.-]{0,40}$/;
+const SUBCOMMAND = /^[A-Za-z][\w:-]*$/;
+
+/**
+ * OpenCode keeps the subcommand of the tools it knows (`npm run dev *`), and only the program of
+ * all others. Which tools those are is not told, so a word that may be a subcommand is left open.
+ */
+function commandsGranted(command: string): string {
+  const [program = "", next = ""] = command.trim().split(/\s+/);
+  if (SEVERAL_PROGRAMS.test(command.trim()) || !PROGRAM_NAME.test(program)) {
+    return "every program in this command, with any options";
+  }
+  return SUBCOMMAND.test(next)
+    ? `${program} commands like this, with any options`
+    : `every ${program} command`;
+}
 
 /**
  * `--version`, the model catalog and the credential list are independent, so they run together
@@ -124,7 +168,7 @@ async function probeOpencode(context: CliContext): Promise<ProbeResult> {
   if (catalog.ids === null) return { version: version.version, models: [], warnings };
   const metadata =
     supportsModelApi(version.version) && catalog.ids.length > 0
-      ? await readCatalogEfforts(context, new Set(catalog.ids))
+      ? await readOpencodeEfforts(context, new Set(catalog.ids))
       : undefined;
   if (metadata?.warning !== undefined) warnings.push(metadata.warning);
   if (auth.credentials === null) {
@@ -145,48 +189,6 @@ async function probeOpencode(context: CliContext): Promise<ProbeResult> {
     signedIn: connected ? "yes" : "unknown",
     warnings,
   };
-}
-
-function supportsModelApi(version: string): boolean {
-  const [major, minor] = version.split(".").map(Number);
-  return major !== undefined && minor !== undefined && (major > 2 || (major === 2 && minor >= 5));
-}
-
-async function readCatalogEfforts(
-  context: CliContext,
-  ids: ReadonlySet<string>,
-): Promise<{ efforts: Map<string, Effort[]>; warning?: string }> {
-  const efforts = new Map<string, Effort[]>();
-  const budgetMs = Math.min(context.timeoutMs, MODEL_API_TIMEOUT_MS);
-  const deadline = performance.now() + budgetMs;
-  const unavailable = "opencode model.list could not read effort metadata";
-  try {
-    const command = shortCommand(context, [
-      "api",
-      "model.list",
-      "--param",
-      `location[directory]=${resolve(context.deps.dataDir)}`,
-    ]);
-    // A cold CLI can report a partial catalogue while its provider plugins are loading.
-    for (const retryDelay of MODEL_API_RETRY_DELAYS_MS) {
-      const waitMs = Math.min(retryDelay, Math.floor(budgetMs / 4));
-      if (performance.now() + waitMs >= deadline) break;
-      if (waitMs > 0) await delay(waitMs);
-      const remainingMs = Math.floor(deadline - performance.now());
-      if (remainingMs <= 0) break;
-      const run = await runCli(context.deps, command, remainingMs);
-      if (run.timedOut)
-        return { efforts, warning: "opencode model.list timed out reading efforts" };
-      if (run.exit?.code !== 0) return { efforts, warning: unavailable };
-      const received = parseOpencodeEfforts(run.lines, ids);
-      if (received === null) return { efforts, warning: unavailable };
-      for (const [id, levels] of received) efforts.set(id, levels);
-      if (efforts.size === ids.size) return { efforts };
-    }
-  } catch {
-    return { efforts, warning: unavailable };
-  }
-  return { efforts, warning: "opencode model.list returned incomplete effort metadata" };
 }
 
 async function readCatalogIds(

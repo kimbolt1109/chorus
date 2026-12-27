@@ -418,6 +418,8 @@ Facts:
   it is honored for commands is **unverified**; use only values from `availableDecisions` when present.
 - `serverRequest/resolved` `{"threadId","requestId"}` follows the answer within 1 ms, and is also what releases the request when Codex
   settles it itself (turn ended, interrupted). T3 keys its pending-handler map on it (`protocol.ts:395`).
+- `reason` holds the model's justification when it asks to run a command outside the sandbox. It may leave that out, and the request
+  then has the same fields as an ordinary one [live, 0.180]. So a request without a `reason` does not say that the command stays inside.
 - Approval requests carry **no diff**. For a file change the request is only
   `{"threadId","turnId","itemId","startedAtMs","reason":null,"grantRoot":null}` [05]; the paths and diff are in the preceding
   `item/started` `fileChange` item (`changes[].path`, `kind.type`, `diff`). Correlate by `itemId`. T3 does exactly this

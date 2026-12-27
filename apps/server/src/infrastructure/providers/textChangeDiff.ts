@@ -22,11 +22,17 @@ interface Region {
 /**
  * The unified diff between two versions of a text; `oldText` is null for a new file. Lines are
  * compared without their CR, so a file that only switches line endings does not read as rewritten:
- * that change, and one of just the final newline, is said in words on the first `@@` line.
+ * that change, and one of just the final newline, is said in words on the first `@@` line, after
+ * the caller's own remark.
  */
-export function textChangeDiff(path: string, oldText: string | null, newText: string): BoundedDiff {
-  const shown = path.replace(/\\/g, "/");
-  const header = `--- ${oldText === null ? "/dev/null" : `a/${shown}`}\n+++ b/${shown}\n`;
+export function textChangeDiff(
+  path: string,
+  oldText: string | null,
+  newText: string,
+  remark: string = "",
+): BoundedDiff {
+  const header = diffHeader(path, oldText === null);
+  const saying = (note: string): string => [remark, note].filter(Boolean).join(". ");
   const before = splitText(oldText ?? "");
   const after = splitText(newText);
   const { regions, hasMovedEnding } = compareLines(before, after);
@@ -35,7 +41,7 @@ export function textChangeDiff(path: string, oldText: string | null, newText: st
     const note =
       finalNewlineChange(oldText ?? "", newText) ??
       (endings === undefined ? "" : `Line endings change ${endings}`.trimEnd());
-    return renderDiff(header, hunksOf(before.lines, after.lines, regions), note);
+    return renderDiff(header, hunksOf(before.lines, after.lines, regions), saying(note));
   }
   const note =
     endings !== undefined
@@ -51,7 +57,12 @@ export function textChangeDiff(path: string, oldText: string | null, newText: st
     newLines,
     lines: [],
   };
-  return renderDiff(header, [whole], note);
+  return renderDiff(header, [whole], saying(note));
+}
+
+export function diffHeader(path: string, isNew: boolean): string {
+  const shown = path.replace(/\\/g, "/");
+  return `--- ${isNew ? "/dev/null" : `a/${shown}`}\n+++ b/${shown}\n`;
 }
 
 function splitText(text: string): TextLines {

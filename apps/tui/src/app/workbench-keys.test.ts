@@ -3,7 +3,9 @@ import type {
   LightMode,
   Project,
   ProviderEntry,
+  RequestOption,
   RequestState,
+  RuntimeRequest,
   Thread,
   ThreadSnapshot,
 } from "@chorus/core";
@@ -287,6 +289,42 @@ describe("answering an approval", () => {
     await app.press("right");
     await app.press("return");
     expect(JSON.stringify(decisions(app.calls))).toContain('"always"');
+  });
+});
+
+describe("answering an approval that leaves the project or the sandbox", () => {
+  const asks = (extra: object, options?: RequestOption[]): RequestState => {
+    const request = approval.request as Extract<RuntimeRequest, { kind: "approval" }>;
+    return { ...approval, request: { ...request, ...extra, options: options ?? request.options } };
+  };
+  const answers = async (request: RequestState, keys: string[]): Promise<string> => {
+    const app = await open({ requests: [request] });
+    await app.openThread();
+    app.clock.now += 5_000;
+    for (const key of keys) await app.press(key);
+    return JSON.stringify(decisions(app.calls).map((call) => call.params));
+  };
+
+  it.each([{ cwd: "D:/other" }, { leavesSandbox: true }])(
+    "does not allow it with a single key: %j",
+    async (extra) => {
+      expect(await answers(asks(extra), ["y"])).toBe("[]");
+      expect(await answers(asks(extra), ["a"])).toBe("[]");
+      expect(await answers(asks(extra), ["return"])).toContain('"optionId":"no"');
+      expect(await answers(asks(extra), ["right", "return"])).toContain('"optionId":"once"');
+      expect(await answers(asks(extra), ["n"])).toContain('"optionId":"no"');
+    },
+  );
+
+  it("starts on a refusal of its own when the agent offers none", async () => {
+    const once: RequestOption[] = [{ id: "once", label: "Allow", kind: "allow_once" }];
+    const request = asks({ leavesSandbox: true }, once);
+    expect(await answers(request, ["return"])).toContain('"decline"');
+    expect(await answers(request, ["right", "return"])).toContain('"optionId":"once"');
+  });
+
+  it("still takes one key for a command in a folder of the project", async () => {
+    expect(await answers(asks({ cwd: "C:\\work\\queue\\apps" }), ["y"])).toContain('"once"');
   });
 });
 

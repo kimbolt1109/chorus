@@ -155,6 +155,8 @@ export class CodexItems {
   private readonly items = new Map<string, TurnItem>();
   private readonly output = new Map<string, CommandOutput>();
   private todoId?: string;
+  private stopExpected = false;
+  private readonly watchers = new Set<() => void>();
 
   constructor(
     private readonly emit: (event: AdapterEvent) => void,
@@ -164,6 +166,50 @@ export class CodexItems {
 
   get(id: string): TurnItem | undefined {
     return this.items.get(id);
+  }
+
+  /** The commands that Codex has not reported the end of. */
+  runningCommands(): string[] {
+    return [...this.items.keys()].filter((id) => this.isRunning(id));
+  }
+
+  isRunning(id: string): boolean {
+    const item = this.items.get(id);
+    return item?.type === "command" && (item.status === "running" || item.status === "pending");
+  }
+
+  commandOf(id: string): string {
+    const item = this.items.get(id);
+    return item?.type === "command" ? item.command : UNNAMED_COMMAND;
+  }
+
+  /** While this holds, a command that fails was stopped: Codex reports both in the same way. */
+  expectStop(isExpected: boolean): void {
+    this.stopExpected = isExpected;
+  }
+
+  /** The command ended with the session that ran it. */
+  interrupt(id: string): void {
+    const item = this.items.get(id);
+    if (item !== undefined) this.put({ ...item, status: "interrupted" });
+  }
+
+  /** Resolves when none of these commands runs any more, or when the time is up. */
+  async untilEnded(ids: readonly string[], timeoutMs: number): Promise<void> {
+    if (!ids.some((id) => this.isRunning(id))) return;
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.watchers.delete(look);
+        resolve();
+      };
+      const look = (): void => {
+        if (!ids.some((id) => this.isRunning(id))) done();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      timer.unref();
+      this.watchers.add(look);
+    });
   }
 
   update(method: string, params: Record<string, unknown>): boolean {
@@ -190,7 +236,11 @@ export class CodexItems {
           this.cwd,
         );
         if (item === undefined) return false;
-        this.put(item);
+        this.put(
+          this.stopExpected && item.type === "command" && item.status === "failed"
+            ? { ...item, status: "interrupted", exitCode: undefined }
+            : item,
+        );
         return true;
       }
       case "item/agentMessage/delta":
@@ -246,9 +296,14 @@ export class CodexItems {
     this.put({ id: this.newId(), type: "notice", status: "completed", level: "warning", text });
   }
 
-  settle(status: "completed" | "failed" | "interrupted"): void {
+  /** Ends what is still open, apart from the commands that go on in the background. */
+  settle(
+    status: "completed" | "failed" | "interrupted",
+    background: ReadonlySet<string> = new Set(),
+  ): void {
     for (const item of this.items.values()) {
       if (item.status !== "running" && item.status !== "pending") continue;
+      if (background.has(item.id)) continue;
       this.put(
         item.type === "assistant_message" || item.type === "reasoning"
           ? { ...item, status, streaming: false }
@@ -260,6 +315,7 @@ export class CodexItems {
   private put(item: TurnItem): void {
     this.items.set(item.id, item);
     this.emit({ type: "item.updated", item });
+    for (const look of [...this.watchers]) look();
   }
 
   private textDelta(params: unknown, type: TextItem["type"]): boolean {
@@ -275,16 +331,27 @@ export class CodexItems {
     return true;
   }
 
+  /** Takes in what a command wrote without showing it yet. */
+  keepOutput(params: unknown): void {
+    const { data } = deltaFrame.safeParse(params);
+    if (data !== undefined) this.addOutput(data.itemId, data.delta);
+  }
+
+  private addOutput(id: string, delta: string): CommandOutput {
+    const previous = this.output.get(id);
+    const length = (previous?.length ?? 0) + delta.length;
+    const output = { tail: extendedEnd(previous?.tail ?? "", delta), length };
+    this.output.set(id, output);
+    return output;
+  }
+
   private outputDelta(params: unknown, isCommand: boolean): boolean {
     const { data } = deltaFrame.safeParse(params);
     if (data === undefined) return false;
     const { itemId: id, delta } = data;
     this.emit({ type: "output.delta", itemId: id, text: delta });
     if (!isCommand) return true;
-    const previous = this.output.get(id);
-    const length = (previous?.length ?? 0) + delta.length;
-    const tail = extendedEnd(previous?.tail ?? "", delta);
-    this.output.set(id, { tail, length });
+    const { tail, length } = this.addOutput(id, delta);
     const item = this.items.get(id);
     if (item?.type === "command") {
       this.put({ ...item, outputPreview: tail, outputTruncated: length > PREVIEW_MAX });

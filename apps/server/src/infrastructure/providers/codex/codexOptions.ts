@@ -69,7 +69,7 @@ export function codexCapabilities(
     supportsImages: true,
     ...(lean ? {} : { lightThreads: "leavesProjectOut" as const }),
     streamsCommandOutput: true,
-    hasBackgroundWork: false,
+    hasBackgroundWork: true,
     reportsQuota: true,
   };
 }

@@ -1,4 +1,4 @@
-import type { RequestState } from "@chorus/core";
+import type { RequestState, RuntimeRequest } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { stripAnsi, visibleWidth } from "@/ui/ansi.js";
@@ -23,6 +23,8 @@ function options(overrides: Partial<DockOptions> = {}): DockOptions {
     ...overrides,
   };
 }
+
+type Approval = Extract<RuntimeRequest, { kind: "approval" }>;
 
 const approval: RequestState = {
   threadId: "t",
@@ -86,6 +88,81 @@ describe("approval dock", () => {
     expect(text).toContain("esc deny");
     // Every row starts with the left bar that marks the permission block.
     for (const line of lines) expect(stripAnsi(line).startsWith("▌")).toBe(true);
+  });
+
+  it("starts a rewrite with what is written, not with all that goes away", () => {
+    const old = Array.from({ length: 40 }, (_, index) => `-old ${index}`);
+    const diff = ["@@ -1,40 +1,1 @@ Replaces the file", ...old, "+run: evil"].join("\n");
+    const request: Approval = { ...(approval.request as Approval), subject: "file_change", diff };
+    const text = renderApprovalDock({ ...approval, request }, options())
+      .map((line) => stripAnsi(line))
+      .join("\n");
+    expect(text).toContain("Replaces the file");
+    expect(text).toContain("37 more removed lines");
+    expect(text).toContain("+run: evil");
+  });
+
+  const covers =
+    "Always allow commands that start with `npm run deploy:production`, in every project";
+  const lasting: RequestState = {
+    ...approval,
+    request: {
+      ...(approval.request as Approval),
+      options: [
+        { id: "o1", label: "Allow once", kind: "allow_once" },
+        { id: "o2", label: covers, kind: "allow_always" },
+        { id: "o3", label: "Cancel", kind: "reject_once" },
+      ],
+    },
+  };
+  const wordsOf = (lines: string[]) =>
+    lines
+      .map((line) => stripAnsi(line).replace("▌", ""))
+      .join(" ")
+      .replace(/\s+/g, " ");
+
+  it("shows every word of what a lasting approval covers", () => {
+    const lines = renderApprovalDock(lasting, options({ width: 60 }));
+    for (const line of lines) expect(visibleWidth(line)).toBe(60);
+    expect(wordsOf(lines)).toContain(`a ${covers} n Cancel ←→ choose`);
+  });
+
+  it("keeps every choice on a short screen and drops rows of the detail instead", () => {
+    const long = { ...(lasting.request as Approval), detail: "echo one two three\n".repeat(9) };
+    const lines = renderApprovalDock(
+      { ...lasting, request: long },
+      options({ width: 60, maxRows: 9 }),
+    );
+    expect(lines).toHaveLength(9);
+    expect(wordsOf(lines)).toContain("Run the test suite");
+    expect(wordsOf(lines)).toContain(`y Allow once a ${covers} n Cancel ←→ choose`);
+  });
+
+  it("shows where a command runs and why, and starts on the answer that is safe", () => {
+    const outside = {
+      ...(approval.request as Approval),
+      cwd: "C:\\owners-other-folder",
+      reason: "Clean\u001b[31m up?",
+      leavesSandbox: true,
+    };
+    const words = wordsOf(
+      renderApprovalDock({ ...approval, request: outside }, options({ folder: "C:\\work" })),
+    );
+    expect(words).toContain("Runs in C:\\owners-other-folder, outside this project");
+    expect(words).toContain("Asks to run outside the sandbox");
+    expect(words).toContain("Reason given: Clean up?");
+    expect(words).toMatch(/n Reject +Allow once +Always allow/);
+    expect(words).not.toMatch(/\by +Allow|\ba +Always/);
+  });
+
+  it("names a folder of the project without a warning", () => {
+    const inside = { ...(approval.request as Approval), cwd: "C:\\work\\apps" };
+    const words = wordsOf(
+      renderApprovalDock({ ...approval, request: inside }, options({ folder: "C:\\work" })),
+    );
+    expect(words).toContain("Runs in C:\\work\\apps ");
+    expect(words).not.toContain("outside");
+    expect(words).toContain("y Allow once");
   });
 
   it("shows a proposed diff under the detail", () => {

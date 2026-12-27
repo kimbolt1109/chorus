@@ -8,7 +8,12 @@ import { band, keyHints, splitRow } from "@/ui/rows.js";
 import type { Theme } from "@/ui/theme.js";
 
 import { activeToast, openRequest, threadBusy, type AppState, type Modal } from "@/app/state.js";
-import { chooseDefaultProvider, choosePermissionMode, firstModelFor } from "@/app/launch.js";
+import {
+  chooseDefaultProvider,
+  choosePermissionMode,
+  firstModelFor,
+  threadFolder,
+} from "@/app/launch.js";
 import { renderComposer } from "./composer.js";
 import { renderDock } from "./dock.js";
 import { floatOverlay, renderModal } from "./overlays.js";
@@ -384,8 +389,8 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     return finish(withMenu(rows, boxTop), caretAt(boxTop));
   }
 
-  const project = state.shell.projects.find((candidate) => candidate.id === thread.projectId);
-  const cwd = thread.worktree?.path ?? project?.path;
+  const folder = threadFolder(state.shell.projects, thread);
+  const cwd = folder ?? undefined;
   const transcriptOptions: TranscriptOptions = {
     theme,
     now: options.now,
@@ -398,7 +403,7 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     ...options.transcript,
     width: contentWidth,
   };
-  const dock =
+  const card =
     request === null
       ? []
       : renderDock(request, {
@@ -412,10 +417,9 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
           optionIndex: state.dockIndex,
           draft: state.draft.text,
           now: options.now,
+          folder,
+          maxRows: Math.max(3, bodyRows - box.length - 2),
         });
-  // The choices are at the foot of the card, so a short screen drops rows from its middle.
-  const dockRoom = Math.max(3, bodyRows - box.length - 2);
-  const card = dock.length > dockRoom ? [...dock.slice(0, dockRoom - 2), ...dock.slice(-2)] : dock;
 
   const viewHeight = Math.max(0, bodyRows - card.length - box.length - (card.length > 0 ? 2 : 1));
   const empty = state.thread.runs.length === 0 && state.thread.items.length === 0;

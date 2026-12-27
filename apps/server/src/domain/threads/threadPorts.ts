@@ -141,7 +141,10 @@ export interface ThreadServicePort {
    */
   steerTeamTurn(threadId: string, input: TurnInput): Promise<boolean>;
   closeThreadSession(threadId: string): Promise<void>;
-  /** Puts a quiet thread's session to rest when it can safely resume later; says whether it did. */
+  /**
+   * Puts the session of a team's thread to rest when it can safely resume later; says whether it
+   * did. A dev server or another program it left running ends with it.
+   */
   restThreadSession(threadId: string): Promise<boolean>;
   /**
    * Rests quiet sessions, the longest quiet first, until `isEnough` or none is left. It is asked

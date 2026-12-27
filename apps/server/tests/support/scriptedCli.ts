@@ -29,7 +29,8 @@ export const SCRIPTED_CLI_CAPABILITIES: ProviderCapabilities = {
 export class ScriptedCli {
   readonly events = new AsyncQueue<AdapterEvent>();
   readonly sent: string[] = [];
-  interrupts = 0;
+  /** What each Stop was meant for: only a turn, or also the work in the background. */
+  readonly stops: Array<"turn" | "everything"> = [];
   closes = 0;
   opens = 0;
   private busy = false;
@@ -54,8 +55,8 @@ export class ScriptedCli {
         this.emit({ type: "turn.started" });
       },
       steer: async () => undefined,
-      interrupt: async () => {
-        this.interrupts += 1;
+      interrupt: async (options) => {
+        this.stops.push(options?.turnOnly === true ? "turn" : "everything");
         this.emit({ type: "turn.terminal", status: "interrupted", sessionReusable: true });
       },
       respond: async () => undefined,

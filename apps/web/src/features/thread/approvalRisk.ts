@@ -1,5 +1,6 @@
-import type { RuntimeRequest } from "@chorus/core";
+import { isUnder, pathFrom, runsOutside, type RuntimeRequest } from "@chorus/core";
 
+import { FOLDER_BEFORE, folderGoneTo, namedFolders } from "./commandFolders";
 import {
   isPlainCommand,
   isPlainInCmd,
@@ -9,7 +10,6 @@ import {
   type Segment,
 } from "./commandLine";
 import { isReadOnlyProgram } from "./readOnlyPrograms";
-import { relativeToRoot } from "./workspacePaths";
 
 /**
  * How much an approval can hurt, so the card can match its friction to the risk (mixed-initiative
@@ -77,15 +77,39 @@ const REASON = {
   deleteOutside: "Deletes files outside this project",
   writeOutside: "Writes outside this project",
   fileOutside: "Changes files outside this project",
+  runsOutside: "Runs outside this project",
+  goesBack: "Goes back to a folder that is not named here",
+  leavesSandbox: "Asks to run outside the sandbox",
 } as const;
 
+/** Where a command stands: the project, the folder it runs in, and the shell that reads it. */
+interface Place {
+  root: string | null;
+  folder: string;
+  shell: Approval["shell"];
+}
+
 export function approvalRisk(request: Approval, workspaceRoot: string | null): ApprovalRisk {
+  const reasons: string[] = [];
+  if (request.leavesSandbox === true) reasons.push(REASON.leavesSandbox);
+  if (runsOutside(request, workspaceRoot)) reasons.push(REASON.runsOutside);
+  const content = contentRisk(request, workspaceRoot);
+  if (reasons.length === 0) return content;
+  return { level: "risky", reasons: [...new Set([...reasons, ...content.reasons])] };
+}
+
+function contentRisk(request: Approval, workspaceRoot: string | null): ApprovalRisk {
+  const place: Place = {
+    root: workspaceRoot,
+    folder: request.cwd ?? workspaceRoot ?? "",
+    shell: request.shell,
+  };
   if (request.subject === "file_change") {
     const paths = request.detail
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
-    return paths.some((path) => isOutside(path, workspaceRoot))
+    return paths.some((path) => isOutside(path, place))
       ? { level: "risky", reasons: [REASON.fileOutside] }
       : { level: "change", reasons: [] };
   }
@@ -93,26 +117,69 @@ export function approvalRisk(request: Approval, workspaceRoot: string | null): A
     return { level: "change", reasons: [] };
   }
 
-  const segments = splitCommand(request.detail);
+  const reasons = commandReasons(request.detail, place);
+  if (reasons.length > 0) return { level: "risky", reasons };
+  return { level: isReadOnlyLine(request, workspaceRoot) ? "read" : "change", reasons: [] };
+}
+
+function commandReasons(command: string, start: Place): string[] {
+  const segments = splitCommand(command);
   const reasons = new Set<string>();
+  const foldersBefore: string[] = [];
+  const foldersAround: string[] = [];
+  let place = start;
   segments.forEach((segment, index) => {
-    const { program, args } = programOf(segment.tokens);
-    const writes = redirectTargets(segment.tokens);
-    if (writes.some((target) => isOutside(target, workspaceRoot))) reasons.add(REASON.writeOutside);
+    for (const bracket of segment.brackets ?? "") {
+      const folder = bracket === "(" ? undefined : foldersAround.pop();
+      if (bracket === "(") foldersAround.push(place.folder);
+      // Except in PowerShell, brackets are a shell of their own, and its `cd` ends with it.
+      else if (folder !== undefined && place.shell !== "powershell") place = { ...place, folder };
+    }
+    const { program, args, at } = commandIn(segment.tokens, place, reasons);
+    const writes = redirectTargets(segment.tokens, place.shell);
+    if (writes.some((target) => isOutside(target, place))) reasons.add(REASON.writeOutside);
     if (segment.piped && SHELLS.has(program)) {
       const earlier = segments.slice(0, index).map((entry) => programOf(entry.tokens).program);
       if (earlier.some((name) => DOWNLOADERS.has(name))) reasons.add(REASON.downloadRun);
     }
-    for (const reason of programReasons(program, args, workspaceRoot)) reasons.add(reason);
+    for (const reason of programReasons(program, args, at)) reasons.add(reason);
     const script = shellScript(program, args);
     if (script !== "") {
-      const inner = approvalRisk({ ...request, detail: script }, workspaceRoot);
-      for (const reason of inner.reasons) reasons.add(reason);
+      const shell = POSIX_SHELLS.has(program) ? "posix" : "powershell";
+      for (const reason of commandReasons(script, { ...at, shell })) reasons.add(reason);
+    }
+    const next = folderGoneTo(program, args);
+    if (next === FOLDER_BEFORE) {
+      const folder = foldersBefore.pop();
+      if (folder === undefined) reasons.add(REASON.goesBack);
+      else place = { ...place, folder };
+    } else if (next !== undefined) {
+      foldersBefore.push(place.folder);
+      place = inFolder(next, place, reasons);
     }
   });
+  return [...reasons];
+}
 
-  if (reasons.size > 0) return { level: "risky", reasons: [...reasons] };
-  return { level: isReadOnlyLine(request, workspaceRoot) ? "read" : "change", reasons: [] };
+/** The program that a command runs, also behind `env`, and the place that its options name. */
+function commandIn(
+  tokens: string[],
+  place: Place,
+  reasons: Set<string>,
+): { program: string; args: string[]; at: Place } {
+  const { program, args } = programOf(tokens);
+  const { folders, rest } = namedFolders(program, args);
+  const at = folders.reduce((from, folder) => inFolder(folder, from, reasons), place);
+  return program === "env" && rest.length > 0
+    ? commandIn(rest, at, reasons)
+    : { program, args: rest, at };
+}
+
+/** The place after going to a folder, which is a reason of its own when it lies outside. */
+function inFolder(folder: string, place: Place, reasons: Set<string>): Place {
+  if (isOutside(folder, place)) reasons.add(REASON.runsOutside);
+  const isHome = HOME_FOLDER.test(folder);
+  return { ...place, folder: isHome ? folder : pathFrom(place.folder, folder) };
 }
 
 function isReadOnlyLine({ detail, shell }: Approval, root: string | null): boolean {
@@ -120,7 +187,8 @@ function isReadOnlyLine({ detail, shell }: Approval, root: string | null): boole
     const { program, args, isKnown } = programOf(tokens);
     return (
       isKnown &&
-      redirectTargets(tokens).length === 0 &&
+      // A shell without a name can be a POSIX one.
+      redirectTargets(tokens, shell ?? "posix").length === 0 &&
       isReadOnlyProgram(program, startsWithGlob ? [...args, ANY_FILE_NAME] : args, root, shell)
     );
   };
@@ -146,12 +214,12 @@ function shellScript(program: string, args: string[]): string {
   return "";
 }
 
-function programReasons(program: string, args: string[], root: string | null): string[] {
+function programReasons(program: string, args: string[], place: Place): string[] {
   const lower = args.map((arg) => arg.toLowerCase());
   const has = (...words: string[]) => words.some((word) => lower.includes(word));
   const sub = lower.find((arg) => !arg.startsWith("-"));
   switch (program) {
-    case "git":
+    case "git": {
       if (sub === "push") return [REASON.push];
       if (sub === "reset" && has("--hard")) return [REASON.discard];
       if (sub === "clean" && lower.some((arg) => /^-\w*f/.test(arg) || arg === "--force")) {
@@ -161,6 +229,7 @@ function programReasons(program: string, args: string[], root: string | null): s
       if ((sub === "checkout" || sub === "restore") && has(".")) return [REASON.discard];
       if (sub === "stash" && has("drop", "clear")) return [REASON.discard];
       return [];
+    }
     case "npm":
     case "pnpm":
     case "yarn":
@@ -238,19 +307,19 @@ function programReasons(program: string, args: string[], root: string | null): s
         target === "*" ||
         target === "/*" ||
         VARIABLE_FOLDER.test(target) ||
-        isOutside(target, root),
+        isOutside(target, place),
     );
     if (outside) return [REASON.deleteOutside];
     return targets.some((target) => /(^|[\\/])\.git[\\/]?$/.test(target)) ? [REASON.discard] : [];
   }
   if (WRITERS.has(program)) {
-    return args.some((arg) => !arg.startsWith("-") && isOutside(arg, root))
+    return args.some((arg) => !arg.startsWith("-") && isOutside(arg, place))
       ? [REASON.writeOutside]
       : [];
   }
   if (MOVERS.has(program)) {
     const destination = args.filter((arg) => !arg.startsWith("-")).at(-1);
-    return destination !== undefined && isOutside(destination, root) ? [REASON.writeOutside] : [];
+    return destination !== undefined && isOutside(destination, place) ? [REASON.writeOutside] : [];
   }
   return [];
 }
@@ -297,9 +366,11 @@ function isKnownProgram(raw: string): boolean {
   return POSIX_SYSTEM_PROGRAM.test(raw) || SYSTEM_PROGRAM.test(path);
 }
 
-function isOutside(path: string, root: string | null): boolean {
+function isOutside(path: string, { root, folder, shell }: Place): boolean {
   if (HOME_FOLDER.test(path)) return true;
   if (root === null) return false;
-  const absolute = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("/") || path.startsWith("\\\\");
-  return absolute && relativeToRoot(path, root) === path;
+  // Git Bash calls the drive C: `/c`. A shell without a name can be it.
+  const mayBeGitBash = shell !== "powershell" && /^[A-Za-z]:/.test(root);
+  const native = mayBeGitBash ? path.replace(/^\/([A-Za-z])(?=\/|$)/, "$1:") : path;
+  return !isUnder(pathFrom(folder, native), root);
 }

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { ValidationError, type RequestOption } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
@@ -38,6 +39,25 @@ describe("offeredOptions", () => {
       { id: "deny", label: "Deny", kind: "reject_once" },
     ]);
   });
+
+  const always = { optionId: "always", name: "Always allow", kind: "allow_always" };
+
+  it("leaves out what outlasts a session whose folder is thrown away", () => {
+    const options = offeredOptions(params({}, [ALLOW, always, DENY]), { sessionGrantsOnly: true });
+    expect(options.map(({ id }) => id)).toEqual(["allow", "deny"]);
+  });
+
+  it("uses the flavor's words for a lasting grant, and the agent's own without them", () => {
+    const label = (nameLastingGrant?: (toolCall: { kind?: string }) => string) =>
+      offeredOptions(params({ kind: "edit" }, [ALLOW, always]), { nameLastingGrant }).map(
+        (option) => option.label,
+      );
+    expect(label(({ kind }) => `Always allow ${kind} here`)).toEqual([
+      "Allow",
+      "Always allow edit here",
+    ]);
+    expect(label()).toEqual(["Allow", "Always allow"]);
+  });
 });
 
 describe("isInteractionRequest", () => {
@@ -75,6 +95,19 @@ describe("buildApproval", () => {
     });
     expect(approval.options.map((option) => option.id)).toEqual(["allow", "deny"]);
     expect(approval.diff).toBeUndefined();
+  });
+
+  it("says where a command runs when that is not the session's folder", () => {
+    const session = resolve("/work/ledger");
+    const cwdFor = (rawInput: object) => {
+      const p = params({ kind: "execute", rawInput: { command: "npm test", ...rawInput } });
+      const ids = { ...IDS, sessionCwd: session };
+      return buildApproval(p, offeredOptions(p), genericToolFacts(p.toolCall), ids).cwd;
+    };
+    expect(cwdFor({ cwd: resolve("/other") })).toBe(resolve("/other"));
+    expect(cwdFor({ workdir: resolve("/other") })).toBe(resolve("/other"));
+    expect(cwdFor({ cwd: session })).toBeUndefined();
+    expect(cwdFor({})).toBeUndefined();
   });
 
   it("describes an edit with its files and a unified diff", () => {

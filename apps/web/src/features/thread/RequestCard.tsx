@@ -3,6 +3,8 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 
 import { Icon } from "@/ui/icons/Icon";
 
+import { ApprovalFacts } from "./ApprovalFacts";
+import { DiffPreview } from "./DiffPreview";
 import { approvalRisk, type ApprovalRiskLevel } from "./approvalRisk";
 import { approvalKeyHint, useApprovalKeys } from "./useApprovalKeys";
 import { useWorkspaceRoot } from "./useWorkspaceRoot";
@@ -224,6 +226,7 @@ export function RequestCard({
               ))}
             </ul>
           )}
+          <ApprovalFacts request={body} workspaceRoot={workspaceRoot} />
           {body.detail !== "" && !inlineDetail && (
             <pre className="snippet dock__detail">{body.detail}</pre>
           )}
@@ -370,19 +373,6 @@ function ResolvedRequest({ request }: { request: RequestState }) {
       <span className="resolved__verdict">{verdict}</span>
       <code className="resolved__what truncate">{detail}</code>
     </div>
-  );
-}
-
-/** The first changed region of a diff, so the card shows what the approval actually changes. */
-function DiffPreview({ diff }: { diff: string }) {
-  const lines = diff.split("\n");
-  const shown = lines.slice(0, 12);
-  const hidden = lines.length - shown.length;
-  return (
-    <pre className="snippet dock__diff" aria-label="Proposed changes">
-      {shown.join("\n")}
-      {hidden > 0 && `\n… ${hidden} more lines`}
-    </pre>
   );
 }
 
