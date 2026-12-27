@@ -19,6 +19,7 @@ import { ToastProvider } from "@/ui/overlays/ToastProvider";
 
 import { Composer } from "./Composer";
 import { addComposerReference } from "./composerDraftBus";
+import { updateDraftFiles } from "./threadDrafts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -327,6 +328,63 @@ describe("review comments", () => {
     await act(async () => rig.respondLast({ runId: "run-2" }));
     expect(chip(40)).toBeNull();
   });
+
+  const scheduled = (rig: ReturnType<typeof mount>) => {
+    const { params } = rig.requests("timers.create").at(-1)!;
+    return (params as { message: string }).message;
+  };
+
+  it("go along with Send later, and only those leave the box", async () => {
+    const rig = mount(thread);
+    act(() => addComposerReference(thread.id, comment(12)));
+    await type("Fix the review comments");
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    expect(screen.getByText('"Fix the review comments"')).toBeTruthy();
+    expect(screen.getByText("Goes with 1 review comment.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    act(() => addComposerReference(thread.id, comment(40)));
+
+    expect(scheduled(rig)).toBe(
+      "> Review comment on `src/pay.ts:12`:\n>\n> Rounds the wrong way\n\nFix the review comments",
+    );
+    await act(async () => rig.respondLast(makeTimer({ id: "later" })));
+    expect(message().value).toBe("");
+    expect(chip(12)).toBeNull();
+    expect(chip(40)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Remove reference src/pay.ts:40" }));
+  });
+
+  it("can be sent later without any words", async () => {
+    const rig = mount(thread);
+    act(() => addComposerReference(thread.id, comment(12)));
+    await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+    await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+    expect(scheduled(rig)).toContain("Rounds the wrong way");
+    await act(async () => rig.respondLast(makeTimer({ id: "later" })));
+    expect(chip(12)).toBeNull();
+  });
+});
+
+it("says that attached files are not sent later, and keeps them", async () => {
+  const attachment = {
+    id: "att-later",
+    kind: "file" as const,
+    name: "notes.txt",
+    mime: "text/plain",
+    path: "/tmp/att-later",
+    bytes: 5,
+  };
+  updateDraftFiles(idleThread().id, () => ({ attachments: [{ attachment }], uploading: 0 }));
+  const rig = mount();
+  await type("Read the notes");
+  await userEvent.click(screen.getByRole("button", { name: "Send later" }));
+  expect(
+    screen.getByText("Attached files are not sent later. They stay in the message box."),
+  ).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Schedule" }));
+  await act(async () => rig.respondLast(makeTimer({ id: "later" })));
+  expect(screen.getByText("notes.txt")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
 });
 
 describe("the light switch", () => {

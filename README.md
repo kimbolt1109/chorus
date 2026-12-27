@@ -261,7 +261,8 @@ See [the guide](docs/guides/compare-team-with-one-agent.md).
 **Timers** sends a message later: to a Uriel thread or team run, a Uriel terminal, an Orca terminal,
 or another Windows console you pick. A timer fires at a time, after a delay, or when a
 subscription limit resets. **Needs a look** lists timers where a target failed, with **Retry**, and
-**History** keeps the rest. In a thread, **Send later** next to the composer schedules the draft.
+**History** keeps the rest. In a thread, **Send later** next to the composer schedules the draft
+with its review comments; attached files stay in the message box.
 The `/widget` page is the orb: a small view of the next timer and of what needs you. See
 [ADR 025](docs/adr/025-timers-and-orb.md).
 

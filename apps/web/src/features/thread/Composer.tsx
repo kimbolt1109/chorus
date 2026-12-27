@@ -70,6 +70,7 @@ import {
   updateDraftFiles,
   useDraftText,
   writeDraftText,
+  type DraftFiles,
 } from "./threadDrafts";
 import { Voice } from "./Voice";
 import "./Composer.css";
@@ -84,6 +85,17 @@ interface Notice {
   text: string;
   /** It is about the next message, so it goes when that one is sent. */
   untilSent?: boolean;
+}
+
+function sendLaterRemarks(comments: number, { attachments, uploading }: DraftFiles): string[] {
+  const remarks: string[] = [];
+  if (comments > 0) {
+    remarks.push(`Goes with ${comments} review ${comments === 1 ? "comment" : "comments"}.`);
+  }
+  if (attachments.length > 0 || uploading > 0) {
+    remarks.push("Attached files are not sent later. They stay in the message box.");
+  }
+  return remarks;
 }
 
 export function Composer({
@@ -702,11 +714,16 @@ export function Composer({
           />
           <SendLaterButton
             threadId={thread.id}
-            text={text}
-            disabled={sending || text.trim() === ""}
+            text={formatReferencesForMessage(references, text)}
+            preview={text}
+            remarks={sendLaterRemarks(references.length, draftFiles)}
+            disabled={sending || (text.trim() === "" && references.length === 0)}
             returnFocus={() => innerRef.current?.focus()}
-            // The `text` of the render in which Schedule was pressed, so what was scheduled.
-            onScheduled={() => removeFromDraft(thread.id, text)}
+            // Both are of the render in which Schedule was pressed, so what was scheduled.
+            onScheduled={() => {
+              removeFromDraft(thread.id, text);
+              removeSentReferences(thread.id, references);
+            }}
           />
 
           <div className="composer__end">

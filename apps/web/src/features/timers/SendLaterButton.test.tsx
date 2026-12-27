@@ -99,6 +99,19 @@ describe("SendLaterButton", () => {
     expect(create()).toBeUndefined();
   });
 
+  it("says why a message cannot be scheduled, and shows the owner's own part of it", async () => {
+    const { user } = await mount({
+      text: "x".repeat(20_001),
+      preview: "Fix the comments",
+      remarks: ["Goes with 9 review comments."],
+    });
+    await user.click(screen.getByRole("button", { name: "Send later" }));
+    expect(screen.getByText('"Fix the comments"')).toBeTruthy();
+    expect(screen.getByText("Goes with 9 review comments.")).toBeTruthy();
+    expect(screen.getByText("The message is too long.")).toBeTruthy();
+    expect(screen.queryByText(/^Sends/)).toBeNull();
+  });
+
   it("shows the server's reason and stays open when scheduling fails", async () => {
     const { user, create, socket, onScheduled } = await mount();
     await user.click(screen.getByRole("button", { name: "Send later" }));
