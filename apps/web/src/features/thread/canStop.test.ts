@@ -23,7 +23,16 @@ it("offers Stop in an idle chat too while agents of it go on", () => {
   expect(canStop(undefined, true)).toBe(false);
 });
 
-it("takes an agent for one at work until its item ends", () => {
+it("takes the server's word for whether agents are at work", () => {
+  const running: ThreadItem = {
+    runId: "run-1",
+    item: { id: "a", type: "subagent", status: "running", name: "Explore", description: "" },
+  };
+  expect(hasAgentsAtWork({ agentsAtWork: 1 }, [])).toBe(true);
+  expect(hasAgentsAtWork({ agentsAtWork: 0 }, [running])).toBe(false);
+});
+
+it("takes an agent for one at work until its item ends when the server does not say", () => {
   const agent = (status: TurnItem["status"]): ThreadItem => ({
     runId: "run-1",
     item: { id: "a", type: "subagent", status, name: "Explore", description: "read the parser" },
@@ -38,7 +47,7 @@ it("takes an agent for one at work until its item ends", () => {
       outputTruncated: false,
     },
   };
-  expect(hasAgentsAtWork([command, agent("completed"), agent("running")])).toBe(true);
-  expect(hasAgentsAtWork([command, agent("completed"), agent("interrupted")])).toBe(false);
-  expect(hasAgentsAtWork(undefined)).toBe(false);
+  expect(hasAgentsAtWork({}, [command, agent("completed"), agent("running")])).toBe(true);
+  expect(hasAgentsAtWork({}, [command, agent("completed"), agent("interrupted")])).toBe(false);
+  expect(hasAgentsAtWork(null, undefined)).toBe(false);
 });

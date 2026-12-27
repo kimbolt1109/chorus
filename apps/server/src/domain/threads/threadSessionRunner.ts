@@ -57,6 +57,7 @@ import {
   noteProviderSession,
   persistFlushedItem,
   settleActiveTurn,
+  showAgentsAtWork,
   type ActiveTurn,
   type TurnEventContext,
 } from "./threadTurnEvents.js";
@@ -774,7 +775,10 @@ export class ThreadSessionRunner {
       }
       if (!runtime.deleted) {
         this.tidy(runtime, () => {
-          endAgentWork(this.eventContext(runtime, sessionProfileId), new Set(itemRuns.values()));
+          const ctx = this.eventContext(runtime, sessionProfileId);
+          // None, unless the session that took this one's place has reported some by now.
+          showAgentsAtWork(ctx, runtime.backgroundAgents);
+          endAgentWork(ctx, new Set(itemRuns.values()));
         });
       }
       if (unfinished.length > 0) {

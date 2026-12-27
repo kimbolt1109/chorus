@@ -158,7 +158,9 @@ export function recoverThreadsOnStartup(
   for (const thread of store.listThreads({ includeArchived: true })) {
     const runs = unfinished.get(thread.id) ?? [];
     const openRequests = store.listRequests(thread.id, { status: "open" });
-    const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
+    const hadAgents = (thread.agentsAtWork ?? 0) > 0;
+    const threadNeedsRecovery =
+      isActiveThreadStatus(thread.status) || thread.queuedCount > 0 || hadAgents;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;
 
     const now = clock();
@@ -187,6 +189,7 @@ export function recoverThreadsOnStartup(
         ...latest,
         status: wasActive ? "stopped" : latest.status,
         queuedCount: 0,
+        ...(hadAgents ? { agentsAtWork: 0 } : {}),
         lastError: wasActive ? SERVER_RESTART_FAILURE : latest.lastError,
         updatedAt: now,
       };

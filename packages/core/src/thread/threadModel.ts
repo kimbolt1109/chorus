@@ -111,6 +111,11 @@ export const ThreadSchema = z.object({
    * a provider that has `lightThreads`, and never for a team's threads, which follow the team's rule.
    */
   light: z.boolean().optional(),
+  /**
+   * Agents at work in the background, as the CLI counts them; they can go on after their turn. A
+   * server that never heard of any, or an older one, leaves this out.
+   */
+  agentsAtWork: z.number().int().nonnegative().optional(),
   /** Messages waiting for the running turn to finish. */
   queuedCount: z.number().int().nonnegative(),
   /** Latest context usage reported by the CLI. */

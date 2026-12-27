@@ -245,6 +245,23 @@ describe("a chat whose turn has ended while its agents go on", () => {
     expect(await sayAnew()).toEqual([]);
   });
 
+  it("shows clients how many there are, until they are done, stopped or cut off", async () => {
+    const { rig, cli, threadId, endAgents } = await setUp(["read the parser", "write tests"], 1);
+    const shown = () => rig.store.getThread(threadId)?.agentsAtWork;
+    expect(shown()).toBe(2);
+    await endAgents();
+    expect(shown()).toBe(0);
+
+    cli.emit({ type: "background.updated", pendingCount: 1 });
+    await rig.waitFor(() => shown() === 1, WAIT_MS);
+    await rig.threads.closeThreadSession(threadId);
+    expect(shown()).toBe(0);
+
+    rig.store.transaction((tx) => tx.putThread({ ...tx.getThread(threadId)!, agentsAtWork: 1 }));
+    rig.threads.recoverOnStartup();
+    expect(rig.store.getThread(threadId)).toMatchObject({ agentsAtWork: 0, status: "idle" });
+  });
+
   it("says to stop the turn while one runs", async () => {
     const { rig, cli, threadId, update } = await setUp(["read the parser"]);
     await rig.threads.send({ threadId, text: "more", attachments: [], delivery: "queue" });

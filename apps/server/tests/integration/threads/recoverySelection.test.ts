@@ -46,7 +46,9 @@ function recoverByReadingEveryRun(store: Store, work: UnitOfWork, clock: () => s
   for (const thread of threads) {
     const runs = listAllRunsAscending(store, thread.id).filter((run) => active.has(run.status));
     const openRequests = store.listRequests(thread.id, { status: "open" });
-    const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
+    const hadAgents = (thread.agentsAtWork ?? 0) > 0;
+    const threadNeedsRecovery =
+      isActiveThreadStatus(thread.status) || thread.queuedCount > 0 || hadAgents;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;
 
     const now = clock();
@@ -77,6 +79,7 @@ function recoverByReadingEveryRun(store: Store, work: UnitOfWork, clock: () => s
         ...latest,
         status: wasActive ? "stopped" : latest.status,
         queuedCount: 0,
+        ...(hadAgents ? { agentsAtWork: 0 } : {}),
         lastError: wasActive ? failure : latest.lastError,
         updatedAt: now,
       };
@@ -109,6 +112,7 @@ function seedRandomly(tx: StoreWriter, seed: number): void {
         status: pick(THREAD_STATUSES),
         archived: below(4) === 0,
         queuedCount: below(3) === 0 ? 1 + below(3) : 0,
+        ...(below(3) === 0 ? { agentsAtWork: below(3) } : {}),
         updatedAt: `2026-12-06T10:00:0${below(10)}.000Z`,
       }),
     );

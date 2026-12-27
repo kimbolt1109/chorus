@@ -158,6 +158,7 @@ export function applyAdapterEvent(
         threadId: ctx.threadId,
         pendingCount: event.pendingCount,
       });
+      showAgentsAtWork(ctx, event.agentCount ?? event.pendingCount);
       return null;
 
     case "alive":
@@ -202,6 +203,18 @@ export function applyAdapterEvent(
         sessionReusable: event.sessionReusable,
       };
   }
+}
+
+/** Tells clients how many agents go on, so that they can offer to stop them in an idle chat too. */
+export function showAgentsAtWork(
+  { unitOfWork, threadId }: Pick<TurnEventContext, "unitOfWork" | "threadId">,
+  count: number,
+): void {
+  unitOfWork.run((tx) => {
+    const thread = tx.getThread(threadId);
+    if (thread === null || (thread.agentsAtWork ?? 0) === count) return;
+    persistThreadUpdate(tx, { ...thread, agentsAtWork: count });
+  });
 }
 
 export function persistFlushedItem(

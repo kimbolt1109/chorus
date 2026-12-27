@@ -1,4 +1,4 @@
-import type { ThreadItem, ThreadStatus } from "@chorus/core";
+import type { Thread, ThreadItem, ThreadStatus } from "@chorus/core";
 
 /**
  * Whether there is something to stop. "waiting" counts without a running turn too: an agent in the
@@ -10,7 +10,14 @@ export function canStop(status: ThreadStatus | undefined, agentsAtWork = false):
   return agentsAtWork || status === "running" || status === "starting" || status === "waiting";
 }
 
-/** The items of agents that ended with their turn, or with their session, say so. */
-export function hasAgentsAtWork(items: readonly ThreadItem[] | undefined): boolean {
+/**
+ * The server counts what the CLI calls agent work, which includes what no item shows, such as a
+ * workflow. Where it does not say, the items do: an agent that ended is not running any more.
+ */
+export function hasAgentsAtWork(
+  thread: Pick<Thread, "agentsAtWork"> | null,
+  items: readonly ThreadItem[] | undefined,
+): boolean {
+  if (thread?.agentsAtWork !== undefined) return thread.agentsAtWork > 0;
   return items?.some(({ item }) => item.type === "subagent" && item.status === "running") ?? false;
 }

@@ -83,7 +83,7 @@ export function ThreadView({
   const project = shell?.projects.find((entry) => entry.id === thread?.projectId);
   const workspaceRoot = thread === null ? null : threadWorkspaceRoot(thread, project?.path ?? null);
   const busy = thread?.status === "running" || thread?.status === "starting";
-  const agentsAtWork = useMemo(() => hasAgentsAtWork(data?.items), [data?.items]);
+  const agentsAtWork = useMemo(() => hasAgentsAtWork(thread, data?.items), [thread, data?.items]);
   const stoppable = canStop(thread?.status, agentsAtWork);
 
   // Preserve scroll offset when older history runs are prepended.
