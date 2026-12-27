@@ -15,7 +15,7 @@ import {
   teamTask,
   usage,
 } from "../team/team.fixtures.js";
-import { GROUP, planInput } from "./experiment.fixtures.js";
+import { attemptRecord, GROUP, planInput, sideRecord } from "./experiment.fixtures.js";
 import { ExperimentPlanSchema, orderPairs } from "./experimentPlan.js";
 import {
   finishedOutcomes,
@@ -28,43 +28,12 @@ import {
   readRunLog,
   settleAttempt,
   teamModels,
-  type AttemptRecord,
-  type SideRecord,
 } from "./experimentRun.js";
 
 const PAIRS = orderPairs(ExperimentPlanSchema.parse(planInput(3, { passes: 2 })));
 
-const side = (overrides: Partial<SideRecord> = {}): SideRecord => ({
-  ended: "delivered",
-  detail: null,
-  outsideError: null,
-  quotaSpent: false,
-  solved: true,
-  followUp: false,
-  heldForOwner: [],
-  audit: [],
-  usage: {
-    freshInputTokens: 1,
-    cachedInputTokens: 0,
-    outputTokens: 0,
-    valueUsd: 0,
-    unpricedModels: [],
-  },
-  minutes: 1,
-  ...overrides,
-});
-
-const attempt = (index: number, overrides: Partial<AttemptRecord> = {}): AttemptRecord => ({
-  type: "attempt",
-  index,
-  taskId: PAIRS[index - 1]?.taskId ?? "?",
-  status: "finished",
-  team: side(),
-  one: side({ solved: false }),
-  startedAt: "2026-12-27T10:00:00.000Z",
-  endedAt: "2026-12-27T11:00:00.000Z",
-  ...overrides,
-});
+const side = sideRecord;
+const attempt = attemptRecord;
 
 const failure = (failureClass: Failure["class"]): Failure => ({
   class: failureClass,
@@ -81,6 +50,12 @@ describe("the next pair", () => {
   it("is the same pair again after a void", () => {
     const voided = attempt(2, { status: "void" });
     expect(nextPair(PAIRS, [attempt(1), voided, voided])).toEqual({ pair: PAIRS[1], voids: 2 });
+  });
+
+  it("is the same pair again after a stop, which is no void", () => {
+    const stopped = attempt(1, { status: "stopped", team: null });
+    expect(nextPair(PAIRS, [stopped])).toEqual({ pair: PAIRS[0], voids: 0 });
+    expect(finishedOutcomes([stopped])).toEqual([]);
   });
 
   it("is none after the last", () => {
@@ -248,6 +223,13 @@ describe("the log of a run", () => {
     const log = readRunLog(`${text.join("\n")}\n`);
     expect(log.attempts).toEqual([attempt(1)]);
     expect(log.interrupted).toBe(1);
+  });
+
+  it("counts a pair that was stopped between its sides as one that never ended", () => {
+    const start = { type: "started" as const, index: 1, at: "2026-12-27T10:00:00.000Z" };
+    const stopped = attempt(1, { status: "stopped", team: null });
+    const text = [start, stopped, start, attempt(1)].map((line) => JSON.stringify(line)).join("\n");
+    expect(readRunLog(`${text}\n`)).toEqual({ attempts: [stopped, attempt(1)], interrupted: 1 });
   });
 
   it("leaves out a last line that a crash cut off, and refuses a damaged one before it", () => {

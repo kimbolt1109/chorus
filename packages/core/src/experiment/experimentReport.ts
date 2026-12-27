@@ -32,8 +32,14 @@ export interface ExperimentReport {
   readonly plannedPairs: number;
   readonly counts: PairCounts;
   readonly cost: CostComparison;
-  /** `voided` is what spoiled pairs used; it is in neither side. */
-  readonly usage: PerSide<SideUsage> & { readonly voided: SideUsage };
+  /**
+   * `voided` is what spoiled pairs used, `stopped` what one side of a pair used before the run was
+   * stopped; neither is counted for a side.
+   */
+  readonly usage: PerSide<SideUsage> & {
+    readonly voided: SideUsage;
+    readonly stopped: SideUsage;
+  };
   /** Median per finished pair. */
   readonly minutes: PerSide<number | null>;
   readonly endings: PerSide<Partial<Record<SideRecord["ended"], number>>>;
@@ -66,6 +72,7 @@ export function buildReport(
   const decision = decidePairs(outcomes, rule);
   const finished = log.attempts.filter((attempt) => attempt.status === "finished");
   const spoiled = log.attempts.filter((attempt) => attempt.status === "void");
+  const stopped = log.attempts.filter((attempt) => attempt.status === "stopped");
   const recordsOf = (side: ExperimentSide, from = finished): SideRecord[] =>
     from.flatMap((attempt) => attempt[side] ?? []);
   const perSide = <T>(read: (records: SideRecord[], side: ExperimentSide) => T): PerSide<T> => ({
@@ -79,6 +86,8 @@ export function buildReport(
       ),
     );
   const usage = perSide((records) => sumUsage(records.map((record) => record.usage)));
+  const usageOfBoth = (attempts: typeof finished): SideUsage =>
+    sumUsage(attempts.flatMap(({ team, one }) => [team, one]).flatMap((side) => side?.usage ?? []));
   const counts = countPairs(outcomes);
   return {
     name: plan.name,
@@ -91,11 +100,8 @@ export function buildReport(
     cost: compareCosts({ ...usage, counts }),
     usage: {
       ...usage,
-      voided: sumUsage(
-        [...recordsOf("team", spoiled), ...recordsOf("one", spoiled)].map(
-          ({ usage: used }) => used,
-        ),
-      ),
+      voided: usageOfBoth(spoiled),
+      stopped: usageOfBoth(stopped),
     },
     minutes: perSide((records) => median(records.map((record) => record.minutes))),
     endings: perSide((records) => {
@@ -249,7 +255,7 @@ function describeRun(report: ExperimentReport): string[] {
   }
   if (report.interrupted > 0) {
     lines.push(
-      `${times(report.interrupted)} a pair was started and never ended, because the run was stopped. It ran again from the start.`,
+      `${times(report.interrupted)} a pair was started and never ended, because the run was stopped. It ran again from the start. The side that had finished used ${formatCount(totalTokens(report.usage.stopped))} tokens, which are not in the table.`,
     );
   }
   for (const [side, name] of [

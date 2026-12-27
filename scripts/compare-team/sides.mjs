@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { prepareAccounts } from "./accounts.mjs";
 import { core } from "./core.mjs";
 import { CompareError, StoppedError } from "./errors.mjs";
 import { createCopy, foldIntoFirstCommit, treeOf, treeOfCheckout } from "./git-trees.mjs";
@@ -117,15 +118,6 @@ async function waitForStops(threads) {
   for (const giveUpAt = Date.now() + STOP_MS; isBusy() && Date.now() < giveUpAt;) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-}
-
-/** Registers the plan's accounts and reads which models each account the group uses can run. */
-export async function prepareAccounts(uriel, plan) {
-  for (const profile of plan.profiles) await uriel.rpc("providers.saveProfile", { profile });
-  const profileIds = new Set(core.teamModels(plan.group).map((model) => model.profileId));
-  return Promise.all(
-    [...profileIds].map((profileId) => uriel.rpc("providers.probe", { profileId })),
-  );
 }
 
 async function workAsTeam(context) {

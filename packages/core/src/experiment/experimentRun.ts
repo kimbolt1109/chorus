@@ -46,8 +46,9 @@ export const AttemptRecordSchema = z.object({
   type: z.literal("attempt"),
   index: z.number().int().positive(),
   taskId: z.string(),
-  status: z.enum(["finished", "void"]),
-  /** Null for the side that was not started because the other one had already voided the pair. */
+  /** `stopped`: the run ended before the second side was done; the first one is kept for its cost. */
+  status: z.enum(["finished", "void", "stopped"]),
+  /** Null for a side that did not start or did not end. */
   team: SideRecordSchema.nullable(),
   one: SideRecordSchema.nullable(),
   startedAt: z.string(),
@@ -62,7 +63,7 @@ const LogLineSchema = z.discriminatedUnion("type", [
 
 export interface RunLog {
   readonly attempts: AttemptRecord[];
-  /** Pairs that were started and never ended, because the run was stopped or crashed. */
+  /** How often a pair was started and never ended, because the run was stopped or crashed. */
   readonly interrupted: number;
 }
 
@@ -81,7 +82,8 @@ export function readRunLog(text: string): RunLog {
     if (parsed.data.type === "started") starts += 1;
     else attempts.push(parsed.data);
   }
-  return { attempts, interrupted: Math.max(0, starts - attempts.length) };
+  const ended = attempts.filter(({ status }) => status !== "stopped").length;
+  return { attempts, interrupted: Math.max(0, starts - ended) };
 }
 
 function parseJson(line: string): unknown {
@@ -100,7 +102,9 @@ export function nextPair(
     attempts.some((attempt) => attempt.index === pair.index && attempt.status === "finished");
   const pair = pairs.find((candidate) => !isFinished(candidate));
   if (pair === undefined) return null;
-  return { pair, voids: attempts.filter((attempt) => attempt.index === pair.index).length };
+  const isVoid = ({ index, status }: AttemptRecord): boolean =>
+    index === pair.index && status === "void";
+  return { pair, voids: attempts.filter(isVoid).length };
 }
 
 /**
@@ -110,7 +114,7 @@ export function nextPair(
 export function settleAttempt(
   sides: { readonly team: SideRecord | null; readonly one: SideRecord | null },
   earlierVoids: number,
-): AttemptRecord["status"] {
+): "finished" | "void" {
   const isSpoiled = [sides.team, sides.one].some((side) => (side?.outsideError ?? null) !== null);
   return isSpoiled && earlierVoids < MAX_VOIDS ? "void" : "finished";
 }

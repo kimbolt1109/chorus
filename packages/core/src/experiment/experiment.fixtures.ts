@@ -1,5 +1,6 @@
 import type { Group } from "../orchestration/groups.js";
 import type { ExperimentPlanInput, ExperimentTask } from "./experimentPlan.js";
+import type { AttemptRecord, SideRecord } from "./experimentRun.js";
 
 /** One Claude lead that also builds, and a Codex reviewer. */
 export const GROUP: Group = {
@@ -56,6 +57,47 @@ export function planInput(tasks: number, overrides: object = {}): ExperimentPlan
     seed: "2026-12-27",
     group: GROUP,
     tasks: experimentTasks(tasks),
+    ...overrides,
+  };
+}
+
+/** A side that delivered and solved its task. */
+export function sideRecord(overrides: Partial<SideRecord> = {}): SideRecord {
+  return {
+    ended: "delivered",
+    detail: null,
+    outsideError: null,
+    quotaSpent: false,
+    solved: true,
+    followUp: false,
+    heldForOwner: [],
+    audit: [],
+    usage: {
+      freshInputTokens: 1,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      valueUsd: 0,
+      unpricedModels: [],
+    },
+    minutes: 1,
+    ...overrides,
+  };
+}
+
+/** A finished pair that only the team solved. */
+export function attemptRecord(
+  index: number,
+  overrides: Partial<AttemptRecord> = {},
+): AttemptRecord {
+  return {
+    type: "attempt",
+    index,
+    taskId: `task-${index}`,
+    status: "finished",
+    team: sideRecord(),
+    one: sideRecord({ solved: false }),
+    startedAt: "2026-12-27T10:00:00.000Z",
+    endedAt: "2026-12-27T11:00:00.000Z",
     ...overrides,
   };
 }

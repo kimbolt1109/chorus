@@ -114,6 +114,20 @@ describe("the report of an experiment", () => {
     expect(renderReport(report)).toContain("1 time on the team side, 0 times on the side of one");
   });
 
+  it("tells what one side had used when the run was stopped before the other was done", () => {
+    const stopped = attempt(6, null, side(true, 7000), "stopped");
+    const report = buildReport(
+      plan,
+      { ...log(2, 3, [stopped]), interrupted: 1 },
+      { dryRun: false },
+    );
+    expect(report.finishedPairs).toBe(5);
+    expect(report.usage.one.freshInputTokens).toBe(5000);
+    const text = renderReport(report);
+    expect(text).toContain("1 time a pair was started and never ended");
+    expect(text).toContain("The side that had finished used 7,000 tokens");
+  });
+
   it("counts an error against the side that met it the third time", () => {
     const spoiled = side(true, 1000, { ended: "failed", outsideError: "no network" });
     const report = buildReport(plan, log(0, 0, [attempt(1, spoiled, side(true, 1000))]), {
