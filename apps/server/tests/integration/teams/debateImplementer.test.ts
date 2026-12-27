@@ -2,6 +2,7 @@ import { setTimeout } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MEMORY_REREAD_MS } from "@/domain/teams/memoryCap.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
 import { busyTurns, quitDuring } from "./restartRig.js";
@@ -28,7 +29,11 @@ import {
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 60_000 });
 
+let othersEnd = (): void => undefined;
+
 afterEach(async () => {
+  othersEnd();
+  vi.restoreAllMocks();
   await cleanupTeamHarnesses();
   removeTempDirs();
 });
@@ -45,9 +50,12 @@ describe("the worker that carries out a debate", () => {
     ["memory is short", ["one"], 0],
   ])("waits like any other when %s as the judge ends", async (_why, others, gigabytesLeft) => {
     let gigabytes = 64;
+    // Free memory is read again only after a while, and that while is over when the judge ends.
+    let passedMs = 0;
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + passedMs);
     let judgeEnds = (): void => undefined;
     const othersWork = new Promise<void>((resolve) => (judgeEnds = resolve));
-    let othersEnd = (): void => undefined;
     const debateWaits = new Promise<void>((resolve) => (othersEnd = resolve));
     let busy = 0;
     const harness = createTeamHarness({
@@ -69,6 +77,7 @@ describe("the worker that carries out a debate", () => {
         if (isJudge(turn)) {
           await othersWork;
           gigabytes = gigabytesLeft;
+          passedMs = MEMORY_REREAD_MS;
           return judged();
         }
         if (isProposal(turn)) return result();
