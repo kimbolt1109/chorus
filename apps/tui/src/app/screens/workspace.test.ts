@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+
+import { stripAnsi } from "@/ui/ansi.js";
+import { fakeHost, press } from "./testHost.js";
+import { createFilesScreen, createPullRequestsScreen } from "./workspace.js";
+
+const summary = (number: number) => ({
+  number,
+  title: `Change ${number}`,
+  url: `https://example.test/pull/${number}`,
+  state: "open",
+  draft: false,
+  author: "ada",
+  headRefName: `branch-${number}`,
+  baseRefName: "main",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+});
+
+const thread = { id: "t1", projectId: "p1", worktree: null, linkedPr: null };
+
+/** Two open pull requests with the detail of #7 loaded. */
+async function openPullRequests() {
+  let numbers = [7, 8];
+  const fake = fakeHost({
+    answers: {
+      "git.listPullRequests": () => ({
+        available: true,
+        reason: null,
+        items: numbers.map(summary),
+      }),
+      "git.getPullRequest": (params) => ({
+        ...summary((params as { number: number }).number),
+        additions: 1,
+        deletions: 1,
+        changedFiles: 1,
+        mergeable: "yes",
+        checks: [],
+        comments: [{ author: "ben", body: `About ${(params as { number: number }).number}` }],
+      }),
+      "git.linkPullRequest": () => ({ ok: true }),
+      "git.mergePullRequest": () => ({ ok: true }),
+    },
+    state: {
+      screen: "pullRequests",
+      thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never,
+    },
+  });
+  const screen = createPullRequestsScreen(fake.host);
+  await screen.enter();
+  await screen.key({ kind: "open" }, press("enter"));
+  return {
+    fake,
+    screen,
+    list: (next: number[]) => {
+      numbers = next;
+    },
+    type: (letter: string) => screen.key({ kind: "insert", text: letter }, press(letter)),
+    down: () => screen.key({ kind: "move", delta: 1 }, press("j")),
+    shown: () => screen.view(140, 30).map(stripAnsi).join("\n"),
+  };
+}
+
+describe("the selected pull request", () => {
+  it("is never shown with the detail of another one", async () => {
+    const { down, shown, screen } = await openPullRequests();
+    expect(shown()).toContain("About 7");
+    await down();
+    expect(shown()).not.toContain("About 7");
+    await screen.key({ kind: "open" }, press("enter"));
+    expect(shown()).toContain("About 8");
+  });
+
+  it("is the one that is opened and linked, also before its detail was loaded", async () => {
+    const { fake, down, type } = await openPullRequests();
+    await down();
+    await type("o");
+    expect(fake.openedUrls).toEqual(["https://example.test/pull/8"]);
+    await type("l");
+    expect(fake.calls.find(({ method }) => method === "git.linkPullRequest")?.params).toEqual({
+      threadId: "t1",
+      pullRequest: {
+        number: 8,
+        url: "https://example.test/pull/8",
+        title: "Change 8",
+        state: "open",
+      },
+    });
+  });
+
+  it("is named before the merge, and stays the one that is merged", async () => {
+    const { fake, screen, down, type } = await openPullRequests();
+    await type("m");
+    expect(fake.forms.at(-1)?.title).toBe("Merge pull request #7");
+    await down();
+    await screen.submit?.("merge", "", { method: "squash" });
+    expect(fake.calls.find(({ method }) => method === "git.mergePullRequest")?.params).toEqual({
+      projectId: "p1",
+      threadId: "t1",
+      number: 7,
+      method: "squash",
+    });
+  });
+});
+
+describe("the files of a second search", () => {
+  it("can be edited at once when the first one was found before too", async () => {
+    const fake = fakeHost({
+      answers: {
+        "files.search": () => [{ path: "notes.md", kind: "file" }],
+        "files.read": () => ({ text: "old", truncated: false, binary: false }),
+      },
+      state: { thread: { thread, runs: [], items: [], requests: [], hasOlder: false } as never },
+    });
+    let edited = "";
+    fake.host.editText = async (path) => {
+      edited = path;
+      return null;
+    };
+    const screen = createFilesScreen(fake.host);
+    await screen.enter();
+    for (const words of ["notes", "note"]) {
+      await screen.submit?.("search", words);
+      expect(screen.view(120, 24).map(stripAnsi).join("\n")).toContain("old");
+      edited = "";
+      await screen.key({ kind: "insert", text: "e" }, press("e"));
+      expect(edited).toBe("notes.md");
+    }
+  });
+});

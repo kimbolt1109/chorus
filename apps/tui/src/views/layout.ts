@@ -308,6 +308,9 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
   const composerWidth = onHome ? Math.min(contentWidth, HOME_PROMPT_MAX_WIDTH) : contentWidth;
   const composerPad = Math.floor((mainWidth - composerWidth) / 2);
 
+  const opening = state.shell.threads.find(({ id }) => id === state.openingThreadId);
+  const newTitle = launchProject === null ? "New thread" : `New thread · ${launchProject.name}`;
+
   const composer = renderComposer({
     width: composerWidth,
     styler,
@@ -315,11 +318,11 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
     glyphs: theme.glyphs,
     draft: state.draft,
     title:
-      thread === null
-        ? launchProject === null
-          ? "New thread"
-          : `New thread · ${launchProject.name}`
-        : thread.title || "Untitled",
+      thread !== null
+        ? thread.title || "Untitled"
+        : opening !== undefined
+          ? `Opening ${opening.title || "Untitled"}…`
+          : newTitle,
     model: thread?.model.model ?? launchModel?.model ?? launchProvider?.profile.label ?? "no model",
     provider: provider?.profile.label,
     effort: thread?.model.effort ?? launchModel?.effort ?? null,
@@ -416,6 +419,8 @@ export function renderLayout(options: LayoutOptions): LayoutResult {
           questionIndex: state.questionIndex,
           optionIndex: state.dockIndex,
           draft: state.draft.text,
+          isDraftMessage: state.isDraftMessage,
+          isMessageAside: state.isMessageAside,
           now: options.now,
           folder,
           maxRows: Math.max(3, bodyRows - box.length - 2),

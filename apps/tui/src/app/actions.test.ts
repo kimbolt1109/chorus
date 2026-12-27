@@ -145,6 +145,31 @@ describe("live text of a reply", () => {
   });
 });
 
+describe("live output of a command", () => {
+  const command = (status: "pending" | "running"): TurnItem => ({
+    id: "c1",
+    type: "command",
+    status,
+    command: "pnpm test",
+    outputTruncated: false,
+  });
+
+  it("is asked for once the command runs, because the server has none before that", async () => {
+    const { actions, open } = harness();
+    await actions.openThread("t1");
+    const [thread] = open("thread");
+    thread?.handlers.onSnapshot(
+      { ...snapshot, items: [{ runId: "r1", item: command("pending") }] },
+      1,
+    );
+    expect(open("output")).toEqual([]);
+    thread?.handlers.onEvent({ type: "item.upserted", runId: "r1", item: command("running") }, 2);
+    expect(open("output").map(({ topic }) => topic)).toEqual([
+      { kind: "output", threadId: "t1", itemId: "c1" },
+    ]);
+  });
+});
+
 describe("loading older turns", () => {
   const turn = (id: string, ordinal: number) =>
     ({ id, ordinal }) as unknown as ThreadSnapshot["runs"][number];

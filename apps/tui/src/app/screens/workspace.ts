@@ -1,5 +1,6 @@
 import type { PullRequestDetail, PullRequestSummary } from "@chorus/core";
 
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { timeAgo } from "./format.js";
 import type { Screen, ScreenHost } from "./types.js";
@@ -7,7 +8,6 @@ import type { Screen, ScreenHost } from "./types.js";
 interface FilesData {
   readonly query: string;
   readonly results: readonly { path: string; kind: "file" | "dir" }[];
-  readonly selected: string | null;
 }
 
 type FileContent = {
@@ -20,7 +20,6 @@ type FileContent = {
 
 export function createFilesScreen(host: ScreenHost): Screen {
   let query = "";
-  let selectedPath: string | null = null;
   const cache = new Map<string, FileContent>();
   const pending = new Set<string>();
   let editing = false;
@@ -96,7 +95,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
 
     async load() {
       const workspace = host.workspace();
-      if (workspace === null) return { query, results: [], selected: selectedPath };
+      if (workspace === null) return { query, results: [] };
       const results =
         query.trim() === ""
           ? []
@@ -112,7 +111,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
           .request("files.read", { ...scope(), path: first.path })
           .then((file) => cache.set(first.path, { path: first.path, ...file }))
           .catch(() => undefined);
-      return { query, results, selected: selectedPath };
+      return { query, results };
     },
 
     sections(_host, data) {
@@ -132,7 +131,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data) {
+    detail(_host, data, path) {
       if (data.query.trim() === "") {
         return [
           `Workspace: ${host.workspace() ?? "no project"}`,
@@ -141,13 +140,13 @@ export function createFilesScreen(host: ScreenHost): Screen {
           "Enter opens the selected file; e edits it in your editor.",
         ];
       }
-      if (selectedPath === null) {
+      if (path === null) {
         return ["Select a file with j/k to read it.", "", "e edits it in $EDITOR."];
       }
-      const content = cache.get(selectedPath);
+      const content = cache.get(path);
       if (content === undefined) {
-        fetchContent(selectedPath);
-        return [`${selectedPath}`, "", "Loading…"];
+        fetchContent(path);
+        return [path, "", "Loading…"];
       }
       if (content.binary) return [`${content.path} is binary.`];
       const lines = content.text.split("\n").slice(0, 200);
@@ -172,8 +171,8 @@ export function createFilesScreen(host: ScreenHost): Screen {
       {
         key: "e",
         label: "Edit in your editor",
-        async run(screenHost) {
-          if (selectedPath === null) {
+        async run(screenHost, _data, path) {
+          if (path === null) {
             screenHost.toast("info", "Select a text file first.");
             return;
           }
@@ -181,7 +180,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
           if (editing) return;
           editing = true;
           try {
-            return await editFile(selectedPath);
+            return await editFile(path);
           } finally {
             editing = false;
           }
@@ -189,11 +188,8 @@ export function createFilesScreen(host: ScreenHost): Screen {
       },
     ],
 
-    onSelect(_screenHost, _data, rowId) {
-      if (rowId !== selectedPath) {
-        selectedPath = rowId;
-        if (rowId !== null) fetchContent(rowId);
-      }
+    onSelect(_screenHost, _data, path) {
+      if (path !== null) fetchContent(path);
     },
   };
 
@@ -203,7 +199,6 @@ export function createFilesScreen(host: ScreenHost): Screen {
     async submit(command, value) {
       if (command !== "search") return;
       query = value;
-      selectedPath = null;
       cache.clear();
       await screen.enter();
     },
@@ -223,19 +218,13 @@ interface PrTarget {
   readonly number: number;
 }
 
-interface PrComment {
-  readonly target: PrTarget;
-  readonly text: string;
-  /** What the dialog says above the text: why the server refused it, if it did. */
-  readonly label: string;
+function itemFor(data: PrData, rowId: string | null): PullRequestSummary | undefined {
+  return data.items.find(({ number }) => String(number) === rowId);
 }
 
 export function createPullRequestsScreen(host: ScreenHost): Screen {
   let selectedNumber: number | null = null;
-  /** What the comment dialog opened with: the selection can move before the server has answered. */
-  let commenting: PrComment | null = null;
-  /** The comments that were refused, oldest first, until each is sent again. */
-  let refused: readonly PrComment[] = [];
+  const dialogs = createDialogs(host, "pullRequests");
 
   function scope(): { projectId: string | null; threadId?: string } {
     const thread = host.state().thread?.thread;
@@ -248,35 +237,13 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
     return { projectId: host.state().shell.projects[0]?.id ?? null };
   }
 
-  function askForComment(comment: PrComment): void {
-    commenting = comment;
-    const title = `Comment on pull request #${comment.target.number}`;
-    host.prompt(title, comment.label, "comment", comment.text);
+  /** The pull request as it is asked about, wherever the selection is when the answer comes. */
+  function targetFor(number: number): PrTarget {
+    return { ...scope(), number };
   }
 
-  function refusedOn({ projectId, number }: PrTarget): PrComment | undefined {
-    return refused.find(({ target }) => target.projectId === projectId && target.number === number);
-  }
-
-  async function postComment(opened: PrComment, text: string): Promise<void> {
-    const { target } = opened;
-    refused = refused.filter((comment) => comment !== opened);
-    try {
-      await host.client.request("git.commentPullRequest", { ...target, body: text });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const comment = { target, text, label: `Not posted: ${reason}` };
-      refused = [...refused, comment];
-      const { screen, modal } = host.state();
-      if (screen === "pullRequests" && modal === null) {
-        askForComment(comment);
-      } else {
-        const notPosted = `Comment on #${target.number} not posted, press c on it to try again`;
-        host.toast("danger", `${notPosted}: ${reason}`);
-      }
-      return;
-    }
-    host.toast("success", "Comment posted.");
+  function about({ projectId, number }: PrTarget): string {
+    return `${projectId ?? ""}#${number}`;
   }
 
   const spec: ListScreenSpec<PrData> = {
@@ -324,13 +291,15 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data) {
+    detail(_host, data, rowId) {
       if (!data.available) {
         return [data.reason ?? "Pull requests need the GitHub CLI (`gh`) signed in."];
       }
-      const detail = data.detail;
-      if (detail === null)
-        return ["Select a pull request to load it.", "", "j/k moves, Enter reloads the detail."];
+      const selected = itemFor(data, rowId);
+      if (selected === undefined) return ["Select a pull request."];
+      const { detail } = data;
+      if (detail?.number !== selected.number)
+        return [`#${selected.number} ${selected.title}`, "", "Enter loads the detail."];
       return [
         `#${detail.number} ${detail.title}`,
         `${detail.state}${detail.draft ? " (draft)" : ""} · ${detail.author} · updated ${timeAgo(detail.updatedAt, Date.now())}`,
@@ -374,20 +343,32 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
         label: "Comment",
         async run() {
           if (selectedNumber === null) return;
-          const target = { ...scope(), number: selectedNumber };
-          askForComment(refusedOn(target) ?? { target, text: "", label: "Your comment" });
+          const target = targetFor(selectedNumber);
+          dialogs.ask({
+            title: `Comment on pull request #${target.number}`,
+            command: "comment",
+            about: about(target),
+            label: "Your comment",
+            refusal: "Not posted",
+            later: `Comment on #${target.number} not posted, press c on it to try again`,
+            async send({ text }) {
+              await host.client.request("git.commentPullRequest", { ...target, body: text });
+              host.toast("success", "Comment posted.");
+            },
+          });
         },
       },
       {
         key: "m",
         label: "Merge",
-        async run(screenHost, data) {
+        async run(screenHost) {
           if (selectedNumber === null) return;
-          const detail = data.detail;
-          void detail;
-          screenHost.form(
-            "Merge the pull request",
-            [
+          const target = targetFor(selectedNumber);
+          dialogs.ask({
+            title: `Merge pull request #${target.number}`,
+            command: "merge",
+            about: about(target),
+            fields: [
               {
                 key: "method",
                 label: "Method",
@@ -396,31 +377,32 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
                 value: "squash",
               },
             ],
-            "merge",
-          );
+            refusal: "Not merged",
+            later: `#${target.number} not merged, press m on it to try again`,
+            async send({ values }) {
+              const method = (values.method ?? "squash") as "merge" | "squash" | "rebase";
+              await screenHost.client.request("git.mergePullRequest", { ...target, method });
+              screenHost.toast("success", `Merged #${target.number} (${method}).`);
+            },
+          });
         },
       },
       {
         key: "l",
         label: "Link or unlink this thread",
-        async run(screenHost, data) {
+        async run(screenHost, data, rowId) {
           const thread = screenHost.state().thread?.thread;
-          const detail = data.detail;
-          if (thread === undefined || detail === null) {
+          const item = itemFor(data, rowId);
+          if (thread === undefined || item === undefined) {
             screenHost.toast("info", "Open a thread and select a pull request first.");
             return;
           }
-          const linked = thread.linkedPr?.number === detail.number;
+          const linked = thread.linkedPr?.number === item.number;
           await screenHost.client.request("git.linkPullRequest", {
             threadId: thread.id,
             pullRequest: linked
               ? null
-              : {
-                  number: detail.number,
-                  url: detail.url,
-                  title: detail.title,
-                  state: detail.state,
-                },
+              : { number: item.number, url: item.url, title: item.title, state: item.state },
           });
           screenHost.toast("success", linked ? "Unlinked." : "Linked to this thread.");
           return "refresh";
@@ -429,9 +411,9 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       {
         key: "o",
         label: "Open in the browser",
-        async run(screenHost, data) {
-          const detail = data.detail;
-          if (detail !== null) screenHost.openUrl(detail.url);
+        async run(screenHost, data, rowId) {
+          const item = itemFor(data, rowId);
+          if (item !== undefined) screenHost.openUrl(item.url);
           else screenHost.toast("info", "Select a pull request first.");
         },
       },
@@ -442,18 +424,7 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      if (command === "comment" && commenting !== null) await postComment(commenting, value);
-      if (selectedNumber === null) return;
-      const base = scope();
-      if (command === "merge") {
-        const method = (values?.method ?? "squash") as "merge" | "squash" | "rebase";
-        await host.client.request("git.mergePullRequest", {
-          ...base,
-          number: selectedNumber,
-          method,
-        });
-        host.toast("success", `Merged #${selectedNumber} (${method}).`);
-      }
+      await dialogs.submit(command, value, values);
     },
   };
 }

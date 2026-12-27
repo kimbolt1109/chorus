@@ -254,7 +254,7 @@ describe("teams screen", () => {
     }
   });
 
-  it("cancels a run with `c`", async () => {
+  it("cancels a run with `c`, once the owner has said so", async () => {
     const fake = fakeHost({
       answers: { "teams.cancel": () => ({ ok: true }) },
       state: {
@@ -264,6 +264,9 @@ describe("teams screen", () => {
     const screen = createTeamsScreen(fake.host);
     await screen.enter();
     await screen.key({ kind: "insert", text: "c" }, press("c"));
+    expect(fake.calls).toEqual([]);
+    expect(fake.modals.at(-1)).toMatchObject({ kind: "confirm", command: "cancel" });
+    await screen.submit?.("cancel", "", undefined);
     expect(fake.calls).toContainEqual({ method: "teams.cancel", params: { runId: "run-1" } });
   });
 });

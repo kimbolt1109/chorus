@@ -6,6 +6,7 @@ import {
   type RuntimeRequest,
 } from "@chorus/core";
 
+import type { AppState } from "@/app/state.js";
 import { cleanText, truncateText, visibleWidth, wrapText } from "@/ui/ansi.js";
 import type { AnsiStyler } from "@/ui/ansi.js";
 import { approvalFacts } from "@/ui/approvalFacts.js";
@@ -20,10 +21,13 @@ export interface DockOptions {
   readonly palette: Palette;
   readonly glyphs: Glyphs;
   readonly transcript: TranscriptOptions;
-  /** Answers already given, and the free text being typed for the current question. */
-  readonly answers: Readonly<Record<string, string>>;
+  /** What each part of a question got so far, and what stands in the prompt. */
+  readonly answers: AppState["answers"];
   readonly questionIndex: number;
   readonly draft: string;
+  /** The words in the prompt were there before the question. */
+  readonly isDraftMessage?: boolean;
+  readonly isMessageAside?: boolean;
   readonly now: number;
   /** The approval option Enter would choose. */
   readonly optionIndex?: number;
@@ -204,25 +208,45 @@ export function renderQuestionDock(request: RequestState, options: DockOptions):
     "",
     ...wrapText(cleanText(question.prompt), inner),
   ];
+  const isMessage = options.isDraftMessage === true;
+  const typed = isMessage ? "" : options.draft.trim();
+  // Typed words take the place of the choice where there can be only one answer.
+  const picks =
+    question.multiSelect || typed === "" ? (options.answers[question.id]?.picks ?? []) : [];
   question.choices.forEach((choice, position) => {
-    const picked = (options.answers[question.id] ?? "").split(", ").includes(choice);
+    const picked = picks.includes(choice);
     const mark = picked ? styler.fgHex(palette.ok, "●") : styler.fgHex(palette.dim, "○");
     const label = picked ? styler.bold(cleanText(choice)) : cleanText(choice);
     lines.push(
       `${styler.fgHex(palette.accent, `${position + 1})`)} ${mark} ${truncateText(label, inner - 6)}`,
     );
   });
-  if (question.allowFreeText) {
-    const typed = options.draft.trim();
+  if (question.allowFreeText && !isMessage) {
     lines.push(
       `${styler.dim("answer:")} ${typed === "" ? styler.dim("type in the prompt below") : truncateText(typed, inner - 10)}`,
     );
   }
-  const footer = keyHints(styler, palette.accent, [
-    { key: "[1-9]", label: "pick" },
-    { key: "[enter]", label: index + 1 === total ? "send" : "next" },
-    { key: "[esc]", label: "skip" },
-  ]);
+  if (isMessage) lines.push(styler.dim("Your message is not the answer: it was there first."));
+  if (options.isMessageAside === true) {
+    lines.push(styler.dim("Your message waits. It comes back when this is answered."));
+  }
+  const isLast = index + 1 === total;
+  const footer = keyHints(
+    styler,
+    palette.accent,
+    isMessage
+      ? [
+          { key: "[tab]", label: "answer first" },
+          { key: "[enter]", label: "send the message" },
+          { key: "[esc]", label: "skip" },
+        ]
+      : [
+          { key: "[1-9]", label: "pick" },
+          { key: "[enter]", label: isLast ? "send" : "next" },
+          ...(total > 1 ? [{ key: "[tab]", label: "other question" }] : []),
+          { key: "[esc]", label: "skip" },
+        ],
+  );
   return block(body.title, lines, [footer], options);
 }
 

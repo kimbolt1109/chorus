@@ -1,11 +1,15 @@
 import {
   applyTeamEvent,
+  isParked,
   TeamEventSchema,
   type TeamRun,
   type TeamSnapshot,
   type TeamTask,
 } from "@chorus/core";
 
+import { taskWait } from "@/ui/taskWait.js";
+
+import { createDialogs } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import { projectName, shortModel, timeAgo } from "./format.js";
 import { openQuestionLines } from "./openQuestions.js";
@@ -15,11 +19,26 @@ interface TeamData {
   readonly runs: readonly TeamRun[];
 }
 
+function runWith(data: TeamData, runId: string | null): TeamRun | null {
+  return data.runs.find(({ id }) => id === runId) ?? null;
+}
+
 /** Uriel's own check before the latest review, or nothing when none ran. */
 function checkNote(task: TeamTask): string {
   const check = task.checks?.at(-1);
   if (check === undefined) return "";
   return check.passed ? " · check passed" : " · check FAILED";
+}
+
+/** What a task waits for as an own line, or none when it waits no more. */
+function waitLines(host: ScreenHost, task: TeamTask): readonly string[] {
+  const { providers } = host.state().shell;
+  const now = host.now();
+  const labelOf = (id: string) =>
+    providers.find(({ profile }) => profile.id === id)?.profile.label ?? id;
+  const isOver = task.parked !== undefined && !isParked(task, now);
+  const wait = isOver && task.outage === undefined ? null : taskWait(task, labelOf, now);
+  return wait === null ? [] : [`    ${wait}`];
 }
 
 /**
@@ -28,13 +47,17 @@ function checkNote(task: TeamTask): string {
  * selected run.
  */
 export function createTeamsScreen(host: ScreenHost): Screen {
-  let selectedRunId: string | null = null;
   let snapshot: TeamSnapshot | null = null;
   let unsubscribe: (() => void) | null = null;
+  const dialogs = createDialogs(host, "teams");
 
-  function subscribe(runId: string): void {
+  function unfollow(): void {
     unsubscribe?.();
+    unsubscribe = null;
     snapshot = null;
+  }
+
+  function follow(runId: string): void {
     unsubscribe = host.client.subscribe<TeamSnapshot, unknown>(
       { kind: "team", runId },
       {
@@ -57,17 +80,14 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     );
   }
 
-  function runFor(data: TeamData): TeamRun | null {
-    return data.runs.find((run) => run.id === selectedRunId) ?? data.runs[0] ?? null;
-  }
-
   function detail(
     hostRef: ScreenHost,
     data: TeamData,
+    runId: string | null,
     width: number,
     height: number,
   ): readonly string[] {
-    const run = runFor(data);
+    const run = runWith(data, runId);
     if (run === null)
       return ["No team runs yet.", "", "Start one in the web workspace: Teams → New team run."];
     const now = hostRef.state();
@@ -92,6 +112,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     tasks.slice(0, 10).forEach((task, index) => {
       taskLines.push(
         `${String(index + 1).padStart(2)}. ${task.status.padEnd(13)} ${task.planned.title}  ${shortModel(task.assignee ?? undefined)}${checkNote(task)}`,
+        ...waitLines(hostRef, task),
       );
     });
     if (tasks.length > 10) taskLines.push(`… ${tasks.length - 10} more (use the web board)`);
@@ -116,7 +137,11 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     help: "j/k select · Enter conductor · a approve · x reject · f finish · 1-9 retry · u resume · c cancel",
 
     async load() {
-      return { runs: host.state().shell.teamRuns };
+      return {
+        get runs() {
+          return host.state().shell.teamRuns;
+        },
+      };
     },
 
     sections(_host, data) {
@@ -144,20 +169,19 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail: (screenHost, data, _rowId, width, height) => detail(screenHost, data, width, height),
+    detail,
 
     onSelect(_screenHost, _data, runId) {
-      if (runId === null || runId === selectedRunId) return;
-      selectedRunId = runId;
-      subscribe(runId);
+      unfollow();
+      if (runId !== null) follow(runId);
     },
 
     actions: [
       {
         key: "enter",
         label: "Open the conductor thread",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run?.conductorThreadId != null) await screenHost.openThread(run.conductorThreadId);
           else screenHost.toast("info", "This run has no conductor thread yet.");
         },
@@ -165,8 +189,8 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "a",
         label: "Approve the plan",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           if (run.status !== "awaiting_plan_approval") {
             screenHost.toast("info", "This run is not waiting for plan approval.");
@@ -180,23 +204,41 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "x",
         label: "Reject the plan",
-        async run(screenHost) {
-          screenHost.prompt("Reject the plan", "What should the conductor change?", "reject");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          dialogs.ask({
+            title: "Reject the plan",
+            command: "reject",
+            about: run.id,
+            label: "What should the conductor change?",
+            refusal: "Not rejected",
+            later: "Plan not rejected, press x on that run to try again",
+            async send({ text }) {
+              await screenHost.client.request("teams.rejectPlan", {
+                runId: run.id,
+                feedback: text,
+              });
+              screenHost.toast("success", "Plan rejected with feedback.");
+            },
+          });
         },
       },
       {
         key: "f",
         label: "Finish the run",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           if (run.status !== "awaiting_final_approval") {
             screenHost.toast("info", "This run is not waiting for final approval.");
             return;
           }
-          screenHost.form(
-            "Finish the run",
-            [
+          dialogs.ask({
+            title: "Finish the run",
+            command: "finish",
+            about: run.id,
+            fields: [
               {
                 key: "action",
                 label: "How",
@@ -206,36 +248,90 @@ export function createTeamsScreen(host: ScreenHost): Screen {
                 hint: "merge into the base branch, open a pull request, or keep the branch",
               },
             ],
-            "finish",
-          );
+            refusal: "Not finished",
+            later: "Run not finished, press f on it to try again",
+            async send({ values }) {
+              const action = (values.action ?? "merge") as "merge" | "pull_request" | "keep_branch";
+              const { commit } = await screenHost.client.request("teams.finish", {
+                runId: run.id,
+                action,
+              });
+              screenHost.toast(
+                "success",
+                commit === null ? `Finished (${action}).` : `Finished: ${commit.slice(0, 8)}`,
+              );
+            },
+          });
         },
       },
       {
         key: "b",
         label: "Send the run back with feedback",
-        async run(screenHost) {
-          screenHost.prompt("Send back", "What should the team change?", "feedback");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          dialogs.ask({
+            title: "Send back",
+            command: "feedback",
+            about: run.id,
+            label: "What should the team change?",
+            refusal: "Not sent back",
+            later: "Run not sent back, press b on it to try again",
+            async send({ text }) {
+              await screenHost.client.request("teams.feedback", { runId: run.id, text });
+              screenHost.toast("success", "Feedback sent.");
+            },
+          });
         },
       },
       {
         key: "p",
         label: "Post to the team board",
-        async run(screenHost) {
-          screenHost.prompt("Post to the board", "Message to the whole team", "post");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          dialogs.ask({
+            title: "Post to the board",
+            command: "post",
+            about: run.id,
+            label: "Message to the whole team",
+            refusal: "Not posted",
+            later: "Message not posted, press p on that run to try again",
+            async send({ text }) {
+              await screenHost.client.request("teams.post", { runId: run.id, to: "all", text });
+              screenHost.toast("success", "Posted to the board.");
+            },
+          });
         },
       },
       {
         key: "s",
         label: "Skip a task",
-        async run(screenHost) {
-          screenHost.prompt("Skip a task", "Task id (shown in the web board)", "skip");
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
+          if (run === null) return;
+          const tasks = snapshot?.tasks ?? [];
+          dialogs.ask({
+            title: "Skip a task",
+            command: "skip",
+            about: run.id,
+            label: "Task id (shown in the web board)",
+            refusal: "Not skipped",
+            later: "Task not skipped, press s on that run to try again",
+            async send({ text }) {
+              const task = tasks.find(({ id }) => id === text.trim());
+              if (task === undefined) throw new Error("No task with that id.");
+              await screenHost.client.request("teams.skipTask", { runId: run.id, taskId: task.id });
+              screenHost.toast("success", "Task skipped.");
+            },
+          });
         },
       },
       {
         key: "u",
         label: "Resume a failed run",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           if (run.status !== "failed") {
             screenHost.toast("info", "This run has not failed, so there is nothing to resume.");
@@ -249,21 +345,29 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "c",
         label: "Cancel the run",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
-          await screenHost.client.request("teams.cancel", { runId: run.id });
-          screenHost.toast("success", "Run cancelled.");
-          return "refresh";
+          dialogs.confirm({
+            title: "Cancel this team run?",
+            body: `${run.goal}\n\nActive workers and pending tasks are stopped. A cancelled run cannot be resumed.`,
+            label: "Cancel the run",
+            command: "cancel",
+            run: async () => {
+              await screenHost.client.request("teams.cancel", { runId: run.id });
+              screenHost.toast("success", "Run cancelled.");
+              await screen.reload();
+            },
+          });
         },
       },
     ],
 
-    async extra(screenHost, data, command, key) {
+    async extra(screenHost, data, command, key, runId) {
       if (command.kind !== "insert") return false;
       const digit = Number(key.sequence ?? "");
       if (!Number.isInteger(digit) || digit < 1 || digit > 9) return false;
-      const run = runFor(data);
+      const run = runWith(data, runId);
       const task = snapshot?.tasks[digit - 1];
       if (run === null || task === undefined) return false;
       await screenHost.client.request("teams.retryTask", { runId: run.id, taskId: task.id });
@@ -276,45 +380,11 @@ export function createTeamsScreen(host: ScreenHost): Screen {
   return {
     ...screen,
     async submit(command, value, values) {
-      const data: TeamData = { runs: host.state().shell.teamRuns };
-      const run = runFor(data);
-      if (run === null) {
-        host.toast("info", "Select a run first.");
-        return;
-      }
-      if (command === "reject") {
-        await host.client.request("teams.rejectPlan", { runId: run.id, feedback: value });
-        host.toast("success", "Plan rejected with feedback.");
-      } else if (command === "feedback") {
-        await host.client.request("teams.feedback", { runId: run.id, text: value });
-        host.toast("success", "Feedback sent.");
-      } else if (command === "post") {
-        await host.client.request("teams.post", { runId: run.id, to: "all", text: value });
-        host.toast("success", "Posted to the board.");
-      } else if (command === "skip") {
-        const task = snapshot?.tasks.find((candidate) => candidate.id === value);
-        if (task === undefined) {
-          host.toast("danger", "No task with that id.");
-          return;
-        }
-        await host.client.request("teams.skipTask", { runId: run.id, taskId: task.id });
-        host.toast("success", "Task skipped.");
-      } else if (command === "finish") {
-        const action = (values?.action ?? "merge") as "merge" | "pull_request" | "keep_branch";
-        const result = await host.client.request("teams.finish", { runId: run.id, action });
-        host.toast(
-          "success",
-          result.commit === null
-            ? `Finished (${action}).`
-            : `Finished: ${result.commit.slice(0, 8)}`,
-        );
-      }
+      await dialogs.submit(command, value, values);
     },
     leave() {
       screen.leave();
-      unsubscribe?.();
-      unsubscribe = null;
-      snapshot = null;
+      unfollow();
     },
   };
 }

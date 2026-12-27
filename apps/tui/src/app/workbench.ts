@@ -7,6 +7,7 @@ import {
   describeLightThread,
   lightModeOf,
   type PermissionMode,
+  type Run,
   whenLightCounts,
 } from "@chorus/core";
 
@@ -35,6 +36,7 @@ import {
   createTextInput,
   deleteForward,
   insertText,
+  isBlank,
   killToLineEnd,
   killToLineStart,
   moveDown,
@@ -55,11 +57,13 @@ import { editInEditor, keepEdit } from "./editor.js";
 import { findInTranscript } from "./find.js";
 import { resumeThreads, threadFolder, type LaunchMode } from "./launch.js";
 import { createRemember } from "./remember.js";
+import { revertTurnQuestion } from "./revertTurn.js";
 import { serverLostNotice } from "./serverLost.js";
 import { nextFocus, resolveKey, type Command, type EditOp, type KeyStroke } from "./keymap.js";
 import {
   activeToast,
   createAppState,
+  latestRun,
   openRequest,
   sidebarThreads,
   threadBusy,
@@ -223,15 +227,39 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
   let lastKeyAt = now();
   let requestId: string | null = null;
   let requestSeenAt = 0;
+  /** What a request had got when it left the screen, for an owner who comes back to its thread. */
+  const begun = new Map<
+    string,
+    Pick<AppState, "questionIndex" | "answers"> & { readonly written: string | null }
+  >();
+  /** The words in the prompt were written as an answer to the open request on an earlier visit. */
+  let isAnswerBegun = false;
+  /** The turn the open question names: a newer one can start before it is answered. */
+  let reverting: Run | null = null;
 
   function set(updater: (previous: AppState) => AppState): void {
     state = updater(state);
     const nextRequest = openRequest(state)?.request.id ?? null;
     if (nextRequest !== requestId) {
+      const closed = requestId;
+      if (closed !== null) {
+        const { questionIndex, answers, isDraftMessage, draft } = state;
+        begun.set(closed, { questionIndex, answers, written: isDraftMessage ? null : draft.text });
+      }
       requestId = nextRequest;
       requestSeenAt = now();
-      state = { ...state, dockIndex: 0 };
+      const earlier = requestId === null ? undefined : begun.get(requestId);
+      isAnswerBegun = !isBlank(state.draft) && earlier?.written === state.draft.text;
+      const { questionIndex, answers } = earlier ?? { questionIndex: 0, answers: {} };
+      state = { ...state, dockIndex: 0, questionIndex, answers };
+      if (closed !== null) actions.questions.close(closed);
     }
+    // Words begun before the question could be read are a message, for as long as any are left.
+    const isDraftMessage =
+      requestId !== null &&
+      !isBlank(state.draft) &&
+      (state.isDraftMessage || (!isAnswerBegun && now() - requestSeenAt < REQUEST_GRACE_MS));
+    if (isDraftMessage !== state.isDraftMessage) state = { ...state, isDraftMessage };
     for (const listener of [...listeners]) listener();
   }
 
@@ -242,6 +270,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
 
   deps.onServerLost?.((reason, next) => {
     client.close();
+    actions.questions.returnMessage();
     const hasDraft = state.draft.text.trim() !== "" || state.attachments.length > 0;
     set((previous) => ({
       ...previous,
@@ -295,6 +324,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       set((previous) => toast(previous, kind, text, now()));
     },
     openThread: async (threadId) => {
+      screens[state.screen]?.leave();
       set((previous) => ({ ...previous, screen: "thread" }));
       await actions.openThread(threadId);
     },
@@ -334,6 +364,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       }
     },
     repaint: () => paintSoon(),
+    now,
   };
 
   const remember = createRemember(host, now);
@@ -937,7 +968,6 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       actions.toast("danger", "Pick a provider and a model first.");
       return;
     }
-    const text = state.draft.text.trim();
     set((previous) => ({ ...previous, modal: null }));
     await actions.createThread({
       projectId: project?.id ?? null,
@@ -946,9 +976,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       mode: modal.draft.mode,
       worktree: modal.draft.worktree,
       light: modal.draft.light && provider.capabilities.lightThreads !== undefined,
-      firstMessage: text === "" ? null : text,
     });
-    if (text !== "") actions.clearDraft();
   }
 
   /** Switches the open thread between light and the owner's full setup. */
@@ -1042,21 +1070,18 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       case "archiveDo":
         if (await actions.updateThread({ archived: true })) actions.toast("success", "Archived.");
         return;
-      case "revert":
-        set((previous) => ({
-          ...previous,
-          modal: {
-            kind: "confirm",
-            title: "Revert the last turn?",
-            body: "The workspace is restored to the checkpoint taken before that turn.",
-            label: "Revert",
-            command: "revertDo",
-            argument: null,
-          },
-        }));
+      case "revert": {
+        const run = latestRun(state);
+        reverting = run;
+        if (run === null) {
+          actions.toast("info", "This thread has no turn to revert.");
+          return;
+        }
+        set((previous) => ({ ...previous, modal: revertTurnQuestion(run) }));
         return;
+      }
       case "revertDo":
-        await actions.revertLastTurn();
+        if (reverting !== null) await actions.revertTurn(reverting);
         return;
       case "delete": {
         const thread = state.thread?.thread;
@@ -1144,45 +1169,12 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       return;
     }
 
-    if (typeof action === "object" && action.kind === "digit") {
-      const question = request.request.questions[state.questionIndex];
-      const choice = question?.choices[action.value - 1];
-      if (question === undefined || choice === undefined) return;
-      const existing = state.answers[question.id];
-      const next = question.multiSelect
-        ? [
-            ...(existing === undefined
-              ? []
-              : existing.split(", ").filter((item) => item !== choice)),
-            choice,
-          ].join(", ")
-        : choice;
-      set((previous) => ({
-        ...previous,
-        answers: { ...previous.answers, [question.id]: next },
-        draft: setText(previous.draft, question.multiSelect ? "" : next),
-      }));
-      return;
-    }
-    if (action === "submit") {
-      await actions.submitQuestionAnswer();
-      return;
-    }
-    if (action === "skip") {
-      await actions.decide(request, { type: "decline", note: "Skipped the question" });
-      return;
-    }
-    if (action === "next" || action === "prev") {
-      const count = request.request.questions.length;
-      set((previous) => ({
-        ...previous,
-        questionIndex: Math.max(
-          0,
-          Math.min(count - 1, previous.questionIndex + (action === "next" ? 1 : -1)),
-        ),
-        draft: clearDraft(previous.draft),
-      }));
-    }
+    if (typeof action === "object") actions.questions.pick(action.value);
+    else if (action === "submit") await actions.questions.submit();
+    else if (action === "aside") actions.questions.setMessageAside();
+    else if (action === "next") actions.questions.move(1);
+    else if (action === "prev") actions.questions.move(-1);
+    else if (action === "skip") await actions.questions.skip();
   }
 
   const SLASH_MODES: Record<string, PermissionMode> = {
@@ -1596,6 +1588,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
         }));
         return "continue";
       case "insert":
+        if (actions.questions.goOnFromNumbers(command.text)) return "continue";
         set((previous) => ({
           ...previous,
           draft: insertText(previous.draft, command.text),

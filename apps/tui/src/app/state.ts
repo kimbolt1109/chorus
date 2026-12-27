@@ -125,6 +125,16 @@ export interface Toast {
   readonly at: number;
 }
 
+/** What the owner has marked and written for one part of a question. */
+export interface PartAnswer {
+  /** In the order they were pressed. */
+  readonly picks: readonly string[];
+  /** The words in the prompt, kept here while another part is on the screen. */
+  readonly typed: string;
+  /** What the paste chips in those words stand for: the prompt counts its chips from one again. */
+  readonly pastes: readonly PasteEntry[];
+}
+
 export interface AppState {
   readonly connection: ConnectionState;
   readonly serverUrl: string;
@@ -150,12 +160,17 @@ export interface AppState {
   readonly toast: Toast | null;
   readonly frame: number;
   readonly keybindings: Readonly<Record<string, string | null>>;
-  readonly loadingThread: boolean;
+  /** The chosen thread until its conversation has arrived. */
+  readonly openingThreadId: string | null;
   readonly loadingOlder: boolean;
-  /** Answers already given to the open question request, keyed by question id. */
-  readonly answers: Readonly<Record<string, string>>;
+  /** What the open question got so far, by the id of its part. */
+  readonly answers: Readonly<Record<string, PartAnswer>>;
   /** Which question of the open request the composer is answering. */
   readonly questionIndex: number;
+  /** The prompt was not empty when the open question came, so its words are no answer. */
+  readonly isDraftMessage: boolean;
+  /** Such a message was put aside, and comes back when the question is closed. */
+  readonly isMessageAside: boolean;
   /** Highlighted option of the approval card. */
   readonly dockIndex: number;
   /** Highlighted row of the slash menu. */
@@ -200,10 +215,12 @@ export function createAppState(options: {
     toast: null,
     frame: 0,
     keybindings: options.keybindings ?? {},
-    loadingThread: false,
+    openingThreadId: null,
     loadingOlder: false,
     answers: {},
     questionIndex: 0,
+    isDraftMessage: false,
+    isMessageAside: false,
     dockIndex: 0,
     slashIndex: 0,
     launchProjectId: null,
@@ -337,7 +354,7 @@ export function withShellEvent(state: AppState, event: ShellEvent): AppState {
 }
 
 export function withThreadSnapshot(state: AppState, thread: ThreadSnapshot): AppState {
-  return { ...state, thread, loadingThread: false, liveOutput: {} };
+  return { ...state, thread, openingThreadId: null, liveOutput: {} };
 }
 
 export function withThreadEvent(state: AppState, event: ThreadEvent): AppState {

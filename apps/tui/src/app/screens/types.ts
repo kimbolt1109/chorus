@@ -30,6 +30,7 @@ export interface ScreenHost {
   openUrl(url: string): void;
   /** Asks the workbench to repaint, for a screen whose data changed without a state change. */
   repaint(): void;
+  now(): number;
 }
 
 export interface Screen {

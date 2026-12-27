@@ -33,6 +33,8 @@ export type DockAction =
   | "decline"
   | "submit"
   | "skip"
+  /** Puts the message in the prompt aside, to answer a question. */
+  | "aside"
   | "next"
   | "prev"
   | { readonly kind: "digit"; readonly value: number };
@@ -88,6 +90,12 @@ export interface KeyContext {
   readonly draftEmpty: boolean;
   /** True while the prompt holds words the owner is writing, so letters must stay letters. */
   readonly typing?: boolean;
+  /** True while those words were there before the question that waits. */
+  readonly isDraftMessage?: boolean;
+  /** True where no words of the owner are an answer, so a number key chooses also after some. */
+  readonly takesOnlyChoices?: boolean;
+  /** How many parts the waiting question has; Tab goes between them. */
+  readonly questionParts?: number;
 }
 
 function name(key: KeyStroke): string {
@@ -148,6 +156,10 @@ function modalAction(key: KeyStroke, modal: Modal): Command {
     const edit = EDIT_KEYS[keyName];
     if (edit !== undefined && key.ctrl !== true) return { kind: "edit", op: edit };
   } else {
+    // Enter confirms, so letters after the question are a sentence that must not end in a yes.
+    if (modal.kind === "confirm" && printable(key) !== null) {
+      return { kind: "modal", action: "cancel" };
+    }
     if (keyName === "home") return { kind: "modal", action: "top" };
     if (keyName === "end") return { kind: "modal", action: "bottom" };
     if (key.sequence === " ") return { kind: "modal", action: "toggle" };
@@ -193,8 +205,6 @@ function dockKey(key: KeyStroke, kind: "approval" | "question"): Command | null 
     case "return":
     case "enter":
       return { kind: "dock", action: "submit" };
-    case "tab":
-      return { kind: "dock", action: key.shift === true ? "prev" : "next" };
     default:
       break;
   }
@@ -281,6 +291,15 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
     }
   }
 
+  const typing = context.typing === true;
+  const isMessage = typing && context.isDraftMessage === true;
+  const isAnswering = context.dockKind === "question" && context.focus === "composer";
+  if (keyName === "tab" && isAnswering && !context.screen) {
+    if (isMessage) return { kind: "dock", action: "aside" };
+    if ((context.questionParts ?? 1) > 1) {
+      return { kind: "dock", action: key.shift === true ? "prev" : "next" };
+    }
+  }
   if (keyName === "tab") return { kind: "focus", delta: key.shift === true ? -1 : 1 };
   if (keyName === "f1") return { kind: "toggleHelp" };
   // `?` opens help wherever it cannot be typed as text.
@@ -303,9 +322,18 @@ export function resolveKey(key: KeyStroke, context: KeyContext): Command {
 
   // A waiting request owns its keys wherever focus sits: the answer is what the thread needs.
   // Words being typed are the exception: an "a" inside a sentence must never grant a permission.
-  const typing = context.typing === true;
-  const typedDigit = typing && context.dockKind === "question" && /^[0-9]$/.test(keyName);
-  if (context.dockKind !== null && !(typing && context.dockKind === "approval") && !typedDigit) {
+  const typedDigit =
+    typing &&
+    context.dockKind === "question" &&
+    (isMessage || context.takesOnlyChoices !== true) &&
+    /^[0-9]$/.test(keyName);
+  const sendsMessage = isMessage && (keyName === "return" || keyName === "enter");
+  if (
+    context.dockKind !== null &&
+    !(typing && context.dockKind === "approval") &&
+    !typedDigit &&
+    !sendsMessage
+  ) {
     const dock = dockKey(key, context.dockKind);
     if (dock !== null) return dock;
   }

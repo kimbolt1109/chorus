@@ -2,6 +2,7 @@ import type { LessonAction, LessonView, PlaybookMode, PlaybookSnapshot } from "@
 
 import { detailLines, type PanelRow } from "@/views/panel.js";
 import { timeAgo } from "./format.js";
+import { createDialogs, type Answer } from "./dialogs.js";
 import { createListScreen, type ListScreenSpec } from "./listScreen.js";
 import type { Screen, ScreenHost } from "./types.js";
 
@@ -179,7 +180,7 @@ function currentProjectId(host: ScreenHost): string | null {
 
 /** What Uriel learned: lessons that wait, are on trial, in use or retired, and the runs behind them. */
 export function createPlaybookScreen(host: ScreenHost): Screen {
-  let editing: LessonView | null = null;
+  const dialogs = createDialogs(host, "playbook");
 
   /** Runs one request and turns a refusal, such as "three are on trial", into a toast. */
   async function attempt(work: () => Promise<string>): Promise<"refresh"> {
@@ -204,19 +205,55 @@ export function createPlaybookScreen(host: ScreenHost): Screen {
         host.toast("info", "Retire the lesson first, then delete it.");
         return;
       }
-      return attempt(async () => {
-        await host.client.request("playbook.decide", { lessonId: view.lesson.id, action });
-        return done;
+      const apply = () =>
+        attempt(async () => {
+          await host.client.request("playbook.decide", { lessonId: view.lesson.id, action });
+          return done;
+        });
+      if (action !== "delete") return apply();
+      dialogs.confirm({
+        title: "Delete this lesson?",
+        body: `${view.lesson.rule}\n\nWhat its trial showed is deleted too. This cannot be undone.`,
+        label: "Delete",
+        command: "delete",
+        run: async () => {
+          await apply();
+          await screen.reload();
+        },
       });
+      return;
     },
   });
 
+  async function save(view: LessonView | null, values: Answer["values"]): Promise<void> {
+    const rule = (values.rule ?? "").trim();
+    if (rule === "") throw new Error("A lesson needs one instruction.");
+    const here = view?.lesson.projectId ?? currentProjectId(host);
+    const isHere = values.where === "this project";
+    if (isHere && here === null) {
+      throw new Error("Open a thread in a project first, or choose every project.");
+    }
+    await host.client.request("playbook.save", {
+      ...(view === null ? {} : { lessonId: view.lesson.id, kinds: view.lesson.kinds }),
+      rule,
+      why: values.why ?? "",
+      role: values.role === "planner" ? "planner" : "builder",
+      projectId: isHere ? here : null,
+    });
+    host.toast(
+      "success",
+      view === null ? "Saved. Every matching task gets it from now on." : "Saved.",
+    );
+    await screen.reload();
+  }
+
   function openForm(view: LessonView | null): void {
-    editing = view;
     const everywhere = view === null ? currentProjectId(host) === null : !view.lesson.projectId;
-    host.form(
-      view === null ? "Write a lesson" : "Edit the lesson",
-      [
+    dialogs.ask({
+      title: view === null ? "Write a lesson" : "Edit the lesson",
+      command: "save",
+      about: view?.lesson.id ?? "new",
+      fields: [
         {
           key: "rule",
           label: "Lesson",
@@ -248,8 +285,10 @@ export function createPlaybookScreen(host: ScreenHost): Screen {
           hint: "this project · every project",
         },
       ],
-      "save",
-    );
+      refusal: "Not saved",
+      later: `Lesson not saved, press ${view === null ? "n" : "e on it"} to try again`,
+      send: ({ values }) => save(view, values),
+    });
   }
 
   const changeMode = (data: PlaybookSnapshot) =>
@@ -364,30 +403,8 @@ export function createPlaybookScreen(host: ScreenHost): Screen {
   const screen = createListScreen(host, spec);
   return {
     ...screen,
-    async submit(_command, value, values) {
-      const rule = (values?.rule ?? value).trim();
-      if (rule === "") {
-        host.toast("danger", "A lesson needs one instruction.");
-        return;
-      }
-      const view = editing;
-      const here = view?.lesson.projectId ?? currentProjectId(host);
-      if (values?.where === "this project" && here === null) {
-        host.toast("danger", "Open a thread in a project first, or choose every project.");
-        return;
-      }
-      await attempt(async () => {
-        await host.client.request("playbook.save", {
-          ...(view === null ? {} : { lessonId: view.lesson.id, kinds: view.lesson.kinds }),
-          rule,
-          why: values?.why ?? "",
-          role: values?.role === "planner" ? "planner" : "builder",
-          projectId: values?.where === "this project" ? here : null,
-        });
-        return view === null ? "Saved. Every matching task gets it from now on." : "Saved.";
-      });
-      editing = null;
-      await screen.enter();
+    async submit(command, value, values) {
+      await dialogs.submit(command, value, values);
     },
   };
 }
