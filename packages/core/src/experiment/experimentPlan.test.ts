@@ -36,6 +36,16 @@ describe("the size of an experiment", () => {
     expect(stopRuleFor(plan(20, { giveUp: "level" })).giveUp).toBe("level");
   });
 
+  it("refuses to give up only while level in a small plan, whose rule cannot do that", () => {
+    const parse = (tasks: number) =>
+      ExperimentPlanSchema.safeParse(planInput(tasks, { giveUp: "level" }));
+    expect(parse(16).success).toBe(true);
+    const small = parse(15);
+    expect(small.error?.issues).toMatchObject([
+      { path: ["giveUp"], message: expect.stringContaining("more than 60 pairs") as string },
+    ]);
+  });
+
   it("refuses more than 4 passes and two tasks with one name", () => {
     expect(ExperimentPlanSchema.safeParse(planInput(20, { passes: 5 })).success).toBe(false);
     const [task] = planInput(1).tasks;

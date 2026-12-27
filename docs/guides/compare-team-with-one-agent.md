@@ -80,7 +80,7 @@ Make a folder outside every project and put this `plan.json` in it:
 
 The one agent is the member with the `lead` seat. Other settings, with their defaults: `passes` (4, how
 often each task is done), `pairs` (80, the most pairs), `minutesPerSide` (60), `minutesPerCheck` (10),
-`giveUp` (`"not_ahead"`; `"level"` also looks for a team that is worse), `prices` for models without a
+`giveUp` (`"not_ahead"`; `"level"` also looks for a team that is worse, and needs more than 60 pairs), `prices` for models without a
 known price and `profiles` for accounts that differ from Uriel's defaults. Never put a key in the file.
 
 ## 2. Run it
@@ -127,7 +127,8 @@ are not passed on, so the tools use your plans.
 - **The team is not clearly ahead** or **Not settled**: use one agent, because it is cheaper. This is
   no proof that both are as good. `--keep-going` goes on after the first of the two.
 - **One agent is better**: rare, because the experiment gives up first. With `"giveUp": "level"` a team
-  that is 20 points worse is found in 88 of 100 experiments instead of 24.
+  that is 20 points worse is found in 88 of 100 experiments instead of 24. That takes a
+  plan of more than 60 pairs: the rule for smaller ones always gives up half way.
 
 With 80 pairs a team that is 20 points better is found about 9 times in 10, one that is 10 points better
 about 3 times in 10. A gain of 5 points cannot be shown. These numbers hold when the sides differ on a

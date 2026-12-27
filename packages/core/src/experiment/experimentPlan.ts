@@ -78,6 +78,10 @@ export const ExperimentPlanSchema = z
   .refine((plan) => new Set(plan.tasks.map((task) => task.id)).size === plan.tasks.length, {
     message: "every task needs an id of its own",
     path: ["tasks"],
+  })
+  .refine((plan) => plan.giveUp !== "level" || plannedPairCount(plan) > FIXED_RULE_PAIRS, {
+    message: `"level" needs a plan of more than ${FIXED_RULE_PAIRS} pairs. The rule for smaller plans always gives up half way when the team is not ahead`,
+    path: ["giveUp"],
   });
 export type ExperimentPlan = z.infer<typeof ExperimentPlanSchema>;
 export type ExperimentPlanInput = z.input<typeof ExperimentPlanSchema>;
@@ -92,7 +96,13 @@ export interface PlannedPair {
   readonly first: ExperimentSide;
 }
 
-export function plannedPairCount(plan: ExperimentPlan): number {
+interface PlanSize {
+  readonly pairs: number;
+  readonly passes: number;
+  readonly tasks: readonly unknown[];
+}
+
+export function plannedPairCount(plan: PlanSize): number {
   return Math.min(plan.pairs, plan.tasks.length * plan.passes);
 }
 
