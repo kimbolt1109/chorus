@@ -177,10 +177,16 @@ export function createClaudeAdapter(
               sessionId: () => session?.nativeSessionId() ?? null,
             });
       cleanup = async () => mcp?.close();
+      const kept = keepsUserSettings(profile.lean, options)
+        ? await readKeptSettings(env, options.cwd, projectOnly)
+        : undefined;
+      if (projectOnly && kept?.servers === undefined) {
+        deps.logger.warn(
+          "the owner's Claude Code settings could not be read, so this light session gets only the MCP servers that Uriel hands it",
+        );
+      }
       const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
-        kept: keepsUserSettings(profile.lean, options)
-          ? await readKeptSettings(env, options.cwd, projectOnly)
-          : undefined,
+        kept,
         ownerServers: mcp?.entries,
       });
       cleanup = async () => {

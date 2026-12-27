@@ -17,7 +17,8 @@ export interface KeptSettings {
   hasHooks: boolean;
   /**
    * The user's own MCP servers, when the session still gets the project's. Those are left to Claude
-   * Code, which knows the ones the owner rejected; without this it gets no server but Uriel's.
+   * Code, which knows the ones the owner rejected; without this it gets no server but Uriel's, as
+   * when the files that name the user's servers and plugins cannot be opened.
    */
   servers?: readonly string[];
 }
@@ -38,7 +39,7 @@ export async function readKeptSettings(
     plugins: plugins.filter((name) => !theirs.has(name)),
     skills,
     hasHooks,
-    ...(files === null ? {} : { servers: userServerNames(files) }),
+    ...(files?.isComplete === true ? { servers: userServerNames(files) } : {}),
   };
 }
 

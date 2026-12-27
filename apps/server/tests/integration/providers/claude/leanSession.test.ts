@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createClaudeAdapter } from "@/infrastructure/providers/claude/claudeAdapter.js";
 import { depsStub } from "@tests/support/adapterDepsStub.js";
+import { recordingLogger, type LogEntry } from "@tests/support/loggers.js";
 
 import { profile } from "./replaySession.js";
 
@@ -14,12 +15,14 @@ let home: string;
 let cwd: string;
 /** What a settings file held when the CLI would have started; it is deleted after that. */
 let settingsFile: string | undefined;
+let logs: LogEntry[];
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "chorus-claude-lean-"));
   cwd = join(home, "project");
   mkdirSync(cwd);
   settingsFile = undefined;
+  logs = [];
   writeUserFile("settings.json", JSON.stringify({ enabledPlugins: { "tools@shop": true } }));
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -36,8 +39,10 @@ async function argsFor(
   { lean = false }: { lean?: boolean } = {},
 ): Promise<string[]> {
   let args: string[] = [];
+  const { logger, entries } = recordingLogger();
+  logs = entries;
   const adapter = createClaudeAdapter(profile({ lean }), {
-    ...depsStub(),
+    ...depsStub({ logger }),
     dataDir: home,
     env: { USERPROFILE: home, HOME: home },
     spawn: (launch) => {
@@ -190,7 +195,24 @@ describe("a lean Claude session that keeps the user's settings", () => {
         enabledPlugins: { "tools@shop": false },
         disableClaudeAiConnectors: true,
       });
+      expect(logs).toEqual([]);
     });
+
+    it.each([".claude.json", ".claude/settings.json"])(
+      "starts no servers but Uriel's when %s is there and cannot be opened, and logs it",
+      async (name) => {
+        rmSync(join(home, name));
+        mkdirSync(join(home, name));
+
+        const args = await argsFor(LIGHT);
+
+        expect(args).toContain("--strict-mcp-config");
+        expect(settingsOf(args) ?? {}).not.toHaveProperty("deniedMcpServers");
+        expect(logs).toMatchObject([
+          { level: "warn", message: expect.stringContaining("could not be read") },
+        ]);
+      },
+    );
   });
 
   it("still leaves them out when the owner made the whole profile lean", async () => {

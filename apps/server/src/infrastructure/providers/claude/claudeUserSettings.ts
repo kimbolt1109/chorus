@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { readEnv } from "@/infrastructure/process/findExecutable.js";
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { parseJsonFile } from "@/infrastructure/providers/claudeMcp/claudeConfigFiles.js";
 
 /** The folder of the user's Claude Code settings, skills and commands. */
 export function claudeConfigDir(
@@ -45,7 +46,7 @@ async function readSettings(env: AdapterDeps["env"], platform: NodeJS.Platform):
   const configDir = claudeConfigDir(env, platform);
   if (configDir === undefined) return undefined;
   try {
-    return JSON.parse(await readFile(join(configDir, "settings.json"), "utf8"));
+    return parseJsonFile(await readFile(join(configDir, "settings.json")));
   } catch (error) {
     const isMissing = error instanceof Error && "code" in error && error.code === "ENOENT";
     return isMissing ? undefined : UNREADABLE;

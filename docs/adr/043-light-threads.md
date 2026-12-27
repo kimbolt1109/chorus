@@ -32,7 +32,9 @@ their plugins, skills and commands. New for light threads:
   rejected. Claude Code decides itself which of the project's servers run, in `.mcp.json` and in the
   owner's settings for this project, so a light thread never runs one that a full thread would not.
 - The servers in the owner's settings are named in `deniedMcpServers`, and `disableClaudeAiConnectors`
-  is set. A name that the project uses too is left alone, because a denial would take both.
+  is set. A name that the project uses too is left alone, because a denial would take both. If the
+  files with their names are there and cannot be opened, the session does get `--strict-mcp-config`,
+  and the log says so.
 - The project's servers start at their first call through Uriel
   ([ADR 041](041-mcp-servers-start-when-used.md)). No other server is handed over: an entry under its
   name would bring it back.

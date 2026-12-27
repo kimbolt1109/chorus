@@ -21,6 +21,8 @@ export interface ClaudeConfigFiles {
   /** `.claude.json`: the owner's servers, and what is kept for each project. */
   global: JsonObject;
   userSettings: JsonObject;
+  /** False when one of the two above is there and could not be opened. */
+  isComplete: boolean;
   /** `.claude/settings.json` and `settings.local.json` of the folder, the stronger one last. */
   projectSettings: JsonObject[];
   /** The `.mcp.json` files of the folder and those above it, the nearest first. */
@@ -51,8 +53,8 @@ export async function readFilesBesideRules(
   const configDir = chosen || join(home, ".claude");
   const [project, global, userSettings, shared, local, mcpFiles] = await Promise.all([
     findProject(folder),
-    readJsonObject(join(chosen || home, ".claude.json")),
-    readJsonObject(join(configDir, "settings.json")),
+    readGlobalConfig(configDir, chosen || home),
+    openJsonObject(join(configDir, "settings.json")),
     readJsonObject(join(folder, ".claude", "settings.json")),
     readJsonObject(join(folder, ".claude", "settings.local.json")),
     Promise.all(foldersUpFrom(folder).map((above) => readJsonObject(join(above, ".mcp.json")))),
@@ -63,8 +65,9 @@ export async function readFilesBesideRules(
     chosenConfigDir: chosen || null,
     home,
     ...project,
-    global,
-    userSettings,
+    global: global ?? {},
+    userSettings: userSettings ?? {},
+    isComplete: global !== null && userSettings !== null,
     projectSettings: [shared, local],
     mcpFiles,
   };
@@ -94,14 +97,40 @@ export function claudeHome(env: Environment, platform: NodeJS.Platform): string 
   return readEnv(env, platform === "win32" ? "USERPROFILE" : "HOME", platform) || homedir();
 }
 
+/** Older versions kept it in the settings folder, and where that file is left only it counts. */
+async function readGlobalConfig(configDir: string, folder: string): Promise<JsonObject | null> {
+  const old = join(configDir, ".config.json");
+  return openJsonObject((await exists(old)) ? old : join(folder, ".claude.json"));
+}
+
 /** An object from a JSON file; empty when there is no such file or it cannot be read. */
-export async function readJsonObject(path: string): Promise<JsonObject> {
+async function readJsonObject(path: string): Promise<JsonObject> {
+  return (await openJsonObject(path)) ?? {};
+}
+
+/**
+ * Null when the file is there and cannot be opened. One that is not JSON counts as empty, because
+ * Claude Code takes nothing from it either.
+ */
+async function openJsonObject(path: string): Promise<JsonObject | null> {
+  let bytes: Buffer;
   try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"));
+    bytes = await readFile(path);
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT" ? {} : null;
+  }
+  try {
+    const value = parseJsonFile(bytes);
     return isObject(value) ? value : {};
   } catch {
     return {};
   }
+}
+
+/** Windows editors and PowerShell add a byte order mark or write UTF-16; Claude Code takes both. */
+export function parseJsonFile(bytes: Buffer): unknown {
+  const isUtf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
+  return JSON.parse(new TextDecoder(isUtf16 ? "utf-16le" : "utf-8").decode(bytes));
 }
 
 export function isObject(value: unknown): value is JsonObject {
