@@ -219,7 +219,7 @@ describe("handing the owner's MCP servers over", () => {
   it("does nothing when it is off, or where a proxy stands between", async () => {
     claude.configure({ mcpServers: { notes: NOTES } });
     const input = { command: "claude", folder: claude.project, sessionId: () => null };
-    const proxy = { ...claude.env, HTTP_PROXY: "http://proxy:8080" };
+    const proxy = { ...claude.env, HTTPS_PROXY: "http://proxy:8080" };
     expect(await handover.open({ ...input, env: proxy })).toBeNull();
     settings = { enabled: false, modes: {} };
     expect(await handover.open({ ...input, env: claude.env })).toBeNull();

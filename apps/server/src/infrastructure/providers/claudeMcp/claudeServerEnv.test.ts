@@ -40,13 +40,21 @@ describe("settingsEnv", () => {
 });
 
 describe("sendsLoopbackToProxy", () => {
-  it("is so for a proxy without an exception for this computer", () => {
-    const proxy = { http_proxy: "http://proxy:8080" };
-    expect(sendsLoopbackToProxy(proxy, "linux")).toBe(true);
-    expect(sendsLoopbackToProxy({ ...proxy, NO_PROXY: "localhost,127.0.0.1" }, "linux")).toBe(
-      false,
-    );
-    expect(sendsLoopbackToProxy({ HTTPS_PROXY: "http://proxy:8080" }, "linux")).toBe(false);
+  const PROXY = "http://proxy:8080";
+
+  it.each(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"])(
+    "is so with %s alone, which Claude Code uses for every address",
+    (name) => {
+      expect(sendsLoopbackToProxy({ [name]: PROXY }, "linux")).toBe(true);
+      expect(sendsLoopbackToProxy({ [name]: PROXY, NO_PROXY: "localhost" }, "linux")).toBe(true);
+    },
+  );
+
+  it("is not so without a proxy, or with an exception for this computer", () => {
+    for (const NO_PROXY of ["localhost, 127.0.0.1", "127.0.0.0/8", "*"]) {
+      expect(sendsLoopbackToProxy({ HTTPS_PROXY: PROXY, NO_PROXY }, "linux")).toBe(false);
+    }
+    expect(sendsLoopbackToProxy({ HTTPS_PROXY: "" }, "linux")).toBe(false);
     expect(sendsLoopbackToProxy({}, "linux")).toBe(false);
   });
 });

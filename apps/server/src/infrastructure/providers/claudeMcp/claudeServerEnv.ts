@@ -58,11 +58,14 @@ export function expandVariables(text: string, env: Environment, platform: NodeJS
   });
 }
 
-/** Whether a request to this computer would go to a proxy, which cannot reach Uriel. */
+/**
+ * Whether a request to this computer would go to a proxy, which cannot reach Uriel and would see the
+ * session's token. Claude Code uses a proxy for https also for a plain http address.
+ */
 export function sendsLoopbackToProxy(env: Environment, platform: NodeJS.Platform): boolean {
   const read = (name: string) =>
     readEnv(env, name, platform) || readEnv(env, name.toLowerCase(), platform);
-  if (!read("HTTP_PROXY") && !read("ALL_PROXY")) return false;
+  if (!["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].some(read)) return false;
   const exceptions = (read("NO_PROXY") ?? "").split(/[\s,]+/);
   return !exceptions.some((host) => host === "*" || host === "127.0.0.1" || host === "127.0.0.0/8");
 }
