@@ -169,7 +169,11 @@ function describe(
       plugin === null ? null : [plugin.root, plugin.version],
     ]),
     place: files.place,
-    valuesKey: digest([[files.userSettings, ...files.projectSettings].map(settingsEnv), own]),
+    valuesKey: digest([
+      [files.userSettings, ...files.projectSettings].map(settingsEnv),
+      own,
+      [written.command, ...written.args].map((text) => expandVariables(text, processEnv, platform)),
+    ]),
     canShare: project === null && !everything.includes("CLAUDE_PROJECT_DIR"),
     shareKey: digest([
       settingsEnv(files.userSettings),

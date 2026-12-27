@@ -113,6 +113,18 @@ describe("a server's description", () => {
     expect(after.valuesKey).not.toBe(before.valuesKey);
   });
 
+  it("tells a changed value that only the arguments use, but not another worktree", async () => {
+    claude.configure({ mcpServers: { a: tool("a", { args: ["--sets", "${SETS}"] }) } });
+    claude.env = { ...claude.env, SETS: "repos" };
+    const before = await only();
+    claude.env = { ...claude.env, SETS: "issues" };
+    const after = await only();
+
+    expect(after.hash).toBe(before.hash);
+    expect(after.valuesKey).not.toBe(before.valuesKey);
+    expect((await only(join(claude.root, "elsewhere"))).valuesKey).toBe(after.valuesKey);
+  });
+
   it("tells changed values also when they come from elsewhere", async () => {
     claude.configure({ mcpServers: { a: tool("a", { env: { SETS: "${SETS}" } }) } });
     const keys = new Set([(await only()).valuesKey]);
