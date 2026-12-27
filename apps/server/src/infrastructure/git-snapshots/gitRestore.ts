@@ -56,6 +56,32 @@ export async function restoreCheckpoint(
   });
 }
 
+/**
+ * Deletes files that no checkpoint holds, such as ignored ones. Git also names those behind a
+ * junction, which would be deleted where they really are, so they are left out.
+ */
+export async function deleteFiles(
+  git: ToolRunner,
+  cwd: string,
+  paths: readonly string[],
+): Promise<void> {
+  const root = await repositoryRoot(git, cwd);
+  const own: string[] = [];
+  for (const path of paths) if (!(await isBehindLink(root, path))) own.push(path);
+  const [first, ...others] = await removeFiles(root, own);
+  if (first === undefined) return;
+  const failed = [first, ...others].map(({ path }) => path).join(", ");
+  throw new GitError(`Could not delete ${failed}`, { cause: first.error });
+}
+
+async function isBehindLink(root: string, path: string): Promise<boolean> {
+  for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
+    const info = await lstat(join(root, folder)).catch(() => null);
+    if (info?.isSymbolicLink() === true) return true;
+  }
+  return false;
+}
+
 interface RemovalFailure {
   path: string;
   error: unknown;

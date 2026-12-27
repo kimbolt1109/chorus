@@ -14,7 +14,7 @@ import {
   listCheckpoints,
 } from "@/infrastructure/git-snapshots/gitCheckpoints.js";
 import { diffTreeStat, diffTrees } from "@/infrastructure/git-snapshots/gitDiffs.js";
-import { restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
+import { deleteFiles, restoreCheckpoint } from "@/infrastructure/git-snapshots/gitRestore.js";
 import { changedOnDisk, snapshotTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 import { createGithubCli } from "@/infrastructure/github/githubCli.js";
 import { getLogger } from "@/lib/logger.js";
@@ -71,6 +71,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     changedOnDisk: (cwd, commit, paths, except) => changedOnDisk(git, cwd, commit, paths, except),
     createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),
     restoreCheckpoint: (cwd, refName) => restoreCheckpoint(git, cwd, refName),
+    deleteFiles: (cwd, paths) => deleteFiles(git, cwd, paths),
     deleteCheckpoints: (cwd, name) => deleteCheckpoints(git, cwd, name),
     listCheckpoints: (cwd) => listCheckpoints(git, cwd),
     dropCheckpoints: (cwd, names) => dropCheckpoints(git, cwd, names),

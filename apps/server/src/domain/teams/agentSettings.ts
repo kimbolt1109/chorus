@@ -53,6 +53,18 @@ export function changedAgentSettings(
   return git.changedOnDisk(cwd, commit, paths, WORKING_PATHS);
 }
 
+/**
+ * The settings files that git ignores, the project .env included. No snapshot, checkpoint or commit
+ * holds them. `snapshot` is the folder as it is now: a commit or a tree.
+ */
+export function ignoredAgentSettings(
+  git: WorkspaceGit,
+  cwd: string,
+  snapshot: string,
+): Promise<string[]> {
+  return changedAgentSettings(git, cwd, snapshot, { envFile: true });
+}
+
 /** Whether an agent this run can open, for `task` or for another, loads the project .env. */
 export function runLoadsEnvFile(
   providers: Pick<ProviderRegistryPort, "getEntry">,

@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import {
+  changedAgentSettings,
+  ignoredAgentSettings,
+  settingsChangedReason,
+} from "./agentSettings.js";
 
 describe("agent settings", () => {
   it("asks git about the settings files each CLI loads, and leaves out what a CLI writes", async () => {
@@ -44,6 +48,15 @@ describe("agent settings", () => {
     });
 
     expect(changedOnDisk.mock.calls[0]?.[2].includes(".env")).toBe(envFile);
+  });
+
+  it("asks for the ones git ignores against the files as they are, whoever loads the .env", async () => {
+    const changedOnDisk = vi.fn<WorkspaceGit["changedOnDisk"]>(async () => [".env"]);
+    const git = { changedOnDisk } as unknown as WorkspaceGit;
+
+    expect(await ignoredAgentSettings(git, "/task", "tree-now")).toEqual([".env"]);
+    expect(changedOnDisk.mock.calls[0]?.[1]).toBe("tree-now");
+    expect(changedOnDisk.mock.calls[0]?.[2]).toContain(".env");
   });
 
   it("names at most five changed files and counts the rest", () => {

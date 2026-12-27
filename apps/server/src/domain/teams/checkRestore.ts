@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { ignoredAgentSettings } from "./agentSettings.js";
 import { nameFiles } from "./taskFolders.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 
@@ -14,23 +15,37 @@ export interface CheckScope {
   onReplaced: (note: string) => void;
 }
 
+const beforeCheck = (scope: string): string => `${scope}/check`;
+/** There while the check runs in a folder that had ignored agent settings before it. */
+const hadSettings = (scope: string): string => `${scope}/check-settings`;
+
 /**
  * Runs `work` in `cwd`, then puts the files back as they were before it, so nothing a check writes is
  * ever committed. What the restore removes is first kept in a checkpoint of its own, because someone
  * may have edited a file while the command ran; without that copy nothing is removed.
+ *
+ * What git ignores stays, but for new agent settings, such as a .env the check copies into place. An
+ * agent opened there would load them, and whoever worked there would be blamed for them.
  */
 export async function runAndRestore<T>(
   git: WorkspaceGit,
   input: CheckScope & { work: () => Promise<T>; logger: Logger },
 ): Promise<T> {
   const { cwd, scope } = input;
-  const before = `${scope}/check`;
-  await git.createCheckpoint(cwd, before, "before the check");
+  const tree = await git.createCheckpoint(cwd, beforeCheck(scope), "before the check");
+  const settings = await ignoredAgentSettings(git, cwd, tree);
+  if (settings.length > 0) {
+    await git.createCheckpoint(
+      cwd,
+      hadSettings(scope),
+      "agent settings were there before the check",
+    );
+  }
   try {
     return await input.work();
   } finally {
     try {
-      await putBack(git, input);
+      await putBack(git, input, { tree, settings });
     } catch (error) {
       input.logger.warn("could not put the worktree back after the check", { cwd, error });
     }
@@ -39,8 +54,7 @@ export async function runAndRestore<T>(
 
 /** Whether a check of `scope` began and its files were never put back; `cwd` is any folder there is. */
 export function isCheckCutOff(git: WorkspaceGit, cwd: string, scope: string): Promise<boolean> {
-  const before = `${scope}/check`;
-  return git.isAncestor(cwd, before, before);
+  return git.isAncestor(cwd, beforeCheck(scope), beforeCheck(scope));
 }
 
 /**
@@ -48,11 +62,25 @@ export function isCheckCutOff(git: WorkspaceGit, cwd: string, scope: string): Pr
  * check was cut off there, or when the folder has moved on since: then its files are newer work.
  */
 export async function undoInterruptedCheck(git: WorkspaceGit, input: CheckScope): Promise<void> {
-  if (await git.isAncestor(input.cwd, "HEAD", `${input.scope}/check`)) await putBack(git, input);
+  const { cwd, scope } = input;
+  if (!(await git.isAncestor(cwd, "HEAD", beforeCheck(scope)))) return;
+  const hadSome = await git.isAncestor(cwd, hadSettings(scope), hadSettings(scope));
+  await putBack(git, input, { settings: hadSome ? "unknown" : [] });
 }
 
-async function putBack(git: WorkspaceGit, { cwd, scope, onReplaced }: CheckScope): Promise<void> {
-  const before = `${scope}/check`;
+interface BeforeCheck {
+  /** The files as they were; omitted, they are read once they are back. */
+  tree?: string;
+  /** The ignored agent settings there were. With "unknown" ones the check's own stay as well. */
+  settings: readonly string[] | "unknown";
+}
+
+async function putBack(
+  git: WorkspaceGit,
+  { cwd, scope, onReplaced }: CheckScope,
+  { tree, settings }: BeforeCheck,
+): Promise<void> {
+  const before = beforeCheck(scope);
   const changed = await pathsChangedSince(git, cwd, before);
   if (changed.length > 0) {
     const name = `${scope}/replaced-${randomUUID().slice(0, 8)}`;
@@ -60,7 +88,18 @@ async function putBack(git: WorkspaceGit, { cwd, scope, onReplaced }: CheckScope
     onReplaced(replacedNote(changed, copy));
   }
   await git.restoreCheckpoint(cwd, before);
-  await git.deleteCheckpoints(cwd, before);
+  try {
+    if (settings !== "unknown") {
+      const now = await ignoredAgentSettings(git, cwd, tree ?? (await git.snapshot(cwd)));
+      const made = now.filter((file) => !settings.includes(file));
+      if (made.length > 0) await git.deleteFiles(cwd, made);
+    }
+  } finally {
+    await git.deleteCheckpoints(cwd, before);
+    if (settings === "unknown" || settings.length > 0) {
+      await git.deleteCheckpoints(cwd, hadSettings(scope));
+    }
+  }
 }
 
 function replacedNote(files: readonly string[], commit: string): string {
