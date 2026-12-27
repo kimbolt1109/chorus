@@ -5,6 +5,7 @@ import type { Thread } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
+import { guardTaskFolders } from "@/domain/teams/folderGuard.js";
 import { TeamIntegration } from "@/domain/teams/teamIntegration.js";
 import type { CreateTeamThreadOptions, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { aProject, aProviderEntry, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
@@ -14,7 +15,10 @@ import {
   createWorkspaceForTests,
   removeTempDirs,
   repoAt,
+  type TempRepo,
 } from "@tests/support/gitRepo.js";
+
+import { copyEnvOnCheckout } from "./fixerRig.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -26,12 +30,22 @@ const BOTH = "from one\nfrom two\n";
 
 type Folder = ReturnType<typeof repoAt> & { put: (file: string, text: string) => void };
 
+interface Around {
+  /** Runs on the repository before the run branches from it. */
+  prepare?: (repo: TempRepo) => void;
+  /** Runs in the integration folder between the two merges. */
+  between?: (folder: TempRepo) => void;
+  /** Which account's CLI loads the project .env: the resolver's, or one that comes after it. */
+  envReader?: "claude-main" | "qwen-main";
+}
+
 /**
  * Task one is merged; task two changed the same line, so merging it needs the scripted resolver. Task
  * three conflicts with nothing.
  */
-async function mergeWith(resolver: (folder: Folder) => void) {
+async function mergeWith(resolver: (folder: Folder) => void, around: Around = {}) {
   const repo = createRepo();
+  around.prepare?.(repo);
   repo.write("shared.txt", "base\n");
   repo.write(TEST_FILE, 'it("works", () => {});\n');
   const baseRef = repo.commit("base");
@@ -45,11 +59,21 @@ async function mergeWith(resolver: (folder: Folder) => void) {
     await git.commitAll(path, `task ${id}`);
   }
 
-  const entry = aProviderEntry("claude-main");
+  const entries = ["claude-main", "qwen-main"].map((id) => {
+    const entry = aProviderEntry(id);
+    const readsProjectEnvFile = id === around.envReader;
+    return { ...entry, capabilities: { ...entry.capabilities, readsProjectEnvFile } };
+  });
+  const providers = {
+    listEntries: () => entries,
+    getEntry: (id: string) => entries.find(({ profile }) => profile.id === id) ?? null,
+  } as unknown as ProviderRegistryPort;
+  let turns = 0;
   let thread: Thread | null = null;
   const threads = {
     createTeamThread: (options: CreateTeamThreadOptions) => (thread = aThread(options)),
     runTeamTurn: async () => {
+      turns += 1;
       const dir = thread!.worktree!.path;
       const put = (file: string, text: string) => writeFileSync(join(dir, file), text);
       resolver({ ...repoAt(dir), put });
@@ -61,30 +85,38 @@ async function mergeWith(resolver: (folder: Folder) => void) {
   const notices: string[] = [];
   const integration = new TeamIntegration({
     git,
-    threads,
+    threads: guardTaskFolders(threads, { git, providers, store: { getThread: () => thread } }),
     worktreesDir,
-    providers: {
-      listEntries: () => [entry],
-      getEntry: () => entry,
-    } as unknown as ProviderRegistryPort,
+    providers,
     checkRunner: {
       run: async (_cwd, command) => ({ command, passed: true, exitCode: 0, tail: "" }),
     },
     onHeld: (_runId, reason) => held.push(reason),
     onNotice: (_runId, text) => notices.push(text),
   });
-  const run = aTeamRun({ id: "run-1", baseRef, baseBranch: "main", integrationBranch: BRANCH });
+  const { options } = aTeamRun();
+  const { easy } = options.routing;
+  const routing = { ...options.routing, easy: [...easy, { ...easy[0]!, profileId: "qwen-main" }] };
+  const run = aTeamRun({
+    id: "run-1",
+    baseRef,
+    baseBranch: "main",
+    integrationBranch: BRANCH,
+    options: { ...options, routing },
+  });
   const project = aProject({ path: repo.dir, defaultMode: "full" });
   const merge = (id: string) =>
     integration.mergeTaskBranch(run, project, aTeamTask({ id, branch: id }));
   await merge("one");
   const before = repo.git("rev-parse", BRANCH);
+  around.between?.(repoAt(integration.integrationPath("run-1")));
 
   const outcome = await merge("two");
 
   const folder = repoAt(integration.integrationPath("run-1"));
   return {
     outcome,
+    turns,
     held,
     notices,
     before,
@@ -203,6 +235,52 @@ describe("a resolver that changes agent settings", () => {
     expect(merged.tip).toBe(merged.before);
     expect(await merged.mergeThree()).toMatchObject({ ok: true });
     expect(existsSync(join(merged.folder.dir, ".claude"))).toBe(false);
+  });
+});
+
+describe("agent settings that were in the integration folder before the resolver", () => {
+  const LOCAL_SETTINGS = ".claude/settings.local.json";
+
+  it("do not keep it out, because the folder is made again and the merge begun once more", async () => {
+    const merged = await mergeWith(
+      (folder) => {
+        expect(folder.exists(LOCAL_SETTINGS)).toBe(false);
+        resolveAndCommit(folder);
+      },
+      {
+        prepare: (repo) => repo.write(".gitignore", `${LOCAL_SETTINGS}\n`),
+        between: (folder) => folder.write(LOCAL_SETTINGS, "{}\n"),
+      },
+    );
+
+    expect(merged.outcome).toEqual({ ok: true, commit: merged.tip });
+    expect(merged.parents()).toEqual([merged.before, merged.taskTip]);
+    expect(merged.notices.join("\n")).not.toContain("kept in commit");
+  });
+
+  it("are not held against it when they come with every new folder", async () => {
+    const merged = await mergeWith(resolveAndCommit, {
+      prepare: copyEnvOnCheckout,
+      envReader: "qwen-main",
+    });
+
+    expect(merged.outcome).toEqual({ ok: true, commit: merged.tip });
+  });
+
+  it("fail the merge, with the reason, when they come with every new folder and its CLI loads them", async () => {
+    const merged = await mergeWith(resolveAndCommit, {
+      prepare: copyEnvOnCheckout,
+      envReader: "claude-main",
+    });
+
+    expect(merged.turns).toBe(0);
+    expect(merged.outcome).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(
+        /^Agent settings changed in the integration folder \(\.env\).*, so the conflict resolver was not started$/,
+      ),
+    });
+    expect(merged.tip).toBe(merged.before);
   });
 });
 

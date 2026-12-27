@@ -1,3 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, readFile, readlink } from "node:fs/promises";
+import { join } from "node:path";
+
 import type { TeamRun, TeamTask } from "@chorus/core";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
@@ -65,6 +69,43 @@ export function ignoredAgentSettings(
   return changedAgentSettings(git, cwd, snapshot, { envFile: true });
 }
 
+/**
+ * The settings files in `cwd` that differ from `commit`, each with a digest of what is in it, so that
+ * `touchedSettings` can tell later which of them somebody wrote since.
+ */
+export async function readAgentSettings(
+  git: WorkspaceGit,
+  cwd: string,
+  commit: string,
+  options: { envFile?: boolean } = {},
+): Promise<ReadonlyMap<string, string>> {
+  const files = await changedAgentSettings(git, cwd, commit, options);
+  const digests = files.map(async (file) => [file, await digestOf(join(cwd, file))] as const);
+  return new Map(await Promise.all(digests));
+}
+
+/** Those of the files read `after` that were not there `before`, or not like that. */
+export function touchedSettings(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): string[] {
+  return [...after].filter(([file, digest]) => before.get(file) !== digest).map(([file]) => file);
+}
+
+/** What cannot be read is never the same twice. */
+async function digestOf(path: string): Promise<string> {
+  try {
+    const isLink = (await lstat(path)).isSymbolicLink();
+    if (isLink) return `link to ${await readlink(path)}`;
+    return createHash("sha256")
+      .update(await readFile(path))
+      .digest("hex");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENOTDIR" ? "deleted" : randomUUID();
+  }
+}
+
 /** Whether an agent this run can open, for `task` or for another, loads the project .env. */
 export function runLoadsEnvFile(
   providers: Pick<ProviderRegistryPort, "getEntry">,
@@ -84,6 +125,9 @@ export function runLoadsEnvFile(
 }
 
 /** Why no agent is opened in a folder whose settings changed. */
-export function settingsChangedReason(files: readonly string[]): string {
-  return `Agent settings changed in the task folder (${nameFiles(files)}), and an agent opened there would load them`;
+export function settingsChangedReason(
+  files: readonly string[],
+  folder: "task folder" | "integration folder" = "task folder",
+): string {
+  return `Agent settings changed in the ${folder} (${nameFiles(files)}), and an agent opened there would load them`;
 }

@@ -14,8 +14,15 @@ export interface TaskFolder {
   baseRef: string;
 }
 
-/** The folder's agent settings changed, so no agent opens there again. */
-export class FolderRefusedError extends ConflictError {}
+/** The folder's agent settings changed, so no agent opens there again. The message is for the owner. */
+export class FolderRefusedError extends ConflictError {
+  constructor(
+    message: string,
+    readonly files: readonly string[],
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Throws when the agent settings in the folder differ from the commit its work started from: another
@@ -29,8 +36,9 @@ export async function assertSafeToOpen(
   stopped: string,
 ): Promise<void> {
   if (folder === null) return;
-  const reason = await refusalOf(git, folder, readsEnvFile, stopped);
-  if (reason !== null) throw new FolderRefusedError(reason);
+  const { path, branch, baseRef } = folder;
+  const edited = await changedAgentSettings(git, path, baseRef, { envFile: readsEnvFile });
+  if (edited.length > 0) throw new FolderRefusedError(refusal(edited, branch, stopped), edited);
 }
 
 /** Why the folder's settings stop the task, and what its owner can do; null when they do not. */
@@ -41,7 +49,10 @@ export async function refusalOf(
   stopped: string,
 ): Promise<string | null> {
   const edited = await changedAgentSettings(git, path, baseRef, { envFile });
-  if (edited.length === 0) return null;
+  return edited.length === 0 ? null : refusal(edited, branch, stopped);
+}
+
+function refusal(edited: readonly string[], branch: string, stopped: string): string {
   return `${settingsChangedReason(edited)}, so ${stopped}. Read those files, then merge branch ${branch} yourself, or retry the task to start it over`;
 }
 

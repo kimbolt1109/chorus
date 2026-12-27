@@ -8,8 +8,9 @@ import type { WorkspaceGit, WorktreeInfo } from "@/domain/git/workspaceGit.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
+import { changedAgentSettings } from "./agentSettings.js";
 import { keepCopy } from "./keptCopies.js";
-import { moveAside, removeTaskFolders } from "./taskFolders.js";
+import { moveAside, nameFiles, removeTaskFolders } from "./taskFolders.js";
 
 /** No task folder has this name or starts with it and a dot: a task's id holds no dot. */
 const NAME = "integration";
@@ -56,6 +57,44 @@ export class IntegrationFolder {
     const task = this.make(run, projectPath).finally(() => {
       if (this.pending.get(run.id) === task) this.pending.delete(run.id);
     });
+    this.pending.set(run.id, task);
+    return task;
+  }
+
+  /**
+   * Makes the folder at `path` again when agent settings that are in no commit of the run lie in it,
+   * and ends a merge that was begun there; null when there are none. The owner may have worked in the
+   * folder, or a restart cut a helper off. `envFile` adds the project .env.
+   */
+  async withoutLeftSettings(
+    run: TeamRun,
+    projectPath: string,
+    path: string,
+    envFile: boolean,
+  ): Promise<string | null> {
+    const { git, onNotice } = this.deps;
+    const left = await changedAgentSettings(git, path, "HEAD", { envFile });
+    if (left.length === 0) return null;
+    onNotice?.(
+      run.id,
+      `The integration folder is made again, because agent settings that are in no commit were left in it (${nameFiles(left)}).`,
+    );
+    await git.abortMerge(path).catch(() => undefined);
+    return this.remake(run, projectPath);
+  }
+
+  /**
+   * Makes the folder again, without what git ignores in it. Whoever asks for it meanwhile gets the
+   * new one.
+   */
+  remake(run: TeamRun, projectPath: string): Promise<string> {
+    const earlier = this.pending.get(run.id)?.catch(() => undefined) ?? Promise.resolve();
+    const task = earlier
+      .then(() => this.remove(run, projectPath))
+      .then(() => this.make(run, projectPath))
+      .finally(() => {
+        if (this.pending.get(run.id) === task) this.pending.delete(run.id);
+      });
     this.pending.set(run.id, task);
     return task;
   }

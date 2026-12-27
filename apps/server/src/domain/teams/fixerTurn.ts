@@ -8,6 +8,7 @@ import {
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 
+import { settingsChangedReason } from "./agentSettings.js";
 import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import type { HeldTestChange, HelperChange } from "./heldTestChanges.js";
 import type { HelperTurns } from "./helperTurns.js";
@@ -21,6 +22,7 @@ export interface FixerTurnDeps extends IntegrationAgentDeps {
   holdTestChanges: (change: HelperChange) => Promise<HeldTestChange | null>;
   /** Whether what is committed in the folder is on the run's branch, with all of `from` in it. */
   isOnRunBranch: (cwd: string, from: string) => Promise<boolean>;
+  onNotice?: (runId: string, text: string) => void;
 }
 
 export interface FixerTurnInput {
@@ -62,6 +64,7 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
       outcome: turn,
       author,
       settings,
+      refused,
     } = await runIntegrationAgent(deps, {
       run,
       project,
@@ -86,8 +89,13 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
     const reply = turn.finalText;
     if (settings.length > 0) {
       const why = `Integration fixer ${attempt} changed agent settings (${nameFiles(settings)}), which nobody has read, so the attempt counts as failed and the change was taken out again.`;
-      await deps.turns.discard(run, project.path, why);
+      // Of files that git ignores nothing is discarded, and the owner has to know all the same.
+      if (!(await deps.turns.discard(run, project.path, why))) deps.onNotice?.(run.id, why);
       return { outcome: "settings", held: null, reply };
+    }
+    if (refused.length > 0) {
+      const why = settingsChangedReason(refused, "integration folder");
+      deps.onNotice?.(run.id, `Integration fixer ${attempt} was not started: ${why}.`);
     }
     if (turn.status !== "completed" || signal?.aborted === true) {
       return { outcome: "unfinished", held: null, reply };

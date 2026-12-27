@@ -70,12 +70,12 @@ export class HelperTurns {
   /**
    * Throws away what a turn that was never kept left, after keeping a copy of it; nothing to do when
    * there is none. Throws when it cannot, so that nothing is built on top of it. `why` is what the
-   * run is told instead of the usual words.
+   * run is told instead of the usual words. Answers whether there was something, and the run was told.
    */
-  async discard(run: TeamRun, projectPath: string, why = UNFINISHED): Promise<void> {
+  async discard(run: TeamRun, projectPath: string, why = UNFINISHED): Promise<boolean> {
     const from = this.starts.get(run.id);
     const { integrationBranch: branch } = run;
-    if (from === null || branch === null) return;
+    if (from === null || branch === null) return false;
     const { git } = this.deps;
     const cwd = await this.folder(run, projectPath);
     const inFolder =
@@ -83,7 +83,8 @@ export class HelperTurns {
     // The helper may have moved the branch and then left it, or have renamed or deleted it.
     const isThere = (await git.branches(cwd)).branches.includes(branch);
     const onBranch = isThere && !(await git.isAncestor(cwd, branch, from));
-    if (inFolder || onBranch || !(await git.isAncestor(cwd, from, branch))) {
+    const isChanged = inFolder || onBranch || !(await git.isAncestor(cwd, from, branch));
+    if (isChanged) {
       if (!this.deps.isOwnFolder(run.id, cwd) || git.resetWorktreeClean === undefined) {
         throw new ConflictError(
           `A change by a helper was never examined and is still in ${cwd}, which Uriel does not reset`,
@@ -103,6 +104,7 @@ export class HelperTurns {
       this.deps.onNotice?.(run.id, `${why}${copied}`);
     }
     this.starts.set(run.id, null);
+    return isChanged;
   }
 
   /** By path first: the helper may have left the folder on another branch. */

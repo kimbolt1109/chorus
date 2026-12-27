@@ -13,7 +13,8 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { TeamTurnOutcome, ThreadServicePort } from "@/domain/threads/threadPorts.js";
 
-import { changedAgentSettings, runLoadsEnvFile } from "./agentSettings.js";
+import { readAgentSettings, runLoadsEnvFile, touchedSettings } from "./agentSettings.js";
+import { FolderRefusedError } from "./folderGuard.js";
 import { buildRoutingContext, type AccountStates } from "./teamPersistence.js";
 
 export interface IntegrationAgentDeps {
@@ -46,15 +47,17 @@ export interface IntegrationAgentTurn {
 }
 
 export interface IntegrationAgentWork {
-  outcome: TeamTurnOutcome;
+  outcome: Pick<TeamTurnOutcome, "status" | "finalText" | "failure">;
   /** Who did it, so that someone else can be asked about the result. */
   author: ModelRef;
   /**
-   * The agent settings it changed. Nobody reads them before the next agents of the run would load
-   * them, so with any the work is not to be kept, and the folder has to be made again: git does not
-   * take out the ones it ignores.
+   * The agent settings it changed, and not those that were in the folder before it. Nobody reads
+   * them before the next agents of the run would load them, so with any the work is not to be kept,
+   * and the folder has to be made again: git does not take out the ones it ignores.
    */
   settings: string[];
+  /** The agent settings in the folder because of which its CLI was not started; mostly none. */
+  refused: readonly string[];
 }
 
 /**
@@ -66,6 +69,9 @@ export async function runIntegrationAgent(
   input: IntegrationAgentTurn,
 ): Promise<IntegrationAgentWork> {
   const author = pickHelperModel(deps, input);
+  const { worktreePath, from } = input;
+  const options = { envFile: runLoadsEnvFile(deps.providers, input.run, null) };
+  const before = await readAgentSettings(deps.git, worktreePath, from, options);
   const head = (await deps.git.headCommit(input.worktreePath)) ?? input.run.baseRef ?? "HEAD";
   const thread = deps.threads.createTeamThread({
     projectId: input.project.id,
@@ -87,21 +93,24 @@ export async function runIntegrationAgent(
     role: input.role,
     label: thread.title,
   });
-  let outcome: TeamTurnOutcome;
+  let outcome: IntegrationAgentWork["outcome"];
+  let refused: readonly string[] = [];
   try {
     outcome = await deps.threads.runTeamTurn(
       thread.id,
       { text: input.prompt, attachments: [] },
       { mcpServers: mcp?.mcpServers, signal: input.signal },
     );
+  } catch (error) {
+    if (!(error instanceof FolderRefusedError)) throw error;
+    outcome = { status: "failed", finalText: "", failure: null };
+    refused = error.files;
   } finally {
     mcp?.revoke();
     await deps.threads.closeThreadSession(thread.id).catch(() => undefined);
   }
-  const envFile = runLoadsEnvFile(deps.providers, input.run, null);
-  const { worktreePath, from } = input;
-  const settings = await changedAgentSettings(deps.git, worktreePath, from, { envFile });
-  return { outcome, author, settings };
+  const after = await readAgentSettings(deps.git, worktreePath, from, options);
+  return { outcome, author, settings: touchedSettings(before, after), refused };
 }
 
 function pickHelperModel(

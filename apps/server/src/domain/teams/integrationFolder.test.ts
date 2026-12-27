@@ -104,6 +104,24 @@ describe("the integration folder of a run", () => {
     expect(repo.gitIn(path, "rev-parse", "HEAD")).toBe(tip);
   });
 
+  it("is made again without agent settings that are in no commit, and whoever asks meanwhile gets that one", async () => {
+    const { repo, folder, run, branchIn, notices } = project();
+    repo.git("config", "core.excludesFile", join(repo.dir, ".git/ignored"));
+    repo.write(".git/ignored", ".claude\n");
+    const path = await folder.ensure(run, repo.dir);
+    expect(await folder.withoutLeftSettings(run, repo.dir, path, false)).toBeNull();
+    repoAt(path).write(".claude/settings.local.json", "{}\n");
+
+    const remaking = folder.withoutLeftSettings(run, repo.dir, path, false);
+    await vi.waitFor(() => expect(existsSync(join(path, ".claude"))).toBe(false), 20_000);
+    const asked = await folder.ensure(run, repo.dir);
+
+    expect(asked).toBe(await remaking);
+    expect(branchIn(asked)).toBe(BRANCH);
+    expect(existsSync(join(asked, "README.md"))).toBe(true);
+    expect(notices).toEqual([expect.stringContaining("(.claude/settings.local.json)")]);
+  });
+
   it("is made again when only its .git is gone, and what was in it stays beside", async () => {
     const { repo, worktreesDir, folder, run, branchIn, notices } = project();
     const path = await folder.ensure(run, repo.dir);

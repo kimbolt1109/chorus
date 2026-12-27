@@ -1,16 +1,17 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { BRANCH, fixerRig, type FixerFolder } from "./fixerRig.js";
+import { BRANCH, copyEnvOnCheckout, fixerRig, type FixerFolder } from "./fixerRig.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
 afterEach(removeTempDirs);
 
+const LOCAL_SETTINGS = ".claude/settings.local.json";
 const fix = (folder: FixerFolder) => folder.put("fix.txt", "fixed\n");
 const COPY = /copy is in commit ([0-9a-f]{12})/;
 
@@ -167,5 +168,75 @@ describe("a fixer that changes agent settings", () => {
     expect(said).toContain("changed agent settings (.claude/settings.json)");
     expect(rig.repo.git("ls-tree", "-r", "--name-only", BRANCH)).not.toContain(".claude");
     expect(rig.repo.git("show", `${BRANCH}:fix.txt`)).toBe("fixed");
+  });
+
+  it("has the owner told also when git ignores all that it changed", async () => {
+    const rig = await fixerRig({
+      prepare: (repo) => repo.write(".gitignore", `${LOCAL_SETTINGS}\n`),
+      fixer: (folder, attempt) => {
+        expect(existsSync(join(folder.dir, LOCAL_SETTINGS))).toBe(false);
+        if (attempt === 1) folder.write(LOCAL_SETTINGS, "{}\n");
+        else fix(folder);
+      },
+    });
+
+    expect(await rig.repair()).toMatchObject({ passed: true });
+
+    const said = rig.notices.filter((text) => text.includes("changed agent settings"));
+    expect(said).toEqual([
+      expect.stringMatching(/^Integration fixer 1 .*\(\.claude\/settings\.local\.json\)/),
+    ]);
+  });
+});
+
+describe("agent settings that were in the integration folder before the fixer", () => {
+  it("do not keep it out, because the folder is made again for it", async () => {
+    const seen: boolean[] = [];
+    const rig = await fixerRig({
+      prepare: (repo) => repo.write(".gitignore", `${LOCAL_SETTINGS}\n`),
+      fixer: (folder) => {
+        seen.push(existsSync(join(folder.dir, LOCAL_SETTINGS)));
+        fix(folder);
+      },
+    });
+    // As Claude Code does when the owner opens it there and allows a command.
+    rig.folder.write(LOCAL_SETTINGS, "{}\n");
+
+    expect(await rig.repair()).toMatchObject({ passed: true });
+
+    expect(seen).toEqual([false]);
+    expect(rig.onBranch()).toContain("fix.txt");
+  });
+
+  it("are not held against it when they come with every new folder", async () => {
+    const rig = await fixerRig({
+      prepare: copyEnvOnCheckout,
+      envReader: "qwen-main",
+      fixer: (folder) => {
+        expect(existsSync(join(folder.dir, ".env"))).toBe(true);
+        fix(folder);
+      },
+    });
+
+    expect(await rig.repair()).toMatchObject({ passed: true });
+
+    expect(rig.prompts).toHaveLength(1);
+    expect(rig.onBranch()).toContain("fix.txt");
+  });
+
+  it("leave the check failing, and the run standing, when they come with every new folder and its CLI loads them", async () => {
+    const rig = await fixerRig({
+      prepare: copyEnvOnCheckout,
+      envReader: "claude-main",
+      fixer: fix,
+    });
+
+    expect(await rig.repair()).toMatchObject({ passed: false });
+
+    expect(rig.prompts).toEqual([]);
+    expect(rig.notices).toContainEqual(
+      expect.stringMatching(/^Integration fixer 1 was not started: .*integration folder \(\.env\)/),
+    );
+    expect(rig.notices.join("\n")).not.toContain("retry the task");
   });
 });

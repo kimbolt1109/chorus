@@ -10,6 +10,7 @@ import {
 
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { runLoadsEnvFile, settingsChangedReason } from "./agentSettings.js";
 import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import { runFixerTurn } from "./fixerTurn.js";
 import { holdTestChanges, type HeldTestChange, type HelperChange } from "./heldTestChanges.js";
@@ -148,13 +149,11 @@ export class TeamIntegration {
     }
 
     await this.turns.discard(run, project.path);
-    const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
+    let worktreePath = await this.ensureIntegrationWorktree(run, project.path);
     // The commit the reviewers judged; the branch may have moved since.
-    const merged = await this.deps.git.merge(
-      worktreePath,
-      task.reviewedCommit ?? task.branch,
-      `team(${run.id}): merge ${task.planned.id} (${task.planned.title})`,
-    );
+    const commit = task.reviewedCommit ?? task.branch;
+    const message = `team(${run.id}): merge ${task.planned.id} (${task.planned.title})`;
+    let merged = await this.deps.git.merge(worktreePath, commit, message);
     if (merged.ok) return merged;
 
     if (signal?.aborted === true) {
@@ -162,6 +161,12 @@ export class TeamIntegration {
       return { ok: false, reason: "Merge cancelled", conflicts: merged.conflicts };
     }
 
+    const remade = await this.remadeForHelper(run, project.path, worktreePath);
+    if (remade !== null) {
+      worktreePath = remade;
+      merged = await this.deps.git.merge(worktreePath, commit, message);
+      if (merged.ok) return merged;
+    }
     return this.resolveConflict({
       run,
       project,
@@ -228,6 +233,7 @@ export class TeamIntegration {
         run.id,
         `Integration check \`${command}\` failed (exit ${result.exitCode ?? "unknown"}). Spawning fixer attempt ${attempt}/${this.maxFixerAttempts}.`,
       );
+      worktreePath = (await this.remadeForHelper(run, project.path, worktreePath)) ?? worktreePath;
       const { outcome, held, reply } = await runFixerTurn(
         {
           ...this.deps,
@@ -255,7 +261,7 @@ export class TeamIntegration {
       if (isSignalAborted(signal)) break;
       const hasChangedSettings = outcome === "settings";
       if (hasChangedSettings) {
-        worktreePath = await this.remakeFolder(run, project.path);
+        worktreePath = await this.folder.remake(run, project.path);
       }
       // A fixer that did not finish changed nothing, but the failure may not come back.
       result = await this.checked.run({ runId: run.id, cwd: worktreePath, command, signal });
@@ -341,7 +347,7 @@ export class TeamIntegration {
     try {
       const beforeResolve = await this.deps.git.snapshot(worktreePath);
       const before = await this.turns.begin(run.id, worktreePath);
-      const { outcome, author, settings } = await runIntegrationAgent(this.deps, {
+      const { outcome, author, settings, refused } = await runIntegrationAgent(this.deps, {
         run,
         project,
         taskId: task.id,
@@ -365,12 +371,16 @@ export class TeamIntegration {
         signal: input.signal,
       });
       if (settings.length > 0) {
-        const refused = await giveUp(
+        const failed = await giveUp(
           `The conflict resolver changed agent settings (${nameFiles(settings)}), which nobody has read, so its merge was not kept`,
           conflicts,
         );
-        await this.remakeFolder(run, project.path);
-        return refused;
+        await this.folder.remake(run, project.path);
+        return failed;
+      }
+      if (refused.length > 0) {
+        const why = settingsChangedReason(refused, "integration folder");
+        return await giveUp(`${why}, so the conflict resolver was not started`, conflicts);
       }
       if (outcome.status !== "completed") {
         const why = outcome.failure?.message ?? conflicts.join(", ");
@@ -436,9 +446,10 @@ export class TeamIntegration {
     return git.headCommit(cwd);
   }
 
-  private async remakeFolder(run: TeamRun, projectPath: string): Promise<string> {
-    await this.folder.remove(run, projectPath);
-    return this.folder.ensure(run, projectPath);
+  /** The folder made again when agent settings left in it would keep a helper out; else null. */
+  private remadeForHelper(run: TeamRun, projectPath: string, cwd: string): Promise<string | null> {
+    const envFile = runLoadsEnvFile(this.deps.providers, run, null);
+    return this.folder.withoutLeftSettings(run, projectPath, cwd, envFile);
   }
 
   private holdTestChanges(change: HelperChange): Promise<HeldTestChange | null> {
