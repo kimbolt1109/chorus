@@ -16,8 +16,18 @@ import {
 import { screenFact } from "./factScreen.js";
 import { addFact, hasLine, readFacts, removeFact, type FileEdit } from "./factsSection.js";
 import { encodeText } from "./fileText.js";
-import { chooseInstructionFile, type ChosenFile } from "./instructionFile.js";
-import type { InstructionFilesPort, ProjectFactsPort, ProjectLookup } from "./projectFactsPorts.js";
+import {
+  chooseInstructionFile,
+  readableFiles,
+  type ChosenFile,
+  type ReadableFile,
+} from "./instructionFile.js";
+import type {
+  InstructionFile,
+  InstructionFilesPort,
+  ProjectFactsPort,
+  ProjectLookup,
+} from "./projectFactsPorts.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -28,9 +38,17 @@ export interface ProjectFactsServiceDeps {
 }
 
 interface PlannedChange {
-  readonly file: ChosenFile;
+  readonly file: ReadableFile;
   readonly after: Uint8Array;
   readonly proposal: ProjectFactProposal;
+}
+
+type Removal = Extract<ProjectFactChange, { type: "remove" }>;
+
+interface FileChange {
+  readonly file: ReadableFile;
+  readonly edit: FileEdit;
+  readonly note: string | null;
 }
 
 /**
@@ -47,17 +65,18 @@ export class ProjectFactsService implements ProjectFactsPort {
   }
 
   async list({ projectId }: RpcParams<"projectFacts.list">): Promise<ProjectFactList> {
-    const file = await this.chooseFile(this.project(projectId));
-    if (file.bytes === null) return { file: null, facts: [] };
+    const files = readableFiles(...(await this.readBoth(this.project(projectId))));
     const today = Date.parse(dayOf(this.now()));
     return {
-      file: file.name,
-      facts: readFacts(file.text).map((fact) => ({
-        ...fact,
-        isOld:
-          fact.addedOn !== null &&
-          today - Date.parse(fact.addedOn) > PROJECT_FACT_MAX_AGE_DAYS * DAY_MS,
-      })),
+      facts: files.flatMap((file) =>
+        readFacts(file.text).map((fact) => ({
+          file: file.name,
+          ...fact,
+          isOld:
+            fact.addedOn !== null &&
+            today - Date.parse(fact.addedOn) > PROJECT_FACT_MAX_AGE_DAYS * DAY_MS,
+        })),
+      ),
     };
   }
 
@@ -92,11 +111,11 @@ export class ProjectFactsService implements ProjectFactsPort {
   }
 
   private async plan(project: Project, change: ProjectFactChange): Promise<PlannedChange> {
-    const file = await this.chooseFile(project);
-    const edit =
+    const both = await this.readBoth(project);
+    const { file, edit, note } =
       change.type === "add"
-        ? this.add(file, screenFact(change.text, project))
-        : this.remove(file, change.source);
+        ? this.add(chooseInstructionFile(...both), screenFact(change.text, project))
+        : this.remove(readableFiles(...both), change);
     const after = encodeText({ text: edit.text, encoding: file.encoding });
     return {
       file,
@@ -106,35 +125,43 @@ export class ProjectFactsService implements ProjectFactsPort {
         fileExists: file.bytes !== null,
         lines: edit.lines,
         firstLine: edit.firstLine,
-        note: change.type === "add" ? file.note : null,
+        note,
         revision: revisionOf(file, after),
       },
     };
   }
 
-  private add(file: ChosenFile, fact: string): FileEdit {
-    if (hasLine(file.text, fact)) throw new ConflictError(`${file.name} already says this.`);
+  private add(file: ChosenFile, fact: string): FileChange {
+    const { name, note, readWith } = file;
+    if (hasLine(file.text, fact)) throw new ConflictError(`${name} already says this.`);
+    if (readWith !== null && hasLine(readWith.text, fact)) {
+      throw new ConflictError(
+        `${readWith.name} already says this. To move it to ${name}, remove it from ${readWith.name} first.`,
+      );
+    }
     const edit = addFact(file.text, `${fact} (${dayOf(this.now())})`);
     if (edit === null) {
       throw new ValidationError(
-        `${file.name} has a code block or comment that is never closed, and agents would read the line as part of it. Close it first.`,
+        `${name} has a code block or comment that is never closed, and agents would read the line as part of it. Close it first.`,
       );
     }
-    return edit;
+    return { file, edit, note };
   }
 
-  private remove(file: ChosenFile, source: string): FileEdit {
-    const edit = removeFact(file.text, source);
-    if (edit === null) throw new ConflictError(`This fact is no longer in ${file.name}.`);
-    return edit;
+  private remove(files: readonly ReadableFile[], { file: name, source }: Removal): FileChange {
+    const file = files.find((one) => one.name === name);
+    const edit = file === undefined ? null : removeFact(file.text, source);
+    if (file === undefined || edit === null) {
+      throw new ConflictError(`This fact is no longer in ${name}.`);
+    }
+    return { file, edit, note: null };
   }
 
-  private async chooseFile({ path }: Project): Promise<ChosenFile> {
-    const [agents, claude] = await Promise.all([
+  private readBoth({ path }: Project): Promise<[agents: InstructionFile, claude: InstructionFile]> {
+    return Promise.all([
       this.deps.files.read(path, "AGENTS.md"),
       this.deps.files.read(path, "CLAUDE.md"),
     ]);
-    return chooseInstructionFile(agents, claude);
   }
 
   private project(id: string): Project {
@@ -150,7 +177,7 @@ function dayOf(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-function revisionOf(file: ChosenFile, after: Uint8Array): string {
+function revisionOf(file: ReadableFile, after: Uint8Array): string {
   const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
   const before = file.bytes === null ? "none" : digest(file.bytes);
   return createHash("sha256")

@@ -15,8 +15,9 @@ describe("project fact methods", () => {
     const { params } = RpcMethods["projectFacts.propose"];
     const accepts = (change: unknown): boolean =>
       params.safeParse({ projectId: "project-1", change }).success;
-    expect(accepts({ type: "remove", source: "- One.\n  More." })).toBe(true);
-    expect(accepts({ type: "remove", source: "" })).toBe(false);
+    expect(accepts({ type: "remove", file: "CLAUDE.md", source: "- One.\n  More." })).toBe(true);
+    expect(accepts({ type: "remove", file: "CLAUDE.md", source: "" })).toBe(false);
+    expect(accepts({ type: "remove", source: "- One." })).toBe(false);
     expect(accepts({ type: "edit", source: "- One.", text: "Two." })).toBe(false);
   });
 });

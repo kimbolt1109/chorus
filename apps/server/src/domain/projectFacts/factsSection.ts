@@ -56,7 +56,7 @@ export interface FileEdit {
 }
 
 /** The facts under the heading, in the order of the file. */
-export function readFacts(text: string): Omit<ProjectFact, "isOld">[] {
+export function readFacts(text: string): Omit<ProjectFact, "file" | "isOld">[] {
   return entriesOf(readLayout(text)).map((entry) => {
     const [, body = "", date = ""] = DATED.exec(wordsOf(entry)) ?? [];
     return {

@@ -54,6 +54,10 @@
   font: var(--text-caption);
 }
 
+.fact-group + .fact-group {
+  margin-top: 16px;
+}
+
 .fact-list {
   display: grid;
   margin: 8px 0 0;

@@ -23,6 +23,11 @@ down: `- The dev port is 4173. (2026-12-27)`. Uriel keeps no copy.
 import, the one that already has the heading, else `AGENTS.md`, and Uriel says which CLI misses the
 line. With no file, Uriel offers to make `AGENTS.md`. It never adds an import by itself.
 
+That choice can change when the files do, so the list shows the facts of both files, and a removal
+goes to the file that holds the fact. When one file imports the other, a line that stands in either is
+not written again, because whoever follows the import reads both. Without an import some CLIs read
+only one of them, and each file may need the line.
+
 **Nothing is written that was not shown.** A change is worked out first and answered with its exact
 lines, their place and a revision. The revision is a digest of the file's name and its bytes before
 and after. Writing needs that revision and works the change out again: if anything differs, the file,

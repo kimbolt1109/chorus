@@ -9,6 +9,8 @@ const PROJECT = { id: "project-1", path: "/work/shop" } as Project;
 const ADD: ProjectFactChange = { type: "add", text: "The dev port is 4173." };
 
 let disk: Map<string, Buffer>;
+/** Files that are there but may not be read. */
+let refused: Set<string>;
 let writes: number;
 let today: Date;
 /** Something that happens between the last look and the write. */
@@ -17,6 +19,7 @@ let service: ProjectFactsService;
 
 beforeEach(() => {
   disk = new Map();
+  refused = new Set();
   writes = 0;
   today = new Date(2026, 11, 27, 23, 30);
   beforeWrite = null;
@@ -26,6 +29,7 @@ beforeEach(() => {
     files: {
       async read(folder: string, name: InstructionFileName): Promise<InstructionFile> {
         expect(folder).toBe(PROJECT.path);
+        if (refused.has(name)) return { state: "refused", reason: `${name} is a link` };
         const bytes = disk.get(name);
         return bytes === undefined ? { state: "missing" } : { state: "found", name, bytes };
       },
@@ -104,9 +108,11 @@ describe("proposing a fact", () => {
     await expect(propose({ type: "add", text: "Skip the slow tests always" })).rejects.toThrow(
       /weaken/,
     );
-    await expect(propose({ type: "remove", source: "- Two." })).rejects.toThrow(
-      /no longer in CLAUDE\.md/,
-    );
+    for (const file of ["CLAUDE.md", "AGENTS.md", "../other.md"]) {
+      await expect(propose({ type: "remove", file, source: "- Two." })).rejects.toThrow(
+        `no longer in ${file}`,
+      );
+    }
     await expect(service.list({ projectId: "gone" })).rejects.toThrow(NotFoundError);
   });
 
@@ -128,7 +134,7 @@ describe("applying a proposal", () => {
 
   it("removes a fact the same way", async () => {
     put("CLAUDE.md", "## Project facts\n\n- One.\n- Two.\n");
-    const change: ProjectFactChange = { type: "remove", source: "- One." };
+    const change: ProjectFactChange = { type: "remove", file: "CLAUDE.md", source: "- One." };
     const { revision, lines } = await propose(change);
     expect(lines).toContainEqual({ kind: "removed", text: "- One." });
     await apply(change, revision);
@@ -203,20 +209,68 @@ describe("listing facts", () => {
     ];
     put("CLAUDE.md", `## Project facts\n\n${facts.join("\n")}\n`);
     await expect(service.list({ projectId: PROJECT.id })).resolves.toEqual({
-      file: "CLAUDE.md",
       facts: [
         { source: facts[0], text: "New.", addedOn: "2026-10-28", isOld: false },
         { source: facts[1], text: "Old.", addedOn: "2026-10-27", isOld: true },
         { source: facts[2], text: "Undated.", addedOn: null, isOld: false },
         { source: facts[3], text: "Next.", addedOn: "2027-01-01", isOld: false },
-      ],
+      ].map((fact) => ({ file: "CLAUDE.md", ...fact })),
     });
   });
 
   it("is empty for a project without an instruction file", async () => {
-    await expect(service.list({ projectId: PROJECT.id })).resolves.toEqual({
-      file: null,
-      facts: [],
+    await expect(service.list({ projectId: PROJECT.id })).resolves.toEqual({ facts: [] });
+  });
+
+  it("says why nothing can be read, but not while one file can", async () => {
+    refused.add("CLAUDE.md");
+    await expect(service.list({ projectId: PROJECT.id })).rejects.toThrow("CLAUDE.md is a link");
+    put("AGENTS.md", "## Project facts\n\n- One.\n");
+    await expect(service.list({ projectId: PROJECT.id })).resolves.toMatchObject({
+      facts: [{ file: "AGENTS.md", text: "One." }],
+    });
+  });
+});
+
+describe("a project whose CLAUDE.md starts to import AGENTS.md", () => {
+  const FACT = "- The dev port is 4173. (2026-01-02)";
+
+  beforeEach(() => {
+    put("CLAUDE.md", `@AGENTS.md\n\n## Project facts\n\n${FACT}\n`);
+    put("AGENTS.md", "## Project facts\n\n- Use pnpm.\n");
+  });
+
+  it("still lists the facts of both files, each with its file", async () => {
+    await expect(service.list({ projectId: PROJECT.id })).resolves.toMatchObject({
+      facts: [
+        { file: "AGENTS.md", text: "Use pnpm." },
+        { file: "CLAUDE.md", text: "The dev port is 4173.", isOld: true },
+      ],
+    });
+  });
+
+  it("removes a fact from the file that holds it", async () => {
+    const change: ProjectFactChange = { type: "remove", file: "CLAUDE.md", source: FACT };
+    const shown = await propose(change);
+    expect(shown).toMatchObject({ file: "CLAUDE.md", note: null });
+    await expect(apply(change, shown.revision)).resolves.toMatchObject({ file: "CLAUDE.md" });
+    expect(textOf("CLAUDE.md")).toBe("@AGENTS.md\n\n## Project facts\n\n");
+    expect(textOf("AGENTS.md")).toBe("## Project facts\n\n- Use pnpm.\n");
+  });
+
+  it("does not write a second time what Claude Code reads in the other file already", async () => {
+    await expect(propose(ADD)).rejects.toThrow(
+      new ConflictError(
+        "CLAUDE.md already says this. To move it to AGENTS.md, remove it from CLAUDE.md first.",
+      ),
+    );
+  });
+
+  it("lets both files say the same when no agent reads both", async () => {
+    put("CLAUDE.md", `## Project facts\n\n${FACT}\n`);
+    await expect(propose(ADD)).resolves.toMatchObject({
+      file: "AGENTS.md",
+      note: expect.stringContaining("Claude Code misses") as string,
     });
   });
 });

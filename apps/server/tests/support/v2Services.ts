@@ -150,7 +150,7 @@ export function aV2RpcStubs(): Pick<
       reflect: vi.fn(() => aReflection({ status: "running" })),
     },
     projectFacts: {
-      list: vi.fn(async () => ({ file: null, facts: [] })),
+      list: vi.fn(async () => ({ facts: [] })),
       propose: vi.fn(async () => aFactProposal()),
       apply: vi.fn(async () => ({ status: "written" as const, file: "CLAUDE.md" })),
     },

@@ -91,23 +91,26 @@ describe("project facts, against the real app", () => {
       { status: "written", file: "CLAUDE.md" },
     );
     const { facts } = await host.call("projectFacts.list", { projectId });
-    expect(facts).toMatchObject([{ text: "The dev port is 4173.", isOld: false }]);
+    expect(facts).toMatchObject([
+      { file: "CLAUDE.md", text: "The dev port is 4173.", isOld: false },
+    ]);
     expect(text()).toBe(
       `${rules}\r\nAnd Node 24.\r\n\r\n## Project facts\r\n\r\n${facts[0]?.source ?? ""}\r\n`,
     );
     expect(readdirSync(folder)).toEqual(["CLAUDE.md"]);
 
-    const removal: ProjectFactChange = { type: "remove", source: facts[0]?.source ?? "" };
+    const removal: ProjectFactChange = {
+      type: "remove",
+      file: "CLAUDE.md",
+      source: facts[0]?.source ?? "",
+    };
     const again = await host.call("projectFacts.propose", { projectId, change: removal });
     await host.call("projectFacts.apply", {
       projectId,
       change: removal,
       revision: again.revision,
     });
-    await expect(host.call("projectFacts.list", { projectId })).resolves.toEqual({
-      file: "CLAUDE.md",
-      facts: [],
-    });
+    await expect(host.call("projectFacts.list", { projectId })).resolves.toEqual({ facts: [] });
   });
 
   it("tells a device what it may do, and lets a read-only one only read", async () => {

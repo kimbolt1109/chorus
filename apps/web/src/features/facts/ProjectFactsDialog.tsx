@@ -1,5 +1,5 @@
 import type { Project, ProjectFact, ProjectFactList } from "@chorus/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { useRpc } from "@/features/sync/useRpc";
 import { useWriteAccess } from "@/features/sync/useWriteAccess";
@@ -14,7 +14,7 @@ import "./Facts.css";
 
 type Loaded = { list: ProjectFactList } | { problem: string };
 
-/** What stands under "Project facts" in the project's instruction file, with a way to remove it. */
+/** What stands under "Project facts" in the project's instruction files, with a way to remove it. */
 export function ProjectFactsDialog({
   project,
   onDismiss,
@@ -49,7 +49,7 @@ export function ProjectFactsDialog({
     return (
       <FactChangeDialog
         projectId={project.id}
-        start={{ type: "remove", source: removing.source }}
+        start={{ type: "remove", file: removing.file, source: removing.source }}
         onDone={() => {
           setLoaded(null);
           setRemoving(null);
@@ -61,7 +61,7 @@ export function ProjectFactsDialog({
   return (
     <Dialog
       title="Project facts"
-      description={`What every agent of ${project.name} reads when it starts.`}
+      description={`What agents of ${project.name} read when they start.`}
       onDismiss={onDismiss}
       footer={
         <Button variant="ghost" onClick={onDismiss}>
@@ -83,42 +83,67 @@ export function ProjectFactsDialog({
           terminal.
         </p>
       ) : (
-        <>
-          <p className="fact-change__note">In {loaded.list.file}</p>
-          <ul className="fact-list">
-            {loaded.list.facts.map((fact, index) => (
-              <li className="fact-list__item" key={`${index}:${fact.source}`}>
-                <div className="fact-list__words">
-                  <span>{fact.text}</span>
-                  <span className="fact-change__note">
-                    {fact.addedOn === null ? (
-                      "No date"
-                    ) : (
-                      <time dateTime={fact.addedOn}>{dayWords(fact.addedOn)}</time>
-                    )}
-                  </span>
-                  {fact.isOld && (
-                    <span className="fact-list__old">
-                      <Icon name="clock" size="sm" />
-                      Check whether this still holds
-                    </span>
-                  )}
-                </div>
-                {mayWrite && (
-                  <Button
-                    variant="ghost"
-                    aria-label={`Remove: ${fact.text}`}
-                    onClick={() => setRemoving(fact)}
-                  >
-                    Remove
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
+        [...new Set(loaded.list.facts.map(({ file }) => file))].map((file) => (
+          <FactList
+            key={file}
+            file={file}
+            facts={loaded.list.facts.filter((fact) => fact.file === file)}
+            onRemove={mayWrite ? setRemoving : null}
+          />
+        ))
       )}
     </Dialog>
+  );
+}
+
+function FactList({
+  file,
+  facts,
+  onRemove,
+}: {
+  file: string;
+  facts: readonly ProjectFact[];
+  /** Null on a device that may not write. */
+  onRemove: ((fact: ProjectFact) => void) | null;
+}) {
+  const titleId = useId();
+  return (
+    <section className="fact-group" aria-labelledby={titleId}>
+      <p id={titleId} className="fact-change__note">
+        In {file}
+      </p>
+      <ul className="fact-list">
+        {facts.map((fact, index) => (
+          <li className="fact-list__item" key={`${index}:${fact.source}`}>
+            <div className="fact-list__words">
+              <span>{fact.text}</span>
+              <span className="fact-change__note">
+                {fact.addedOn === null ? (
+                  "No date"
+                ) : (
+                  <time dateTime={fact.addedOn}>{dayWords(fact.addedOn)}</time>
+                )}
+              </span>
+              {fact.isOld && (
+                <span className="fact-list__old">
+                  <Icon name="clock" size="sm" />
+                  Check whether this still holds
+                </span>
+              )}
+            </div>
+            {onRemove !== null && (
+              <Button
+                variant="ghost"
+                aria-label={`Remove: ${fact.text}`}
+                onClick={() => onRemove(fact)}
+              >
+                Remove
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

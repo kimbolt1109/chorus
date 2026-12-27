@@ -8,6 +8,8 @@ export const PROJECT_FACT_MAX_AGE_DAYS = 60;
 const projectId = z.string().min(1);
 
 export const ProjectFactSchema = z.object({
+  /** The instruction file it stands in. A project can have two, CLAUDE.md and AGENTS.md. */
+  file: z.string().min(1),
   /** The fact's lines exactly as they stand in the file. This names it when it is removed. */
   source: z.string().min(1),
   text: z.string(),
@@ -18,16 +20,17 @@ export const ProjectFactSchema = z.object({
 });
 export type ProjectFact = z.infer<typeof ProjectFactSchema>;
 
-export const ProjectFactListSchema = z.object({
-  /** The instruction file that holds them; null when the project has none yet. */
-  file: z.string().nullable(),
-  facts: z.array(ProjectFactSchema),
-});
+export const ProjectFactListSchema = z.object({ facts: z.array(ProjectFactSchema) });
 export type ProjectFactList = z.infer<typeof ProjectFactListSchema>;
 
 export const ProjectFactChangeSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("add"), text: z.string() }),
-  z.object({ type: z.literal("remove"), source: z.string().min(1) }),
+  /** `file` and `source` as the list gave them. */
+  z.object({
+    type: z.literal("remove"),
+    file: z.string().min(1),
+    source: z.string().min(1),
+  }),
 ]);
 export type ProjectFactChange = z.infer<typeof ProjectFactChangeSchema>;
 
