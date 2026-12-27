@@ -81,6 +81,7 @@ export class TeamReviewMergeRunner {
       ...current,
       status: "in_review",
       reviewRound: action.round,
+      restarts: undefined,
       escalation: null,
     }));
     const wanted = run.options.reviewersPerTask;

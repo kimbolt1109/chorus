@@ -128,19 +128,31 @@ export async function canResumeReview(
   note: string,
 ): Promise<boolean> {
   if (!task.reviewGap || task.result === null) return false;
-  const worktree = workerWorktree(deps, task);
-  if (worktree === null || task.reviewedCommit === undefined) return false;
-  const head = await deps.git.headCommit(worktree.path).catch(() => null);
-  if (head !== task.reviewedCommit) return false;
-  // The reviewers read the folder, the merge takes the commit, so the two have to be the same.
-  const edited = await pathsChangedSince(deps.git, worktree.path, "HEAD").catch(() => null);
+  const edited = await editedSinceReview(deps, task);
   if (edited?.length === 0) return note === "";
   if (edited !== null && task.planned.topology !== "solo") {
     throw new ConflictError(
-      `Task "${task.planned.id}" was edited after its review (${edited.join(", ")}), and a retry would delete that. Commit or discard it in ${worktree.path}, then retry.`,
+      `Task "${task.planned.id}" was edited after its review (${edited.join(", ")}), and a retry would delete that. Commit or discard it in ${workerWorktree(deps, task)?.path}, then retry.`,
     );
   }
   return false;
+}
+
+/** Whether the task's folder still holds exactly the commit its last reviewers were shown. */
+export async function reviewStands(deps: FailedWorkDeps, task: TeamTask): Promise<boolean> {
+  return (await editedSinceReview(deps, task))?.length === 0;
+}
+
+/**
+ * What was edited on top of the reviewed commit; null when the folder is on another commit or cannot
+ * be read. The reviewers read the folder and the merge takes the commit, so both have to be the same.
+ */
+async function editedSinceReview(deps: FailedWorkDeps, task: TeamTask): Promise<string[] | null> {
+  const worktree = workerWorktree(deps, task);
+  if (worktree === null || task.reviewedCommit === undefined) return null;
+  const head = await deps.git.headCommit(worktree.path).catch(() => null);
+  if (head !== task.reviewedCommit) return null;
+  return pathsChangedSince(deps.git, worktree.path, "HEAD").catch(() => null);
 }
 
 function workerWorktree(deps: FailedWorkDeps, task: TeamTask) {

@@ -34,9 +34,24 @@ export interface WorktreeInfo {
   /** Null for a detached or bare worktree. */
   branch: string | null;
   head: string;
+  /** Set for a worktree someone locked, which `removeWorktree` refuses. */
+  locked?: true;
+  /** Set for a worktree whose folder is gone; it stays registered until it is removed. */
+  missing?: true;
 }
 
 export type MergeResult = { ok: true; commit: string } | { ok: false; conflicts: string[] };
+
+/** What someone began in a checkout and did not end; "conflict" is unmerged files on their own. */
+export type UnfinishedOperation =
+  | "merge"
+  | "rebase"
+  | "git am"
+  | "cherry-pick"
+  | "revert"
+  | "cherry-pick or revert"
+  | "bisect"
+  | "conflict";
 
 export interface PullRequestOptions {
   title: string;
@@ -53,6 +68,18 @@ export interface WorkspaceGit {
   repositoryRoot(cwd: string): Promise<string>;
   status(cwd: string): Promise<GitStatus>;
   headCommit(cwd: string): Promise<string | null>;
+  /**
+   * Whether `commit` is `of` itself or one of its ancestors, each a commit, branch or checkpoint
+   * name. False when either is not there.
+   */
+  isAncestor(cwd: string, commit: string, of: string): Promise<boolean>;
+  /** Paths that differ from HEAD, untracked ones included; what snapshot() leaves out is not listed. */
+  uncommittedPaths(cwd: string): Promise<string[]>;
+  /**
+   * Folders in `cwd` that are a git repository of their own and hold work no commit or checkpoint of
+   * `cwd` can: new ones, ones somebody committed as a mere link, and submodules with changes.
+   */
+  nestedRepositories(cwd: string): Promise<string[]>;
   /**
    * Tree id of the whole working tree incl. untracked, honouring .gitignore, without touching the
    * real index. A directory that is its own git repository (a nested clone, a `git init`, a
@@ -120,7 +147,12 @@ export interface WorkspaceGit {
   listWorktrees(repoCwd: string): Promise<WorktreeInfo[]>;
   /** Stage everything, commit, return the id; ConflictError when nothing to commit. */
   commitAll(cwd: string, message: string): Promise<string>;
-  /** --no-ff; on conflict the merge stays in progress for a resolver. */
+  /** The git operation left half done in `cwd`, whoever began it; null when there is none. */
+  unfinishedOperation(cwd: string): Promise<UnfinishedOperation | null>;
+  /**
+   * --no-ff; on conflict the merge stays in progress for a resolver. Conflicts are only reported
+   * for a merge this call began: one that git refused to begin throws and changes nothing.
+   */
   merge(cwd: string, branch: string, message: string): Promise<MergeResult>;
   abortMerge(cwd: string): Promise<void>;
   /**

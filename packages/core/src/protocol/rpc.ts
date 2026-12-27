@@ -634,6 +634,8 @@ export const RpcMethods = {
   /** Sends the run back to the conductor with feedback instead of finishing it. */
   "teams.feedback": method(z.object({ runId: id, text: z.string().min(1) }), Ok),
   "teams.cancel": method(z.object({ runId: id }), Ok),
+  /** Goes on with a failed run: with its plan, or by planning again when it has none to go on with. */
+  "teams.resume": method(z.object({ runId: id }), Ok),
 
   "terminals.open": method(
     z

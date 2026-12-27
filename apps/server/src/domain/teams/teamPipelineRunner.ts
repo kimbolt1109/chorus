@@ -24,6 +24,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
+import { keepLeftFiles } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
@@ -257,6 +258,7 @@ export class TeamPipelineRunner {
         ...current,
         status: final ? "awaiting_review" : "ready",
         attempts: 0,
+        restarts: undefined,
         assignee: final ? assignee : null,
         activeThreadId: opened.thread.id,
         escalation: null,
@@ -313,7 +315,7 @@ export class TeamPipelineRunner {
       (await this.deps.git.isRepository(existingPath)) &&
       (await this.isTaskWorktree(project.path, existingPath, task.branch))
     ) {
-      await this.deps.git.resetWorktreeClean?.(existingPath);
+      await this.clearLeftovers(run, task, existingPath);
       return { worktree: { path: existingPath, branch: task.branch, baseRef }, created: false };
     }
     if (task.branch !== null) {
@@ -328,6 +330,19 @@ export class TeamPipelineRunner {
     }
     const worktree = await this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "");
     return { worktree, created: true };
+  }
+
+  /** The stage starts from the last commit; what a cut-off or failed one left is kept in a copy. */
+  private async clearLeftovers(run: TeamRun, task: TeamTask, cwd: string): Promise<void> {
+    const { git, persistence } = this.deps;
+    const kept = await keepLeftFiles(git, cwd, `team/${run.id}/${task.id}`);
+    if (kept !== null) {
+      persistence.postSystem(
+        run.id,
+        `Task "${task.planned.id}": the stage starts again from the last commit; ${kept}`,
+      );
+    }
+    await git.resetWorktreeClean?.(cwd);
   }
 
   private async isTaskWorktree(

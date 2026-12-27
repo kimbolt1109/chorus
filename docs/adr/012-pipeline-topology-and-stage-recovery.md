@@ -4,7 +4,7 @@ Date 2026-12-07
 
 Status accepted
 
-Amended 2026-12-08 (hardening review; see "Hardening")
+Amended 2026-12-08 (hardening review; see "Hardening") and 2026-12-27 (see "Recovery")
 
 ## Context
 
@@ -70,6 +70,24 @@ differ, this section is current.
   profiles of one provider count as one author.
 - A merged task survives a re-plan only when its topology and stages are unchanged as well as its
   brief and acceptance criteria.
+
+## Recovery (2026-12-27)
+
+An ordinary quit or an update cuts turns off just as a crash does. Where this section and the ones
+above differ, this section is current, and most of it holds for every topology.
+
+- `attempts` is not looked at when Uriel starts again: a review send-back raises it, so one restart
+  could hand a healthy task to the owner. `restarts` counts how often in a row a turn of the task
+  was cut off. It is cleared once a turn ends: when a stage is complete, when a review starts and on
+  a manual retry. The third one in a row escalates, and the task keeps its folder and thread.
+- A worker that was cut off is continued, not repeated. What a solo worker left is committed to its
+  branch, and the next worker goes on from there, as after a failed task.
+- A cut-off review starts the same round again. Verdicts that are in are kept when the folder still
+  holds exactly the commit they were given for.
+- Uncommitted files are not discarded any more. Before a stage reuses its folder, and before any task
+  folder is removed, they are copied to a checkpoint and a line in the run names the commit. A
+  folder that cannot be copied stays where it is. So does one with a git repository of its own in
+  it, whose files no checkpoint holds; it is locked, and a line in the run names it once.
 
 ## Consequences
 

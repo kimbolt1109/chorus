@@ -13,8 +13,10 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
+import { asFailed, DONE_TASK_STATUSES, runFailure } from "./failedRuns.js";
 import { withApprovalNotes } from "./heldTestChanges.js";
 import { FreeMemoryTracker, memoryParallelCap, type MemoryProbe } from "./memoryCap.js";
+import type { TaskClaims } from "./taskClaims.js";
 import type { AskAgentRequest, TeamBridge } from "./teamBridge.js";
 import { TeamChecks } from "./teamChecks.js";
 import type { TeamIntegration } from "./teamIntegration.js";
@@ -29,6 +31,7 @@ import {
   runConductorPlanningTurn,
 } from "./teamStructuredTurn.js";
 import { TeamWorkerRunner } from "./teamWorkerRunner.js";
+import { tryTwice, type Sleep } from "./transientRetry.js";
 
 export interface TeamRunDriverDeps {
   runId: string;
@@ -39,6 +42,8 @@ export interface TeamRunDriverDeps {
   git: WorkspaceGit;
   bridge: TeamBridge;
   integration: TeamIntegration;
+  /** Tasks the owner is changing right now, which are not to be started or merged. */
+  claims: TaskClaims;
   worktreesDir: string;
   bridgeBaseUrl: () => string | null;
   getGlobalActiveSessions: () => Record<string, number>;
@@ -52,6 +57,8 @@ export interface TeamRunDriverDeps {
   checkRunner?: CheckCommandRunner;
   /** The playbook; omitted means no lessons and nothing learned. */
   lessons?: LessonGuidePort;
+  /** The wait before a failed git step is tried again; omitted means a real timer. */
+  sleep?: Sleep;
 }
 
 type StartWorkerAction = Extract<TeamAction, { type: "start_worker" }>;
@@ -186,20 +193,71 @@ export class TeamRunDriver {
       });
       if (this.isAborted()) return;
       if (!outcome.ok) {
-        this.failRun(`Conductor failed to produce a valid plan: ${outcome.reason}`);
+        const reason = `Conductor failed to produce a valid plan: ${outcome.reason}`;
+        await this.planningFailed(ctx.run, ctx.project, reason);
         return;
       }
       const nextStatus = ctx.run.options.requirePlanApproval ? "awaiting_plan_approval" : "running";
       this.deps.persistence.applyPlan(
         ctx.run.id,
         outcome.value,
-        (current) => ({ ...current, status: nextStatus, failure: null }),
+        (current) => ({
+          ...current,
+          status: nextStatus,
+          failure: null,
+          summary: nextStatus === "running" ? null : current.summary,
+        }),
         { preserveMerged },
       );
       if (nextStatus === "running") await this.prepareAndKickScheduler(false);
     } catch (error) {
-      if (!this.isAborted()) this.failRun(`Planning failed: ${describeError(error)}`);
+      const reason = `Planning failed: ${describeError(error)}`;
+      if (!this.isAborted()) await this.planningFailed(ctx.run, ctx.project, reason);
     }
+  }
+
+  /** Work that is merged can still be finished, so only a run with none of it fails. */
+  private async planningFailed(run: TeamRun, project: Project, reason: string): Promise<void> {
+    const { runId, persistence } = this.deps;
+    const hasMergedWork = await this.hasMergedWork(run, project);
+    if (this.isAborted()) return;
+    if (!hasMergedWork) {
+      this.failRun(reason);
+      return;
+    }
+    const why = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+    const next =
+      "Your feedback is kept. Finish with what is merged, or send feedback to try again.";
+    persistence.updateRun(runId, (current) => ({
+      ...current,
+      status: "awaiting_final_approval",
+      failure: runFailure(`${why.slice(0, 3000)} ${next}`),
+    }));
+  }
+
+  private async hasMergedWork(run: TeamRun, project: Project): Promise<boolean> {
+    try {
+      return await this.deps.integration.hasMergedWork(run, project.path);
+    } catch (error) {
+      this.logger.warn("could not look for merged work", { runId: run.id, error });
+      return this.deps.persistence.listTasks(run.id).some((task) => task.status === "merged");
+    }
+  }
+
+  /** No task of this plan was merged, but what an earlier plan merged can still be finished. */
+  private async endWithoutMerges(run: TeamRun, project: Project, reason: string): Promise<void> {
+    const hasMergedWork = await this.hasMergedWork(run, project);
+    const isStillOver =
+      this.loadActiveContext("running") !== null &&
+      this.deps.persistence.listTasks(run.id).every((task) => DONE_TASK_STATUSES.has(task.status));
+    if (!isStillOver) return;
+    if (hasMergedWork) this.integrate(run.id);
+    else this.failRun(reason);
+  }
+
+  private integrate(runId: string): void {
+    this.deps.persistence.updateRun(runId, (current) => ({ ...current, status: "integrating" }));
+    this.startIntegration();
   }
 
   private async prepareAndKickScheduler(abortDanglingMerge: boolean): Promise<void> {
@@ -207,11 +265,20 @@ export class TeamRunDriver {
     const ctx = this.loadActiveContext("running");
     if (ctx === null) return;
     this.preparing = true;
-    try {
+    const prepare = async () => {
       await this.deps.integration.ensureIntegrationWorktree(ctx.run, ctx.project.path);
       if (abortDanglingMerge) {
         await this.deps.integration.abortDanglingMerge(ctx.run, ctx.project.path);
       }
+    };
+    try {
+      // Failing the run stops every worker of it, which one busy moment of git is not worth.
+      await tryTwice(prepare, {
+        sleep: this.deps.sleep,
+        signal: this.controller.signal,
+        onRetry: (error) =>
+          this.logger.warn("a git step failed; trying it once more", { runId: ctx.run.id, error }),
+      });
       this.prepared = true;
     } catch (error) {
       if (!this.isAborted()) {
@@ -237,12 +304,13 @@ export class TeamRunDriver {
           this.deps.getGlobalActiveSessions(),
           ctx.run.options.usageCutoffPercent,
         );
-        const actions = nextTeamActions({
+        const wanted = nextTeamActions({
           run: this.memoryCappedRun(ctx.run),
           tasks,
           active: this.pool.snapshotActive(),
           routing,
         });
+        const actions = this.deps.claims.withoutClaimed(ctx.run.id, wanted);
         if (actions.length === 0) break;
         this.dispatchActions(ctx.run, ctx.project, tasks, actions);
       } while (this.scheduleRequested && !this.isAborted());
@@ -333,13 +401,9 @@ export class TeamRunDriver {
         const task = byId.get(action.taskId);
         if (task) this.reviewMerge.dispatchMerge(run, project, task, signal, onSettled);
       } else if (action.type === "start_integration") {
-        this.deps.persistence.updateRun(run.id, (current) => ({
-          ...current,
-          status: "integrating",
-        }));
-        this.startIntegration();
+        this.integrate(run.id);
       } else if (action.type === "fail_run") {
-        this.failRun(action.reason);
+        this.trackPhase(this.endWithoutMerges(run, project, action.reason));
       }
     }
 
@@ -449,11 +513,7 @@ export class TeamRunDriver {
   private failRun(reason: string): void {
     if (this.controller.signal.aborted) return;
     this.controller.abort();
-    this.deps.persistence.updateRun(this.deps.runId, (current) => ({
-      ...current,
-      status: "failed",
-      failure: { class: "provider_error", message: reason.slice(0, 4096), retryable: true },
-    }));
+    this.deps.persistence.updateRun(this.deps.runId, (current) => asFailed(current, reason));
     this.learnFromRun();
     this.trackPhase(
       this.cleanupOnTerminal({ removeWorktrees: true }).catch((error: unknown) => {
@@ -472,8 +532,12 @@ export class TeamRunDriver {
     await this.pool.closeAllThreads();
     if (run?.conductorThreadId) await this.pool.closeThread(run.conductorThreadId);
     if (opts.removeWorktrees && run !== null) {
+      // Until its last turn has ended, a folder may still be written to.
+      await this.pool.waitForIdle();
+      // A skip or retry looks after its task's folder itself.
+      await this.deps.claims.released(run.id);
       const project = this.deps.store.getProject(run.projectId);
-      if (project !== null) await this.pool.cleanupRunWorktrees(run, project.path);
+      if (project !== null) await this.pool.cleanupFailedRun(run, project.path);
     }
     this.deps.onTerminal?.(this.deps.runId);
   }

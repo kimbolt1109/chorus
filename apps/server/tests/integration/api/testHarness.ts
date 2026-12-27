@@ -196,6 +196,7 @@ export async function startApiTestHarness(
       assign: vi.fn(async () => ({ ok: true as const })),
       retryTask: vi.fn(async () => ({ ok: true as const })),
       skipTask: vi.fn(async () => ({ ok: true as const })),
+      resume: vi.fn(async () => ({ ok: true as const })),
       post: vi.fn(async () => ({ ok: true as const })),
       finish: vi.fn(async () => ({ commit: "abc", url: null })),
       feedback: vi.fn(async () => ({ ok: true as const })),

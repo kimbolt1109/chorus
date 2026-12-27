@@ -22,9 +22,13 @@ import {
   abortMerge,
   baseBranchRef,
   commitAll,
+  isAncestor,
   listCommits,
   mergeBranch,
+  nestedRepositories,
   resetWorktreeClean,
+  uncommittedPaths,
+  unfinishedOperation,
 } from "./gitCommits.js";
 import { readStatus } from "./gitStatus.js";
 import {
@@ -47,6 +51,9 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     repositoryRoot: (cwd) => repositoryRoot(git, cwd),
     status: (cwd) => readStatus(git, cwd, () => github.canOpenPullRequest(cwd)),
     headCommit: (cwd) => headCommit(git, cwd),
+    isAncestor: (cwd, commit, of) => isAncestor(git, cwd, commit, of),
+    uncommittedPaths: (cwd) => uncommittedPaths(git, cwd),
+    nestedRepositories: (cwd) => nestedRepositories(git, cwd),
     snapshot: (cwd) => snapshotTree(git, cwd),
     changedOnDisk: (cwd, commit, paths, except) => changedOnDisk(git, cwd, commit, paths, except),
     createCheckpoint: (cwd, refName, message) => createCheckpoint(git, cwd, refName, message),
@@ -67,6 +74,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     commitAll: (cwd, message) => commitAll(git, cwd, message),
     merge: (cwd, branch, message) => mergeBranch(git, cwd, branch, message),
     abortMerge: (cwd) => abortMerge(git, cwd),
+    unfinishedOperation: (cwd) => unfinishedOperation(git, cwd),
     resetWorktreeClean: (cwd, to) => resetWorktreeClean(git, cwd, to),
     branches: (cwd) => listBranches(git, cwd),
     deleteMergedBranches: (cwd, branches, into) => deleteMergedBranches(git, cwd, branches, into),

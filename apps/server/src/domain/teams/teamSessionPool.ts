@@ -21,6 +21,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { continueKeptBranch } from "./keptBranch.js";
+import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
@@ -29,6 +30,7 @@ import type { ActiveRoleCounts, TeamPersistence } from "./teamPersistence.js";
 export const BASELINE_PREFIX = "baseline-";
 
 export interface TeamSessionPoolDeps {
+  runId: string;
   store: Store;
   persistence: TeamPersistence;
   providers: ProviderRegistryPort;
@@ -252,28 +254,28 @@ export class TeamSessionPool {
       .slice(0, 8);
   }
 
+  /** Whatever is in the folder without a commit is kept in a copy first. */
   removeWorktreeSafely(projectPath: string, worktreePath: string): Promise<void> {
-    return removeWorktreeSafely(this.deps.git, projectPath, worktreePath, this.logger);
+    const deps = { ...this.deps, logger: this.logger };
+    return removeTaskFolders(deps, this.deps.runId, projectPath, [worktreePath]);
   }
 
   cleanupTaskWorktrees(projectPath: string, threadIds: readonly string[]): Promise<void> {
-    return cleanupThreadWorktrees(
-      this.deps.store,
-      this.deps.git,
-      projectPath,
-      threadIds,
-      this.logger,
-    );
+    const deps = { ...this.deps, logger: this.logger };
+    return cleanupThreadWorktrees(deps, this.deps.runId, projectPath, threadIds);
   }
 
-  cleanupRunWorktrees(run: TeamRun, projectPath: string): Promise<void> {
+  /** For a run that failed and may be resumed: folders with unsaved files stay as they are. */
+  cleanupFailedRun(run: TeamRun, projectPath: string): Promise<void> {
     return cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
+      persistence: this.deps.persistence,
       integration: this.deps.integration,
       run,
       projectPath,
       includeIntegration: true,
+      unsaved: "keep",
       logger: this.logger,
     });
   }
@@ -308,65 +310,34 @@ export class TeamSessionPool {
   }
 }
 
-export async function removeWorktreeSafely(
-  git: WorkspaceGit,
-  projectPath: string,
-  worktreePath: string,
-  logger: Logger,
-): Promise<void> {
-  try {
-    await git.removeWorktree(projectPath, worktreePath);
-  } catch (error) {
-    logger.warn("failed to remove worktree", { projectPath, worktreePath, error });
-  }
-}
-
-export async function cleanupThreadWorktrees(
-  store: Store,
-  git: WorkspaceGit,
-  projectPath: string,
-  threadIds: readonly string[],
-  logger: Logger,
-): Promise<void> {
-  const paths = new Set<string>();
-  for (const threadId of threadIds) {
-    const wt = store.getThread(threadId)?.worktree?.path;
-    if (wt !== undefined) paths.add(wt);
-  }
-  await Promise.all(
-    [...paths].map((wtPath) => removeWorktreeSafely(git, projectPath, wtPath, logger)),
-  );
-}
-
 export async function cleanupAllRunWorktrees(input: {
   store: Store;
   git: WorkspaceGit;
+  persistence: Pick<TeamPersistence, "postSystem">;
   integration: TeamIntegration;
   run: TeamRun;
   projectPath: string;
   includeIntegration: boolean;
+  /** What happens to a folder with files in no commit; a copy is the default. */
+  unsaved?: "copy" | "keep";
   logger: Logger;
 }): Promise<void> {
-  const integrationKey = comparePathKey(input.integration.integrationPath(input.run.id));
+  const isIntegration = (path: string) => input.integration.isIntegrationFolder(input.run.id, path);
   const workerPaths = new Set<string>();
   for (const thread of input.store.listThreads({
     projectId: input.run.projectId,
     includeArchived: true,
   })) {
     if (thread.team?.runId !== input.run.id || thread.worktree === null) continue;
-    if (comparePathKey(thread.worktree.path) === integrationKey) continue;
+    if (isIntegration(thread.worktree.path)) continue;
     workerPaths.add(thread.worktree.path);
   }
   for (const task of input.store.listTeamTasks(input.run.id)) {
     const wt = task.pipeline?.worktreePath;
-    if (wt == null || comparePathKey(wt) === integrationKey) continue;
+    if (wt == null || isIntegration(wt)) continue;
     workerPaths.add(wt);
   }
-  await Promise.all(
-    [...workerPaths].map((wtPath) =>
-      removeWorktreeSafely(input.git, input.projectPath, wtPath, input.logger),
-    ),
-  );
+  await removeTaskFolders(input, input.run.id, input.projectPath, workerPaths, input.unsaved);
   await removeBaselineWorktrees(input);
   if (input.includeIntegration) {
     await input.integration.removeIntegrationWorktree(input.run, input.projectPath);

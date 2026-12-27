@@ -1,4 +1,3 @@
-import { noChangeVerdict } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
 import { aProject, aProviderEntry, aTeamRun, aTeamTask } from "@tests/support/entities.js";
@@ -6,109 +5,10 @@ import { createStreamRig } from "@tests/support/streams.js";
 
 import {
   authoredBrief,
-  buildRoutingContext,
   deriveDefaultOptions,
   TeamPersistence,
   withRetryNote,
 } from "./teamPersistence.js";
-
-describe("TeamPersistence.resetInterruptedTasks", () => {
-  it("requests a fresh review for an unmerged task that used the worker's provider", () => {
-    const rig = createStreamRig();
-    try {
-      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
-      const run = aTeamRun();
-      const worker = { profileId: "worker", model: "model-a" };
-      const reviewer = { profileId: "other-account", model: "model-b" };
-      const secondAccount = aProviderEntry(reviewer.profileId);
-      const routing = buildRoutingContext(
-        [
-          aProviderEntry(worker.profileId),
-          {
-            ...secondAccount,
-            capabilities: { ...secondAccount.capabilities, permissionModes: ["plan"] },
-          },
-        ],
-        {},
-        run.options.usageCutoffPercent,
-      );
-      const task = aTeamTask({
-        runId: run.id,
-        status: "merging",
-        assignee: worker,
-        reviewRound: 1,
-        verdicts: [
-          {
-            id: "old-review",
-            taskId: "task-1",
-            round: 1,
-            reviewer,
-            threadId: "review-thread",
-            independent: true,
-            at: run.updatedAt,
-            decision: "pass",
-            score: 100,
-            summary: "Looks right",
-            issues: [],
-          },
-        ],
-      });
-      rig.unitOfWork.run((tx) => {
-        tx.putProject(aProject());
-        tx.putTeamRun(run);
-        tx.putTeamTask(task);
-      });
-
-      expect(persistence.resetInterruptedTasks(run, routing)).toBe(true);
-      expect(persistence.listTasks(run.id)).toEqual([
-        expect.objectContaining({ status: "awaiting_review", verdicts: task.verdicts }),
-      ]);
-    } finally {
-      rig.store.close();
-    }
-  });
-});
-
-describe("TeamPersistence.resetInterruptedTasks with Uriel's own verdict", () => {
-  it("does not ask for another review of a round that changed nothing", () => {
-    const rig = createStreamRig();
-    try {
-      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
-      const run = aTeamRun();
-      const worker = { profileId: "worker", model: "model-a" };
-      const routing = buildRoutingContext(
-        [aProviderEntry(worker.profileId)],
-        {},
-        run.options.usageCutoffPercent,
-      );
-      const verdict = noChangeVerdict({
-        id: "none",
-        taskId: "task-1",
-        round: 1,
-        threadId: "worker-thread",
-        at: run.updatedAt,
-      });
-      const task = aTeamTask({
-        runId: run.id,
-        status: "reviewed",
-        assignee: worker,
-        reviewRound: 1,
-        verdicts: [verdict],
-      });
-      rig.unitOfWork.run((tx) => {
-        tx.putProject(aProject());
-        tx.putTeamRun(run);
-        tx.putTeamTask(task);
-      });
-
-      persistence.resetInterruptedTasks(run, routing);
-
-      expect(persistence.listTasks(run.id)[0]?.status).toBe("reviewed");
-    } finally {
-      rig.store.close();
-    }
-  });
-});
 
 describe("team brief sections", () => {
   it("returns the authored brief unchanged when Chorus appended nothing", () => {
@@ -407,86 +307,6 @@ describe("TeamPersistence pipeline recovery and retry", () => {
     ],
     acceptance: ["done"],
   };
-
-  it("resumes a pipeline interrupted during review send-back at reviewed while preserving the worker thread", () => {
-    const rig = createStreamRig();
-    try {
-      const persistence = new TeamPersistence(rig.store, rig.unitOfWork);
-      const run = aTeamRun({ id: "run-1" });
-      const routing = buildRoutingContext(
-        [aProviderEntry("claude"), aProviderEntry("codex")],
-        {},
-        90,
-      );
-      const task = aTeamTask({
-        runId: run.id,
-        id: "p-1",
-        planned: pipelinePlanned,
-        status: "running",
-        assignee: { profileId: "claude", model: "m1" },
-        activeThreadId: null,
-        branch: "chorus/p-1",
-        attempts: 1,
-        reviewRound: 1,
-        pipeline: {
-          worktreePath: "/tmp/wt-p1",
-          baseRef: "abc123",
-          currentStageIndex: 2,
-          completedStages: [
-            {
-              stageId: "draft",
-              title: "Draft",
-              threadId: "th-s1",
-              assignee: { profileId: "claude", model: "m1" },
-              result: {
-                summary: "Draft done",
-                filesChanged: ["draft.txt"],
-                checks: [],
-                openQuestions: [],
-              },
-              completedAt: run.updatedAt,
-            },
-            {
-              stageId: "polish",
-              title: "Polish",
-              threadId: "th-s2",
-              assignee: { profileId: "codex", model: "m2" },
-              result: {
-                summary: "Polish done",
-                filesChanged: ["polish.txt"],
-                checks: [],
-                openQuestions: [],
-              },
-              completedAt: run.updatedAt,
-            },
-          ],
-        },
-      });
-      rig.unitOfWork.run((tx) => {
-        tx.putProject(aProject());
-        tx.putTeamRun(run);
-        tx.putTeamTask(task);
-      });
-
-      persistence.resetInterruptedTasks(run, routing, 2);
-      const recovered = persistence.listTasks(run.id)[0]!;
-      expect(recovered.status).toBe("reviewed");
-      expect(recovered.activeThreadId).toBe("th-s2");
-
-      // Once attempts reach maxRecoveryAttempts, escalate instead of looping forever.
-      persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        status: "running",
-        attempts: 2,
-      }));
-      persistence.resetInterruptedTasks(run, routing, 2);
-      const escalated = persistence.listTasks(run.id)[0]!;
-      expect(escalated.status).toBe("escalated");
-      expect(escalated.escalation).toContain("review fixes");
-    } finally {
-      rig.store.close();
-    }
-  });
 
   it("resets attempts and re-runs the final stage when retrying a post-review escalated pipeline", () => {
     const rig = createStreamRig();

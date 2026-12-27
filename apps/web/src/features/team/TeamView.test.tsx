@@ -472,6 +472,38 @@ describe("TeamView", () => {
     }
   });
 
+  it("resumes a failed run from the notice that says why it failed", async () => {
+    const snapshot = makeSnapshot("failed");
+    snapshot.run.failure = {
+      class: "provider_error",
+      message: "You've hit your usage limit.",
+      retryable: true,
+    };
+    const { user, frames, client } = mountTeam(snapshot);
+    try {
+      const notice = screen.getByRole("alert");
+      expect(notice.textContent).toContain("You've hit your usage limit.");
+      await user.click(within(notice).getByRole("button", { name: "Resume" }));
+
+      const sent = frames.findLast((f) => f.t === "req");
+      expect(sent).toMatchObject({ method: "teams.resume", params: { runId: snapshot.run.id } });
+    } finally {
+      client.close();
+    }
+  });
+
+  it("offers no Resume while a run with a failure notice waits at the final gate", () => {
+    const snapshot = makeSnapshot("awaiting_final_approval");
+    snapshot.run.failure = { class: "provider_error", message: "No new plan.", retryable: true };
+    const { client } = mountTeam(snapshot);
+    try {
+      expect(screen.getByRole("alert").textContent).toContain("No new plan.");
+      expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    } finally {
+      client.close();
+    }
+  });
+
   it("includes the selected route and effort in the roster even for an offline profile", async () => {
     const snapshot = makeSnapshot();
     snapshot.run.options.conductor = {

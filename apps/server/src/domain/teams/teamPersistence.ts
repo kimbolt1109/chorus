@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
-  isNoChangeVerdict,
-  isReviewCandidate,
+  NotFoundError,
   PreferencesSchema,
   TeamOptionsSchema,
   ValidationError,
@@ -204,66 +203,28 @@ export class TeamPersistence {
     return this.store.getTeamRun(runId);
   }
 
+  requireRun(runId: string): TeamRun {
+    const run = this.getRun(runId);
+    if (run === null) throw new NotFoundError("team run", runId);
+    return run;
+  }
+
+  /**
+   * Throws when a stored task of the run cannot be read. Lists leave such a task out, and a run that
+   * goes on without it would end as if its work had never been planned.
+   */
+  assertTasksReadable(runId: string): void {
+    this.store.transaction((tx) => tx.listTeamTasks(runId));
+  }
+
   listTasks(runId: string): TeamTask[] {
     return this.store.listTeamTasks(runId);
   }
 
-  /** Resets in-flight tasks after an unexpected server restart; returns true if a merge was in progress. */
-  resetInterruptedTasks(run: TeamRun, routing: RoutingContext, maxRecoveryAttempts = 2): boolean {
-    let hadMerging = false;
-    const now = this.clock();
-    this.unitOfWork.run((tx) => {
-      for (const task of tx.listTeamTasks(run.id)) {
-        let next: TeamTask | null = null;
-        if (task.status === "merging") hadMerging = true;
-        if (run.options.reviewersPerTask > 0 && needsFreshReview(task, routing)) {
-          next = { ...task, status: "awaiting_review", updatedAt: now };
-        } else if (task.planned.topology === "pipeline" && task.status === "running") {
-          next = resumePipelineTask(task, maxRecoveryAttempts, now);
-        } else if (
-          task.status === "running" ||
-          task.status === "awaiting_judge" ||
-          task.status === "judging"
-        ) {
-          next =
-            task.attempts < maxRecoveryAttempts
-              ? {
-                  ...task,
-                  status: "ready",
-                  activeThreadId: null,
-                  branch: null,
-                  result: null,
-                  verdicts: [],
-                  reviewRound: 0,
-                  reviewedCommit: undefined,
-                  escalation: null,
-                  updatedAt: now,
-                }
-              : {
-                  ...task,
-                  status: "escalated",
-                  escalation: "Interrupted by server restart after repeated attempts",
-                  updatedAt: now,
-                };
-        } else if (task.status === "in_review") {
-          const priorRound = Math.max(0, task.reviewRound - 1);
-          next = {
-            ...task,
-            status: "awaiting_review",
-            reviewRound: priorRound,
-            verdicts: task.verdicts.filter((verdict) => verdict.round <= priorRound),
-            updatedAt: now,
-          };
-        } else if (task.status === "merging") {
-          next = { ...task, status: "passed", updatedAt: now };
-        }
-        if (next !== null) {
-          tx.putTeamTask(next);
-          emitTaskUpsert(tx, next);
-        }
-      }
-    });
-    return hadMerging;
+  requireTask(runId: string, taskId: string): TeamTask {
+    const task = this.listTasks(runId).find((entry) => entry.id === taskId);
+    if (task === undefined) throw new NotFoundError("team task", taskId);
+    return task;
   }
 
   resetTaskForRetry(
@@ -271,6 +232,7 @@ export class TeamPersistence {
     taskId: string,
     note: string,
     priorAttempt?: PriorAttempt,
+    restarts?: number,
   ): boolean {
     const byPlanned = new Map(this.listTasks(runId).map((t) => [t.planned.id, t]));
     const task = this.listTasks(runId).find((entry) => entry.id === taskId);
@@ -302,6 +264,7 @@ export class TeamPersistence {
           : { ...current.planned, brief: withRetryNote(current.planned.brief, trimmedNote) },
       status: depsSettled ? "ready" : "pending",
       attempts: 0,
+      restarts,
       reviewedCommit: undefined,
       freshRetry: undefined,
       unmergeable: undefined,
@@ -391,75 +354,6 @@ export function canKeepPipelineStages(task: TeamTask): boolean {
     progress !== undefined &&
     progress.completedStages.length > 0 &&
     !(progress.worktreePath === null && task.branch === null)
-  );
-}
-
-/**
- * A pipeline task interrupted mid-stage either resumes at the stage it was running, or escalates
- * once its stage has already used up the recovery attempts. When interrupted during a post-stage
- * review send-back, it preserves the final stage thread and returns to `reviewed` so the scheduler
- * re-dispatches the fix turn rather than skipping straight back into review.
- */
-function resumePipelineTask(task: TeamTask, maxRecoveryAttempts: number, now: string): TeamTask {
-  const progress = task.pipeline;
-  const stageIndex = progress?.completedStages.length ?? 0;
-  const totalStages = task.planned.stages?.length ?? 0;
-  const inReviewSendBack = task.reviewRound > 0 || (totalStages > 0 && stageIndex >= totalStages);
-  if (inReviewSendBack) {
-    const activeThreadId =
-      task.activeThreadId ?? progress?.completedStages.at(-1)?.threadId ?? null;
-    return task.attempts < maxRecoveryAttempts
-      ? {
-          ...task,
-          status: "reviewed",
-          activeThreadId,
-          escalation: null,
-          updatedAt: now,
-        }
-      : {
-          ...task,
-          status: "escalated",
-          activeThreadId,
-          escalation: `Interrupted while applying review fixes after ${task.attempts} attempts`,
-          updatedAt: now,
-        };
-  }
-  const kept =
-    progress === undefined ? {} : { pipeline: { ...progress, currentStageIndex: stageIndex } };
-  return task.attempts < maxRecoveryAttempts
-    ? {
-        ...task,
-        status: "ready",
-        assignee: stageIndex === 0 ? task.assignee : null,
-        activeThreadId: null,
-        escalation: null,
-        updatedAt: now,
-        ...kept,
-      }
-    : {
-        ...task,
-        status: "escalated",
-        activeThreadId: null,
-        escalation: `Interrupted mid-pipeline at stage ${stageIndex + 1} after ${task.attempts} attempts`,
-        updatedAt: now,
-        ...kept,
-      };
-}
-
-function needsFreshReview(task: TeamTask, routing: RoutingContext): boolean {
-  if (task.status !== "reviewed" && task.status !== "passed" && task.status !== "merging") {
-    return false;
-  }
-  const worker = task.assignee;
-  const verdicts = task.verdicts.filter(({ round }) => round === task.reviewRound);
-  return (
-    worker === null ||
-    verdicts.length === 0 ||
-    verdicts.some(
-      (verdict) =>
-        !isNoChangeVerdict(verdict) &&
-        (!verdict.independent || !isReviewCandidate(worker, verdict.reviewer, routing)),
-    )
   );
 }
 

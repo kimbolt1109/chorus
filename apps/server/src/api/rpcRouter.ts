@@ -164,6 +164,7 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "teams.finish": (params) => deps.teams.finish(params),
     "teams.feedback": (params) => deps.teams.feedback(params),
     "teams.cancel": (params) => deps.teams.cancel(params),
+    "teams.resume": (params) => deps.teams.resume(params),
 
     "terminals.open": (params) => deps.terminals.open(params),
     "terminals.input": (params) => deps.terminals.input(params),

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HelperTurns, type HelperTurnsDeps } from "@/domain/teams/helperTurns.js";
+import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import { aTeamRun } from "@tests/support/entities.js";
 import {
   createRepo,
@@ -31,7 +32,7 @@ async function project(overrides: Partial<HelperTurnsDeps> = {}) {
   const notices: string[] = [];
   const turns = new HelperTurns({
     git,
-    integrationPath: () => folder,
+    isOwnFolder: (_runId, path) => worktreePathKey(path) === worktreePathKey(folder),
     ensureFolder: async () => folder,
     onNotice: (_runId, text) => notices.push(text),
     ...overrides,
@@ -63,7 +64,7 @@ describe("a helper turn that is not kept", () => {
     owners.write("work.txt", "the owner's\n");
     owners.commit("start");
     const { repo, turns, run } = await project({
-      integrationPath: () => join(createTempDir(), "gone"),
+      isOwnFolder: () => false,
       ensureFolder: async () => owners.dir,
     });
     await turns.begin(run.id, owners.dir);

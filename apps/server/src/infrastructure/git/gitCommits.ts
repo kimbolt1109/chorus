@@ -1,10 +1,15 @@
+import { access, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
 import { ConflictError, ValidationError } from "@chorus/core";
 
-import type { CommitSummary, MergeResult } from "@/domain/git/workspaceGit.js";
+import type { CommitSummary, MergeResult, UnfinishedOperation } from "@/domain/git/workspaceGit.js";
 
 import { GitError } from "@/infrastructure/git-core/gitError.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
+import { parseStatus } from "@/infrastructure/git-parsing/statusParser.js";
+import { CHECKPOINT_REF_PREFIX } from "@/infrastructure/git-snapshots/gitRefs.js";
 import { stageWorkingTree } from "@/infrastructure/git-snapshots/gitSnapshots.js";
 
 /** `\x1f` cannot appear in a subject or an author name, so it separates the log fields. */
@@ -87,6 +92,63 @@ async function mergeBase(git: ToolRunner, cwd: string, ref: string): Promise<str
   return result.code === 0 && sha !== "" ? sha : null;
 }
 
+export async function isAncestor(
+  git: ToolRunner,
+  cwd: string,
+  commit: string,
+  of: string,
+): Promise<boolean> {
+  const [older, newer] = [await commitNamed(git, cwd, commit), await commitNamed(git, cwd, of)];
+  if (older === null || newer === null) return false;
+  const args = ["merge-base", "--is-ancestor", older, newer];
+  return (await git.run(args, { cwd, okCodes: [0, 1] })).code === 0;
+}
+
+async function commitNamed(git: ToolRunner, cwd: string, spec: string): Promise<string | null> {
+  for (const name of [`${CHECKPOINT_REF_PREFIX}${spec}`, spec]) {
+    const result = await git.run(
+      ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`],
+      { cwd, okCodes: "any" },
+    );
+    if (result.code === 0) return result.stdout.trim();
+  }
+  return null;
+}
+
+export async function uncommittedPaths(git: ToolRunner, cwd: string): Promise<string[]> {
+  return (await changedPaths(git, cwd)).filter((path) => !isNewRepository(path));
+}
+
+export async function nestedRepositories(git: ToolRunner, cwd: string): Promise<string[]> {
+  const changed = await changedPaths(git, cwd);
+  const nested = changed.filter(isNewRepository);
+  const index = await git.run(["ls-files", "--stage", "-z"], { cwd });
+  for (const entry of index.stdout.split("\0")) {
+    if (!entry.startsWith(LINK_MODE)) continue;
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    // A submodule has a file there: its commits are kept elsewhere and can be fetched again.
+    const history = await stat(join(cwd, path, ".git")).catch(() => null);
+    if (history?.isDirectory() === true || changed.includes(path)) nested.push(path);
+  }
+  return nested;
+}
+
+/** How the index marks an entry that only names a commit of another repository. */
+const LINK_MODE = "160000 ";
+
+async function changedPaths(git: ToolRunner, cwd: string): Promise<string[]> {
+  const result = await git.run(["status", "--porcelain=v2", "--untracked-files=all", "-z"], {
+    cwd,
+    env: { GIT_OPTIONAL_LOCKS: "0" },
+  });
+  return parseStatus(result.stdout).files.map((file) => file.path);
+}
+
+/** Git shows a repository it does not know as a folder, and every other new thing file by file. */
+function isNewRepository(path: string): boolean {
+  return path.endsWith("/");
+}
+
 /**
  * Stages everything the snapshot and diff show and commits it; a nested repository is left out, so
  * the commit holds what the reviewed diff held. A merge in progress is concluded even when it adds
@@ -102,7 +164,10 @@ export async function commitAll(git: ToolRunner, cwd: string, message: string): 
   return headOrThrow(git, cwd);
 }
 
-/** Merges `branch` with a merge commit. Conflicts leave the merge in progress for a resolver. */
+/**
+ * Merges `branch` with a merge commit. Conflicts leave the merge in progress for a resolver. Files
+ * that were unmerged before belong to someone else's merge, so they are never reported as ours.
+ */
 export async function mergeBranch(
   git: ToolRunner,
   cwd: string,
@@ -112,13 +177,18 @@ export async function mergeBranch(
   if (branch === "" || branch.startsWith("-")) {
     throw new ValidationError(`"${branch}" is not a valid branch to merge`);
   }
+  const before = await isMergeInProgress(git, cwd);
   const result = await git.run(
     ["merge", "--no-ff", "--no-edit", `--message=${message}`, "--", branch],
     { cwd, env: { GIT_MERGE_AUTOEDIT: "no" }, okCodes: "any" },
   );
   if (result.code === 0) return { ok: true, commit: await headOrThrow(git, cwd) };
-  const conflicts = await conflictedPaths(git, cwd);
-  if (conflicts.length > 0) return { ok: false, conflicts };
+  if (!before && (await isMergeInProgress(git, cwd))) {
+    const conflicts = await conflictedPaths(git, cwd);
+    if (conflicts.length > 0) return { ok: false, conflicts };
+    // Merged but not committed, as when a hook says no: there is nothing for a resolver to do.
+    await abortMerge(git, cwd).catch(() => undefined);
+  }
   throw new GitError("git merge failed", {
     stderr: result.stderr.trim() === "" ? result.stdout : result.stderr,
     exitCode: result.code,
@@ -127,6 +197,40 @@ export async function mergeBranch(
 
 export async function abortMerge(git: ToolRunner, cwd: string): Promise<void> {
   await git.run(["merge", "--abort"], { cwd });
+}
+
+/** What git leaves in its folder while an operation is half done; the first that is there wins. */
+const OPERATION_MARKS: ReadonlyArray<readonly [string, UnfinishedOperation]> = [
+  ["MERGE_HEAD", "merge"],
+  ["rebase-merge", "rebase"],
+  ["rebase-apply/applying", "git am"],
+  ["rebase-apply", "rebase"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+  // Between two commits of a longer one, when neither of the marks above is there.
+  ["sequencer/todo", "cherry-pick or revert"],
+  ["BISECT_LOG", "bisect"],
+];
+
+export async function unfinishedOperation(
+  git: ToolRunner,
+  cwd: string,
+): Promise<UnfinishedOperation | null> {
+  const asked = OPERATION_MARKS.flatMap(([mark]) => ["--git-path", mark]);
+  const { stdout } = await git.run(["rev-parse", ...asked], { cwd });
+  const paths = stdout.split(/\r?\n/);
+  for (const [index, [, operation]] of OPERATION_MARKS.entries()) {
+    const path = paths[index];
+    if (path !== undefined && path !== "" && (await exists(resolve(cwd, path)))) return operation;
+  }
+  return (await conflictedPaths(git, cwd)).length > 0 ? "conflict" : null;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
 }
 
 export async function resetWorktreeClean(

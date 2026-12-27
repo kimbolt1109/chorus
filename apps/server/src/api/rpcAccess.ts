@@ -98,6 +98,7 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
   "teams.finish": "write",
   "teams.feedback": "write",
   "teams.cancel": "write",
+  "teams.resume": "write",
 
   "terminals.open": "write",
   "terminals.input": "write",

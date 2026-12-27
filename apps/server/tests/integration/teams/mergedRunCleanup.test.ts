@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanUpMergedRun } from "@/domain/teams/mergedRunCleanup.js";
+import { keepLeftFiles } from "@/domain/teams/taskFolders.js";
 import { aProject, aRun, aTeamRun, aTeamTask, aThread } from "@tests/support/entities.js";
 import {
   createRepo,
@@ -124,6 +125,21 @@ describe("the clean-up after a merged run", () => {
 
     expect(checkpoints(repo)).toEqual(["team/run-10/one/check", "w10/turn"]);
     expect(rig.store.getRun("turn")?.checkpointRef).toBeNull();
+  });
+
+  it("keeps the copies of unfinished work that the run told the owner about", async () => {
+    repo.write("half done.txt", "1\n");
+    const line = await keepLeftFiles(git, repo.dir, "team/run-1/one");
+    await git.createCheckpoint(repo.dir, "team/run-1/one/check", "before the check");
+
+    await clean();
+
+    const [kept = "", ...others] = checkpoints(repo);
+    expect(kept).toMatch(/^team-kept\/run-1\/one\/left-/);
+    expect(others).toEqual([]);
+    const commit = repo.git("rev-parse", `refs/chorus/checkpoints/${kept}`);
+    expect(line).toContain(commit.slice(0, 12));
+    expect(repo.git("show", `${commit}:half done.txt`)).toBe("1");
   });
 
   it("only warns when git fails", async () => {

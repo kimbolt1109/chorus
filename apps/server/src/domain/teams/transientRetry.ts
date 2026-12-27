@@ -29,6 +29,36 @@ export function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<vo
   });
 }
 
+/** The wait before a failed git step is tried again. */
+export const STEP_RETRY_MS = 1_000;
+
+export interface StepRetryOptions {
+  sleep?: Sleep;
+  /** Aborted, the first failure stands. */
+  signal?: AbortSignal;
+  onRetry?: (error: unknown) => void;
+}
+
+/** Runs `step`, and once more a moment later when it fails, as git does while a file is in use. */
+export async function tryTwice<T>(
+  step: () => Promise<T>,
+  { sleep = sleepUnlessAborted, signal, onRetry }: StepRetryOptions = {},
+): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (isAborted(signal)) throw error;
+    onRetry?.(error);
+    await sleep(STEP_RETRY_MS, signal);
+    if (isAborted(signal)) throw error;
+    return await step();
+  }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 /**
  * The same thread service, except that a team turn which fails with a retryable provider error is
  * run once more after a backoff. A cancelled run is left alone.

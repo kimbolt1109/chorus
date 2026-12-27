@@ -150,6 +150,8 @@ export const TeamTaskSchema = z.object({
   activeThreadId: z.string().nullable(),
   branch: z.string().nullable(),
   attempts: z.number().int().nonnegative(),
+  /** How often in a row Uriel stopped during a turn of this task; absent once one has ended. */
+  restarts: z.number().int().nonnegative().optional(),
   reviewRound: z.number().int().nonnegative(),
   result: TaskResultSchema.nullable(),
   verdicts: z.array(ReviewVerdictSchema),
@@ -236,6 +238,8 @@ export const TeamRunSchema = z.object({
   /** Recorded after the user chooses how to finish. Optional for runs saved by older builds. */
   finalization: TeamFinishResultSchema.extend({ action: TeamFinishActionSchema }).optional(),
   failure: FailureSchema.nullable(),
+  /** What the run was doing when it failed, so that it can be resumed there. */
+  failedWhile: TeamRunStatusSchema.optional(),
   createdAt: isoTime,
   updatedAt: isoTime,
 });

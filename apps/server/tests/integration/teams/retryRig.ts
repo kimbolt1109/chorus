@@ -112,12 +112,12 @@ export async function startRun(scripted: Scripted) {
         .listTeamMessages(run.id, { limit: 100 })
         .map((message) => message.text)
         .join("\n"),
-    /** The integration branch's copy of `file`, once the run has merged. */
-    merged: (file: string) =>
-      harness.repo.git(
-        "show",
-        `${harness.rig.store.getTeamRun(run.id)!.integrationBranch}:${file}`,
-      ),
+    /** The run's copy of `file`: on the owner's branch once it is merged there, else on its own. */
+    merged: (file: string) => {
+      const { finalization, integrationBranch } = harness.rig.store.getTeamRun(run.id)!;
+      const at = finalization?.action === "merge" ? "HEAD" : integrationBranch;
+      return harness.repo.git("show", `${at}:${file}`);
+    },
     settle: () =>
       harness.waitForRun(run.id, (r) => r.status === "awaiting_final_approval", WAIT_MS),
     escalate: (containing = "") =>

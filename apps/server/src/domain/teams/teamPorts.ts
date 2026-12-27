@@ -126,6 +126,7 @@ export interface TeamServicePort {
   finish(params: RpcParams<"teams.finish">): Promise<RpcResult<"teams.finish">>;
   feedback(params: RpcParams<"teams.feedback">): Promise<{ ok: true }>;
   cancel(params: RpcParams<"teams.cancel">): Promise<{ ok: true }>;
+  resume(params: RpcParams<"teams.resume">): Promise<{ ok: true }>;
 
   recoverOnStartup(): void;
   shutdown(): Promise<void>;

@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Logger } from "@/lib/logger.js";
+import { createRepo, createWorkspaceForTests, removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { runAndRestore } from "./checkRestore.js";
+import { isCheckCutOff, runAndRestore, undoInterruptedCheck } from "./checkRestore.js";
 
-function setUp(changed: string[], copyFails = false) {
+function setUp(changed: string[], copyFails = false, headAtCheck = true) {
   const steps: string[] = [];
   const notes: string[] = [];
   const git = {
@@ -17,6 +18,7 @@ function setUp(changed: string[], copyFails = false) {
     diff: vi.fn(async () => ({ files: changed.map((path) => ({ path })) })),
     restoreCheckpoint: vi.fn(async () => void steps.push("restore")),
     deleteCheckpoints: vi.fn(async () => 1),
+    isAncestor: vi.fn(async () => headAtCheck),
   } as unknown as WorkspaceGit;
   const logger = { warn: vi.fn() } as unknown as Logger;
   const run = () =>
@@ -27,7 +29,13 @@ function setUp(changed: string[], copyFails = false) {
       onReplaced: (note) => void notes.push(note),
       logger,
     });
-  return { run, steps, notes, logger };
+  const undo = () =>
+    undoInterruptedCheck(git, {
+      cwd: "/task",
+      scope: "team/run/task",
+      onReplaced: (note) => void notes.push(note),
+    });
+  return { run, undo, steps, notes, logger, git };
 }
 
 describe("running a check and putting the files back", () => {
@@ -54,5 +62,43 @@ describe("running a check and putting the files back", () => {
     await expect(run()).resolves.toBe("passed");
     expect(steps).toEqual(["before"]);
     expect(logger.warn).toHaveBeenCalled();
+  });
+});
+
+describe("undoing a check that was cut off", () => {
+  afterEach(removeTempDirs);
+
+  it("is needed only while the check's checkpoint is there", async () => {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    const logger = { warn: vi.fn() } as unknown as Logger;
+    const scope = "team/run/task";
+    const isCutOff = () => isCheckCutOff(git, repo.dir, scope);
+    expect(await isCutOff()).toBe(false);
+
+    const work = async () => expect(await isCutOff()).toBe(true);
+    await runAndRestore(git, { cwd: repo.dir, scope, work, onReplaced: vi.fn(), logger });
+
+    expect(await isCutOff()).toBe(false);
+  });
+
+  it("copies what the check left, puts the files back and drops the checkpoint", async () => {
+    const { undo, steps, notes, git } = setUp(["coverage.out"]);
+
+    await undo();
+
+    expect(steps).toEqual(["copy", "restore"]);
+    expect(notes).toEqual([expect.stringContaining("coverage.out")]);
+    expect(git.deleteCheckpoints).toHaveBeenCalledWith("/task", "team/run/task/check");
+  });
+
+  it("leaves the files alone when no check was cut off, or work was committed since", async () => {
+    const { undo, steps, notes, git } = setUp(["alpha.txt"], false, false);
+
+    await undo();
+
+    expect(git.isAncestor).toHaveBeenCalledWith("/task", "HEAD", "team/run/task/check");
+    expect(steps).toEqual([]);
+    expect(notes).toEqual([]);
   });
 });

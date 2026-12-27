@@ -1,3 +1,4 @@
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 
 import { ConflictError, ValidationError } from "@chorus/core";
@@ -196,6 +197,36 @@ describe("merge", () => {
     expect(repo.read("clash.txt")).toBe("resolved\n");
   });
 
+  it("does not take the conflicts of someone else's merge for its own", async () => {
+    const repo = divergedRepo();
+    repo.git("branch", "other", "main~1");
+    expect(() => repo.git("merge", "feature")).toThrow();
+    const status = repo.git("status", "--porcelain");
+    const merging = repo.git("rev-parse", "MERGE_HEAD");
+
+    await expect(git.merge(repo.dir, "other", "Merge other")).rejects.toBeInstanceOf(GitError);
+
+    expect(repo.git("rev-parse", "MERGE_HEAD")).toBe(merging);
+    expect(repo.git("status", "--porcelain")).toBe(status);
+  });
+
+  it("leaves nothing half done when a hook refuses the merge commit", async () => {
+    const repo = createRepo();
+    repo.git("switch", "--quiet", "--create", "feature");
+    repo.write("feature.txt", "f\n");
+    repo.commit("feature");
+    repo.git("switch", "--quiet", "main");
+    repo.write(".git/hooks/pre-merge-commit", "#!/bin/sh\necho not today >&2\nexit 1\n");
+    chmodSync(join(repo.dir, ".git/hooks/pre-merge-commit"), 0o755);
+
+    const failure = await git.merge(repo.dir, "feature", "x").catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(GitError);
+    expect((failure as GitError).stderr).toContain("not today");
+    expect(repo.exists(".git/MERGE_HEAD")).toBe(false);
+    expect(repo.git("status", "--porcelain")).toBe("");
+  });
+
   it("reports git's message when the branch does not exist", async () => {
     const repo = createRepo();
     await expect(git.merge(repo.dir, "no-such-branch", "x")).rejects.toBeInstanceOf(GitError);
@@ -211,6 +242,172 @@ describe("merge", () => {
     repo.git("branch", "same");
     const result = await git.merge(repo.dir, "same", "Merge same");
     expect(result).toEqual({ ok: true, commit: repo.git("rev-parse", "HEAD") });
+  });
+});
+
+describe("isAncestor", () => {
+  it("answers for commits, branches and checkpoints, and no for what is not there", async () => {
+    const repo = divergedRepo();
+    await git.createCheckpoint(repo.dir, "team/r/t/check", "before");
+
+    expect(await git.isAncestor(repo.dir, "main~1", "feature")).toBe(true);
+    expect(await git.isAncestor(repo.dir, "main", "main")).toBe(true);
+    expect(await git.isAncestor(repo.dir, "main", "feature")).toBe(false);
+    expect(await git.isAncestor(repo.dir, "HEAD", "team/r/t/check")).toBe(true);
+    expect(await git.isAncestor(repo.dir, "HEAD", "team/r/other/check")).toBe(false);
+    expect(await git.isAncestor(repo.dir, "gone", "main")).toBe(false);
+
+    repo.write("next.txt", "n\n");
+    repo.commit("moved on");
+    expect(await git.isAncestor(repo.dir, "HEAD", "team/r/t/check")).toBe(false);
+  });
+});
+
+describe("uncommittedPaths", () => {
+  it("lists edited, staged, deleted, renamed and new files, and nothing for a clean tree", async () => {
+    const repo = createRepo();
+    for (const name of ["edited", "staged", "deleted", "old"])
+      repo.write(`${name}.txt`, `${name}\n`);
+    repo.write(".gitignore", "ignored.txt\n");
+    repo.commit("five files");
+    expect(await git.uncommittedPaths(repo.dir)).toEqual([]);
+
+    repo.write("edited.txt", "changed\n");
+    repo.write("staged.txt", "changed\n");
+    repo.git("add", "staged.txt");
+    repo.git("rm", "--quiet", "deleted.txt");
+    repo.git("mv", "old.txt", "renamed.txt");
+    repo.write("dir/new.txt", "new\n");
+    repo.write("ignored.txt", "x\n");
+
+    expect((await git.uncommittedPaths(repo.dir)).sort()).toEqual([
+      "deleted.txt",
+      "dir/new.txt",
+      "edited.txt",
+      "renamed.txt",
+      "staged.txt",
+    ]);
+  });
+
+  it("leaves a nested repository out, as a commit of everything does", async () => {
+    const repo = createRepo();
+    repo.write("nested/inside.txt", "x\n");
+    repo.git("init", "--quiet", "nested");
+
+    expect(await git.uncommittedPaths(repo.dir)).toEqual([]);
+  });
+});
+
+describe("nestedRepositories", () => {
+  it("lists the folders whose history no commit of this repository holds", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "new", { commit: false });
+    createNestedRepo(repo, "deep/tool");
+    createNestedRepo(repo, "ignored");
+    repo.write(".gitignore", "ignored/\n");
+    repo.write("plain/file.txt", "1\n");
+
+    expect((await git.nestedRepositories(repo.dir)).sort()).toEqual(["deep/tool/", "new/"]);
+  });
+
+  it("lists one that somebody committed, which is only a link to it", async () => {
+    const repo = createRepo();
+    createNestedRepo(repo, "linked");
+    repo.commit("adds the folder");
+    expect(await git.uncommittedPaths(repo.dir)).toEqual([]);
+
+    expect(await git.nestedRepositories(repo.dir)).toEqual(["linked"]);
+  });
+
+  it("does not list a submodule at rest, but does once something in it changed", async () => {
+    const library = createRepo();
+    const repo = createRepo();
+    repo.git("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", library.dir, "lib");
+    repo.commit("adds a submodule");
+    expect(await git.nestedRepositories(repo.dir)).toEqual([]);
+
+    repo.write("lib/README.md", "# edited\n");
+
+    expect(await git.nestedRepositories(repo.dir)).toEqual(["lib"]);
+  });
+});
+
+describe("unfinishedOperation", () => {
+  it.each([
+    { operation: "merge", begin: (repo: TempRepo) => repo.git("merge", "feature") },
+    { operation: "rebase", begin: (repo: TempRepo) => repo.git("rebase", "feature") },
+    { operation: "cherry-pick", begin: (repo: TempRepo) => repo.git("cherry-pick", "feature") },
+    { operation: "revert", begin: (repo: TempRepo) => repo.git("revert", "main~1") },
+  ])("names a $operation that stopped on a conflict", async ({ operation, begin }) => {
+    const repo = divergedRepo();
+    expect(() => begin(repo)).toThrow();
+
+    expect(await git.unfinishedOperation(repo.dir)).toBe(operation);
+  });
+
+  it("still names a merge whose conflicts are all resolved", async () => {
+    const repo = divergedRepo();
+    expect(() => repo.git("merge", "feature")).toThrow();
+    repo.write("clash.txt", "resolved\n");
+    repo.git("add", "clash.txt");
+
+    expect(await git.unfinishedOperation(repo.dir)).toBe("merge");
+  });
+
+  it.each(["cherry-pick", "revert"])(
+    "still names a %s of several commits after one conflict was committed",
+    async (command) => {
+      const repo = createRepo();
+      repo.write("clash.txt", "base\n");
+      repo.commit("base");
+      repo.git("switch", "--quiet", "--create", "side");
+      repo.write("clash.txt", "side\n");
+      const clashing = repo.commit("clashes");
+      repo.write("more.txt", "1\n");
+      const second = repo.commit("second");
+      repo.write("more.txt", "2\n");
+      const third = repo.commit("third");
+      if (command === "cherry-pick") repo.git("switch", "--quiet", "main");
+      repo.write("clash.txt", "in the way\n");
+      repo.commit("in the way");
+      const picks = [clashing, second, third];
+      expect(() => repo.git(command, "--no-edit", ...picks)).toThrow();
+      repo.write("clash.txt", "resolved\n");
+      repo.commit("resolved by hand");
+      expect(repo.git("status")).toMatch(/currently in progress/);
+
+      expect(await git.unfinishedOperation(repo.dir)).toBe("cherry-pick or revert");
+
+      repo.git(command, "--quit");
+      expect(await git.unfinishedOperation(repo.dir)).toBeNull();
+    },
+  );
+
+  it("names a bisect, and the conflicts a stash left with no operation behind them", async () => {
+    const bisecting = divergedRepo();
+    bisecting.git("bisect", "start");
+    expect(await git.unfinishedOperation(bisecting.dir)).toBe("bisect");
+
+    const stashed = createRepo();
+    stashed.write("a.txt", "base\n");
+    stashed.commit("base");
+    stashed.write("a.txt", "stashed\n");
+    stashed.git("stash");
+    stashed.write("a.txt", "committed\n");
+    stashed.commit("moved on");
+    expect(() => stashed.git("stash", "pop")).toThrow();
+    expect(await git.unfinishedOperation(stashed.dir)).toBe("conflict");
+  });
+
+  it("is null in a project at rest, whatever a worktree of it is doing", async () => {
+    const repo = divergedRepo();
+    const path = join(createTempDir("chorus worktrees "), "task");
+    await git.createWorktree(repo.dir, { path, branch: "task", baseRef: "main" });
+    repo.write("edited.txt", "not committed\n");
+    expect((await git.merge(path, "feature", "Merge feature")).ok).toBe(false);
+
+    expect(await git.unfinishedOperation(repo.dir)).toBeNull();
+    expect(await git.unfinishedOperation(path)).toBe("merge");
   });
 });
 

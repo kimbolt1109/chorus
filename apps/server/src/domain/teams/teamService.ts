@@ -7,8 +7,6 @@ import {
   type RpcParams,
   type RpcResult,
   type TeamRun,
-  type TeamTask,
-  type TeamTaskStatus,
 } from "@chorus/core";
 
 import { branchNameFor } from "@/domain/git/branchNames.js";
@@ -19,21 +17,24 @@ import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
-import { canResumeReview, keepFailedWork, type FailedWorkDeps } from "./failedWork.js";
+import { needsNewPlan } from "./failedRuns.js";
 import { turnStartsOn } from "./helperTurns.js";
 import type { MemoryProbe } from "./memoryCap.js";
 import { cleanUpMergedRun } from "./mergedRunCleanup.js";
+import { TaskActions, TERMINAL_RUN_STATUSES } from "./taskActions.js";
+import { TaskClaims } from "./taskClaims.js";
 import type { TeamBridge } from "./teamBridge.js";
 import { TeamIntegration } from "./teamIntegration.js";
-import { buildRoutingContext, canKeepPipelineStages, TeamPersistence } from "./teamPersistence.js";
+import { TeamPersistence } from "./teamPersistence.js";
 import type {
   CheckCommandRunner,
   HandoffRecorderPort,
   LessonGuidePort,
   TeamServicePort,
 } from "./teamPorts.js";
+import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
-import { cleanupAllRunWorktrees, cleanupThreadWorktrees } from "./teamSessionPool.js";
+import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
 
 export interface TeamServiceDeps {
@@ -60,26 +61,16 @@ export interface TeamServiceDeps {
   sleep?: Sleep;
 }
 
-const TERMINAL_RUN_STATUSES = new Set<TeamRun["status"]>(["completed", "failed", "cancelled"]);
-const ASSIGNABLE_TASK_STATUSES = new Set<TeamTaskStatus>([
-  "pending",
-  "ready",
-  "escalated",
-  "failed",
-]);
-const IN_FLIGHT_TASK_STATUSES = new Set<TeamTaskStatus>([
-  "running",
-  "judging",
-  "in_review",
-  "merging",
-]);
-
 /** Application service owning all Chorus multi-agent team runs, gates, recovery and shutdown. */
 export class TeamService implements TeamServicePort {
   private readonly persistence: TeamPersistence;
   private readonly integration: TeamIntegration;
+  private readonly claims = new TaskClaims();
+  private readonly taskActions: TaskActions;
+  private readonly recovery: TeamRecovery;
   private readonly drivers = new Map<string, TeamRunDriver>();
-  private readonly runLocks = new Map<string, "finishing" | "cancelling">();
+  private readonly runLocks = new Map<string, "finishing" | "cancelling" | "resuming">();
+  private closing = false;
   private readonly cancelInFlight = new Map<string, Promise<{ ok: true }>>();
   private readonly bridgeBaseUrl: () => string | null;
   private readonly logger: Logger;
@@ -133,6 +124,23 @@ export class TeamService implements TeamServicePort {
         }));
       },
     });
+    this.taskActions = new TaskActions({
+      ...deps,
+      persistence: this.persistence,
+      claims: this.claims,
+      driverOf: (runId) => this.drivers.get(runId),
+      startRunning: (runId) => this.ensureDriver(runId).startRunning(),
+      assertRunUnlocked: (runId) => this.assertRunUnlocked(runId),
+      logger: this.logger,
+    });
+    this.recovery = new TeamRecovery({
+      ...deps,
+      persistence: this.persistence,
+      integration: this.integration,
+      startOver: (run, task, restarts) => this.taskActions.startOver(run, task, { restarts }),
+      driverFor: (runId) => this.ensureDriver(runId),
+      logger: this.logger,
+    });
   }
 
   async create(params: RpcParams<"teams.create">): Promise<TeamRun> {
@@ -178,7 +186,7 @@ export class TeamService implements TeamServicePort {
 
   async approvePlan(params: RpcParams<"teams.approvePlan">): Promise<{ ok: true }> {
     this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
+    const run = this.persistence.requireRun(params.runId);
     if (run.status !== "awaiting_plan_approval") {
       throw new ConflictError(`Team run "${run.id}" is not awaiting plan approval`);
     }
@@ -193,7 +201,7 @@ export class TeamService implements TeamServicePort {
       this.persistence.applyPlan(
         run.id,
         parsed.data,
-        (current) => ({ ...current, status: "running", failure: null }),
+        (current) => ({ ...current, status: "running", failure: null, summary: null }),
         { preserveMerged: true },
       );
     } else {
@@ -201,6 +209,7 @@ export class TeamService implements TeamServicePort {
         ...current,
         status: "running",
         failure: null,
+        summary: null,
       }));
     }
     this.ensureDriver(run.id).startRunning();
@@ -209,7 +218,7 @@ export class TeamService implements TeamServicePort {
 
   async rejectPlan(params: RpcParams<"teams.rejectPlan">): Promise<{ ok: true }> {
     this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
+    const run = this.persistence.requireRun(params.runId);
     if (run.status !== "awaiting_plan_approval") {
       throw new ConflictError(`Team run "${run.id}" is not awaiting plan approval`);
     }
@@ -225,106 +234,29 @@ export class TeamService implements TeamServicePort {
   }
 
   async assign(params: RpcParams<"teams.assign">): Promise<{ ok: true }> {
-    this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
-    if (TERMINAL_RUN_STATUSES.has(run.status)) {
-      throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
-    }
-    if (params.assignee !== null) {
-      const provider = this.deps.providers.getEntry(params.assignee.profileId);
-      if (provider === null) throw new NotFoundError("Provider profile", params.assignee.profileId);
-      if (!provider.profile.enabled) {
-        throw new ValidationError(`Provider profile "${params.assignee.profileId}" is disabled`);
-      }
-    }
-    const task = this.requireTask(run.id, params.taskId);
-    if (!ASSIGNABLE_TASK_STATUSES.has(task.status)) {
-      throw new ConflictError(`Cannot reassign task "${task.id}" while status is "${task.status}"`);
-    }
-    this.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      assignee: params.assignee,
-      // Whoever is picked here is to do the work, so a retry does not just finish the review.
-      reviewGap: undefined,
-    }));
-    return { ok: true };
+    await this.recovery.settled(params.runId);
+    return this.taskActions.assign(params);
   }
 
   async retryTask(params: RpcParams<"teams.retryTask">): Promise<{ ok: true }> {
-    this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
-    if (run.status !== "running") throw new ConflictError(`Team run "${run.id}" is not running`);
-    const task = this.requireTask(run.id, params.taskId);
-    if (task.status !== "escalated" && task.status !== "failed") {
-      throw new ConflictError(`Task "${task.id}" cannot be retried from status "${task.status}"`);
-    }
-
-    const note = params.note?.trim() ?? "";
-    const work: FailedWorkDeps = { ...this.deps, logger: this.logger };
-    if (await canResumeReview(work, task, note)) {
-      // The same round again; reviewers who answered it are not asked twice.
-      this.persistence.updateTask(run.id, task.id, (current) => ({
-        ...current,
-        status: "awaiting_review",
-        reviewRound: current.reviewRound - 1,
-        escalation: null,
-        reviewGap: undefined,
-      }));
-    } else {
-      const project = this.deps.store.getProject(run.projectId);
-      const kept = project === null ? null : await keepFailedWork(work, run, project, task);
-      const unsaved = kept?.unsaved ?? null;
-      if (unsaved !== null) {
-        this.persistence.postSystem(
-          run.id,
-          `Task "${task.planned.id}": the failed attempt's uncommitted work was not committed (${unsaved.error}), so its folder was kept: ${unsaved.path}`,
-        );
-      }
-      const keepWorktrees = canKeepPipelineStages(task) || unsaved !== null;
-      await this.teardownTaskResources(run, task, { keepWorktrees });
-      this.persistence.resetTaskForRetry(run.id, task.id, note, kept?.prior);
-    }
-    if (note !== "") this.postUserMessage(run.id, "all", `Retrying "${task.planned.id}": ${note}`);
-    this.ensureDriver(run.id).startRunning();
-    return { ok: true };
+    await this.recovery.settled(params.runId);
+    return this.taskActions.retry(params);
   }
 
   async skipTask(params: RpcParams<"teams.skipTask">): Promise<{ ok: true }> {
-    this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
-    if (TERMINAL_RUN_STATUSES.has(run.status)) {
-      throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
-    }
-    const task = this.requireTask(run.id, params.taskId);
-    if (
-      task.status === "merged" ||
-      task.status === "cancelled" ||
-      IN_FLIGHT_TASK_STATUSES.has(task.status)
-    ) {
-      throw new ConflictError(`Task "${task.id}" cannot be skipped from status "${task.status}"`);
-    }
-
-    await this.teardownTaskResources(run, task);
-    this.persistence.updateTask(run.id, task.id, (current) => ({
-      ...current,
-      status: "skipped",
-      activeThreadId: null,
-      branch: null,
-      escalation: null,
-    }));
-    if (run.status === "running") this.ensureDriver(run.id).startRunning();
-    return { ok: true };
+    await this.recovery.settled(params.runId);
+    return this.taskActions.skip(params);
   }
 
   async post(params: RpcParams<"teams.post">): Promise<{ ok: true }> {
-    const run = this.requireRun(params.runId);
+    const run = this.persistence.requireRun(params.runId);
     this.postUserMessage(run.id, params.to, params.text);
     return { ok: true };
   }
 
   async finish(params: RpcParams<"teams.finish">): Promise<RpcResult<"teams.finish">> {
     this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
+    const run = this.persistence.requireRun(params.runId);
     if (run.finalization !== undefined) {
       const { action, commit, url } = run.finalization;
       if (action !== params.action)
@@ -360,14 +292,13 @@ export class TeamService implements TeamServicePort {
 
   async feedback(params: RpcParams<"teams.feedback">): Promise<{ ok: true }> {
     this.assertRunUnlocked(params.runId);
-    const run = this.requireRun(params.runId);
+    const run = this.persistence.requireRun(params.runId);
     if (run.status !== "awaiting_final_approval") {
       throw new ConflictError(`Team run "${run.id}" is not awaiting final approval`);
     }
     this.persistence.updateRun(run.id, (current) => ({
       ...current,
       feedback: [...current.feedback, params.text],
-      summary: null,
       status: "planning",
       failure: null,
     }));
@@ -377,11 +308,12 @@ export class TeamService implements TeamServicePort {
   }
 
   async cancel(params: RpcParams<"teams.cancel">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
     const existing = this.cancelInFlight.get(params.runId);
     if (existing !== undefined) return existing;
     this.assertRunUnlocked(params.runId);
 
-    const run = this.requireRun(params.runId);
+    const run = this.persistence.requireRun(params.runId);
     if (TERMINAL_RUN_STATUSES.has(run.status)) return { ok: true };
 
     this.runLocks.set(run.id, "cancelling");
@@ -389,6 +321,8 @@ export class TeamService implements TeamServicePort {
       try {
         await this.stopDriver(run.id);
         this.persistence.cancelRunAndTasks(run.id);
+        // A retry in the middle of saving its folder sees the cancelled run and stops.
+        await this.claims.released(run.id);
         const project = this.deps.store.getProject(run.projectId);
         if (project !== null) await this.cleanupWorktrees(run, project.path, true);
         return { ok: true };
@@ -401,75 +335,58 @@ export class TeamService implements TeamServicePort {
     return task;
   }
 
+  async resume(params: RpcParams<"teams.resume">): Promise<{ ok: true }> {
+    await this.recovery.settled(params.runId);
+    this.assertRunUnlocked(params.runId);
+    const run = this.persistence.requireRun(params.runId);
+    if (run.status !== "failed") {
+      throw new ConflictError("This run has not failed, so there is nothing to resume");
+    }
+    this.persistence.assertTasksReadable(run.id);
+    const project = this.deps.store.getProject(run.projectId);
+    let hasMergedWork = false;
+    this.runLocks.set(run.id, "resuming");
+    try {
+      // The driver that failed may still be looking after its folders.
+      await this.stopDriver(run.id);
+      if (project !== null) {
+        await this.integration.assertBranchFree(run, project.path);
+        hasMergedWork = await this.integration.hasMergedWork(run, project.path);
+      }
+    } finally {
+      this.runLocks.delete(run.id);
+    }
+    this.assertRunUnlocked(run.id);
+    const plansAgain = needsNewPlan(run, this.persistence.listTasks(run.id), hasMergedWork);
+    const resumed = this.persistence.updateRun(run.id, (current) => ({
+      ...current,
+      status: plansAgain ? "planning" : "running",
+      failure: null,
+      failedWhile: undefined,
+    }));
+    if (plansAgain) this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
+    else if (resumed !== null) this.recovery.resume(resumed);
+    return { ok: true };
+  }
+
   notifyQuotaUpdated(): void {
     for (const driver of this.drivers.values()) driver.kickScheduler();
   }
 
   recoverOnStartup(): void {
-    for (const run of this.deps.store.listTeamRuns({ activeOnly: true })) {
-      try {
-        this.recoverRun(run);
-      } catch (error) {
-        this.logger.warn("could not resume a team run", { runId: run.id, error });
-      }
-    }
-  }
-
-  private recoverRun(run: TeamRun): void {
-    if (run.status === "planning") {
-      this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
-    } else if (run.status === "integrating") {
-      this.ensureDriver(run.id).startIntegration();
-    } else if (run.status === "running") {
-      const routing = buildRoutingContext(
-        this.deps.providers.listEntries(),
-        {},
-        run.options.usageCutoffPercent,
-      );
-      const hadMerging = this.persistence.resetInterruptedTasks(run, routing);
-      this.ensureDriver(run.id).startRunning({ abortDanglingMerge: hadMerging });
-    }
+    this.recovery.recoverAll();
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true;
     const active = [...this.drivers.values()];
     this.drivers.clear();
-    await Promise.all(active.map((driver) => driver.stop()));
+    await Promise.all([
+      this.recovery.close(),
+      this.claims.released(),
+      ...active.map((driver) => driver.stop()),
+    ]);
     this.deps.bridge.revokeAll();
-  }
-
-  /**
-   * Closes the task's threads. A pipeline task retried at a later stage keeps its shared worktree
-   * and branch: the resumed stage continues from the commits the completed stages left there.
-   */
-  private async teardownTaskResources(
-    run: TeamRun,
-    task: TeamTask,
-    options: { keepWorktrees?: boolean } = {},
-  ): Promise<void> {
-    const threadIds = [
-      ...new Set([...task.workerThreadIds, ...(task.activeThreadId ? [task.activeThreadId] : [])]),
-    ];
-    const driver = this.drivers.get(run.id);
-    if (driver !== undefined) {
-      driver.clearTaskVariant(task.id);
-      await driver.closeTaskThreads(threadIds);
-    } else {
-      await Promise.all(
-        threadIds.map((id) => this.deps.threads.closeThreadSession(id).catch(() => undefined)),
-      );
-    }
-    if (options.keepWorktrees === true) return;
-    const project = this.deps.store.getProject(run.projectId);
-    if (project !== null) {
-      await cleanupThreadWorktrees(
-        this.deps.store,
-        this.deps.git,
-        project.path,
-        threadIds,
-        this.logger,
-      );
-    }
   }
 
   private cleanupWorktrees(
@@ -480,6 +397,7 @@ export class TeamService implements TeamServicePort {
     return cleanupAllRunWorktrees({
       store: this.deps.store,
       git: this.deps.git,
+      persistence: this.persistence,
       integration: this.integration,
       run,
       projectPath,
@@ -489,6 +407,8 @@ export class TeamService implements TeamServicePort {
   }
 
   private assertRunUnlocked(runId: string): void {
+    // A retry still busy with a folder would otherwise start a driver that nobody stops.
+    if (this.closing) throw new ConflictError("Uriel is closing");
     const lock = this.runLocks.get(runId);
     if (lock !== undefined) throw new ConflictError(`Team run "${runId}" is currently ${lock}`);
   }
@@ -508,6 +428,7 @@ export class TeamService implements TeamServicePort {
       runId,
       persistence: this.persistence,
       integration: this.integration,
+      claims: this.claims,
       bridgeBaseUrl: this.bridgeBaseUrl,
       getGlobalActiveSessions: () => this.globalActiveSessions(),
       logger: this.logger,
@@ -531,17 +452,5 @@ export class TeamService implements TeamServicePort {
 
   private postUserMessage(runId: string, to: string, text: string): void {
     this.persistence.postMessage(runId, { role: "user", label: "User", threadId: null }, to, text);
-  }
-
-  private requireRun(runId: string): TeamRun {
-    const run = this.persistence.getRun(runId);
-    if (run === null) throw new NotFoundError("team run", runId);
-    return run;
-  }
-
-  private requireTask(runId: string, taskId: string): TeamTask {
-    const task = this.persistence.listTasks(runId).find((entry) => entry.id === taskId);
-    if (task === undefined) throw new NotFoundError("team task", taskId);
-    return task;
   }
 }

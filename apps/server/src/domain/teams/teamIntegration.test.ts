@@ -139,6 +139,32 @@ describe("TeamIntegration", () => {
     expect(repo.read("feature.txt")).toBe("hello feature\n");
   });
 
+  it("knows from the branch whether a run has merged work", async () => {
+    const repo = createRepo();
+    const worktreesDir = createTempDir("chorus wt ");
+    const git = createWorkspaceForTests();
+    const baseRef = repo.git("rev-parse", "HEAD");
+    const integration = new TeamIntegration({
+      git,
+      threads: createFakeThreads(() => Promise.reject(new Error("unused"))).threads,
+      checkRunner: { run: () => Promise.reject(new Error("unused")) },
+      providers: createFakeProviders(),
+      worktreesDir,
+    });
+    const run = aTeamRun({ id: "run-1", baseRef, integrationBranch: "chorus/team/run-1" });
+    expect(await integration.hasMergedWork(run, repo.dir)).toBe(false);
+
+    const folder = await integration.ensureIntegrationWorktree(run, repo.dir);
+    expect(await integration.hasMergedWork(run, repo.dir)).toBe(false);
+
+    writeFileSync(join(folder, "feature.txt"), "feature\n");
+    await git.commitAll(folder, "merged");
+    expect(await integration.hasMergedWork(run, repo.dir)).toBe(true);
+    // A helper's own commit, which is thrown away again.
+    const unexamined = { ...run, unexaminedFrom: baseRef };
+    expect(await integration.hasMergedWork(unexamined, repo.dir)).toBe(false);
+  });
+
   it("spawns a resolver on merge conflict, commits resolution, and aborts when left unresolved", async () => {
     const repo = createRepo();
     repo.write("shared.txt", "base\n");
@@ -326,9 +352,10 @@ describe("TeamIntegration", () => {
   });
 
   it("pushes and opens a pull request when finishRun action is pull_request", async () => {
+    const folder = join("/wt", "team-pr-1", "integration");
     const git = {
       listWorktrees: vi.fn(async () => [
-        { path: "/wt/int", branch: "chorus/team/pr-1", head: "abc123" },
+        { path: folder, branch: "chorus/team/pr-1", head: "abc123" },
       ]),
       push: vi.fn(async () => undefined),
       removeWorktree: vi.fn(async () => undefined),
@@ -363,8 +390,8 @@ describe("TeamIntegration", () => {
 
     const result = await integration.finishRun(run, "/repo", "pull_request");
     expect(result).toEqual({ commit: "abc123", url: "https://github.com/org/repo/pull/42" });
-    expect(git.push).toHaveBeenCalledWith("/wt/int");
-    expect(git.openPullRequest).toHaveBeenCalledWith("/wt/int", {
+    expect(git.push).toHaveBeenCalledWith(folder);
+    expect(git.openPullRequest).toHaveBeenCalledWith(folder, {
       title: "Ship the feature",
       body: "All tasks shipped cleanly.",
       draft: false,

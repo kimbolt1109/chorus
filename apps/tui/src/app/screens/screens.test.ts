@@ -193,6 +193,30 @@ describe("teams screen", () => {
     expect(fake.toasts.at(-1)?.text).toContain("abcdef12");
   });
 
+  it("resumes a failed run with `u`, and only a failed one", async () => {
+    const failure = { class: "provider_error", message: "Usage limit", retryable: true };
+    for (const [status, resumed] of [
+      ["failed", true],
+      ["running", false],
+    ] as const) {
+      const shown = { ...run, status, failure } as never;
+      const fake = fakeHost({
+        answers: { "teams.resume": () => ({ ok: true }) },
+        state: { shell: { projects: [project], threads: [], teamRuns: [shown], providers: [] } },
+      });
+      const screen = createTeamsScreen(fake.host);
+      await screen.enter();
+      expect(text(screen.view(140, 30))).toContain("u resume");
+
+      await screen.key({ kind: "insert", text: "u" }, press("u"));
+
+      const call = { method: "teams.resume", params: { runId: "run-1" } };
+      expect(fake.calls.some((made) => made.method === call.method)).toBe(resumed);
+      if (resumed) expect(fake.calls).toContainEqual(call);
+      expect(fake.toasts.at(-1)?.kind).toBe(resumed ? "success" : "info");
+    }
+  });
+
   it("cancels a run with `c`", async () => {
     const fake = fakeHost({
       answers: { "teams.cancel": () => ({ ok: true }) },
