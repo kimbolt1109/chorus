@@ -6,6 +6,7 @@ import {
   TeamOptionsSchema,
   ValidationError,
   type ModelRef,
+  type PermissionMode,
   type PriorAttempt,
   type ProviderEntry,
   type RoutingContext,
@@ -40,6 +41,7 @@ export function buildRoutingContext(
   entries: readonly ProviderEntry[],
   activeSessions: Record<string, number>,
   cutoffPercent: number,
+  workerMode?: PermissionMode,
 ): RoutingContext {
   const quota: RoutingContext["quota"] = {};
   const profiles: RoutingContext["profiles"] = [];
@@ -51,7 +53,7 @@ export function buildRoutingContext(
     });
     quota[entry.profile.id] = entry.quota;
   }
-  return { profiles, quota, activeSessions: { ...activeSessions }, cutoffPercent };
+  return { profiles, quota, activeSessions: { ...activeSessions }, cutoffPercent, workerMode };
 }
 
 /** Transactional persistence and stream emission helpers for team runs, tasks and messages. */
@@ -324,12 +326,16 @@ export class TeamPersistence {
     });
   }
 
+  /** The team the owner saved in Settings, if any. */
+  ownTeamDefaults(): TeamOptions | null {
+    return this.store.getValue("preferences", PreferencesSchema)?.teamDefaults ?? null;
+  }
+
   resolveTeamOptions(
     partial: Partial<TeamOptions> | undefined,
     entries: readonly ProviderEntry[],
   ): TeamOptions {
-    const stored = this.store.getValue("preferences", PreferencesSchema);
-    const base = stored?.teamDefaults ?? deriveDefaultOptions(entries);
+    const base = this.ownTeamDefaults() ?? deriveDefaultOptions(entries);
     const merged: Record<string, unknown> = { ...(base ?? {}) };
     if (partial !== undefined) {
       for (const [key, value] of Object.entries(partial)) {

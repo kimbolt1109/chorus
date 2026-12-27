@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { PermissionMode } from "../provider/permissionModes.js";
 import { nextTeamActions } from "./scheduler.js";
 import type { TeamAction } from "./scheduling/teamActions.js";
 import {
@@ -17,7 +18,7 @@ import {
   teamTask,
   usage,
 } from "./team.fixtures.js";
-import type { TeamTaskStatus } from "./teamModel.js";
+import type { TeamTask, TeamTaskStatus } from "./teamModel.js";
 import type { PlannedTask } from "./teamPlan.js";
 
 function workerStarts(actions: TeamAction[]) {
@@ -442,5 +443,72 @@ describe("nextTeamActions: reserving capacity (rule i)", () => {
     const input = schedulerInput([ready("a")]);
     nextTeamActions(input);
     expect(input.routing.activeSessions).toEqual({});
+  });
+});
+
+describe("nextTeamActions: agents without the permission mode a worker starts in", () => {
+  const only = (id: string, ...permissionModes: PermissionMode[]) => ({
+    profile: profile(id, "acp"),
+    capabilities: { ...CAPABILITIES, permissionModes },
+  });
+  const others = routingContext().profiles.filter((entry) => entry.profile.id !== AGY);
+  const inMode = (
+    task: TeamTask,
+    workerMode: PermissionMode,
+    agy = only(AGY, "full"),
+    routing = routingTable(),
+  ) =>
+    nextTeamActions(
+      schedulerInput([task], {
+        options: { routing },
+        routing: { workerMode, profiles: [...others, agy] },
+      }),
+    );
+
+  it("gives the task to the next agent of the list, also when it was the task's own", () => {
+    const easy = { difficulty: "easy" as const };
+    expect(workerStarts(inMode(ready("a", easy), "full"))[0]?.assignee).toEqual(GEMINI);
+    expect(workerStarts(inMode(ready("a", easy), "edits"))[0]?.assignee).toEqual(SOL);
+    const own = teamTask("a", "ready", { assignee: GEMINI, planned: { difficulty: "hard" } });
+    expect(workerStarts(inMode(own, "edits"))[0]?.assignee).toEqual(OPUS);
+  });
+
+  it("gives a pipeline stage to the next agent of the list", () => {
+    const stage = {
+      id: "s1",
+      title: "One",
+      kind: "implement" as const,
+      difficulty: "easy" as const,
+    };
+    const task = ready("a", { topology: "pipeline", stages: [{ ...stage, brief: "Do it." }] });
+    expect(inMode(task, "edits")).toMatchObject([{ type: "start_pipeline_stage", assignee: SOL }]);
+  });
+
+  it("asks for read-only work in a debate's proposals, whatever the project's mode", () => {
+    const debate = ready("a", { topology: "debate", difficulty: "easy" });
+    const routing = routingTable({ easy: [GEMINI, SOL, OPUS] });
+    const starts = (...modes: PermissionMode[]) =>
+      workerStarts(inMode(debate, "full", only(AGY, ...modes), routing)).map((a) => a.assignee);
+    expect(starts("full")).toEqual([SOL, OPUS]);
+    expect(starts("plan")).toEqual([GEMINI, SOL]);
+  });
+
+  it("escalates with the reason when no agent of the list has the mode", () => {
+    const routing = routingTable({ easy: [GEMINI] });
+    const task = ready("a", { difficulty: "easy" });
+    expect(inMode(task, "edits", only(AGY, "full"), routing)).toEqual([
+      {
+        type: "mark_task",
+        taskId: "a",
+        status: "escalated",
+        reason: 'no agent for easy tasks has the permission mode "edits"',
+      },
+    ]);
+  });
+
+  it("still lets an agent review that can only read there", () => {
+    const task = teamTask("a", "awaiting_review", { assignee: SOL });
+    const actions = inMode(task, "edits", only(AGY, "plan"), routingTable({ reviewers: [GEMINI] }));
+    expect(actions).toMatchObject([{ type: "start_reviews", reviewers: [{ ref: GEMINI }] }]);
   });
 });

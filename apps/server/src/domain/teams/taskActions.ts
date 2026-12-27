@@ -1,6 +1,7 @@
 import {
   ConflictError,
   NotFoundError,
+  startingMode,
   ValidationError,
   type PriorAttempt,
   type RpcParams,
@@ -65,14 +66,22 @@ export class TaskActions {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new ConflictError(`Team run "${run.id}" is already ${run.status}`);
     }
+    const task = persistence.requireTask(run.id, params.taskId);
     if (params.assignee !== null) {
       const provider = providers.getEntry(params.assignee.profileId);
       if (provider === null) throw new NotFoundError("Provider profile", params.assignee.profileId);
       if (!provider.profile.enabled) {
         throw new ValidationError(`Provider profile "${params.assignee.profileId}" is disabled`);
       }
+      const project = this.deps.store.getProject(run.projectId);
+      const mode = startingMode(task.planned, project?.defaultMode);
+      if (mode !== undefined && !provider.capabilities.permissionModes.includes(mode)) {
+        const needs = mode === "plan" ? "this task needs" : "this project uses";
+        throw new ValidationError(
+          `${provider.profile.label} has no "${mode}" permission mode, which ${needs}`,
+        );
+      }
     }
-    const task = persistence.requireTask(run.id, params.taskId);
     if (!ASSIGNABLE_TASK_STATUSES.has(task.status)) {
       throw new ConflictError(`Cannot reassign task "${task.id}" while status is "${task.status}"`);
     }

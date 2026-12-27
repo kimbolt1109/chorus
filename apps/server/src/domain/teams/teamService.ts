@@ -36,6 +36,7 @@ import { TeamRecovery } from "./teamRecovery.js";
 import { TeamRunDriver } from "./teamRunDriver.js";
 import { cleanupAllRunWorktrees } from "./teamSessionPool.js";
 import { RETRY_BACKOFF_MS, retryTransientTurns, type Sleep } from "./transientRetry.js";
+import { leftOutNotice } from "./workerAssignment.js";
 
 export interface TeamServiceDeps {
   store: Store;
@@ -180,6 +181,10 @@ export class TeamService implements TeamServicePort {
     };
 
     this.persistence.saveRun(run);
+    const ownList = params.options?.routing ?? this.persistence.ownTeamDefaults()?.routing;
+    const leftOut =
+      ownList && leftOutNotice(ownList, project.defaultMode, this.deps.providers.listEntries());
+    if (leftOut) this.persistence.postSystem(run.id, leftOut);
     this.ensureDriver(run.id).startPlanning({ preserveMerged: true });
     return run;
   }

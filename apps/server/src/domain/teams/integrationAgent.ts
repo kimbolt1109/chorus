@@ -1,4 +1,5 @@
 import {
+  agentsWithMode,
   clampPermissionMode,
   pickAssignee,
   type McpServerSpec,
@@ -47,7 +48,7 @@ export async function runIntegrationAgent(
   deps: IntegrationAgentDeps,
   input: IntegrationAgentTurn,
 ): Promise<{ outcome: TeamTurnOutcome; author: ModelRef }> {
-  const author = pickHelperModel(deps.providers, input.run, input.prefs);
+  const author = pickHelperModel(deps.providers, input);
   const head = (await deps.git.headCommit(input.worktreePath)) ?? input.run.baseRef ?? "HEAD";
   const thread = deps.threads.createTeamThread({
     projectId: input.project.id,
@@ -84,9 +85,14 @@ export async function runIntegrationAgent(
 
 function pickHelperModel(
   providers: ProviderRegistryPort,
-  run: TeamRun,
-  prefs: readonly ModelRef[],
+  { run, project, prefs }: Pick<IntegrationAgentTurn, "run" | "project" | "prefs">,
 ): ModelRef {
-  const routing = buildRoutingContext(providers.listEntries(), {}, run.options.usageCutoffPercent);
-  return pickAssignee([...prefs], routing) ?? prefs[0] ?? run.options.conductor;
+  const routing = buildRoutingContext(
+    providers.listEntries(),
+    {},
+    run.options.usageCutoffPercent,
+    project.defaultMode,
+  );
+  const able = agentsWithMode([...prefs], routing.workerMode, routing);
+  return pickAssignee(able, routing) ?? able[0] ?? prefs[0] ?? run.options.conductor;
 }

@@ -82,7 +82,8 @@ watch mode. See [.env.example](.env.example) for configuration and the location 
    usual cross-provider review.
 
 The lead needs a tool with Plan mode. Each builder is light, standard or heavy, which decides how
-hard the tasks it gets may be. A review that the run requires must come from a different provider
+hard the tasks it gets may be. A builder whose tool does not have the project's permission mode gets
+no tasks, and the run says so. A review that the run requires must come from a different provider
 with read-only Plan mode; the window warns when no reviewer can check a builder's work, and such a
 task waits for you. The rarely used numbers (tasks at once, reviewers per task, review rounds, pass
 score, usage cutoff, approvals, check command) sit under **More options**. See

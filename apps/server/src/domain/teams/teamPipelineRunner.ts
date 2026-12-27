@@ -1,4 +1,5 @@
 import {
+  agentsWithMode,
   briefAfterFailure,
   buildWorkerPrompt,
   clampPermissionMode,
@@ -88,7 +89,13 @@ export class TeamPipelineRunner {
       onSettled();
       return;
     }
-    const choice = resolveStageAssignee(run, task, stage, action.assignee, this.routingCtx(run));
+    const choice = resolveStageAssignee(
+      run,
+      task,
+      stage,
+      action.assignee,
+      this.routingCtx(run, project),
+    );
     if (choice.kind === "defer") return;
     if (choice.kind === "escalate") {
       this.deps.pool.escalateTask(run.id, task.id, choice.reason);
@@ -372,11 +379,12 @@ export class TeamPipelineRunner {
     }
   }
 
-  private routingCtx(run: TeamRun): RoutingContext {
+  private routingCtx(run: TeamRun, project: Project): RoutingContext {
     return buildRoutingContext(
       this.deps.providers.listEntries(),
       this.deps.getGlobalActiveSessions(),
       run.options.usageCutoffPercent,
+      project.defaultMode,
     );
   }
 }
@@ -393,7 +401,11 @@ export function resolveStageAssignee(
   ctx: RoutingContext,
 ):
   { kind: "ready"; assignee: ModelRef } | { kind: "defer" } | { kind: "escalate"; reason: string } {
-  const prefs = workerPreferences(run.options.routing, stage, task.assignee);
+  const prefs = agentsWithMode(
+    workerPreferences(run.options.routing, stage, task.assignee),
+    ctx.workerMode,
+    ctx,
+  );
   const scheduledHeadroom = profileHeadroom(scheduled.profileId, ctx, scheduled.model);
   if (scheduledHeadroom === "available") {
     return { kind: "ready", assignee: scheduled };

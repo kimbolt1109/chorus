@@ -1,5 +1,12 @@
 import type { ModelRef } from "../../provider/models.js";
-import { pickAssignee, providerIdentityOf, supportsPlan, workerPreferences } from "../routing.js";
+import {
+  agentsWithMode,
+  pickAssignee,
+  providerIdentityOf,
+  startingMode,
+  supportsPlan,
+  workerPreferences,
+} from "../routing.js";
 import type { TeamRun, TeamTask } from "../teamModel.js";
 import { areasOverlap } from "./areas.js";
 import { allPrefsDepleted } from "./depletion.js";
@@ -82,6 +89,10 @@ export function startJudge(task: TeamTask, run: TeamRun, budget: SessionBudget):
   return { type: "start_judge", taskId: task.id, judge };
 }
 
+function withoutMode(difficulty: string, mode: string | undefined): string {
+  return `no agent for ${difficulty} tasks has the permission mode "${mode}"`;
+}
+
 /** Why a ready task can never start as planned, or null when waiting may help. */
 function escalationReason(
   task: TeamTask,
@@ -134,7 +145,20 @@ export function startReadyTasks(
         continue;
       }
       const stage = stages[stageIndex]!;
-      const stagePrefs = workerPreferences(run.options.routing, stage, task.assignee);
+      const stagePrefs = agentsWithMode(
+        workerPreferences(run.options.routing, stage, task.assignee),
+        budget.routing.workerMode,
+        budget.routing,
+      );
+      if (stagePrefs.length === 0) {
+        actions.push({
+          type: "mark_task",
+          taskId: task.id,
+          status: "escalated",
+          reason: withoutMode(stage.difficulty, budget.routing.workerMode),
+        });
+        continue;
+      }
       if (allPrefsDepleted(stagePrefs, budget.routing)) {
         actions.push({
           type: "mark_task",
@@ -167,9 +191,17 @@ export function startReadyTasks(
       continue;
     }
 
-    const prefs = workerPreferences(run.options.routing, planned, task.assignee);
+    const mode = startingMode(planned, budget.routing.workerMode);
+    const prefs = agentsWithMode(
+      workerPreferences(run.options.routing, planned, task.assignee),
+      mode,
+      budget.routing,
+    );
     const ceiling = staffingCeiling(prefs, budget.routing, run.options.maxParallel);
-    const reason = escalationReason(task, prefs, ceiling, budget);
+    const reason =
+      prefs.length === 0
+        ? withoutMode(planned.difficulty, mode)
+        : escalationReason(task, prefs, ceiling, budget);
     if (reason !== null) {
       actions.push({ type: "mark_task", taskId: task.id, status: "escalated", reason });
       continue;
