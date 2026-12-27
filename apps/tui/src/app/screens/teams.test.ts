@@ -1,6 +1,7 @@
 import type { TeamEvent } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
+import { openWorkbench } from "@/app/workbench.fixtures.js";
 import { stripAnsi } from "@/ui/ansi.js";
 
 import { createTeamsScreen } from "./teams.js";
@@ -79,5 +80,87 @@ describe("the recent messages of a run", () => {
 
     expect(shown().split("Use tabs, not spaces")).toHaveLength(2);
     expect(shown()).toContain("Worker started");
+  });
+});
+
+describe("the runs in the list", () => {
+  const second = { ...RUN, id: "run-2", goal: "Fix the import" };
+
+  async function openTwo() {
+    const app = await openWorkbench({
+      shell: { teamRuns: [RUN as never, second as never] },
+    });
+    const show = (...teamRuns: object[]) =>
+      app.push("shell", { ...app.workbench.state().shell, teamRuns });
+    await app.type("/teams");
+    await app.press("return");
+    app.screen();
+    return { app, show };
+  }
+
+  it("show the status they have now, and the keys go by it", async () => {
+    const { app, show } = await openTwo();
+    show({ ...RUN, status: "awaiting_final_approval" }, second);
+    expect(app.screen()).toContain("Status: awaiting_final_approval");
+    await app.type("f");
+    expect(app.workbench.state().modal).toMatchObject({ kind: "form", command: "finish" });
+    await app.press("escape");
+
+    show({ ...RUN, status: "failed" }, second);
+    await app.type("u");
+    expect(app.sent("teams.resume")).toEqual([{ runId: "run-1" }]);
+  });
+
+  it("keep the selection when a newer run comes on top", async () => {
+    const { app, show } = await openTwo();
+    await app.press("down");
+    show({ ...RUN, id: "run-3", goal: "Newest" }, RUN, second);
+    await app.type("c");
+    app.clock.now += 1_000;
+    await app.press("return");
+    expect(app.sent("teams.cancel")).toEqual([{ runId: "run-2" }]);
+  });
+});
+
+describe("the tasks of the selected run", () => {
+  const snapshot = {
+    run: RUN,
+    tasks: [
+      {
+        id: "t1",
+        status: "running",
+        planned: { title: "Store entries" },
+        assignee: null,
+        result: null,
+      },
+    ],
+    messages: [],
+  };
+
+  it("are shown again when the section is opened a second time", async () => {
+    const app = await openWorkbench({ shell: { teamRuns: [RUN as never] } });
+    const visit = async () => {
+      await app.type("/teams");
+      await app.press("return");
+      app.screen();
+      app.push("team", snapshot);
+      expect(app.screen()).toContain("Store entries");
+      await app.press("escape");
+      expect(app.following("team")).toBe(0);
+    };
+    await visit();
+    await visit();
+  });
+
+  it("are no longer followed once the conductor thread is open", async () => {
+    const app = await openWorkbench({
+      shell: { teamRuns: [{ ...RUN, conductorThreadId: "t1" } as never] },
+    });
+    await app.type("/teams");
+    await app.press("return");
+    expect(app.following("team")).toBe(1);
+    await app.press("return");
+    expect(app.workbench.state().screen).toBe("thread");
+    expect(app.following("team")).toBe(0);
   });
 });

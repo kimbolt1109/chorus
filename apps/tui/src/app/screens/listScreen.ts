@@ -5,6 +5,7 @@ import {
   detailWidth,
   panelRows,
   renderPanel,
+  type PanelRow,
   type PanelSection,
 } from "@/views/panel.js";
 import type { Screen, ScreenHost, ScreenId } from "./types.js";
@@ -65,37 +66,48 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
   let error: string | null = null;
   let index = 0;
   let selectedId: string | null = null;
+  /** The row `onSelect` was last told of. */
+  let announcedId: string | null = null;
   let isOpen = false;
+  /** Counts the loads, so only the latest one of an open section is shown. */
+  let loads = 0;
 
   function sections(): readonly PanelSection[] {
     if (data === null) return [];
     return spec.sections(host, data);
   }
 
-  function currentRowId(): string | null {
+  function select(rows: readonly PanelRow[], at: number): void {
+    index = Math.max(0, Math.min(at, rows.length - 1));
+    selectedId = rows[index]?.id ?? null;
+    if (data === null || selectedId === announcedId) return;
+    announcedId = selectedId;
+    spec.onSelect?.(host, data, selectedId);
+  }
+
+  /** The rows as they are now, with the selected one found again: they change while they are shown. */
+  function followRows(): readonly PanelRow[] {
+    if (data === null) return [];
     const rows = panelRows(sections());
-    if (rows.length === 0) return null;
-    const row = rows[Math.max(0, Math.min(index, rows.length - 1))];
-    return row?.id ?? null;
+    const kept = rows.findIndex(({ id }) => id === selectedId);
+    select(rows, kept >= 0 ? kept : index);
+    return rows;
   }
 
   async function refresh(): Promise<void> {
+    loads += 1;
+    const load = loads;
     loading = true;
     error = null;
     try {
-      data = await spec.load(host);
-      const rows = panelRows(sections());
-      const kept = selectedId === null ? -1 : rows.findIndex((row) => row.id === selectedId);
-      index = kept >= 0 ? kept : Math.max(0, Math.min(index, rows.length - 1));
-      const nextId = rows[index]?.id ?? null;
-      if (nextId !== selectedId) {
-        selectedId = nextId;
-        spec.onSelect?.(host, data, selectedId);
-      }
+      const loaded = await spec.load(host);
+      if (load !== loads) return;
+      data = loaded;
+      followRows();
     } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
+      if (load === loads) error = caught instanceof Error ? caught.message : String(caught);
     } finally {
-      loading = false;
+      if (load === loads) loading = false;
     }
   }
 
@@ -115,17 +127,13 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
 
     leave() {
       isOpen = false;
+      loads += 1;
       data = null;
+      announcedId = null;
     },
 
     view(width: number, height: number): string[] {
-      const rows = panelRows(sections());
-      if (rows.length > 0) index = Math.max(0, Math.min(index, rows.length - 1));
-      const nextId = rows[index]?.id ?? null;
-      if (nextId !== selectedId) {
-        selectedId = nextId;
-        if (data !== null) spec.onSelect?.(host, data, selectedId);
-      }
+      followRows();
       const shown = sections();
       const room = [detailWidth(width), detailHeight(shown, width, height)] as const;
       const detail = data === null ? [] : spec.detail(host, data, selectedId, ...room);
@@ -147,8 +155,15 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
     },
 
     async key(command: Command, key: KeyStroke): Promise<boolean> {
+      const wantedId = selectedId;
+      const rows = followRows();
+      if (command.kind !== "move" && wantedId !== null && wantedId !== selectedId) {
+        // The key was meant for a row that is gone, not for the one that took its place.
+        host.repaint();
+        return true;
+      }
       if (data !== null && spec.extra !== undefined) {
-        const handled = await spec.extra(host, data, command, key, currentRowId());
+        const handled = await spec.extra(host, data, command, key, selectedId);
         if (handled === "refresh") {
           await refresh();
           return true;
@@ -156,18 +171,11 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
         if (handled) return true;
       }
       if (command.kind === "move") {
-        const rows = panelRows(sections());
-        if (rows.length === 0) return true;
-        index = Math.max(0, Math.min(rows.length - 1, index + command.delta));
-        const nextId = rows[index]?.id ?? null;
-        if (nextId !== selectedId) {
-          selectedId = nextId;
-          if (data !== null) spec.onSelect?.(host, data, selectedId);
-        }
+        select(rows, index + command.delta);
         return true;
       }
       if (command.kind === "scroll") {
-        index = Math.max(0, index + Math.abs(command.delta));
+        select(rows, index + Math.abs(command.delta));
         return true;
       }
       if (isChar(key, "r") && !(spec.actions ?? []).some((action) => action.key === "r")) {
@@ -184,7 +192,7 @@ export function createListScreen<T>(host: ScreenHost, spec: ListScreenSpec<T>): 
       if (runKey === null) return false;
       const action = actions.find((candidate) => candidate.key === runKey);
       if (action === undefined) return false;
-      const result = await action.run(host, data as T, currentRowId());
+      const result = await action.run(host, data as T, selectedId);
       if (result === "refresh") await refresh();
       return true;
     },

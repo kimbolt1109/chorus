@@ -7,7 +7,6 @@ import type { Screen, ScreenHost } from "./types.js";
 interface FilesData {
   readonly query: string;
   readonly results: readonly { path: string; kind: "file" | "dir" }[];
-  readonly selected: string | null;
 }
 
 type FileContent = {
@@ -20,7 +19,6 @@ type FileContent = {
 
 export function createFilesScreen(host: ScreenHost): Screen {
   let query = "";
-  let selectedPath: string | null = null;
   const cache = new Map<string, FileContent>();
   const pending = new Set<string>();
   let editing = false;
@@ -96,7 +94,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
 
     async load() {
       const workspace = host.workspace();
-      if (workspace === null) return { query, results: [], selected: selectedPath };
+      if (workspace === null) return { query, results: [] };
       const results =
         query.trim() === ""
           ? []
@@ -112,7 +110,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
           .request("files.read", { ...scope(), path: first.path })
           .then((file) => cache.set(first.path, { path: first.path, ...file }))
           .catch(() => undefined);
-      return { query, results, selected: selectedPath };
+      return { query, results };
     },
 
     sections(_host, data) {
@@ -132,7 +130,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data) {
+    detail(_host, data, path) {
       if (data.query.trim() === "") {
         return [
           `Workspace: ${host.workspace() ?? "no project"}`,
@@ -141,13 +139,13 @@ export function createFilesScreen(host: ScreenHost): Screen {
           "Enter opens the selected file; e edits it in your editor.",
         ];
       }
-      if (selectedPath === null) {
+      if (path === null) {
         return ["Select a file with j/k to read it.", "", "e edits it in $EDITOR."];
       }
-      const content = cache.get(selectedPath);
+      const content = cache.get(path);
       if (content === undefined) {
-        fetchContent(selectedPath);
-        return [`${selectedPath}`, "", "Loading…"];
+        fetchContent(path);
+        return [path, "", "Loading…"];
       }
       if (content.binary) return [`${content.path} is binary.`];
       const lines = content.text.split("\n").slice(0, 200);
@@ -172,8 +170,8 @@ export function createFilesScreen(host: ScreenHost): Screen {
       {
         key: "e",
         label: "Edit in your editor",
-        async run(screenHost) {
-          if (selectedPath === null) {
+        async run(screenHost, _data, path) {
+          if (path === null) {
             screenHost.toast("info", "Select a text file first.");
             return;
           }
@@ -181,7 +179,7 @@ export function createFilesScreen(host: ScreenHost): Screen {
           if (editing) return;
           editing = true;
           try {
-            return await editFile(selectedPath);
+            return await editFile(path);
           } finally {
             editing = false;
           }
@@ -189,11 +187,8 @@ export function createFilesScreen(host: ScreenHost): Screen {
       },
     ],
 
-    onSelect(_screenHost, _data, rowId) {
-      if (rowId !== selectedPath) {
-        selectedPath = rowId;
-        if (rowId !== null) fetchContent(rowId);
-      }
+    onSelect(_screenHost, _data, path) {
+      if (path !== null) fetchContent(path);
     },
   };
 
@@ -203,7 +198,6 @@ export function createFilesScreen(host: ScreenHost): Screen {
     async submit(command, value) {
       if (command !== "search") return;
       query = value;
-      selectedPath = null;
       cache.clear();
       await screen.enter();
     },
@@ -230,8 +224,14 @@ interface PrComment {
   readonly label: string;
 }
 
+function itemFor(data: PrData, rowId: string | null): PullRequestSummary | undefined {
+  return data.items.find(({ number }) => String(number) === rowId);
+}
+
 export function createPullRequestsScreen(host: ScreenHost): Screen {
   let selectedNumber: number | null = null;
+  /** What the merge dialog asked about: the selection can move while it is open. */
+  let merging: PrTarget | null = null;
   /** What the comment dialog opened with: the selection can move before the server has answered. */
   let commenting: PrComment | null = null;
   /** The comments that were refused, oldest first, until each is sent again. */
@@ -324,13 +324,15 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data) {
+    detail(_host, data, rowId) {
       if (!data.available) {
         return [data.reason ?? "Pull requests need the GitHub CLI (`gh`) signed in."];
       }
-      const detail = data.detail;
-      if (detail === null)
-        return ["Select a pull request to load it.", "", "j/k moves, Enter reloads the detail."];
+      const selected = itemFor(data, rowId);
+      if (selected === undefined) return ["Select a pull request."];
+      const { detail } = data;
+      if (detail?.number !== selected.number)
+        return [`#${selected.number} ${selected.title}`, "", "Enter loads the detail."];
       return [
         `#${detail.number} ${detail.title}`,
         `${detail.state}${detail.draft ? " (draft)" : ""} · ${detail.author} · updated ${timeAgo(detail.updatedAt, Date.now())}`,
@@ -381,12 +383,11 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       {
         key: "m",
         label: "Merge",
-        async run(screenHost, data) {
+        async run(screenHost) {
           if (selectedNumber === null) return;
-          const detail = data.detail;
-          void detail;
+          merging = { ...scope(), number: selectedNumber };
           screenHost.form(
-            "Merge the pull request",
+            `Merge pull request #${selectedNumber}`,
             [
               {
                 key: "method",
@@ -403,24 +404,19 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       {
         key: "l",
         label: "Link or unlink this thread",
-        async run(screenHost, data) {
+        async run(screenHost, data, rowId) {
           const thread = screenHost.state().thread?.thread;
-          const detail = data.detail;
-          if (thread === undefined || detail === null) {
+          const item = itemFor(data, rowId);
+          if (thread === undefined || item === undefined) {
             screenHost.toast("info", "Open a thread and select a pull request first.");
             return;
           }
-          const linked = thread.linkedPr?.number === detail.number;
+          const linked = thread.linkedPr?.number === item.number;
           await screenHost.client.request("git.linkPullRequest", {
             threadId: thread.id,
             pullRequest: linked
               ? null
-              : {
-                  number: detail.number,
-                  url: detail.url,
-                  title: detail.title,
-                  state: detail.state,
-                },
+              : { number: item.number, url: item.url, title: item.title, state: item.state },
           });
           screenHost.toast("success", linked ? "Unlinked." : "Linked to this thread.");
           return "refresh";
@@ -429,9 +425,9 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
       {
         key: "o",
         label: "Open in the browser",
-        async run(screenHost, data) {
-          const detail = data.detail;
-          if (detail !== null) screenHost.openUrl(detail.url);
+        async run(screenHost, data, rowId) {
+          const item = itemFor(data, rowId);
+          if (item !== undefined) screenHost.openUrl(item.url);
           else screenHost.toast("info", "Select a pull request first.");
         },
       },
@@ -443,16 +439,11 @@ export function createPullRequestsScreen(host: ScreenHost): Screen {
     ...screen,
     async submit(command, value, values) {
       if (command === "comment" && commenting !== null) await postComment(commenting, value);
-      if (selectedNumber === null) return;
-      const base = scope();
-      if (command === "merge") {
+      if (command === "merge" && merging !== null) {
+        const target = merging;
         const method = (values?.method ?? "squash") as "merge" | "squash" | "rebase";
-        await host.client.request("git.mergePullRequest", {
-          ...base,
-          number: selectedNumber,
-          method,
-        });
-        host.toast("success", `Merged #${selectedNumber} (${method}).`);
+        await host.client.request("git.mergePullRequest", { ...target, method });
+        host.toast("success", `Merged #${target.number} (${method}).`);
       }
     },
   };

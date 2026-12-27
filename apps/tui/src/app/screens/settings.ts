@@ -208,7 +208,6 @@ function detail(data: SettingsData, rowId: string | null): string[] {
 }
 
 export function createSettingsScreen(host: ScreenHost): Screen {
-  let selectedId: string | null = null;
   const dialogs = createDialogs(host);
 
   async function load(): Promise<SettingsData> {
@@ -218,7 +217,9 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       host.client.request("devices.list", {}),
     ]);
     return {
-      providers: host.state().shell.providers,
+      get providers() {
+        return host.state().shell.providers;
+      },
       backends: backends.clis,
       preferences,
       devices,
@@ -293,7 +294,6 @@ export function createSettingsScreen(host: ScreenHost): Screen {
     },
 
     detail(_host, data, rowId) {
-      selectedId = rowId;
       if (rowId?.startsWith("d:")) {
         const device = data.devices.find((candidate) => candidate.id === rowId.slice(2));
         if (device === undefined) return [];
@@ -312,10 +312,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "p",
         label: "Probe the provider",
-        async run(screenHost, data) {
-          const entry = data.providers.find(
-            (candidate) => `p:${candidate.profile.id}` === selectedId,
-          );
+        async run(screenHost, data, rowId) {
+          const entry = data.providers.find((candidate) => `p:${candidate.profile.id}` === rowId);
           if (entry === undefined) {
             screenHost.toast("info", "Select a provider first.");
             return;
@@ -328,10 +326,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "q",
         label: "Refresh quota",
-        async run(screenHost, data) {
-          const entry = data.providers.find(
-            (candidate) => `p:${candidate.profile.id}` === selectedId,
-          );
+        async run(screenHost, data, rowId) {
+          const entry = data.providers.find((candidate) => `p:${candidate.profile.id}` === rowId);
           if (entry === undefined) return;
           await screenHost.client.request("providers.refreshQuota", {
             profileId: entry.profile.id,
@@ -343,10 +339,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "e",
         label: "Enable or disable the provider",
-        async run(screenHost, data) {
-          const entry = data.providers.find(
-            (candidate) => `p:${candidate.profile.id}` === selectedId,
-          );
+        async run(screenHost, data, rowId) {
+          const entry = data.providers.find((candidate) => `p:${candidate.profile.id}` === rowId);
           if (entry === undefined) return;
           await screenHost.client.request("providers.saveProfile", {
             profile: { ...entry.profile, enabled: !entry.profile.enabled },
@@ -361,10 +355,10 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "x",
         label: "Remove the provider or backend",
-        async run(screenHost, data) {
+        async run(screenHost, data, rowId) {
           const backend = data.backends
             .flatMap((cli) => cli.backends)
-            .find(({ id }) => selectedId === `backend:${id}`);
+            .find(({ id }) => rowId === `backend:${id}`);
           if (backend !== undefined) {
             dialogs.confirm({
               title: "Remove this backend?",
@@ -380,7 +374,7 @@ export function createSettingsScreen(host: ScreenHost): Screen {
             return;
           }
           const profile = data.providers.find(
-            (candidate) => selectedId === `p:${candidate.profile.id}`,
+            (candidate) => rowId === `p:${candidate.profile.id}`,
           )?.profile;
           if (profile === undefined) {
             screenHost.toast("info", "Select a provider or a backend first.");
@@ -402,13 +396,13 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "t",
         label: "Test the backend",
-        async run(screenHost) {
-          if (selectedId?.startsWith("backend:") !== true) {
+        async run(screenHost, _data, rowId) {
+          if (rowId?.startsWith("backend:") !== true) {
             screenHost.toast("info", "Select a backend first.");
             return;
           }
           const result = await screenHost.client.request("backends.test", {
-            id: selectedId.slice(8),
+            id: rowId.slice(8),
           });
           screenHost.toast(
             result.ok ? "success" : "danger",
@@ -419,18 +413,18 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "u",
         label: "Use everywhere",
-        async run(screenHost, data) {
-          if (selectedId?.startsWith("backend:") !== true) {
+        async run(screenHost, data, rowId) {
+          if (rowId?.startsWith("backend:") !== true) {
             screenHost.toast("info", "Select a backend first.");
             return;
           }
           const cli = data.backends.find((candidate) =>
-            candidate.backends.some((backend) => backend.id === selectedId?.slice(8)),
+            candidate.backends.some((backend) => backend.id === rowId?.slice(8)),
           );
           if (cli === undefined) return;
           await screenHost.client.request("backends.useEverywhere", {
             cli: cli.cli,
-            backendId: selectedId.slice(8),
+            backendId: rowId.slice(8),
           });
           screenHost.toast("success", `${cli.displayName} now uses this backend everywhere.`);
           return "refresh";
@@ -439,16 +433,16 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "v",
         label: "Reveal token or revoke the device",
-        async run(screenHost, data) {
-          if (selectedId?.startsWith("backend:")) {
+        async run(screenHost, data, rowId) {
+          if (rowId?.startsWith("backend:")) {
             const result = await screenHost.client.request("backends.reveal", {
-              id: selectedId.slice(8),
+              id: rowId.slice(8),
             });
             screenHost.openModal({ kind: "notice", title: "Auth token", rows: [result.authToken] });
             return;
           }
-          if (selectedId?.startsWith("d:")) {
-            const device = data.devices.find((candidate) => `d:${candidate.id}` === selectedId);
+          if (rowId?.startsWith("d:")) {
+            const device = data.devices.find((candidate) => `d:${candidate.id}` === rowId);
             if (device === undefined) return;
             dialogs.confirm({
               title: "Revoke this device?",
@@ -477,8 +471,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "w",
         label: "Toggle a device's file writes",
-        async run(screenHost, data) {
-          const device = data.devices.find((candidate) => `d:${candidate.id}` === selectedId);
+        async run(screenHost, data, rowId) {
+          const device = data.devices.find((candidate) => `d:${candidate.id}` === rowId);
           if (device === undefined) return;
           await screenHost.client.request("devices.updatePermissions", {
             deviceId: device.id,
@@ -514,8 +508,8 @@ export function createSettingsScreen(host: ScreenHost): Screen {
       {
         key: "k",
         label: "Reclaim now",
-        async run(screenHost, data) {
-          if (selectedId === "m:diagnostics") {
+        async run(screenHost, data, rowId) {
+          if (rowId === "m:diagnostics") {
             const child = data.diagnostics?.activeChildren[0];
             if (child === undefined) {
               screenHost.toast("info", "No active child to stop.");

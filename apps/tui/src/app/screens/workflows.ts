@@ -112,8 +112,11 @@ export function createWorkflowsScreen(host: ScreenHost, store: AutomationStore):
       ];
     },
 
-    detail(_host, data, rowId) {
+    onSelect(_host, _data, rowId) {
       selectedId = rowId;
+    },
+
+    detail(_host, data, rowId) {
       const snapshot = data.snapshot;
       if (snapshot === null) return ["Loading the automation state…"];
       if (rowId === null) return ["Select a workflow, a run, or a question."];

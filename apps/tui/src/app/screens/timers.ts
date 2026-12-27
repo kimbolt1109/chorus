@@ -44,7 +44,6 @@ function detail(data: TimerData, timerId: string | null): string[] {
 }
 
 export function createTimersScreen(host: ScreenHost): Screen {
-  let selectedId: string | null = null;
   const dialogs = createDialogs(host);
 
   async function load(): Promise<TimerData> {
@@ -91,10 +90,7 @@ export function createTimersScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data, timerId) {
-      selectedId = timerId;
-      return detail(data, timerId);
-    },
+    detail: (_host, data, timerId) => detail(data, timerId),
 
     actions: [
       {
@@ -136,8 +132,8 @@ export function createTimersScreen(host: ScreenHost): Screen {
       {
         key: "c",
         label: "Cancel",
-        async run(screenHost, data) {
-          const timer = data.timers.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, timerId) {
+          const timer = data.timers.find((candidate) => candidate.id === timerId);
           if (timer === undefined) return;
           dialogs.confirm({
             title: "Cancel this timer?",
@@ -155,8 +151,8 @@ export function createTimersScreen(host: ScreenHost): Screen {
       {
         key: "r",
         label: "Retry",
-        async run(screenHost, data) {
-          const timer = data.timers.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, timerId) {
+          const timer = data.timers.find((candidate) => candidate.id === timerId);
           if (timer === undefined) return;
           await screenHost.client.request("timers.retry", { id: timer.id });
           screenHost.toast("success", "Timer retried.");
@@ -166,8 +162,8 @@ export function createTimersScreen(host: ScreenHost): Screen {
       {
         key: "s",
         label: "Send now",
-        async run(screenHost, data) {
-          const timer = data.timers.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, timerId) {
+          const timer = data.timers.find((candidate) => candidate.id === timerId);
           if (timer === undefined) return;
           await screenHost.client.request("timers.sendNow", {
             message: timer.message,

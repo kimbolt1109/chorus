@@ -289,6 +289,7 @@ export function createWorkbench(deps: WorkbenchDeps): Workbench {
       set((previous) => toast(previous, kind, text, now()));
     },
     openThread: async (threadId) => {
+      screens[state.screen]?.leave();
       set((previous) => ({ ...previous, screen: "thread" }));
       await actions.openThread(threadId);
     },

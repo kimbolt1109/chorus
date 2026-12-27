@@ -18,7 +18,7 @@ function detail(
   councilId: string | null,
   opened: ReadonlyMap<string, OpenedCouncil>,
 ): string[] {
-  const listed = data.councils.find((candidate) => candidate.id === councilId) ?? data.councils[0];
+  const listed = data.councils.find((candidate) => candidate.id === councilId);
   if (listed === undefined) {
     return [
       "No councils yet.",
@@ -127,10 +127,7 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail(_host, data, councilId) {
-      selectedId = councilId;
-      return detail(data, councilId, opened);
-    },
+    detail: (_host, data, councilId) => detail(data, councilId, opened),
 
     actions: [
       {
@@ -145,8 +142,8 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
       {
         key: "enter",
         label: "Council detail",
-        async run(screenHost, data) {
-          const council = data.councils.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, councilId) {
+          const council = data.councils.find((candidate) => candidate.id === councilId);
           if (council === undefined) return;
           screenHost.openModal({
             kind: "notice",
@@ -191,8 +188,8 @@ export function createCouncilsScreen(host: ScreenHost): Screen {
       {
         key: "c",
         label: "Cancel the council",
-        async run(screenHost, data) {
-          const council = data.councils.find((candidate) => candidate.id === selectedId);
+        async run(screenHost, data, councilId) {
+          const council = data.councils.find((candidate) => candidate.id === councilId);
           if (council === undefined) return;
           dialogs.confirm({
             title: "Cancel this council?",

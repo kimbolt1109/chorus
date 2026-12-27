@@ -16,6 +16,10 @@ interface TeamData {
   readonly runs: readonly TeamRun[];
 }
 
+function runWith(data: TeamData, runId: string | null): TeamRun | null {
+  return data.runs.find(({ id }) => id === runId) ?? null;
+}
+
 /** Uriel's own check before the latest review, or nothing when none ran. */
 function checkNote(task: TeamTask): string {
   const check = task.checks?.at(-1);
@@ -34,9 +38,13 @@ export function createTeamsScreen(host: ScreenHost): Screen {
   let unsubscribe: (() => void) | null = null;
   const dialogs = createDialogs(host);
 
-  function subscribe(runId: string): void {
+  function unfollow(): void {
     unsubscribe?.();
+    unsubscribe = null;
     snapshot = null;
+  }
+
+  function follow(runId: string): void {
     unsubscribe = host.client.subscribe<TeamSnapshot, unknown>(
       { kind: "team", runId },
       {
@@ -59,17 +67,14 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     );
   }
 
-  function runFor(data: TeamData): TeamRun | null {
-    return data.runs.find((run) => run.id === selectedRunId) ?? data.runs[0] ?? null;
-  }
-
   function detail(
     hostRef: ScreenHost,
     data: TeamData,
+    runId: string | null,
     width: number,
     height: number,
   ): readonly string[] {
-    const run = runFor(data);
+    const run = runWith(data, runId);
     if (run === null)
       return ["No team runs yet.", "", "Start one in the web workspace: Teams → New team run."];
     const now = hostRef.state();
@@ -118,7 +123,11 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     help: "j/k select · Enter conductor · a approve · x reject · f finish · 1-9 retry · u resume · c cancel",
 
     async load() {
-      return { runs: host.state().shell.teamRuns };
+      return {
+        get runs() {
+          return host.state().shell.teamRuns;
+        },
+      };
     },
 
     sections(_host, data) {
@@ -146,20 +155,20 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       ];
     },
 
-    detail: (screenHost, data, _rowId, width, height) => detail(screenHost, data, width, height),
+    detail,
 
     onSelect(_screenHost, _data, runId) {
-      if (runId === null || runId === selectedRunId) return;
       selectedRunId = runId;
-      subscribe(runId);
+      unfollow();
+      if (runId !== null) follow(runId);
     },
 
     actions: [
       {
         key: "enter",
         label: "Open the conductor thread",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run?.conductorThreadId != null) await screenHost.openThread(run.conductorThreadId);
           else screenHost.toast("info", "This run has no conductor thread yet.");
         },
@@ -167,8 +176,8 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "a",
         label: "Approve the plan",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           if (run.status !== "awaiting_plan_approval") {
             screenHost.toast("info", "This run is not waiting for plan approval.");
@@ -189,8 +198,8 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "f",
         label: "Finish the run",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           if (run.status !== "awaiting_final_approval") {
             screenHost.toast("info", "This run is not waiting for final approval.");
@@ -236,8 +245,8 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "u",
         label: "Resume a failed run",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           if (run.status !== "failed") {
             screenHost.toast("info", "This run has not failed, so there is nothing to resume.");
@@ -251,8 +260,8 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       {
         key: "c",
         label: "Cancel the run",
-        async run(screenHost, data) {
-          const run = runFor(data);
+        async run(screenHost, data, runId) {
+          const run = runWith(data, runId);
           if (run === null) return;
           dialogs.confirm({
             title: "Cancel this team run?",
@@ -269,11 +278,11 @@ export function createTeamsScreen(host: ScreenHost): Screen {
       },
     ],
 
-    async extra(screenHost, data, command, key) {
+    async extra(screenHost, data, command, key, runId) {
       if (command.kind !== "insert") return false;
       const digit = Number(key.sequence ?? "");
       if (!Number.isInteger(digit) || digit < 1 || digit > 9) return false;
-      const run = runFor(data);
+      const run = runWith(data, runId);
       const task = snapshot?.tasks[digit - 1];
       if (run === null || task === undefined) return false;
       await screenHost.client.request("teams.retryTask", { runId: run.id, taskId: task.id });
@@ -287,8 +296,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     ...screen,
     async submit(command, value, values) {
       if (await dialogs.submit(command)) return;
-      const data: TeamData = { runs: host.state().shell.teamRuns };
-      const run = runFor(data);
+      const run = runWith({ runs: host.state().shell.teamRuns }, selectedRunId);
       if (run === null) {
         host.toast("info", "Select a run first.");
         return;
@@ -323,9 +331,7 @@ export function createTeamsScreen(host: ScreenHost): Screen {
     },
     leave() {
       screen.leave();
-      unsubscribe?.();
-      unsubscribe = null;
-      snapshot = null;
+      unfollow();
     },
   };
 }

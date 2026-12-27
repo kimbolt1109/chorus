@@ -166,6 +166,8 @@ export interface WorkbenchRig {
   push(kind: Topic["kind"], snapshot: unknown): void;
   event(kind: Topic["kind"], event: unknown): void;
   end(kind: Topic["kind"], reason: string): void;
+  /** How many topics of this kind are followed. */
+  following(kind: Topic["kind"]): number;
   /** Shows the open thread with these requests. */
   ask(...requests: RequestState[]): void;
   settle(): Promise<void>;
@@ -282,6 +284,7 @@ export async function openWorkbench(server: FakeServer = {}): Promise<WorkbenchR
     end(kind, reason) {
       for (const { handlers } of followers(kind)) handlers.onEnd?.(reason);
     },
+    following: (kind) => followers(kind).length,
     ask(...requests) {
       const open = workbench.state().thread;
       if (open === null) throw new Error("No thread is open");

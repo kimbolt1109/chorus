@@ -309,6 +309,14 @@ describe.each(cases)("before $what is gone for good", (item) => {
     expect(sent().map(({ params }) => params)).toEqual([item.params]);
   });
 
+  it("the key is about the row that is selected, also before that row was drawn", async () => {
+    const { fake, type, down } = await open();
+    await down();
+    await type();
+    const modal = fake.state().modal;
+    expect(modal?.kind === "confirm" && `${modal.title}\n${modal.body}`).toContain("Two");
+  });
+
   it("an Enter that came with the key only shows the question again", async () => {
     const { fake, type, sent, accept } = await open();
     fake.clock.step = 100;
