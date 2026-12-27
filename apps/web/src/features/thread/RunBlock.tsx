@@ -157,7 +157,8 @@ export const RunBlock = memo(function RunBlock({
   isLast?: boolean;
   onRevert(run: Run): void;
   onOpenPanel?(tab?: PanelTab): void;
-  onStop(): void;
+  /** Left out while another run is at work: Stop would end that one. */
+  onStop?(): void;
 }) {
   const running = group.run.status === "running" || group.run.status === "queued";
   // Stop ends the turn that runs, so a command left over from an earlier turn cannot offer it then.

@@ -351,7 +351,7 @@ export function ThreadView({
                 isLast={index === groups.length - 1}
                 onRevert={setRevertTarget}
                 onOpenPanel={onOpenPanel && openPanel}
-                onStop={stopTurn}
+                onStop={atWork === undefined || atWork.id === group.run.id ? stopTurn : undefined}
                 key={group.run.id}
               />
             ))}

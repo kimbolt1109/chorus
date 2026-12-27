@@ -522,6 +522,36 @@ describe("ThreadView", () => {
     expect(waiting.requests("threads.interrupt")[0]?.params).not.toHaveProperty("runId");
   });
 
+  it("keeps Stop off an earlier turn's command while a turn waits, because it would stop that turn", () => {
+    const withServer = (waiting: boolean) =>
+      mountThread((snap) => ({
+        ...snap,
+        thread: { ...snap.thread, status: waiting ? "waiting" : "idle" },
+        runs: snap.runs.map((run, index) => ({
+          ...run,
+          status: waiting && index === snap.runs.length - 1 ? "waiting" : "completed",
+        })),
+        items: [
+          {
+            runId: snap.runs[0]!.id,
+            item: {
+              id: "server",
+              type: "command",
+              status: "running",
+              command: "npm run dev",
+              outputTruncated: false,
+            },
+          },
+        ],
+      }));
+
+    withServer(true);
+    expect(screen.queryByRole("button", { name: "Stop command" })).toBeNull();
+    cleanup();
+    withServer(false);
+    expect(screen.getByRole("button", { name: "Stop command" })).toBeTruthy();
+  });
+
   it("names the running turn when Stop is pressed in the composer", async () => {
     const running = mountThread();
     await userEvent.click(await screen.findByRole("button", { name: "Stop the running turn" }));
