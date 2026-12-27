@@ -24,6 +24,7 @@ import {
 } from "../orchestration/layers.js";
 import { BackendRpc } from "../backends/backendContract.js";
 import { CouncilRpc } from "../council/councilRpc.js";
+import { McpServersRpc } from "../mcp/mcpServers.js";
 import { PlaybookRpc } from "../playbook/playbookRpc.js";
 import { RequestDecisionSchema } from "../provider/adapterEvents.js";
 import { ModelRefSchema, ModelSelectionSchema } from "../provider/models.js";
@@ -580,6 +581,7 @@ export const RpcMethods = {
   ...methodsFrom(TimerRpc),
   ...methodsFrom(CouncilRpc),
   ...methodsFrom(PlaybookRpc),
+  ...methodsFrom(McpServersRpc),
   "orchestration.topology": method(Empty, OrchestrationTopologySnapshotSchema),
   "orchestration.scorecard": method(
     z.object({ projectId: id.optional(), runId: id.optional() }),

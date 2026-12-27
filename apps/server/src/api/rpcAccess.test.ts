@@ -115,6 +115,7 @@ describe("RPC capabilities", () => {
         "git.listPullRequests",
         "git.status",
         "maintenance.diagnostics",
+        "mcpServers.list",
         "orchestration.scorecard",
         "orchestration.topology",
         "playbook.get",

@@ -1,0 +1,144 @@
+import { access, readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+
+import { readEnv } from "@/infrastructure/process/findExecutable.js";
+
+export type Environment = Record<string, string | undefined>;
+export type JsonObject = Record<string, unknown>;
+
+/** Everything Claude Code reads to decide which MCP servers a session in `folder` gets. */
+export interface ClaudeConfigFiles {
+  folder: string;
+  configDir: string;
+  /** Set when the owner chose another folder than the usual one, for a second account. */
+  chosenConfigDir: string | null;
+  home: string;
+  /** Where settings of a project are kept: the main repository, also for a worktree. */
+  projectRoot: string;
+  /** `.claude.json`: the owner's servers, and what is kept for each project. */
+  global: JsonObject;
+  userSettings: JsonObject;
+  /** `.claude/settings.json` and `settings.local.json` of the folder, the stronger one last. */
+  projectSettings: JsonObject[];
+  /** The `.mcp.json` files of the folder and those above it, the nearest first. */
+  mcpFiles: JsonObject[];
+}
+
+/**
+ * Null when the settings are not the owner's alone: an organisation's rules may refuse what Uriel
+ * would put in the place of a server.
+ */
+export async function readClaudeConfigFiles(
+  folder: string,
+  env: Environment,
+  platform: NodeJS.Platform = process.platform,
+): Promise<ClaudeConfigFiles | null> {
+  const home = claudeHome(env, platform);
+  const chosen = readEnv(env, "CLAUDE_CONFIG_DIR", platform);
+  const configDir = chosen || join(home, ".claude");
+  if (await isManaged(configDir, env, platform)) return null;
+  const [projectRoot, global, userSettings, shared, local, mcpFiles] = await Promise.all([
+    findProjectRoot(folder),
+    readJsonObject(join(chosen || home, ".claude.json")),
+    readJsonObject(join(configDir, "settings.json")),
+    readJsonObject(join(folder, ".claude", "settings.json")),
+    readJsonObject(join(folder, ".claude", "settings.local.json")),
+    Promise.all(foldersUpFrom(folder).map((above) => readJsonObject(join(above, ".mcp.json")))),
+  ]);
+  return {
+    folder,
+    configDir,
+    chosenConfigDir: chosen || null,
+    home,
+    projectRoot,
+    global,
+    userSettings,
+    projectSettings: [shared, local],
+    mcpFiles,
+  };
+}
+
+export function claudeHome(env: Environment, platform: NodeJS.Platform): string {
+  return readEnv(env, platform === "win32" ? "USERPROFILE" : "HOME", platform) || homedir();
+}
+
+/** An object from a JSON file; empty when there is no such file or it cannot be read. */
+export async function readJsonObject(path: string): Promise<JsonObject> {
+  try {
+    const value: unknown = JSON.parse(await readFile(path, "utf8"));
+    return isObject(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function objectIn(from: JsonObject, field: string): JsonObject {
+  const value = from[field];
+  return isObject(value) ? value : {};
+}
+
+export function stringsIn(from: JsonObject, field: string): string[] {
+  const value = from[field];
+  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+}
+
+async function isManaged(
+  configDir: string,
+  env: Environment,
+  platform: NodeJS.Platform,
+): Promise<boolean> {
+  const programFiles = readEnv(env, "ProgramFiles", platform) || "C:\\Program Files";
+  const folder =
+    platform === "win32"
+      ? join(programFiles, "ClaudeCode")
+      : platform === "darwin"
+        ? "/Library/Application Support/ClaudeCode"
+        : "/etc/claude-code";
+  const names = await readdir(folder).catch((): string[] => []);
+  return (
+    names.some((name) => /^managed-/i.test(name)) ||
+    (await exists(join(configDir, "remote-settings.json")))
+  );
+}
+
+function foldersUpFrom(folder: string): string[] {
+  const folders = [folder];
+  for (let at = folder; dirname(at) !== at; at = dirname(at)) folders.push(dirname(at));
+  return folders;
+}
+
+/** The repository the folder belongs to; for a worktree the main one. Without git the folder. */
+async function findProjectRoot(folder: string): Promise<string> {
+  for (const above of foldersUpFrom(folder)) {
+    const git = join(above, ".git");
+    const found = await stat(git).catch(() => null);
+    if (found === null) continue;
+    return found.isDirectory() ? above : ((await mainRepository(above, git)) ?? above);
+  }
+  return folder;
+}
+
+/** A worktree's `.git` is a file that names its folder inside the main repository's `.git`. */
+async function mainRepository(worktree: string, gitFile: string): Promise<string | null> {
+  try {
+    const target = /^gitdir:\s*(.+?)\s*$/m.exec(await readFile(gitFile, "utf8"))?.[1];
+    if (target === undefined) return null;
+    const gitDir = resolve(worktree, target);
+    const common = resolve(gitDir, (await readFile(join(gitDir, "commondir"), "utf8")).trim());
+    return basename(common) === ".git" ? dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
+}

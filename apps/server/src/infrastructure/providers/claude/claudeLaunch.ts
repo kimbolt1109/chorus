@@ -267,14 +267,22 @@ export function mcpConfig(servers: McpServerSpec[]) {
   };
 }
 
+export interface SessionExtras {
+  userPlugins?: readonly string[];
+  /** Entries for the MCP file that replace servers the owner set up, by name. */
+  ownerServers?: Readonly<Record<string, unknown>>;
+}
+
 export async function prepareSessionArgs(
   options: OpenSessionOptions,
   lean: boolean,
   dataDir: string,
-  userPlugins?: readonly string[],
+  { userPlugins, ownerServers = {} }: SessionExtras = {},
 ) {
   const hasPrompt = options.systemPromptAppend !== undefined && options.systemPromptAppend !== "";
-  const needsMcp = lean || (options.mcpServers?.length ?? 0) > 0;
+  const { mcpServers } = mcpConfig(options.mcpServers ?? []);
+  const servers = { ...ownerServers, ...mcpServers };
+  const needsMcp = lean || Object.keys(servers).length > 0;
   if (!hasPrompt && !needsMcp) {
     return { args: sessionArgs(options, lean, { userPlugins }), cleanup: async () => {} };
   }
@@ -300,7 +308,7 @@ export async function prepareSessionArgs(
       ? await put("system-prompt.txt", options.systemPromptAppend ?? "")
       : undefined;
     const mcp = needsMcp
-      ? await put("mcp.json", JSON.stringify(mcpConfig(options.mcpServers ?? [])))
+      ? await put("mcp.json", JSON.stringify({ mcpServers: servers }))
       : undefined;
     return { args: sessionArgs(options, lean, { prompt, mcp, userPlugins }), cleanup };
   } catch (error) {

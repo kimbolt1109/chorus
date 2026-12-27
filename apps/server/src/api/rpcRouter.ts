@@ -22,6 +22,7 @@ import type { BackendServicePort } from "@/domain/backends/backendServicePort.js
 import type { CouncilServicePort, CreateCouncilInput } from "@/domain/council/councilPorts.js";
 import type { FolderServicePort } from "@/domain/folders/folderPorts.js";
 import type { MaintenanceServicePort } from "@/domain/maintenance/maintenancePort.js";
+import type { McpServerListPort } from "@/domain/mcpHub/mcpHubPorts.js";
 import type { OrchestrationService } from "@/domain/orchestration/orchestrationService.js";
 import type { PreviewServicePort } from "@/domain/preview/previewPort.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
@@ -69,6 +70,7 @@ export interface RpcRouterDeps {
   >;
   councils: Pick<CouncilServicePort, "start" | "list" | "get" | "startFollowUp" | "cancel">;
   playbook: Pick<PlaybookServicePort, "snapshot" | "save" | "decide" | "reflect">;
+  mcpServers: McpServerListPort;
   folders: FolderServicePort;
   /** Read to decide whether a device without write access may drive a thread. */
   threadLookup: ThreadLookup;
@@ -240,6 +242,8 @@ export function createRpcRouter(deps: RpcRouterDeps): RpcRouter {
     "playbook.save": (params) => deps.playbook.save(params),
     "playbook.decide": (params) => deps.playbook.decide(params),
     "playbook.reflect": (params) => deps.playbook.reflect(params.runId),
+
+    "mcpServers.list": async () => ({ servers: await deps.mcpServers.list() }),
 
     "orchestration.topology": () => deps.orchestration.getTopologySnapshot(),
     "orchestration.scorecard": (params) => ({

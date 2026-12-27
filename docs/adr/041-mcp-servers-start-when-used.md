@@ -1,0 +1,98 @@
+# ADR 041: MCP servers start when they are used
+
+Date: 2026-12-27
+Status: accepted
+
+## Context
+
+Claude Code starts every stdio MCP server of the owner in every session, whether the session calls it
+or not. With four small stand-in servers, five idle sessions cost 1,895 MB and 77 processes. Real
+servers are often larger.
+
+Uriel can stand in for these servers only if that changes nothing else the owner set up. Measured
+with Claude Code 2.1.358 on an empty home and a loopback API:
+
+- An HTTP entry in `--mcp-config` replaces a server of the same name in every scope, without
+  `--strict-mcp-config`. A plugin's server is named `plugin:<plugin>:<server>`. Tool names, saved
+  approvals, remote servers, hooks, plugins and skills stay as they are.
+- A server the owner rejected would come back that way, so Uriel has to leave it out.
+- When a plugin brings the same command a second time, Claude Code starts it once. Replacing one of
+  the two starts the other.
+- Claude Code gives up on a silent HTTP tool after 5 minutes and on a silent stdio tool after 30.
+
+## Decision
+
+**Uriel answers for the owner's stdio servers and starts one at its first call.** The address is
+`/mcp/hub/<session token>/<server>` on Uriel's own listener, under the rules of
+[ADR 009](009-team-bridge-over-http-mcp.md): loopback is checked before anything else, the token is random and
+ends with the session, everything else is a 404, and a body has at most 8 MB. Greeting, ping and lists
+come from a saved copy.
+
+**Claude Code goes first.** A server Uriel does not know is started by Claude Code, as before. When
+Claude Code reports that it runs exactly the command Uriel read from the settings, Uriel starts the
+server once in the background, reads its lists and saves them. Later sessions use the copy. It is made
+again when the command, the arguments or the names of the variables change, and refreshed at each
+start. A session is told when a list is no longer the one it was given.
+
+**Each server has a mode**, under Settings → Data and maintenance:
+
+| Mode              | Process                                                             |
+| ----------------- | ------------------------------------------------------------------- |
+| private (default) | One per session, from its first call until it rests or closes       |
+| shared            | One for all sessions, in the home folder; never for a project's own |
+| direct            | Claude Code starts it with every session, as before                 |
+
+**Some servers stay direct**, and Settings says why:
+
+- It sends its client requests (project folder, a model, questions) or channel messages.
+- Its program is in the project folder. An agent could change it between the start of the session and
+  the first call.
+- Its entry has fields Uriel does not know, or a plugin brings the same server again.
+
+The whole session stays as before when the settings hold lists of allowed or denied servers, when an
+organisation manages them, or when a proxy would catch loopback requests. If Claude Code reports that
+it cannot reach a server through Uriel, Uriel hands nothing over until it is restarted.
+
+**Secrets stay in the owner's settings.** Uriel reads the values when a server starts, and neither
+saves, logs nor sends them on. The copy holds a hash of the definition and the names of nothing
+secret. What a server writes to stderr is dropped. If the definition, or anything from the project's
+own files that decides what would run, differs from what the session was opened with, the server is
+not started and the call says so.
+
+**Calls** run side by side under Uriel's own ids. Progress, cancelling, errors, prompts and resources
+pass through. A server that crashed starts again at the next call. A result over 8 MB fails that call
+only. A silent call gets a sign of life each minute for 25 minutes, so it has the 30 minutes a stdio
+server has, unless the owner set a time limit.
+
+Codex, lean team agents and council seats are unchanged; the last two start without the owner's
+servers.
+
+## What it gives
+
+The built server and everything it started, with Claude Code 2.1.358 and four stand-in servers.
+Private memory and number of processes, one run each on a busy PC:
+
+| Sessions | Before, idle | Now, idle  | After a call in one | A call in each, private | A call in each, shared |
+| -------- | ------------ | ---------- | ------------------- | ----------------------- | ---------------------- |
+| 1        | 476 MB, 17   | 247 MB, 5  | 288 MB, 8           | 288 MB, 8               | 284 MB, 8              |
+| 3        | 1,167 MB, 47 | 573 MB, 11 | 618 MB, 14          | 701 MB, 20              | 621 MB, 14             |
+| 5        | 1,895 MB, 77 | 894 MB, 17 | 940 MB, 20          | 1,107 MB, 32            | 941 MB, 20             |
+
+The first call to a server waits for its start. It took 0.9 to 1.2 s as a whole turn, against 0.4 to
+0.5 s before.
+
+## Limits
+
+- The numbers come from stand-in servers. What the owner saves depends on theirs.
+- In private mode a session saves nothing on a server it has called.
+- The first session after a new or changed server starts it directly, and Uriel starts it once more to
+  read it.
+- A server that should work in the background from the start, such as a file watcher, only does so from
+  its first call. Set it to direct.
+- A server that lists resources is started when a session in another folder asks for the list, because
+  the resources may be the first folder's files.
+- A server does not get the few variables that only Claude Code has, such as its messaging socket.
+- A lazy start also reads what the project folder holds at that moment, for example an `.npmrc`. With
+  a direct start the same change would count from the next session on. Programs, modules and packages
+  in the project are checked again right before the start; other files are not.
+- claude.ai connectors could not be tried without a login. Uriel does not touch them.

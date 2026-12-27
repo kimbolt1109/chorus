@@ -8,6 +8,7 @@ import {
 } from "@chorus/core";
 
 import type { AdapterDeps } from "@/infrastructure/providers/adapterDeps.js";
+import { ClaudeMcpHandover } from "@/infrastructure/providers/claudeMcp/claudeMcpHandover.js";
 
 import { ClaudeConnection, readInitialization } from "./claudeConnection.js";
 import { claudeFailure } from "./claudeFailure.js";
@@ -36,6 +37,8 @@ export function createClaudeAdapter(
     deps.spawn({ command, args, cwd: deps.dataDir, env });
   const passive = (command: string) => new ClaudeConnection(spawn(command, passiveArgs()), deps);
   const resolve = () => resolveClaude(profile, env);
+  const handover =
+    deps.mcpHub === undefined ? null : new ClaudeMcpHandover({ ...deps, hub: deps.mcpHub });
 
   async function commandOutput(command: string, args: string[]) {
     const child = spawn(command, args);
@@ -104,6 +107,11 @@ export function createClaudeAdapter(
       return result;
     }
     result.installed = true;
+    if (!profile.lean) {
+      handover
+        ?.warm({ command, folder: deps.dataDir, env, sessionId: () => null })
+        .catch((error: unknown) => deps.logger.debug("Claude plugins are unknown", { error }));
+    }
 
     const [auth, init] = await Promise.allSettled([
       commandOutput(command, ["auth", "status"]),
@@ -155,13 +163,25 @@ export function createClaudeAdapter(
         throw new ProviderError(
           claudeFailure("transport_error", "Claude executable was not found."),
         );
-      const launch = await prepareSessionArgs(
-        options,
-        isLeanSession(profile.lean, options),
-        deps.dataDir,
-        keepsUserSettings(profile.lean, options) ? await readUserPlugins(env) : undefined,
-      );
-      cleanup = launch.cleanup;
+      const lean = isLeanSession(profile.lean, options);
+      const mcp = lean
+        ? undefined
+        : await handover?.open({
+            command,
+            folder: options.cwd,
+            env: sessionEnv(env, options),
+            sessionId: () => session?.nativeSessionId() ?? null,
+          });
+      cleanup = async () => mcp?.close();
+      const launch = await prepareSessionArgs(options, lean, deps.dataDir, {
+        userPlugins: keepsUserSettings(profile.lean, options)
+          ? await readUserPlugins(env)
+          : undefined,
+        ownerServers: mcp?.entries,
+      });
+      cleanup = async () => {
+        await Promise.all([mcp?.close(), launch.cleanup()]);
+      };
       options.signal?.throwIfAborted();
       session = new ClaudeSession(
         profile.id,
@@ -178,6 +198,8 @@ export function createClaudeAdapter(
       );
       await session.initialize();
       options.signal?.throwIfAborted();
+      const opened = session;
+      mcp?.watch(() => opened.mcpStatus());
       return session;
     } catch (error) {
       try {

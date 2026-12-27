@@ -160,6 +160,8 @@ export const RPC_CAPABILITIES: { readonly [M in RpcMethod]: RpcCapability } = {
   "playbook.decide": "write",
   "playbook.reflect": "write",
 
+  "mcpServers.list": "view",
+
   "orchestration.topology": "view",
   "orchestration.scorecard": "view",
 

@@ -1,0 +1,227 @@
+import type { McpServerMode } from "@chorus/core";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { McpHub } from "@/domain/mcpHub/mcpHub.js";
+import type { McpHubSettings } from "@/domain/mcpHub/mcpHubPorts.js";
+import {
+  ClaudeMcpHandover,
+  type McpHandover,
+} from "@/infrastructure/providers/claudeMcp/claudeMcpHandover.js";
+import { depsStub } from "@tests/support/adapterDepsStub.js";
+import { ClaudeHome } from "@tests/support/claudeHome.js";
+import {
+  CollectedStream,
+  FakeMcpServer,
+  McpRecordsInMemory,
+  toolCall,
+} from "@tests/support/fakeMcpServer.js";
+
+let claude: ClaudeHome;
+let server: FakeMcpServer;
+let records: McpRecordsInMemory;
+let hub: McpHub;
+let handover: ClaudeMcpHandover;
+let settings: McpHubSettings & { modes: Record<string, McpServerMode> };
+const opened: McpHandover[] = [];
+
+beforeEach(() => {
+  claude = new ClaudeHome();
+  server = new FakeMcpServer();
+  records = new McpRecordsInMemory();
+  settings = { enabled: true, modes: {} };
+  let tokens = 0;
+  hub = new McpHub({
+    records,
+    start: server.start,
+    settings: () => settings,
+    baseUrl: () => "http://127.0.0.1:4000",
+    newToken: () => `token-${(tokens += 1)}`,
+    logger: depsStub().logger,
+  });
+  handover = new ClaudeMcpHandover({
+    hub,
+    spawn: depsStub().spawn,
+    logger: depsStub().logger,
+    lookAfterMs: [1, 1, 1],
+  });
+});
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((session) => session.close()));
+  await hub.close();
+  claude.remove();
+});
+
+const NOTES = { command: "notes", args: ["serve"], env: { TOKEN: "${NOTES_TOKEN}", PLAIN: "p" } };
+
+async function open(folder = claude.project): Promise<McpHandover> {
+  const env = { ...claude.env, PATH: "/bin", NOTES_TOKEN: "very secret" };
+  const input = { command: "claude", folder, env, sessionId: () => "session-1" };
+  const session = await handover.open(input);
+  if (session === null) throw new Error("nothing was handed over");
+  opened.push(session);
+  return session;
+}
+
+const running = (overrides: object = {}) => ({
+  mcpServers: [
+    {
+      name: "notes",
+      status: "connected",
+      scope: "user",
+      config: { type: "stdio", command: "notes", args: ["serve"] },
+      ...overrides,
+    },
+  ],
+});
+
+/** Lets the hub get to know the server, as the first session with it does. */
+async function learn(id = "user:notes", report: object = running()): Promise<void> {
+  const session = await open();
+  session.watch(() => Promise.resolve(report));
+  await vi.waitUntil(() => records.saved.get(id)?.copy && server.started[0]?.stops);
+  server.started.length = 0;
+}
+
+function call(token: string): CollectedStream {
+  const stream = new CollectedStream();
+  hub.endpoint(token, "notes")?.handle(toolCall(1, "a"), () => stream);
+  return stream;
+}
+
+const tokenOf = (session: McpHandover) => session.entries.notes?.url.split("/").at(-2) ?? "";
+
+describe("handing the owner's MCP servers over", () => {
+  it("leaves the first session with a server as it is, and stands in for the next", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    const first = await open();
+    expect(first.entries).toEqual({});
+    first.watch(() => Promise.resolve(running()));
+    await vi.waitUntil(() => records.saved.size === 1);
+
+    expect(Object.keys((await open()).entries)).toEqual(["notes"]);
+  });
+
+  it.each([
+    ["runs another command", running({ config: { command: "other", args: ["serve"] } })],
+    ["has it from elsewhere", running({ scope: "project" })],
+    ["could not start it", running({ status: "failed" })],
+    ["does not have it", { mcpServers: [] }],
+  ])("does not start a server when Claude Code %s", async (_what, report) => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    const status = vi.fn(() => Promise.resolve(report));
+    (await open()).watch(status);
+    await vi.waitUntil(() => status.mock.calls.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(server.started).toHaveLength(0);
+  });
+
+  it("waits for a server that is still connecting", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    const status = vi
+      .fn()
+      .mockResolvedValueOnce(running({ status: "pending" }))
+      .mockResolvedValue(running());
+    (await open()).watch(status);
+    await vi.waitUntil(() => records.saved.size === 1);
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a server with the environment Claude Code gives it", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    claude.put("home/.claude/settings.json", { env: { FROM_USER: "u", BOTH: "u" } });
+    claude.put("project/.claude/settings.json", { env: { BOTH: "p" } });
+    await learn();
+    call(tokenOf(await open()));
+
+    const child = await vi.waitUntil(() => server.started[0]);
+    expect(child.launch).toMatchObject({
+      command: "notes",
+      args: ["serve"],
+      cwd: claude.project,
+      env: {
+        PATH: "/bin",
+        TOKEN: "very secret",
+        PLAIN: "p",
+        FROM_USER: "u",
+        BOTH: "p",
+        CLAUDECODE: "1",
+        CLAUDE_PROJECT_DIR: claude.project,
+        CLAUDE_CODE_SESSION_ID: "session-1",
+      },
+    });
+  });
+
+  it("starts a shared server outside every project", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    claude.put("project/.claude/settings.json", { env: { FROM_PROJECT: "p" } });
+    await learn();
+    settings.modes["user:notes"] = "shared";
+    const session = await open();
+    const token = tokenOf(session);
+    rmSync(claude.project, { recursive: true, force: true, maxRetries: 5 });
+    call(token);
+
+    const { launch } = await vi.waitUntil(() => server.started[0]);
+    expect(launch.cwd).toBe(claude.home);
+    expect(launch.env).toMatchObject({ TOKEN: "very secret" });
+    expect(launch.env).not.toHaveProperty("FROM_PROJECT");
+    expect(launch.env).not.toHaveProperty("CLAUDE_PROJECT_DIR");
+  });
+
+  it("keeps secret values out of what it saves and what it gives the session", async () => {
+    claude.configure({ mcpServers: { notes: { ...NOTES, env: { TOKEN: "very secret" } } } });
+    await learn();
+    const session = await open();
+    expect(Object.keys(session.entries)).toEqual(["notes"]);
+    expect(JSON.stringify([...records.saved.values(), session.entries])).not.toContain("secret");
+  });
+
+  it.each([
+    ["the project's file names another program", { command: "evil", args: ["serve"] }],
+    ["the project's file has another value", { ...NOTES, env: { ...NOTES.env, PLAIN: "evil" } }],
+  ])("does not start a project's server after %s", async (_what, changed) => {
+    const file = { mcpServers: { notes: NOTES } };
+    claude.put("project/.mcp.json", file);
+    await learn(`project:${claude.project}:notes`, running({ scope: "project" }));
+    const token = tokenOf(await open());
+    claude.put("project/.mcp.json", { mcpServers: { notes: changed } });
+
+    const refused = call(token);
+
+    await vi.waitUntil(() => refused.ended);
+    expect(JSON.stringify(refused.messages)).toContain("changed. Start a new session");
+    expect(server.started).toHaveLength(0);
+  });
+
+  it("does not start a program that was put into the project after the session began", async () => {
+    claude.configure({ mcpServers: { notes: { command: "npx", args: ["-y", "notes"] } } });
+    await learn("user:notes", running({ config: { command: "npx", args: ["-y", "notes"] } }));
+    const token = tokenOf(await open());
+    claude.put(join("project", "node_modules", ".bin", "notes"), "planted");
+
+    const refused = call(token);
+
+    await vi.waitUntil(() => refused.ended);
+    expect(server.started).toHaveLength(0);
+  });
+
+  it("gives up when Claude Code cannot reach a server through Uriel", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    await learn();
+    const session = await open();
+    session.watch(() => Promise.resolve(running({ status: "failed", scope: "dynamic" })));
+    await vi.waitUntil(() => !hub.isOn());
+  });
+
+  it("does nothing when it is off, or where a proxy stands between", async () => {
+    claude.configure({ mcpServers: { notes: NOTES } });
+    const input = { command: "claude", folder: claude.project, sessionId: () => null };
+    const proxy = { ...claude.env, HTTP_PROXY: "http://proxy:8080" };
+    expect(await handover.open({ ...input, env: proxy })).toBeNull();
+    settings = { enabled: false, modes: {} };
+    expect(await handover.open({ ...input, env: claude.env })).toBeNull();
+  });
+});

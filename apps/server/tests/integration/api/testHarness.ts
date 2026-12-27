@@ -270,6 +270,7 @@ export async function startApiTestHarness(
       computeModelScorecard: vi.fn(() => []),
     },
     ...aV2RpcStubs(),
+    mcpServers: { list: vi.fn(async () => []) },
     folders: aFolderServiceStub(),
     maintenance: {
       diagnostics: vi.fn(() => ({

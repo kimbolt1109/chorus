@@ -1,5 +1,6 @@
 // The single public API of @chorus/core. Everything here is pure: no I/O, no config.
 export * from "./errors.js";
+export * from "./mcp/mcpServers.js";
 export * from "./preferences.js";
 export * from "./protocol/folders.js";
 export * from "./protocol/rpc.js";
