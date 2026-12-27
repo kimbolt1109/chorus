@@ -71,4 +71,9 @@ describe("ThreadSchema", () => {
     expect(decoded.sortOrder).toBe(3);
     expect(decoded.linkedPr?.number).toBe(42);
   });
+
+  it("keeps whether a thread is light, and reads one saved before that existed", () => {
+    expect(ThreadSchema.parse({ ...legacy(), light: true }).light).toBe(true);
+    expect(ThreadSchema.parse(legacy()).light).toBeUndefined();
+  });
 });

@@ -28,7 +28,7 @@ import type { Logger } from "@/lib/logger.js";
 import { wellFormed } from "@/lib/wellFormed.js";
 
 import { markNoteTold, owedNote } from "./fileRestore.js";
-import { isTeamHelper, startsLean } from "./leanSession.js";
+import { isTeamHelper, startsLean, startsLight } from "./leanSession.js";
 import type { ParagraphBuffer } from "./paragraphBuffer.js";
 import { pastConversation } from "./pastConversation.js";
 import { instructionRefusal, unsentNotice } from "./restrictedTurn.js";
@@ -527,6 +527,9 @@ export class ThreadSessionRunner {
       ...(active.openAbort === null ? {} : { signal: active.openAbort.signal }),
       ...(startsLean(thread.team?.role, this.deps.projects.getPreferences().leanTeamAgents)
         ? { lean: true, keepUserSettings: true }
+        : {}),
+      ...(startsLight(thread, capabilities)
+        ? { lean: true, keepUserSettings: true, keepProjectServers: true }
         : {}),
       ...(isTeamHelper(thread.team?.role) ? { disableMemory: true } : {}),
       // A reviewer starts in the worker's folder, where the worker can write hooks.

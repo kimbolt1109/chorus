@@ -34,6 +34,11 @@ export const ProviderCapabilitiesSchema = z.object({
   forgetsBetweenTurns: z.boolean().optional(),
   /** The most characters one turn may have, counted as they are quoted on a Windows command line. */
   turnTextLimit: z.number().int().positive().optional(),
+  /**
+   * A thread can be light: its sessions leave out what the owner set up for themselves. Says what
+   * happens to the hooks and MCP servers the project sets up. Absent when there is no such mode.
+   */
+  lightThreads: z.enum(["keepsProject", "leavesProjectOut"]).optional(),
   /** Live command output is streamed while a command runs. */
   streamsCommandOutput: z.boolean(),
   /** Work (subagents, background tasks) can continue and start new turns after a turn ends. */

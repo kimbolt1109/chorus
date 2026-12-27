@@ -223,9 +223,11 @@ export function limitConverse(
     case "councils.cancel":
       return params;
     case "threads.create": {
-      const { mode, worktree, model, message } = params as Params<"threads.create">;
+      const { mode, worktree, light, model, message } = params as Params<"threads.create">;
       if (!isAskModeOrLower(mode)) refuse("start an agent above ask mode");
       if (worktree !== null) refuse("create a git worktree");
+      // The owner's hooks may be what stops an agent, and a light thread runs without them.
+      if (light === true) refuse("start a light thread");
       assertPlainModels([model]);
       assertUploaded(message?.attachments ?? [], deps);
       return params;

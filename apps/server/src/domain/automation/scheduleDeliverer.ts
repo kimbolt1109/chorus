@@ -154,6 +154,7 @@ export class ScheduleDeliverer {
         ...(task.modelRef.effort === undefined ? {} : { effort: task.modelRef.effort }),
       },
       mode: task.mode,
+      light: task.light,
       title: task.name,
       worktree: null,
     });

@@ -12,6 +12,7 @@ import {
 
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
+import { startsLight } from "./leanSession.js";
 import { emitThreadEvent, emitThreadUpsert } from "./threadRecovery.js";
 
 /** What a session runs with: what it was opened with, and every change it has accepted since. */
@@ -53,6 +54,7 @@ export function pinnedSettingsKey(capabilities: ProviderCapabilities, thread: Th
     // Full access can only be had from the start, so a session opened without it cannot switch to it.
     capabilities.supportsModeSwitch ? thread.mode === "full" : thread.mode,
     capabilities.supportsModelSwitch ? null : thread.model,
+    startsLight(thread, capabilities),
   ]);
 }
 

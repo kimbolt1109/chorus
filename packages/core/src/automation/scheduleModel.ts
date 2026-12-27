@@ -44,6 +44,8 @@ export const ScheduledTaskSchema = z.object({
   prompt: z.string().min(1).max(20_000),
   modelRef: ModelRefSchema,
   mode: PermissionModeSchema,
+  /** Whether the threads it creates are light. A thread it only writes to keeps its own setting. */
+  light: z.boolean().optional(),
   schedule: ScheduleSpecSchema,
   destination: ScheduleDestinationSchema,
   targetThreadId: z.string().nullable(),

@@ -121,6 +121,7 @@ export class ScheduleService implements ScheduleServicePort {
       prompt: input.prompt,
       modelRef: input.modelRef,
       mode: input.mode,
+      light: input.light ?? existing?.light,
       schedule: fillScheduleWebhookToken(input.schedule),
       destination: input.destination,
       targetThreadId,

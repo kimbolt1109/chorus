@@ -310,6 +310,7 @@ export const RpcMethods = {
             },
           )
           .nullable(),
+        light: z.boolean().optional(),
         message: z.object(input).optional(),
       })
       .refine(({ projectId, worktree }) => projectId !== null || worktree === null, {
@@ -342,6 +343,8 @@ export const RpcMethods = {
         autoSettle: z.enum(["default", "never"]).optional(),
         sortOrder: z.number().int().optional(),
         linkedPr: LinkedPullRequestSchema.nullable().optional(),
+        /** Counts from the next message on, which opens a new session that resumes this one. */
+        light: z.boolean().optional(),
       }),
     }),
     ThreadSchema,

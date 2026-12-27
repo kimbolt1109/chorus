@@ -38,6 +38,11 @@ export interface OpenSessionOptions {
    */
   keepUserSettings?: boolean;
   /**
+   * With `keepUserSettings`: the MCP servers the project sets up still start, as they would in a
+   * session that is not lean. Adapters that cannot tell them from the user's ignore it.
+   */
+  keepProjectServers?: boolean;
+  /**
    * Run no hooks, because the folder may hold settings another agent wrote. Adapters with no hooks
    * ignore it.
    */
