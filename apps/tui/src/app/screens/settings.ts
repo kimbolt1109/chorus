@@ -33,6 +33,7 @@ const PREF_ITEMS: readonly PrefItem[] = [
     choices: ["status", "status_and_messages", "everything"],
   },
   { key: "leanTeamAgents", label: "lean team agents", kind: "toggle" },
+  { key: "startMcpWhenUsed", label: "MCP servers start when used", kind: "toggle" },
   { key: "grokBotEnabled", label: "GrokBot", kind: "toggle" },
   { key: "playbookMode", label: "playbook", kind: "cycle", choices: ["off", "suggest", "auto"] },
   { key: "boringSidebar", label: "boring sidebar", kind: "toggle" },

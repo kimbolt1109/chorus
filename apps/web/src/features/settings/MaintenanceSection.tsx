@@ -16,6 +16,7 @@ import { Icon } from "@/ui/icons/Icon";
 import { useToast } from "@/ui/overlays/useToast";
 
 import { GrokBotSetting } from "./GrokBotSetting";
+import { McpServersSetting } from "./McpServersSetting";
 import { ReclaimButton } from "./ReclaimButton";
 import { RECLAIM_EVENTS_AFTER_DAYS, reclaimText } from "./reclaimText";
 
@@ -163,6 +164,8 @@ export function MaintenanceSection({
           }
         />
       </div>
+
+      <McpServersSetting preferences={preferences} busy={busy} onSave={onSave} />
 
       <GrokBotSetting />
 

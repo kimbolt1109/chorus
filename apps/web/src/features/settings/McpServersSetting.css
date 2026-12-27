@@ -1,0 +1,13 @@
+.mcp-servers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--sp-5) var(--sp-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mcp-servers p {
+  margin: var(--sp-2) 0 0;
+  overflow-wrap: anywhere;
+}
