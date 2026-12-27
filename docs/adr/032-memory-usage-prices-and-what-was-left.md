@@ -130,7 +130,7 @@ One entry per remaining item, with its reason.
   it (research and docs tasks only) saves nothing on a run of implement tasks.
 - **Lean per session for Codex: not built.** Codex at rest measured 24 MB in 1 process
   (`docs/research/agent-memory-2026-12-11.md`, opening table), and its lean setting is wired per
-  tool, not per session.
+  tool, not per session. Built since: see [ADR 043](043-light-threads.md).
 - **The Conductor stays full.** It is one process per run, and its plan decides the run's
   quality.
 - **More than 40 source files over the roughly 400-line guide: not split.** Splitting working
