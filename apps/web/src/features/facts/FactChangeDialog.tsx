@@ -64,7 +64,7 @@ export function FactChangeDialog({
       title={isAdding ? "Remember this" : "Remove this fact"}
       description={
         isAdding
-          ? "One line that every agent of this project reads. Keep it short, and say what holds."
+          ? "One line for the agents of this project. Keep it short, and say what holds."
           : "Agents that start from now on no longer read it."
       }
       onDismiss={onDone}

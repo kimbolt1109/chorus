@@ -193,6 +193,7 @@ describe("the offer to remember a message", () => {
       result: factProposal("The dev port is 4173.", { file: "AGENTS.md", fileExists: false, note }),
     });
     expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.queryByText(/every agent/i)).toBeNull();
     expect(buttonNamed("Make AGENTS.md").disabled).toBe(false);
   });
 

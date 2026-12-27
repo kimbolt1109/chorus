@@ -207,7 +207,8 @@ When a message of yours says something that will stay true, such as "The dev por
 the pin next to it, or type `/remember The dev port is 4173` in the terminal app. Uriel shows the
 exact line and its place in the project's own `CLAUDE.md` or `AGENTS.md`. You can change the words,
 and nothing is written before you confirm. The line goes under the heading "Project facts" with the
-date, and every CLI reads it when a new session starts, also one you start without Uriel.
+date, and agents read it when a new session starts, also in a CLI you start without Uriel. When a CLI
+reads only the other of the two files, Uriel says so.
 
 **Project facts** in a project's menu lists them. A fact older than 60 days is marked, so you can check
 whether it still holds, and **Remove** takes it out of the file the same way. Keys and passwords are

@@ -113,7 +113,7 @@ function rememberQuestion({ proposal, hasFileChanged }: Shown): Modal {
       `Line ${firstLine + start}${place}`,
       ...(hasFileChanged
         ? ["The file changed after you looked, so nothing was written. This is the change now."]
-        : ["Every agent of this project reads it."]),
+        : ["Agents read it when a new session starts."]),
       ...(note === null ? [] : [note]),
     ].join("\n"),
     label: fileExists ? "Add" : "Make",

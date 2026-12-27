@@ -132,6 +132,7 @@ describe("/remember", () => {
     expect(app.modal()).toMatchObject({ title: "Make AGENTS.md with this?", label: "Make" });
     expect(app.modal()?.body.split("\n").slice(0, 2)).toEqual(["## Project facts", LINE]);
     expect(app.modal()?.body).toContain(note);
+    expect(app.modal()?.body).not.toMatch(/every agent/i);
   });
 
   it("keeps the words when the server refuses them", async () => {
