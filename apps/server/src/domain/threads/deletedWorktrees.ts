@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readdir, rm } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { deleteFolder } from "@/lib/deleteFolder.js";
 import type { Logger } from "@/lib/logger.js";
 
 /**
@@ -41,15 +42,4 @@ export class DeletedWorktrees {
     const names = await readdir(this.folder).catch(() => []);
     await Promise.all(names.map((name) => this.deleteFiles(join(this.folder, name))));
   }
-}
-
-/**
- * One folder at a time: a single recursive `rm` hands every file to Node's few file threads at once,
- * and all other file access of the server then waits for seconds. A link is deleted, not followed.
- */
-async function deleteFolder(path: string): Promise<void> {
-  for (const entry of await readdir(path, { withFileTypes: true })) {
-    if (entry.isDirectory()) await deleteFolder(join(path, entry.name));
-  }
-  await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

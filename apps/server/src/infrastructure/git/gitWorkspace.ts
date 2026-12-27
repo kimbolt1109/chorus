@@ -39,7 +39,10 @@ import {
   setAsideCleanWorktree,
 } from "./gitWorktrees.js";
 
-export type GitWorkspaceDeps = ToolRunnerSetDeps;
+export interface GitWorkspaceDeps extends ToolRunnerSetDeps {
+  /** Holds the worktrees Uriel makes. Without it, what git cannot delete of a worktree stays. */
+  worktreesDir?: string;
+}
 
 export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
   const { git, gh } = createToolRunners(deps);
@@ -68,7 +71,7 @@ export function createGitWorkspace(deps: GitWorkspaceDeps): WorkspaceGit {
     createWorktree: (repoCwd, options) => createWorktree(git, repoCwd, options),
     setAsideCleanWorktree: (repoCwd, path, aside) =>
       setAsideCleanWorktree(git, repoCwd, path, aside),
-    removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path),
+    removeWorktree: (repoCwd, path) => removeWorktree(git, repoCwd, path, deps.worktreesDir),
     lockWorktree: (repoCwd, path, reason) => lockWorktree(git, repoCwd, path, reason),
     listWorktrees: (repoCwd) => listWorktrees(git, repoCwd),
     commitAll: (cwd, message) => commitAll(git, cwd, message),

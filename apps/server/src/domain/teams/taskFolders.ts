@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, rename } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
+import { deleteFolder } from "@/lib/deleteFolder.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { keepCopy } from "./keptCopies.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 
 const NAMED = 5;
+/** How `moveAside` names a folder whose files may be in no copy. */
+const KEPT = /\.kept-[0-9a-f]{8}$/;
 
 export interface TaskFolderDeps {
   git: WorkspaceGit;
@@ -145,6 +148,30 @@ export async function moveAside(path: string, why: "left" | "kept"): Promise<str
   const aside = `${path}.${why}-${randomUUID().slice(0, 8)}`;
   await rename(path, aside);
   return aside;
+}
+
+/**
+ * Call when nothing works in the run any more: deletes what git could not delete of its folders, such
+ * as a file that was in use. Git no longer knows such a folder and it has no `.git`, because only a
+ * folder whose work was saved is ever removed.
+ */
+export async function deleteRemains(
+  { git, logger }: Pick<TaskFolderDeps, "git" | "logger">,
+  runFolder: string,
+  projectPath: string,
+): Promise<void> {
+  try {
+    const listed = await git.listWorktrees(projectPath);
+    const known = new Set(listed.map((entry) => worktreePathKey(entry.path)));
+    for (const entry of await readdir(runFolder, { withFileTypes: true }).catch(() => [])) {
+      const path = join(runFolder, entry.name);
+      if (!entry.isDirectory() || KEPT.test(entry.name)) continue;
+      if (known.has(worktreePathKey(path)) || existsSync(join(path, ".git"))) continue;
+      await deleteFolder(path);
+    }
+  } catch (error) {
+    logger.warn("could not delete what is left of a run's folders", { runFolder, error });
+  }
 }
 
 export async function removeWorktreeSafely(

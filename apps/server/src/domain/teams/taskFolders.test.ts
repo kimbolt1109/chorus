@@ -13,7 +13,7 @@ import {
   repoAt,
 } from "@tests/support/gitRepo.js";
 
-import { keepLeftFiles, removeTaskFolders, restoreFolder } from "./taskFolders.js";
+import { deleteRemains, keepLeftFiles, removeTaskFolders, restoreFolder } from "./taskFolders.js";
 
 const COPY = "0123456789abcdef0123456789abcdef01234567";
 
@@ -120,6 +120,32 @@ describe("restoreFolder, when the folder lost its .git", () => {
     expect(repo.gitIn(path, "status", "--porcelain")).toBe("");
     expect(kept).toHaveLength(1);
     expect(repoAt(kept[0]!).read("draft.txt")).toBe("not committed\n");
+  });
+});
+
+describe("deleteRemains", () => {
+  it("deletes what git could not delete of a run's folders, and nothing that holds work", async () => {
+    const repo = createRepo();
+    const git = createWorkspaceForTests();
+    const runFolder = createTempDir("team run ");
+    const inRun = repoAt(runFolder);
+    inRun.write("integration/node_modules/tool.lock", "was in use\n");
+    inRun.write("alpha-a1.left-0ab1c2d3/node_modules/tool.lock", "was in use\n");
+    inRun.write("beta-b1.kept-0ab1c2d3/draft.txt", "in no copy\n");
+    inRun.write("cloned-c1/.git", "gitdir: C:/gone/.git/worktrees/cloned-c1\n");
+    inRun.write("notes.txt", "the owner's\n");
+    const listed = { path: join(runFolder, "delta-d1"), branch: "delta", baseRef: "main" };
+    await git.createWorktree(repo.dir, listed);
+    rmSync(join(listed.path, ".git"));
+
+    await deleteRemains({ git, logger: { warn: vi.fn() } as never }, runFolder, repo.dir);
+
+    expect(readdirSync(runFolder).sort()).toEqual([
+      "beta-b1.kept-0ab1c2d3",
+      "cloned-c1",
+      "delta-d1",
+      "notes.txt",
+    ]);
   });
 });
 

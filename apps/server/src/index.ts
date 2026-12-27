@@ -244,7 +244,7 @@ export function createChorusApp(options: CreateAppOptions = {}): ChorusApp {
 
   const homeDir = options.homeDir ?? config.homeDir ?? homedir();
   const worktreesDir = join(config.dataDir, "worktrees");
-  const git = createGitWorkspace({ env: config.env });
+  const git = createGitWorkspace({ env: config.env, worktreesDir });
   const terminalsRef = { current: null as TerminalService | null };
   const providerSessions = new ProviderSessionLedger({ store, clock });
 

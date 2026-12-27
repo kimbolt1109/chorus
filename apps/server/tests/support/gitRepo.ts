@@ -38,8 +38,8 @@ export function gitPathForTests(): string {
   return path;
 }
 
-export function createWorkspaceForTests(): WorkspaceGit {
-  return createGitWorkspace({ env: hermeticEnv(), gitPath: gitPathForTests() });
+export function createWorkspaceForTests(options: { worktreesDir?: string } = {}): WorkspaceGit {
+  return createGitWorkspace({ env: hermeticEnv(), gitPath: gitPathForTests(), ...options });
 }
 
 export interface TempRepo {
