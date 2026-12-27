@@ -77,6 +77,7 @@ describe("ParagraphBuffer and messages", () => {
 
     buffer.push("run-1", assistant("m1", "Hello"));
     buffer.push("run-1", assistant("m1", "Hello world"));
+    vi.advanceTimersByTime(300);
     expect(live).toEqual([]);
 
     buffer.push("run-1", assistant("m1", "Hello world\n\nSecond"));
@@ -143,6 +144,36 @@ describe("ParagraphBuffer and messages", () => {
       "Three\n\n",
       "\n\n",
     ]);
+  });
+
+  it("looks for a paragraph break only in the text that is new", () => {
+    const { buffer, live } = recording();
+    const exec = RegExp.prototype.exec;
+    let searched = 0;
+    const spy = vi.spyOn(RegExp.prototype, "exec").mockImplementation(function (
+      this: RegExp,
+      text: string,
+    ) {
+      const from = this.lastIndex;
+      const found = exec.call(this, text);
+      searched += (found === null ? text.length : this.lastIndex) - from;
+      return found;
+    });
+    const pushes = 200;
+    let text = "One.\n\n";
+    try {
+      for (let push = 1; push <= pushes; push += 1) {
+        text += "A long paragraph. ";
+        buffer.push("run-1", assistant("m1", text));
+      }
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(live).toHaveLength(1);
+    expect(searched).toBeGreaterThanOrEqual(text.length);
+    // A break can begin in the last few characters of the text before.
+    expect(searched).toBeLessThan(text.length + pushes * 4);
   });
 
   it("shows nothing of a message in turn mode before it ends or the turn does", () => {

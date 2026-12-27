@@ -79,6 +79,37 @@ describe("a reply that is still being written", () => {
     return seen;
   }
 
+  it("reaches its readers between two saved copies", async () => {
+    const { rig, reply, thread, saved, until } = await begin();
+    reply.write(FIRST);
+    await until(() => saved() === FIRST);
+    const reader = follow(rig, thread);
+
+    reply.write(BOTH);
+    await until(() => reader.text === BOTH);
+
+    expect(saved()).toBe(FIRST);
+    expect(reader.ended).toBe(false);
+  });
+
+  it("goes on in the same stream after a message was sent into its turn", async () => {
+    const { rig, reply, thread, saved, until } = await begin();
+    reply.write(FIRST);
+    await until(() => saved() === FIRST);
+    const reader = follow(rig, thread);
+
+    await rig.threads.send({
+      threadId: thread.id,
+      text: "Mind the header",
+      attachments: [],
+      delivery: "steer",
+    });
+    reply.write(BOTH);
+
+    await until(() => follow(rig, thread).text === BOTH);
+    expect(reader).toEqual({ text: BOTH, ended: false });
+  });
+
   it("is told to a fork up to what it says when the fork's session has opened", async () => {
     const made = await begin(async (rig) => {
       made.reply.write(BOTH);
@@ -98,20 +129,22 @@ describe("a reply that is still being written", () => {
     const { rig, reply, thread, saved, until, settleWrites, start, say, sent } = await begin();
     reply.write(FIRST);
     await until(() => saved() === FIRST);
+    reply.write(BOTH);
+    await until(() => follow(rig, thread).text === BOTH);
     // From here on the reply shows nothing more before its end.
     rig.projects.updatePreferences({ patch: { streaming: "turn" } });
-    reply.write(BOTH);
+    reply.write(`${BOTH}It stops at the end.\n\n`);
     await settleWrites("written");
     const reader = follow(rig, thread);
 
     const unrelated = await start("qwen", "What is a port?");
     await say((await rig.threads.fork({ threadId: unrelated.id })).id, "Which one?");
-    expect([reader.text, saved()]).toEqual([FIRST, FIRST]);
+    expect([reader.text, saved()]).toEqual([BOTH, FIRST]);
 
     await say((await rig.threads.fork({ threadId: thread.id })).id, "Which lines?");
-    expect(sent.at(-1)!.text).toContain("reads one file at a time");
-    expect(sent.at(-1)!.text).not.toContain("It skips blank lines.");
-    expect([reader.text, saved()]).toEqual([FIRST, FIRST]);
+    expect(sent.at(-1)!.text).toContain("It skips blank lines.");
+    expect(sent.at(-1)!.text).not.toContain("It stops at the end.");
+    expect([reader.text, saved()]).toEqual([BOTH, BOTH]);
   });
 
   it("is not saved again for a fork that has the conversation from its CLI", async () => {
