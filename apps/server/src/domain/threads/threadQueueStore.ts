@@ -128,6 +128,17 @@ export class ThreadQueueStore {
     });
   }
 
+  /** Saves the words a run is sent with, when they changed while it waited. */
+  recordInput(threadId: string, runId: string, input: TurnInput): void {
+    this.unitOfWork.run((tx) => {
+      const run = tx.getRun(runId);
+      if (run === null || run.input.text === input.text) return;
+      const updated: Run = { ...run, input };
+      tx.putRun(updated);
+      emitThreadEvent(tx, threadId, { type: "run.upserted", run: updated });
+    });
+  }
+
   recordCheckpoint(threadId: string, runId: string, refName: string): void {
     this.unitOfWork.run((tx) => {
       const run = tx.getRun(runId);

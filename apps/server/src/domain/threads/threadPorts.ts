@@ -33,6 +33,8 @@ export interface TeamTurnOptions {
    * turn may answer only one narrow question.
    */
   withoutOwnerMessages?: boolean;
+  /** Gives the words of the prompt once more as it is sent, since the turn may have had to wait. */
+  textAtStart?: () => string;
 }
 
 /** One thread holding a live provider session, as the Maintenance panel lists it. */

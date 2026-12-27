@@ -6,11 +6,16 @@ import {
   type OwnerMessageTarget,
   type TeamMessage,
   type Thread,
+  type TurnInput,
   type UnreadOwnerMessages,
 } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
-import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
+import type {
+  TeamTurnOptions,
+  TeamTurnOutcome,
+  ThreadServicePort,
+} from "@/domain/threads/threadPorts.js";
 import { isActiveThreadStatus } from "@/domain/threads/threadRecovery.js";
 import type { Logger } from "@/lib/logger.js";
 
@@ -28,8 +33,10 @@ export interface OwnerMessagesDeps {
 interface OpenTurn {
   /** It answers one narrow question, so it is told nothing. */
   isSide: boolean;
-  /** Ids of the messages its agent was given, in the prompt or since. */
-  told: string[];
+  /** Ids of the messages in its prompt. */
+  quoted: readonly string[];
+  /** Ids of all the messages its agent was given, in the prompt or since. */
+  told: Set<string>;
   hasFailed: boolean;
 }
 
@@ -66,23 +73,46 @@ export class OwnerMessages {
       const thread = this.deps.store.getThread(threadId);
       if (thread === null) return threads.runTeamTurn(threadId, input, options);
       const isSide = options?.withoutOwnerMessages === true;
-      const unread = isSide ? null : this.unreadBy(thread);
-      const turn: OpenTurn = { isSide, told: [...(unread?.quoted ?? [])], hasFailed: false };
+      const turn: OpenTurn = { isSide, quoted: [], told: new Set(), hasFailed: false };
       this.turns.set(threadId, [...(this.turns.get(threadId) ?? []), turn]);
-      this.setGiven(thread, turn.told, true);
       let isHeard = false;
       try {
-        const text = unread === null ? input.text : withOwnerMessages(input.text, unread);
-        const outcome = await threads.runTeamTurn(threadId, { ...input, text }, options);
+        const outcome = await (isSide
+          ? threads.runTeamTurn(threadId, input, options)
+          : this.runTold(threads, thread, turn, input, options));
         isHeard = outcome.status === "completed";
         return outcome;
       } finally {
         this.close(threadId, turn);
         turn.hasFailed = !isHeard;
         // Whether a turn that broke off had read it is not known, and twice is better than never.
-        if (!isHeard) this.setGiven(thread, turn.told, false);
+        if (!isHeard) this.setGiven(thread, [...turn.told], false);
       }
     });
+  }
+
+  private runTold(
+    threads: ThreadServicePort,
+    thread: Thread,
+    turn: OpenTurn,
+    input: TurnInput,
+    options: TeamTurnOptions | undefined,
+  ): Promise<TeamTurnOutcome> {
+    const tellAll = (): string => {
+      const unread = this.unreadBy(thread, turn.quoted);
+      if (unread === null) return input.text;
+      this.setGiven(
+        thread,
+        unread.quoted.filter((id) => !turn.quoted.includes(id)),
+        true,
+      );
+      turn.quoted = unread.quoted;
+      for (const id of unread.quoted) turn.told.add(id);
+      return withOwnerMessages(input.text, unread);
+    };
+    // It may wait for another turn of its thread, during which its agent cannot be told anything.
+    const waiting = { ...options, textAtStart: tellAll };
+    return threads.runTeamTurn(thread.id, { ...input, text: tellAll() }, waiting);
   }
 
   private close(threadId: string, turn: OpenTurn): void {
@@ -108,7 +138,7 @@ export class OwnerMessages {
       const input = { text: ownerInterjection(unread), attachments: [] };
       if (!(await threads.steerTeamTurn(thread.id, input))) return;
       if (turn?.hasFailed === true) return;
-      turn?.told.push(...unread.quoted);
+      for (const id of unread.quoted) turn?.told.add(id);
       this.setGiven(thread, unread.quoted, true);
     };
     const mine = (this.interjections.get(thread.id) ?? Promise.resolve())
@@ -125,10 +155,15 @@ export class OwnerMessages {
     this.interjections.set(thread.id, mine);
   }
 
-  private unreadBy(thread: Thread): UnreadOwnerMessages | null {
+  /** What the thread has not been given; the messages in `quoted` count as not given either. */
+  private unreadBy(thread: Thread, quoted: readonly string[] = []): UnreadOwnerMessages | null {
     if (thread.team === null) return null;
     const { runId, taskId } = thread.team;
-    const messages = this.deps.store.listTeamMessages(runId, { limit: MESSAGES_SEARCHED });
+    const messages = this.deps.store
+      .listTeamMessages(runId, { limit: MESSAGES_SEARCHED })
+      .map((message) =>
+        quoted.includes(message.id) ? withoutReader(message, thread.id) : message,
+      );
     if (!messages.some(isOwnerInstruction)) return null;
     return unreadOwnerMessages(messages, { threadId: thread.id, taskId }, (id) => this.target(id));
   }
@@ -141,8 +176,14 @@ export class OwnerMessages {
   private setGiven(thread: Thread, messageIds: readonly string[], isGiven: boolean): void {
     if (thread.team === null || messageIds.length === 0) return;
     this.deps.persistence.updateMessages(thread.team.runId, messageIds, (message): TeamMessage => {
-      const others = (message.deliveredTo ?? []).filter((id) => id !== thread.id);
-      return { ...message, deliveredTo: isGiven ? [...others, thread.id] : others };
+      const others = withoutReader(message, thread.id);
+      if (!isGiven) return others;
+      return { ...others, deliveredTo: [...(others.deliveredTo ?? []), thread.id] };
     });
   }
+}
+
+function withoutReader(message: TeamMessage, threadId: string): TeamMessage {
+  const others = (message.deliveredTo ?? []).filter((id) => id !== threadId);
+  return { ...message, deliveredTo: others };
 }
