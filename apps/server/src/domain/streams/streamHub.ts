@@ -65,6 +65,20 @@ export class StreamHub {
     return opening.live ? () => this.remove(stream, subscription) : noop;
   }
 
+  /** Sends a snapshot to everybody on a stream, for a change to it that no stored event tells of. */
+  refresh(stream: StreamKey): void {
+    const subscribers = this.subscriptions.get(stream);
+    if (subscribers === undefined) return;
+    const { frames, seq, live } = this.openSafely(stream, null);
+    if (!live) return;
+    this.whileDelivering(() => {
+      for (const subscription of [...subscribers]) {
+        subscription.lastSeq = seq;
+        if (!deliverAll(subscription, frames)) this.remove(stream, subscription);
+      }
+    });
+  }
+
   /** Call after the transaction that wrote `events` has committed. */
   publish(events: StoredEvent[]): void {
     if (events.length === 0) return;

@@ -1,6 +1,6 @@
 import type { Run, TurnInput, TurnItem } from "@chorus/core";
 
-import type { ThreadSendOptions } from "./threadPorts.js";
+import type { MessageOrigin } from "./threadPorts.js";
 
 export type UserMessage = Extract<TurnItem, { type: "user_message" }>;
 
@@ -16,7 +16,7 @@ export function firstMessageOf(runId: string, input: TurnInput): UserMessage {
 export function userMessage(
   id: string,
   { text, attachments }: TurnInput,
-  from?: ThreadSendOptions,
+  from?: MessageOrigin,
 ): UserMessage {
   return {
     id,
@@ -24,13 +24,16 @@ export function userMessage(
     status: "completed",
     text,
     attachments,
-    ...ownerMark(from),
+    ...originMarks(from),
   };
 }
 
-/** Left out of a message that the owner did not write. */
-export function ownerMark(from: ThreadSendOptions | undefined): { fromOwner?: true } {
-  return from?.fromOwner === true ? { fromOwner: true } : {};
+/** Each is left out where it does not apply, as for a message that the owner did not write. */
+export function originMarks(from: MessageOrigin | undefined): MessageOrigin {
+  return {
+    ...(from?.fromOwner === true ? { fromOwner: true } : {}),
+    ...(from?.clientMessageId === undefined ? {} : { clientMessageId: from.clientMessageId }),
+  };
 }
 
 /** Whether an item only repeats what the run was asked, as Codex does too. */

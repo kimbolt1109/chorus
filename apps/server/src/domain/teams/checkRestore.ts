@@ -56,7 +56,9 @@ async function putBack(git: WorkspaceGit, { cwd, scope, onReplaced }: CheckScope
   const changed = await pathsChangedSince(git, cwd, before);
   if (changed.length > 0) {
     const name = `${scope}/replaced-${randomUUID().slice(0, 8)}`;
-    const copy = await git.createCheckpoint(cwd, name, "changed while the check ran");
+    const copy = await git.createCheckpoint(cwd, name, "changed while the check ran", {
+      beforeRestoring: before,
+    });
     onReplaced(replacedNote(changed, copy));
   }
   await git.restoreCheckpoint(cwd, before);

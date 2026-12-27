@@ -22,6 +22,7 @@ import {
   writeBackend,
   writeBackendSelection,
 } from "./sqliteBackends.js";
+import { writing } from "./refusedWrites.js";
 import { SqliteEventFeed } from "./sqliteEventFeed.js";
 import {
   iterateExternalUsage,
@@ -223,10 +224,10 @@ class SqliteStore extends SqliteUsageReader implements Store {
     if (this.db.isTransaction) {
       throw new AppError("internal", "Store transactions cannot be nested");
     }
-    this.db.exec("BEGIN IMMEDIATE");
+    writing(() => this.db.exec("BEGIN IMMEDIATE"));
     try {
       const result = work();
-      this.db.exec("COMMIT");
+      writing(() => this.db.exec("COMMIT"));
       return result;
     } catch (error) {
       if (this.db.isTransaction) this.db.exec("ROLLBACK");

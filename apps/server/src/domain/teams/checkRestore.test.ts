@@ -17,7 +17,7 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
     }),
     diff: vi.fn(async () => ({ files: changed.map((path) => ({ path })) })),
     restoreCheckpoint: vi.fn(async () => void steps.push("restore")),
-    deleteCheckpoints: vi.fn(async () => 1),
+    deleteCheckpoints: vi.fn(async () => []),
     isAncestor: vi.fn(async () => headAtCheck),
   } as unknown as WorkspaceGit;
   const logger = { warn: vi.fn() } as unknown as Logger;
@@ -39,6 +39,8 @@ function setUp(changed: string[], copyFails = false, headAtCheck = true) {
 }
 
 describe("running a check and putting the files back", () => {
+  afterEach(removeTempDirs);
+
   it("keeps no copy when the check changed nothing", async () => {
     const { run, steps, notes } = setUp([]);
 
@@ -55,6 +57,30 @@ describe("running a check and putting the files back", () => {
     expect(notes[0]).toContain("a.log, b.log");
     expect(notes[0]).toContain("commit 0123456789ab");
   });
+
+  it("copies files that are ignored by now too, before it puts them back", async () => {
+    const repo = createRepo();
+    repo.write("settings.local", "before the check\n");
+    const git = createWorkspaceForTests();
+    const notes: string[] = [];
+    await runAndRestore(git, {
+      cwd: repo.dir,
+      scope: "team/run/task",
+      work: async () => {
+        repo.write("notes.txt", "written while the check ran\n");
+        repo.write("settings.local", "edited while the check ran\n");
+        repo.write(".gitignore", "notes.txt\nsettings.local\n");
+      },
+      onReplaced: (note) => void notes.push(note),
+      logger: { warn: vi.fn() } as unknown as Logger,
+    });
+
+    expect(repo.exists("notes.txt")).toBe(false);
+    const copy = /commit (\w+)/.exec(notes[0] ?? "")?.[1] ?? "";
+    expect(repo.git("show", `${copy}:notes.txt`)).toBe("written while the check ran");
+    expect(repo.read("settings.local")).toBe("before the check\n");
+    expect(repo.git("show", `${copy}:settings.local`)).toBe("edited while the check ran");
+  }, 60_000);
 
   it("removes nothing when the copy cannot be made", async () => {
     const { run, steps, logger } = setUp(["a.log"], true);

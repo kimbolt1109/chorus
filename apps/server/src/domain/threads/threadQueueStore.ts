@@ -3,9 +3,9 @@ import type { Run, Thread, TurnInput } from "@chorus/core";
 import type { Store } from "@/domain/persistence/store.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
-import type { ThreadSendOptions } from "./threadPorts.js";
+import type { MessageOrigin } from "./threadPorts.js";
 import { emitThreadEvent, emitThreadUpsert, listAllRunsAscending } from "./threadRecovery.js";
-import { ownerMark } from "./userMessages.js";
+import { originMarks } from "./userMessages.js";
 
 /** Persists run queue, starting/running transitions, checkpoints, and queued-run cancellations. */
 export class ThreadQueueStore {
@@ -16,12 +16,7 @@ export class ThreadQueueStore {
     private readonly newId: () => string,
   ) {}
 
-  enqueueRun(
-    thread: Thread,
-    input: TurnInput,
-    onInserted: (runId: string) => number,
-    from?: ThreadSendOptions,
-  ): Run {
+  enqueueRun(thread: Thread, input: TurnInput, queuedCount: number, from?: MessageOrigin): Run {
     const now = this.clock();
     const runId = this.newId();
     return this.unitOfWork.run((tx) => {
@@ -32,7 +27,7 @@ export class ThreadQueueStore {
         ordinal: tx.lastRunOrdinal(thread.id) + 1,
         status: "queued",
         input,
-        ...ownerMark(from),
+        ...originMarks(from),
         model: latestThread.model,
         mode: latestThread.mode,
         checkpointRef: null,
@@ -42,7 +37,6 @@ export class ThreadQueueStore {
         startedAt: null,
         endedAt: null,
       };
-      const queuedCount = onInserted(runId);
       const updatedThread: Thread = { ...latestThread, queuedCount, updatedAt: now };
       tx.putRun(run);
       tx.putThread(updatedThread);
@@ -78,9 +72,8 @@ export class ThreadQueueStore {
   }
 
   /** A run for a turn the CLI started by itself; no message of ours began it. */
-  createBackgroundRun(thread: Thread): string {
+  createBackgroundRun(thread: Thread, runId: string): void {
     const now = this.clock();
-    const runId = this.newId();
     this.unitOfWork.run((tx) => {
       const latestThread = tx.getThread(thread.id) ?? thread;
       const run: Run = {
@@ -110,7 +103,6 @@ export class ThreadQueueStore {
       emitThreadEvent(tx, thread.id, { type: "run.upserted", run });
       emitThreadUpsert(tx, updated);
     });
-    return runId;
   }
 
   markStarting(threadId: string, runId: string, remainingQueue: number): void {

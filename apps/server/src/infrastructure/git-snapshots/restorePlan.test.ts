@@ -18,6 +18,7 @@ describe("planRestore", () => {
     );
     expect(plan).toEqual({
       write: ["deleted since.txt", "edited since.sh"],
+      lacking: ["deleted since.txt"],
       delete: ["created since.txt"],
       retype: [],
       ignoreRulesDiffer: false,
@@ -54,6 +55,7 @@ describe("planRestore", () => {
   it("returns an empty plan for no changes", () => {
     expect(planRestore("")).toEqual({
       write: [],
+      lacking: [],
       delete: [],
       retype: [],
       ignoreRulesDiffer: false,

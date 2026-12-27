@@ -62,6 +62,37 @@ describe("StreamHub", () => {
     });
   });
 
+  describe("a refresh", () => {
+    it("sends everybody on the stream a new snapshot, and goes on with the events after it", () => {
+      writeThreadHistory();
+      const sinks = [new RecordingSink(), new RecordingSink()];
+      for (const sink of sinks) rig.hub.subscribe(THREAD_STREAM, null, sink);
+      const other = new RecordingSink();
+      rig.hub.subscribe("shell", null, other);
+
+      rig.hub.refresh(THREAD_STREAM);
+      rig.unitOfWork.run((tx) => {
+        tx.appendEvent(THREAD_STREAM, { type: "a" });
+      });
+
+      for (const sink of sinks) {
+        expect(sink.kinds()).toEqual(["snapshot", "sync", "snapshot", "sync", "event"]);
+        expect(sink.eventSeqs()).toEqual([4]);
+      }
+      expect(other.kinds()).toEqual(["snapshot", "sync"]);
+    });
+
+    it("sends nothing when nobody is there or the thread is gone", () => {
+      const sink = new RecordingSink();
+      rig.hub.refresh(THREAD_STREAM);
+      writeThreadHistory();
+      rig.hub.subscribe(THREAD_STREAM, null, sink);
+      rig.unitOfWork.run((tx) => tx.deleteThread("thread-1"));
+      rig.hub.refresh(THREAD_STREAM);
+      expect(sink.kinds()).toEqual(["snapshot", "sync"]);
+    });
+  });
+
   describe("resuming", () => {
     it("sends only the missing events and then a sync", () => {
       writeThreadHistory();

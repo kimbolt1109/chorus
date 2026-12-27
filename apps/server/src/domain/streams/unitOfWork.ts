@@ -2,6 +2,11 @@ import type { StoredEvent, Store, StoreWriter, StreamKey } from "@/domain/persis
 
 import type { StreamHub } from "./streamHub.js";
 
+/** Where writes go that nobody waits for an answer to. */
+export interface StoreWrites {
+  run(write: (tx: StoreWriter) => void): void;
+}
+
 /** Runs a write transaction and publishes the events it appended, but only once it has committed. */
 export class UnitOfWork {
   constructor(

@@ -10,7 +10,7 @@ import {
   type Thread,
 } from "@chorus/core";
 
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 
 import { startsLight } from "./leanSession.js";
 import { emitThreadEvent, emitThreadUpsert } from "./threadRecovery.js";
@@ -133,7 +133,7 @@ function isSameModel(a: ModelSelection, b: ModelSelection): boolean {
 
 /** Puts a refused model or mode back to what the session runs, unless it was changed again. */
 export function putBackRefused(
-  { unitOfWork, clock }: { unitOfWork: UnitOfWork; clock: () => string },
+  { unitOfWork, clock }: { unitOfWork: StoreWrites; clock: () => string },
   threadId: string,
   { change }: Pick<RefusedSetting, "change">,
   runs: SessionSettings,
@@ -160,7 +160,7 @@ export function putBackRefused(
  * to the model that worked last with this provider, if any did since the server started.
  */
 export function settleModel(
-  deps: { unitOfWork: UnitOfWork; clock: () => string },
+  deps: { unitOfWork: StoreWrites; clock: () => string },
   use: ModelInUse,
   { status, failure }: { status: string; failure: Failure | null },
 ): void {
@@ -176,7 +176,7 @@ export function settleModel(
 
 /** Keeps the model and mode a turn really runs with, which may differ from when it was queued. */
 export function recordTurnSettings(
-  unitOfWork: UnitOfWork,
+  unitOfWork: StoreWrites,
   runId: string,
   { model, mode }: SessionSettings,
 ): void {

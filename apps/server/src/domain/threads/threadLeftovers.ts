@@ -47,29 +47,34 @@ export class ThreadLeftovers {
     const runs = listAllRunsAscending(this.deps.store, thread.id);
     // The checkpoint of a turn that is just starting may be in the repository before its run names it.
     const checkpoints = runs.some((run) => run.checkpointRef !== null)
-      ? runs.filter((run) => run.checkpointRef !== null || run.endedAt === null).length
-      : 0;
+      ? runs.filter((run) => run.checkpointRef !== null || run.endedAt === null)
+      : [];
+    const names = checkpoints.map((run) => `${thread.id}/${run.id}`);
     return async () => {
       deleteAttachments?.();
-      await this.deleteCheckpoints(thread, checkpoints);
+      await this.deleteCheckpoints(thread, names);
       const keptWorktree = await this.removeWorktree(thread);
       return keptWorktree === null ? {} : { keptWorktree };
     };
   }
 
-  /** Always looks in the thread's own folder, and in other projects only while some of `count` are left. */
-  private async deleteCheckpoints(thread: Thread, count: number): Promise<void> {
+  /**
+   * Always looks in the thread's own folder, and in other projects only while some of `names` are
+   * left. The copies made before a revert are deleted wherever one of those was.
+   */
+  private async deleteCheckpoints(thread: Thread, names: readonly string[]): Promise<void> {
     const projects = this.deps.store.listProjects();
     const own = projects.filter(({ id }) => id === thread.projectId).map(({ path }) => path);
     if (thread.scratchDir !== null) own.unshift(thread.scratchDir);
     // A thread that was moved left its earlier checkpoints in the project it came from.
     const others = projects.filter(({ id }) => id !== thread.projectId).map(({ path }) => path);
-    let left = count;
+    const left = new Set(names);
     for (const [index, folder] of [...own, ...others].entries()) {
-      if (left <= 0 && index >= own.length) return;
+      if (left.size === 0 && index >= own.length) return;
       try {
         if (!(await this.deps.git.isRepository(folder))) continue;
-        left -= await this.deps.git.deleteCheckpoints(folder, thread.id);
+        const deleted = await this.deps.git.deleteCheckpoints(folder, thread.id);
+        for (const name of deleted) left.delete(name);
       } catch (error) {
         this.deps.logger.warn("could not delete the checkpoints of a deleted thread", {
           threadId: thread.id,

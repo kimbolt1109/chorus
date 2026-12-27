@@ -97,12 +97,10 @@ describe("TimerService", () => {
       await vi.advanceTimersByTimeAsync(1);
 
       expect(threads.send).toHaveBeenCalledTimes(1);
-      expect(threads.send).toHaveBeenCalledWith({
-        threadId: "t-1",
-        text: "continue",
-        attachments: [],
-        delivery: "queue",
-      });
+      expect(threads.send).toHaveBeenCalledWith(
+        { threadId: "t-1", text: "continue", attachments: [], delivery: "queue" },
+        { fromOwner: true },
+      );
       expect(service.list().timers).toEqual([
         {
           ...created,

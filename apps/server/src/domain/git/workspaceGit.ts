@@ -29,6 +29,15 @@ export type PullRequestMergeMethod = "merge" | "squash" | "rebase";
 export type PullRequestList = RpcResult<"git.listPullRequests">;
 export type PullRequestDetailResult = RpcResult<"git.getPullRequest">;
 
+export interface CheckpointOptions {
+  /**
+   * The checkpoint that is about to be restored. The copy then also has the files that the restore
+   * deletes or overwrites although they are ignored by now, which a snapshot leaves out. It fails
+   * when one of them is a repository, which no commit can hold.
+   */
+  beforeRestoring?: string;
+}
+
 export interface WorktreeInfo {
   path: string;
   /** Null for a detached or bare worktree. */
@@ -102,7 +111,12 @@ export interface WorkspaceGit {
     except: readonly string[],
   ): Promise<string[]>;
   /** Commit of snapshot() stored at refs/chorus/checkpoints/<refName>; returns the commit id. */
-  createCheckpoint(cwd: string, refName: string, message: string): Promise<string>;
+  createCheckpoint(
+    cwd: string,
+    refName: string,
+    message: string,
+    options?: CheckpointOptions,
+  ): Promise<string>;
   /**
    * Working tree becomes exactly the checkpoint: changed and deleted files restored, files
    * created since removed; the real index is left alone. Files the checkpoint's own ignore rules
@@ -111,8 +125,8 @@ export interface WorkspaceGit {
    * written into. Files are written back before the leftovers are deleted.
    */
   restoreCheckpoint(cwd: string, refName: string): Promise<void>;
-  /** Deletes the checkpoint called `name` and those below it (`name/...`); returns the count. */
-  deleteCheckpoints(cwd: string, name: string): Promise<number>;
+  /** Deletes the checkpoint called `name` and those below it (`name/...`); returns their names. */
+  deleteCheckpoints(cwd: string, name: string): Promise<string[]>;
   /** Every checkpoint in the repository, whichever project or thread it belongs to. */
   listCheckpoints(cwd: string): Promise<{ name: string; createdAtMs: number }[]>;
   /** Deletes exactly these checkpoints, all of them or, when it throws, none. */

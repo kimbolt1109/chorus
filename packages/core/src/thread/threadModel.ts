@@ -111,6 +111,11 @@ export const ThreadSchema = z.object({
    * a provider that has `lightThreads`, and never for a team's threads, which follow the team's rule.
    */
   light: z.boolean().optional(),
+  /**
+   * Agents at work in the background, as the CLI counts them; they can go on after their turn. A
+   * server that never heard of any, or an older one, leaves this out.
+   */
+  agentsAtWork: z.number().int().nonnegative().optional(),
   /** Messages waiting for the running turn to finish. */
   queuedCount: z.number().int().nonnegative(),
   /** Latest context usage reported by the CLI. */
@@ -140,8 +145,10 @@ export const RunSchema = z.object({
   ordinal: z.number().int().positive(),
   status: RunStatusSchema,
   input: z.object({ text: z.string(), attachments: z.array(AttachmentSchema) }),
-  /** The owner wrote the message in a client. A schedule, a workflow or a team leaves this out. */
+  /** The owner wrote the message, now or for a timer. A schedule, a workflow or a team leaves this out. */
   fromOwner: z.boolean().optional(),
+  /** The id the sender gave the message, by which a client finds out whether it arrived. */
+  clientMessageId: z.string().optional(),
   model: ModelSelectionSchema,
   mode: PermissionModeSchema,
   /** Hidden git ref of the workspace before the run; null when the project is not a git repo. */

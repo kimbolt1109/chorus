@@ -11,12 +11,13 @@ import {
   type RpcParams,
   type RpcResult,
   type Thread,
+  type ThreadItem,
   type TurnInput,
 } from "@chorus/core";
 
 import type { AttachmentUsesPort } from "@/domain/attachments/attachmentUses.js";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
-import type { Store } from "@/domain/persistence/store.js";
+import type { Store, StreamKey } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
@@ -26,10 +27,11 @@ import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { EarlyRest } from "./earlyRest.js";
+import { FolderRestores } from "./folderRestores.js";
 import { ThreadGitActions } from "./threadGitActions.js";
 import { ThreadLeftovers } from "./threadLeftovers.js";
 import { ThreadLifecycleSweep } from "./threadLifecycleSweep.js";
-import { recordFileRestore } from "./fileRestore.js";
+import { requireIdle } from "./idleGuard.js";
 import { forkOf } from "./threadFork.js";
 import type {
   ActiveThreadSession,
@@ -43,13 +45,11 @@ import {
   emitShellEvent,
   emitThreadEvent,
   emitThreadUpsert,
-  isActiveThreadStatus,
   recoverThreadsOnStartup,
 } from "./threadRecovery.js";
 import { ThreadSessionManager } from "./threadSessionManager.js";
 import { ThreadWorkspace, worktreePathKey } from "./threadWorkspace.js";
-
-const CHECKPOINT_PREFIX = "refs/chorus/checkpoints/";
+import { revertWorkspace } from "./workspaceRevert.js";
 
 export interface ThreadServiceDeps {
   store: Store;
@@ -69,6 +69,8 @@ export interface ThreadServiceDeps {
   attachments?: Pick<AttachmentUsesPort, "beforeDelete">;
   /** Whether the PC has too little free memory; omitted means sessions only rest when it is time. */
   isMemoryShort?: () => boolean;
+  /** Sends whoever has a stream open what is there now, `unsavedNotice` included. */
+  refreshStream?: (stream: StreamKey) => void;
   clock?: () => string;
   newId?: () => string;
   logger?: Logger;
@@ -85,6 +87,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly scratchDir: string;
   private readonly clock: () => string;
   private readonly newId: () => string;
+  private readonly restores: FolderRestores;
   private readonly sessions: ThreadSessionManager;
   private readonly gitActions: ThreadGitActions;
   private readonly workspace: ThreadWorkspace;
@@ -92,6 +95,7 @@ export class ThreadService implements ThreadServicePort {
   private readonly earlyRest: EarlyRest;
   private readonly onThreadClosed?: (threadId: string) => void;
   private readonly leftovers: ThreadLeftovers;
+  private readonly logger: Logger;
 
   constructor(deps: ThreadServiceDeps) {
     this.store = deps.store;
@@ -105,8 +109,10 @@ export class ThreadService implements ThreadServicePort {
     this.clock = deps.clock ?? (() => new Date().toISOString());
     this.newId = deps.newId ?? (() => crypto.randomUUID());
     const logger = deps.logger ?? getLogger("threads.service");
+    this.logger = logger;
     this.leftovers = new ThreadLeftovers({ ...deps, logger });
 
+    this.restores = new FolderRestores(deps.git);
     this.sessions = new ThreadSessionManager({
       store: deps.store,
       unitOfWork: deps.unitOfWork,
@@ -114,9 +120,11 @@ export class ThreadService implements ThreadServicePort {
       providers: deps.providers,
       projects: deps.projects,
       git: deps.git,
+      restores: this.restores,
       clock: this.clock,
       newId: this.newId,
       logger,
+      refreshStream: deps.refreshStream ?? (() => undefined),
       ...(deps.providerSessions === undefined ? {} : { providerSessions: deps.providerSessions }),
     });
     this.gitActions = new ThreadGitActions({
@@ -129,7 +137,7 @@ export class ThreadService implements ThreadServicePort {
       unitOfWork: deps.unitOfWork,
       git: deps.git,
       worktreesDir: deps.worktreesDir,
-      isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
+      work: this.sessions,
       closeSession: (threadId) => this.sessions.closeSession(threadId),
       ...(deps.onThreadSettled === undefined ? {} : { onThreadClosed: deps.onThreadSettled }),
       clock: this.clock,
@@ -148,6 +156,7 @@ export class ThreadService implements ThreadServicePort {
       preferences: () => deps.projects.getPreferences(),
       isSessionBusy: (threadId) => this.sessions.isBusy(threadId),
       closeSession: (threadId) => this.sessions.closeSession(threadId),
+      closePutAwaySessions: (nowMs) => this.sessions.closePutAwaySessions(nowMs),
       restIdleSessions: (nowMs, idleMs) => this.sessions.restIdleSessions(nowMs, idleMs),
       restForMemory: () => this.restQuietSessions(() => !isMemoryShort(), "free memory is low"),
       ...(deps.onThreadSettled === undefined ? {} : { onThreadSettled: deps.onThreadSettled }),
@@ -242,6 +251,11 @@ export class ThreadService implements ThreadServicePort {
     options?: ThreadSendOptions,
   ): Promise<RpcResult<"threads.send">> {
     const thread = this.requireThread(params.threadId);
+    const { clientMessageId } = params;
+    if (clientMessageId !== undefined) {
+      const repeated = this.sessions.repeatOf(thread.id, clientMessageId);
+      if (repeated !== null) return repeated;
+    }
     if (thread.archived) {
       throw new ConflictError("Cannot send messages to an archived thread");
     }
@@ -258,7 +272,7 @@ export class ThreadService implements ThreadServicePort {
       this.store.getThread(thread.id) ?? thread,
       { text: params.text, attachments: params.attachments },
       params.delivery,
-      options,
+      { ...options, ...(clientMessageId === undefined ? {} : { clientMessageId }) },
     );
   }
 
@@ -292,9 +306,7 @@ export class ThreadService implements ThreadServicePort {
       if (this.providers.getEntry(nextProfileId) === null) {
         throw new NotFoundError("Provider profile", nextProfileId);
       }
-      if (isActiveThreadStatus(existing.status) || this.sessions.isBusy(existing.id)) {
-        throw new ConflictError("Cannot switch provider profile while a turn is active");
-      }
+      requireIdle(existing, this.sessions, "changing its account");
     }
 
     const snooze = snoozePatch(patch);
@@ -351,7 +363,7 @@ export class ThreadService implements ThreadServicePort {
 
     if (archiving) {
       this.onThreadClosed?.(updated.id);
-      if (!this.sessions.isBusy(updated.id)) {
+      if (!this.sessions.isBusy(updated.id) || this.sessions.waitsForOwnerOnly(updated.id)) {
         await this.sessions.closeSession(updated.id);
       }
     }
@@ -407,28 +419,19 @@ export class ThreadService implements ThreadServicePort {
 
   async revert(params: RpcParams<"threads.revert">): Promise<{ ok: true }> {
     const thread = this.requireThread(params.threadId);
-    if (isActiveThreadStatus(thread.status) || this.sessions.isBusy(thread.id)) {
-      throw new ConflictError("Cannot revert workspace while the thread is active");
-    }
-
-    const run = this.store.getRun(params.runId);
-    if (run === null || run.threadId !== thread.id) {
-      throw new NotFoundError("Run", params.runId);
-    }
-    if (run.checkpointRef === null) {
-      throw new ConflictError(`Run "${params.runId}" has no git checkpoint to revert to`);
-    }
-
-    const cwd = this.projects.resolveCwd(thread.projectId, thread.id);
-    const refName = run.checkpointRef.startsWith(CHECKPOINT_PREFIX)
-      ? run.checkpointRef.slice(CHECKPOINT_PREFIX.length)
-      : run.checkpointRef;
-    const last = this.store.listRuns(thread.id, { limit: 1 })[0] ?? run;
-    await this.git.restoreCheckpoint(cwd, refName);
-    recordFileRestore(
-      { unitOfWork: this.unitOfWork, clock: this.clock, newId: this.newId },
-      run,
-      last,
+    await revertWorkspace(
+      {
+        store: this.store,
+        unitOfWork: this.unitOfWork,
+        projects: this.projects,
+        git: this.git,
+        restores: this.restores,
+        work: this.sessions,
+        clock: this.clock,
+        newId: this.newId,
+      },
+      thread,
+      params.runId,
     );
     return { ok: true };
   }
@@ -572,6 +575,15 @@ export class ThreadService implements ThreadServicePort {
     return this.sessions.closeSession(threadId);
   }
 
+  /** Ends the sessions of chats that went with their project; the caller does not wait for it. */
+  closeRemovedThreads(threadIds: readonly string[]): void {
+    for (const threadId of threadIds) {
+      this.sessions.deleteThreadRuntime(threadId).catch((error: unknown) => {
+        this.logger.warn("could not end the session of a removed chat", { threadId, error });
+      });
+    }
+  }
+
   restThreadSession(threadId: string): Promise<boolean> {
     return this.sessions.restSession(threadId);
   }
@@ -602,6 +614,11 @@ export class ThreadService implements ThreadServicePort {
     this.sessions.saveRunning();
   }
 
+  /** What the owner has to know about a thread that cannot be saved for now. */
+  unsavedNotice(threadId: string): ThreadItem | null {
+    return this.sessions.unsavedNotice(threadId);
+  }
+
   shutdown(): Promise<void> {
     this.lifecycle.stopTimers();
     return this.sessions.shutdown();
@@ -627,9 +644,7 @@ export class ThreadService implements ThreadServicePort {
       );
     }
     const scratchDir = requireScratchDir(thread);
-    if (isActiveThreadStatus(thread.status) || this.sessions.isBusy(thread.id)) {
-      throw new ConflictError("Stop the running turn before turning this thread into a project");
-    }
+    requireIdle(thread, this.sessions, "turning this thread into a project");
 
     mkdirSync(scratchDir, { recursive: true });
     if (params.initGit !== false && !(await this.git.isRepository(scratchDir))) {

@@ -180,6 +180,22 @@ describe("approvals of Claude's background agents", () => {
     expect(await rig.threads.restThreadSession(threadId)).toBe(true);
   });
 
+  it("shows a workflow as an agent at work, though no item of the thread is running", async () => {
+    const { rig, cli, threadId, status, runs, ...act } = await setUp();
+    cli.endAgent(TASK, AGENT, "completed");
+    cli.setBackgroundTasks([{ task_id: "flow-1", task_type: "local_workflow" }]);
+    await act.endMainTurn();
+    await rig.waitFor(() => rig.store.getThread(threadId)?.agentsAtWork === 1);
+
+    expect(status()).toBe("idle");
+    const items = rig.store.listItems(runs().map((run) => run.id));
+    expect(items.filter((entry) => entry.item.status === "running")).toEqual([]);
+    await rig.threads.interrupt({ threadId });
+    expect(cli.controls("interrupt")).toHaveLength(1);
+    cli.setBackgroundTasks([]);
+    await rig.waitFor(() => rig.store.getThread(threadId)?.agentsAtWork === 0);
+  });
+
   it("clears the approval when the CLI takes it back as the main turn is stopped", async () => {
     const { rig, cli, threadId, status, runs, request, ...act } = await setUp();
     await act.ask();

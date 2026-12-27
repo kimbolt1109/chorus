@@ -1,7 +1,7 @@
 import type { Run, Thread, TurnInput } from "@chorus/core";
 
 import type { Store } from "@/domain/persistence/store.js";
-import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
+import type { StoreWrites } from "@/domain/streams/unitOfWork.js";
 import { quotedLength } from "@/lib/commandLine.js";
 import { oneLine } from "@/lib/oneLine.js";
 
@@ -13,15 +13,19 @@ const QUOTE_LIMIT = 80;
 /** A command of the CLI, such as /compact, only works at the very start of a message. */
 const CLI_COMMAND = /^\/[a-z][\w:-]*(\s|$)/i;
 
-/** Says in the thread that its files were put back to where `run` began, and owes the provider a note. */
+/**
+ * Says in the thread that its files were put back to where `run` began and that `copy` is the commit
+ * with the files as they were, and owes the provider a note.
+ */
 export function recordFileRestore(
   {
     unitOfWork,
     clock,
     newId,
-  }: { unitOfWork: UnitOfWork; clock: () => string; newId: () => string },
+  }: { unitOfWork: StoreWrites; clock: () => string; newId: () => string },
   run: Run,
   last: Run,
+  copy: string,
 ): void {
   unitOfWork.run((tx) => {
     const thread = tx.getThread(run.threadId);
@@ -38,7 +42,8 @@ export function recordFileRestore(
     tx.putThread(updated);
     emitThreadUpsert(tx, updated);
   });
-  persistFlushedItem(unitOfWork, run.threadId, last.id, fileRestoreNotice(newId(), run.ordinal));
+  const notice = fileRestoreNotice(newId(), run.ordinal, copy);
+  persistFlushedItem(unitOfWork, run.threadId, last.id, notice);
 }
 
 function noteFor({ ordinal, input }: Run): string {
@@ -67,7 +72,7 @@ export function owedNote(
   return quotedLength(lead + text) > textLimit ? NOTHING_OWED : { note, lead };
 }
 
-export function markNoteTold(unitOfWork: UnitOfWork, threadId: string, note: string): void {
+export function markNoteTold(unitOfWork: StoreWrites, threadId: string, note: string): void {
   unitOfWork.run((tx) => {
     const thread = tx.getThread(threadId);
     if (thread === null || thread.pendingNote !== note) return;

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { aRun } from "@tests/support/entities.js";
 
-import { firstMessageOf, repeatsInput, userMessage } from "./userMessages.js";
+import { firstMessageOf, originMarks, repeatsInput, userMessage } from "./userMessages.js";
 
 const INPUT: TurnInput = {
   text: "look at this",
@@ -20,6 +20,13 @@ describe("messages of the owner that are kept as items", () => {
       status: "completed",
       ...INPUT,
     });
+  });
+
+  it("keep who wrote them and the id their client gave them, where there is one", () => {
+    const from = { fromOwner: true, clientMessageId: "m-1" };
+    expect(userMessage("steer-1", INPUT, from)).toMatchObject(from);
+    expect(originMarks({ fromOwner: false })).toEqual({});
+    expect(originMarks(undefined)).toEqual({});
   });
 
   it("tell a turn's own input from what was said during the turn", () => {

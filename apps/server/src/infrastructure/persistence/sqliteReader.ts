@@ -53,7 +53,14 @@ const FINISHED_TEAM_STATUS_LIST = FINISHED_TEAM_STATUSES.map((status) => `'${sta
 /** Run statuses that are still working; a run stops being active once it is terminal. */
 const FINISHED_RUN_STATUS_LIST = "'completed', 'failed', 'cancelled'";
 
+/** A message joins the run at work, so a repeat of it finds that among the newest. */
+const RUNS_SEARCHED_FOR_JOINED = 5;
+
 type Param = string | number;
+
+/** SQLite fails on a row that is not JSON, and one such row must not hide the others. */
+const storedTime = (field: "startedAt" | "endedAt"): string =>
+  `CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.${field}') END`;
 
 /**
  * The projections. A read of one row throws when the row cannot be decoded; a list hands such a
@@ -117,6 +124,21 @@ export class SqliteReader {
     return this.findOne(RunSchema, "runs", id, "SELECT id, payload_json FROM runs WHERE id = ?", [
       id,
     ]);
+  }
+
+  findRunOfMessage(threadId: string, clientMessageId: string): string | null {
+    // Inside a text the quotes are escaped, so only a real key and its value match.
+    const mark = `"clientMessageId":${JSON.stringify(clientMessageId)}`;
+    const row = this.statements.one(
+      `SELECT id FROM runs WHERE thread_id = ? AND instr(payload_json, ?) > 0
+         AND NOT (${storedTime("startedAt")} IS NULL AND ${storedTime("endedAt")} IS NOT NULL)
+       UNION ALL
+       SELECT run_id AS id FROM items WHERE instr(payload_json, ?) > 0 AND run_id IN
+         (SELECT id FROM runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT ?)
+       LIMIT 1`,
+      [threadId, mark, mark, threadId, RUNS_SEARCHED_FOR_JOINED],
+    );
+    return row === undefined ? null : readString(row, "id");
   }
 
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[] {

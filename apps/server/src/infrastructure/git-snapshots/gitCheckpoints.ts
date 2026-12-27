@@ -1,7 +1,9 @@
+import type { CheckpointOptions } from "@/domain/git/workspaceGit.js";
 import { headCommit } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { checkpointRef, CHECKPOINT_REF_PREFIX } from "./gitRefs.js";
+import { withFilesAtStake } from "./gitRestore.js";
 import { snapshotTree } from "./gitSnapshots.js";
 
 const CHECKPOINT_IDENTITY = {
@@ -16,9 +18,14 @@ export async function createCheckpoint(
   cwd: string,
   refName: string,
   message: string,
+  { beforeRestoring }: CheckpointOptions = {},
 ): Promise<string> {
   const ref = await checkpointRef(git, cwd, refName);
-  const tree = await snapshotTree(git, cwd);
+  const found = await snapshotTree(git, cwd);
+  const tree =
+    beforeRestoring === undefined
+      ? found
+      : await withFilesAtStake(git, cwd, found, beforeRestoring);
   const head = await headCommit(git, cwd);
   const parents = head === null ? [] : ["-p", head];
   const commit = await git.run(
@@ -30,12 +37,12 @@ export async function createCheckpoint(
   return id;
 }
 
-/** Deletes the checkpoint called `name` and those below it (`name/...`); returns how many there were. */
+/** Deletes the checkpoint called `name` and those below it (`name/...`); returns their names. */
 export async function deleteCheckpoints(
   git: ToolRunner,
   cwd: string,
   name: string,
-): Promise<number> {
+): Promise<string[]> {
   const ref = `${CHECKPOINT_REF_PREFIX}${name.replace(/\/$/, "")}`;
   // Git is asked for these alone: a repository can hold thousands of other checkpoints.
   const listed = await git.run(["for-each-ref", "--format=%(refname)", ref], { cwd });
@@ -43,7 +50,7 @@ export async function deleteCheckpoints(
     .split("\n")
     .filter((found) => found === ref || found.startsWith(`${ref}/`));
   await deleteRefs(git, cwd, refs);
-  return refs.length;
+  return refs.map((found) => found.slice(CHECKPOINT_REF_PREFIX.length));
 }
 
 export async function listCheckpoints(

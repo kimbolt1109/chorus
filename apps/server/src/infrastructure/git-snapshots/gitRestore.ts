@@ -8,9 +8,10 @@ import { repositoryRoot } from "@/infrastructure/git-core/gitRepository.js";
 import type { ToolRunner } from "@/infrastructure/git-core/gitRunner.js";
 
 import { filesCreatedSince } from "./checkpointIgnore.js";
+import { filesGivingWay } from "./filesGivingWay.js";
 import { checkpointRef } from "./gitRefs.js";
 import { snapshotTree, withTemporaryIndex } from "./gitSnapshots.js";
-import { orderRemovals, planRestore } from "./restorePlan.js";
+import { orderRemovals, planRestore, type RestorePlan } from "./restorePlan.js";
 
 /**
  * Puts the working tree back to the checkpoint. Everything that can fail is checked before the
@@ -22,22 +23,12 @@ export async function restoreCheckpoint(
   cwd: string,
   refName: string,
 ): Promise<void> {
-  const ref = await checkpointRef(git, cwd, refName);
-  const target = await git.run(["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], {
-    cwd,
-    okCodes: "any",
-  });
-  if (target.code !== 0) throw new NotFoundError("Checkpoint", refName);
+  const targetTree = await checkpointTree(git, cwd, refName);
   const root = await repositoryRoot(git, cwd);
-  const targetTree = target.stdout.trim();
   const currentTree = await snapshotTree(git, root);
   if (currentTree === targetTree) return;
 
-  const changes = await git.run(
-    ["diff-tree", "-r", "-z", "--raw", "--no-renames", currentTree, targetTree],
-    { cwd: root },
-  );
-  const plan = planRestore(changes.stdout);
+  const plan = await planBetween(git, root, currentTree, targetTree);
   await withTemporaryIndex(async (env) => {
     await git.run(["read-tree", targetTree], { cwd: root, env });
     const created = plan.ignoreRulesDiffer ? await filesCreatedSince(git, root, env) : plan.delete;
@@ -54,6 +45,63 @@ export async function restoreCheckpoint(
     }
     throwIfAny(await removeFiles(root, afterWrite));
   });
+}
+
+/**
+ * `tree`, a snapshot of the working tree, together with the files it leaves out because they are
+ * ignored by now, but that restoring the checkpoint deletes or overwrites all the same.
+ */
+export async function withFilesAtStake(
+  git: ToolRunner,
+  cwd: string,
+  tree: string,
+  refName: string,
+): Promise<string> {
+  const targetTree = await checkpointTree(git, cwd, refName);
+  const root = await repositoryRoot(git, cwd);
+  const plan = await planBetween(git, root, tree, targetTree);
+  const atStake = new Set(await filesGivingWay(root, plan.lacking));
+  if (plan.ignoreRulesDiffer) {
+    const created = await withTemporaryIndex(async (env) => {
+      await git.run(["read-tree", targetTree], { cwd: root, env });
+      return filesCreatedSince(git, root, env);
+    });
+    for (const path of created) atStake.add(path);
+  }
+  for (const path of plan.delete) atStake.delete(path);
+  if (atStake.size === 0) return tree;
+  return withTemporaryIndex(async (env) => {
+    await git.run(["read-tree", tree], { cwd: root, env });
+    await git.run(["update-index", "--add", "-z", "--stdin"], {
+      cwd: root,
+      env,
+      input: `${[...atStake].join("\0")}\0`,
+    });
+    return (await git.run(["write-tree"], { cwd: root, env })).stdout.trim();
+  });
+}
+
+async function checkpointTree(git: ToolRunner, cwd: string, refName: string): Promise<string> {
+  const ref = await checkpointRef(git, cwd, refName);
+  const found = await git.run(["rev-parse", "--verify", "--quiet", `${ref}^{tree}`], {
+    cwd,
+    okCodes: "any",
+  });
+  if (found.code !== 0) throw new NotFoundError("Checkpoint", refName);
+  return found.stdout.trim();
+}
+
+async function planBetween(
+  git: ToolRunner,
+  root: string,
+  currentTree: string,
+  targetTree: string,
+): Promise<RestorePlan> {
+  const changes = await git.run(
+    ["diff-tree", "-r", "-z", "--raw", "--no-renames", currentTree, targetTree],
+    { cwd: root },
+  );
+  return planRestore(changes.stdout);
 }
 
 interface RemovalFailure {

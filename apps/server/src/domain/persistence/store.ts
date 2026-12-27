@@ -87,6 +87,12 @@ export interface StoreReader {
   listThreads(filter: ThreadFilter): Thread[];
 
   getRun(id: string): Run | null;
+  /**
+   * The run that has the message a client gave this id: it began the run, or it joined one of the
+   * thread's newest runs while that was at work. One that was cancelled before it began is not it:
+   * nobody was given the message.
+   */
+  findRunOfMessage(threadId: string, clientMessageId: string): string | null;
   /** Newest first. */
   listRuns(threadId: string, page: { beforeOrdinal?: number; limit: number }): Run[];
   /** The highest ordinal a run of the thread has, readable or not; 0 when there is no run. */

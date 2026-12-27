@@ -21,6 +21,11 @@ export function awakeThread(thread: Thread, now: string): Thread {
   return { ...thread, lifecycle: "active", snoozedUntil: null, updatedAt: now };
 }
 
+/** The owner is done with it: it takes no more memory than it has to. */
+export function isPutAway(thread: Thread): boolean {
+  return thread.archived || thread.lifecycle === "settled";
+}
+
 export function isIdleThreadStatus(status: ThreadStatus): boolean {
   return status === "idle" || status === "stopped";
 }

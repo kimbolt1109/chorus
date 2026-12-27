@@ -33,7 +33,10 @@ export function statusAfterTurn(
   return hasOpenRequest(store, threadId) ? "waiting" : STATUS_AFTER[ended];
 }
 
-/** Stores a request and shows the thread as waiting. Without a turn it joins the thread's last run. */
+/**
+ * Stores a request and shows the thread as waiting, in the list again if it was put away: whoever
+ * asks waits until the owner answers. Without a turn it joins the thread's last run.
+ */
 export function openRequest(
   ctx: TurnEventContext,
   active: ActiveTurn | null,
@@ -62,12 +65,10 @@ export function openRequest(
       tx.putRun(waitingRun);
       emitThreadEvent(tx, thread.id, { type: "run.upserted", run: waitingRun });
     }
-    if (thread.status !== "waiting") {
-      const waiting: Thread = { ...thread, status: "waiting", updatedAt: now };
-      putThread(tx, needsWake(thread) ? awakeThread(waiting, now) : waiting);
-    } else if (needsWake(thread)) {
-      putThread(tx, awakeThread(thread, now));
-    }
+    const isHidden = thread.archived || needsWake(thread);
+    if (thread.status === "waiting" && !isHidden) return;
+    const waiting: Thread = { ...thread, status: "waiting", archived: false, updatedAt: now };
+    putThread(tx, isHidden ? awakeThread(waiting, now) : waiting);
   });
 }
 
@@ -79,34 +80,45 @@ export function resolveRequest(
 ): void {
   active?.openRequests.delete(requestId);
   const now = ctx.clock();
-  ctx.unitOfWork.run((tx) => {
-    const thread = tx.getThread(ctx.threadId);
-    if (thread === null) return;
-    const existing = tx.getRequest(ctx.threadId, requestId);
-    if (existing !== null) {
-      const resolved: RequestState = {
-        ...existing,
-        status: existing.status === "answered" && outcome === "answered" ? "answered" : outcome,
-        resolvedAt: existing.resolvedAt ?? now,
-      };
-      tx.putRequest(resolved);
-      emitThreadEvent(tx, thread.id, { type: "request.upserted", request: resolved });
-    }
+  ctx.unitOfWork.run((tx) => storeOutcome(ctx, tx, active, { requestId, outcome, now }));
+}
 
-    if (active === null) {
-      stopWaiting(tx, thread, now);
-    } else if (!active.settled && active.openRequests.size === 0) {
-      const run = tx.getRun(active.runId);
-      if (run !== null && run.status === "waiting") {
-        const resumedRun: Run = { ...run, status: "running" };
-        tx.putRun(resumedRun);
-        emitThreadEvent(tx, thread.id, { type: "run.upserted", run: resumedRun });
-      }
-      if (thread.status === "waiting") {
-        putThread(tx, { ...thread, status: "running", updatedAt: now });
-      }
+function storeOutcome(
+  ctx: TurnEventContext,
+  tx: StoreWriter,
+  active: ActiveTurn | null,
+  {
+    requestId,
+    outcome,
+    now,
+  }: { requestId: string; outcome: "answered" | "cancelled" | "expired"; now: string },
+): void {
+  const thread = tx.getThread(ctx.threadId);
+  if (thread === null) return;
+  const existing = tx.getRequest(ctx.threadId, requestId);
+  if (existing !== null) {
+    const resolved: RequestState = {
+      ...existing,
+      status: existing.status === "answered" && outcome === "answered" ? "answered" : outcome,
+      resolvedAt: existing.resolvedAt ?? now,
+    };
+    tx.putRequest(resolved);
+    emitThreadEvent(tx, thread.id, { type: "request.upserted", request: resolved });
+  }
+
+  if (active === null) {
+    stopWaiting(ctx.store, tx, thread, now);
+  } else if (!active.settled && active.openRequests.size === 0) {
+    const run = tx.getRun(active.runId);
+    if (run !== null && run.status === "waiting") {
+      const resumedRun: Run = { ...run, status: "running" };
+      tx.putRun(resumedRun);
+      emitThreadEvent(tx, thread.id, { type: "run.upserted", run: resumedRun });
     }
-  });
+    if (thread.status === "waiting") {
+      putThread(tx, { ...thread, status: "running", updatedAt: now });
+    }
+  }
 }
 
 /** The session that asked these has ended, so nobody can take an answer any more. */
@@ -115,16 +127,19 @@ export function dropRequests(
   active: ActiveTurn | null,
   requestIds: ReadonlySet<string>,
 ): void {
-  for (const id of requestIds) {
-    if (ctx.store.getRequest(ctx.threadId, id)?.status === "open") {
-      resolveRequest(ctx, active, id, "cancelled");
-    }
+  const now = ctx.clock();
+  for (const requestId of requestIds) {
+    active?.openRequests.delete(requestId);
+    ctx.unitOfWork.run((tx) => {
+      if (tx.getRequest(ctx.threadId, requestId)?.status !== "open") return;
+      storeOutcome(ctx, tx, active, { requestId, outcome: "cancelled", now });
+    });
   }
 }
 
 /** With no turn at work a thread waits only for the questions of its background agents. */
-function stopWaiting(tx: StoreWriter, thread: Thread, now: string): void {
-  if (thread.status !== "waiting" || hasOpenRequest(tx, thread.id)) return;
+function stopWaiting(store: StoreReader, tx: StoreWriter, thread: Thread, now: string): void {
+  if (thread.status !== "waiting" || hasOpenRequest(store, thread.id)) return;
   const run = thread.lastRunId === null ? null : tx.getRun(thread.lastRunId);
   if (run === null) return;
   // A run that has not ended is still being prepared: its session does not have the message yet.
@@ -132,6 +147,10 @@ function stopWaiting(tx: StoreWriter, thread: Thread, now: string): void {
   putThread(tx, { ...thread, status, updatedAt: now });
 }
 
+/**
+ * Has to be asked of the store: a transaction throws on a request this build cannot read, and the
+ * store leaves it out. It sees what the transaction has written so far.
+ */
 function hasOpenRequest(store: Pick<StoreReader, "listRequests">, threadId: string): boolean {
   return store.listRequests(threadId, { status: "open" }).length > 0;
 }

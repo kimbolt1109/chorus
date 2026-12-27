@@ -1,3 +1,4 @@
+import type { ThreadItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -95,6 +96,17 @@ describe("readSnapshot", () => {
 
     it("returns null when the thread does not exist", () => {
       expect(readSnapshot(store, "thread:ghost", OPTIONS)).toBeNull();
+    });
+
+    it("ends with a notice that is not stored, when there is one", () => {
+      writeRuns(1);
+      const item = { id: "n", type: "notice", status: "completed", level: "warning", text: "Full" };
+      const unsavedNotice = () => ({ runId: "run-1", item }) as ThreadItem;
+      const data = readSnapshot(store, "thread:thread-1", { ...OPTIONS, unsavedNotice })?.data;
+      expect(data).toMatchObject({
+        items: [{ item: { id: "item-1" } }, { runId: "run-1", item }],
+      });
+      expect(store.listItems(["run-1"])).toHaveLength(1);
     });
 
     it("holds the newest runs in ascending order with their items", () => {

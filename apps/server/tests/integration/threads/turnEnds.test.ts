@@ -1,85 +1,21 @@
-import {
-  ConflictError,
-  type AdapterEvent,
-  type ProviderAdapter,
-  type ProviderCapabilities,
-  type ProviderSession,
-  type TokenUsage,
-  type TurnItem,
+import type {
+  AdapterEvent,
+  ProviderAdapter,
+  ProviderSession,
+  TokenUsage,
+  TurnItem,
 } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WAKE_GRACE_MS } from "@/domain/threads/unattendedTurns.js";
-import { AsyncQueue } from "@/lib/asyncQueue.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
+import { SCRIPTED_CLI_CAPABILITIES, ScriptedCli } from "@tests/support/scriptedCli.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
 const MINUTE = 60_000;
 const realSetTimeout = globalThis.setTimeout;
 const pause = (ms: number): Promise<void> => new Promise((done) => realSetTimeout(done, ms));
-
-const CAPABILITIES: ProviderCapabilities = {
-  permissionModes: ["plan", "ask", "full"],
-  supportsInterrupt: true,
-  supportsResume: true,
-  supportsFork: false,
-  supportsSteer: false,
-  supportsModelSwitch: true,
-  supportsModeSwitch: true,
-  supportsApprovals: true,
-  supportsQuestions: false,
-  supportsSystemPromptAppend: true,
-  supportsMcpInjection: false,
-  supportsImages: false,
-  streamsCommandOutput: true,
-  hasBackgroundWork: true,
-  reportsQuota: false,
-};
-
-/** A CLI the test speaks for: it says only what the test emits. */
-class ScriptedCli {
-  readonly events = new AsyncQueue<AdapterEvent>();
-  readonly sent: string[] = [];
-  interrupts = 0;
-  closes = 0;
-  opens = 0;
-  private busy = false;
-
-  emit(...events: AdapterEvent[]): void {
-    for (const event of events) {
-      if (event.type === "turn.started") this.busy = true;
-      if (event.type === "turn.terminal") this.busy = false;
-      this.events.push(event);
-    }
-  }
-
-  session(): ProviderSession {
-    this.opens += 1;
-    return {
-      capabilities: CAPABILITIES,
-      events: this.events,
-      nativeSessionId: () => "native-1",
-      startTurn: async (input) => {
-        if (this.busy) throw new ConflictError("A turn is already running");
-        this.sent.push(input.text);
-        this.emit({ type: "turn.started" });
-      },
-      steer: async () => undefined,
-      interrupt: async () => {
-        this.interrupts += 1;
-        this.emit({ type: "turn.terminal", status: "interrupted", sessionReusable: true });
-      },
-      respond: async () => undefined,
-      setModel: async () => undefined,
-      setMode: async () => undefined,
-      close: async () => {
-        this.closes += 1;
-        this.events.end();
-      },
-    };
-  }
-}
 
 const message = (id: string, text: string): AdapterEvent => ({
   type: "item.updated",
@@ -122,7 +58,7 @@ describe("every turn ends or is shown", () => {
     removeTempDirs();
   });
 
-  async function setUp() {
+  async function setUp(changes: Partial<ProviderSession> = {}) {
     const cli = new ScriptedCli();
     const rig = createThreadTestRig({
       adapterFactory: (profile, fallback): ProviderAdapter =>
@@ -130,10 +66,10 @@ describe("every turn ends or is shown", () => {
           ? fallback
           : {
               profile,
-              capabilities: () => CAPABILITIES,
+              capabilities: () => SCRIPTED_CLI_CAPABILITIES,
               probe: async () => fallback.probe(),
               readQuota: async () => null,
-              open: async () => cli.session(),
+              open: async () => ({ ...cli.session(), ...changes }),
             },
     });
     rigs.push(rig);
@@ -209,6 +145,51 @@ describe("every turn ends or is shown", () => {
     expect(rig.store.getRun(runId)?.failure?.code).toBe("turn_idle_timeout");
     expect(rig.store.getThread(threadId)?.status).toBe("error");
     expect(cli.closes).toBe(1);
+  });
+
+  it("fails a turn whose start breaks off, and runs the next message", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId } = await soloTurn(rig, cli, projectId);
+    cli.emit(done());
+    await until(() => rig.store.getThread(threadId)?.status === "idle");
+    const send = (text: string) =>
+      rig.threads.send({ threadId, text, attachments: [], delivery: "queue" });
+    vi.spyOn(rig.git, "isRepository").mockImplementationOnce(async () => {
+      vi.spyOn(rig.store, "getThread").mockImplementationOnce(() => {
+        throw new Error("disk I/O error");
+      });
+      return false;
+    });
+
+    const { runId } = await send("two");
+    await until(() => rig.store.getRun(runId)?.status === "failed");
+    expect(rig.store.getThread(threadId)?.status).toBe("error");
+
+    const next = await send("three");
+    await until(() => cli.sent.length === 2);
+    cli.emit(done());
+    await until(() => rig.store.getRun(next.runId)?.status === "completed");
+    expect(cli.sent).toEqual(["go", "three"]);
+  });
+
+  it("goes on to the next message when the stored turn of the one before it is gone", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId } = await soloTurn(rig, cli, projectId);
+    const send = (text: string) =>
+      rig.threads.send({ threadId, text, attachments: [], delivery: "queue" });
+    const lost = await send("two");
+    const next = await send("three");
+    const { getRun } = rig.store;
+    vi.spyOn(rig.store, "getRun").mockImplementation((id) =>
+      id === lost.runId ? null : getRun.call(rig.store, id),
+    );
+
+    cli.emit(done());
+    await until(() => cli.sent.length === 2);
+    cli.emit(done());
+    await until(() => rig.store.getRun(next.runId)?.status === "completed");
+    expect(cli.sent).toEqual(["go", "three"]);
+    expect(rig.store.getThread(threadId)).toMatchObject({ status: "idle", queuedCount: 0 });
   });
 
   it("uses the limit from the preferences", async () => {
@@ -419,5 +400,27 @@ describe("every turn ends or is shown", () => {
 
     expect(result.outcome?.status).toBe("interrupted");
     expect(cli.closes).toBe(1);
+  });
+
+  it("ends a cancelled team turn and its session when the CLI does not answer the interrupt", async () => {
+    const { rig, cli, projectId } = await setUp({
+      interrupt: async () => {
+        throw new Error("The CLI did not answer the interrupt request in time");
+      },
+    });
+    const { result, abort } = await teamTurn(rig, cli, projectId);
+
+    abort.abort();
+    await until(() => result.outcome !== null);
+    await settle();
+
+    expect(result.outcome?.status).toBe("interrupted");
+    expect(cli.closes).toBe(1);
+    expect(rig.logs).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        message: "a cancelled turn did not stop, so its session is closed",
+      }),
+    );
   });
 });

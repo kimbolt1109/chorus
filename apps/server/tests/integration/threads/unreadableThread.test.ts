@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
 
-import type { Run, Thread } from "@chorus/core";
+import type { RequestState, Run, Thread } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { aRun } from "@tests/support/entities.js";
+import { aRequestWithId, aRun } from "@tests/support/entities.js";
 import { createRepo, removeTempDirs } from "@tests/support/gitRepo.js";
+import { SCRIPTED_CLI_CAPABILITIES, ScriptedCli } from "@tests/support/scriptedCli.js";
 
 import { createThreadTestRig, type ThreadTestRig } from "./threadTestRig.js";
 
@@ -84,5 +85,65 @@ describe("changes near a thread this build cannot read", () => {
     await rig.waitFor(() => rig.store.getRun(runId)?.status === "completed");
 
     expect(rig.store.getRun(runId)?.ordinal).toBe(5);
+  });
+
+  describe("with an open request", () => {
+    async function threadWithUnknownRequest(threads: ThreadTestRig, profileId: string) {
+      const thread = await threads.threads.create({
+        projectId: null,
+        profileId,
+        model: { model: "replay-fast" },
+        mode: "ask",
+        worktree: null,
+      });
+      const known = aRequestWithId("newer", { threadId: thread.id });
+      const kind = "from-2028" as RequestState["request"]["kind"];
+      threads.store.transaction((tx) =>
+        tx.putRequest({ ...known, request: { ...known.request, kind } } as RequestState),
+      );
+      const { runId } = await threads.threads.send({
+        threadId: thread.id,
+        text: "hello",
+        attachments: [],
+        delivery: "queue",
+      });
+      return { threadId: thread.id, runId };
+    }
+
+    it("ends a turn", async () => {
+      const { threadId, runId } = await threadWithUnknownRequest(rig, "replay");
+      await rig.waitFor(() => rig.store.getRun(runId)?.status === "completed");
+      expect(rig.store.getThread(threadId)?.status).toBe("idle");
+    });
+
+    it("stops waiting once the last request it can read is answered", async () => {
+      const cli = new ScriptedCli();
+      const scripted = createThreadTestRig({
+        adapterFactory: (profile, replay) => ({
+          ...replay,
+          profile,
+          capabilities: () => SCRIPTED_CLI_CAPABILITIES,
+          open: async () => cli.session(),
+        }),
+      });
+      try {
+        const { threadId } = await threadWithUnknownRequest(scripted, "claude");
+        const isNow = (status: Thread["status"]) =>
+          scripted.waitFor(() => scripted.store.getThread(threadId)?.status === status);
+        await isNow("running");
+        const { request } = aRequestWithId("r1");
+        cli.emit(
+          { type: "background.updated", pendingCount: 1 },
+          { type: "turn.terminal", status: "completed", sessionReusable: true },
+          { type: "request.opened", request },
+        );
+        await isNow("waiting");
+        cli.emit({ type: "request.resolved", requestId: "r1", outcome: "answered" });
+        await isNow("idle");
+        expect(scripted.threads.listActiveSessions()).toHaveLength(1);
+      } finally {
+        await scripted.close();
+      }
+    });
   });
 });

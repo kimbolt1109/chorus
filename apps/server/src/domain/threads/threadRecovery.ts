@@ -12,6 +12,7 @@ import {
 } from "@chorus/core";
 
 import type { Store, StoreReader, StoreWriter, StreamKey } from "@/domain/persistence/store.js";
+import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 
 const ACTIVE_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
@@ -62,7 +63,7 @@ export function classifyRuntimeFailure(error: unknown, fallbackMessage: string):
       class: failureClass,
       message: error.message.slice(0, 4096),
       code: error.code,
-      retryable: false,
+      retryable: error instanceof StoreRefusedError,
     };
   }
   const detail = error instanceof Error ? error.message : error === undefined ? "" : String(error);
@@ -157,7 +158,9 @@ export function recoverThreadsOnStartup(
   for (const thread of store.listThreads({ includeArchived: true })) {
     const runs = unfinished.get(thread.id) ?? [];
     const openRequests = store.listRequests(thread.id, { status: "open" });
-    const threadNeedsRecovery = isActiveThreadStatus(thread.status) || thread.queuedCount > 0;
+    const hadAgents = (thread.agentsAtWork ?? 0) > 0;
+    const threadNeedsRecovery =
+      isActiveThreadStatus(thread.status) || thread.queuedCount > 0 || hadAgents;
     if (!threadNeedsRecovery && runs.length === 0 && openRequests.length === 0) continue;
 
     const now = clock();
@@ -186,6 +189,7 @@ export function recoverThreadsOnStartup(
         ...latest,
         status: wasActive ? "stopped" : latest.status,
         queuedCount: 0,
+        ...(hadAgents ? { agentsAtWork: 0 } : {}),
         lastError: wasActive ? SERVER_RESTART_FAILURE : latest.lastError,
         updatedAt: now,
       };

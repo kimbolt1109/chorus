@@ -41,6 +41,7 @@ function mount(
   options?: {
     preferences?: Partial<Preferences>;
     onOpenPanel?: (tab?: PanelTab) => void;
+    agentsAtWork?: boolean;
     /** What every provider supports, in place of the demo's own. */
     permissionModes?: PermissionMode[];
   },
@@ -63,7 +64,12 @@ function mount(
         }}
       >
         <ToastProvider>
-          <Composer thread={shown} textareaRef={null} onOpenPanel={options?.onOpenPanel} />
+          <Composer
+            thread={shown}
+            textareaRef={null}
+            agentsAtWork={options?.agentsAtWork}
+            onOpenPanel={options?.onOpenPanel}
+          />
         </ToastProvider>
       </PreferencesContext>
     </RpcProvider>
@@ -553,6 +559,17 @@ describe("Composer", () => {
     expect(rig.requests("threads.interrupt")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
     expect(screen.queryByLabelText("Delivery mode")).toBeNull();
+  });
+
+  it("shows Stop for agents that go on after their turn, but not to a stray Escape", async () => {
+    const rig = mount(idleThread(), { agentsAtWork: true });
+
+    await type("what next{Escape}");
+    expect(rig.requests("threads.interrupt")).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole("button", { name: "Stop the agents at work" }));
+    expect(rig.requests("threads.interrupt")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
   });
 
   it("cycles the permission mode with Shift+Tab and awaits threads.update BEFORE threads.send (B2)", async () => {

@@ -1,4 +1,4 @@
-import type { TurnItem } from "@chorus/core";
+import type { Run, TurnItem } from "@chorus/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Store, StoreWriter } from "@/domain/persistence/store.js";
@@ -19,6 +19,57 @@ describe.each(BACKENDS)("sqlite store thread data (%s)", (_name, createBackend) 
     store = backend.open();
   });
   afterEach(() => backend.dispose());
+
+  describe("the run of a message that a client gave an id", () => {
+    const joined = (clientMessageId: string): TurnItem => ({
+      id: `item-${clientMessageId}`,
+      type: "user_message",
+      status: "completed",
+      text: "mind the header",
+      attachments: [],
+      clientMessageId,
+    });
+
+    it("is the one it began, or the one it joined, in that thread alone", () => {
+      write((tx) => {
+        for (const threadId of ["a", "b"]) tx.putThread(aThread({ id: threadId }));
+        tx.putRun(aRun({ id: "a-1", threadId: "a", ordinal: 1, clientMessageId: 'say "hi"' }));
+        tx.putRun(aRun({ id: "a-2", threadId: "a", ordinal: 2 }));
+        tx.putItem("a", "a-2", joined("m-2"));
+        tx.putRun(aRun({ id: "b-1", threadId: "b", clientMessageId: "m-3" }));
+      });
+      expect(store.findRunOfMessage("a", 'say "hi"')).toBe("a-1");
+      expect(store.findRunOfMessage("a", "m-2")).toBe("a-2");
+      expect(store.findRunOfMessage("a", "m-3")).toBeNull();
+      expect(store.findRunOfMessage("a", "m")).toBeNull();
+      expect(store.findRunOfMessage("b", "m-3")).toBe("b-1");
+    });
+
+    it("is not one that was cancelled before it began", () => {
+      const at = "2026-12-27T00:00:00.000Z";
+      const run = (id: string, ordinal: number, times: Partial<Run>) =>
+        aRun({ id, threadId: "a", ordinal, clientMessageId: id.slice(0, 3), ...times });
+      write((tx) => {
+        tx.putThread(aThread({ id: "a" }));
+        tx.putRun(run("m-1 cancelled", 1, { startedAt: null, endedAt: at }));
+        tx.putRun(run("m-2 cancelled", 2, { startedAt: null, endedAt: at }));
+        tx.putRun(run("m-2 waiting", 3, { startedAt: null, endedAt: null }));
+        tx.putRun(run("m-3 stopped", 4, { startedAt: at, endedAt: at }));
+      });
+      expect(store.findRunOfMessage("a", "m-1")).toBeNull();
+      expect(store.findRunOfMessage("a", "m-2")).toBe("m-2 waiting");
+      expect(store.findRunOfMessage("a", "m-3")).toBe("m-3 stopped");
+    });
+
+    it("is not one whose words only quote such an id", () => {
+      const text = JSON.stringify({ clientMessageId: "m-1" });
+      write((tx) => {
+        tx.putThread(aThread({ id: "a" }));
+        tx.putRun(aRun({ id: "a-1", threadId: "a", input: { text, attachments: [] } }));
+      });
+      expect(store.findRunOfMessage("a", "m-1")).toBeNull();
+    });
+  });
 
   describe("thread delete cascade", () => {
     beforeEach(() => {

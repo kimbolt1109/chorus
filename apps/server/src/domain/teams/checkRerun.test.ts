@@ -42,7 +42,7 @@ function setUp(outcomes: Outcome[], options: { base?: boolean | null } = {}) {
     headCommit: async () => `commit of ${state.tree}`,
     createCheckpoint: async () => "checkpoint",
     restoreCheckpoint: async () => undefined,
-    deleteCheckpoints: async () => 0,
+    deleteCheckpoints: async () => [],
     diff: async () => ({ baseRef: null, files: [] }),
   } as unknown as WorkspaceGit;
   const { run, left } = scripted(outcomes);
@@ -173,7 +173,7 @@ describe("the check before a review", () => {
     const git = {
       createCheckpoint: async () => "checkpoint",
       restoreCheckpoint: async () => undefined,
-      deleteCheckpoints: async () => 0,
+      deleteCheckpoints: async () => [],
       diff: async () => ({ baseRef: null, files: [] }),
     } as unknown as WorkspaceGit;
     const checks = new TeamChecks({
