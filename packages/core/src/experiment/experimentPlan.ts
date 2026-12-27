@@ -48,8 +48,8 @@ export const ExperimentTaskSchema = z.strictObject({
   /** Decides whether the task is solved; neither side sees it. */
   hiddenCheck: command,
   /**
-   * Files of the hidden check. One that is not in the experiment's `hidden/<task id>` folder is taken
-   * from the reference commit when the experiment is prepared.
+   * Files of the hidden check that are taken from the reference commit. A file of the same name in
+   * the experiment's `hidden/<task id>` folder wins.
    */
   hiddenFiles: z.array(pathInProject).default([]),
 });
@@ -159,11 +159,14 @@ export function describePlan(
 function describePower(rule: StopRule): string {
   const found = (gain: number): number =>
     verdictOdds(rule, { gain, differing: USUAL_DIFFERING }).team_better;
-  const timesInTen = (gain: number): string => `about ${Math.round(found(gain) * 10)} times in 10`;
+  const timesInTen = (gain: number): string => {
+    const times = Math.round(found(gain) * 10);
+    return times === 0 ? "almost never" : `about ${times} ${times === 1 ? "time" : "times"} in 10`;
+  };
   const large =
     found(0.2) >= 0.8
       ? `This can show a gain of about 20 points (found ${timesInTen(0.2)}).`
-      : `This plan is small: it finds a gain of 20 points only ${timesInTen(0.2)}.`;
+      : `This plan is small. How often it finds a gain of 20 points: ${timesInTen(0.2)}.`;
   return `${large} It will usually miss a gain of 10 points (found ${timesInTen(0.1)}) and cannot show 5 points.`;
 }
 

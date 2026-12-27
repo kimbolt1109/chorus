@@ -170,7 +170,7 @@ function describeGain({ counts, cost, finishedPairs }: ExperimentReport): string
   if (finishedPairs === 0) return "No pair has finished.";
   const difference = counts.onlyTeam - counts.onlyOne;
   const range = `${points(cost.gain.low)} to ${points(cost.gain.high)} points`;
-  return `Over ${finishedPairs} pairs the team is at ${points(difference / finishedPairs)} points against one agent. The true gain is probably somewhere from ${range}.`;
+  return `Over ${finishedPairs} ${finishedPairs === 1 ? "pair" : "pairs"} the team is at ${points(difference / finishedPairs)} points against one agent. The true gain is probably somewhere from ${range}.`;
 }
 
 function describeCost(report: ExperimentReport): string[] {

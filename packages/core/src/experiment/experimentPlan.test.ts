@@ -138,8 +138,9 @@ describe("what the owner reads before a run", () => {
 
   it("warns that a small plan answers little", () => {
     const text = describePlan(plan(12, { passes: 2 })).join("\n");
-    expect(text).toContain("finds a gain of 20 points only about 4 times in 10");
+    expect(text).toContain("How often it finds a gain of 20 points: about 4 times in 10.");
     expect(text).toContain("Only 12 different tasks");
+    expect(describePlan(plan(3, { passes: 1 })).join("\n")).toContain("20 points: almost never.");
   });
 
   it("counts only the pairs that are left when a run goes on", () => {

@@ -740,6 +740,9 @@ function nativeProgram(name: "win-console-helper.exe" | "uriel-launcher.exe"): s
   return join(distDir, "native", name);
 }
 
+/** At 0 the replay provider would also skip the pauses a scenario asks for. */
+const REPLAY_STEP_MS = 1;
+
 function createAdapterDepsFactory(
   env: NodeJS.ProcessEnv,
   dataDir: string,
@@ -758,7 +761,7 @@ function createAdapterDepsFactory(
       logger,
     };
     if (replayScenarios !== undefined) {
-      const options = { scenarios: replayScenarios, stepDelayMs: 0 };
+      const options = { scenarios: replayScenarios, stepDelayMs: REPLAY_STEP_MS };
       return createReplayAdapter({ ...profile, kind: "replay" }, deps, options);
     }
     switch (profile.kind) {
