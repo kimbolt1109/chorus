@@ -298,6 +298,10 @@ vendor, and models from vendors you have not connected sit behind one row. See
 complete it, or use the folder button to browse. Only the host session can browse folders. See
 [ADR 027](docs/adr/027-folder-search-for-add-project.md).
 
+Add only projects you trust. A Claude Code thread runs the MCP servers in the project's `.mcp.json`
+without asking you first, all but those you have rejected in Claude Code. Read that file before the
+first thread in a project that someone else wrote.
+
 **Layers** (the rail icon) shows GrokBot: the Chief of Staff, the specialists, the runtime and the
 connectors, who each team task was handed to, and whether a specialist stayed inside its write
 boundary. The Chief can suggest a team from the tools you have connected. Turn GrokBot off at the

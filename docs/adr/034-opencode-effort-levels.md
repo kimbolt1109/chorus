@@ -19,7 +19,9 @@ also collapsed the two seats, because a seat was keyed by profile and model alon
   a partial catalogue, and keeps only variant ids in Uriel's effort set (`none`, `minimal`, `low`,
   `medium`, `high`, `xhigh`, `max`, `thinking`). A failure leaves the models without efforts and
   adds a warning; it does not fail the probe or discard the catalogue. Older OpenCode versions keep
-  the choices the ACP handshake reports.
+  the choices the ACP handshake reports. The command would start OpenCode's shared service and leave
+  it running, about 500 MB, so it asks a private `opencode serve --stdio` that ends with the probe
+  (added 2026-12-27; seen on 2.6.6).
 - **OpenCode uses an exact effort policy.** A requested effort must be present in the agent's
   effort control. If the control is missing after a model switch, the old effort is cleared; if
   the requested value is unavailable or the agent does not apply it, the session fails with a
