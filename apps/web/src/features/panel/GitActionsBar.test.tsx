@@ -81,3 +81,18 @@ it("reads the status again when a push failed", async () => {
   expect(screen.getByText("Push failed")).toBeTruthy();
   expect(rig.requests("git.status")).toHaveLength(2);
 });
+
+it("reads the status again when a pull request could not be opened", async () => {
+  const rig = mountBar();
+  act(() => rig.socket().open());
+  await rig.showStatus(0, []);
+  await rig.user.click(screen.getByRole("button", { name: "Open PR" }));
+  await rig.user.click(screen.getByRole("button", { name: "Create pull request" }));
+  await rig.answer("git.openPullRequest", {
+    t: "err",
+    error: { code: "provider", message: "push the branch first" },
+  });
+
+  expect(screen.getByText("Could not open pull request")).toBeTruthy();
+  expect(rig.requests("git.status")).toHaveLength(2);
+});

@@ -34,7 +34,7 @@ const OPEN: Detail = {
 
 afterEach(cleanup);
 
-it("reads the pull request again when a merge gave no answer", async () => {
+async function mountDetail() {
   const fixture = rpcFixture();
   render(
     <RpcProvider client={fixture.client}>
@@ -55,24 +55,53 @@ it("reads the pull request again when a merge gave no answer", async () => {
     );
   const answer = (method: string, reply: object) =>
     act(async () => fixture.socket().receive({ id: requests(method).at(-1)!.id, ...reply }));
-  const user = userEvent.setup();
+  const show = (result: Detail) => answer("git.getPullRequest", { t: "res", ok: true, result });
   act(() => fixture.socket().open());
-  await answer("git.getPullRequest", { t: "res", ok: true, result: OPEN });
+  await show(OPEN);
+  return { requests, answer, show, user: userEvent.setup() };
+}
 
+const timeout = {
+  t: "err",
+  error: { code: "timeout", message: describeNoAnswer(240_000) },
+};
+
+it("reads the pull request again when a merge gave no answer", async () => {
+  const { user, requests, answer, show } = await mountDetail();
   await user.click(screen.getByRole("button", { name: "Merge PR" }));
   const dialog = screen.getByRole("dialog", { name: "Merge #7?" });
   await user.click(within(dialog).getByRole("button", { name: "Merge pull request" }));
-  const error = { code: "timeout", message: describeNoAnswer(240_000) };
-  await answer("git.mergePullRequest", { t: "err", error });
+  await answer("git.mergePullRequest", timeout);
 
   expect(screen.queryByText("Could not merge")).toBeNull();
   expect(screen.getByText("No answer yet")).toBeTruthy();
   expect(requests("git.getPullRequest")).toHaveLength(2);
-  await answer("git.getPullRequest", {
-    t: "res",
-    ok: true,
-    result: { ...OPEN, state: "merged" },
-  });
+  await show({ ...OPEN, state: "merged" });
   expect(screen.getByText("merged")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("reads the pull request again when a comment gave no answer, and keeps its text", async () => {
+  const { user, requests, answer, show } = await mountDetail();
+  await user.type(screen.getByLabelText("Comment body"), "Looks good");
+  await user.click(screen.getByRole("button", { name: "Add comment" }));
+  await answer("git.commentPullRequest", timeout);
+
+  expect(screen.queryByText("Could not post the comment")).toBeNull();
+  expect(requests("git.getPullRequest")).toHaveLength(2);
+  await show({
+    ...OPEN,
+    comments: [
+      {
+        id: "c1",
+        author: "dev",
+        body: "Posted after all",
+        createdAt: "2026-12-27T10:05:00Z",
+        path: null,
+        line: null,
+      },
+    ],
+  });
+  expect(screen.getByText("Posted after all")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Comment body").value).toBe("Looks good");
 });
