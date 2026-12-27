@@ -128,7 +128,7 @@ describe("streamed messages, reasoning and command output", () => {
     // Each saved version is written twice: the item row and the event.
     versions.reduce((sum, item) => sum + 2 * ("text" in item ? item.text.length : 0), 0);
 
-  it("writes a message of 1,000 deltas in less than 3 times the final text", () => {
+  it("writes a message of 1,000 deltas in less than 5 times the final text", () => {
     const sentence = "A sentence of the reply.\n\n";
     const final = sentence.repeat(DELTAS + 1);
     startMessage();
@@ -142,7 +142,8 @@ describe("streamed messages, reasoning and command output", () => {
     endMessage(final);
 
     const versions = saved("m1");
-    expect(charsWritten(versions)).toBeLessThan(3 * final.length);
+    // The copies made every 30 seconds count too: they bound what a killed server can lose.
+    expect(charsWritten(versions)).toBeLessThan(5 * final.length);
     expect(versions.at(-1)).toMatchObject({ status: "completed", text: final, streaming: false });
     expect(store.listItems([active.runId])[0]?.item).toEqual(versions.at(-1));
     expect(late.ended()).toBe(true);

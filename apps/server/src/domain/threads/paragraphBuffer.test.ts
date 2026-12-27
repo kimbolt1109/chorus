@@ -113,6 +113,16 @@ describe("ParagraphBuffer and messages", () => {
     expect(seenBy("m1")).toBeNull();
   });
 
+  it("saves a message that goes on growing every 30 seconds", () => {
+    const { buffer, flushed } = recording();
+    const start = "x".repeat(1_000);
+    for (let second = 0; second <= 60; second += 1) {
+      buffer.push("run-1", assistant("m1", start + "y".repeat(second)));
+      vi.advanceTimersByTime(1_000);
+    }
+    expect(savedTexts(flushed).map((text) => text.length)).toEqual([1_000, 1_030, 1_060]);
+  });
+
   it("has the stream open and up to date by the time a reader hears of the message", () => {
     const seen: (string | null)[] = [];
     const { buffer, seenBy } = recording(undefined, (item) => seen.push(seenBy(item.id)));

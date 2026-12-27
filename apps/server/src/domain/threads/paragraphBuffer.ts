@@ -11,6 +11,8 @@ export const DEFAULT_PARAGRAPH_FLUSH_MS = 400;
  * in between goes to the live stream, not to the database.
  */
 const SNAPSHOT_GROWTH = 4;
+/** A message that readers see grow is saved at least this often, for a server that is killed. */
+const MESSAGE_SAVE_MS = 30_000;
 /** Characters in the longest paragraph break: two line ends of two characters each. */
 const LONGEST_BREAK = 4;
 
@@ -38,6 +40,7 @@ interface RunningMessage {
   item: AssistantItem;
   /** The version the store has, or null before the first one. */
   saved: AssistantItem | null;
+  savedAt: number;
   /** The text its live stream was last brought to, or undefined before that opens. */
   shown: string | undefined;
   /** Where the last paragraph break ends, and how much of the text was searched for one. */
@@ -51,7 +54,8 @@ interface RunningMessage {
  *
  * Messages follow Preferences.streaming:
  * - "paragraph": shown on their live stream at double-newline paragraph boundaries or every
- *   <= 400 ms, and saved at the first of those moments and whenever the text has grown fourfold.
+ *   <= 400 ms, and saved at the first of those moments, whenever the text has grown fourfold and
+ *   when the last saved copy is 30 seconds old.
  * - "turn": neither shown nor saved until the message completes or the turn ends.
  * Reasoning and command snapshots are saved when they first appear, when anything but their streamed
  * text changes, and when that text has grown fourfold.
@@ -92,6 +96,7 @@ export class ParagraphBuffer {
         runId,
         item,
         saved: null,
+        savedAt: 0,
         shown: undefined,
         breakEnd: 0,
         searched: 0,
@@ -149,6 +154,7 @@ export class ParagraphBuffer {
       const { item, saved, shown } = message;
       if (message.runId !== runId || shown === undefined || shown === saved?.text) continue;
       message.saved = shown === item.text ? item : { ...item, text: shown };
+      message.savedAt = Date.now();
       this.onFlush(runId, message.saved);
     }
   }
@@ -172,8 +178,9 @@ export class ParagraphBuffer {
   }
 
   private release(message: RunningMessage): void {
-    const { item, saved } = message;
-    if (saved === null || isMessageWorthSaving(saved, item)) this.save(message);
+    const { item, saved, savedAt } = message;
+    const isDue = Date.now() - savedAt >= MESSAGE_SAVE_MS;
+    if (saved === null || isDue || isMessageWorthSaving(saved, item)) this.save(message);
     else this.show(message);
   }
 
@@ -188,6 +195,7 @@ export class ParagraphBuffer {
     if (message.item === message.saved) return;
     this.show(message);
     message.saved = message.item;
+    message.savedAt = Date.now();
     this.onFlush(message.runId, message.item);
   }
 
