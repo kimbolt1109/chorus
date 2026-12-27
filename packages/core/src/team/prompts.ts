@@ -8,6 +8,13 @@ import {
 import { shortenCheck, type CheckOutput } from "./checkExcerpt.js";
 import { renderGoal } from "./goalSection.js";
 import {
+  DEPENDENCY_FILES,
+  nameFiles,
+  renderMergedTasks,
+  type FileNames,
+  type MergedTask,
+} from "./mergedTasks.js";
+import {
   fenced,
   introduceBlockFormat,
   judgeExample,
@@ -110,7 +117,15 @@ export interface WorkerPromptInput {
   goal: string;
   planSummary: string;
   /** `skipped` marks a dependency whose work never reached the working directory. */
-  dependencies: Array<{ id: string; title: string; summary: string; skipped?: boolean }>;
+  dependencies: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    files?: FileNames;
+    skipped?: boolean;
+  }>;
+  /** Other tasks whose work is in the working directory too, oldest first. */
+  alsoMerged?: readonly MergedTask[];
   checkCommand: string | null;
   variant: { index: number; of: number; mode: "attempt" | "proposal" } | null;
   pipelineStage?: {
@@ -159,7 +174,11 @@ function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): st
   if (dependencies.length === 0) return "This task has no dependencies.";
   const merged = dependencies
     .filter((dep) => dep.skipped !== true)
-    .map((dep) => `- ${dep.id} (${dep.title}): ${dep.summary}`);
+    .map((dep) => {
+      const files = dep.files === undefined ? "" : nameFiles(dep.files, DEPENDENCY_FILES);
+      const changed = files === "" ? "" : `\n  Files changed: ${files}`;
+      return `- ${dep.id} (${dep.title}): ${dep.summary}${changed}`;
+    });
   const skipped = dependencies
     .filter((dep) => dep.skipped === true)
     .map((dep) => `- ${dep.id} (${dep.title})`);
@@ -172,6 +191,15 @@ function renderDependencies(dependencies: WorkerPromptInput["dependencies"]): st
       : `These tasks it depends on were skipped, so their work is not there:\n${safeUserText(skipped.join("\n"))}`,
   ];
   return sections.filter((section) => section !== null).join("\n\n");
+}
+
+/** All the other merged tasks take at most this many characters of a prompt. */
+const ALSO_MERGED_CHARS = 3_900;
+
+function renderAlsoMerged(tasks: readonly MergedTask[]): string | null {
+  if (tasks.length === 0) return null;
+  const lines = safeUserText(renderMergedTasks(tasks, ALSO_MERGED_CHARS));
+  return `The work of these other tasks is in your working directory too:\n${lines}`;
 }
 
 function renderVariant(variant: WorkerPromptInput["variant"]): string | null {
@@ -216,6 +244,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
       ? null
       : `Plan summary:\n${safeUserText(input.planSummary)}`,
     renderDependencies(input.dependencies),
+    renderAlsoMerged(input.alsoMerged ?? []),
     input.pipelineStage === undefined ? null : renderPipelineStage(input.pipelineStage, input.task),
     renderTask(input.task),
     renderVariant(input.variant),

@@ -133,6 +133,34 @@ describe("buildWorkerPrompt", () => {
     expect(prompt).toContain("- task-1 (Task number 1): Added the queue");
   });
 
+  it("names the files a dependency changed, and one line for each other merged task", () => {
+    const paths = Array.from({ length: 20 }, (_, at) => `src/f${at}.ts`);
+    const [first] = input.dependencies;
+    const other = { id: "task-0", title: "Rename", files: { paths: ["src/names.ts"], total: 1 } };
+    const prompt = buildWorkerPrompt({
+      ...input,
+      dependencies: [{ ...first!, files: { paths, total: 60 } }],
+      alsoMerged: [other],
+    });
+    expect(prompt).toMatch(/Added the queue\n {2}Files changed: src\/f0\.ts,.* and 45 more\n/);
+    expect(prompt).toContain(
+      "The work of these other tasks is in your working directory too:\n- task-0 (Rename): src/names.ts",
+    );
+    expect(buildWorkerPrompt(input)).not.toContain("other tasks is in");
+  });
+
+  it("keeps the other merged tasks under 4,000 characters", () => {
+    const alsoMerged = Array.from({ length: 24 }, (_, at) => ({
+      id: `merged-task-number-${at}`,
+      title: "A title of the usual length for a task",
+      files: { paths: [0, 1, 2, 3].map((n) => `apps/server/src/domain/m${at}/f${n}.ts`), total: 4 },
+    }));
+    const added =
+      buildWorkerPrompt({ ...input, alsoMerged }).length - buildWorkerPrompt(input).length;
+    expect(added).toBeLessThan(4_000);
+    expect(added).toBeGreaterThan(3_000);
+  });
+
   it("names skipped dependencies apart, without calling them merged", () => {
     const skipped = { id: "task-3", title: "Task number 3", summary: "Half done", skipped: true };
     const prompt = buildWorkerPrompt({ ...input, dependencies: [...input.dependencies, skipped] });

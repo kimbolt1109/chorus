@@ -21,6 +21,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { continueKeptBranch } from "./keptBranch.js";
+import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
 import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import type { TeamIntegration } from "./teamIntegration.js";
@@ -280,25 +281,9 @@ export class TeamSessionPool {
     });
   }
 
-  dependencySummaries(
-    runId: string,
-    dependsOn: readonly string[],
-  ): Array<{ id: string; title: string; summary: string; skipped?: boolean }> {
-    if (dependsOn.length === 0) return [];
-    const byId = new Map(this.deps.persistence.listTasks(runId).map((t) => [t.planned.id, t]));
-    return dependsOn.flatMap((id) => {
-      const dep = byId.get(id);
-      return dep === undefined
-        ? []
-        : [
-            {
-              id: dep.planned.id,
-              title: dep.planned.title,
-              summary: dep.result?.summary ?? `(${dep.status})`,
-              ...(dep.status === "skipped" ? { skipped: true } : {}),
-            },
-          ];
-    });
+  /** What a task's worker is told of the work that is already in `cwd`. */
+  mergedWork(runId: string, task: TeamTask, cwd: string | null): Promise<MergedWork> {
+    return mergedWorkFor(this.deps.git, this.deps.persistence.listTasks(runId), task, cwd);
   }
 
   escalateTask(runId: string, taskId: string, reason: string): void {
