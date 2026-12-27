@@ -10,6 +10,7 @@ import type {
   McpHubRoutePort,
   McpHubSession,
   McpHubSettings,
+  McpLaunchTarget,
   McpServerListPort,
   McpServerRecord,
   McpServerRecords,
@@ -17,7 +18,7 @@ import type {
   StartMcpChild,
 } from "./mcpHubPorts.js";
 import type { McpServerCopy } from "./mcpServerCopy.js";
-import { McpServerLearner } from "./mcpServerLearner.js";
+import { McpServerLearner, sameServerKey } from "./mcpServerLearner.js";
 import { McpServerLink } from "./mcpServerLink.js";
 
 export interface McpHubDeps {
@@ -30,6 +31,9 @@ export interface McpHubDeps {
   logger: Logger;
   /** Test seam: shortens the pause between two signs of life of a silent call. */
   signOfLifeMs?: number;
+  /** Test seams of the learner. */
+  settleMs?: number;
+  now?: () => number;
 }
 
 export const MCP_HUB_PREFIX = "/mcp/hub/";
@@ -46,6 +50,8 @@ interface SharedServer {
 export class McpHub implements McpHubPort, McpHubRoutePort, McpServerListPort {
   private readonly sessions = new Map<string, HubSession>();
   private readonly shared = new Map<string, SharedServer>();
+  /** The servers of the open sessions, with the key of those that offer the same. */
+  private readonly links = new Map<McpServerLink, string>();
   private readonly stopping = new Set<Promise<void>>();
   private readonly learner: McpServerLearner;
   private givenUp = false;
@@ -54,8 +60,10 @@ export class McpHub implements McpHubPort, McpHubRoutePort, McpServerListPort {
   constructor(private readonly deps: McpHubDeps) {
     this.learner = new McpServerLearner({
       records: deps.records,
-      createLink: (server, folder) => this.createLink(server, "session", folder, null),
+      createLink: (server, target, folder) => this.createLink(server, target, folder, null),
       logger: deps.logger,
+      settleMs: deps.settleMs,
+      now: deps.now,
     });
   }
 
@@ -75,21 +83,23 @@ export class McpHub implements McpHubPort, McpHubRoutePort, McpServerListPort {
     const session = new HubSession(servers, {
       forget: () => this.sessions.delete(token),
       learn: (server) => {
-        if (modes[server.id] !== "direct") this.learner.learn(server, folder);
+        const mode = chosenMode(server, modes);
+        if (mode !== "direct") this.learner.learn(server, targetOf(mode), folder);
       },
       stopLearning: () => this.learner.stop(servers),
     });
     for (const server of servers) {
-      const record = server.unsupported === null ? await this.deps.records.read(server.id) : null;
-      if (record === null || record.copy === null || record.hash !== server.hash) continue;
-      const mode = effectiveMode(server, record, modes);
-      if (mode === "direct") continue;
+      const mode = chosenMode(server, modes);
+      if (server.unsupported !== null || mode === "direct") continue;
+      const known = await this.learner.known(server, targetOf(mode));
+      if (known === null) continue;
       const url = `${baseUrl}${MCP_HUB_PREFIX}${token}/${encodeURIComponent(server.name)}`;
       const { link, release } =
         mode === "shared"
-          ? this.acquireShared(server, record.copy)
-          : this.acquirePrivate(server, folder, record.copy);
-      session.add(server, { ...server.entryOptions, type: "http", url }, link, release);
+          ? this.acquireShared(server, known.copy)
+          : this.acquirePrivate(server, folder, known.copy);
+      const entry = { ...server.entryOptions, type: "http" as const, url };
+      session.add(server, entry, link, release, known.isOld);
     }
     this.sessions.set(token, session);
     return session;
@@ -107,17 +117,22 @@ export class McpHub implements McpHubPort, McpHubRoutePort, McpServerListPort {
 
   async list(): Promise<McpServerView[]> {
     const { modes } = this.deps.settings();
-    const records = await this.deps.records.list();
-    return records
-      .map((record) => ({
-        id: record.id,
-        name: record.name,
-        scope: record.scope,
-        project: record.project,
-        mode: effectiveMode(record, record, modes),
-        canShare: record.canShare,
-        directReason: record.asks ?? record.unsupported,
-      }))
+    const byId = new Map<string, McpServerRecord[]>();
+    for (const record of await this.deps.records.list()) {
+      const same = byId.get(record.id) ?? [];
+      // Only the definition used last counts: the owner, or another branch, had others before.
+      if (same.length === 0 || same[0]?.hash === record.hash) same.push(record);
+      byId.set(record.id, same);
+    }
+    return [...byId.values()]
+      .flatMap((same) => {
+        const [latest] = same;
+        if (latest === undefined) return [];
+        const { id, name, scope, project, canShare } = latest;
+        const directReason = reasonToStayDirect(same);
+        const mode = directReason === null ? chosenMode(latest, modes) : "direct";
+        return [{ id, name, scope, project, mode, canShare, directReason }];
+      })
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
@@ -130,15 +145,17 @@ export class McpHub implements McpHubPort, McpHubRoutePort, McpServerListPort {
 
   private acquirePrivate(server: OwnedMcpServer, folder: string, copy: McpServerCopy) {
     const link = this.createLink(server, "session", folder, copy);
+    this.links.set(link, sameServerKey(server, "session"));
     return { link, release: () => this.stopLink(link) };
   }
 
   private acquireShared(server: OwnedMcpServer, copy: McpServerCopy) {
-    const key = `${server.id}\n${server.hash}\n${server.shareKey}`;
+    const key = sameServerKey(server, "shared");
     let entry = this.shared.get(key);
     if (entry === undefined) {
       entry = { link: this.createLink(server, "shared", null, copy), sessions: 0 };
       this.shared.set(key, entry);
+      this.links.set(entry.link, key);
     }
     const used = entry;
     used.sessions += 1;
@@ -153,25 +170,32 @@ export class McpHub implements McpHubPort, McpHubRoutePort, McpServerListPort {
 
   private createLink(
     server: OwnedMcpServer,
-    target: "session" | "shared",
+    target: McpLaunchTarget,
     folder: string | null,
     copy: McpServerCopy | null,
   ): McpServerLink {
-    return new McpServerLink({
+    const link: McpServerLink = new McpServerLink({
       name: server.name,
       launch: () => server.launch(target),
       start: this.deps.start,
-      folder,
+      folder: target === "shared" ? null : folder,
       copy,
       keepCallsAlive: server.mayKeepCallsAlive,
-      onCopy: (fresh) => this.learner.keep(server, fresh, copy),
+      onCopy: (fresh) => {
+        this.learner.keep(server, target, fresh);
+        const key = sameServerKey(server, target);
+        for (const [other, same] of this.links)
+          if (same === key && other !== link) other.adopt(fresh);
+      },
       onAsked: (method) => this.learner.keepAsked(server, askedReason(method)),
       logger: this.deps.logger,
       signOfLifeMs: this.deps.signOfLifeMs,
     });
+    return link;
   }
 
   private stopLink(link: McpServerLink): Promise<void> {
+    this.links.delete(link);
     const stopped = link.stop().catch((error: unknown) => {
       this.deps.logger.warn("an MCP server could not be ended", { error });
     });
@@ -190,6 +214,7 @@ class HubSession implements McpHubSession {
   readonly entries: Record<string, McpHubEntry> = {};
   readonly endpoints = new Map<string, McpEndpoint>();
   private readonly releases: (() => Promise<void>)[] = [];
+  private readonly old = new Set<OwnedMcpServer>();
   private closing: Promise<void> | null = null;
 
   constructor(
@@ -202,7 +227,9 @@ class HubSession implements McpHubSession {
     entry: McpHubEntry,
     link: McpServerLink,
     release: () => Promise<void>,
+    isOld: boolean,
   ): void {
+    if (isOld) this.old.add(server);
     this.entries[server.name] = entry;
     this.endpoints.set(server.name, new McpEndpoint(link));
     this.releases.push(release);
@@ -211,7 +238,8 @@ class HubSession implements McpHubSession {
   report(ids: readonly string[]): void {
     if (this.closing !== null) return;
     for (const server of this.servers) {
-      if (ids.includes(server.id) && !this.endpoints.has(server.name)) this.hooks.learn(server);
+      const isOurs = this.endpoints.has(server.name);
+      if (isOurs ? this.old.has(server) : ids.includes(server.id)) this.hooks.learn(server);
     }
   }
 
@@ -228,15 +256,24 @@ class HubSession implements McpHubSession {
   }
 }
 
-/** What a session gets: the owner's choice, as far as the server allows it. */
-function effectiveMode(
+/** The owner's choice, as far as the server allows it. */
+function chosenMode(
   server: Pick<OwnedMcpServer, "id" | "canShare">,
-  record: Pick<McpServerRecord, "asks" | "unsupported">,
   modes: Readonly<Record<string, McpServerMode>>,
 ): McpServerMode {
-  if (record.asks !== null || record.unsupported !== null) return "direct";
   const chosen = modes[server.id] ?? DEFAULT_MCP_SERVER_MODE;
   return chosen === "shared" && !server.canShare ? "private" : chosen;
+}
+
+function targetOf(mode: McpServerMode): McpLaunchTarget {
+  return mode === "shared" ? "shared" : "session";
+}
+
+/** A server that is unfit in one project may be fit in another. */
+function reasonToStayDirect(same: readonly McpServerRecord[]): string | null {
+  const asks = same.find((record) => record.asks !== null)?.asks ?? null;
+  if (asks !== null || same.some((record) => record.copy !== null)) return asks;
+  return same.find((record) => record.unsupported !== null)?.unsupported ?? null;
 }
 
 const ASKED: Readonly<Record<string, string>> = {

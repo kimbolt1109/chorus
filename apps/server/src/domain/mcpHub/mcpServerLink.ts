@@ -143,6 +143,11 @@ export class McpServerLink {
     run?.write(message);
   }
 
+  /** Takes what another start of the same server showed. One that runs here knows better. */
+  adopt(copy: McpServerCopy): void {
+    if (this.run === null) this.replaceCopy(copy);
+  }
+
   /** Starts the server and reads what it says about itself. */
   async readCopy(): Promise<McpServerCopy> {
     await this.running();
@@ -312,22 +317,24 @@ export class McpServerLink {
   private refresh(run: McpServerRun, init: Record<string, unknown>, afterStart: boolean): void {
     this.listing = this.listing.then(async () => {
       if (run.ended) return;
-      const before = this.copy;
       const copy = await readServerCopy({
         init,
         folder: this.options.folder,
-        before,
+        before: this.copy,
         ask: (method, params) => run.ask(this.nextId++, method, params, LIST_LIMIT_MS),
       });
       if (copy === null) return;
-      this.copy = copy;
-      if (before !== null) {
-        for (const method of changedLists(before, copy)) {
-          for (const client of this.clients) client.notify(notification(method));
-        }
-      }
+      this.replaceCopy(copy);
       if (afterStart) this.options.onCopy(copy);
     });
+  }
+
+  private replaceCopy(copy: McpServerCopy): void {
+    const before = this.copy;
+    this.copy = copy;
+    for (const method of before === null ? [] : changedLists(before, copy)) {
+      for (const client of this.clients) client.notify(notification(method));
+    }
   }
 
   private abandon(call: Call): void {

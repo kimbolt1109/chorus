@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ClaudePolicies } from "./claudePolicies.js";
+import { ClaudePolicies, type AskRegistry } from "./claudePolicies.js";
 
 const none = () => Promise.resolve(false);
 
 describe("ClaudePolicies", () => {
   it("looks once for the computer's and the user's rules in the Windows registry", async () => {
-    const askRegistry = vi.fn(async (_key: string): Promise<number | null> => 1);
+    const askRegistry = vi.fn<AskRegistry>(async () => 1);
     const policies = new ClaudePolicies("win32", askRegistry, none);
 
     expect(await policies.exist({})).toBe(false);
@@ -26,7 +26,7 @@ describe("ClaudePolicies", () => {
   });
 
   it("takes rules for given while the registry cannot be read, and asks again", async () => {
-    const askRegistry = vi.fn(async (_key: string): Promise<number | null> => 1);
+    const askRegistry = vi.fn<AskRegistry>(async () => 1);
     askRegistry.mockResolvedValueOnce(null);
     const policies = new ClaudePolicies("win32", askRegistry, none);
 

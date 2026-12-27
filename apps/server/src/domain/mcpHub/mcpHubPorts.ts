@@ -25,8 +25,18 @@ export interface OwnedMcpServer {
   project: string | null;
   /** Of the command, the arguments and the names of the environment variables. */
   hash: string;
+  /**
+   * Where the session works, the same in every worktree of a repository. A server may offer other
+   * tools elsewhere.
+   */
+  place: string;
+  /** Changes with the values of its environment variables, so it is never saved. */
+  valuesKey: string;
   canShare: boolean;
-  /** Equal for the sessions that may share one server: same owner's account, same values. */
+  /**
+   * Equal for the sessions that may share one server: same owner's account, same values. Never
+   * saved.
+   */
   shareKey: string;
   /** Settings of the owner's entry that mean the same for a server reached over HTTP. */
   entryOptions: Readonly<Record<string, unknown>>;
@@ -61,6 +71,11 @@ export interface McpServerRecord {
   project: string | null;
   canShare: boolean;
   hash: string;
+  /**
+   * Where sessions work that get this copy. Null for a shared server, and for what holds of the
+   * server wherever it runs.
+   */
+  place: string | null;
   /** What it asked of its client, or sends by itself, that only the CLI can handle. */
   asks: string | null;
   /** Why it was not even started to read it. */
@@ -69,9 +84,13 @@ export interface McpServerRecord {
 }
 
 export interface McpServerRecords {
-  read(id: string): Promise<McpServerRecord | null>;
-  /** Replaces what was kept under the same id. */
+  read(
+    server: Pick<McpServerRecord, "id" | "hash">,
+    place: string | null,
+  ): Promise<McpServerRecord | null>;
+  /** Replaces what was kept for the same id, hash and place. */
   save(record: McpServerRecord): Promise<void>;
+  /** Those used last come first. */
   list(): Promise<McpServerRecord[]>;
 }
 
@@ -107,7 +126,10 @@ export type McpHubEntry = { type: "http"; url: string } & Record<string, unknown
 export interface McpHubSession {
   /** By server name. A server that is not here is the CLI's own to start. */
   readonly entries: Readonly<Record<string, McpHubEntry>>;
-  /** The ids of the servers the CLI was seen to run itself, so that Uriel gets to know them. */
+  /**
+   * The CLI has connected its servers; `ids` are those it runs itself. Uriel gets to know them, and
+   * looks again at what it knows of the others when that is old.
+   */
   report(ids: readonly string[]): void;
   /** Revokes the session's address and ends what was started for it. */
   close(): Promise<void>;

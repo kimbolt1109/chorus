@@ -30,9 +30,20 @@ come from a saved copy.
 
 **Claude Code goes first.** A server Uriel does not know is started by Claude Code, as before. When
 Claude Code reports that it runs exactly the command Uriel read from the settings, Uriel starts the
-server once in the background, reads its lists and saves them. Later sessions use the copy. It is made
-again when the command, the arguments or the names of the variables change, and refreshed at each
-start. A session is told when a list is no longer the one it was given.
+server once in the background, reads its lists and saves them. Later sessions use the copy. It is
+refreshed at each start, and a session is told when a list is no longer the one it was given.
+
+**A copy counts for one definition in one place.** The definition is the command, the arguments and
+the names of the variables. The place is the session's folder, which all worktrees of a repository
+share; a shared server has none. So a server that offers other tools in another project shows the
+right ones, and two branches that define it differently do not undo each other's copy. A copy that no
+session used for a month is removed.
+
+**A copy does not stay wrong.** A server can offer other tools while its definition stays the same.
+When the value of a variable changed since the copy was read, the server counts as new again. Uriel
+keeps a digest of the values for this, in memory only. A copy that was not compared with the server
+since Uriel started, or for a day, is used at once and read again in the background, and all open
+sessions are told what changed.
 
 **Each server has a mode**, under Settings → Data and maintenance:
 
@@ -98,8 +109,12 @@ The first call to a server waits for its start. It took 0.9 to 1.2 s as a whole 
 
 - The numbers come from stand-in servers. What the owner saves depends on theirs.
 - In private mode a session saves nothing on a server it has called.
-- The first session after a new or changed server starts it directly, and Uriel starts it once more to
-  read it.
+- The first session with a new or changed server starts it directly, also the first in each project,
+  and Uriel starts it once more to read it.
+- After a restart of Uriel, and once a day, each server a session was given is started for a moment to
+  look at its lists again.
+- A worktree gets the copy of its repository. If the server offers something else there, the session
+  is told once the server started.
 - A server that should work in the background from the start, such as a file watcher, only does so from
   its first call. Set it to direct.
 - A server that lists resources is started when a session in another folder asks for the list, because

@@ -21,6 +21,7 @@ const RECORD: McpServerRecord = {
   project: "C:/work",
   canShare: false,
   hash: "abc",
+  place: "C:/work",
   asks: null,
   unsupported: null,
   copy: {
@@ -34,32 +35,51 @@ describe("McpServerFiles", () => {
   it("gives back what was saved, and replaces it", async () => {
     const files = new McpServerFiles(join(root, "mcp-servers"));
     expect(await files.list()).toEqual([]);
-    expect(await files.read(RECORD.id)).toBeNull();
+    expect(await files.read(RECORD, RECORD.place)).toBeNull();
 
     await files.save(RECORD);
-    await files.save({ ...RECORD, hash: "def" });
-    await files.save({ ...RECORD, id: "user:notes", copy: null, asks: "It asks." });
+    await files.save({ ...RECORD, asks: "It asks." });
 
-    expect(await files.read(RECORD.id)).toEqual({ ...RECORD, hash: "def" });
-    expect((await files.list()).map(({ id }) => id).sort()).toEqual([
-      "project:C:/work:notes",
-      "user:notes",
-    ]);
-    expect(readdirSync(join(root, "mcp-servers"))).toHaveLength(2);
+    expect(await files.read(RECORD, RECORD.place)).toEqual({ ...RECORD, asks: "It asks." });
+    expect(readdirSync(join(root, "mcp-servers"))).toHaveLength(1);
   });
 
-  it("forgets a server that no session had for a month", async () => {
+  it("keeps every definition and every place apart, the one used last first", async () => {
+    let now = Date.now();
+    const files = new McpServerFiles(root, () => now);
+    const others = [
+      { ...RECORD, hash: "def" },
+      { ...RECORD, place: "C:/other" },
+      { ...RECORD, place: null },
+    ];
+    for (const record of [RECORD, ...others]) await files.save(record);
+    for (const record of [...others, RECORD]) {
+      now += 60_000;
+      expect(await files.read(record, record.place)).toEqual(record);
+    }
+
+    expect(await files.list()).toEqual([RECORD, ...others.reverse()]);
+  });
+
+  it("forgets what no session had for a month, also while nobody asks for the list", async () => {
     let now = Date.now();
     const files = new McpServerFiles(root, () => now);
     const DAY = 24 * 60 * 60_000;
     await files.save(RECORD);
     await files.save({ ...RECORD, id: "user:gone" });
     now += 20 * DAY;
-    await files.read(RECORD.id);
+    await files.read(RECORD, RECORD.place);
     now += 20 * DAY;
 
-    expect((await files.list()).map(({ id }) => id)).toEqual([RECORD.id]);
-    expect(readdirSync(root)).toHaveLength(1);
+    await files.save({ ...RECORD, id: "user:new" });
+
+    expect(readdirSync(root)).toHaveLength(2);
+    expect(await files.read({ ...RECORD, id: "user:gone" }, RECORD.place)).toBeNull();
+    expect(await files.read(RECORD, RECORD.place)).toEqual(RECORD);
+    await files.read({ ...RECORD, id: "user:new" }, RECORD.place);
+    now += 35 * DAY;
+    expect(await files.list()).toEqual([]);
+    expect(readdirSync(root)).toEqual([]);
   });
 
   it("takes a damaged file for one that is not there", async () => {
@@ -69,7 +89,7 @@ describe("McpServerFiles", () => {
     writeFileSync(join(root, name), '{"id": "project:C:/work:notes"');
     writeFileSync(join(root, "other.json"), "{}");
 
-    expect(await files.read(RECORD.id)).toBeNull();
+    expect(await files.read(RECORD, RECORD.place)).toBeNull();
     expect(await files.list()).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 import { readEnv } from "@/infrastructure/process/findExecutable.js";
 
@@ -16,6 +16,8 @@ export interface ClaudeConfigFiles {
   home: string;
   /** Where settings of a project are kept: the main repository, also for a worktree. */
   projectRoot: string;
+  /** The folder as it is called in the main repository, so the same for every worktree. */
+  place: string;
   /** `.claude.json`: the owner's servers, and what is kept for each project. */
   global: JsonObject;
   userSettings: JsonObject;
@@ -38,8 +40,8 @@ export async function readClaudeConfigFiles(
   const chosen = readEnv(env, "CLAUDE_CONFIG_DIR", platform);
   const configDir = chosen || join(home, ".claude");
   if (await isManaged(configDir, env, platform)) return null;
-  const [projectRoot, global, userSettings, shared, local, mcpFiles] = await Promise.all([
-    findProjectRoot(folder),
+  const [project, global, userSettings, shared, local, mcpFiles] = await Promise.all([
+    findProject(folder),
     readJsonObject(join(chosen || home, ".claude.json")),
     readJsonObject(join(configDir, "settings.json")),
     readJsonObject(join(folder, ".claude", "settings.json")),
@@ -51,7 +53,7 @@ export async function readClaudeConfigFiles(
     configDir,
     chosenConfigDir: chosen || null,
     home,
-    projectRoot,
+    ...project,
     global,
     userSettings,
     projectSettings: [shared, local],
@@ -118,14 +120,15 @@ function foldersUpFrom(folder: string): string[] {
 }
 
 /** The repository the folder belongs to; for a worktree the main one. Without git the folder. */
-async function findProjectRoot(folder: string): Promise<string> {
+async function findProject(folder: string): Promise<{ projectRoot: string; place: string }> {
   for (const above of foldersUpFrom(folder)) {
     const git = join(above, ".git");
     const found = await stat(git).catch(() => null);
     if (found === null) continue;
-    return found.isDirectory() ? above : ((await mainRepository(above, git)) ?? above);
+    const projectRoot = found.isDirectory() ? above : ((await mainRepository(above, git)) ?? above);
+    return { projectRoot, place: join(projectRoot, relative(above, folder)) };
   }
-  return folder;
+  return { projectRoot: folder, place: folder };
 }
 
 /** A worktree's `.git` is a file that names its folder inside the main repository's `.git`. */

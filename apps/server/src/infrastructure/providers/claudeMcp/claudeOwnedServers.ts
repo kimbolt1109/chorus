@@ -168,6 +168,8 @@ function describe(
       Object.keys(written.env).sort(),
       plugin === null ? null : [plugin.root, plugin.version],
     ]),
+    place: files.place,
+    valuesKey: digest([[files.userSettings, ...files.projectSettings].map(settingsEnv), own]),
     canShare: project === null && !everything.includes("CLAUDE_PROJECT_DIR"),
     shareKey: digest([
       settingsEnv(files.userSettings),

@@ -102,7 +102,9 @@ const running = (overrides: object = {}) => ({
 async function learn(id = "user:notes", report: object = running()): Promise<void> {
   const session = await open();
   session.watch(() => Promise.resolve(report));
-  await vi.waitUntil(() => records.saved.get(id)?.copy && server.started[0]?.stops);
+  await vi.waitUntil(
+    () => records.all.some((known) => known.id === id && known.copy) && server.started[0]?.stops,
+  );
   server.started.length = 0;
 }
 
@@ -120,7 +122,7 @@ describe("handing the owner's MCP servers over", () => {
     const first = await open();
     expect(first.entries).toEqual({});
     first.watch(() => Promise.resolve(running()));
-    await vi.waitUntil(() => records.saved.size === 1);
+    await vi.waitUntil(() => records.all.length === 1);
 
     expect(Object.keys((await open()).entries)).toEqual(["notes"]);
   });
@@ -146,7 +148,7 @@ describe("handing the owner's MCP servers over", () => {
       .mockResolvedValueOnce(running({ status: "pending" }))
       .mockResolvedValue(running());
     (await open()).watch(status);
-    await vi.waitUntil(() => records.saved.size === 1);
+    await vi.waitUntil(() => records.all.length === 1);
     expect(status).toHaveBeenCalledTimes(2);
   });
 
@@ -190,6 +192,22 @@ describe("handing the owner's MCP servers over", () => {
     expect(launch.env).toMatchObject({ TOKEN: "very secret" });
     expect(launch.env).not.toHaveProperty("FROM_PROJECT");
     expect(launch.env).not.toHaveProperty("CLAUDE_PROJECT_DIR");
+  });
+
+  it("reads a server again after the owner changed a value in its entry", async () => {
+    const entry = (sets: string) => ({ ...NOTES, env: { ...NOTES.env, TOOLSETS: sets } });
+    claude.configure({ mcpServers: { notes: entry("repos") } });
+    await learn();
+    expect(Object.keys((await open()).entries)).toEqual(["notes"]);
+
+    claude.configure({ mcpServers: { notes: entry("repos,issues") } });
+    server.lists = { tools: [{ name: "echo" }, { name: "issues" }] };
+    const session = await open();
+    expect(session.entries).toEqual({});
+    session.watch(() => Promise.resolve(running()));
+
+    await vi.waitUntil(() => records.all[0]?.copy?.lists["tools/list"]?.length === 2);
+    expect(Object.keys((await open()).entries)).toEqual(["notes"]);
   });
 
   it.each([
@@ -250,7 +268,7 @@ describe("handing the owner's MCP servers over", () => {
     await learn();
     const session = await open();
     expect(Object.keys(session.entries)).toEqual(["notes"]);
-    expect(JSON.stringify([...records.saved.values(), session.entries])).not.toContain("secret");
+    expect(JSON.stringify([...records.all, session.entries])).not.toContain("secret");
   });
 
   /** A server npx fetches, set up by the project's own file or by the owner. */

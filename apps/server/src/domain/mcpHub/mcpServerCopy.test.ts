@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { answerFromCopy, speaksUnasked, type McpServerCopy } from "./mcpServerCopy.js";
+import { answerFromCopy, isSameOffer, speaksUnasked, type McpServerCopy } from "./mcpServerCopy.js";
 import { changedLists, readServerCopy } from "./readServerCopy.js";
 
 const COPY: McpServerCopy = {
@@ -47,6 +47,14 @@ describe("answerFromCopy", () => {
     expect(answerFromCopy(list, COPY, "C:/b")).toBeNull();
     const without = { ...COPY, lists: { "resources/list": [] } };
     expect(answerFromCopy(list, without, "C:/b")?.result).toEqual({ resources: [] });
+  });
+});
+
+describe("isSameOffer", () => {
+  it("compares what a server showed, not where", () => {
+    expect(isSameOffer(COPY, { ...COPY, folder: "C:/b" })).toBe(true);
+    expect(isSameOffer(COPY, { ...COPY, lists: { "tools/list": [] } })).toBe(false);
+    expect(isSameOffer(COPY, { ...COPY, init: { ...COPY.init, instructions: "" } })).toBe(false);
   });
 });
 

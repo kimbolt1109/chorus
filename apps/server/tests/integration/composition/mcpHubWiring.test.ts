@@ -55,6 +55,7 @@ describe("the MCP servers in createChorusApp", () => {
       project: null,
       canShare: true,
       hash: "abc",
+      place: "C:/work",
       asks: null,
       unsupported: null,
       copy: { init: {}, lists: { "tools/list": [] }, folder: null },

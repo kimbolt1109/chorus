@@ -69,6 +69,20 @@ describe("the servers Claude Code would start", () => {
     expect(inWorktree.project).toBe(claude.project);
   });
 
+  it("work in the same place in every worktree, and in another one in each folder", async () => {
+    claude.configure({ mcpServers: { a: tool("a") } });
+    const gitDir = join(claude.project, ".git", "worktrees", "side");
+    claude.put("project/.git/worktrees/side/commondir", "../..\n");
+    claude.put("side/.git", `gitdir: ${gitDir}\n`);
+    for (const folder of ["project", "side", "plain"]) claude.put(`${folder}/app/file`, "");
+    const placeOf = async (folder: string) => (await only(join(claude.root, folder))).place;
+
+    expect(await placeOf("side")).toBe(claude.project);
+    expect(await placeOf("side/app")).toBe(join(claude.project, "app"));
+    expect(await placeOf("project/app")).toBe(join(claude.project, "app"));
+    expect(await placeOf("plain/app")).toBe(join(claude.root, "plain", "app"));
+  });
+
   it("are left alone where the owner or an organisation keeps rules about servers", async () => {
     claude.configure({ mcpServers: { a: tool("a") } });
     expect(await claude.read()).toHaveLength(1);
@@ -96,6 +110,20 @@ describe("a server's description", () => {
     expect(before).toMatchObject({ command: "/opt/tool/bin/tool", args: ["--port", "1"] });
     expect(after.hash).toBe(before.hash);
     expect(after.shareKey).not.toBe(before.shareKey);
+    expect(after.valuesKey).not.toBe(before.valuesKey);
+  });
+
+  it("tells changed values also when they come from elsewhere", async () => {
+    claude.configure({ mcpServers: { a: tool("a", { env: { SETS: "${SETS}" } }) } });
+    const keys = new Set([(await only()).valuesKey]);
+    claude.env = { ...claude.env, SETS: "repos" };
+    keys.add((await only()).valuesKey);
+    claude.put("project/.claude/settings.json", { env: { MORE: "issues" } });
+    keys.add((await only()).valuesKey);
+    claude.put("home/.claude/settings.json", { env: { MORE: "none" } });
+    keys.add((await only()).valuesKey);
+    expect(keys.size).toBe(4);
+    expect((await only()).valuesKey).toBe([...keys].at(-1));
   });
 
   it("changes with the command, the arguments and the names of the variables", async () => {

@@ -51,6 +51,11 @@ export function speaksUnasked(init: Record<string, unknown>): boolean {
   return isRecord(experimental) && Object.keys(experimental).some((key) => /^claude\//.test(key));
 }
 
+/** Whether two starts of a server showed the same, wherever they were. */
+export function isSameOffer(one: McpServerCopy, other: McpServerCopy): boolean {
+  return JSON.stringify([one.init, one.lists]) === JSON.stringify([other.init, other.lists]);
+}
+
 /**
  * The answer to a request that needs no running server, or null. `folder` is where this session's
  * server would run: resources read in another folder are not an answer.

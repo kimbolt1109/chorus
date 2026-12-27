@@ -121,6 +121,23 @@ describe("McpServerLink", () => {
     expect(stream).toMatchObject({ messages: [], ended: true });
   });
 
+  it("takes the lists another start showed, but not over those of its own server", async () => {
+    const { link, call, sentCalls } = setUp();
+    const client = aClient();
+    link.attach(client);
+    const other = { ...COPY, lists: { "tools/list": [{ name: "other" }] } };
+
+    link.adopt(other);
+
+    expect(link.copy).toEqual(other);
+    expect(client.told.map(({ method }) => method)).toEqual(["notifications/tools/list_changed"]);
+    call(client, 1, "a");
+    await sentCalls(1);
+    await vi.waitUntil(() => link.copy?.lists["tools/list"]?.[0] !== other.lists["tools/list"][0]);
+    link.adopt(other);
+    expect(link.copy?.lists).toEqual(COPY.lists);
+  });
+
   it("fails the open calls when the server dies, and starts it again for the next one", async () => {
     const { server, call, process, sentCalls } = setUp();
     const client = aClient();

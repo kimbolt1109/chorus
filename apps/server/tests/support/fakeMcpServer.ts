@@ -102,17 +102,27 @@ export class CollectedStream implements McpStream {
 }
 
 export class McpRecordsInMemory implements McpServerRecords {
-  readonly saved = new Map<string, McpServerRecord>();
-  read(id: string): Promise<McpServerRecord | null> {
-    return Promise.resolve(this.saved.get(id) ?? null);
+  private readonly saved = new Map<string, McpServerRecord>();
+
+  get all(): McpServerRecord[] {
+    return [...this.saved.values()].reverse();
+  }
+  read(server: Pick<McpServerRecord, "id" | "hash">, place: string | null) {
+    return Promise.resolve(this.saved.get(keyOf({ ...server, place })) ?? null);
   }
   save(record: McpServerRecord): Promise<void> {
-    this.saved.set(record.id, record);
+    const key = keyOf(record);
+    this.saved.delete(key);
+    this.saved.set(key, record);
     return Promise.resolve();
   }
   list(): Promise<McpServerRecord[]> {
-    return Promise.resolve([...this.saved.values()]);
+    return Promise.resolve(this.all);
   }
+}
+
+function keyOf({ id, hash, place }: Pick<McpServerRecord, "id" | "hash" | "place">): string {
+  return JSON.stringify([id, hash, place]);
 }
 
 export function anOwnedServer(overrides: Partial<OwnedMcpServer> = {}): OwnedMcpServer {
@@ -122,6 +132,8 @@ export function anOwnedServer(overrides: Partial<OwnedMcpServer> = {}): OwnedMcp
     scope: "user",
     project: null,
     hash: "hash-1",
+    place: "C:/a",
+    valuesKey: "values-1",
     canShare: true,
     shareKey: "key-1",
     entryOptions: {},

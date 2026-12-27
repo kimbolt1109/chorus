@@ -25,6 +25,7 @@ const RecordSchema = z.object({
   project: z.string().nullable(),
   canShare: z.boolean(),
   hash: z.string(),
+  place: z.string().nullable().default(null),
   asks: z.string().nullable(),
   unsupported: z.string().nullable(),
   copy: z
@@ -46,18 +47,24 @@ const DAY_MS = 24 * 60 * 60_000;
 const FORGET_AFTER_MS = 30 * DAY_MS;
 
 /**
- * What Uriel knows of the owner's MCP servers, one file for each. It is only a copy: a file that is
- * missing or cannot be read means that the CLI starts the server and Uriel reads it again.
+ * What Uriel knows of the owner's MCP servers, one file for each definition and place. It is only a
+ * copy: a file that is missing or cannot be read means that the CLI starts the server and Uriel
+ * reads it again.
  */
 export class McpServerFiles implements McpServerRecords {
+  private forgotAt = -Infinity;
+
   constructor(
     private readonly folder: string,
     private readonly now: () => number = Date.now,
   ) {}
 
   /** Every session that has the server reads it, so the file's date tells when it was last there. */
-  async read(id: string): Promise<McpServerRecord | null> {
-    const name = fileName(id);
+  async read(
+    server: Pick<McpServerRecord, "id" | "hash">,
+    place: string | null,
+  ): Promise<McpServerRecord | null> {
+    const name = fileName({ ...server, place });
     const record = await this.readFile(name);
     if (record !== null) {
       const now = new Date(this.now());
@@ -68,7 +75,8 @@ export class McpServerFiles implements McpServerRecords {
 
   async save(record: McpServerRecord): Promise<void> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
-    const file = join(this.folder, fileName(record.id));
+    if (this.now() - this.forgotAt > DAY_MS) await this.forgetUnused();
+    const file = join(this.folder, fileName(record));
     const draft = `${file}.${process.pid}.tmp`;
     await writeFile(draft, JSON.stringify(record), { mode: 0o600 });
     try {
@@ -80,25 +88,26 @@ export class McpServerFiles implements McpServerRecords {
   }
 
   async list(): Promise<McpServerRecord[]> {
-    const names = await readdir(this.folder).catch((): string[] => []);
+    const used = await this.forgetUnused();
     const records = await Promise.all(
-      names
-        .filter((name) => name.endsWith(".json"))
-        .map(async (name) => ((await this.isForgotten(name)) ? null : this.readFile(name))),
+      [...used].sort((a, b) => b[1] - a[1]).map(([name]) => this.readFile(name)),
     );
     return records.filter((record) => record !== null);
   }
 
-  /** Removes the file of a server that no session had for a month. */
-  private async isForgotten(name: string): Promise<boolean> {
-    const file = join(this.folder, name);
-    const used = await stat(file).then(
-      ({ mtimeMs }) => mtimeMs,
-      () => this.now(),
-    );
-    if (this.now() - used < FORGET_AFTER_MS) return false;
-    await unlink(file).catch(() => undefined);
-    return true;
+  /** Removes the files of what no session had for a month; returns when the others were used. */
+  private async forgetUnused(): Promise<Map<string, number>> {
+    this.forgotAt = this.now();
+    const used = new Map<string, number>();
+    const names = await readdir(this.folder).catch((): string[] => []);
+    for (const name of names.filter((entry) => entry.endsWith(".json"))) {
+      const file = join(this.folder, name);
+      const at = (await stat(file).catch(() => null))?.mtimeMs;
+      if (at === undefined) continue;
+      if (this.now() - at < FORGET_AFTER_MS) used.set(name, at);
+      else await unlink(file).catch(() => undefined);
+    }
+    return used;
   }
 
   private async readFile(name: string): Promise<McpServerRecord | null> {
@@ -111,6 +120,7 @@ export class McpServerFiles implements McpServerRecords {
   }
 }
 
-function fileName(id: string): string {
-  return `${createHash("sha256").update(id).digest("hex").slice(0, 32)}.json`;
+function fileName({ id, hash, place }: Pick<McpServerRecord, "id" | "hash" | "place">): string {
+  const key = JSON.stringify([id, hash, place]);
+  return `${createHash("sha256").update(key).digest("hex").slice(0, 32)}.json`;
 }

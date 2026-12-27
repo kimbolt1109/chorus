@@ -27,6 +27,7 @@ const files = (enabledPlugins: object): ClaudeConfigFiles => ({
   chosenConfigDir: null,
   home: "/home",
   projectRoot: "/work",
+  place: "/work",
   global: {},
   userSettings: { enabledPlugins },
   projectSettings: [],
