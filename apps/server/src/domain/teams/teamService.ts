@@ -91,7 +91,9 @@ export class TeamService implements TeamServicePort {
       logger: this.logger,
     });
     // Every team turn goes through this, so a passing provider error needs no user action.
-    const retried = retryTransientTurns(given.threads, {
+    // The second try reads the owner's messages again: what the first one was told may be lost.
+    const told = this.ownerMessages.tellBeforeTurns(given.threads);
+    const threads = retryTransientTurns(told, {
       sleep: given.sleep,
       onRetry: (threadId, failure) => {
         const thread = given.store.getThread(threadId);
@@ -102,7 +104,7 @@ export class TeamService implements TeamServicePort {
         );
       },
     });
-    const deps = { ...given, threads: this.ownerMessages.tellBeforeTurns(retried) };
+    const deps = { ...given, threads };
     this.deps = deps;
     this.bridgeBaseUrl = deps.bridgeBaseUrl ?? (() => null);
     this.integration = new TeamIntegration({

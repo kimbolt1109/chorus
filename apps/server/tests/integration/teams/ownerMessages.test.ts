@@ -1,10 +1,18 @@
 import type { TeamMessage } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { chorusTargetHandle, TimerDeliveryRouter } from "@/domain/timers/timerDelivery.js";
 import { removeTempDirs } from "@tests/support/gitRepo.js";
 
-import { failed, PASS, result, startRun, WAIT_MS, write } from "./retryRig.js";
-import { cleanupTeamHarnesses, fencedBlock, type RecordedTurn } from "./teamHarness.js";
+import { ALPHA, failed, PASS, result, startRun, WAIT_MS, write } from "./retryRig.js";
+import {
+  cleanupTeamHarnesses,
+  createTeamHarness,
+  defaultTeamOptions,
+  fencedBlock,
+  type RecordedTurn,
+  type TeamTestHarness,
+} from "./teamHarness.js";
 
 vi.setConfig({ testTimeout: 200_000 });
 
@@ -139,6 +147,7 @@ describe("what the owner tells a running team", () => {
       (task) => task.status === "running" && task.activeThreadId !== null,
       WAIT_MS,
     );
+    await vi.waitFor(() => expect(scripted.turnsOf("worker")).toHaveLength(1), 10_000);
     harness.steerable.add(activeThreadId!);
 
     await harness.service.post({ runId: run.id, to: "all", text: "OWNER: use tabs" });
@@ -150,6 +159,111 @@ describe("what the owner tells a running team", () => {
     expect(harness.steered[0]!.text).toContain("OWNER: use tabs");
     // The worker has it, so only the conductor is given it in a prompt.
     expect(promptsWith(harness.turns, "OWNER: use tabs")).toEqual(["Conductor: Ship alpha"]);
+  });
+
+  it("is in the second try of a turn when it came during the first, which the provider broke off", async () => {
+    const scripted = await startRun({
+      options: { reviewersPerTask: 0 },
+      worker: async (turn, call) => {
+        if (call === 1) {
+          const { runId } = turn.thread.team!;
+          scripted.harness.steerable.add(turn.thread.id);
+          await scripted.harness.service.post({ runId, to: "all", text: "OWNER: use tabs" });
+          await vi.waitFor(() => expect(scripted.harness.steered).toHaveLength(1));
+          const { failure, ...rest } = failed("Overloaded");
+          return { ...rest, failure: { ...failure!, retryable: true } };
+        }
+        write(turn, "alpha.txt");
+        return result();
+      },
+    });
+    await scripted.settle();
+    const workers = scripted.turnsOf("worker").map(({ prompt }) => prompt);
+    expect(workers.map((prompt) => prompt.includes("OWNER: use tabs"))).toEqual([false, true]);
+  });
+
+  it("stays out of the answers to teammates' questions, and is not taken for given there", async () => {
+    const [EARLY, DURING] = ["OWNER-1: use tabs", "OWNER-2: no emojis"];
+    const answers: RecordedTurn[] = [];
+    const harness: TeamTestHarness = createTeamHarness({
+      script: async (turn) => {
+        const { runId, role } = turn.thread.team!;
+        const post = (text: string) => harness.service.post({ runId, to: "all", text });
+        const ask = async (to: string) => {
+          const question = { to, question: "Which port?" };
+          const { isError } = await harness.bridge.handleToolCall(
+            turn.mcpToken!,
+            "ask_agent",
+            question,
+          );
+          expect(isError).toBeUndefined();
+        };
+        if (turn.prompt.includes("Direct question from")) {
+          answers.push(turn);
+          harness.steerable.add(turn.thread.id);
+          await post(DURING);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          return "4317";
+        }
+        if (role === "conductor") {
+          if (turn.prompt.includes("Write the summary")) return "Done.";
+          return fencedBlock("chorus-plan", { summary: "One", risks: [], tasks: [ALPHA] });
+        }
+        if (role === "reviewer") {
+          await ask("alpha");
+          return fencedBlock("chorus-verdict", PASS);
+        }
+        await post(EARLY);
+        await ask("conductor");
+        write(turn, "alpha.txt");
+        return result();
+      },
+    });
+    const run = await harness.service.create({
+      projectId: harness.project.id,
+      goal: "Ship alpha",
+      options: defaultTeamOptions({ reviewersPerTask: 1, requirePlanApproval: false }),
+    });
+    await harness.waitForRun(run.id, (r) => r.status === "awaiting_final_approval", WAIT_MS);
+
+    // The conductor answers on its own thread, the worker on a helper's: a reviewer may not wake it.
+    expect(answers.map(({ thread }) => thread.title)).toEqual([
+      "Conductor: Ship alpha",
+      "Side-turn: Worker: Alpha",
+    ]);
+    for (const { prompt } of answers) expect(prompt).not.toContain("OWNER-");
+    expect(harness.steered).toEqual([]);
+    expect(promptsWith(harness.turns, EARLY)).toEqual([
+      "Reviewer R1: Alpha",
+      "Conductor: Ship alpha",
+    ]);
+    expect(harness.turns.at(-1)!.prompt).toContain(DURING);
+  });
+
+  it("can be a reminder that a timer sends to the team", async () => {
+    let remind = async (): Promise<void> => undefined;
+    const scripted = await startRun({
+      options: { reviewersPerTask: 1 },
+      worker: async (turn) => {
+        await remind();
+        write(turn, "alpha.txt");
+        return result();
+      },
+      prepare: ({ service, rig }) => {
+        const unused = {} as never;
+        const teams = service;
+        const timers = { threads: unused, terminals: unused, consoles: unused, teams };
+        remind = async () => {
+          const team = chorusTargetHandle("team", rig.store.listTeamRuns({})[0]!.id);
+          await new TimerDeliveryRouter(timers).sendMessage(team, "REMINDER: run the linter");
+        };
+      },
+    });
+    await scripted.settle();
+    expect(promptsWith(scripted.harness.turns, "REMINDER: run the linter")).toEqual([
+      "Reviewer R1: Alpha",
+      "Conductor: Ship alpha",
+    ]);
   });
 
   it("is no instruction when it is a note to oneself", async () => {
