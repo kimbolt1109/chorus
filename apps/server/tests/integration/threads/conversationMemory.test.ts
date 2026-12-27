@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { ProviderError } from "@chorus/core";
+import { ProviderError, type AdapterEvent, type ProviderAdapter } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ReplayScenario } from "@/infrastructure/providers/replay/scenarios.js";
@@ -60,6 +60,31 @@ const ASKS: ReplayScenario = {
     },
   ],
 };
+
+/** Has written a second paragraph of a reply, not all of which is saved, when it asks. */
+const midReply = (replay: ProviderAdapter): ProviderAdapter => ({
+  profile: replay.profile,
+  capabilities: () => replay.capabilities(),
+  probe: () => replay.probe(),
+  readQuota: () => replay.readQuota(),
+  open: async (options) => {
+    const session = await replay.open(options);
+    const { events } = session;
+    const more = async function* (): AsyncGenerator<AdapterEvent> {
+      for await (const event of events) {
+        if (event.type === "request.opened") {
+          const item = { id: "half", type: "assistant_message", status: "running" } as const;
+          const first = "The importer reads one file at a time.\n\n";
+          for (const text of [first, `${first}It skips blank lines.\n\n`]) {
+            yield { type: "item.updated", item: { ...item, text, streaming: true } };
+          }
+        }
+        yield event;
+      }
+    };
+    return Object.defineProperty(session, "events", { value: more() });
+  },
+});
 
 describe("what a provider is told of a conversation it did not have", () => {
   const rigs: ConversationRig[] = [];
@@ -140,6 +165,27 @@ describe("what a provider is told of a conversation it did not have", () => {
       expect(rig.store.getThread(parent.id)?.status).toBe("waiting");
       expect(sent.at(-1)!.text).toContain("its agent may still be changing files");
       expect(sent.at(-1)!.text).not.toContain("stopped");
+    });
+
+    it("holds all that the parent has said so far in the reply it is still writing", async () => {
+      const { rig, say, sent, projectId } = await open({
+        ...noFork,
+        scenarios: [ASKS],
+        adapterFactory: (_profile, replay) => midReply(replay),
+      });
+      const parent = await rig.threads.create({
+        projectId,
+        profileId: "qwen",
+        model: { model: "replay-fast" },
+        mode: "full",
+        worktree: null,
+        message: { text: "build the importer", attachments: [] },
+      });
+      await rig.waitFor(() => rig.store.getThread(parent.id)?.status === "waiting", 30_000);
+      const fork = await rig.threads.fork({ threadId: parent.id });
+      await say(fork.id, "Which files?");
+
+      expect(sent.at(-1)!.text).toContain("It skips blank lines.");
     });
 
     it("finds the fork point of a fork stored before it was recorded", async () => {

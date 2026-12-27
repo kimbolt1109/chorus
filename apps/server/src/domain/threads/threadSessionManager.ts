@@ -12,7 +12,7 @@ import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import type { ProjectServicePort } from "@/domain/projects/projectPorts.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
-import type { LiveOutputHub } from "@/domain/streams/liveOutput.js";
+import { itemStreams, type LiveOutputHub } from "@/domain/streams/liveOutput.js";
 import type { UnitOfWork } from "@/domain/streams/unitOfWork.js";
 import type { ProviderSessionLedgerPort } from "@/domain/usage/usageSummaryPort.js";
 import type { Logger } from "@/lib/logger.js";
@@ -52,6 +52,7 @@ export interface ThreadSessionManagerDeps {
 export class ThreadSessionManager {
   private readonly store: Store;
   private readonly unitOfWork: UnitOfWork;
+  private readonly liveOutput: LiveOutputHub;
   private readonly projects: ProjectServicePort;
   private readonly clock: () => string;
   private readonly newId: () => string;
@@ -65,6 +66,7 @@ export class ThreadSessionManager {
   constructor(deps: ThreadSessionManagerDeps) {
     this.store = deps.store;
     this.unitOfWork = deps.unitOfWork;
+    this.liveOutput = deps.liveOutput;
     this.projects = deps.projects;
     this.clock = deps.clock;
     this.newId = deps.newId;
@@ -95,6 +97,10 @@ export class ThreadSessionManager {
   ): Promise<{ runId: string }> {
     if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     const runtime = this.getOrCreateRuntime(thread.id);
+    if (thread.parent !== null) {
+      // The first turn of a fork is told what the parent has said, and that is read from the store.
+      this.runtimes.get(thread.parent.threadId)?.paragraphBuffer.saveShown();
+    }
 
     if (
       delivery === "steer" &&
@@ -412,6 +418,7 @@ export class ThreadSessionManager {
         paragraphBuffer: new ParagraphBuffer({
           getMode: () => this.projects.getPreferences().streaming,
           onFlush: (runId, item) => persistFlushedItem(this.unitOfWork, threadId, runId, item),
+          live: itemStreams(this.liveOutput, threadId),
         }),
         starting: null,
         deleted: false,

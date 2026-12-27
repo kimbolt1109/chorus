@@ -1,5 +1,7 @@
 import type { ItemStatus, TurnItem } from "@chorus/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { itemStreams, LiveOutputHub, outputKey } from "@/domain/streams/liveOutput.js";
 
 import { ParagraphBuffer, type StreamingMode } from "./paragraphBuffer.js";
 
@@ -14,80 +16,236 @@ function assistant(
   return { type: "assistant_message", id, status, text, streaming };
 }
 
-describe("ParagraphBuffer", () => {
+type Live = { itemId: string; mode: "replace" | "append" | "end"; text: string };
+
+/** A buffer that notes what it saves and what it sends to the live streams. */
+function recording(
+  getMode: () => StreamingMode = () => "paragraph",
+  onSave?: (item: TurnItem) => void,
+) {
+  const flushed: TurnItem[] = [];
+  const live: Live[] = [];
+  const hub = new LiveOutputHub();
+  const { show, end } = itemStreams(hub, "t1");
+  const buffer = new ParagraphBuffer({
+    getMode,
+    onFlush: (_runId, item) => {
+      flushed.push(item);
+      onSave?.(item);
+    },
+    live: {
+      show: (itemId, shown, text) => {
+        const isMore = shown !== undefined && text.startsWith(shown);
+        live.push({
+          itemId,
+          mode: isMore ? "append" : "replace",
+          text: isMore ? text.slice(shown.length) : text,
+        });
+        show(itemId, shown, text);
+      },
+      end: (itemId) => {
+        live.push({ itemId, mode: "end", text: "" });
+        end(itemId);
+      },
+    },
+  });
+  /** What a reader who joins now gets, or null when there is nothing to follow. */
+  const seenBy = (itemId: string): string | null => {
+    let seen: string | null = null;
+    hub.subscribe(outputKey("t1", itemId), {
+      write: (_mode, text) => (seen = text),
+      end: () => {},
+    });
+    return seen;
+  };
+  return { buffer, flushed, live, seenBy };
+}
+
+const savedTexts = (items: readonly TurnItem[]) =>
+  items.map((item) => (item.type === "assistant_message" ? item.text : item.type));
+
+describe("ParagraphBuffer and messages", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("coalesces chunks in paragraph mode and flushes at double-newline boundaries or 400ms", () => {
-    vi.useFakeTimers();
-    const flushed: Array<{ runId: string; item: TurnItem }> = [];
-    const buffer = new ParagraphBuffer({
-      getMode: () => "paragraph",
-      onFlush: (runId, item) => flushed.push({ runId, item }),
-    });
+  it("shows a message at paragraph breaks and every 400 ms, and saves only some of it", () => {
+    const { buffer, flushed, live } = recording();
 
     buffer.push("run-1", assistant("m1", "Hello"));
     buffer.push("run-1", assistant("m1", "Hello world"));
-    expect(flushed).toHaveLength(0);
+    expect(live).toEqual([]);
 
-    // Paragraph boundary triggers immediate flush and cancels the timer.
     buffer.push("run-1", assistant("m1", "Hello world\n\nSecond"));
-    expect(flushed).toHaveLength(1);
-    expect(flushed[0]?.item).toEqual(assistant("m1", "Hello world\n\nSecond"));
+    expect(live).toEqual([{ itemId: "m1", mode: "replace", text: "Hello world\n\nSecond" }]);
+    expect(flushed).toEqual([assistant("m1", "Hello world\n\nSecond")]);
 
-    // Subsequent text without a new paragraph boundary waits up to 400ms.
     buffer.push("run-1", assistant("m1", "Hello world\n\nSecond para"));
     vi.advanceTimersByTime(399);
+    expect(live).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(live[1]).toEqual({ itemId: "m1", mode: "append", text: " para" });
     expect(flushed).toHaveLength(1);
 
-    vi.advanceTimersByTime(1);
-    expect(flushed).toHaveLength(2);
-    expect(flushed[1]?.item).toEqual(assistant("m1", "Hello world\n\nSecond para"));
-
-    // Final completed snapshot flushes immediately.
-    buffer.push("run-1", assistant("m1", "Hello world\n\nSecond para.", "completed", false));
-    expect(flushed).toHaveLength(3);
-    expect(flushed[2]?.item.status).toBe("completed");
+    const final = assistant("m1", "Hello world\n\nSecond para.", "completed", false);
+    buffer.push("run-1", final);
+    expect(live[2]).toEqual({ itemId: "m1", mode: "end", text: "" });
+    expect(flushed).toEqual([assistant("m1", "Hello world\n\nSecond"), final]);
   });
 
-  it("holds streaming updates in turn mode until terminal status or flushAll", () => {
-    vi.useFakeTimers();
-    let mode: StreamingMode = "turn";
-    const flushed: TurnItem[] = [];
-    const buffer = new ParagraphBuffer({
-      getMode: () => mode,
-      onFlush: (_runId, item) => flushed.push(item),
-    });
+  it("saves a message at its start, each time it has grown fourfold, and at its end", () => {
+    const { buffer, flushed, seenBy } = recording();
+    const final = "x".repeat(100);
+
+    for (let length = 1; length <= 100; length += 1) {
+      buffer.push("run-1", assistant("m1", final.slice(0, length)));
+      vi.advanceTimersByTime(400);
+      expect(seenBy("m1")).toBe(final.slice(0, length));
+    }
+    buffer.push("run-1", assistant("m1", final, "completed"));
+
+    expect(savedTexts(flushed).map((text) => text.length)).toEqual([1, 4, 16, 64, 100]);
+    expect(flushed.at(-1)?.status).toBe("completed");
+    expect(seenBy("m1")).toBeNull();
+  });
+
+  it("has the stream open and up to date by the time a reader hears of the message", () => {
+    const seen: (string | null)[] = [];
+    const { buffer, seenBy } = recording(undefined, (item) => seen.push(seenBy(item.id)));
+    buffer.push("run-1", assistant("m1", "One.\n\n"));
+    buffer.push("run-1", assistant("m1", "One.\n\nTwo"));
+    buffer.flushAll();
+    expect(seen).toEqual(["One.\n\n", "One.\n\nTwo"]);
+  });
+
+  it("saves a message at once when its text was rewritten", () => {
+    const { buffer, flushed, live } = recording();
+    for (const text of ["A first try", "Another"]) {
+      buffer.push("run-1", assistant("m1", text));
+      vi.advanceTimersByTime(400);
+    }
+    expect(savedTexts(flushed)).toEqual(["A first try", "Another"]);
+    expect(live.at(-1)).toEqual({ itemId: "m1", mode: "replace", text: "Another" });
+  });
+
+  it("sees a paragraph break whose characters arrive one by one", () => {
+    const { buffer, live } = recording();
+    const text = "One\r\n\r\nTwo\n\nThree\n\n\n\n";
+    for (let length = 1; length <= text.length; length += 1) {
+      buffer.push("run-1", assistant("m1", text.slice(0, length)));
+    }
+    expect(live.map((entry) => entry.text)).toEqual([
+      "One\r\n\r\n",
+      "Two\n\n",
+      "Three\n\n",
+      "\n\n",
+    ]);
+  });
+
+  it("shows nothing of a message in turn mode before it ends or the turn does", () => {
+    const { buffer, flushed, live } = recording(() => "turn");
 
     buffer.push("run-1", assistant("m1", "Paragraph 1\n\nParagraph 2"));
-    vi.advanceTimersByTime(1000);
-    expect(flushed).toHaveLength(0);
+    vi.advanceTimersByTime(1_000);
+    expect(flushed).toEqual([]);
+    expect(live).toEqual([]);
 
-    buffer.push("run-1", assistant("m1", "Paragraph 1\n\nParagraph 2 done", "completed", false));
-    expect(flushed).toHaveLength(1);
-    expect(flushed[0]).toEqual(
-      assistant("m1", "Paragraph 1\n\nParagraph 2 done", "completed", false),
-    );
+    const final = assistant("m1", "Paragraph 1\n\nParagraph 2 done", "completed", false);
+    buffer.push("run-1", final);
+    expect(flushed).toEqual([final]);
 
-    // Also flushes buffered content on flushAll (e.g., turn end without completed item).
     buffer.push("run-2", assistant("m2", "Partial answer"));
     expect(flushed).toHaveLength(1);
     buffer.flushAll();
-    expect(flushed).toHaveLength(2);
-    expect(flushed[1]).toEqual(assistant("m2", "Partial answer"));
-
-    mode = "paragraph";
-    expect(mode).toBe("paragraph");
+    expect(flushed.slice(1)).toEqual([assistant("m2", "Partial answer")]);
   });
 
-  it("flushes immediately on interrupted and failed statuses and passes non-assistant items through", () => {
-    vi.useFakeTimers();
-    const flushed: TurnItem[] = [];
-    const buffer = new ParagraphBuffer({
-      getMode: () => "turn",
-      onFlush: (_runId, item) => flushed.push(item),
+  it("goes quiet when the preference changes to turn while a message is written", () => {
+    let mode: StreamingMode = "paragraph";
+    const { buffer, flushed, seenBy } = recording(() => mode);
+    buffer.push("run-1", assistant("m1", "One\n\n"));
+    mode = "turn";
+    buffer.push("run-1", assistant("m1", "One\n\nTwo\n\nThree\n\nFour\n\nFive\n\n"));
+    vi.advanceTimersByTime(1_000);
+    expect(seenBy("m1")).toBe("One\n\n");
+    expect(flushed).toHaveLength(1);
+  });
+
+  it("saves what is held in the middle of a turn, and the message streams on", () => {
+    const { buffer, flushed, live, seenBy } = recording();
+    buffer.push("run-1", assistant("m1", "One.\n\n"));
+    buffer.push("run-1", assistant("m1", "One.\n\nTwo"));
+
+    buffer.flushAll();
+    buffer.flushAll();
+    expect(savedTexts(flushed)).toEqual(["One.\n\n", "One.\n\nTwo"]);
+    buffer.push("run-1", assistant("m1", "One.\n\nTwo.\n\n"));
+
+    expect(seenBy("m1")).toBe("One.\n\nTwo.\n\n");
+    expect(live.map((entry) => entry.mode)).toEqual(["replace", "append", "append"]);
+    expect(flushed).toHaveLength(2);
+  });
+
+  it("saves only what readers have seen begin, when another thread is about to read it", () => {
+    let mode: StreamingMode = "paragraph";
+    const { buffer, flushed } = recording(() => mode);
+    buffer.push("run-1", assistant("seen", "One.\n\n"));
+    buffer.push("run-1", assistant("seen", "One.\n\nTwo"));
+    mode = "turn";
+    buffer.push("run-1", assistant("unseen", "Not yet"));
+
+    buffer.saveShown();
+    buffer.saveShown();
+
+    expect(savedTexts(flushed)).toEqual(["One.\n\n", "One.\n\nTwo"]);
+  });
+
+  it("closes the messages of a finished run and no others", () => {
+    const { buffer, flushed, seenBy } = recording();
+    buffer.push("run-1", assistant("m1", "One.\n\n"));
+    buffer.push("run-1", assistant("m1", "One.\n\nTwo"));
+    buffer.push("run-2", assistant("m2", "Other.\n\n"));
+
+    buffer.finishRun("run-1");
+
+    expect(savedTexts(flushed)).toEqual(["One.\n\n", "Other.\n\n", "One.\n\nTwo"]);
+    expect(seenBy("m1")).toBeNull();
+    expect(seenBy("m2")).toBe("Other.\n\n");
+  });
+
+  it("lets the agents of a finished run go on writing when they work in the background", () => {
+    const { buffer, seenBy } = recording();
+    const nested = (text: string): TurnItem => ({
+      ...assistant("a1", text),
+      parentItemId: "agent",
     });
+    buffer.push("run-1", nested("One.\n\n"));
+
+    buffer.finishRun("run-1", { agentsGoOn: true });
+    buffer.push("run-1", nested("One.\n\nTwo.\n\n"));
+    expect(seenBy("a1")).toBe("One.\n\nTwo.\n\n");
+
+    buffer.finishRun("run-1");
+    expect(seenBy("a1")).toBeNull();
+  });
+
+  it("closes every message and saves nothing more once cleared", () => {
+    const { buffer, flushed, seenBy } = recording();
+    buffer.push("run-1", assistant("m1", "One.\n\n"));
+    buffer.push("run-1", assistant("m1", "One.\n\nTwo"));
+
+    buffer.clear();
+    vi.advanceTimersByTime(1_000);
+
+    expect(savedTexts(flushed)).toEqual(["One.\n\n"]);
+    expect(seenBy("m1")).toBeNull();
+  });
+
+  it("flushes immediately on interrupted and failed statuses and passes other items through", () => {
+    const { buffer, flushed } = recording(() => "turn");
 
     const cmd: TurnItem = {
       type: "command",
@@ -122,15 +280,6 @@ function command(outputPreview: string, extra: Partial<CommandItem> = {}): Comma
     outputTruncated: false,
     ...extra,
   };
-}
-
-function recording(): { buffer: ParagraphBuffer; flushed: TurnItem[] } {
-  const flushed: TurnItem[] = [];
-  const buffer = new ParagraphBuffer({
-    getMode: () => "paragraph",
-    onFlush: (_runId, item) => flushed.push(item),
-  });
-  return { buffer, flushed };
 }
 
 describe("ParagraphBuffer and items that grow while they run", () => {

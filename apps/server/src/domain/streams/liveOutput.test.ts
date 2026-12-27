@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  itemStreams,
   LiveOutputHub,
   type LiveOutputEndReason,
   type LiveOutputSink,
@@ -42,6 +43,35 @@ describe("LiveOutputHub", () => {
       { mode: "replace", text: "line 1\nline 2\n" },
       { mode: "append", text: "line 3\n" },
     ]);
+  });
+
+  it("sends only what was added when the text goes on, and all of it otherwise", () => {
+    const hub = new LiveOutputHub();
+    const key = outputKey("t1", "msg");
+    hub.extend(key, undefined, "One");
+    const sink = recordingSink();
+    hub.subscribe(key, sink);
+    hub.extend(key, "One", "One two");
+    hub.extend(key, "One two", "One two");
+    hub.extend(key, "One two", "Another");
+    expect(sink.writes).toEqual([
+      { mode: "replace", text: "One" },
+      { mode: "append", text: " two" },
+      { mode: "replace", text: "Another" },
+    ]);
+  });
+
+  it("opens and ends the streams of one thread's items by their id", () => {
+    const hub = new LiveOutputHub();
+    const streams = itemStreams(hub, "t1");
+    streams.show("m1", undefined, "One");
+    const sink = recordingSink();
+    hub.subscribe(outputKey("t1", "m1"), sink);
+    streams.show("m1", "One", "One two");
+    streams.end("m1");
+    expect(sink.writes.map((write) => write.text)).toEqual(["One", " two"]);
+    expect(sink.ended).toEqual(["removed"]);
+    expect(hub.isOpen(outputKey("t1", "m1"))).toBe(false);
   });
 
   it("keeps only the newest characters within the tail limit", () => {

@@ -1,7 +1,8 @@
 /**
- * Live, unpersisted text streams: a running command's output (`output:<threadId>:<itemId>`) and
- * terminal sessions (`terminal:<terminalId>`). Each key keeps a bounded tail so a subscriber that
- * arrives late first gets the tail as one "replace", then every later chunk as "append".
+ * Live, unpersisted text streams: a running command's output or a text that is being written
+ * (`output:<threadId>:<itemId>`) and terminal sessions (`terminal:<terminalId>`). Each key keeps a
+ * bounded tail so a subscriber that arrives late first gets the tail as one "replace", then every
+ * later chunk as "append".
  */
 import { OUTPUT_TAIL_CHARS } from "@chorus/core";
 
@@ -32,6 +33,20 @@ export function terminalKey(terminalId: string): LiveOutputKey {
   return `terminal:${terminalId}`;
 }
 
+/** The live streams of one thread's items, for a text that is handed over whole each time. */
+export interface ItemStreams {
+  /** Brings the stream to `text`; `shown` is what it was last brought to, if it is open. */
+  show(itemId: string, shown: string | undefined, text: string): void;
+  end(itemId: string): void;
+}
+
+export function itemStreams(hub: LiveOutputHub, threadId: string): ItemStreams {
+  return {
+    show: (itemId, shown, text) => hub.extend(outputKey(threadId, itemId), shown, text),
+    end: (itemId) => hub.close(outputKey(threadId, itemId)),
+  };
+}
+
 export class LiveOutputHub {
   private readonly channels = new Map<LiveOutputKey, Channel>();
 
@@ -51,6 +66,12 @@ export class LiveOutputHub {
     channel.tail.replace(text);
     const kept = channel.tail.toString();
     for (const sink of channel.sinks) sink.write("replace", kept);
+  }
+
+  /** Brings the key from `shown` to `text`, sending only the new part when there is one. */
+  extend(key: LiveOutputKey, shown: string | undefined, text: string): void {
+    if (shown !== undefined && text.startsWith(shown)) this.append(key, text.slice(shown.length));
+    else this.replace(key, text);
   }
 
   /** Ends the key: subscribers get `end("removed")` and the tail is dropped. */
