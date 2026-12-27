@@ -10,7 +10,6 @@ import { deleteFolder } from "@/lib/deleteFolder.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { keepCopy } from "./keptCopies.js";
-import type { TeamPersistence } from "./teamPersistence.js";
 
 const NAMED = 5;
 /** How `moveAside` names a folder whose files may be in no copy. */
@@ -19,7 +18,7 @@ const KEPT = /\.kept-[0-9a-f]{8}$/;
 export interface TaskFolderDeps {
   git: WorkspaceGit;
   /** Told, as a line in the run, where a copy of uncommitted files is. */
-  persistence: Pick<TeamPersistence, "postSystem">;
+  persistence: { postSystem(runId: string, text: string): unknown };
   logger: Logger;
 }
 

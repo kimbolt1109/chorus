@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "@/lib/logger.js";
 import { aTeamRun } from "@tests/support/entities.js";
 import {
+  createNestedRepo,
   createRepo,
   createTempDir,
   createWorkspaceForTests,
@@ -143,6 +144,43 @@ describe("the integration folder of a run", () => {
     expect(branchIn(path)).toBe(BRANCH);
     const copy = /commit ([0-9a-f]{12})/.exec(notices.join())![1]!;
     expect(repo.git("show", `${copy}:half.txt`)).toBe("half");
+  });
+
+  it("is removed once a copy holds what was never committed in it, and says where", async () => {
+    const { repo, folder, run, notices } = project();
+    const path = await folder.ensure(run, repo.dir);
+    repoAt(path).write("README.md", "# the owner's try\n");
+    repoAt(path).write("notes/new.txt", "not committed\n");
+
+    await folder.remove(run, repo.dir);
+
+    expect(existsSync(path)).toBe(false);
+    expect(notices).toEqual([expect.stringContaining("notes/new.txt")]);
+    const copy = /commit ([0-9a-f]{12})/.exec(notices.join())![1]!;
+    expect(repo.git("show", `${copy}:notes/new.txt`)).toBe("not committed");
+    expect(repo.git("show", `${copy}:README.md`)).toBe("# the owner's try");
+  });
+
+  it("is removed without a word when everything in it is committed", async () => {
+    const { repo, folder, run, notices } = project();
+    const path = await folder.ensure(run, repo.dir);
+
+    await folder.remove(run, repo.dir);
+
+    expect(existsSync(path)).toBe(false);
+    expect(notices).toEqual([]);
+  });
+
+  it("stays, and says so, when it holds a repository of its own", async () => {
+    const { repo, folder, run, notices } = project();
+    const path = await folder.ensure(run, repo.dir);
+    createNestedRepo(repoAt(path), "vendor/tool");
+
+    await folder.remove(run, repo.dir);
+    await folder.remove(run, repo.dir);
+
+    expect(existsSync(join(path, "vendor", "tool", "inner.txt"))).toBe(true);
+    expect(notices).toEqual([expect.stringContaining(`${path} stays`)]);
   });
 
   it("is told apart from a task's folder and from another run's", () => {

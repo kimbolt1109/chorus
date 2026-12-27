@@ -33,6 +33,9 @@ removed with what they had not committed.
   because it may be one the owner had turned down.
 - **A failing run leaves folders with unsaved files as they are,** with a line in the run that names
   them. Clean ones are removed; their branches hold everything.
+  The integration folder is removed even then, because a resumed run would merge on top of what is in
+  it. As at Finish and Cancel, what was not committed is copied first and a line says where; a folder
+  with a git repository of its own stays.
 - **A git step that fails while the scheduler is readied is tried once more** before the run fails.
   So is one that fails while a run is picked up after a restart or a resume.
 

@@ -9,7 +9,7 @@ import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
 import { keepCopy } from "./keptCopies.js";
-import { moveAside } from "./taskFolders.js";
+import { moveAside, removeTaskFolders } from "./taskFolders.js";
 
 /** No task folder has this name or starts with it and a dot: a task's id holds no dot. */
 const NAME = "integration";
@@ -66,12 +66,17 @@ export class IntegrationFolder {
     return this.present(run, listed)?.path ?? null;
   }
 
+  /**
+   * As a task folder is removed: a copy of what was never committed in it is kept first. Also for a
+   * failed run, whose next merge would otherwise take up what somebody left in the folder.
+   */
   async remove(run: TeamRun, projectPath: string): Promise<void> {
-    const { git, logger } = this.deps;
+    const { git, logger, onNotice } = this.deps;
+    const persistence = { postSystem: (id: string, text: string) => onNotice?.(id, text) };
     try {
-      for (const { path } of await git.listWorktrees(projectPath)) {
-        if (this.isOwn(run.id, path)) await git.removeWorktree(projectPath, path);
-      }
+      const listed = await git.listWorktrees(projectPath);
+      const own = listed.filter(({ path }) => this.isOwn(run.id, path)).map(({ path }) => path);
+      await removeTaskFolders({ git, logger, persistence }, run.id, projectPath, own);
     } catch (error) {
       logger.warn("failed to remove integration worktree", { runId: run.id, projectPath, error });
     }
