@@ -319,7 +319,7 @@ export class ThreadService implements ThreadServicePort {
       settling = patch.lifecycle === "settled" && current.lifecycle !== "settled";
       archiving = !current.archived && patch.archived === true;
       if (settling || archiving) {
-        requireAnswered(current.id, this.sessions, archiving ? "archiving it" : "settling it");
+        requireAnswered(current.id, this.sessions, archiving ? "archiving" : "settling");
       }
       const next = ThreadSchema.parse({
         ...current,
@@ -364,10 +364,11 @@ export class ThreadService implements ThreadServicePort {
       await this.closeIdleRuntime(updated.id);
     }
 
-    if (archiving) this.onThreadClosed?.(updated.id);
-    const isIdle = !this.sessions.isBusy(updated.id);
-    if ((settling || archiving) && (isIdle || this.sessions.waitsForOwnerOnly(updated.id))) {
-      await this.sessions.closeSession(updated.id);
+    if (archiving) {
+      this.onThreadClosed?.(updated.id);
+      if (!this.sessions.isBusy(updated.id) || this.sessions.waitsForOwnerOnly(updated.id)) {
+        await this.sessions.closeSession(updated.id);
+      }
     }
 
     return updated;

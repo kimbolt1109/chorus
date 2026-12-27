@@ -35,15 +35,25 @@ export function requireIdle(thread: Thread, work: ChatWork, action: string): voi
   );
 }
 
-/** Refuses to put a chat away while its turn waits for the owner, who would not see it any more. */
+export interface OwnerWaits {
+  turnWaitsForOwner: (threadId: string) => boolean;
+  waitsForOwnerOnly: (threadId: string) => boolean;
+}
+
+/**
+ * Refuses to put a chat away while something in it waits for the owner, who would not see it any
+ * more. An agent that waits after its turn does not hold up archiving, which ends it.
+ */
 export function requireAnswered(
   threadId: string,
-  work: { turnWaitsForOwner: (threadId: string) => boolean },
-  action: string,
+  waits: OwnerWaits,
+  action: "archiving" | "settling",
 ): void {
-  if (!work.turnWaitsForOwner(threadId)) return;
+  const isTurn = waits.turnWaitsForOwner(threadId);
+  if (!isTurn && (action === "archiving" || !waits.waitsForOwnerOnly(threadId))) return;
+  const work = isTurn ? "the running turn" : "its agents";
   throw new ConflictError(
-    `This chat waits for your answer. Answer it, or stop the running turn, before ${action}.`,
+    `This chat waits for your answer. Answer it, or stop ${work}, before ${action} it.`,
   );
 }
 

@@ -45,12 +45,24 @@ describe("what a chat at work refuses", () => {
     );
   });
 
-  it("is to be put away while its turn waits for the owner", () => {
-    const putAway = (isWaiting: boolean) => () =>
-      requireAnswered("thread-1", { turnWaitsForOwner: () => isWaiting }, "archiving it");
-    expect(putAway(false)).not.toThrow();
-    expect(putAway(true)).toThrow(
+  it("is to be put away while something in it waits for the owner", () => {
+    const putAway = (action: "archiving" | "settling", waiting?: "turn" | "agent") => () =>
+      requireAnswered(
+        "thread-1",
+        {
+          turnWaitsForOwner: () => waiting === "turn",
+          waitsForOwnerOnly: () => waiting === "agent",
+        },
+        action,
+      );
+    expect(putAway("archiving")).not.toThrow();
+    expect(putAway("settling")).not.toThrow();
+    expect(putAway("archiving", "agent")).not.toThrow();
+    expect(putAway("archiving", "turn")).toThrow(
       "This chat waits for your answer. Answer it, or stop the running turn, before archiving it.",
+    );
+    expect(putAway("settling", "agent")).toThrow(
+      "This chat waits for your answer. Answer it, or stop its agents, before settling it.",
     );
   });
 });
