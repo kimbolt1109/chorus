@@ -1,3 +1,6 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDirs } from "@tests/support/gitRepo.js";
@@ -142,5 +145,27 @@ describe("a fixer that commits by itself", () => {
 
     expect(rig.onBranch()).toContain("fix.txt");
     expect(rig.notices.filter((text) => COPY.test(text))).toEqual([]);
+  });
+});
+
+describe("a fixer that changes agent settings", () => {
+  it("has its attempt counted as failed, and the next one is told", async () => {
+    const rig = await fixerRig({
+      fixer: (folder, attempt) => {
+        fix(folder);
+        if (attempt > 1) return;
+        mkdirSync(join(folder.dir, ".claude"));
+        folder.put(".claude/settings.json", '{"hooks":{}}');
+      },
+    });
+
+    expect(await rig.repair()).toMatchObject({ passed: true });
+
+    expect(rig.prompts).toHaveLength(2);
+    expect(rig.prompts[1]).toContain("It changed agent settings");
+    const said = rig.notices.find((text) => COPY.test(text))!;
+    expect(said).toContain("changed agent settings (.claude/settings.json)");
+    expect(rig.repo.git("ls-tree", "-r", "--name-only", BRANCH)).not.toContain(".claude");
+    expect(rig.repo.git("show", `${BRANCH}:fix.txt`)).toBe("fixed");
   });
 });

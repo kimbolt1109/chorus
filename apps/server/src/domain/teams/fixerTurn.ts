@@ -12,6 +12,7 @@ import { checkOutputOf, FULL_CHECK_CHARS } from "./checkOutputs.js";
 import type { HeldTestChange, HelperChange } from "./heldTestChanges.js";
 import type { HelperTurns } from "./helperTurns.js";
 import { runIntegrationAgent, type IntegrationAgentDeps } from "./integrationAgent.js";
+import { nameFiles } from "./taskFolders.js";
 import type { CheckRunResult } from "./teamPorts.js";
 import { buildFixerPrompt, type FixerAttempt } from "./teamPrompts.js";
 
@@ -42,9 +43,10 @@ export interface FixerTurnInput {
 export interface FixerTurn {
   /**
    * "kept": its change was examined and committed. "off_branch": it finished, but left its change
-   * somewhere else than on the run's branch. Unless it is kept, nothing of the change is left.
+   * somewhere else than on the run's branch. "settings": it changed agent settings, and the folder
+   * has to be made again. Unless it is kept, nothing of the change is left.
    */
-  outcome: "kept" | "off_branch" | "unfinished";
+  outcome: "kept" | "off_branch" | "settings" | "unfinished";
   /** Set when the change weakened the tests. */
   held: HeldTestChange | null;
   /** The fixer's final words. */
@@ -56,13 +58,18 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
   const { run, project, failed, attempt, cwd, signal } = input;
   const from = await deps.turns.begin(run.id, cwd);
   try {
-    const { outcome: turn, author } = await runIntegrationAgent(deps, {
+    const {
+      outcome: turn,
+      author,
+      settings,
+    } = await runIntegrationAgent(deps, {
       run,
       project,
       taskId: null,
       role: "fixer",
       title: `Integration fixer #${attempt}`,
       worktreePath: cwd,
+      from,
       prefs: [...run.options.routing.hard, ...run.options.routing.medium, run.options.conductor],
       prompt: buildFixerPrompt({
         goal: run.goal,
@@ -77,6 +84,11 @@ export async function runFixerTurn(deps: FixerTurnDeps, input: FixerTurnInput): 
       signal,
     });
     const reply = turn.finalText;
+    if (settings.length > 0) {
+      const why = `Integration fixer ${attempt} changed agent settings (${nameFiles(settings)}), which nobody has read, so the attempt counts as failed and the change was taken out again.`;
+      await deps.turns.discard(run, project.path, why);
+      return { outcome: "settings", held: null, reply };
+    }
     if (turn.status !== "completed" || signal?.aborted === true) {
       return { outcome: "unfinished", held: null, reply };
     }

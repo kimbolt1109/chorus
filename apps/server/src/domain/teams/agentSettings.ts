@@ -3,6 +3,8 @@ import type { TeamRun, TeamTask } from "@chorus/core";
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 
+import { nameFiles } from "./taskFolders.js";
+
 /**
  * Project files a coding CLI loads as settings. Their environment, helper commands, MCP servers,
  * plugins and permission rules act on this machine, so a folder where they were edited is not one to
@@ -37,8 +39,6 @@ const WORKING_PATHS = [
   ".claude/*.lock",
 ];
 
-const NAMED = 5;
-
 /**
  * The settings files in `cwd` that differ from `commit`, ignored ones included. `envFile` adds the
  * project .env, which only some CLIs load.
@@ -53,17 +53,17 @@ export function changedAgentSettings(
   return git.changedOnDisk(cwd, commit, paths, WORKING_PATHS);
 }
 
-/** Whether an agent this run can open in a task folder loads the project .env. */
+/** Whether an agent this run can open, for `task` or for another, loads the project .env. */
 export function runLoadsEnvFile(
   providers: Pick<ProviderRegistryPort, "getEntry">,
   run: TeamRun,
-  task: TeamTask,
+  task: TeamTask | null,
 ): boolean {
   const { byKind = {}, ...rows } = run.options.routing;
   const refs = [
     ...Object.values(rows).flat(),
     ...Object.values(byKind).flatMap((row) => Object.values(row).flat()),
-    task.assignee,
+    task?.assignee,
   ];
   return refs.some((ref) => {
     const entry = ref == null ? null : providers.getEntry(ref.profileId);
@@ -73,7 +73,5 @@ export function runLoadsEnvFile(
 
 /** Why no agent is opened in a folder whose settings changed. */
 export function settingsChangedReason(files: readonly string[]): string {
-  const named = files.slice(0, NAMED).join(", ");
-  const more = files.length > NAMED ? ` and ${files.length - NAMED} more` : "";
-  return `Agent settings changed in the task folder (${named}${more}), and an agent opened there would load them`;
+  return `Agent settings changed in the task folder (${nameFiles(files)}), and an agent opened there would load them`;
 }

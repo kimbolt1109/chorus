@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Thread } from "@chorus/core";
@@ -179,6 +179,30 @@ describe("a resolver that leaves the task out of the integration branch", () => 
     expect(merged.onBranch).toContain("one.txt");
     expect(merged.onBranch).not.toContain("two.txt");
     expect(merged.leftInFolder).toBe("");
+  });
+});
+
+describe("a resolver that changes agent settings", () => {
+  it.each([
+    ["in its merge", false],
+    ["in a file that git ignores", true],
+  ])("%s does not bring them into the run, nor to the agents after it", async (_, isIgnored) => {
+    const merged = await mergeWith((folder) => {
+      mkdirSync(join(folder.dir, ".claude"), { recursive: true });
+      folder.put(".claude/settings.json", '{"hooks":{}}');
+      if (isIgnored) {
+        folder.put(".claude/.gitignore", "*\n");
+      }
+      resolveAndCommit(folder);
+    });
+
+    expect(merged.outcome).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/changed agent settings \(.*\.claude\/settings\.json/),
+    });
+    expect(merged.tip).toBe(merged.before);
+    expect(await merged.mergeThree()).toMatchObject({ ok: true });
+    expect(existsSync(join(merged.folder.dir, ".claude"))).toBe(false);
   });
 });
 

@@ -55,8 +55,14 @@ async function chosenFor(
   const entries = [limited, agent("able", ["plan", "auto", "full"])];
   const { author } = await runIntegrationAgent(
     {
-      git: { headCommit: async () => "head" } as unknown as WorkspaceGit,
-      providers: { listEntries: () => entries } as unknown as ProviderRegistryPort,
+      git: {
+        headCommit: async () => "head",
+        changedOnDisk: async () => [],
+      } as unknown as WorkspaceGit,
+      providers: {
+        listEntries: () => entries,
+        getEntry: (id: string) => entries.find(({ profile }) => profile.id === id) ?? null,
+      } as unknown as ProviderRegistryPort,
       threads: {
         createTeamThread: (options: CreateTeamThreadOptions) => {
           opened.push(options);
@@ -73,6 +79,7 @@ async function chosenFor(
       role: "resolver",
       title: "Resolver",
       worktreePath: "C:/wt/integration",
+      from: "head",
       prefs: [LIMITED, ABLE],
       prompt: "Resolve the conflict",
     },

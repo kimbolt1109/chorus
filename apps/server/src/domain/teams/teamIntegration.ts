@@ -20,6 +20,7 @@ import { IntegrationFolder } from "./integrationFolder.js";
 import type { MergeBlames } from "./mergeBlames.js";
 import { mergeIntoProject } from "./mergeIntoProject.js";
 import { ProjectQueue } from "./projectQueue.js";
+import { nameFiles } from "./taskFolders.js";
 import type { TeamChecks } from "./teamChecks.js";
 import { findUnresolvedConflicts, snapshotConflictedFiles } from "./teamConflictCheck.js";
 import type { CheckCommandRunner } from "./teamPorts.js";
@@ -209,9 +210,13 @@ export class TeamIntegration {
     const command = integrationCommand(run, project);
     if (command === null) return null;
 
-    const worktreePath = await this.ensureIntegrationWorktree(run, project.path);
-    const request = { runId: run.id, cwd: worktreePath, command, signal };
-    let result = await this.checked.runFinal(request);
+    let worktreePath = await this.ensureIntegrationWorktree(run, project.path);
+    let result = await this.checked.runFinal({
+      runId: run.id,
+      cwd: worktreePath,
+      command,
+      signal,
+    });
     if (result.passed || isSignalAborted(signal)) {
       return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
     }
@@ -248,10 +253,14 @@ export class TeamIntegration {
       if (isSignalAborted(signal)) break;
       await held?.secondOpinion();
       if (isSignalAborted(signal)) break;
+      const hasChangedSettings = outcome === "settings";
+      if (hasChangedSettings) {
+        worktreePath = await this.remakeFolder(run, project.path);
+      }
       // A fixer that did not finish changed nothing, but the failure may not come back.
-      result = await this.checked.run(request);
+      result = await this.checked.run({ runId: run.id, cwd: worktreePath, command, signal });
       if (outcome === "unfinished" || result.passed) break;
-      previous = { attempt, isKept: outcome === "kept", reply };
+      previous = { attempt, isKept: outcome === "kept", hasChangedSettings, reply };
     }
 
     return checkOutputOf(result, FULL_CHECK_CHARS, [worktreePath]);
@@ -332,13 +341,14 @@ export class TeamIntegration {
     try {
       const beforeResolve = await this.deps.git.snapshot(worktreePath);
       const before = await this.turns.begin(run.id, worktreePath);
-      const { outcome, author } = await runIntegrationAgent(this.deps, {
+      const { outcome, author, settings } = await runIntegrationAgent(this.deps, {
         run,
         project,
         taskId: task.id,
         role: "resolver",
         title: `Resolver: ${task.planned.title}`,
         worktreePath,
+        from: beforeResolve,
         prefs: [
           ...workerPreferences(run.options.routing, task.planned),
           ...run.options.routing.hard,
@@ -354,6 +364,14 @@ export class TeamIntegration {
         }),
         signal: input.signal,
       });
+      if (settings.length > 0) {
+        const refused = await giveUp(
+          `The conflict resolver changed agent settings (${nameFiles(settings)}), which nobody has read, so its merge was not kept`,
+          conflicts,
+        );
+        await this.remakeFolder(run, project.path);
+        return refused;
+      }
       if (outcome.status !== "completed") {
         const why = outcome.failure?.message ?? conflicts.join(", ");
         return await giveUp(`Conflict resolver ${outcome.status}: ${why}`, conflicts);
@@ -416,6 +434,11 @@ export class TeamIntegration {
     }
     await this.folder.putOnBranch(run, cwd);
     return git.headCommit(cwd);
+  }
+
+  private async remakeFolder(run: TeamRun, projectPath: string): Promise<string> {
+    await this.folder.remove(run, projectPath);
+    return this.folder.ensure(run, projectPath);
   }
 
   private holdTestChanges(change: HelperChange): Promise<HeldTestChange | null> {
