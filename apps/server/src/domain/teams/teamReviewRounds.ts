@@ -294,7 +294,10 @@ export class TeamReviewRounds {
           task,
           round: number,
           hasReviewers: panel.length > 0,
-          readsEnvFile: panel.some(({ ref }) => pool.readsProjectEnvFile(ref.profileId)),
+          readsEnvFile:
+            panel.length === 0
+              ? pool.runLoadsEnvFile(run, task)
+              : panel.some(({ ref }) => pool.readsProjectEnvFile(ref.profileId)),
           signal,
         },
       );

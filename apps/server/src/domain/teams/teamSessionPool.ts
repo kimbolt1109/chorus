@@ -22,6 +22,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { getLogger, type Logger } from "@/lib/logger.js";
 
 import { AgentSeats, type SeatRole } from "./agentSeats.js";
+import { runLoadsEnvFile } from "./agentSettings.js";
 import { continueKeptBranch } from "./keptBranch.js";
 import { mergedWorkFor, type MergedWork } from "./mergedWork.js";
 import { cleanupThreadWorktrees, removeTaskFolders, removeWorktreeSafely } from "./taskFolders.js";
@@ -88,6 +89,11 @@ export class TeamSessionPool {
   /** Whether this agent's CLI loads a project .env, which another agent may have written. */
   readsProjectEnvFile(profileId: string): boolean {
     return this.deps.providers.getEntry(profileId)?.capabilities.readsProjectEnvFile === true;
+  }
+
+  /** Whether any agent that this run may open for the task does. */
+  runLoadsEnvFile(run: TeamRun, task: TeamTask): boolean {
+    return runLoadsEnvFile(this.deps.providers, run, task);
   }
 
   /** Sessions this run has on each account, with those reserved for later. */

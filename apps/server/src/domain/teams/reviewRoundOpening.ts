@@ -65,8 +65,8 @@ export interface RoundRequest {
   project: Project;
   task: TeamTask;
   round: number;
-  /** Whether a reviewer opens at all, and whether one of their CLIs loads a project env file. */
   hasReviewers: boolean;
+  /** Whether a CLI that opens on this work loads a project env file. */
   readsEnvFile: boolean;
   signal: AbortSignal;
 }
@@ -96,10 +96,12 @@ export async function openReviewRound(
 
   const checked = await runCheck(deps, run, project, task, worktree, round, signal);
   if (signal.aborted) return null;
-  if (worktree !== null && request.hasReviewers) {
+  if (worktree !== null) {
     const changed = await changedSettings(deps.git, worktree, request.readsEnvFile);
     if (changed !== null) {
-      const reason = `${changed}, so no reviewer was opened. ${afterRefusal(worktree)}`;
+      // Without reviewers nobody has read them, and the next tasks start from what is merged.
+      const stopped = request.hasReviewers ? "no reviewer was opened" : "the work was not merged";
+      const reason = `${changed}, so ${stopped}. ${afterRefusal(worktree)}`;
       return { kind: "refused", reason, freshRetry: true };
     }
   }

@@ -1,4 +1,7 @@
+import type { TeamRun, TeamTask } from "@chorus/core";
+
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
+import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 
 /**
  * Project files a coding CLI loads as settings. Their environment, helper commands, MCP servers,
@@ -48,6 +51,24 @@ export function changedAgentSettings(
 ): Promise<string[]> {
   const paths = options.envFile === true ? [...SETTINGS_PATHS, ".env"] : SETTINGS_PATHS;
   return git.changedOnDisk(cwd, commit, paths, WORKING_PATHS);
+}
+
+/** Whether an agent this run can open in a task folder loads the project .env. */
+export function runLoadsEnvFile(
+  providers: Pick<ProviderRegistryPort, "getEntry">,
+  run: TeamRun,
+  task: TeamTask,
+): boolean {
+  const { byKind = {}, ...rows } = run.options.routing;
+  const refs = [
+    ...Object.values(rows).flat(),
+    ...Object.values(byKind).flatMap((row) => Object.values(row).flat()),
+    task.assignee,
+  ];
+  return refs.some((ref) => {
+    const entry = ref == null ? null : providers.getEntry(ref.profileId);
+    return entry?.profile.enabled === true && entry.capabilities.readsProjectEnvFile === true;
+  });
 }
 
 /** Why no agent is opened in a folder whose settings changed. */

@@ -13,7 +13,7 @@ import type { ProviderRegistryPort } from "@/domain/providers/providerPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 import type { Logger } from "@/lib/logger.js";
 
-import { changedAgentSettings, settingsChangedReason } from "./agentSettings.js";
+import { changedAgentSettings, runLoadsEnvFile, settingsChangedReason } from "./agentSettings.js";
 import { lastWordsOf } from "./lastWords.js";
 import { pathsChangedSince } from "./teamHandoffs.js";
 import { commitIfDirty, describeError } from "./teamSessionPool.js";
@@ -65,7 +65,7 @@ export async function keepFailedWork(
       const reason = `it is no longer on ${branch}`;
       return holdFolder(deps, project, kept.prior, worktree.path, reason);
     }
-    const envFile = runLoadsEnvFile(deps, run, task);
+    const envFile = runLoadsEnvFile(deps.providers, run, task);
     const edited = await changedAgentSettings(deps.git, worktree.path, worktree.baseRef, {
       envFile,
     });
@@ -83,20 +83,6 @@ export async function keepFailedWork(
     return holdFolder(deps, project, kept.prior, worktree.path, describeError(error));
   }
   return kept;
-}
-
-/** Whether an agent this run can open in a task folder loads the project .env. */
-function runLoadsEnvFile(deps: FailedWorkDeps, run: TeamRun, task: TeamTask): boolean {
-  const { byKind = {}, ...rows } = run.options.routing;
-  const refs = [
-    ...Object.values(rows).flat(),
-    ...Object.values(byKind).flatMap((row) => Object.values(row).flat()),
-    task.assignee,
-  ];
-  return refs.some((ref) => {
-    const entry = ref == null ? null : deps.providers.getEntry(ref.profileId);
-    return entry?.profile.enabled === true && entry.capabilities.readsProjectEnvFile === true;
-  });
 }
 
 /**
