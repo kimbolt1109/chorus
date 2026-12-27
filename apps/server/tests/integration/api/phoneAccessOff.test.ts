@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,7 +13,10 @@ import { openWsClient, startApiTestHarness, type ApiTestHarness } from "./testHa
 const GRACE_MS = 400;
 /** Well past the grace, and far below what a connection may last that nobody ends. */
 const SOON_MS = GRACE_MS + 1_500;
-const SLOW_PAGE = "a slow page ".repeat(100_000);
+const LONG_GRACE_MS = 20_000;
+/** A page is sent in pieces, most of which wait in the server while the phone does not read. */
+const PIECES = 8;
+const PIECE = "a slow page ".repeat(175_000);
 
 async function freePort(): Promise<number> {
   const probe = createServer().listen(0, "127.0.0.1");
@@ -29,8 +33,7 @@ describe("switching phone access off", () => {
   let port = 0;
   const sockets: Socket[] = [];
 
-  beforeEach(async () => {
-    harness = await startApiTestHarness();
+  async function listen(closeGraceMs: number): Promise<void> {
     port = await freePort();
     manager = new RemoteListenerManager({
       httpDeps: {
@@ -39,14 +42,24 @@ describe("switching phone access off", () => {
         rpc: createRpcRouter(harness.rpcDeps),
         streamHub: harness.rig.hub,
         liveOutput: harness.liveOutput,
-        closeGraceMs: GRACE_MS,
+        closeGraceMs,
         serveStatic: async (_pathname, res) => {
-          setTimeout(() => res.end(SLOW_PAGE), GRACE_MS / 4);
+          res.setHeader("content-length", PIECES * PIECE.length);
+          for (let count = 1; count < PIECES; count += 1) {
+            res.write(PIECE);
+            await wait(GRACE_MS / 40);
+          }
+          res.end(PIECE);
           return true;
         },
       },
     });
     await manager.sync({ enabled: true, host: "127.0.0.1", port });
+  }
+
+  beforeEach(async () => {
+    harness = await startApiTestHarness();
+    await listen(GRACE_MS);
   });
 
   afterEach(async () => {
@@ -118,20 +131,33 @@ describe("switching phone access off", () => {
     await off;
   });
 
-  it("lets a request in flight end, and does not wait any longer than that", async () => {
+  it("lets a slow phone have the page it is being sent, and waits no longer than that", async () => {
+    await manager.close();
+    await listen(LONG_GRACE_MS);
     const reading = await phone(request("GET /page"));
+    reading.socket.pause();
     await everythingArrived();
-    expect(await switchOff()).toBeLessThan(GRACE_MS);
-    await vi.waitFor(() => expect(reading.heard().endsWith(SLOW_PAGE)).toBe(true));
+    const off = switchOff();
+    await wait(GRACE_MS);
+    reading.socket.resume();
+    expect(await off).toBeLessThan(LONG_GRACE_MS / 2);
+    await vi.waitFor(() => {
+      const page = reading.heard().slice(reading.heard().indexOf("\r\n\r\n") + 4);
+      expect(page.length).toBe(PIECES * PIECE.length);
+    });
   });
 
   it("answers no request that comes in on an open connection afterwards", async () => {
+    await manager.close();
+    await listen(LONG_GRACE_MS);
     const waiting = await phone("");
+    const reading = await phone(request("GET /page"));
     await everythingArrived();
     const off = switchOff();
-    waiting.socket.write(request("GET /api/health"));
+    for (const { socket } of [waiting, reading]) socket.write(request("GET /api/health"));
     await off;
-    expect(waiting.heard()).toMatch(/^(HTTP\/1\.1 503 |$)/);
-    expect(waiting.heard()).not.toContain("protocol");
+    await vi.waitFor(() => expect(reading.heard()).toContain("HTTP/1.1 503 "));
+    expect(waiting.heard()).toBe("");
+    expect(reading.heard()).not.toContain("protocol");
   });
 });
