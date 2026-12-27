@@ -11,7 +11,7 @@ import { isCheckCutOff, undoInterruptedCheck } from "./checkRestore.js";
 import { asFailed, DONE_TASK_STATUSES } from "./failedRuns.js";
 import { reviewStands } from "./failedWork.js";
 import { afterRestart } from "./interruptedTasks.js";
-import { restoreFolder } from "./taskFolders.js";
+import { lostGitNotice, restoreFolder } from "./taskFolders.js";
 import type { TeamIntegration } from "./teamIntegration.js";
 import { buildRoutingContext, type TeamPersistence } from "./teamPersistence.js";
 import type { TeamRunDriver } from "./teamRunDriver.js";
@@ -136,10 +136,7 @@ export class TeamRecovery {
     const worktree = this.deps.store.getThread(task.activeThreadId)?.worktree ?? null;
     if (worktree === null) return;
     const onKept = (kept: string) =>
-      this.deps.persistence.postSystem(
-        run.id,
-        `Task "${task.planned.id}": its folder had lost its .git file, so it was made again from the last commit. What was in it is now in ${kept}`,
-      );
+      this.deps.persistence.postSystem(run.id, lostGitNotice(task, kept));
     try {
       await this.twice(run, () => restoreFolder(this.deps.git, project.path, worktree, onKept));
     } catch (error) {

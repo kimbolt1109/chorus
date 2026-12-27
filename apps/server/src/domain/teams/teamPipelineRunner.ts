@@ -25,7 +25,7 @@ import type { ThreadServicePort } from "@/domain/threads/threadPorts.js";
 import { worktreePathKey } from "@/domain/threads/threadWorkspace.js";
 
 import { noteBranchAuthor } from "./branchAuthorship.js";
-import { keepLeftFiles } from "./taskFolders.js";
+import { keepLeftFiles, lostGitNotice, moveAside } from "./taskFolders.js";
 import type { TeamBridge } from "./teamBridge.js";
 import {
   completeWithChanges,
@@ -328,7 +328,7 @@ export class TeamPipelineRunner {
     if (task.branch !== null) {
       const { branches } = await this.deps.git.branches(project.path);
       if (branches.includes(task.branch)) {
-        await this.pruneBranchWorktree(project.path, task.branch, existingPath);
+        await this.freeBranch(run, project.path, task, task.branch);
         const worktree = await this.deps.pool.createWorkerWorktree(run, project, task, "pipe", "", {
           existingBranch: task.branch,
         });
@@ -359,22 +359,30 @@ export class TeamPipelineRunner {
   ): Promise<boolean> {
     const listed = await this.deps.git.listWorktrees(projectPath).catch(() => []);
     const key = worktreePathKey(worktreePath);
-    return listed.some((info) => info.branch === branch && worktreePathKey(info.path) === key);
+    return listed.some(
+      (info) =>
+        info.branch === branch && info.missing !== true && worktreePathKey(info.path) === key,
+    );
   }
 
-  private async pruneBranchWorktree(
+  /** Git gives a branch to one folder only, so the task's old one goes, or else its record. */
+  private async freeBranch(
+    run: TeamRun,
     projectPath: string,
+    task: TeamTask,
     branch: string,
-    existingPath: string | null,
   ): Promise<void> {
-    if (existingPath !== null) {
-      await this.deps.pool.removeWorktreeSafely(projectPath, existingPath);
-    }
-    const listed = await this.deps.git.listWorktrees(projectPath).catch(() => []);
-    for (const info of listed) {
-      if (info.branch !== branch) continue;
-      if (!(await this.deps.git.isRepository(info.path))) {
-        await this.deps.pool.removeWorktreeSafely(projectPath, info.path);
+    const { git, pool, persistence } = this.deps;
+    const recorded = task.pipeline?.worktreePath ?? null;
+    const ownKey = recorded === null ? null : worktreePathKey(recorded);
+    for (const info of await git.listWorktrees(projectPath).catch(() => [])) {
+      const isOwn = worktreePathKey(info.path) === ownKey;
+      if (isOwn && info.missing === true) {
+        const kept = await moveAside(info.path);
+        if (kept !== null) persistence.postSystem(run.id, lostGitNotice(task, kept));
+        await git.removeWorktree(projectPath, info.path);
+      } else if (isOwn || (info.branch === branch && !(await git.isRepository(info.path)))) {
+        await pool.removeWorktreeSafely(projectPath, info.path);
       }
     }
   }

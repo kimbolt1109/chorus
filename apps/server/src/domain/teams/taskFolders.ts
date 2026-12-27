@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { readdir, rename, rmdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
+import type { TeamTask } from "@chorus/core";
+
 import type { WorkspaceGit } from "@/domain/git/workspaceGit.js";
 import type { Store } from "@/domain/persistence/store.js";
 import { DeletedWorktrees, isRemains } from "@/domain/threads/deletedWorktrees.js";
@@ -154,6 +156,11 @@ export async function moveAside(path: string): Promise<string | null> {
   const aside = `${path}.${isLeft ? "left" : "kept"}-${randomUUID().slice(0, 8)}`;
   await rename(path, aside);
   return isLeft ? null : aside;
+}
+
+/** Tells the owner where `moveAside` put the files of a task's folder. */
+export function lostGitNotice(task: TeamTask, kept: string): string {
+  return `Task "${task.planned.id}": its folder had lost its .git file, so it was made again from the last commit. What was in it is now in ${kept}`;
 }
 
 /**

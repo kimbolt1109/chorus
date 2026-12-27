@@ -63,7 +63,8 @@ differ, this section is current.
   registered worktree of the project and is checked out on the task's own branch. Any other
   directory is treated as missing, so a stale or reused path is never reset. When the worktree is
   missing but the branch exists, stale worktree registrations for that branch are removed before
-  the worktree is reattached.
+  the worktree is reattached. When only the `.git` file of the worktree is gone, what is in the
+  folder is moved aside first and the run says where it is.
 - A stage's thread is closed when the stage fails or is aborted, not only when it succeeds. The
   task's assignee is cleared after every stage except the last.
 - Reviewer preference compares providers by kind (and ACP flavor), not by profile id, so two
