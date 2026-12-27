@@ -173,6 +173,8 @@ const HOLDING: TeamTaskStatus[] = [
   "awaiting_review",
   "in_review",
   "reviewed",
+  "passed",
+  "merging",
 ];
 
 function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
@@ -223,6 +225,10 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
     expect(input.active.merging).toBe(false);
     expect(input.tasks.some((task) => task.status === "merging")).toBe(false);
   }
+  if (input.active.merging) {
+    const ends = actions.filter((a) => a.type === "start_integration" || a.type === "fail_run");
+    expect(ends, "the run does not end while a merge or its check is going on").toEqual([]);
+  }
 
   const startedTaskIds = [
     ...new Set(actions.flatMap((a) => (a.type === "start_worker" ? [a.taskId] : []))),
@@ -266,7 +272,7 @@ function assertInvariants(input: SchedulerInput, actions: TeamAction[]): void {
 }
 
 const NON_HOLDING_STATUSES = TeamTaskStatusSchema.options.filter(
-  (status) => !HOLDING.includes(status) && status !== "merging",
+  (status) => !HOLDING.includes(status),
 );
 
 /** A run with nothing open and nothing holding an area, so only the scheduler can move it on. */
@@ -278,7 +284,7 @@ function idleInputWithReadyTask(seed: number): SchedulerInput {
     status:
       index === 0
         ? ("ready" as const)
-        : HOLDING.includes(task.status) || task.status === "merging"
+        : HOLDING.includes(task.status)
           ? random.pick(NON_HOLDING_STATUSES)
           : task.status,
     verdicts: [],

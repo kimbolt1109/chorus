@@ -88,6 +88,8 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
       "awaiting_review",
       "in_review",
       "reviewed",
+      "passed",
+      "merging",
     ];
 
     it.each(blockers)("skips a task whose area overlaps a task that is %s", (status) => {
@@ -99,7 +101,7 @@ describe("nextTeamActions: starting ready tasks (rule h)", () => {
       expect(workerStarts(nextTeamActions(input))).toEqual([]);
     });
 
-    it.each<TeamTaskStatus>(["passed", "merging", "merged", "failed", "escalated", "pending"])(
+    it.each<TeamTaskStatus>(["merged", "failed", "escalated", "pending"])(
       "does not treat a %s task as holding its area",
       (status) => {
         const other = teamTask("other", status, { planned: { area: ["src/core"] } });

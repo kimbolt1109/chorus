@@ -14,7 +14,9 @@ so it could turn a run green by deleting a test.
 
 - **The check runs after each merge** and is compared with the integration branch as it was before
   that merge (or with the base commit, the way reviews compare). A new failure is posted with the
-  task's name. Nothing is reverted: a task may be red on its own until a dependant lands.
+  task's name. Nothing is reverted: a task may be red on its own until a dependant lands. The task is
+  `merged` before that check runs, so what depends on it does not wait for the check; the next merge
+  and the end of the run do.
 - **The same files are not checked twice in the integration folder.** The final check reuses the last
   merge's result. A run in a task folder is not reused: that folder can hold installed dependencies
   and other ignored files that a tree id does not see. After an agent's turn the check always runs.

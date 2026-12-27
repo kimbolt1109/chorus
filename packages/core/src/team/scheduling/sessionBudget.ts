@@ -3,7 +3,7 @@ import { type RoutingContext, withSessionReserved } from "../routing.js";
 import type { TeamTask, TeamTaskStatus } from "../teamModel.js";
 import type { SchedulerInput } from "./teamActions.js";
 
-/** Statuses whose task holds its area of the working tree while it is being worked on. */
+/** Statuses whose task holds its area of the working tree: until its work is on the run's branch. */
 const AREA_HOLDING_STATUSES: readonly TeamTaskStatus[] = [
   "running",
   "awaiting_judge",
@@ -11,6 +11,8 @@ const AREA_HOLDING_STATUSES: readonly TeamTaskStatus[] = [
   "awaiting_review",
   "in_review",
   "reviewed",
+  "passed",
+  "merging",
 ];
 
 /**

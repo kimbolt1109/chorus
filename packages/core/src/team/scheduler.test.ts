@@ -194,6 +194,18 @@ describe("nextTeamActions: merging (rule d)", () => {
     expect(nextTeamActions(schedulerInput(tasks))).toEqual([]);
   });
 
+  it("starts what depends on a merged task while its merge is still being checked", () => {
+    const tasks = [
+      teamTask("a", "merged"),
+      teamTask("b", "ready", { planned: { dependsOn: ["a"] } }),
+      teamTask("c", "passed", { planned: { area: ["src/c"] } }),
+    ];
+    const input = schedulerInput(tasks, { active: { merging: true } });
+    expect(nextTeamActions(input)).toEqual([
+      expect.objectContaining({ type: "start_worker", taskId: "b" }),
+    ]);
+  });
+
   it("merges without needing a free slot", () => {
     const input = schedulerInput([teamTask("a", "passed")], {
       options: { maxParallel: 1 },
@@ -313,6 +325,14 @@ describe("nextTeamActions: completion (rule j)", () => {
     expect(actions).not.toContainEqual({ type: "start_integration" });
     expect(types(actions)).not.toContain("fail_run");
   });
+
+  it.each<TeamTaskStatus>(["merged", "failed"])(
+    "does not end the run on %s tasks while the last merge is still being checked",
+    (status) => {
+      const input = schedulerInput([teamTask("a", status)], { active: { merging: true } });
+      expect(nextTeamActions(input)).toEqual([]);
+    },
+  );
 
   it("does nothing for a run without tasks", () => {
     expect(nextTeamActions(schedulerInput([]))).toEqual([]);

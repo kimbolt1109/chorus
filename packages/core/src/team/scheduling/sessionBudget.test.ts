@@ -20,16 +20,22 @@ describe("createSessionBudget", () => {
     expect(createSessionBudget(input, input.tasks).freeSlots).toBe(0);
   });
 
-  it("holds the areas of tasks that are in flight but not of those waiting or done", () => {
+  it("holds the areas of tasks in flight until they are merged, not of those waiting or done", () => {
     const tasks = [
       teamTask("a", "running", { planned: { area: ["src/a"] } }),
       teamTask("b", "reviewed", { planned: { area: ["src/b"] } }),
       teamTask("c", "ready", { planned: { area: ["src/c"] } }),
       teamTask("d", "merged", { planned: { area: ["src/d"] } }),
       teamTask("e", "passed", { planned: { area: ["src/e"] } }),
+      teamTask("f", "merging", { planned: { area: ["src/f"] } }),
     ];
     const input = schedulerInput(tasks);
-    expect(createSessionBudget(input, tasks).heldAreas).toEqual([["src/a"], ["src/b"]]);
+    expect(createSessionBudget(input, tasks).heldAreas).toEqual([
+      ["src/a"],
+      ["src/b"],
+      ["src/e"],
+      ["src/f"],
+    ]);
   });
 });
 

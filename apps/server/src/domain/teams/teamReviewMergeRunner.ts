@@ -33,7 +33,7 @@ import {
   workerHandoff,
   type ChangeScope,
 } from "./teamHandoffs.js";
-import type { TeamIntegration } from "./teamIntegration.js";
+import type { MergedTask, TeamIntegration } from "./teamIntegration.js";
 import { NOOP_LESSON_GUIDE, scoreFirstReview } from "./teamLessons.js";
 import type { TeamPersistence } from "./teamPersistence.js";
 import type { HandoffRecorderPort, LessonGuidePort } from "./teamPorts.js";
@@ -158,7 +158,7 @@ export class TeamReviewMergeRunner {
     }));
 
     this.deps.pool.track(
-      this.runMerge(run, project, task, signal).finally(() => {
+      this.runMerge(run, project, task, signal, onSettled).finally(() => {
         this.deps.pool.active.merging = false;
         onSettled();
       }),
@@ -606,37 +606,46 @@ export class TeamReviewMergeRunner {
     }
   }
 
+  /**
+   * The task counts as merged as soon as its commit is in, so what depends on it starts while the
+   * check of the merge still runs.
+   */
   private async runMerge(
     run: TeamRun,
     project: Project,
     task: TeamTask,
     signal: AbortSignal,
+    onMerged: () => void,
   ): Promise<void> {
+    let isIn = false;
+    const settle = async ({ held }: MergedTask): Promise<void> => {
+      await Promise.all(
+        task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
+      );
+      await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
+      this.deps.persistence.updateTask(run.id, task.id, (current) => ({
+        ...current,
+        status: "merged",
+        // A merge that weakened tests stays marked on the task until the owner approves the run.
+        escalation: held ?? null,
+      }));
+      isIn = true;
+      onMerged();
+    };
     try {
       await this.noteLateCommits(run, task);
       const { checks, integration } = this.deps;
-      const merged = await integration.mergeAndCheck(run, project, task, checks, signal);
-      if (signal.aborted) return;
-      if (merged.ok) {
-        await Promise.all(
-          task.workerThreadIds.map((threadId) => this.deps.pool.closeThread(threadId)),
-        );
-        await this.deps.pool.cleanupTaskWorktrees(project.path, task.workerThreadIds);
-        this.deps.persistence.updateTask(run.id, task.id, (current) => ({
-          ...current,
-          status: "merged",
-          // A merge that weakened tests stays marked on the task until the owner approves the run.
-          escalation: merged.held ?? null,
-        }));
-        return;
-      }
+      const merged = await integration.mergeAndCheck(run, project, task, checks, signal, settle);
+      if (merged.ok || signal.aborted) return;
       this.deps.persistence.updateTask(run.id, task.id, (current) => ({
         ...current,
         unmergeable: true,
       }));
       this.deps.pool.escalateTask(run.id, task.id, merged.reason);
     } catch (error) {
-      if (!signal.aborted) {
+      if (isIn) {
+        this.logger.warn("a step after a merge failed", { runId: run.id, taskId: task.id, error });
+      } else if (!signal.aborted) {
         this.deps.pool.escalateTask(run.id, task.id, `Merge failed: ${describeError(error)}`);
       }
     }
