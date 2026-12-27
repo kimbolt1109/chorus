@@ -5,30 +5,39 @@ import { openSqliteStore } from "@/infrastructure/persistence/sqliteStore.js";
 
 const ROOM = 1_000_000;
 
-export interface SmallDisk {
-  store: Store;
+interface Disk {
   /** From here on SQLite refuses whatever needs another page, as it does on a full disk. */
   fill(): void;
   makeRoom(): void;
 }
 
+export interface SmallDisk extends Disk {
+  store: Store;
+}
+
 /** A real store whose disk a test can fill. Rows of a few kilobytes always need another page. */
 export function openStoreOnSmallDisk(clock: () => string): SmallDisk {
+  const { opened, ...disk } = onSmallDisk(() => openSqliteStore({ path: ":memory:", clock }));
+  return { store: opened, ...disk };
+}
+
+/** Whatever `open` opens keeps its databases on a disk that a test can fill. */
+export function onSmallDisk<T>(open: () => T): Disk & { opened: T } {
   const { exec } = DatabaseSync.prototype;
-  const opened: DatabaseSync[] = [];
+  const databases: DatabaseSync[] = [];
   DatabaseSync.prototype.exec = function (this: DatabaseSync, sql: string) {
-    if (!opened.includes(this)) opened.push(this);
+    if (!databases.includes(this)) databases.push(this);
     exec.call(this, sql);
   };
-  let store: Store;
+  let opened: T;
   try {
-    store = openSqliteStore({ path: ":memory:", clock });
+    opened = open();
   } finally {
     DatabaseSync.prototype.exec = exec;
   }
   const limitTo = (pages: number) => () => {
-    for (const db of opened) db.prepare(`PRAGMA max_page_count = ${pages}`).get();
+    for (const db of databases) db.prepare(`PRAGMA max_page_count = ${pages}`).get();
   };
   // SQLite never goes below the pages that are there.
-  return { store, fill: limitTo(1), makeRoom: limitTo(ROOM) };
+  return { opened, fill: limitTo(1), makeRoom: limitTo(ROOM) };
 }

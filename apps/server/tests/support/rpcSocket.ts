@@ -1,8 +1,10 @@
-import type { RpcMethod, RpcParams, RpcResult, ServerFrame } from "@chorus/core";
+import type { RpcMethod, RpcParams, RpcResult, ServerFrame, Topic } from "@chorus/core";
 import WebSocket from "ws";
 
 /** A minimal WebSocket client speaking the same JSON frames as apps/web. */
 export class RpcSocket {
+  /** What came for the topics it subscribed to, in order. */
+  readonly streamed: ServerFrame[] = [];
   private readonly socket: WebSocket;
   private readonly pending = new Map<
     number,
@@ -33,13 +35,20 @@ export class RpcSocket {
     });
   }
 
+  subscribe(topic: Topic): void {
+    this.socket.send(JSON.stringify({ t: "sub", id: this.nextId++, topic, afterSeq: null }));
+  }
+
   close(): void {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.close();
   }
 
   private handle(raw: string): void {
     const frame = JSON.parse(raw) as ServerFrame;
-    if (frame.t !== "res" && frame.t !== "err") return;
+    if (frame.t !== "res" && frame.t !== "err") {
+      this.streamed.push(frame);
+      return;
+    }
     const waiter = this.pending.get(frame.id);
     if (waiter === undefined) return;
     this.pending.delete(frame.id);

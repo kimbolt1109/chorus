@@ -1,6 +1,7 @@
 import type { AdapterEvent, ProviderAdapter, Thread, ThreadSnapshot } from "@chorus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { StoreRefusedError } from "@/domain/persistence/storeRefused.js";
 import type { TeamTurnOutcome } from "@/domain/threads/threadPorts.js";
 import { createStepClock } from "@tests/support/backends.js";
 import { createTempDir, removeTempDirs } from "@tests/support/gitRepo.js";
@@ -219,6 +220,42 @@ describe("a chat on a full disk", () => {
       "item.text",
       "For 3 minutes Uriel could not save this chat, because the disk was full. Everything is saved now.",
     );
+  });
+
+  it("saves nothing more of a chat that was deleted before there was room", async () => {
+    const { rig, disk, cli, thread, send, until } = await setUp();
+    const runId = await send("go");
+    await until(() => cli.sent.length === 1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    disk.fill();
+    cli.emit(reply(LONG, false));
+    await vi.waitFor(() => expect(refusals(rig)).toBeGreaterThan(0), { timeout: WAIT_MS });
+    disk.makeRoom();
+    await rig.threads.delete({ threadId: thread.id });
+    const before = rig.logs.length;
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(rig.store.listItems([runId])).toEqual([]);
+    expect(rig.logs.slice(before)).toEqual([]);
+  });
+
+  it("goes on with a turn when the usage limits it reports cannot be saved", async () => {
+    const { rig, cli, send, until, statusOf, replyIn } = await setUp();
+    const runId = await send("go");
+    await until(() => cli.sent.length === 1);
+    vi.spyOn(rig.providers, "recordLiveQuota").mockImplementation(() => {
+      throw new StoreRefusedError("full");
+    });
+
+    const usage = { profileId: "claude", windows: [], readAt: "2026-12-28T00:00:00.000Z" };
+    cli.emit({ type: "quota.updated", usage: { ...usage, source: "live-event" } });
+    cli.emit(reply("Done.", false), done);
+    await until(() => !["running", "queued"].includes(statusOf(runId) ?? ""));
+
+    expect(statusOf(runId)).toBe("completed");
+    expect(replyIn(runId)).toBe("Done.");
+    expect(rig.logs.map(({ message }) => message)).toContain("could not save a quota");
   });
 
   it("saves the end of a turn that is stopped as Uriel closes, when there is room by then", async () => {

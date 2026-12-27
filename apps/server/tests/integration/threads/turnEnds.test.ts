@@ -147,6 +147,51 @@ describe("every turn ends or is shown", () => {
     expect(cli.closes).toBe(1);
   });
 
+  it("fails a turn whose start breaks off, and runs the next message", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId } = await soloTurn(rig, cli, projectId);
+    cli.emit(done());
+    await until(() => rig.store.getThread(threadId)?.status === "idle");
+    const send = (text: string) =>
+      rig.threads.send({ threadId, text, attachments: [], delivery: "queue" });
+    vi.spyOn(rig.git, "isRepository").mockImplementationOnce(async () => {
+      vi.spyOn(rig.store, "getThread").mockImplementationOnce(() => {
+        throw new Error("disk I/O error");
+      });
+      return false;
+    });
+
+    const { runId } = await send("two");
+    await until(() => rig.store.getRun(runId)?.status === "failed");
+    expect(rig.store.getThread(threadId)?.status).toBe("error");
+
+    const next = await send("three");
+    await until(() => cli.sent.length === 2);
+    cli.emit(done());
+    await until(() => rig.store.getRun(next.runId)?.status === "completed");
+    expect(cli.sent).toEqual(["go", "three"]);
+  });
+
+  it("goes on to the next message when the stored turn of the one before it is gone", async () => {
+    const { rig, cli, projectId } = await setUp();
+    const { threadId } = await soloTurn(rig, cli, projectId);
+    const send = (text: string) =>
+      rig.threads.send({ threadId, text, attachments: [], delivery: "queue" });
+    const lost = await send("two");
+    const next = await send("three");
+    const { getRun } = rig.store;
+    vi.spyOn(rig.store, "getRun").mockImplementation((id) =>
+      id === lost.runId ? null : getRun.call(rig.store, id),
+    );
+
+    cli.emit(done());
+    await until(() => cli.sent.length === 2);
+    cli.emit(done());
+    await until(() => rig.store.getRun(next.runId)?.status === "completed");
+    expect(cli.sent).toEqual(["go", "three"]);
+    expect(rig.store.getThread(threadId)).toMatchObject({ status: "idle", queuedCount: 0 });
+  });
+
   it("uses the limit from the preferences", async () => {
     const { rig, cli, projectId } = await setUp();
     rig.projects.updatePreferences({ patch: { turnIdleMinutes: 1 } });
