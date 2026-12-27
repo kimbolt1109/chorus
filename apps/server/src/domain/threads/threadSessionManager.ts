@@ -82,6 +82,7 @@ export class ThreadSessionManager {
       clock: deps.clock,
       logger: deps.logger,
       isShuttingDown: () => this.shuttingDown,
+      saveShown: ({ id, threadId }) => this.runtimes.get(threadId)?.paragraphBuffer.saveShown(id),
       onTurnSettled: (runtime) => {
         void this.drainQueue(runtime);
       },
@@ -97,10 +98,6 @@ export class ThreadSessionManager {
   ): Promise<{ runId: string }> {
     if (this.shuttingDown) throw new ConflictError("Server is shutting down");
     const runtime = this.getOrCreateRuntime(thread.id);
-    if (thread.parent !== null) {
-      // A fork is told what the threads before it have said, and that is read from the store.
-      for (const { paragraphBuffer } of this.runtimes.values()) paragraphBuffer.saveShown();
-    }
 
     if (
       delivery === "steer" &&

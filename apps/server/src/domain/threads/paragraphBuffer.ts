@@ -143,10 +143,13 @@ export class ParagraphBuffer {
     for (const message of this.messages.values()) this.save(message);
   }
 
-  /** Brings the saved copy of every message that readers can see up to what they see. */
-  saveShown(): void {
+  /** Saves what readers see of a run's messages, and shows them nothing new. */
+  saveShown(runId: string): void {
     for (const message of this.messages.values()) {
-      if (message.shown !== undefined) this.save(message);
+      const { item, saved, shown } = message;
+      if (message.runId !== runId || shown === undefined || shown === saved?.text) continue;
+      message.saved = shown === item.text ? item : { ...item, text: shown };
+      this.onFlush(runId, message.saved);
     }
   }
 

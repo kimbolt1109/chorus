@@ -189,16 +189,37 @@ describe("ParagraphBuffer and messages", () => {
     expect(flushed).toHaveLength(2);
   });
 
-  it("saves only what readers have seen begin, when another thread is about to read it", () => {
+  it("saves what readers see of a run, once, when another thread is about to read it", () => {
     let mode: StreamingMode = "paragraph";
-    const { buffer, flushed } = recording(() => mode);
-    buffer.push("run-1", assistant("seen", "One.\n\n"));
-    buffer.push("run-1", assistant("seen", "One.\n\nTwo"));
+    const { buffer, flushed, live } = recording(() => mode);
+    for (const [runId, id] of [
+      ["run-1", "seen"],
+      ["run-2", "other"],
+    ] as const) {
+      buffer.push(runId, assistant(id, "One.\n\n"));
+      buffer.push(runId, assistant(id, "One.\n\nTwo.\n\n"));
+      buffer.push(runId, assistant(id, "One.\n\nTwo.\n\nHalf a sen"));
+    }
+    const shown = [...live];
     mode = "turn";
     buffer.push("run-1", assistant("unseen", "Not yet"));
 
-    buffer.saveShown();
-    buffer.saveShown();
+    buffer.saveShown("run-1");
+    buffer.saveShown("run-1");
+
+    expect(flushed.slice(2)).toEqual([assistant("seen", "One.\n\nTwo.\n\n")]);
+    expect(live).toEqual(shown);
+  });
+
+  it("goes on showing and saving a message after what was seen of it was saved", () => {
+    const { buffer, flushed, seenBy } = recording();
+    buffer.push("run-1", assistant("m1", "One.\n\n"));
+    buffer.push("run-1", assistant("m1", "One.\n\nTwo"));
+    buffer.saveShown("run-1");
+
+    vi.advanceTimersByTime(400);
+    expect(seenBy("m1")).toBe("One.\n\nTwo");
+    buffer.flushAll();
 
     expect(savedTexts(flushed)).toEqual(["One.\n\n", "One.\n\nTwo"]);
   });
