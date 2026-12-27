@@ -49,7 +49,8 @@ describe("editInEditor", () => {
     const files: string[] = [];
     const spawnFn = vi.fn((_command: string, args: string[]) => {
       const child = new EventEmitter();
-      const file = args.at(-1) ?? "";
+      // On Windows the shell takes the quotes off.
+      const file = (args.at(-1) ?? "").replace(/^"(.*)"$/, "$1");
       files.push(file);
       queueMicrotask(() => {
         edit(file);

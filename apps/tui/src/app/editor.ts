@@ -45,7 +45,10 @@ export async function editInEditor(
     const code = await withoutInterrupts(
       () =>
         new Promise<number | null>((resolve, reject) => {
-          const child = spawnFn(program.file, [...editor.args, file], {
+          // Node joins the arguments for the shell without quoting them, and the folder for temporary
+          // files often holds the owner's name: at a space the path would fall apart.
+          const target = program.shell === false ? file : `"${file}"`;
+          const child = spawnFn(program.file, [...editor.args, target], {
             stdio: "inherit",
             shell: program.shell,
             // An editor's .cmd file may start another program by name, and Windows would look for it
