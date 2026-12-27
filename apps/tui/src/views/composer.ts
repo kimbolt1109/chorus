@@ -44,6 +44,11 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "/revert", description: "Undo the last turn from its checkpoint" },
   { name: "/attach", description: "Attach a file: /attach <path>", argument: "<path>" },
   { name: "/rename", description: "Rename this thread: /rename <title>", argument: "<title>" },
+  {
+    name: "/remember",
+    description: "Write one line into the project's CLAUDE.md or AGENTS.md",
+    argument: "<text>",
+  },
   { name: "/pin", description: "Pin or unpin this thread" },
   { name: "/settle", description: "Settle or reopen this thread" },
   { name: "/archive", description: "Archive this thread" },
@@ -56,7 +61,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
 ];
 
 /** Commands whose rest-of-line is an argument rather than a search. */
-const ARGUMENT_COMMANDS = new Set(["/attach", "/rename"]);
+const ARGUMENT_COMMANDS = new Set(["/attach", "/rename", "/remember"]);
 
 export interface SlashMatch {
   readonly command: SlashCommand;
