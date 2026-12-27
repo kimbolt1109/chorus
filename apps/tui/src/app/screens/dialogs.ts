@@ -10,6 +10,8 @@ export interface Confirmation {
   readonly label: string;
   /** The name the dialog's answer comes back with. */
   readonly command: string;
+  /** For a question the server is asked about first: said when the owner has gone on by then. */
+  readonly later?: string;
   /** Acts on what was asked about: the selection can be on another row by then. */
   run(): Promise<void>;
 }
@@ -76,6 +78,17 @@ export function createDialogs(
     host.openModal({ kind: "confirm", title, body, label, command, argument: null });
   }
 
+  /** Whether a dialog can open now without taking the owner away from something else. */
+  function hasRoom(): boolean {
+    const { screen, modal } = host.state();
+    return screen === section && modal === null;
+  }
+
+  function isAsking({ command }: Confirmation): boolean {
+    const { modal } = host.state();
+    return modal?.kind === "confirm" && modal.command === command;
+  }
+
   function show(question: Question, refused: Refused | null): void {
     asked = { question, refused };
     const { title, command, fields, label = "" } = question;
@@ -109,8 +122,7 @@ export function createDialogs(
       }
       const kept = { question, answer, reason };
       refusals = [...refusals, kept];
-      const { screen, modal } = host.state();
-      if (screen !== section || modal !== null) {
+      if (!hasRoom()) {
         host.toast("danger", `${question.later}: ${reason}`);
         return;
       }
@@ -121,6 +133,11 @@ export function createDialogs(
 
   return {
     confirm(question) {
+      const { later } = question;
+      if (later !== undefined && !hasRoom() && !isAsking(question)) {
+        host.toast("info", later);
+        return;
+      }
       confirming = { question, at: host.now() };
       showConfirmation(question);
     },

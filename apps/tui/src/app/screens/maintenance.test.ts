@@ -1,7 +1,7 @@
 import type { MaintenanceDiagnostics, ReclaimResult } from "@chorus/core";
 import { describe, expect, it } from "vitest";
 
-import { openWorkbench } from "@/app/workbench.fixtures.js";
+import { heldAnswer, openWorkbench } from "@/app/workbench.fixtures.js";
 
 const MB = 1_048_576;
 
@@ -36,10 +36,16 @@ const reclaimed = (dryRun: boolean): ReclaimResult => ({
 });
 
 /** The settings with this maintenance row selected. */
-async function openAt(row: string, children: MaintenanceDiagnostics["activeChildren"][] = []) {
+async function openAt(
+  row: string,
+  children: MaintenanceDiagnostics["activeChildren"][] = [],
+  { until, teamRuns = [] }: { until?: Promise<void>; teamRuns?: object[] } = {},
+) {
   let asked = 0;
   const app = await openWorkbench({
-    answer: (method) => {
+    shell: { teamRuns: teamRuns as never },
+    answer: async (method) => {
+      if (method.startsWith("maintenance.")) await until;
       if (method === "backends.list") return { clis: [] };
       if (method === "devices.list") return [];
       if (method === "preferences.get") {
@@ -103,6 +109,92 @@ describe("reclaiming space", () => {
     const { app } = await openAt(RECLAIM);
     await app.press("return");
     expect(app.screen()).toContain("Database 300 MB · 20 MB reclaimable");
+  });
+});
+
+describe("a question that has to wait for the server", () => {
+  const RUN = { id: "r1", goal: "Add the ledger", status: "running", feedback: [], plan: null };
+  const team = {
+    ...RUN,
+    projectId: "p1",
+    options: { conductor: { model: "opus-5" }, maxParallel: 2, reviewersPerTask: 1 },
+    conductorThreadId: null,
+    summary: null,
+    failure: null,
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  };
+  const cases = [
+    { key: "f", row: RECLAIM, title: "Reclaim space?", hint: "press f on Reclaim space" },
+    { key: "s", row: DIAGNOSTICS, title: "Stop this thread?", hint: "press s on Diagnostics" },
+  ];
+
+  /** Presses the key on its row; the server answers when `answer` is called. */
+  async function pressed({ key, row }: { key: string; row: string }) {
+    const held = heldAnswer<void>();
+    const opened = await openAt(row, [[child("t1", "Refactor")]], {
+      until: held.promise,
+      teamRuns: [team],
+    });
+    const press = () => {
+      void opened.app.tap(key, { sequence: key });
+      return opened.app.settle();
+    };
+    await press();
+    const answer = async () => {
+      held.give();
+      await opened.app.settle();
+    };
+    return { ...opened, press, answer };
+  }
+
+  it.each(cases)("leaves the owner's dialog alone when $key is answered late", async (item) => {
+    const { app, answer, question } = await pressed(item);
+    await app.press("escape");
+    await app.type("/teams");
+    await app.press("return");
+    await app.type("pa long message to the team");
+    await answer();
+    expect(app.workbench.state().modal).toMatchObject({
+      kind: "prompt",
+      value: { text: "a long message to the team" },
+    });
+    expect(question()).toBeNull();
+    expect(app.toastText()).toContain(item.hint);
+  });
+
+  it.each(cases)("does not ask in the conversation when $key is answered late", async (item) => {
+    const { app, answer, question } = await pressed(item);
+    await app.press("escape");
+    await answer();
+    expect(question()).toBeNull();
+    expect(app.toastText()).toContain(item.hint);
+  });
+
+  it.each(cases)("leaves a dialog of the settings alone when $key is answered", async (item) => {
+    const { app, answer, question } = await pressed(item);
+    await app.type("n");
+    await answer();
+    expect(app.workbench.state().modal).toMatchObject({ kind: "form", title: "Pair a device" });
+    expect(question()).toBeNull();
+    expect(app.toastText()).toContain(item.hint);
+  });
+
+  it("does not replace the question that is already there", async () => {
+    const [reclaiming, stopping] = cases;
+    const { app, answer, question } = await pressed(reclaiming!);
+    await app.press("up");
+    void app.tap("s", { sequence: "s" });
+    await answer();
+    expect(question()).toContain(reclaiming!.title);
+    expect(app.toastText()).toContain(stopping!.hint);
+  });
+
+  it.each(cases)("asks once when $key was pressed twice", async (item) => {
+    const { app, press, answer, question } = await pressed(item);
+    await press();
+    await answer();
+    expect(question()).toContain(item.title);
+    expect(app.toastText()).toBeUndefined();
   });
 });
 

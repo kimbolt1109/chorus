@@ -143,6 +143,7 @@ export function createMaintenance(host: ScreenHost, dialogs: Dialogs): Maintenan
             body: `${whatGoes(found)} are deleted.\n\nYour chats stay. This cannot be undone.`,
             label: "Delete and reclaim",
             command: "reclaim",
+            later: "Nothing deleted yet: press f on Reclaim space in Settings again.",
             run: async () => {
               const freed = await reclaim(false);
               host.toast(
@@ -172,6 +173,7 @@ export function createMaintenance(host: ScreenHost, dialogs: Dialogs): Maintenan
             body: `${child.label}\n\nWhat it is doing now is interrupted.`,
             label: "Stop it",
             command: "stopChild",
+            later: `${child.label} still runs: press s on Diagnostics in Settings again.`,
             run: async () => {
               await host.client.request("maintenance.stopChild", {
                 kind: child.kind,
